@@ -56,6 +56,11 @@ jobs:
           rustfmt --edition 2024 --check crates/utils/rustok-test-utils/tests/external/*.rs
           python3 -m unittest discover -s scripts/tests -p test_fba_contract_inventory.py
           python3 scripts/architecture_dependency_guard.py
+          # Guard the removed module-schema fixture at its former boundary.
+          if grep -REn 'seed_sqlite_field_generation_fixture|FIELD_DEFINITION_CACHE_GENERATION_TABLE|flex_field_definition_cache_generation' crates/utils/rustok-test-utils/src; then
+            echo "::error::public SDK must not install a concrete owner schema"
+            exit 1
+          fi
           cargo tree --locked -p rustok-test-utils --all-features -e normal,build --prefix none > "$RUNNER_TEMP/test-utils-dependency-tree.txt"
           if grep -E '^rustok-(outbox|outbox-storage|iggy|iggy-connector) v' "$RUNNER_TEMP/test-utils-dependency-tree.txt"; then
             echo "::error::public utility activated a concrete runtime adapter"
@@ -137,29 +142,78 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          cargo test --locked -p rustok-test-utils --no-default-features --lib --test contract_surface --test independent_consumer --test fixtures --test events --test calls --test response | tee "$RUNNER_TEMP/public-contracts.log"
+          cargo test --locked -p rustok-test-utils --no-default-features --lib --test contract_surface --test independent_consumer --test fixtures --test events --test event_trace --test calls --test response | tee "$RUNNER_TEMP/public-contracts.log"
           grep -F 'test independent_consumer_supplies_its_own_schema_requests_and_expectations ... ok' "$RUNNER_TEMP/public-contracts.log"
           grep -F 'test mock_transactional_fallback_matches_requested_feature ... ok' "$RUNNER_TEMP/public-contracts.log"
           grep -F 'test events::tests::debug_does_not_wait_for_busy_or_poisoned_recorders ... ok' "$RUNNER_TEMP/public-contracts.log"
-          grep -F 'test events::tests::rejected_publication_trace_does_not_format_payload ... ok' "$RUNNER_TEMP/public-contracts.log"
+          grep -F 'test rejected_publication_trace_does_not_format_payload ... ok' "$RUNNER_TEMP/public-contracts.log"
           grep -F 'test public_event_recorder_debug_redacts_payloads_and_identities ... ok' "$RUNNER_TEMP/public-contracts.log"
           grep -F 'test strict_fixture_rejects_transaction_fallback_even_when_enabled ... ok' "$RUNNER_TEMP/public-contracts.log"
+          grep -F 'test result_assertions_do_not_format_payloads_and_preserve_types ... ok' "$RUNNER_TEMP/public-contracts.log"
+          grep -F 'test generated_identity_suffixes_preserve_full_uuid_randomness ... ok' "$RUNNER_TEMP/public-contracts.log"
+          grep -F 'test malformed_graphql_envelopes_cannot_claim_no_errors ... ok' "$RUNNER_TEMP/public-contracts.log"
+          grep -F 'test escaped_recorder_is_closed_when_owner_unwinds ... ok' "$RUNNER_TEMP/public-contracts.log"
+          grep -F 'test failed_teardown_does_not_poison_escaped_handles ... ok' "$RUNNER_TEMP/public-contracts.log"
+          grep -F 'test poisoned_comparison_fails_closed_with_typed_diagnostics ... ok' "$RUNNER_TEMP/public-contracts.log"
+          grep -F 'test concurrent_handles_consume_each_required_response_only_once ... ok' "$RUNNER_TEMP/public-contracts.log"
+          grep -F 'test malformed_envelopes_cannot_be_recorded_as_accepted ... ok' "$RUNNER_TEMP/public-contracts.log"
+          grep -F 'test dispatch_fence_rejection_and_cancellation_leave_no_record ... ok' "$RUNNER_TEMP/public-contracts.log"
+          grep -F 'test compound_canonical_names_have_compatible_fixture_aliases ... ok' "$RUNNER_TEMP/public-contracts.log"
+          grep -F 'test concurrent_bus_acceptance_preserves_attempt_identity_and_real_receipts ... ok' "$RUNNER_TEMP/public-contracts.log"
+          grep -F 'test owner_unwind_closes_in_flight_comparison_without_waiting ... ok' "$RUNNER_TEMP/public-contracts.log"
+          grep -F 'test finished_owner_rejects_stale_handles ... ok' "$RUNNER_TEMP/public-contracts.log"
+          grep -F 'test matched_key_destructor_can_reenter_without_deadlocking ... ok' "$RUNNER_TEMP/public-contracts.log"
+          grep -F 'test comparison_reentry_rejects_without_consuming_any_response ... ok' "$RUNNER_TEMP/public-contracts.log"
+          grep -F 'test comparison_can_finish_its_owner_only_as_typed_rejection ... ok' "$RUNNER_TEMP/public-contracts.log"
+          grep -F 'test comparison_guard_distinguishes_independent_and_cyclic_recorders ... ok' "$RUNNER_TEMP/public-contracts.log"
+          grep -F 'test recorder_history_does_not_hide_subscriber_capacity_loss ... ok' "$RUNNER_TEMP/public-contracts.log"
+          grep -F 'test failed_batch_records_only_its_admitted_prefix ... ok' "$RUNNER_TEMP/public-contracts.log"
+          grep -F 'test postgres_url_removes_decoded_database_overrides_without_erasing_other_options ... ok' "$RUNNER_TEMP/public-contracts.log"
+          grep -F 'test migration_failure_diagnostics_are_redacted_but_driver_error_is_available ... ok' "$RUNNER_TEMP/public-contracts.log"
+          grep -F 'test cancelled_and_panicking_rollback_callbacks_leave_the_schema_reusable ... ok' "$RUNNER_TEMP/public-contracts.log"
+          grep -F 'test fallible_rollback_preserves_callback_rejection_and_reports_failed_begin ... ok' "$RUNNER_TEMP/public-contracts.log"
+          grep -F 'test plain_database_fixture_has_no_preinstalled_owner_schema ... ok' "$RUNNER_TEMP/public-contracts.log"
+          grep -F 'test duplicate_json_members_cannot_be_collapsed_into_a_successful_assertion ... ok' "$RUNNER_TEMP/public-contracts.log"
+          grep -F 'test absence_does_not_hide_malformed_array_indices_or_wrong_container_types ... ok' "$RUNNER_TEMP/public-contracts.log"
+          grep -F 'test media_type_rejects_ambiguous_and_malformed_headers ... ok' "$RUNNER_TEMP/public-contracts.log"
+          grep -F 'test equal_invalid_http_statuses_do_not_pass ... ok' "$RUNNER_TEMP/public-contracts.log"
+          grep -F 'test fixture_debug_and_serializer_failure_do_not_disclose_caller_values ... ok' "$RUNNER_TEMP/public-contracts.log"
+          grep -F 'test role_matrix_builds_independent_authenticated_actors ... ok' "$RUNNER_TEMP/public-contracts.log"
+          grep -F 'test initial_predicate_cannot_return_success_after_nonzero_deadline - should panic ... ok' "$RUNNER_TEMP/public-contracts.log"
+          grep -F 'test later_predicate_cannot_return_success_after_deadline ... ok' "$RUNNER_TEMP/public-contracts.log"
+          grep -F 'test empty_role_matrix_is_not_a_successful_test - should panic ... ok' "$RUNNER_TEMP/public-contracts.log"
+      - name: Repeat dedicated tracing rejection proof in fresh test processes
+        shell: bash
+        run: |
+          set -euo pipefail
+          for attempt in 1 2; do
+            cargo test --locked -p rustok-test-utils --no-default-features --test event_trace rejected_publication_trace_does_not_format_payload -- --exact | tee "$RUNNER_TEMP/event-trace-$attempt.log"
+            grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/event-trace-$attempt.log"
+          done
       - name: Public opt-in Translation provider conformance
         shell: bash
         run: |
           set -euo pipefail
           cargo test --locked -p rustok-test-utils --no-default-features --features translation --test translation_contract | tee "$RUNNER_TEMP/translation-contract.log"
-          grep -Eq '^test result: ok\. 7 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/translation-contract.log"
+          grep -Eq '^test result: ok\. 13 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/translation-contract.log"
+          grep -F 'test exact_replay_detects_identically_truncated_walks ... ok' "$RUNNER_TEMP/translation-contract.log"
+          grep -F 'test pending_and_late_provider_calls_cannot_claim_deadline_success ... ok' "$RUNNER_TEMP/translation-contract.log"
+          grep -F 'test invalid_descriptor_and_missing_context_fail_before_provider_call ... ok' "$RUNNER_TEMP/translation-contract.log"
+          grep -F 'test invalid_patch_identity_duplicate_fields_and_probe_budget_fail_before_calls ... ok' "$RUNNER_TEMP/translation-contract.log"
+          grep -F 'test overlong_apply_rejection_requires_an_exact_issue_code_token ... ok' "$RUNNER_TEMP/translation-contract.log"
+          grep -F 'test exact_progress_rejects_overflow_and_wrong_but_valid_counts ... ok' "$RUNNER_TEMP/translation-contract.log"
       - name: Public opt-in HTTP and key material contracts
         shell: bash
         run: |
           set -euo pipefail
           cargo test --locked -p rustok-test-utils --no-default-features --features axum --test response | tee "$RUNNER_TEMP/axum-contract.log"
-          grep -Eq '^test result: ok\. 7 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/axum-contract.log"
+          grep -Eq '^test result: ok\. 13 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/axum-contract.log"
+          grep -F 'test mounted_adapter_rejects_duplicate_headers_and_bounds_multi_chunk_streams ... ok' "$RUNNER_TEMP/axum-contract.log"
           cargo test --locked -p rustok-test-utils --no-default-features --features jwt --lib jwt::tests::independent_rsa_key_pairs_are_fresh_and_pem_encoded -- --exact | tee "$RUNNER_TEMP/jwt-library.log"
           grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/jwt-library.log"
           cargo test --locked -p rustok-test-utils --no-default-features --features jwt --test key_material | tee "$RUNNER_TEMP/jwt-contract.log"
-          grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/jwt-contract.log"
+          grep -Eq '^test result: ok\. 2 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/jwt-contract.log"
+          grep -F 'test generated_rsa_pair_round_trips_pkcs8_spki_and_rejects_invalid_private_material ... ok' "$RUNNER_TEMP/jwt-contract.log"
       - name: Run as an independent Cargo project outside the workspace
         shell: bash
         run: |
@@ -216,7 +270,7 @@ jobs:
           local_features = '[features]\ntest-transport-fallback = ["rustok-test-utils/test-transport-fallback"]\n'
           common = (
               f'sea-orm = {{ version = "{pinned("sea-orm")}", default-features = false, features = ["sqlx-sqlite", "runtime-tokio-rustls"] }}\n'
-              f'tokio = {{ version = "{pinned("tokio")}", features = ["macros", "rt"] }}\n'
+              f'tokio = {{ version = "{pinned("tokio")}", features = ["macros", "rt", "time"] }}\n'
               f'uuid = {{ version = "{pinned("uuid")}", features = ["v4", "serde"] }}\n'
               f'serde_json = "{pinned("serde_json")}"\n'
           )
@@ -243,6 +297,7 @@ jobs:
               extra = common + (
                   f'rustok-core = {{ path = {json.dumps(str(root / "crates/libs/rustok-core"))}{core_features} }}\n'
                   f'rustok-events = {{ path = {json.dumps(str(root / "crates/libs/rustok-events"))} }}\n'
+                  f'async-trait = "{pinned("async-trait")}"\n'
               )
           (fixture / "Cargo.toml").write_text(
               '[package]\nname = "independent-observatory-fixture"\nversion = "0.0.0"\nedition = "2024"\npublish = false\n'
@@ -313,22 +368,32 @@ jobs:
           PY
           if test "$profile" = translation; then
             CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target" cargo test --locked --manifest-path "$fixture/Cargo.toml" --test translation_contract | tee "$RUNNER_TEMP/independent-translation.log"
-            grep -Eq '^test result: ok\. 7 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/independent-translation.log"
+            grep -Eq '^test result: ok\. 13 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/independent-translation.log"
           elif test "$profile" = fallback; then
             CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target" cargo test --locked --manifest-path "$fixture/Cargo.toml" "${feature_flags[@]}" --test events mock_transactional_fallback_matches_requested_feature -- --exact | tee "$RUNNER_TEMP/independent-fallback.log"
             grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/independent-fallback.log"
+            CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target" cargo test --locked --manifest-path "$fixture/Cargo.toml" "${feature_flags[@]}" --test events malformed_envelopes_cannot_be_recorded_as_accepted -- --exact | tee "$RUNNER_TEMP/independent-fallback-schema.log"
+            grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/independent-fallback-schema.log"
             CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target" cargo test --locked --manifest-path "$fixture/Cargo.toml" "${feature_flags[@]}" --test events strict_fixture_rejects_transaction_fallback_even_when_enabled -- --exact | tee "$RUNNER_TEMP/independent-strict-with-fallback.log"
             grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/independent-strict-with-fallback.log"
           elif test "$profile" = axum || test "$profile" = jwt || test "$profile" = mixed-core; then
             expected=1
             if test "$profile" = axum; then expected=3; fi
+            if test "$profile" = jwt; then expected=2; fi
             CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target" cargo test --locked --manifest-path "$fixture/Cargo.toml" --test "$target" | tee "$RUNNER_TEMP/independent-$profile.log"
             grep -Eq "^test result: ok\. $expected passed; 0 failed; 0 ignored;" "$RUNNER_TEMP/independent-$profile.log"
+            if test "$profile" = jwt; then
+              grep -F 'test independent_consumer_rejects_public_signing_malformed_key_and_tampered_algorithm ... ok' "$RUNNER_TEMP/independent-$profile.log"
+            fi
           else
             CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target" cargo test --locked --manifest-path "$fixture/Cargo.toml" --test events mock_transactional_fallback_matches_requested_feature -- --exact | tee "$RUNNER_TEMP/independent-default-events.log"
             grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/independent-default-events.log"
             CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target" cargo test --locked --manifest-path "$fixture/Cargo.toml" --test events public_event_recorder_debug_redacts_payloads_and_identities -- --exact | tee "$RUNNER_TEMP/independent-event-debug.log"
             grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/independent-event-debug.log"
+            CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target" cargo test --locked --manifest-path "$fixture/Cargo.toml" --test events dispatch_fence_rejection_and_cancellation_leave_no_record -- --exact | tee "$RUNNER_TEMP/independent-event-fence.log"
+            grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/independent-event-fence.log"
+            CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target" cargo test --locked --manifest-path "$fixture/Cargo.toml" --test events malformed_envelopes_cannot_be_recorded_as_accepted -- --exact | tee "$RUNNER_TEMP/independent-event-schema.log"
+            grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/independent-event-schema.log"
             CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target" cargo test --locked --manifest-path "$fixture/Cargo.toml" --test events strict_fixture_rejects_transaction_fallback_even_when_enabled -- --exact | tee "$RUNNER_TEMP/independent-strict-default.log"
             grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/independent-strict-default.log"
             CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target" cargo test --locked --manifest-path "$fixture/Cargo.toml" --test independent_consumer -- --exact independent_consumer_supplies_its_own_schema_requests_and_expectations | tee "$RUNNER_TEMP/independent-consumer.log"

@@ -1552,6 +1552,7 @@ mod tests {
             CommerceOrderChangeActionDraft {
                 metadata_json: r#"{"operator":"returns-desk"}"#.into(),
                 reason: String::new(),
+                idempotency_key: Uuid::new_v4().to_string(),
             },
         )
         .await

@@ -473,6 +473,46 @@ mod tests {
     }
 
     #[test]
+    fn mounted_contract_is_generated_only_for_wired_admin() {
+        let mut request = options(ScaffoldUi::Admin);
+        assert!(
+            !render_ui_templates(&request, "ModuleExample")
+                .iter()
+                .any(|(path, _)| path.ends_with("src/tests/native.rs"))
+        );
+        request.with_db = true;
+        request.entity = Some("product".into());
+        request.admin_resource = Some("Posts".into());
+        for delegated in [false, true] {
+            request.fba_resource = delegated.then(|| "Posts".into());
+            let files = render_ui_templates(&request, "ModuleExample");
+            let manifest: toml::Table =
+                toml::from_str(content(&files, "admin/Cargo.toml")).unwrap();
+            assert!(
+                manifest["dev-dependencies"]["rustok-test-utils"]["features"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|feature| feature.as_str() == Some("axum"))
+            );
+            assert!(manifest["dependencies"].get("rustok-test-utils").is_none());
+            let source = content(&files, "admin/src/tests/native.rs");
+            assert!(syn::parse_file(source).is_ok());
+            assert!(source.contains("generated_mounted_http_contract"));
+            let mounted = content(&files, "admin/src/tests/native/mounted.rs");
+            assert!(syn::parse_file(mounted).is_ok());
+            assert!(mounted.contains("response::axum::collect"));
+            assert_eq!(mounted.contains("assert_fba_receipt_replay"), delegated);
+            assert!(source.len() < 40 * 1024);
+            assert!(mounted.len() < 40 * 1024);
+            assert_eq!(
+                source.contains("native_admin_reauthorizes_the_same_write_before_receipt_replay"),
+                delegated
+            );
+        }
+    }
+
+    #[test]
     fn admin_and_storefront_renderers_match_the_shared_ui_golden_snapshot() {
         for (ui, side) in [
             (ScaffoldUi::Admin, "admin"),

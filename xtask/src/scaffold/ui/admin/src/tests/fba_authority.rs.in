@@ -26,17 +26,5 @@ impl rustok_api::admin_delegation::AdminDelegationAuthority for FixtureAuthority
 
 #[tokio::test]
 async fn native_admin_reauthorizes_the_same_write_before_receipt_replay() {
-    let fixture = Fixture::new().await;
-    let actor = auth(&fixture.tenant, Action::Create);
-    let body = json!({
-        "input": { "locale": "en", "title": "Draft" },
-        "idempotency_key": Uuid::new_v4(),
-    });
-    let first = fixture.execute("create-record", &fixture.tenant, Some(actor.clone()), body.clone()).await;
-    assert_eq!(first.0, StatusCode::OK, "{}", first.1);
-    let replay = fixture.execute("create-record", &fixture.tenant, Some(actor.clone()), body.clone()).await;
-    assert_eq!(first, replay);
-    let mut revoked = actor;
-    revoked.permissions.clear();
-    assert_error(fixture.execute("create-record", &fixture.tenant, Some(revoked), body).await, "PERMISSION_DENIED");
+    mounted::assert_fba_receipt_replay(Fixture::new().await).await;
 }

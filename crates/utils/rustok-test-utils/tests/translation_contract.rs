@@ -6,7 +6,10 @@ use async_trait::async_trait;
 use rustok_api::{PortActor, PortContext, PortError, TenantLocale};
 use rustok_test_utils::{
     calls::{CallRecorder, ExpectedCalls},
-    translation::{assert_change_cursor_replay, assert_trimmed_patch_text_bounds},
+    translation::{
+        assert_change_cursor_replay, assert_change_cursor_replay_exact, assert_progress_facts,
+        assert_trimmed_patch_text_bounds,
+    },
 };
 use rustok_translation_targets::{
     FieldKey, ListTranslationResourcesRequest, MAX_TRANSLATION_RESOURCE_PAGE_SIZE, OpaqueCursor,
@@ -15,7 +18,8 @@ use rustok_translation_targets::{
     TranslationPatchIssueSeverity, TranslationPatchRequest, TranslationPatchValidation,
     TranslationResourceIdentity, TranslationResourceLifecycle, TranslationResourcePage,
     TranslationResourceSnapshot, TranslationTargetCapability, TranslationTargetChange,
-    TranslationTargetChangePage, TranslationTargetChangesRequest, TranslationTargetProvider,
+    TranslationTargetChangePage, TranslationTargetChangesRequest, TranslationTargetProgressFacts,
+    TranslationTargetProgressRequest, TranslationTargetProvider,
     TranslationTargetProviderDescriptor,
 };
 
@@ -25,18 +29,25 @@ type PatchRequest = (PortContext, TranslationPatchRequest);
 type ValidationResult = Result<TranslationPatchValidation, PortError>;
 type ApplyResult = Result<TranslationApplicationReceipt, PortError>;
 
+type ProgressRequest = (PortContext, TranslationTargetProgressRequest);
+type ProgressResult = Result<TranslationTargetProgressFacts, PortError>;
+
+#[derive(Default)]
 struct Observatory {
     changes: Option<CallRecorder<ReadRequest, ReadResult>>,
     validation: Option<CallRecorder<PatchRequest, ValidationResult>>,
     apply: Option<CallRecorder<PatchRequest, ApplyResult>>,
+    progress: Option<CallRecorder<ProgressRequest, ProgressResult>>,
+    descriptor_override: Option<TranslationTargetProviderDescriptor>,
+    hold_changes: bool,
+    block_changes: bool,
 }
 
 impl Observatory {
     fn read_only(changes: CallRecorder<ReadRequest, ReadResult>) -> Self {
         Self {
             changes: Some(changes),
-            validation: None,
-            apply: None,
+            ..Self::default()
         }
     }
 }
@@ -51,6 +62,9 @@ fn unsupported() -> PortError {
 #[async_trait]
 impl TranslationTargetProvider for Observatory {
     fn descriptor(&self) -> TranslationTargetProviderDescriptor {
+        if let Some(descriptor) = &self.descriptor_override {
+            return descriptor.clone();
+        }
         TranslationTargetProviderDescriptor {
             owner_slug: OwnerSlug::new("observatory").unwrap(),
             resource_kind: ResourceKind::new("instrument_label").unwrap(),
@@ -59,6 +73,7 @@ impl TranslationTargetProvider for Observatory {
                 TranslationTargetCapability::ChangeCursor,
                 TranslationTargetCapability::ValidatePatch,
                 TranslationTargetCapability::ApplyPatch,
+                TranslationTargetCapability::AggregateProgress,
             ]),
             read_permission_floor: BTreeSet::from(["observatory:read".into()]),
             apply_permission_floor: BTreeSet::from(["observatory:update".into()]),
@@ -86,11 +101,31 @@ impl TranslationTargetProvider for Observatory {
         context: PortContext,
         request: TranslationTargetChangesRequest,
     ) -> ReadResult {
-        self.changes
+        let response = self
+            .changes
             .as_ref()
             .ok_or_else(unsupported)?
             .take(&(context, request))
-            .expect("unexpected fixture change request")
+            .expect("unexpected fixture change request");
+        if self.hold_changes {
+            std::future::pending::<()>().await;
+        }
+        if self.block_changes {
+            std::thread::sleep(Duration::from_millis(250));
+        }
+        response
+    }
+
+    async fn read_progress(
+        &self,
+        context: PortContext,
+        request: TranslationTargetProgressRequest,
+    ) -> ProgressResult {
+        self.progress
+            .as_ref()
+            .ok_or_else(unsupported)?
+            .take(&(context, request))
+            .expect("unexpected fixture progress request")
     }
 
     async fn validate_patch(
@@ -371,16 +406,18 @@ async fn caller_defined_field_checks_unicode_trim_and_apply_rejection() {
             "apply patch",
             [(
                 (context(), patch("ééé")),
-                Err(PortError::validation(
-                    "fixture.invalid",
-                    "target_value_too_long",
-                )),
+                Err(if required {
+                    PortError::validation("fixture.invalid", "target_value_too_long")
+                } else {
+                    PortError::validation("target_value_too_long", "fixture rejected the patch")
+                }),
             )],
         );
         let provider = Observatory {
             changes: None,
             validation: Some(validation.recorder()),
             apply: Some(apply.recorder()),
+            ..Observatory::default()
         };
         assert_trimmed_patch_text_bounds(
             &provider,
@@ -418,6 +455,7 @@ async fn malformed_validation_and_rejected_boundary_do_not_dump_provider_diagnos
             changes: None,
             validation: Some(validation.recorder()),
             apply: None,
+            ..Observatory::default()
         };
         fails_without_payload(
             async move {
@@ -435,5 +473,276 @@ async fn malformed_validation_and_rejected_boundary_do_not_dump_provider_diagnos
         )
         .await;
         validation.finish().unwrap();
+    }
+}
+
+#[tokio::test]
+async fn exact_replay_detects_identically_truncated_walks() {
+    let actual = [change(SECRET), change("camera")];
+    let calls = ExpectedCalls::new("read changes", replay_steps(false));
+    let provider = Observatory::read_only(calls.recorder());
+    assert_change_cursor_replay_exact(&provider, context(), &actual)
+        .await
+        .unwrap();
+    calls.finish().unwrap();
+
+    // Both page sizes omit the same third fact. Cross-walk equality alone
+    // would pass even though the consumer's seeded journal is incomplete.
+    let calls = ExpectedCalls::new("read changes", replay_steps(false));
+    let provider = Observatory::read_only(calls.recorder());
+    fails_without_payload(
+        async move {
+            assert_change_cursor_replay_exact(
+                &provider,
+                context(),
+                &[change(SECRET), change("camera"), change("telescope")],
+            )
+            .await
+        },
+        "replay differs from the caller-supplied ordered journal",
+    )
+    .await;
+    calls.finish().unwrap();
+}
+
+#[tokio::test]
+async fn pending_and_late_provider_calls_cannot_claim_deadline_success() {
+    for synchronous in [false, true] {
+        let short = context().with_deadline(Duration::from_millis(100));
+        let calls = ExpectedCalls::new(
+            "read changes",
+            [(
+                (
+                    short.clone(),
+                    TranslationTargetChangesRequest {
+                        after: None,
+                        limit: MAX_TRANSLATION_RESOURCE_PAGE_SIZE,
+                    },
+                ),
+                page(vec![change(SECRET), change("camera")], Some("next")),
+            )],
+        );
+        let provider = Observatory {
+            hold_changes: !synchronous,
+            block_changes: synchronous,
+            ..Observatory::read_only(calls.recorder())
+        };
+        let result = tokio::time::timeout(
+            Duration::from_secs(3),
+            assert_change_cursor_replay(&provider, short),
+        )
+        .await
+        .expect("fixture must bound each provider call");
+        let error = result.unwrap_err();
+        assert_eq!(error.kind, rustok_api::PortErrorKind::Timeout);
+        assert_eq!(error.code, "test_utils.translation_deadline");
+        assert!(!format!("{error:?}").contains(SECRET));
+        calls.finish().unwrap();
+    }
+}
+
+#[tokio::test]
+async fn invalid_descriptor_and_missing_context_fail_before_provider_call() {
+    let provider = Observatory::default();
+    let mut invalid_context = context();
+    invalid_context.deadline_ms = None;
+    let error = assert_change_cursor_replay(&provider, invalid_context)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, "port.deadline_required");
+
+    let mut invalid_context = context();
+    invalid_context.idempotency_key = None;
+    let error = assert_trimmed_patch_text_bounds(
+        &provider,
+        invalid_context,
+        patch("value"),
+        "label",
+        2,
+        true,
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(error.code, "port.idempotency_key_required");
+
+    let mut descriptor = provider.descriptor();
+    descriptor.display_name = " ".into();
+    descriptor.owner_slug = OwnerSlug::new(SECRET).unwrap();
+    fails_without_payload(
+        async move {
+            assert_change_cursor_replay(
+                &Observatory {
+                    descriptor_override: Some(descriptor),
+                    ..Observatory::default()
+                },
+                context(),
+            )
+            .await
+        },
+        "invalid Translation provider descriptor",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn invalid_patch_identity_duplicate_fields_and_probe_budget_fail_before_calls() {
+    let mut foreign = patch("value");
+    foreign.identity.owner_slug = OwnerSlug::new(SECRET).unwrap();
+    let mut duplicate = patch("value");
+    duplicate.fields.push(duplicate.fields[0].clone());
+    for (input, max, required, expected) in [
+        (foreign, 2, true, "patch identity does not match"),
+        (duplicate, 2, true, "invalid fixture patch request"),
+        (
+            patch("value"),
+            usize::MAX,
+            true,
+            "fixture character limit overflow",
+        ),
+        (
+            patch("value"),
+            2_000_000,
+            true,
+            "fixture character probe exceeds byte budget",
+        ),
+        (
+            patch("value"),
+            0,
+            true,
+            "required field cannot have a zero character limit",
+        ),
+    ] {
+        fails_without_payload(
+            async move {
+                assert_trimmed_patch_text_bounds(
+                    &Observatory::default(),
+                    context(),
+                    input,
+                    "label",
+                    max,
+                    required,
+                )
+                .await
+            },
+            expected,
+        )
+        .await;
+    }
+}
+
+#[tokio::test]
+async fn overlong_apply_rejection_requires_an_exact_issue_code_token() {
+    for (error, expected) in [
+        (
+            PortError::validation(
+                "fixture.invalid",
+                format!("{SECRET} not_target_value_too_long"),
+            ),
+            "apply did not identify the overlong value",
+        ),
+        (
+            PortError {
+                retryable: true,
+                ..PortError::validation("target_value_too_long", SECRET)
+            },
+            "apply validation rejection must not be retryable",
+        ),
+    ] {
+        let validation = ExpectedCalls::new(
+            "validate patch",
+            [
+                ((context(), patch("  éé  ")), accepted()),
+                ((context(), patch("  ")), accepted()),
+                (
+                    (context(), patch("ééé")),
+                    rejected(
+                        "target_value_too_long",
+                        TranslationPatchIssueSeverity::Error,
+                    ),
+                ),
+            ],
+        );
+        let apply = ExpectedCalls::new("apply patch", [((context(), patch("ééé")), Err(error))]);
+        let provider = Observatory {
+            validation: Some(validation.recorder()),
+            apply: Some(apply.recorder()),
+            ..Observatory::default()
+        };
+        fails_without_payload(
+            async move {
+                assert_trimmed_patch_text_bounds(
+                    &provider,
+                    context(),
+                    patch("initial"),
+                    "label",
+                    2,
+                    false,
+                )
+                .await
+            },
+            expected,
+        )
+        .await;
+        validation.finish().unwrap();
+        apply.finish().unwrap();
+    }
+}
+
+fn progress_request() -> TranslationTargetProgressRequest {
+    TranslationTargetProgressRequest {
+        source_locale: TenantLocale::new("en").unwrap(),
+        target_locale: TenantLocale::new("fr").unwrap(),
+    }
+}
+
+fn facts() -> TranslationTargetProgressFacts {
+    TranslationTargetProgressFacts {
+        required_units: 4,
+        exact_required_units: 3,
+        optional_units: 2,
+        exact_optional_units: 1,
+        resources: 2,
+        complete_resources: 1,
+        owner_change_cursor: cursor(Some(SECRET)),
+    }
+}
+
+#[tokio::test]
+async fn exact_progress_rejects_overflow_and_wrong_but_valid_counts() {
+    let expected = facts();
+    let calls = ExpectedCalls::new(
+        "progress",
+        [((context(), progress_request()), Ok(expected.clone()))],
+    );
+    let provider = Observatory {
+        progress: Some(calls.recorder()),
+        ..Observatory::default()
+    };
+    assert_progress_facts(&provider, context(), progress_request(), &expected)
+        .await
+        .unwrap();
+    calls.finish().unwrap();
+
+    let mut invalid = facts();
+    invalid.exact_required_units = invalid.required_units + 1;
+    let mut wrong = facts();
+    wrong.complete_resources = 2;
+    for (actual, expected_message) in [
+        (invalid, "provider returned invalid progress facts"),
+        (wrong, "progress differs from the caller-supplied facts"),
+    ] {
+        let calls = ExpectedCalls::new("progress", [((context(), progress_request()), Ok(actual))]);
+        let provider = Observatory {
+            progress: Some(calls.recorder()),
+            ..Observatory::default()
+        };
+        fails_without_payload(
+            async move {
+                assert_progress_facts(&provider, context(), progress_request(), &facts()).await
+            },
+            expected_message,
+        )
+        .await;
+        calls.finish().unwrap();
     }
 }

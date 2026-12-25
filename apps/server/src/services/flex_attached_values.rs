@@ -1,42 +1,44 @@
-use sea_orm::{
-    ActiveModelTrait, ColumnTrait, DatabaseConnection, DatabaseTransaction, EntityTrait,
-    QueryFilter, TransactionTrait,
-};
+#[cfg(feature = "mod-flex")]
+use sea_orm::{ActiveModelTrait, TransactionTrait};
+use sea_orm::{ColumnTrait, DatabaseConnection, DatabaseTransaction, EntityTrait, QueryFilter};
 use serde_json::Value;
 use uuid::Uuid;
 
-#[allow(
-    unused_imports,
-    reason = "Imports conditionally consumed depending on activated module feature flags"
-)]
 use flex::{FlexMappedErrorKind, map_flex_error};
+use flex_ports::FlexAttachedValuesTransactionPort;
+#[cfg(feature = "mod-flex")]
+use flex_ports::SharedFlexAttachedValuesTransactionPort;
+#[cfg(feature = "mod-taxonomy")]
 use flex_ports::{
-    FlexAttachedValuesTransactionPort, FlexDonorId, FlexGenericScope, FlexGenericWriteKind,
-    SharedFlexAttachedValuesTransactionPort, SharedFlexGenericAttachedValuesTransactionPort,
+    FlexDonorId, FlexGenericScope, FlexGenericWriteKind,
+    SharedFlexGenericAttachedValuesTransactionPort,
 };
 #[cfg(feature = "mod-accounting")]
 use rustok_accounting_ports::ACCOUNTING_DOCUMENT_ENTITY_TYPE;
 #[cfg(test)]
 use rustok_core::field_schema::CustomFieldsSchema;
 use rustok_core::field_schema::FlexError;
-#[cfg(feature = "mod-product")]
+#[cfg(all(feature = "mod-product", feature = "mod-flex"))]
 use rustok_product_ports::PRODUCT_ENTITY_TYPE;
-use rustok_taxonomy_ports::{
-    SharedTaxonomyCategoryRevisionPort, TAXONOMY_CATEGORY_ENTITY_TYPE,
-    verify_category_revision_batch,
-};
+#[cfg(any(feature = "mod-taxonomy", test))]
+use rustok_taxonomy_ports::TAXONOMY_CATEGORY_ENTITY_TYPE;
+#[cfg(feature = "mod-taxonomy")]
+use rustok_taxonomy_ports::{SharedTaxonomyCategoryRevisionPort, verify_category_revision_batch};
 const USER_ENTITY_TYPE: &str = "user";
 #[cfg(any(feature = "mod-order", test))]
 const ORDER_ENTITY_TYPE: &str = "order";
 #[cfg(any(feature = "mod-forum", test))]
 const TOPIC_ENTITY_TYPE: &str = "topic";
+#[cfg(feature = "mod-flex")]
 type DonorValuesPort = SharedFlexAttachedValuesTransactionPort<DatabaseTransaction>;
 
+#[cfg(feature = "mod-taxonomy")]
 #[derive(Clone)]
 pub struct CategoryFlexRuntime {
     storage: SharedFlexGenericAttachedValuesTransactionPort<DatabaseTransaction>,
     owner: SharedTaxonomyCategoryRevisionPort<DatabaseTransaction>,
 }
+#[cfg(feature = "mod-taxonomy")]
 impl CategoryFlexRuntime {
     pub fn new(
         storage: SharedFlexGenericAttachedValuesTransactionPort<DatabaseTransaction>,
@@ -82,9 +84,9 @@ fn selected_donor_port(
     })
 }
 
-#[cfg(feature = "mod-product")]
+#[cfg(all(feature = "mod-product", feature = "mod-flex"))]
 use rustok_product_ports::{ProductAttachedValuesReadPort, ProductAttachedValuesWritePort};
-#[cfg(feature = "mod-product")]
+#[cfg(all(feature = "mod-product", feature = "mod-flex"))]
 use std::sync::Arc;
 
 use crate::error::{Error, Result as ServerResult};
@@ -153,11 +155,12 @@ impl FlexAttachedValuesService {
         Ok(prepared)
     }
 
+    #[cfg(feature = "mod-flex")]
     async fn update_registered_generic_values_in_tx(
         txn: sea_orm::DatabaseTransaction,
         user: Option<crate::models::users::Model>,
         donor_values: Option<&dyn FlexAttachedValuesTransactionPort<DatabaseTransaction>>,
-        category: Option<&CategoryFlexRuntime>,
+        #[cfg(feature = "mod-taxonomy")] category: Option<&CategoryFlexRuntime>,
         tenant_id: Uuid,
         entity_type: &str,
         entity_id: Uuid,
@@ -266,6 +269,7 @@ impl FlexAttachedValuesService {
         let values = Self::resolve_registered_generic_values_in(
             &txn,
             donor_values,
+            #[cfg(feature = "mod-taxonomy")]
             category,
             tenant_id,
             entity_type,
@@ -281,7 +285,7 @@ impl FlexAttachedValuesService {
     pub(crate) async fn resolve_registered_generic_values_with_port(
         db: &DatabaseConnection,
         donor_values: Option<&dyn FlexAttachedValuesTransactionPort<DatabaseTransaction>>,
-        category: Option<&CategoryFlexRuntime>,
+        #[cfg(feature = "mod-taxonomy")] category: Option<&CategoryFlexRuntime>,
         tenant_id: Uuid,
         entity_type: &str,
         entity_id: Uuid,
@@ -293,6 +297,7 @@ impl FlexAttachedValuesService {
         let result = Self::resolve_registered_generic_values_in(
             &txn,
             donor_values,
+            #[cfg(feature = "mod-taxonomy")]
             category,
             tenant_id,
             entity_type,
@@ -308,7 +313,7 @@ impl FlexAttachedValuesService {
     async fn resolve_registered_generic_values_in(
         db: &DatabaseTransaction,
         donor_values: Option<&dyn FlexAttachedValuesTransactionPort<DatabaseTransaction>>,
-        category: Option<&CategoryFlexRuntime>,
+        #[cfg(feature = "mod-taxonomy")] category: Option<&CategoryFlexRuntime>,
         tenant_id: Uuid,
         entity_type: &str,
         entity_id: Uuid,
@@ -392,11 +397,12 @@ impl FlexAttachedValuesService {
         }
     }
 
+    #[cfg(feature = "mod-flex")]
     async fn delete_registered_generic_values_in_tx(
         txn: sea_orm::DatabaseTransaction,
         user: Option<crate::models::users::Model>,
         donor_values: Option<&dyn FlexAttachedValuesTransactionPort<DatabaseTransaction>>,
-        category: Option<&CategoryFlexRuntime>,
+        #[cfg(feature = "mod-taxonomy")] category: Option<&CategoryFlexRuntime>,
         tenant_id: Uuid,
         entity_type: &str,
         entity_id: Uuid,
@@ -464,7 +470,7 @@ impl FlexAttachedValuesService {
     }
 }
 
-#[cfg(feature = "mod-taxonomy")]
+#[cfg(all(feature = "mod-taxonomy", feature = "mod-flex"))]
 async fn update_category_values_in_tx(
     txn: &DatabaseTransaction,
     runtime: &CategoryFlexRuntime,
@@ -510,7 +516,7 @@ async fn update_category_values_in_tx(
     Ok(())
 }
 
-#[cfg(feature = "mod-taxonomy")]
+#[cfg(all(feature = "mod-taxonomy", feature = "mod-flex"))]
 async fn delete_category_values_in_tx(
     txn: DatabaseTransaction,
     runtime: &CategoryFlexRuntime,
@@ -546,10 +552,10 @@ async fn delete_category_values_in_tx(
     Ok(())
 }
 
+#[cfg(feature = "mod-flex")]
 #[derive(Clone)]
 enum AttachedWriteAdmission {
     Detached,
-    #[cfg(feature = "mod-flex")]
     Serving(
         Option<rustok_core::ModuleRegistry>,
         flex_ports::FlexDonorRegistry,
@@ -572,6 +578,7 @@ fn selected_local_donor_owner(entity_type: &str) -> Result<&'static str, FlexErr
     }
 }
 
+#[cfg(feature = "mod-flex")]
 impl AttachedWriteAdmission {
     async fn begin(
         &self,
@@ -592,7 +599,6 @@ impl AttachedWriteAdmission {
 
         let (registry, owner): (Option<&rustok_core::ModuleRegistry>, &'static str) = match self {
             Self::Detached => (None, selected_local_donor_owner(entity_type)?),
-            #[cfg(feature = "mod-flex")]
             Self::Serving(Some(registry), donors) => {
                 let descriptor = donors
                     .get(entity_type)
@@ -600,7 +606,6 @@ impl AttachedWriteAdmission {
                     .ok_or_else(|| FlexError::UnknownEntityType(entity_type.into()))?;
                 (Some(registry), descriptor.owner)
             }
-            #[cfg(feature = "mod-flex")]
             Self::Serving(None, _) => {
                 return Err(FlexError::Database(
                     "Flex attached write authority is unavailable".into(),
@@ -659,6 +664,7 @@ pub struct FlexAttachedValuesGraphqlAdapter {
     db: DatabaseConnection,
     write_admission: AttachedWriteAdmission,
     donor_values: Option<DonorValuesPort>,
+    #[cfg(feature = "mod-taxonomy")]
     category: Option<CategoryFlexRuntime>,
     #[cfg(feature = "mod-accounting")]
     accounting: Option<AccountingAnnotations>,
@@ -694,8 +700,6 @@ impl FlexAttachedValuesGraphqlAdapter {
                 ),
                 rustok_taxonomy::in_process_taxonomy_category_revision_port(),
             )),
-            #[cfg(not(feature = "mod-taxonomy"))]
-            category: None,
             #[cfg(feature = "mod-accounting")]
             accounting: Some(rustok_accounting::in_process_document_annotations_port(
                 flex::in_process_generic_schema_transaction_port(detached_accounting_donors()),
@@ -716,6 +720,7 @@ impl FlexAttachedValuesGraphqlAdapter {
             db,
             write_admission: AttachedWriteAdmission::Serving(registry, donors),
             donor_values: None,
+            #[cfg(feature = "mod-taxonomy")]
             category: None,
             #[cfg(feature = "mod-accounting")]
             accounting: None,
@@ -731,6 +736,7 @@ impl FlexAttachedValuesGraphqlAdapter {
         self
     }
 
+    #[cfg(feature = "mod-taxonomy")]
     pub fn with_category_runtime(mut self, runtime: Option<CategoryFlexRuntime>) -> Self {
         self.category = runtime;
         self
@@ -799,6 +805,7 @@ impl flex::graphql::AttachedValuesGraphqlPort for FlexAttachedValuesGraphqlAdapt
         FlexAttachedValuesService::resolve_registered_generic_values_with_port(
             &self.db,
             self.donor_values.as_deref(),
+            #[cfg(feature = "mod-taxonomy")]
             self.category.as_ref(),
             tenant_id,
             entity_type,
@@ -855,6 +862,7 @@ impl flex::graphql::AttachedValuesGraphqlPort for FlexAttachedValuesGraphqlAdapt
             txn,
             user,
             self.donor_values.as_deref(),
+            #[cfg(feature = "mod-taxonomy")]
             self.category.as_ref(),
             tenant_id,
             entity_type,
@@ -909,6 +917,7 @@ impl flex::graphql::AttachedValuesGraphqlPort for FlexAttachedValuesGraphqlAdapt
             txn,
             user,
             self.donor_values.as_deref(),
+            #[cfg(feature = "mod-taxonomy")]
             self.category.as_ref(),
             tenant_id,
             entity_type,
@@ -1510,7 +1519,7 @@ fn detached_category_donors() -> flex_ports::FlexDonorRegistry {
         .expect("static category fixture declaration");
     donors
 }
-#[cfg(feature = "mod-accounting")]
+#[cfg(all(feature = "mod-accounting", feature = "mod-flex"))]
 fn detached_accounting_donors() -> flex_ports::FlexDonorRegistry {
     let mut donors = flex_ports::FlexDonorRegistry::default();
     donors

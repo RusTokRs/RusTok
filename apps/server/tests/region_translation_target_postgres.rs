@@ -20,7 +20,7 @@ use rustok_server::{
     },
 };
 use rustok_test_utils::translation::{
-    assert_change_cursor_replay, assert_trimmed_patch_text_bounds,
+    assert_change_cursor_replay, assert_progress_facts, assert_trimmed_patch_text_bounds,
 };
 use rustok_test_utils::{
     assert_postgres_url,
@@ -350,6 +350,16 @@ async fn run_contract(database: PostgresDatabase) -> TestResult<()> {
             },
         )
         .await?;
+    assert_progress_facts(
+        seed_provider.as_ref(),
+        read_context(tenant_id, "exact-progress-after-operational"),
+        TranslationTargetProgressRequest {
+            source_locale: TenantLocale::new("en")?,
+            target_locale: TenantLocale::new("fr")?,
+        },
+        &progress_before_owner_updates,
+    )
+    .await?;
     if copy_after_operational.summary.resource_revision
         != copy_before_operational.summary.resource_revision
         || progress_after_operational.owner_change_cursor

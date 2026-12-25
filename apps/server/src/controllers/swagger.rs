@@ -89,6 +89,9 @@ use crate::services::server_runtime_context::ServerRuntimeContext;
         // RBAC artifact permissions
         crate::controllers::artifact_permissions::grant_artifact_permission,
         crate::controllers::artifact_permissions::revoke_artifact_permission,
+        // Tenant artifact admission
+        crate::controllers::artifact_initial_admission::preview_artifact_admission,
+        crate::controllers::artifact_initial_admission::confirm_artifact_admission,
         // Global artifact release security
         crate::controllers::artifact_security::get_artifact_security_snapshot,
         crate::controllers::artifact_security::quarantine_artifact_release,
@@ -193,6 +196,11 @@ use crate::services::server_runtime_context::ServerRuntimeContext;
             // RBAC artifact permissions
             crate::controllers::artifact_permissions::ArtifactRolePermissionAssignmentRequest,
             crate::controllers::artifact_permissions::ArtifactRolePermissionAssignmentResponse,
+            rustok_api::module_marketplace::ArtifactAdmissionPreviewRequest,
+            rustok_api::module_marketplace::ArtifactAdmissionPreviewView,
+            rustok_api::module_marketplace::ArtifactAdmissionDependencyView,
+            rustok_api::module_marketplace::ArtifactAdmissionConfirmation,
+            rustok_api::module_marketplace::ArtifactAdmissionReceiptView,
             crate::controllers::artifact_security::ArtifactSecurityLookup,
             crate::controllers::artifact_security::ArtifactSecurityCommandRequest,
             crate::services::artifact_security::ArtifactSecuritySnapshotView,
@@ -620,6 +628,8 @@ mod tests {
             "/v2/catalog/unyank",
             "/v2/catalog/owner-transfer",
             "/api/rbac/artifact-permissions/roles/{role_id}",
+            "/api/modules/artifact-admission/preview",
+            "/api/modules/artifact-admission",
             "/api/modules/artifact-security",
             "/api/modules/artifact-security/quarantine",
             "/api/modules/artifact-security/clear-quarantine",
@@ -636,6 +646,26 @@ mod tests {
             assert!(
                 openapi.paths.paths.contains_key(path),
                 "OpenAPI spec must include documented core path {path}"
+            );
+        }
+    }
+
+    #[test]
+    fn artifact_initial_admission_openapi_requires_bearer_auth() {
+        use utoipa::openapi::HttpMethod;
+        let openapi = ApiDoc::openapi();
+        for path in [
+            "/api/modules/artifact-admission/preview",
+            "/api/modules/artifact-admission",
+        ] {
+            let security = openapi
+                .paths
+                .get_path_operation(path, HttpMethod::Post)
+                .and_then(|operation| operation.security.as_ref())
+                .unwrap();
+            assert_eq!(
+                serde_json::to_value(security).unwrap(),
+                serde_json::json!([{"bearer_auth": []}])
             );
         }
     }

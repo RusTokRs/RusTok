@@ -237,10 +237,10 @@ jobs:
           done
       - name: Default public and unit contracts
         if: matrix.profile == 'shared'
-        run: cargo test --locked -p rustok-test-utils --no-default-features --lib --test contract_surface --test independent_consumer --test response --test fixtures --test events --test calls
+        run: cargo test --locked -p rustok-test-utils --no-default-features --lib --test contract_surface --test independent_consumer --test response --test fixtures --test events --test event_trace --test calls
       - name: Repeat fixture isolation serially
         if: matrix.profile == 'shared'
-        run: cargo test --locked -p rustok-test-utils --no-default-features --test fixtures --test events --test calls -- --test-threads=1
+        run: cargo test --locked -p rustok-test-utils --no-default-features --test fixtures --test events --test event_trace --test calls -- --test-threads=1
       - name: Verify explicit opt-in mock transport fallback
         if: matrix.profile == 'shared'
         shell: bash
@@ -335,8 +335,8 @@ jobs:
           set -euo pipefail
           git rev-parse HEAD
           cargo test --locked -p rustok-test-utils --no-default-features --test postgres_fixture -- --ignored | tee postgres-fixture.log
-          grep -Eq '^running 8 tests$' postgres-fixture.log
-          grep -Eq 'test result: ok\. 8 passed; 0 failed; 0 ignored' postgres-fixture.log
+          grep -Eq '^running 11 tests$' postgres-fixture.log
+          grep -Eq 'test result: ok\. 11 passed; 0 failed; 0 ignored' postgres-fixture.log
 
       - name: Verify isolated Taxonomy journal late-commit fixture
         env:

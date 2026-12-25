@@ -1,8 +1,9 @@
 use crate::catalog::{Rule, rule::*};
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
-use std::fs::{self, File};
-use std::io::{BufRead, BufReader, Read};
+use std::fs;
+use std::io::{self, BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
@@ -79,6 +80,52 @@ fn retain_selected_path<'a>(
     Ok(())
 }
 
+// Cache positive and negative alias resolutions opportunistically. Its
+// byte budget includes each owned key and logical map-record slot;
+// exhaustion disables additional caching, not source resolution.
+fn alias_entry_bytes(path: &Path) -> usize {
+    std::mem::size_of::<(PathBuf, Option<&PathBuf>)>().saturating_add(path.as_os_str().len())
+}
+
+struct AliasCache<'a> {
+    paths: BTreeMap<PathBuf, Option<&'a PathBuf>>,
+    remaining: usize,
+    max_entries: usize,
+}
+
+impl<'a> AliasCache<'a> {
+    fn new(max_entries: usize, bytes: usize) -> Self {
+        Self {
+            paths: BTreeMap::new(),
+            remaining: bytes,
+            max_entries,
+        }
+    }
+
+    fn get(&self, path: &Path) -> Option<Option<&'a PathBuf>> {
+        self.paths.get(path).copied()
+    }
+
+    fn remember(&mut self, path: &Path, resolved: Option<&'a PathBuf>) {
+        if self.paths.len() >= self.max_entries || self.paths.contains_key(path) {
+            return;
+        }
+        if let Some(remaining) = self.remaining.checked_sub(alias_entry_bytes(path)) {
+            self.remaining = remaining;
+            self.paths.insert(path.to_path_buf(), resolved);
+        }
+    }
+}
+
+// Match Path::join semantics while reusing the storage for transient
+// diagnostic paths. Only admitted alias-cache keys need their own copy.
+fn span_lookup_path<'a>(scratch: &'a mut PathBuf, root: &Path, file: &Path) -> &'a Path {
+    scratch.clear();
+    scratch.push(root);
+    scratch.push(file);
+    scratch.as_path()
+}
+
 pub(crate) struct CargoDiagnostics {
     pub build_succeeded: bool,
     by_file: BTreeMap<PathBuf, BTreeMap<ObservationKey, Lint>>,
@@ -86,9 +133,10 @@ pub(crate) struct CargoDiagnostics {
 
 #[derive(Deserialize)]
 #[serde(tag = "reason", rename_all = "kebab-case")]
-enum CargoMessage {
+enum CargoMessage<'a> {
     CompilerMessage {
-        message: Diagnostic,
+        #[serde(borrow)]
+        message: Diagnostic<'a>,
     },
     BuildFinished {
         success: bool,
@@ -97,40 +145,52 @@ enum CargoMessage {
     Other,
 }
 
+// Keep classification-only strings tied to the current JSON record.
+// The retained observation owns its exact lint code independently.
 #[derive(Deserialize)]
-struct Diagnostic {
-    code: Option<Code>,
-    level: String,
-    #[serde(default)]
-    message: String,
-    spans: Vec<Span>,
-    #[serde(default)]
-    children: Vec<DiagnosticChild>,
+struct Diagnostic<'a> {
+    #[serde(borrow)]
+    code: Option<Code<'a>>,
+    #[serde(borrow)]
+    level: Cow<'a, str>,
+    #[serde(default, borrow)]
+    message: Cow<'a, str>,
+    #[serde(borrow)]
+    spans: Vec<Span<'a>>,
+    #[serde(default, borrow)]
+    children: Vec<DiagnosticChild<'a>>,
 }
 
 #[derive(Deserialize)]
-struct DiagnosticChild {
-    message: String,
+struct DiagnosticChild<'a> {
+    #[serde(borrow)]
+    message: Cow<'a, str>,
 }
 
 #[derive(Deserialize)]
-struct Code {
-    code: String,
+struct Code<'a> {
+    #[serde(borrow)]
+    code: Cow<'a, str>,
 }
 
+// Span paths and plain source lines can borrow the current JSON record.
+// Only retained verification witnesses need to outlive that record.
 #[derive(Deserialize)]
-struct Span {
-    file_name: String,
+struct Span<'a> {
+    #[serde(borrow)]
+    file_name: Cow<'a, str>,
     line_start: usize,
     line_end: usize,
     column_start: usize,
     is_primary: bool,
-    text: Vec<SpanLine>,
+    #[serde(borrow)]
+    text: Vec<SpanLine<'a>>,
 }
 
 #[derive(Deserialize)]
-struct SpanLine {
-    text: String,
+struct SpanLine<'a> {
+    #[serde(borrow)]
+    text: Cow<'a, str>,
     #[serde(default)]
     highlight_start: Option<usize>,
     #[serde(default)]
@@ -161,6 +221,19 @@ impl ObservationKey {
     }
 }
 
+// Span verification only needs the source prefix ending at the furthest
+// selected observation. A later-starting span may end earlier, so use
+// the maximum end, not the last key in location order.
+fn source_line_index<'a>(
+    source: &'a str,
+    observations: &BTreeMap<ObservationKey, Lint>,
+) -> Vec<&'a str> {
+    let ends = observations.keys().map(|span| span.line_end);
+    let end = ends.max().unwrap_or(0);
+    let source = source.trim_start_matches('\u{feff}');
+    source.lines().take(end).collect()
+}
+
 // A file group owns its path and map slot independently of its span keys.
 fn file_evidence_bytes(path: &Path) -> usize {
     std::mem::size_of::<PathBuf>()
@@ -180,11 +253,11 @@ struct Lint {
 
 // E0631 is shared by many higher-order functions. Only report the typed
 // String conversion case when rustc attributes the bound to Result::map_err.
-fn string_map_err_mismatch(message: &Diagnostic) -> bool {
+fn string_map_err_mismatch(message: &Diagnostic<'_>) -> bool {
     message.level == "error"
         && message.children.iter().any(|child| {
             matches!(
-                child.message.as_str(),
+                child.message.as_ref(),
                 "required by a bound in `Result::<T, E>::map_err`"
                     | "required by a bound in `std::result::Result::<T, E>::map_err`"
             )
@@ -208,7 +281,7 @@ fn string_map_err_mismatch(message: &Diagnostic) -> bool {
 // particular API's Result origin. Import only exact highlighted call.ok();
 // statements; other unused results and specialized source-rule shapes
 // are deliberately not converted to this failure-review advisory.
-fn unused_option(message: &Diagnostic) -> bool {
+fn unused_option(message: &Diagnostic<'_>) -> bool {
     message
         .message
         .strip_prefix("unused result of type `")
@@ -220,7 +293,7 @@ fn unused_option(message: &Diagnostic) -> bool {
         })
 }
 
-fn highlighted_statement(span: &Span) -> Option<String> {
+fn highlighted_statement(span: &Span<'_>) -> Option<String> {
     if span.text.is_empty() || span.text.len() > 32 {
         return None;
     }
@@ -260,7 +333,7 @@ fn stripped(expression: &syn::Expr) -> Option<&syn::Expr> {
     None
 }
 
-fn checked_unused_option_call_span(span: &Span) -> Result<bool, crate::source::RustParseError> {
+fn checked_unused_option_call_span(span: &Span<'_>) -> Result<bool, crate::source::RustParseError> {
     let Some(source) = highlighted_statement(span) else {
         return Ok(false);
     };
@@ -313,7 +386,7 @@ fn checked_unused_option_call_span(span: &Span) -> Result<bool, crate::source::R
     })
 }
 
-fn lint(code: &str, message: &Diagnostic) -> Option<Lint> {
+fn lint(code: &str, message: &Diagnostic<'_>) -> Option<Lint> {
     Some(match code {
         "E0631" if string_map_err_mismatch(message) => Lint {
             rule: MAP_ERR_STRING_CONVERSION_MISMATCH,
@@ -426,6 +499,48 @@ fn lint(code: &str, message: &Diagnostic) -> Option<Lint> {
     })
 }
 
+// The extra byte detects an over-limit physical record but is not part
+// of the retained JSON buffer. Preserve newline framing, including an
+// exact-size unterminated final record followed by EOF.
+fn read_cargo_record(
+    input: &mut impl BufRead,
+    record: &mut Vec<u8>,
+    limit: usize,
+) -> io::Result<usize> {
+    record.clear();
+    loop {
+        let available = match input.fill_buf() {
+            Ok([]) => return Ok(record.len()),
+            Ok(available) => available,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error),
+        };
+        let remaining = limit - record.len();
+        let available = &available[..available.len().min(remaining.saturating_add(1))];
+        let count = available
+            .iter()
+            .position(|&byte| byte == b'\n')
+            .map_or(available.len(), |index| index + 1);
+        let complete = available[count - 1] == b'\n';
+        let retained = count.min(remaining);
+        let needed = record.len() + retained;
+        if needed > record.capacity() {
+            let capacity = needed.max(record.capacity().saturating_mul(2)).min(limit);
+            record
+                .try_reserve_exact(capacity - record.len())
+                .map_err(io::Error::other)?;
+        }
+        record.extend_from_slice(&available[..retained]);
+        input.consume(count);
+        if count > retained {
+            return Ok(record.len() + 1);
+        }
+        if complete {
+            return Ok(record.len());
+        }
+    }
+}
+
 impl CargoDiagnostics {
     pub(crate) fn read(root: &Path, path: &Path, targets: &[Target]) -> Result<Self, String> {
         Self::read_with_limits(root, path, targets, IMPORT_LIMITS)
@@ -437,11 +552,9 @@ impl CargoDiagnostics {
         targets: &[Target],
         limits: ImportLimits,
     ) -> Result<Self, String> {
-        let input = File::open(path).map_err(|error| format!("{}: {error}", path.display()))?;
-        let metadata = input
-            .metadata()
+        let (input, metadata) = crate::discovery::open_regular_file(path, "Cargo diagnostics")
             .map_err(|error| format!("{}: {error}", path.display()))?;
-        if metadata.is_file() && metadata.len() > limits.capture_bytes as u64 {
+        if metadata.len() > limits.capture_bytes as u64 {
             return Err(format!(
                 "{}: Cargo capture exceeds {} byte limit",
                 path.display(),
@@ -483,12 +596,12 @@ impl CargoDiagnostics {
             .map_err(|error| format!("{}: {error}", target.path.display()))?;
         }
         // Cache resolutions of non-exact span paths across repeated diagnostics.
-        let mut aliases = BTreeMap::new();
+        let mut aliases = AliasCache::new(limits.aliases, limits.alias_bytes);
+        let mut path_scratch = PathBuf::new();
         let mut by_file: BTreeMap<PathBuf, BTreeMap<ObservationKey, Lint>> = BTreeMap::new();
         let mut build_succeeded = None;
         let mut retained_observations = 0;
         let mut retained_evidence_bytes = 0;
-        let mut cached_alias_bytes = 0;
         let mut input = BufReader::new(input.take(limits.capture_bytes as u64 + 1));
         let mut record = Vec::new();
         let mut line_number = 0;
@@ -499,13 +612,11 @@ impl CargoDiagnostics {
             let invalid = |error: &dyn std::fmt::Display| {
                 format!("{}:{line_number}: {error}", path.display())
             };
-            record.clear();
             // Consume at most the tighter remaining budget plus one
             // byte, including ignored and blank records. Metadata alone
             // cannot account for a capture that grows while being read.
-            let bytes = (&mut input)
-                .take(limits.record_bytes.min(remaining_capture_bytes) as u64 + 1)
-                .read_until(b'\n', &mut record)
+            let limit = limits.record_bytes.min(remaining_capture_bytes);
+            let bytes = read_cargo_record(&mut input, &mut record, limit)
                 .map_err(|error| invalid(&error))?;
             if bytes == 0 {
                 break;
@@ -547,28 +658,24 @@ impl CargoDiagnostics {
                     let Some(Code { code }) = &message.code else {
                         continue;
                     };
-                    if !matches!(message.level.as_str(), "error" | "warning") {
+                    if !matches!(message.level.as_ref(), "error" | "warning") {
                         continue;
                     }
+                    let code = code.as_ref();
                     let Some(lint) = lint(code, &message) else {
                         continue;
                     };
                     for span in message.spans.into_iter().filter(|span| span.is_primary) {
-                        let span_path = root.join(&span.file_name);
-                        let target = selected.get(&span_path).copied().or_else(|| {
-                            if let Some(cached) = aliases.get(&span_path) {
-                                return *cached;
+                        let file = Path::new(span.file_name.as_ref());
+                        let span_path = span_lookup_path(&mut path_scratch, root, file);
+                        let target = selected.get(span_path).copied().or_else(|| {
+                            if let Some(cached) = aliases.get(span_path) {
+                                return cached;
                             }
-                            let resolved = fs::canonicalize(&span_path)
+                            let resolved = fs::canonicalize(span_path)
                                 .ok()
                                 .and_then(|canonical| selected.get(&canonical).copied());
-                            let bytes = span_path.as_os_str().len();
-                            if aliases.len() < limits.aliases
-                                && bytes <= limits.alias_bytes - cached_alias_bytes
-                            {
-                                cached_alias_bytes += bytes;
-                                aliases.insert(span_path, resolved);
-                            }
+                            aliases.remember(span_path, resolved);
                             resolved
                         });
                         let Some(target) = target else { continue };
@@ -581,9 +688,13 @@ impl CargoDiagnostics {
                         let key = ObservationKey {
                             line_start: span.line_start,
                             column_start: span.column_start,
-                            code: code.clone(),
+                            code: code.to_owned(),
                             line_end: span.line_end,
-                            text: span.text.into_iter().map(|line| line.text).collect(),
+                            text: span
+                                .text
+                                .into_iter()
+                                .map(|line| line.text.into_owned())
+                                .collect(),
                         };
                         // Borrow the existing file key for duplicate checks.
                         // Charge its owned path and map slot only on first use,
@@ -635,9 +746,14 @@ impl CargoDiagnostics {
         let Some(observations) = self.by_file.get(path) else {
             return Ok(Vec::new());
         };
-        let lines: Vec<_> = source.trim_start_matches('\u{feff}').lines().collect();
+        let lines = source_line_index(source, observations);
         let file = crate::source::report_path(path);
-        let mut findings = BTreeMap::new();
+        // ObservationKey's ordering begins with line, column and lint
+        // code, so all spans for one report location are consecutive.
+        // Emit directly in that order, remembering the last admitted
+        // location instead of building a second ordered map of findings.
+        let mut findings = Vec::new();
+        let mut last_location = None;
         let mut remaining = limit;
         let mut exhausted = false;
         for (span, lint) in observations {
@@ -666,11 +782,10 @@ impl CargoDiagnostics {
             if exhausted {
                 continue;
             }
-            let std::collections::btree_map::Entry::Vacant(entry) =
-                findings.entry((span.line_start, span.column_start, code.as_str()))
-            else {
+            let location = (span.line_start, span.column_start, code.as_str());
+            if last_location == Some(location) {
                 continue;
-            };
+            }
             let content = line.trim();
             let bytes = crate::hygiene::finding_bytes(&file, content, lint.message, Some(lint.fix))
                 .saturating_add(code.len());
@@ -690,7 +805,8 @@ impl CargoDiagnostics {
                     column: span.column_start,
                 }
             };
-            entry.insert(Finding {
+            last_location = Some(location);
+            findings.push(Finding {
                 pattern_id: lint.rule.id(),
                 rule_name: lint.name,
                 severity: lint.severity,
@@ -708,7 +824,7 @@ impl CargoDiagnostics {
                 "{file}: imported finding evidence exceeds {limit} byte budget"
             ));
         }
-        Ok(findings.into_values().collect())
+        Ok(findings)
     }
 }
 
@@ -716,8 +832,149 @@ impl CargoDiagnostics {
 mod tests {
     use super::*;
 
-    fn unused_option_call_span(span: &Span) -> bool {
+    fn unused_option_call_span(span: &Span<'_>) -> bool {
         checked_unused_option_call_span(span).unwrap_or_else(|error| panic!("{error}"))
+    }
+
+    #[test]
+    fn cargo_message_borrows_classification_strings_and_preserves_defaults() {
+        let plain = r#"{"reason":"compiler-message","message":{"code":{"code":"E0631"},"level":"error","message":"type mismatch","spans":[],"children":[{"message":"required by a bound in `Result::<T, E>::map_err`"},{"message":"found function signature `fn(String) -> String`"}]}}"#;
+        let decoded: CargoMessage<'_> = serde_json::from_str(plain).unwrap();
+        let CargoMessage::CompilerMessage { message } = decoded else {
+            panic!("expected compiler message");
+        };
+        let code = message.code.as_ref().unwrap();
+        assert!(matches!(&code.code, Cow::Borrowed("E0631")));
+        assert!(matches!(&message.level, Cow::Borrowed("error")));
+        assert!(matches!(&message.message, Cow::Borrowed("type mismatch")));
+        assert!(matches!(&message.children[0].message, Cow::Borrowed(_)));
+        assert!(lint(code.code.as_ref(), &message).is_some());
+
+        let escaped = plain
+            .replace("E0631", r"E\u0030631")
+            .replace("error", r"\u0065rror")
+            .replace("type mismatch", r"type\u0020mismatch")
+            .replace("required by", r"required\u0020by");
+        let decoded: CargoMessage<'_> = serde_json::from_str(&escaped).unwrap();
+        let CargoMessage::CompilerMessage { message } = decoded else {
+            panic!("expected compiler message");
+        };
+        let code = message.code.as_ref().unwrap();
+        assert!(matches!(&code.code, Cow::Owned(_)));
+        assert!(matches!(&message.level, Cow::Owned(_)));
+        assert!(matches!(&message.message, Cow::Owned(_)));
+        assert!(matches!(&message.children[0].message, Cow::Owned(_)));
+        assert_eq!(code.code, "E0631");
+        assert_eq!(message.message, "type mismatch");
+        assert!(lint(code.code.as_ref(), &message).is_some());
+
+        let minimal = r#"{"reason":"compiler-message","message":{"level":"warning","spans":[]}}"#;
+        let decoded: CargoMessage<'_> = serde_json::from_str(minimal).unwrap();
+        let CargoMessage::CompilerMessage { message } = decoded else {
+            panic!("expected compiler message");
+        };
+        assert!(message.code.is_none());
+        assert!(message.message.is_empty());
+        assert!(message.children.is_empty());
+
+        let wrong_type = plain.replace(r#""code":"E0631""#, r#""code":42"#);
+        assert!(serde_json::from_str::<CargoMessage<'_>>(&wrong_type).is_err());
+    }
+
+    #[test]
+    fn cargo_message_borrows_plain_span_strings_and_decodes_escaped_strings() {
+        let plain = r#"{"reason":"compiler-message","message":{"code":null,"level":"warning","spans":[{"file_name":"src/main.rs","line_start":1,"line_end":1,"column_start":1,"is_primary":true,"text":[{"text":"let x = 1;"}]}]}}"#;
+        let decoded: CargoMessage<'_> = serde_json::from_str(plain).unwrap();
+        let CargoMessage::CompilerMessage { message } = decoded else {
+            panic!("expected compiler message");
+        };
+        let span = &message.spans[0];
+        assert!(matches!(&span.file_name, Cow::Borrowed("src/main.rs")));
+        assert!(matches!(&span.text[0].text, Cow::Borrowed("let x = 1;")));
+
+        let escaped = plain
+            .replace("src/main.rs", r"src\/main.rs")
+            .replace("let x = 1;", r"let \u0078 = 1;");
+        let decoded: CargoMessage<'_> = serde_json::from_str(&escaped).unwrap();
+        let CargoMessage::CompilerMessage { mut message } = decoded else {
+            panic!("expected compiler message");
+        };
+        let span = &message.spans[0];
+        assert!(matches!(&span.file_name, Cow::Owned(_)));
+        assert!(matches!(&span.text[0].text, Cow::Owned(_)));
+        assert_eq!(span.file_name, "src/main.rs");
+        assert_eq!(span.text[0].text, "let x = 1;");
+        let owned = message.spans.pop().unwrap().text;
+        let text = owned.into_iter().next().unwrap().text.into_owned();
+        drop(message);
+        drop(escaped);
+        assert_eq!(text, "let x = 1;");
+
+        let wrong_type = plain.replace(r#""text":"let x = 1;""#, r#""text":1"#);
+        assert!(serde_json::from_str::<CargoMessage<'_>>(&wrong_type).is_err());
+    }
+
+    #[test]
+    fn cargo_import_requires_regular_capture_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let path = root.join("capture.jsonl");
+        fs::write(&path, br#"{"reason":"build-finished","success":true}"#).unwrap();
+        let admitted = CargoDiagnostics::read(root, &path, &[]).unwrap();
+        assert!(admitted.build_succeeded);
+
+        let directory = root.join("directory");
+        fs::create_dir(&directory).unwrap();
+        let error = CargoDiagnostics::read(root, &directory, &[]).err().unwrap();
+        assert!(error.contains("expected a regular Cargo diagnostics file"));
+
+        #[cfg(unix)]
+        {
+            let alias = root.join("alias.jsonl");
+            std::os::unix::fs::symlink(&path, &alias).unwrap();
+            let admitted = CargoDiagnostics::read(root, &alias, &[]).unwrap();
+            assert!(admitted.build_succeeded);
+
+            let socket = root.join("socket.jsonl");
+            let _listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+            let error = CargoDiagnostics::read(root, &socket, &[]).err().unwrap();
+            assert!(error.contains("expected a regular Cargo diagnostics file"));
+        }
+    }
+
+    #[test]
+    fn cargo_record_buffer_caps_growth_and_does_not_retain_probe_byte() {
+        let capture = format!("{}\n\n{}tail", "a".repeat(16), "b".repeat(18));
+        let mut input = BufReader::with_capacity(3, io::Cursor::new(capture.as_bytes()));
+        let mut record = Vec::new();
+        assert_eq!(read_cargo_record(&mut input, &mut record, 17).unwrap(), 17);
+        assert_eq!(record, format!("{}\n", "a".repeat(16)).into_bytes());
+        assert!(record.capacity() <= 17);
+        let pointer = record.as_ptr();
+
+        assert_eq!(read_cargo_record(&mut input, &mut record, 17).unwrap(), 1);
+        assert_eq!(record, b"\n");
+        assert_eq!(record.as_ptr(), pointer);
+        assert_eq!(read_cargo_record(&mut input, &mut record, 17).unwrap(), 18);
+        assert_eq!(record, vec![b'b'; 17]);
+        assert!(record.capacity() <= 17);
+        assert_eq!(read_cargo_record(&mut input, &mut record, 17).unwrap(), 4);
+        assert_eq!(record, b"tail");
+        assert_eq!(read_cargo_record(&mut input, &mut record, 17).unwrap(), 0);
+        assert!(record.is_empty());
+
+        let mut input = io::Cursor::new(b"abc");
+        let mut record = Vec::new();
+        assert_eq!(read_cargo_record(&mut input, &mut record, 3).unwrap(), 3);
+        assert_eq!(record, b"abc");
+        assert!(record.capacity() <= 3);
+
+        let mut input = io::Cursor::new(b"\n");
+        let mut record = Vec::new();
+        assert_eq!(read_cargo_record(&mut input, &mut record, 0).unwrap(), 1);
+        assert!(record.is_empty());
+        assert_eq!(record.capacity(), 0);
+        assert_eq!(read_cargo_record(&mut input, &mut record, 0).unwrap(), 0);
     }
 
     #[test]
@@ -777,6 +1034,101 @@ mod tests {
             .unwrap()
             .contains("capture.jsonl:4: Cargo capture exceeds")
         );
+    }
+
+    #[test]
+    fn cargo_span_lookup_reuses_relative_storage_and_retains_only_cached_keys() {
+        let root = Path::new("workspace");
+        let target = PathBuf::from("source.rs");
+        let mut scratch = PathBuf::with_capacity(root.as_os_str().len() + 256);
+        let first = root.join("nested/../source.rs");
+        let mut cache = AliasCache::new(1, alias_entry_bytes(&first));
+        let path = span_lookup_path(&mut scratch, root, Path::new("nested/../source.rs"));
+        assert_eq!(path, first);
+        let pointer = path.as_os_str().as_encoded_bytes().as_ptr();
+        cache.remember(path, Some(&target));
+        let path = span_lookup_path(&mut scratch, root, Path::new("other/日本語.rs"));
+        assert_eq!(path, root.join("other/日本語.rs"));
+        assert_eq!(path.as_os_str().as_encoded_bytes().as_ptr(), pointer);
+        cache.remember(path, None);
+        assert_eq!(cache.remaining, 0);
+        assert_eq!(cache.get(path), None);
+        assert_eq!(cache.get(&first), Some(Some(&target)));
+
+        let dir = tempfile::tempdir().unwrap();
+        let absolute = dir.path().join("absolute.rs");
+        for file in [absolute, PathBuf::from(""), target.clone()] {
+            let expected = root.join(&file);
+            assert_eq!(span_lookup_path(&mut scratch, root, &file), expected);
+        }
+    }
+
+    #[test]
+    fn cargo_alias_cache_accounts_paths_and_slots_without_changing_resolution() {
+        let first = PathBuf::from("first/alias.rs");
+        let second = PathBuf::from("second/alias.rs");
+        let target = PathBuf::from("source.rs");
+        let first_bytes = alias_entry_bytes(&first);
+        let second_bytes = alias_entry_bytes(&second);
+        let mut cache = AliasCache::new(2, first_bytes + second_bytes);
+        cache.remember(&first, Some(&target));
+        assert_eq!(cache.remaining, second_bytes);
+        cache.remember(&first, None);
+        assert_eq!(cache.remaining, second_bytes);
+        assert_eq!(cache.get(&first), Some(Some(&target)));
+        cache.remember(&second, None);
+        assert_eq!(cache.remaining, 0);
+        assert_eq!(cache.get(&second), Some(None));
+        cache.remember(Path::new("extra.rs"), Some(&target));
+        assert_eq!(cache.paths.len(), 2);
+
+        let mut too_small = AliasCache::new(2, first_bytes - 1);
+        too_small.remember(&first, Some(&target));
+        assert_eq!(too_small.get(&first), None);
+        let mut count_limited = AliasCache::new(1, first_bytes + second_bytes);
+        count_limited.remember(&first, Some(&target));
+        count_limited.remember(&second, None);
+        assert_eq!(count_limited.get(&second), None);
+        assert_eq!(count_limited.remaining, second_bytes);
+
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir(root.join("nested")).unwrap();
+        fs::write(root.join(&target), "// example").unwrap();
+        let targets = [Target {
+            path: target.clone(),
+            blob: None,
+        }];
+        let record = serde_json::json!({
+            "reason": "compiler-message",
+            "message": {
+                "code": {"code": "clippy::cast_possible_truncation"},
+                "level": "warning",
+                "spans": [{
+                    "file_name": "nested/../source.rs",
+                    "line_start": 1, "line_end": 1, "column_start": 1,
+                    "is_primary": true, "text": [{"text": "// example"}]
+                }]
+            }
+        });
+        let capture = format!(
+            "{record}\n{record}\n{}",
+            r#"{"reason":"build-finished","success":true}"#
+        );
+        let path = root.join("capture.jsonl");
+        let uncached = ImportLimits {
+            alias_bytes: 0,
+            ..IMPORT_LIMITS
+        };
+        let read = |limits| {
+            CargoDiagnostics::read_capture(root, &path, &targets, limits, capture.as_bytes())
+                .unwrap()
+                .findings(&target, "// example")
+                .unwrap()
+        };
+        let normal = read(IMPORT_LIMITS);
+        assert_eq!(normal.len(), 1);
+        assert_eq!(read(uncached), normal);
     }
 
     #[test]
@@ -1015,13 +1367,59 @@ mod tests {
     }
 
     #[test]
+    fn cargo_source_line_index_stops_at_furthest_observation_end() {
+        let path = PathBuf::from("selected.rs");
+        let code = "clippy::cast_possible_truncation";
+        let diagnostic = Diagnostic {
+            code: None,
+            level: Cow::Borrowed("warning"),
+            message: Cow::Borrowed(""),
+            spans: Vec::new(),
+            children: Vec::new(),
+        };
+        let lint = lint(code, &diagnostic).unwrap();
+        let key = |line_start, line_end, text: &[&str]| ObservationKey {
+            code: code.to_owned(),
+            line_start,
+            line_end,
+            column_start: 1,
+            text: text.iter().map(|line| (*line).to_owned()).collect(),
+        };
+        let prefix = "\u{feff}// 日本語\r\n// two\r\n// three\n";
+        let source = format!("{prefix}{}", "// trailing text\n".repeat(10_000));
+        let observations = BTreeMap::from([
+            (key(1, 3, &["// 日本語", "// two", "// three"]), lint),
+            (key(2, 2, &["// two"]), lint),
+        ]);
+        let index = source_line_index(&source, &observations);
+        assert_eq!(index, ["// 日本語", "// two", "// three"]);
+        assert!(source_line_index(&source, &BTreeMap::new()).is_empty());
+
+        let mut diagnostics = CargoDiagnostics {
+            build_succeeded: true,
+            by_file: BTreeMap::from([(path.clone(), observations)]),
+        };
+        let findings = diagnostics.findings(&path, &source).unwrap();
+        assert_eq!(findings.len(), 2);
+        assert_eq!(findings[0].line, 1);
+        assert_eq!(findings[1].line, 2);
+
+        let observations = diagnostics.by_file.get_mut(&path).unwrap();
+        observations.insert(key(3, usize::MAX, &["// three"]), lint);
+        let index = source_line_index(prefix, observations);
+        assert_eq!(index, ["// 日本語", "// two", "// three"]);
+        let error = diagnostics.findings(&path, prefix).unwrap_err();
+        assert!(error.contains("diagnostic span does not match selected source"));
+    }
+
+    #[test]
     fn imported_finding_budget_charges_rendered_path_and_deduplicates_verified_spans() {
         let path = PathBuf::from("long-directory".repeat(100)).join("selected.rs");
         let code = "clippy::cast_possible_truncation";
         let diagnostic = Diagnostic {
             code: None,
-            level: "warning".to_owned(),
-            message: String::new(),
+            level: Cow::Borrowed("warning"),
+            message: Cow::Borrowed(""),
             spans: Vec::new(),
             children: Vec::new(),
         };
@@ -1062,6 +1460,30 @@ mod tests {
             .get_mut(&path)
             .unwrap()
             .insert(key(1, 2, &["// x"]), lint);
+        let mut other_code = key(1, 1, &["// x"]);
+        other_code.code = "clippy::cast_possible_wrap".to_owned();
+        diagnostics
+            .by_file
+            .get_mut(&path)
+            .unwrap()
+            .insert(other_code, lint);
+        let expanded = diagnostics.findings(&path, source).unwrap();
+        assert_eq!(expanded.len(), 3);
+        let positions: Vec<_> = expanded
+            .iter()
+            .map(|finding| match &finding.evidence {
+                Evidence::Clippy { code, column } => (finding.line, *column, code.as_str()),
+                _ => panic!("expected Clippy evidence"),
+            })
+            .collect();
+        assert_eq!(
+            positions,
+            [
+                (1, 1, "clippy::cast_possible_truncation"),
+                (1, 1, "clippy::cast_possible_wrap"),
+                (1, 2, "clippy::cast_possible_truncation"),
+            ]
+        );
         assert!(
             diagnostics
                 .findings_with_limit(&path, source, exact)
@@ -1081,9 +1503,9 @@ mod tests {
         );
     }
 
-    fn span(lines: &[&str], ranges: &[(usize, usize)]) -> Span {
+    fn span<'a>(lines: &[&'a str], ranges: &[(usize, usize)]) -> Span<'a> {
         Span {
-            file_name: "src/main.rs".to_owned(),
+            file_name: Cow::Borrowed("src/main.rs"),
             line_start: 1,
             line_end: lines.len(),
             column_start: ranges.first().map_or(0, |(start, _)| *start),
@@ -1092,7 +1514,7 @@ mod tests {
                 .iter()
                 .zip(ranges)
                 .map(|(text, (start, end))| SpanLine {
-                    text: (*text).to_owned(),
+                    text: Cow::Borrowed(*text),
                     highlight_start: Some(*start),
                     highlight_end: Some(*end),
                 })
@@ -1104,10 +1526,10 @@ mod tests {
     fn unused_results_import_requires_option_and_exact_discarded_ok_span() {
         let message = |ty: &str| Diagnostic {
             code: Some(Code {
-                code: "unused_results".to_owned(),
+                code: Cow::Borrowed("unused_results"),
             }),
-            level: "warning".to_owned(),
-            message: format!("unused result of type `{ty}`"),
+            level: Cow::Borrowed("warning"),
+            message: Cow::Owned(format!("unused result of type `{ty}`")),
             spans: Vec::new(),
             children: Vec::new(),
         };

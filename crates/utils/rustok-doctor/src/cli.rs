@@ -444,9 +444,10 @@ impl ManifestContextBudget {
     }
 }
 
-fn manifest_context_bytes(path: &Path, dependencies: &BTreeSet<String>) -> usize {
+fn manifest_context_bytes(directory: &Path, dependencies: &BTreeSet<String>) -> usize {
+    let entry = std::mem::size_of::<(PathBuf, BTreeSet<String>)>();
     dependencies.iter().fold(
-        std::mem::size_of::<(PathBuf, BTreeSet<String>)>().saturating_add(path.as_os_str().len()),
+        entry.saturating_add(directory.as_os_str().len()),
         |bytes, dependency| {
             bytes
                 .saturating_add(std::mem::size_of::<String>())
@@ -467,6 +468,8 @@ fn load_dev_only_crates_by_manifest<'a>(
         return Ok(BTreeMap::new());
     }
     let mut reader = discovery::SourceReader::new(root);
+    // Retain successful contexts by their directory, so repeated lookups
+    // can use borrowed ancestor paths without constructing Cargo.toml names.
     let mut manifests = BTreeMap::new();
     // Every directory is already a slice of an admitted target path. Keep
     // borrowed keys during loading rather than cloning a Cargo.toml path
@@ -474,6 +477,9 @@ fn load_dev_only_crates_by_manifest<'a>(
     let mut absent = BTreeSet::<&Path>::new();
     let mut absent_bytes = 0;
     let result = (|| -> Result<(), String> {
+        // The lookup path is temporary. Retain one reusable allocation
+        // for all currently uncached directories in this snapshot.
+        let mut path = PathBuf::new();
         for target in targets {
             let mut dir = target.path.parent();
             while let Some(current) = dir {
@@ -481,10 +487,12 @@ fn load_dev_only_crates_by_manifest<'a>(
                     dir = current.parent();
                     continue;
                 }
-                let path = current.join("Cargo.toml");
-                if manifests.contains_key(&path) {
+                if manifests.contains_key(current) {
                     break;
                 }
+                path.clear();
+                path.push(current);
+                path.push("Cargo.toml");
                 let content = match manifest_blobs {
                     Some(tree) => tree
                         .get(&path)
@@ -495,8 +503,8 @@ fn load_dev_only_crates_by_manifest<'a>(
                 if let Some(content) = content {
                     let dev_only = parse_dev_only_crates(&content)
                         .map_err(|error| format!("{}: {error}", path.display()))?;
-                    budget.reserve(&path, manifest_context_bytes(&path, &dev_only))?;
-                    manifests.insert(path, dev_only);
+                    budget.reserve(&path, manifest_context_bytes(current, &dev_only))?;
+                    manifests.insert(current.to_path_buf(), dev_only);
                     break;
                 }
                 // Only working-tree absence costs a filesystem lookup.
@@ -536,15 +544,10 @@ fn dev_only_crates_for_target<'a>(
     if manifests.is_empty() {
         return None;
     }
-    let mut dir = target_path.parent();
-    while let Some(current) = dir {
-        let candidate = current.join("Cargo.toml");
-        if let Some(crates) = manifests.get(&candidate) {
-            return Some(crates);
-        }
-        dir = current.parent();
-    }
-    None
+    target_path
+        .ancestors()
+        .skip(1)
+        .find_map(|dir| manifests.get(dir))
 }
 
 struct ScannedFile {
@@ -1437,16 +1440,6 @@ fn validate_outputs(
     if options.csv.is_none() && options.markdown.is_none() && options.patch.is_none() {
         return Ok(());
     }
-    let mut sources = BTreeSet::new();
-    for target in targets {
-        let path = root.join(&target.path);
-        if path.exists() || path.parent().is_some_and(Path::exists) {
-            sources.insert(output_identity(&path)?);
-        }
-    }
-    if let Some(path) = &options.cargo_diagnostics {
-        sources.insert(output_identity(&root.join(path))?);
-    }
     let git_paths = git_output_paths(root)?;
     let tracked_root = if git_paths.is_empty() {
         None
@@ -1454,7 +1447,7 @@ fn validate_outputs(
         Some(fs::canonicalize(root).map_err(|error| format!("{}: {error}", root.display()))?)
     };
     let mut tracked_candidates = BTreeSet::new();
-    let mut outputs = BTreeSet::new();
+    let mut outputs = BTreeMap::new();
     for path in [&options.csv, &options.markdown, &options.patch]
         .into_iter()
         .flatten()
@@ -1555,12 +1548,34 @@ fn validate_outputs(
                 }
             }
         }
-        if sources.contains(&identity) || !outputs.insert(identity) {
+        if outputs.insert(identity, path.as_path()).is_some() {
             return Err(format!(
                 "output path conflicts with another output, scanned source, or Cargo diagnostics input: {}",
                 path.display()
             ));
         }
+    }
+    // Only three destinations can be requested. Compare each input's
+    // resolved identity against those destinations and release it before
+    // checking the next input, rather than retaining a second source map.
+    let check_input = |input: &Path| -> Result<(), String> {
+        let identity = output_identity(input)?;
+        if let Some(path) = outputs.get(&identity) {
+            return Err(format!(
+                "output path conflicts with another output, scanned source, or Cargo diagnostics input: {}",
+                path.display()
+            ));
+        }
+        Ok(())
+    };
+    for target in targets {
+        let path = root.join(&target.path);
+        if path.exists() || path.parent().is_some_and(Path::exists) {
+            check_input(&path)?;
+        }
+    }
+    if let Some(path) = &options.cargo_diagnostics {
+        check_input(&root.join(path))?;
     }
     if !tracked_candidates.is_empty() {
         // Use one bounded list of literal paths, not an entire index walk
@@ -1893,8 +1908,8 @@ mod scan_worker_tests {
     #[test]
     fn manifest_context_budget_shares_snapshots_and_releases_negative_cache() {
         use super::{
-            ManifestContextBudget, discovery, load_dev_only_crates_by_manifest,
-            manifest_context_bytes,
+            ManifestContextBudget, dev_only_crates_for_target, discovery,
+            load_dev_only_crates_by_manifest, manifest_context_bytes,
         };
         use std::collections::{BTreeMap, BTreeSet};
         use std::path::{Path, PathBuf};
@@ -1912,11 +1927,16 @@ mod scan_worker_tests {
         });
         let manifest = PathBuf::from("Cargo.toml");
         let expected = BTreeSet::from(["foo_bar".to_owned()]);
-        let positive = manifest_context_bytes(&manifest, &expected);
+        let directory = PathBuf::new();
+        let positive = manifest_context_bytes(&directory, &expected);
         let negative = std::mem::size_of::<&Path>();
         let mut budget = ManifestContextBudget::new(positive * 2 + negative);
         let current = load_dev_only_crates_by_manifest(root, &targets, None, &mut budget).unwrap();
-        assert_eq!(current[&manifest], expected);
+        assert_eq!(current[&directory], expected);
+        assert_eq!(
+            dev_only_crates_for_target(Path::new("src/a.rs"), &current),
+            Some(&expected)
+        );
         assert_eq!(budget.remaining, positive + negative);
         let mut exact_working = ManifestContextBudget::new(positive + negative);
         let working =
@@ -1953,6 +1973,41 @@ mod scan_worker_tests {
         .unwrap();
         assert_eq!(snapshot, current);
         assert_eq!(exact.remaining, 0);
+        let nested = BTreeMap::from([
+            (directory, expected.clone()),
+            (PathBuf::from("src"), BTreeSet::new()),
+        ]);
+        assert!(
+            dev_only_crates_for_target(Path::new("src/deep/a.rs"), &nested)
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            dev_only_crates_for_target(Path::new("src-other/a.rs"), &nested),
+            Some(&expected)
+        );
+        std::fs::create_dir_all(root.join("child/deep")).unwrap();
+        std::fs::write(
+            root.join("child/Cargo.toml"),
+            "[dev-dependencies]\nchild-helper = \"1\"",
+        )
+        .unwrap();
+        let mixed_targets =
+            ["child/deep/a.rs", "src/a.rs", "child/deep/b.rs"].map(|path| discovery::Target {
+                path: PathBuf::from(path),
+                blob: None,
+            });
+        let mut mixed_budget = ManifestContextBudget::new(4096);
+        let mixed = load_dev_only_crates_by_manifest(root, &mixed_targets, None, &mut mixed_budget)
+            .unwrap();
+        assert_eq!(
+            dev_only_crates_for_target(Path::new("child/deep/a.rs"), &mixed),
+            Some(&BTreeSet::from(["child_helper".to_owned()]))
+        );
+        assert_eq!(
+            dev_only_crates_for_target(Path::new("src/a.rs"), &mixed),
+            Some(&expected)
+        );
         assert!(
             load_dev_only_crates_by_manifest(root, &targets, Some(&BTreeMap::new()), &mut exact)
                 .unwrap()

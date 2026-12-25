@@ -581,7 +581,7 @@ async fn run_event_forwarder_with_receiver(
 pub fn transactional_event_bus_from_context(ctx: &ServerRuntimeContext) -> TransactionalEventBus {
     tracing::debug!("Resolving TransactionalEventBus from ServerRuntimeContext");
     shared_event_transport(ctx)
-        .map(TransactionalEventBus::new)
+        .map(TransactionalEventBus::new_strict)
         .unwrap_or_else(TransactionalEventBus::read_only)
 }
 

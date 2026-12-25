@@ -4,8 +4,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use super::{
-    MAX_PATH_SELECTION_BYTES, SelectionBudget, SourceReader, Target, git, is_rust_file,
-    manifest_context, nul_records, path_from_bytes, reject_unmerged,
+    MAX_PATH_SELECTION_BYTES, SelectionBudget, SourceReader, Target, borrowed_git_path, git,
+    is_rust_file, manifest_context, nul_records, reject_unmerged,
 };
 
 pub(crate) fn staged(root: &Path, include_manifest_context: bool) -> Result<Vec<Target>, String> {
@@ -30,9 +30,9 @@ pub(crate) fn staged(root: &Path, include_manifest_context: bool) -> Result<Vec<
     {
         let mut records = nul_records(&data)?;
         while let Some(record) = records.next() {
-            let path = path_from_bytes(records.next().ok_or("invalid Git index diff")?)?;
+            let path = borrowed_git_path(records.next().ok_or("invalid Git index diff")?)?;
             let manifest = include_manifest_context && path.ends_with("Cargo.toml");
-            if !manifest && !is_rust_file(&path) {
+            if !manifest && !is_rust_file(path) {
                 continue;
             }
             let metadata = index_metadata(record)?;
@@ -67,7 +67,7 @@ pub(crate) fn staged(root: &Path, include_manifest_context: bool) -> Result<Vec<
                 let new_regular = regular(new_mode);
                 let changed = if old_regular && new_regular {
                     let target = |blob: &str| Target {
-                        path: path.clone(),
+                        path: path.to_path_buf(),
                         blob: Some(blob.to_owned()),
                     };
                     let old = manifest_context(&mut reader, &target(old_blob))?;
@@ -106,13 +106,13 @@ pub(crate) fn staged(root: &Path, include_manifest_context: bool) -> Result<Vec<
 fn insert_target(
     budget: &mut SelectionBudget,
     targets: &mut BTreeMap<PathBuf, String>,
-    path: PathBuf,
+    path: &Path,
     blob: &str,
 ) -> Result<(), String> {
-    // The map key becomes the final Target path. Do not retain a second
-    // copy of long shared prefixes merely to sort/deduplicate the selection.
-    budget.reserve_target(&path, blob.len())?;
-    targets.insert(path, blob.to_owned());
+    // Copy the borrowed path only after admission. The map key becomes
+    // the final Target path, without a second owned sorting key.
+    budget.reserve_target(path, blob.len())?;
+    targets.insert(path.to_path_buf(), blob.to_owned());
     Ok(())
 }
 
@@ -121,12 +121,13 @@ fn index_metadata(bytes: &[u8]) -> Result<&str, String> {
         .map_err(|error| format!("invalid UTF-8 in Git index metadata: {error}"))
 }
 
-fn index_record(record: &[u8]) -> Result<(&[u8], PathBuf), String> {
+fn index_record(record: &[u8]) -> Result<(&[u8], &Path), String> {
     let separator = record
         .iter()
         .position(|byte| *byte == b'\t')
         .ok_or("invalid Git index record")?;
-    let path = path_from_bytes(&record[separator + 1..])?;
+    // Borrow fields from the complete capture until a target is retained.
+    let path = borrowed_git_path(&record[separator + 1..])?;
     Ok((&record[..separator], path))
 }
 
@@ -144,7 +145,7 @@ fn expand_staged_manifest_targets(
     let under_affected = |path: &Path| path.ancestors().skip(1).any(|dir| affected.contains(dir));
     for record in nul_records(&entries)? {
         let (metadata_bytes, path) = index_record(record)?;
-        if !path.ends_with("Cargo.toml") || !under_affected(&path) {
+        if !path.ends_with("Cargo.toml") || !under_affected(path) {
             continue;
         }
         let metadata = index_metadata(metadata_bytes)?;
@@ -166,14 +167,14 @@ fn expand_staged_manifest_targets(
     }
     for record in nul_records(&entries)? {
         let (metadata_bytes, path) = index_record(record)?;
-        if !is_rust_file(&path) || !under_affected(&path) {
+        if !is_rust_file(path) || !under_affected(path) {
             continue;
         }
         let metadata = index_metadata(metadata_bytes)?;
         let mut fields = metadata.split_ascii_whitespace();
         match (fields.next(), fields.next(), fields.next(), fields.next()) {
             (Some("100644" | "100755"), Some(blob), Some("0"), None) => {
-                if !targets.contains_key(&path)
+                if !targets.contains_key(path)
                     && path
                         .ancestors()
                         .skip(1)
@@ -239,11 +240,11 @@ pub(crate) fn staged_manifests(
         let mut fields = metadata.split_ascii_whitespace();
         match (fields.next(), fields.next(), fields.next(), fields.next()) {
             (Some("100644" | "100755"), Some(blob), Some("0"), None) => {
-                budget.reserve_target_entry(&path, blob)?;
+                budget.reserve_target_entry(path, blob)?;
                 manifests.insert(
-                    path.clone(),
+                    path.to_path_buf(),
                     Target {
-                        path,
+                        path: path.to_path_buf(),
                         blob: Some(blob.to_owned()),
                     },
                 );
@@ -266,6 +267,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn index_records_borrow_paths_and_preserve_literal_bytes() {
+        let record = b"100644 deadbeef 0\tnested/file.rs";
+        let (metadata, path) = index_record(record).unwrap();
+        assert_eq!(metadata, b"100644 deadbeef 0");
+        assert_eq!(path, Path::new("nested/file.rs"));
+        assert_eq!(metadata.as_ptr(), record.as_ptr());
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStrExt;
+            let bytes = path.as_os_str().as_bytes();
+            assert_eq!(bytes.as_ptr(), record[metadata.len() + 1..].as_ptr());
+            let (_, unusual) = index_record(b"100644 deadbeef 0\tnested/\xff.rs").unwrap();
+            assert_eq!(unusual.as_os_str().as_bytes(), b"nested/\xff.rs");
+        }
+        assert!(index_record(b"100644 deadbeef 0").is_err());
+    }
+
+    #[test]
     fn staged_budget_charges_owned_record_and_unique_boundaries_before_insertion() {
         let path = Path::new("nested/source.rs");
         let dir = Path::new("nested");
@@ -277,17 +296,17 @@ mod tests {
         let mut targets = BTreeMap::new();
         budget.insert_path(&mut directories, dir).unwrap();
         budget.insert_path(&mut directories, dir).unwrap();
-        insert_target(&mut budget, &mut targets, path.to_path_buf(), blob).unwrap();
+        insert_target(&mut budget, &mut targets, path, blob).unwrap();
         assert_eq!(budget.remaining, 0);
         assert_eq!(targets[path], blob);
         let error =
-            insert_target(&mut budget, &mut targets, PathBuf::from("other.rs"), blob).unwrap_err();
+            insert_target(&mut budget, &mut targets, Path::new("other.rs"), blob).unwrap_err();
         assert!(error.contains("Git staged selection exceeds"));
         assert_eq!(targets.len(), 1);
 
         let mut small = SelectionBudget::new(entry_bytes - 1, "Git staged");
         let mut empty = BTreeMap::new();
-        assert!(insert_target(&mut small, &mut empty, path.to_path_buf(), blob).is_err());
+        assert!(insert_target(&mut small, &mut empty, path, blob).is_err());
         assert!(empty.is_empty());
         let manifest_bytes =
             std::mem::size_of::<(PathBuf, Target)>() + 2 * path.as_os_str().len() + blob.len();

@@ -5,6 +5,7 @@ pub mod app_router;
 pub mod app_runtime;
 pub(crate) mod artifact_binding;
 pub mod artifact_delivery_tenants;
+pub mod artifact_initial_admission;
 #[cfg(feature = "mcp-host")]
 pub mod artifact_mcp;
 pub mod artifact_purge_recovery_host;

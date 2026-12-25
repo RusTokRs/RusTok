@@ -49,7 +49,14 @@ pub async fn ensure_order_schema(db: &DatabaseConnection) {
         crate::support::create_entity_table(db, &builder, statement).await;
     }
 
-    rustok_test_utils::db::seed_sqlite_field_generation_fixture(db).await;
+    // This detached Payment/Order fixture owns its concrete schema
+    // prerequisites. When composing the real module graph, use the owner
+    // migrations rather than installing native tables through the public SDK.
+    let table = rustok_core::field_schema::generation::FIELD_DEFINITION_CACHE_GENERATION_TABLE;
+    db.execute_unprepared(&format!(
+        "CREATE TABLE IF NOT EXISTS {table} (id INTEGER PRIMARY KEY, generation BIGINT NOT NULL, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+         INSERT INTO {table} (id, generation) VALUES (1, 0) ON CONFLICT(id) DO NOTHING"
+    )).await.expect("seed detached native field generation fixture");
 
     let attached_table = sea_orm::sea_query::Table::create()
         .table(sea_orm::sea_query::Alias::new(

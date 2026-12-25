@@ -323,6 +323,7 @@ fn resolve_locked_static_policy_inputs(
 /// Begin a Flex owner transaction with the tenant-parent fence only.
 /// Callers must acquire any earlier owner identity fences and then call
 /// `admit_flex_write_in_transaction` before reading or mutating Flex data.
+#[cfg(any(feature = "mod-flex", test))]
 pub(super) async fn begin_flex_write_tenant(
     db: &DatabaseConnection,
     tenant_id: uuid::Uuid,
@@ -374,6 +375,7 @@ pub(super) async fn begin_flex_write_tenant(
 
 /// The canonical Flex and optional donor decision, held through the caller's
 /// owner transaction. Never call this before required tenant/identity locks.
+#[cfg(any(feature = "mod-flex", test))]
 pub(super) async fn admit_flex_write_in_transaction(
     db: &DatabaseConnection,
     txn: &sea_orm::DatabaseTransaction,
@@ -403,6 +405,7 @@ pub(super) async fn admit_flex_write_in_transaction(
 /// policy. Tenant parent -> composition -> lifecycle cursor -> domain rows.
 /// The Auth user donor instead acquires its identity fence between the tenant
 /// and policy phases, preserving Auth's existing user-before-policy order.
+#[cfg(any(feature = "mod-flex", test))]
 pub(super) async fn begin_governed_flex_write(
     db: &DatabaseConnection,
     registry: &ModuleRegistry,

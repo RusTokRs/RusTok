@@ -451,15 +451,85 @@ async fn inventory_service_supports_normalized_inventory_on_migrated_schema() {
 }
 
 #[tokio::test]
+#[ignore = "requires an explicitly disposable PostgreSQL admin database"]
 async fn order_service_supports_order_lifecycle_on_migrated_schema() {
-    let db = setup_test_db_with_migrations::<SqliteTestMigrator>().await;
+    use rustok_migrations::{Migrator, execution::StepRunner};
+    use rustok_test_utils::{
+        postgres_fixture::with_postgres_databases_from_template0, unique_postgres_database_name,
+    };
+    use sea_orm_migration::prelude::MigratorTrait;
+
+    let admin_url = std::env::var("RUSTOK_MIGRATION_SMOKE_ADMIN_URL").expect(
+        "RUSTOK_MIGRATION_SMOKE_ADMIN_URL must name a disposable PostgreSQL admin database",
+    );
+    let name = unique_postgres_database_name("rustok_order_migrated_schema");
+    with_postgres_databases_from_template0(&admin_url, [&name], |[owner]| async move {
+        const VARIANT_IMAGE_STEP: &str = "m20261214_000055_add_variant_image_attachment";
+        let inventory = Migrator::inventory()?;
+        assert!(
+            inventory
+                .migrations()
+                .iter()
+                .any(|name| name == VARIANT_IMAGE_STEP),
+            "the production checkout composition must retain the PostgreSQL-only step"
+        );
+        assert!(!rustok_migrations::sqlite_test_migration_is_compatible(
+            VARIANT_IMAGE_STEP
+        ));
+        let mut runner = StepRunner::connect(owner.url(), inventory.into_migrations()).await?;
+        let applied = async {
+            while runner.apply_next().await?.is_some() {}
+            Ok::<_, rustok_migrations::execution::ExecutionError>(())
+        }
+        .await;
+        let closed = runner.close().await;
+        // Report the failed migration only after closing the runner; these
+        // migrations execute against a disposable database with synthetic data.
+        match (applied, closed) {
+            (Ok(()), Ok(())) => {}
+            (Err(error), Ok(())) => panic!("selected migration failed: {error}"),
+            (Ok(()), Err(error)) => return Err(error.into()),
+            (Err(error), Err(_)) => {
+                panic!("selected migration failed: {error}; runner close also failed")
+            }
+        }
+        let db = owner.connection();
+        assert!(
+            Migrator::get_pending_migrations_read_only(&db)
+                .await?
+                .is_empty(),
+            "the selected production migration inventory must be fully applied"
+        );
+        exercise_order_lifecycle_on_migrated_schema(db).await;
+        Ok::<_, Box<dyn std::error::Error + Send + Sync>>(())
+    })
+    .await
+    .expect("isolated PostgreSQL migration and Order lifecycle must succeed");
+}
+
+async fn exercise_order_lifecycle_on_migrated_schema(db: DatabaseConnection) {
+    use sea_orm_migration::sea_orm::{ActiveModelTrait, Set};
+
     let service = selected_order_service(db.clone());
     let tenant_id = Uuid::new_v4();
     let actor_id = Uuid::new_v4();
-    seed_tenant(&db, tenant_id).await;
+    let mut tenant = rustok_tenant::entities::tenant::ActiveModel::new(
+        "Migration Test Tenant",
+        &format!("migration-test-tenant-{tenant_id}"),
+    );
+    tenant.id = Set(tenant_id);
+    tenant.insert(&db).await.expect("seed actual tenant");
+    let mut customer_input = create_customer_input();
+    customer_input.user_id = None;
+    let customer = CustomerService::new(db.clone())
+        .create_customer(tenant_id, customer_input)
+        .await
+        .expect("seed actual customer");
+    let mut order_input = create_order_input();
+    order_input.customer_id = Some(customer.id);
 
     let order = service
-        .create_order(tenant_id, actor_id, create_order_input())
+        .create_order(tenant_id, actor_id, order_input)
         .await
         .expect("order service should create order");
     assert_eq!(order.line_items.len(), 2);

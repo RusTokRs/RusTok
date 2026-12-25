@@ -3,6 +3,9 @@ pub mod types;
 #[cfg(any(test, target_arch = "wasm32"))]
 pub(crate) mod build_progress_socket;
 
+mod artifact_admission;
+pub use artifact_admission::{confirm_artifact_admission, preview_artifact_admission};
+
 pub mod client;
 pub mod native_server_adapter;
 

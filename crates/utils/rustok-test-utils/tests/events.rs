@@ -355,3 +355,220 @@ async fn strict_fixture_rejects_transaction_fallback_even_when_enabled() {
     assert_eq!(transport.event_count(), 1);
     assert_eq!(transport.recorded_domain_events()[0].id, accepted);
 }
+
+#[tokio::test]
+async fn malformed_envelopes_cannot_be_recorded_as_accepted() {
+    use rustok_core::Error;
+
+    let transport = MockEventTransport::new();
+    let tenant = Uuid::new_v4();
+    let valid = EventEnvelope::new(tenant, None, created(Uuid::new_v4()));
+    let secret = "synthetic-unregistered-event-name";
+    let mut invalid_name = valid.clone();
+    invalid_name.event_type = secret.into();
+    let mut invalid_version = valid.clone();
+    invalid_version.schema_version = 0;
+    let mut invalid_identity = valid.clone();
+    invalid_identity.tenant_id = Uuid::nil();
+    let invalid_payload = EventEnvelope::new(tenant, None, created(Uuid::nil()));
+    for envelope in [
+        invalid_name,
+        invalid_version,
+        invalid_identity,
+        invalid_payload,
+    ] {
+        let error = transport.publish(envelope).await.unwrap_err();
+        assert!(matches!(&error, Error::Validation(_)));
+        assert!(!format!("{error:?} {error}").contains(secret));
+        assert!(transport.is_empty());
+    }
+
+    let valid_contract = ContractEventEnvelope::new(tenant, None, created(Uuid::new_v4())).unwrap();
+    let original = serde_json::to_value(&valid_contract).unwrap();
+    for (field, value) in [
+        ("event_type", serde_json::json!(secret)),
+        ("schema_version", serde_json::json!(0)),
+        ("correlation_id", serde_json::json!(Uuid::nil())),
+    ] {
+        let mut wire = original.clone();
+        wire[field] = value;
+        let envelope: ContractEventEnvelope = serde_json::from_value(wire).unwrap();
+        let error = transport.publish_contract(envelope).await.unwrap_err();
+        assert!(matches!(&error, Error::Validation(_)));
+        assert!(!format!("{error:?} {error}").contains(secret));
+        assert!(transport.is_empty());
+    }
+
+    transport.publish(valid.clone()).await.unwrap();
+    transport
+        .publish_contract(valid_contract.clone())
+        .await
+        .unwrap();
+    assert_eq!(transport.recorded_domain_events()[0].id, valid.id);
+    assert_eq!(transport.recorded_contract_events(), vec![valid_contract]);
+}
+
+#[tokio::test]
+async fn dispatch_fence_rejection_and_cancellation_leave_no_record() {
+    use rustok_core::{
+        Error,
+        events::{EventDispatchFence, with_event_dispatch_fence},
+    };
+    use std::sync::{Arc, Mutex};
+    use tokio::sync::Notify;
+
+    struct Fence {
+        checked: Mutex<Vec<String>>,
+        allow: bool,
+        pending: Option<Arc<Notify>>,
+    }
+
+    #[async_trait::async_trait]
+    impl EventDispatchFence for Fence {
+        async fn check(&self, id: &str) -> rustok_core::Result<()> {
+            self.checked.lock().unwrap().push(id.to_owned());
+            if let Some(entered) = &self.pending {
+                entered.notify_one();
+                std::future::pending::<()>().await;
+            }
+            if self.allow {
+                Ok(())
+            } else {
+                Err(Error::Validation("synthetic revoked admission".into()))
+            }
+        }
+    }
+
+    let transport = MockEventTransport::new();
+    let tenant = Uuid::new_v4();
+    let root = EventEnvelope::new(tenant, None, created(Uuid::new_v4()));
+    let contract = ContractEventEnvelope::new(tenant, None, created(Uuid::new_v4())).unwrap();
+    let denied = Arc::new(Fence {
+        checked: Mutex::new(Vec::new()),
+        allow: false,
+        pending: None,
+    });
+    for result in [
+        with_event_dispatch_fence(denied.clone(), transport.publish(root.clone())).await,
+        with_event_dispatch_fence(denied.clone(), transport.publish_contract(contract.clone()))
+            .await,
+    ] {
+        assert!(
+            matches!(result, Err(Error::Validation(message)) if message == "synthetic revoked admission")
+        );
+    }
+    assert_eq!(
+        *denied.checked.lock().unwrap(),
+        vec![root.id.to_string(), contract.id().to_string()]
+    );
+    assert!(transport.is_empty());
+
+    let entered = Arc::new(Notify::new());
+    let waiting = Arc::new(Fence {
+        checked: Mutex::new(Vec::new()),
+        allow: true,
+        pending: Some(entered.clone()),
+    });
+    let worker_transport = transport.clone();
+    let worker_root = root.clone();
+    let worker = tokio::spawn(async move {
+        with_event_dispatch_fence(waiting, worker_transport.publish(worker_root)).await
+    });
+    tokio::time::timeout(std::time::Duration::from_secs(5), entered.notified())
+        .await
+        .expect("fence was actually reached");
+    worker.abort();
+    assert!(worker.await.unwrap_err().is_cancelled());
+    assert!(transport.is_empty());
+
+    let allowed = Arc::new(Fence {
+        checked: Mutex::new(Vec::new()),
+        allow: true,
+        pending: None,
+    });
+    with_event_dispatch_fence(allowed.clone(), transport.publish(root.clone()))
+        .await
+        .unwrap();
+    with_event_dispatch_fence(
+        allowed.clone(),
+        transport.publish_contract(contract.clone()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        *allowed.checked.lock().unwrap(),
+        vec![root.id.to_string(), contract.id().to_string()]
+    );
+    assert_eq!(transport.event_count(), 2);
+}
+
+#[tokio::test]
+async fn compound_canonical_names_have_compatible_fixture_aliases() {
+    let event = DomainEvent::UserLoggedIn {
+        user_id: Uuid::new_v4(),
+    };
+    let tenant = Uuid::new_v4();
+    let transport = MockEventTransport::new();
+    transport
+        .publish(EventEnvelope::new(tenant, None, event.clone()))
+        .await
+        .unwrap();
+    let bus = MockEventBus::new();
+    let _receiver = bus.subscribe();
+    bus.publish(tenant, None, event.clone()).unwrap();
+    for selector in ["user.logged_in", "UserLoggedIn", "UserLogged_in"] {
+        assert!(transport.has_event_of_type(selector));
+        assert!(bus.has_event_of_type(selector));
+        assert_eq!(transport.events_of_type(selector), vec![event.clone()]);
+        assert_eq!(bus.events_of_type(selector), vec![event.clone()]);
+    }
+    assert!(!transport.has_event_of_type("UserLoggedOut"));
+    assert!(!bus.has_event_of_type("UserLoggedOut"));
+}
+
+#[test]
+fn concurrent_bus_acceptance_preserves_attempt_identity_and_real_receipts() {
+    use std::{
+        sync::{Arc, Barrier},
+        thread,
+    };
+    let bus = MockEventBus::with_capacity(16);
+    let mut receiver = bus.subscribe();
+    let tenant = Uuid::new_v4();
+    let barrier = Arc::new(Barrier::new(8));
+    let workers = (0..8)
+        .map(|_| {
+            let bus = bus.clone();
+            let barrier = barrier.clone();
+            thread::spawn(move || {
+                barrier.wait();
+                bus.publish(tenant, None, created(Uuid::new_v4())).unwrap();
+            })
+        })
+        .collect::<Vec<_>>();
+    for worker in workers {
+        worker.join().unwrap();
+    }
+    let attempted = bus
+        .attempted_envelopes()
+        .iter()
+        .map(|e| e.id)
+        .collect::<Vec<_>>();
+    let accepted = bus
+        .accepted_envelopes()
+        .iter()
+        .map(|e| e.id)
+        .collect::<Vec<_>>();
+    assert_eq!(attempted.len(), 8);
+    // Recorder order is attempt admission, not the subscriber's wire order.
+    assert_eq!(attempted, accepted);
+    let receipts = (0..8)
+        .map(|_| receiver.try_recv().unwrap().id)
+        .collect::<std::collections::HashSet<_>>();
+    assert_eq!(receipts.len(), 8);
+    assert!(attempted.iter().all(|id| receipts.contains(id)));
+    assert!(matches!(
+        receiver.try_recv(),
+        Err(tokio::sync::broadcast::error::TryRecvError::Empty)
+    ));
+}

@@ -178,6 +178,33 @@ feature selection: Tonic is legitimately linked by the platform telemetry
 stack, so a package-name ban would reject the embedded profile even without
 the generated gRPC client/server. Record executable acceptance separately.
 
+**Generated FBA admin GraphQL evidence, 2026-12-25.** On PR
+[#4947](https://github.com/RusTokRs/RusTok/pull/4947) head
+`4676f40781c1be4875a4d147600d2c1826dba669`,
+`cargo xtask module verify-scaffold --generated-fba-api-tests-only --postgres`
+exited 0: two SQLite/PostgreSQL 18.7 cases passed and the disposable title
+regression failed at the intended assertion. The prior native GraphQL
+SQLite profile also passed both unchanged cases and its negative control.
+Both used source snapshot
+`84fee72f26269e8f27884497759ba89f005d1c33401d240c3fdb164d57d64651`.
+Five focused renderer/preview unit tests passed. The PR merged as
+`f2d9be9d5caa5f1cbb727471d41d203793d4cfa1`.
+
+**Generated mounted native HTTP increment.** The generated Leptos admin
+SSR tests use the registered server function handler, real owner migrations,
+explicit injected fixture tenant and actor, and the shared bounded Axum
+response collector. Independent wire response shapes assert exact declared
+success and rejection status/media, tenant and permission denial, stale
+revision rejection, and actual publication effects. The embedded FBA
+profile also replays create, edit and publication operation UUIDs and denies
+revoked authority. A focused
+`--generated-mounted-api-tests-only` matrix previews and executes three
+named cases on disposable SQLite, checks the graph excludes the explicit
+non-durable event fixture fallback, and proves that an isolated native response
+title mutation fails at its intended assertion. This is owner transport
+evidence, not production host credential/RBAC middleware, browser,
+PostgreSQL or remote service evidence. Record execution evidence separately.
+
 After [two consumers](../../crates/utils/rustok-test-utils/docs/implementation-plan.md#mounted-consumer-tests)
 verify the shared helpers, extend the current scaffold and integration profile.
 

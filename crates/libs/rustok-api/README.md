@@ -78,7 +78,7 @@
 - `src/request.rs`
 - `src/runtime.rs`
 - `src/module_registry_contract.rs`
-- `src/module_marketplace.rs`
+- `src/module_marketplace.rs` — browser-safe catalog, governance and exact tenant artifact admission REST DTOs
 - `src/ports.rs`
 - `src/permissions.rs`
 - `src/platform_build.rs`

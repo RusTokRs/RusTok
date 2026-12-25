@@ -67,8 +67,23 @@ jobs:
             test: catalog_service_handles_product_brands_lifecycle
           - package: rustok-migrations
             target: --test ecommerce_schema_smoke
-            flags: ""
+            flags: --no-default-features --features checkout-schema
             test: order_service_supports_order_lifecycle_on_migrated_schema
+            test_flags: --ignored
+    services:
+      postgres:
+        image: ${{ matrix.package == 'rustok-migrations' && 'postgres:16' || '' }}
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -89,6 +104,8 @@ jobs:
           TARGET: ${{ matrix.target }}
           FLAGS: ${{ matrix.flags }}
           TEST: ${{ matrix.test }}
+          TEST_FLAGS: ${{ matrix.test_flags }}
+          RUSTOK_MIGRATION_SMOKE_ADMIN_URL: ${{ matrix.package == 'rustok-migrations' && 'postgres://postgres:postgres@127.0.0.1:5432/postgres' || '' }}
         run: |
           set -euo pipefail
           cargo tree --locked -p "$PACKAGE" $FLAGS -e normal,build,features --prefix none > "$RUNNER_TEMP/runtime.txt"
@@ -98,5 +115,5 @@ jobs:
           fi
           cargo tree --locked -p "$PACKAGE" $FLAGS -e normal,build,dev,features -i rustok-test-utils > "$RUNNER_TEMP/test.txt"
           grep -F 'rustok-test-utils feature "test-transport-fallback"' "$RUNNER_TEMP/test.txt"
-          cargo test --locked -p "$PACKAGE" $FLAGS $TARGET "$TEST" -- --exact | tee "$RUNNER_TEMP/selected.log"
+          cargo test --locked -p "$PACKAGE" $FLAGS $TARGET "$TEST" -- --exact $TEST_FLAGS | tee "$RUNNER_TEMP/selected.log"
           grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/selected.log"

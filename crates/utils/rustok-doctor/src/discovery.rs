@@ -1,9 +1,12 @@
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::{self, BufRead, BufReader, ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdout, Command, Stdio};
+
+use serde::de::{self, Error as _, SeqAccess, Visitor};
 
 use crate::parse_dev_only_crates;
 
@@ -221,15 +224,19 @@ pub(crate) fn git_root(cwd: &Path) -> Result<Option<PathBuf>, String> {
 }
 
 #[cfg(unix)]
-pub(crate) fn path_from_bytes(bytes: &[u8]) -> Result<PathBuf, String> {
-    use std::os::unix::ffi::OsStringExt;
-    Ok(PathBuf::from(OsString::from_vec(bytes.to_vec())))
+fn borrowed_git_path(bytes: &[u8]) -> Result<&Path, String> {
+    use std::os::unix::ffi::OsStrExt;
+    Ok(Path::new(OsStr::from_bytes(bytes)))
 }
 
 #[cfg(not(unix))]
-pub(crate) fn path_from_bytes(bytes: &[u8]) -> Result<PathBuf, String> {
+fn borrowed_git_path(bytes: &[u8]) -> Result<&Path, String> {
     let text = std::str::from_utf8(bytes).map_err(|error| format!("invalid Git path: {error}"))?;
-    Ok(PathBuf::from(OsString::from(text)))
+    Ok(Path::new(text))
+}
+
+pub(crate) fn path_from_bytes(bytes: &[u8]) -> Result<PathBuf, String> {
+    borrowed_git_path(bytes).map(Path::to_path_buf)
 }
 
 // A diff against a commit can label an unmerged path as modified, or omit
@@ -242,8 +249,8 @@ fn reject_unmerged(root: &Path) -> Result<(), String> {
             .iter()
             .position(|byte| *byte == b'\t')
             .ok_or("invalid Git unmerged index record")?;
-        let path = path_from_bytes(&record[separator + 1..])?;
-        if is_rust_file(&path) || path.ends_with("Cargo.toml") {
+        let path = borrowed_git_path(&record[separator + 1..])?;
+        if is_rust_file(path) || path.ends_with("Cargo.toml") {
             return Err(format!(
                 "Unmerged Rust source or Cargo manifest in Git index: {}",
                 path.display()
@@ -271,9 +278,9 @@ pub(crate) fn changed(root: &Path, reference: Option<&str>) -> Result<Vec<Target
     // not a cap on concatenated output or retained unique paths.
     let mut admit = |files: Vec<u8>| -> Result<(), String> {
         for bytes in nul_records(&files)? {
-            let path = path_from_bytes(bytes)?;
-            if is_rust_file(&path) && is_working_file(root, &path)? {
-                selected.insert(&path)?;
+            let path = borrowed_git_path(bytes)?;
+            if is_rust_file(path) && is_working_file(root, path)? {
+                selected.insert(path)?;
             }
         }
         Ok(())
@@ -346,30 +353,32 @@ fn select_working(
     {
         let mut records = nul_records(&changes)?;
         while let Some(status) = records.next() {
+            // Both names borrow the complete response; a non-rename
+            // shares the same path until the retained pair is admitted.
             let path = next_git_path(&mut records)?;
             let current = if status.starts_with(b"R") {
                 next_git_path(&mut records)?
             } else {
-                path.clone()
+                path
             };
-            for manifest in [&path, &current] {
+            for manifest in [path, current] {
                 if manifest.ends_with("Cargo.toml") {
                     selected.insert_metadata_path(&mut manifests, manifest)?;
                 }
             }
-            if status == b"D" || !is_rust_file(&current) {
+            if status == b"D" || !is_rust_file(current) {
                 continue;
             }
             if status == b"U" {
                 return Err(format!("Unmerged Rust file: {}", current.display()));
             }
-            if !is_working_file(root, &current)? {
+            if !is_working_file(root, current)? {
                 continue;
             }
-            selected.insert(&current)?;
-            if compare_findings && status != b"A" && is_rust_file(&path) {
-                selected.reserve_pair(&current, &path)?;
-                previous_paths.push((current, path));
+            selected.insert(current)?;
+            if compare_findings && status != b"A" && is_rust_file(path) {
+                selected.reserve_pair(current, path)?;
+                previous_paths.push((current.to_path_buf(), path.to_path_buf()));
             }
         }
     }
@@ -381,18 +390,18 @@ fn select_working(
             &["ls-files", "--others", "--exclude-standard", "-z", "--"],
         )?;
         for path in nul_records(&untracked)? {
-            let path = path_from_bytes(path)?;
+            let path = borrowed_git_path(path)?;
             if path.ends_with("Cargo.toml") {
-                selected.insert_metadata_path(&mut manifests, &path)?;
+                selected.insert_metadata_path(&mut manifests, path)?;
                 continue;
             }
-            if is_rust_file(&path) && is_working_file(root, &path)? {
-                let newly_selected = selected.insert(&path)?;
+            if is_rust_file(path) && is_working_file(root, path)? {
+                let newly_selected = selected.insert(path)?;
                 // A path removed from the index can be untracked again
                 // while still having a source in the comparison commit.
                 if newly_selected && compare_findings {
-                    selected.reserve_pair(&path, &path)?;
-                    previous_paths.push((path.clone(), path));
+                    selected.reserve_pair(path, path)?;
+                    previous_paths.push((path.to_path_buf(), path.to_path_buf()));
                 }
             }
         }
@@ -469,30 +478,30 @@ fn select_working(
         let Some((path, blob)) = regular_tree_entry(record, paths.as_ref())? else {
             continue;
         };
-        if !is_rust_file(&path) {
+        if !is_rust_file(path) {
             continue;
         }
-        if requested.contains(path.as_path()) {
-            selected.budget.reserve_target(&path, blob.len())?;
-            old_sources.insert(path, blob.to_owned());
+        if requested.contains(path) {
+            selected.budget.reserve_target(path, blob.len())?;
+            old_sources.insert(path.to_path_buf(), blob.to_owned());
             continue;
         }
         if !affected.is_empty()
-            && !selected.paths.contains(&path)
+            && !selected.paths.contains(path)
             && path
                 .ancestors()
                 .skip(1)
                 .find(|dir| affected.contains(*dir) || boundaries.contains(dir))
                 .is_some_and(|dir| affected.contains(dir))
-            && is_working_file(root, &path)?
+            && is_working_file(root, path)?
         {
-            selected.insert(&path)?;
+            selected.insert(path)?;
             if compare_findings {
-                selected.budget.reserve_target_entry(&path, blob)?;
+                selected.budget.reserve_target_entry(path, blob)?;
                 previous.insert(
-                    path.clone(),
+                    path.to_path_buf(),
                     Target {
-                        path,
+                        path: path.to_path_buf(),
                         blob: Some(blob.to_owned()),
                     },
                 );
@@ -601,19 +610,28 @@ fn baseline_tree_paths<'a>(sources: impl Iterator<Item = &'a Path>) -> Option<BT
     const MAX_ARGUMENT_BYTES: usize = 8 * 1024;
     let mut paths = BTreeSet::new();
     let mut bytes = 0;
+    // Admit each unique path before copying it. Shared manifest ancestors
+    // can occur for every source; reuse one scratch path for those lookups.
+    let mut admit = |path: &Path| -> Option<()> {
+        if paths.contains(path) {
+            return Some(());
+        }
+        let len = path.as_os_str().len().checked_add(1)?;
+        if paths.len() == MAX_PATHS || len > MAX_ARGUMENT_BYTES - bytes {
+            return None;
+        }
+        bytes += len;
+        paths.insert(path.to_path_buf());
+        Some(())
+    };
+    let mut manifest = PathBuf::new();
     for source in sources {
-        let ancestors = source
-            .ancestors()
-            .skip(1)
-            .map(|path| path.join("Cargo.toml"));
-        for path in std::iter::once(source.to_path_buf()).chain(ancestors) {
-            let len = path.as_os_str().len() + 1;
-            if paths.insert(path) {
-                bytes += len;
-                if paths.len() > MAX_PATHS || bytes > MAX_ARGUMENT_BYTES {
-                    return None;
-                }
-            }
+        admit(source)?;
+        for directory in source.ancestors().skip(1) {
+            manifest.clear();
+            manifest.push(directory);
+            manifest.push("Cargo.toml");
+            admit(&manifest)?;
         }
     }
     Some(paths)
@@ -652,15 +670,17 @@ fn tree_at(
 fn regular_tree_entry<'a>(
     record: &'a [u8],
     paths: Option<&BTreeSet<PathBuf>>,
-) -> Result<Option<(PathBuf, &'a str)>, String> {
+) -> Result<Option<(&'a Path, &'a str)>, String> {
     let Some(separator) = record.iter().position(|byte| *byte == b'\t') else {
         return Err("invalid Git tree record".to_owned());
     };
-    let path = path_from_bytes(&record[separator + 1..])?;
+    // Both path and blob borrow the complete tree capture. Only retained
+    // targets need owned copies, after selection and budget admission.
+    let path = borrowed_git_path(&record[separator + 1..])?;
     // A requested path may have been a directory in the base. Only exact
     // requested paths are relevant to a narrow tree query.
-    if paths.is_some_and(|paths| !paths.contains(&path))
-        || (!is_rust_file(&path) && !path.ends_with("Cargo.toml"))
+    if paths.is_some_and(|paths| !paths.contains(path))
+        || (!is_rust_file(path) && !path.ends_with("Cargo.toml"))
     {
         return Ok(None);
     }
@@ -685,11 +705,11 @@ fn tree_manifests(
         if let Some((path, blob)) = regular_tree_entry(record, paths)?
             && path.ends_with("Cargo.toml")
         {
-            budget.reserve_target_entry(&path, blob)?;
+            budget.reserve_target_entry(path, blob)?;
             manifests.insert(
-                path.clone(),
+                path.to_path_buf(),
                 Target {
-                    path,
+                    path: path.to_path_buf(),
                     blob: Some(blob.to_owned()),
                 },
             );
@@ -720,8 +740,8 @@ pub(crate) fn nul_records(data: &[u8]) -> Result<impl Iterator<Item = &[u8]>, St
         .filter(|record| !record.is_empty()))
 }
 
-fn next_git_path<'a>(records: &mut impl Iterator<Item = &'a [u8]>) -> Result<PathBuf, String> {
-    path_from_bytes(records.next().ok_or("missing path in Git diff record")?)
+fn next_git_path<'a>(records: &mut impl Iterator<Item = &'a [u8]>) -> Result<&'a Path, String> {
+    borrowed_git_path(records.next().ok_or("missing path in Git diff record")?)
 }
 
 fn is_rust_file(path: &Path) -> bool {
@@ -921,18 +941,22 @@ pub(crate) fn walk(root: &Path, path: &Path, selection: &mut PathSelection) -> R
 
 #[derive(serde::Deserialize)]
 struct Workspace {
-    packages: Vec<Package>,
+    packages: PackageInventory,
 }
 
+// Borrow unescaped metadata strings from the complete capture. Escaped
+// JSON strings are decoded into owned text only for the current record.
 #[derive(serde::Deserialize)]
-struct Package {
-    name: String,
-    manifest_path: PathBuf,
+struct Package<'a> {
+    #[serde(borrow)]
+    name: Cow<'a, str>,
+    #[serde(borrow)]
+    manifest_path: Cow<'a, str>,
 }
 
-fn workspace_packages(root: &Path) -> Result<Vec<Package>, String> {
+fn workspace_packages(root: &Path) -> Result<PackageInventory, String> {
     if !root.join("Cargo.toml").is_file() {
-        return Ok(Vec::new());
+        return Ok(PackageInventory::new(MAX_PACKAGE_INVENTORY_BYTES));
     }
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     workspace_packages_from_command(
@@ -957,7 +981,7 @@ fn workspace_packages_from_command(
     command: &mut Command,
     stdout_limit: usize,
     stderr_limit: usize,
-) -> Result<Vec<Package>, String> {
+) -> Result<PackageInventory, String> {
     let output = capture_command(command, "cargo metadata", stdout_limit, stderr_limit)
         .map_err(CommandFailure::message)?;
     if !output.status.success() {
@@ -974,6 +998,59 @@ fn workspace_packages_from_command(
 // The package map has a separate retained-record cost, including entries
 // discovered outside Cargo metadata. Charge both discovery paths together.
 const MAX_PACKAGE_INVENTORY_BYTES: usize = 32 * 1024 * 1024;
+
+struct PackageInventory {
+    packages: BTreeMap<PathBuf, String>,
+    budget: SelectionBudget,
+}
+
+impl PackageInventory {
+    fn new(limit: usize) -> Self {
+        Self {
+            packages: BTreeMap::new(),
+            budget: SelectionBudget::new(limit, "crate inventory"),
+        }
+    }
+}
+
+// Decode the complete captured metadata, but admit package records one
+// at a time. Do not retain a second inventory-sized decoded array.
+struct PackageInventoryVisitor {
+    limit: usize,
+}
+
+impl<'de> Visitor<'de> for PackageInventoryVisitor {
+    type Value = PackageInventory;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("a sequence of Cargo packages")
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+        let mut inventory = PackageInventory::new(self.limit);
+        while let Some(package) = seq.next_element::<Package<'de>>()? {
+            let path = Path::new(package.manifest_path.as_ref())
+                .parent()
+                .ok_or_else(|| A::Error::custom("missing package directory"))?;
+            retain_package(
+                &mut inventory.packages,
+                &mut inventory.budget,
+                path,
+                &package.name,
+            )
+            .map_err(A::Error::custom)?;
+        }
+        Ok(inventory)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for PackageInventory {
+    fn deserialize<D: de::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_seq(PackageInventoryVisitor {
+            limit: MAX_PACKAGE_INVENTORY_BYTES,
+        })
+    }
+}
 
 fn package_entry_bytes(path: &Path, name: &str) -> usize {
     std::mem::size_of::<(PathBuf, String)>()
@@ -999,15 +1076,10 @@ fn retain_package(
 }
 
 pub(crate) fn crates(root: &Path, names: &str) -> Result<Vec<PathBuf>, String> {
-    let mut packages = BTreeMap::new();
-    let mut budget = SelectionBudget::new(MAX_PACKAGE_INVENTORY_BYTES, "crate inventory");
-    for package in workspace_packages(root)? {
-        let path = package
-            .manifest_path
-            .parent()
-            .ok_or("missing package directory")?;
-        retain_package(&mut packages, &mut budget, path, &package.name)?;
-    }
+    let PackageInventory {
+        mut packages,
+        mut budget,
+    } = workspace_packages(root)?;
     // Standalone packages can be excluded from the root Cargo workspace.
     for base in [
         "crates/modules",
@@ -1124,14 +1196,14 @@ fn size_limit(limit: u64) -> String {
 // Reject non-regular inputs before opening them, then validate the opened
 // handle as well. This is a file-type preflight, not a filesystem lock.
 // Following explicit paths to regular files retains existing semantics.
-fn open_working_source(path: &Path) -> io::Result<(fs::File, fs::Metadata)> {
+pub(crate) fn open_regular_file(path: &Path, kind: &str) -> io::Result<(fs::File, fs::Metadata)> {
     let regular = |metadata: fs::Metadata| {
         if metadata.is_file() {
             Ok(metadata)
         } else {
             Err(io::Error::new(
                 ErrorKind::InvalidInput,
-                "expected a regular source file",
+                format!("expected a regular {kind} file"),
             ))
         }
     };
@@ -1144,16 +1216,47 @@ fn open_working_source(path: &Path) -> io::Result<(fs::File, fs::Metadata)> {
 // Keep filesystem errors typed throughout admission and convert once at the
 // SourceReader's existing operator-report boundary.
 fn read_working_bounded(path: &Path, limit: u64) -> io::Result<Admission<Vec<u8>>> {
-    let (file, metadata) = open_working_source(path)?;
-    if metadata.len() > limit {
+    let (file, metadata) = open_regular_file(path, "source")?;
+    read_working_payload(file, metadata.len(), limit)
+}
+
+// Metadata is an allocation hint, not proof that the opened file will
+// retain that length. Cap both retained bytes and requested capacity as
+// it grows, and consume only one extra byte to detect overflow.
+fn read_working_payload(
+    input: impl Read,
+    size_hint: u64,
+    limit: u64,
+) -> io::Result<Admission<Vec<u8>>> {
+    if size_hint > limit {
         return Ok(Admission::Skipped(size_limit(limit)));
     }
+    let bound = usize::try_from(limit).map_err(io::Error::other)?;
+    let initial = usize::try_from(size_hint).map_err(io::Error::other)?;
     let mut bytes = Vec::new();
-    file.take(limit + 1).read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > limit {
-        return Ok(Admission::Skipped(size_limit(limit)));
+    let reserved = bytes.try_reserve_exact(initial);
+    reserved.map_err(io::Error::other)?;
+    let mut input = input.take(limit.saturating_add(1));
+    let mut chunk = [0u8; 16 * 1024];
+    loop {
+        let count = match input.read(&mut chunk) {
+            Ok(0) => return Ok(Admission::Admitted(bytes)),
+            Ok(count) => count,
+            Err(error) if error.kind() == ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error),
+        };
+        if count > bound - bytes.len() {
+            return Ok(Admission::Skipped(size_limit(limit)));
+        }
+        let needed = bytes.len() + count;
+        if needed > bytes.capacity() {
+            let capacity = needed.max(bytes.capacity().saturating_mul(2)).min(bound);
+            bytes
+                .try_reserve_exact(capacity - bytes.len())
+                .map_err(io::Error::other)?;
+        }
+        bytes.extend_from_slice(&chunk[..count]);
     }
-    Ok(Admission::Admitted(bytes))
 }
 
 /// One lazy batch per reader. Working-tree reads never start Git.
@@ -1206,11 +1309,7 @@ impl<'a> SourceReader<'a> {
     ) -> Result<Admission<Vec<u8>>, String> {
         let result = (|| {
             if let Some(blob) = &target.blob {
-                let value = self.batch()?.read(blob, Some(limit), |input| {
-                    let mut bytes = Vec::new();
-                    input.read_to_end(&mut bytes)?;
-                    Ok(bytes)
-                })?;
+                let value = self.batch()?.read(blob, Some(limit), read_sized_blob)?;
                 // A rejected Git frame is still pending. Stop/reap the
                 // batch without reading an unbounded payload; a later
                 // accepted object opens a fresh lazy batch.
@@ -1236,7 +1335,7 @@ impl<'a> SourceReader<'a> {
         let result = if let Some(blob) = &target.blob {
             self.read_blob(blob, consume)
         } else {
-            open_working_source(&self.root.join(&target.path))
+            open_regular_file(&self.root.join(&target.path), "source")
                 .and_then(|(file, _)| consume(&mut BufReader::new(file)))
                 .map_err(|error| error.to_string())
         };
@@ -1256,7 +1355,7 @@ impl<'a> SourceReader<'a> {
         blob: &str,
         consume: impl FnOnce(&mut dyn BufRead) -> io::Result<T>,
     ) -> Result<T, String> {
-        match self.batch()?.read(blob, None, consume)? {
+        match self.batch()?.read(blob, None, |input, _| consume(input))? {
             Admission::Admitted(value) => Ok(value),
             Admission::Skipped(reason) => Err(reason),
         }
@@ -1276,9 +1375,25 @@ impl<'a> SourceReader<'a> {
     }
 }
 
+// Only used after the batch header has passed the requested size limit.
+// Reserve for the declared payload instead of growing the Vec repeatedly.
+// The batch reader still requires complete frame consumption.
+fn read_sized_blob(input: &mut dyn BufRead, size: u64) -> io::Result<Vec<u8>> {
+    let capacity = usize::try_from(size).map_err(io::Error::other)?;
+    let mut bytes = Vec::new();
+    bytes
+        .try_reserve_exact(capacity)
+        .map_err(io::Error::other)?;
+    input.read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
+
+const MAX_GIT_BATCH_HEADER_BYTES: usize = 128;
+
 struct GitBlobBatch {
     child: Option<Child>,
     output: BufReader<ChildStdout>,
+    header: String,
 }
 
 impl GitBlobBatch {
@@ -1304,6 +1419,7 @@ impl GitBlobBatch {
         Ok(Self {
             child: Some(child),
             output: BufReader::new(output),
+            header: String::with_capacity(MAX_GIT_BATCH_HEADER_BYTES),
         })
     }
 
@@ -1311,7 +1427,7 @@ impl GitBlobBatch {
         &mut self,
         oid: &str,
         limit: Option<u64>,
-        consume: impl FnOnce(&mut dyn BufRead) -> io::Result<T>,
+        consume: impl FnOnce(&mut dyn BufRead, u64) -> io::Result<T>,
     ) -> Result<Admission<T>, String> {
         // Only full object IDs from the index/tree go on the batch request stream.
         if !matches!(oid.len(), 40 | 64) || !oid.bytes().all(|byte| byte.is_ascii_hexdigit()) {
@@ -1324,12 +1440,14 @@ impl GitBlobBatch {
             .and_then(|child| child.stdin.as_mut())
             .ok_or("missing Git batch stdin")?;
         writeln!(input, "{oid}").map_err(io_error)?;
-        let mut header = String::new();
+        // One bounded header buffer per batch, reused across blob frames.
+        self.header.clear();
         (&mut self.output)
-            .take(128)
-            .read_line(&mut header)
+            .take(MAX_GIT_BATCH_HEADER_BYTES as u64)
+            .read_line(&mut self.header)
             .map_err(io_error)?;
-        let mut fields = header
+        let mut fields = self
+            .header
             .strip_suffix('\n')
             .ok_or("incomplete Git batch header")?
             .split_ascii_whitespace();
@@ -1350,7 +1468,7 @@ impl GitBlobBatch {
         // A consumer sees only this blob. Require its entire declared payload
         // before consuming the separator or allowing another request.
         let mut frame = (&mut self.output).take(size);
-        let value = consume(&mut frame).map_err(io_error)?;
+        let value = consume(&mut frame, size).map_err(io_error)?;
         if frame.limit() != 0 {
             return Err(format!("incomplete Git blob {oid}"));
         }
@@ -1438,6 +1556,39 @@ mod tests {
     use super::*;
 
     #[test]
+    fn working_payload_bounds_growth_beyond_metadata_hint() {
+        let data = vec![b'x'; 65537];
+        let limit = data.len() as u64;
+        for hint in [0, 1, 32768, limit] {
+            let mut input = io::Cursor::new(&data);
+            let admitted = read_working_payload(&mut input, hint, limit).unwrap();
+            let Admission::Admitted(bytes) = admitted else {
+                panic!("expected complete payload");
+            };
+            assert_eq!(bytes, data);
+            assert!(bytes.capacity() <= data.len());
+            assert_eq!(input.position(), limit);
+        }
+
+        let mut input = io::Cursor::new(&data);
+        let rejected = read_working_payload(&mut input, 1, 123).unwrap();
+        assert!(matches!(rejected, Admission::Skipped(_)));
+        assert_eq!(input.position(), 124);
+
+        let mut input = io::Cursor::new(&data);
+        let rejected = read_working_payload(&mut input, limit, 123).unwrap();
+        assert!(matches!(rejected, Admission::Skipped(_)));
+        assert_eq!(input.position(), 0);
+
+        let empty = read_working_payload(io::empty(), 0, 0).unwrap();
+        let Admission::Admitted(bytes) = empty else {
+            panic!("expected empty payload");
+        };
+        assert!(bytes.is_empty());
+        assert_eq!(bytes.capacity(), 0);
+    }
+
+    #[test]
     fn working_readers_require_regular_files_before_consuming() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("source.rs");
@@ -1485,6 +1636,31 @@ mod tests {
             assert_eq!(reader.read(&target).unwrap(), "fn example() {}\n");
         }
         reader.finish().unwrap();
+    }
+
+    #[test]
+    fn baseline_tree_entries_borrow_paths_until_retained() {
+        let record = b"100644 blob deadbeef\tnested/file.rs";
+        let (path, blob) = regular_tree_entry(record, None).unwrap().unwrap();
+        assert_eq!(path, Path::new("nested/file.rs"));
+        assert_eq!(blob, "deadbeef");
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStrExt;
+            let start = record.iter().position(|&byte| byte == b'\t').unwrap() + 1;
+            let bytes = path.as_os_str().as_bytes();
+            assert_eq!(bytes.as_ptr(), record[start..].as_ptr());
+            let unusual = b"100644 blob deadbeef\tnested/\xff.rs";
+            let (path, _) = regular_tree_entry(unusual, None).unwrap().unwrap();
+            assert_eq!(path.as_os_str().as_bytes(), b"nested/\xff.rs");
+        }
+        let exact = BTreeSet::from([PathBuf::from("nested/other.rs")]);
+        assert!(regular_tree_entry(record, Some(&exact)).unwrap().is_none());
+        assert!(
+            regular_tree_entry(b"100644 blob deadbeef\tnested/readme.md", None)
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[test]
@@ -1629,6 +1805,32 @@ mod tests {
             walk(root, &second, &mut across_roots)
                 .unwrap_err()
                 .contains("filesystem selection exceeds")
+        );
+    }
+
+    #[test]
+    fn working_diff_paths_borrow_rename_fields_and_reject_missing_path() {
+        let data = b"R100\0old name.rs\0new name.rs\0M\0src/lib.rs\0";
+        let mut records = nul_records(data).unwrap();
+        assert_eq!(records.next(), Some(&b"R100"[..]));
+        let old = next_git_path(&mut records).unwrap();
+        let new = next_git_path(&mut records).unwrap();
+        assert_eq!(old, Path::new("old name.rs"));
+        assert_eq!(new, Path::new("new name.rs"));
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStrExt;
+            assert_eq!(old.as_os_str().as_bytes().as_ptr(), data[5..].as_ptr());
+            assert_eq!(new.as_os_str().as_bytes().as_ptr(), data[17..].as_ptr());
+        }
+        assert_eq!(records.next(), Some(&b"M"[..]));
+        assert_eq!(
+            next_git_path(&mut records).unwrap(),
+            Path::new("src/lib.rs")
+        );
+        assert_eq!(
+            next_git_path(&mut records).unwrap_err(),
+            "missing path in Git diff record"
         );
     }
 
@@ -1791,6 +1993,75 @@ mod tests {
         assert!(packages.is_empty());
     }
 
+    #[test]
+    fn cargo_metadata_fields_borrow_plain_strings_and_decode_escaped_strings() {
+        let plain = r#"{"name":"demo","manifest_path":"nested/Cargo.toml"}"#;
+        let package: Package<'_> = serde_json::from_str(plain).unwrap();
+        assert!(matches!(package.name, Cow::Borrowed("demo")));
+        assert!(matches!(
+            package.manifest_path,
+            Cow::Borrowed("nested/Cargo.toml")
+        ));
+
+        let escaped = r#"{"name":"d\u0065mo","manifest_path":"nested\/Cargo.toml"}"#;
+        let package: Package<'_> = serde_json::from_str(escaped).unwrap();
+        assert!(matches!(&package.name, Cow::Owned(_)));
+        assert!(matches!(&package.manifest_path, Cow::Owned(_)));
+        assert_eq!(package.name, "demo");
+        let path = Path::new(package.manifest_path.as_ref());
+        assert_eq!(path, Path::new("nested/Cargo.toml"));
+
+        let metadata = format!(r#"{{"packages":[{plain},{escaped}]}}"#);
+        let workspace: Workspace = serde_json::from_str(&metadata).unwrap();
+        let inventory = workspace.packages;
+        assert_eq!(inventory.packages.len(), 1);
+        assert_eq!(inventory.packages[Path::new("nested")], "demo");
+        let charged = package_entry_bytes(Path::new("nested"), "demo");
+        assert_eq!(
+            inventory.budget.remaining,
+            MAX_PACKAGE_INVENTORY_BYTES - charged
+        );
+
+        let wrong_type = r#"{"packages":[{"name":"demo","manifest_path":42}]}"#;
+        assert!(serde_json::from_str::<Workspace>(wrong_type).is_err());
+    }
+
+    #[test]
+    fn cargo_metadata_admits_packages_during_sequence_decoding() {
+        let metadata = r#"[{"name":"a","manifest_path":"one/Cargo.toml"},{"name":"a","manifest_path":"one/Cargo.toml"},{"name":"b","manifest_path":"two/Cargo.toml"}]"#;
+        let first = package_entry_bytes(Path::new("one"), "a");
+        let second = package_entry_bytes(Path::new("two"), "b");
+        let limit = first + second;
+        let decode = |data: &str, limit| {
+            let mut decoder = serde_json::Deserializer::from_str(data);
+            let visitor = PackageInventoryVisitor { limit };
+            let inventory = de::Deserializer::deserialize_seq(&mut decoder, visitor)?;
+            decoder.end()?;
+            Ok::<_, serde_json::Error>(inventory)
+        };
+        let inventory = decode(metadata, limit).unwrap();
+        assert_eq!(inventory.packages.len(), 2);
+        assert_eq!(inventory.packages[Path::new("one")], "a");
+        assert_eq!(inventory.packages[Path::new("two")], "b");
+        assert_eq!(inventory.budget.remaining, 0);
+
+        let error = decode(metadata, limit - 1).err().unwrap();
+        let message = error.to_string();
+        assert!(message.contains("crate inventory selection exceeds"));
+        let conflict = metadata.replace(r#""name":"b""#, r#""name":"c""#);
+        let conflict = conflict.replace("two/Cargo.toml", "one/Cargo.toml");
+        let error = decode(&conflict, limit).err().unwrap();
+        assert!(error.to_string().contains("conflicting package names"));
+        let malformed = format!("{metadata} trailing");
+        assert!(decode(&malformed, limit).is_err());
+
+        let workspace = format!(r#"{{"packages":{metadata},"ignored":true}}"#);
+        let workspace: Workspace = serde_json::from_str(&workspace).unwrap();
+        assert_eq!(workspace.packages.packages, inventory.packages);
+        let duplicate = r#"{"packages":[],"packages":[]}"#;
+        assert!(serde_json::from_str::<Workspace>(duplicate).is_err());
+    }
+
     #[cfg(target_os = "linux")]
     #[test]
     fn cargo_metadata_requires_complete_bounded_capture() {
@@ -1801,10 +2072,9 @@ mod tests {
             command
         };
         let mut exact = command("printf '%s' \"$1\"");
-        let packages = workspace_packages_from_command(&mut exact, metadata.len(), 0).unwrap();
-        assert_eq!(packages.len(), 1);
-        assert_eq!(packages[0].name, "demo");
-        assert_eq!(packages[0].manifest_path, Path::new("/demo/Cargo.toml"));
+        let inventory = workspace_packages_from_command(&mut exact, metadata.len(), 0).unwrap();
+        assert_eq!(inventory.packages.len(), 1);
+        assert_eq!(inventory.packages[Path::new("/demo")], "demo");
 
         for (script, stdout, stderr, expected) in [
             (
@@ -1851,6 +2121,68 @@ mod tests {
     }
 
     #[test]
+    fn bounded_git_blob_reads_reserve_declared_payload_and_recover_after_skip() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        git(root, &["init", "-q"]).unwrap();
+        let mut reader = SourceReader::new(root);
+        for size in [0, 127, 8192, 65537] {
+            let expected = vec![b'x'; size];
+            fs::write(root.join("source.rs"), &expected).unwrap();
+            let oid = git(root, &["hash-object", "-w", "--no-filters", "source.rs"]).unwrap();
+            let target = Target {
+                path: PathBuf::from("source.rs"),
+                blob: Some(std::str::from_utf8(&oid).unwrap().trim().to_owned()),
+            };
+            if size > 0 {
+                let limit = size as u64 - 1;
+                let skipped = reader.read_bounded_bytes(&target, limit).unwrap();
+                assert!(matches!(skipped, Admission::Skipped(_)));
+                assert!(reader.batch.is_none());
+            }
+            let admitted = reader.read_bounded_bytes(&target, size as u64).unwrap();
+            let Admission::Admitted(bytes) = admitted else {
+                panic!("expected exact-size payload");
+            };
+            assert_eq!(bytes, expected);
+            assert_eq!(bytes.capacity(), Vec::<u8>::with_capacity(size).capacity());
+        }
+        reader.finish().unwrap();
+    }
+
+    #[test]
+    fn git_batch_reuses_bounded_header_storage_across_blob_frames() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        git(root, &["init", "-q"]).unwrap();
+        let mut batch = GitBlobBatch::start(root).unwrap();
+        let capacity = batch.header.capacity();
+        assert!(capacity >= MAX_GIT_BATCH_HEADER_BYTES);
+        let pointer = batch.header.as_ptr();
+        for text in ["", "fn example() {}\n", "日本語🦀\r\n", ""] {
+            fs::write(root.join("source.rs"), text).unwrap();
+            let oid = git(root, &["hash-object", "-w", "--no-filters", "source.rs"]).unwrap();
+            let oid = std::str::from_utf8(&oid).unwrap().trim();
+            let result = batch
+                .read(oid, Some(1024), |input, _| {
+                    let mut content = String::new();
+                    input.read_to_string(&mut content)?;
+                    Ok(content)
+                })
+                .unwrap();
+            let Admission::Admitted(content) = result else {
+                panic!("expected admitted blob");
+            };
+            assert_eq!(content, text);
+            assert_eq!(batch.header.capacity(), capacity);
+            assert_eq!(batch.header.as_ptr(), pointer);
+            assert!(batch.header.starts_with(oid));
+            assert!(batch.header.ends_with('\n'));
+        }
+        batch.finish().unwrap();
+    }
+
+    #[test]
     fn git_batch_consumer_error_aborts_unread_frame() {
         let dir = tempfile::tempdir().unwrap();
         git(dir.path(), &["init", "-q"]).unwrap();
@@ -1882,6 +2214,28 @@ mod tests {
             with_cleanup_context(primary.to_owned(), Err("cannot stop child".to_owned())),
             "src/lib.rs: incomplete Git blob; Git cleanup also failed: cannot stop child"
         );
+    }
+
+    #[test]
+    fn targeted_baseline_paths_charge_unique_shared_ancestors_at_exact_limits() {
+        let sources: Vec<_> = (0..127)
+            .map(|index| PathBuf::from(format!("{index}.rs")))
+            .collect();
+        let repeated = sources.iter().chain(&sources).map(PathBuf::as_path);
+        let paths = baseline_tree_paths(repeated).unwrap();
+        assert_eq!(paths.len(), 128);
+        assert!(paths.contains(Path::new("Cargo.toml")));
+        let extra = Path::new("extra.rs");
+        let over = sources.iter().map(PathBuf::as_path).chain([extra]);
+        assert!(baseline_tree_paths(over).is_none());
+
+        let exact = PathBuf::from("x".repeat(8177) + ".rs");
+        let repeated = [exact.as_path(), exact.as_path()].into_iter();
+        let paths = baseline_tree_paths(repeated).unwrap();
+        assert_eq!(paths.len(), 2);
+        assert!(paths.contains(&exact));
+        let too_long = PathBuf::from("x".repeat(8178) + ".rs");
+        assert!(baseline_tree_paths([too_long.as_path()].into_iter()).is_none());
     }
 
     #[test]

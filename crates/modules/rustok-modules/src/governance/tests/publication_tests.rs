@@ -541,7 +541,34 @@ async fn publication_persists_release_binding_request_and_audit_facts_together()
         .await
         .expect("publish request");
     assert!(!unlisted.is_current(&database).await.unwrap());
+    let target = SeaOrmModuleGovernanceService::published_artifact_admission_target_for(
+        &database,
+        "sample_module",
+        "1.0.0",
+    )
+    .await
+    .unwrap();
+    assert_eq!(target.reference.registry, "registry.example");
+    assert_eq!(
+        target.reference.digest,
+        format!("sha256:{}", "b".repeat(64))
+    );
+    assert_eq!(
+        target.contract.artifact.payload_digest,
+        format!("sha256:{}", "e".repeat(64))
+    );
     let published = crate::ArtifactRegistryExecutionAuthority::capture(
+        &database,
+        &target.contract.descriptor.release_ref(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        published.status(),
+        crate::ModuleArtifactRegistryReleaseStatus::Active
+    );
+    assert!(published.eligible_for_admission());
+    let upload = crate::ArtifactRegistryExecutionAuthority::capture(
         &database,
         &ArtifactReleaseRef {
             slug: "sample_module".into(),
@@ -551,6 +578,7 @@ async fn publication_persists_release_binding_request_and_audit_facts_together()
     )
     .await
     .unwrap();
+    assert!(!upload.eligible_for_admission());
     let receipt = service
         .publish_request(command.clone())
         .await

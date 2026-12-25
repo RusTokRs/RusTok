@@ -11,16 +11,17 @@ use super::super::commands::{
 };
 use super::super::error::ModuleInstallationError;
 use super::super::helpers::{
-    configure_rls_scope, ensure_no_active_dependents, installation_scope_predicate,
-    load_scoped_installation_slug, required_uuid_from_row, scope_kind_and_optional_tenant,
-    validate_lifecycle_command, work_generation_retire_sql,
+    configure_rls_scope, installation_scope_predicate, load_scoped_installation_slug,
+    required_uuid_from_row, scope_kind_and_optional_tenant, validate_lifecycle_command,
+    work_generation_retire_sql,
 };
 use super::super::locks::{
-    acquire_artifact_serving_locks, advance_artifact_selection_generation,
-    assert_no_unresolved_governed_checkpoint,
+    acquire_artifact_activation_lock, advance_artifact_selection_generation,
+    assert_no_unresolved_governed_checkpoint, require_no_artifact_serving_journal_claim,
 };
 use super::super::types::ModuleInstallationScope;
 use super::SeaOrmArtifactInstallationStore;
+use super::dependency_resolution::{TenantSelectionFence, require_dependents_after_change};
 
 impl SeaOrmArtifactInstallationStore {
     /// Deactivates runtime bindings for an active selection without deleting
@@ -53,7 +54,16 @@ impl SeaOrmArtifactInstallationStore {
             &request.scope,
         )
         .await?;
-        acquire_artifact_serving_locks(&transaction, &request.scope, &target_slug).await?;
+        let tenant_fence = match request.scope {
+            ModuleInstallationScope::Tenant { tenant_id } => Some(
+                TenantSelectionFence::lock(&transaction, backend, tenant_id, &target_slug).await?,
+            ),
+            ModuleInstallationScope::Platform => {
+                acquire_artifact_activation_lock(&transaction, &request.scope, &target_slug)
+                    .await?;
+                None
+            }
+        };
         // A retry can wait behind its original transaction. Read the
         // immutable receipt before testing current admission eligibility.
         if let Some(replay) = find_deactivation_replay(&transaction, backend, &request).await? {
@@ -74,6 +84,8 @@ impl SeaOrmArtifactInstallationStore {
                 "installation must be active at the expected revision before deactivation".into(),
             ));
         }
+        require_no_artifact_serving_journal_claim(&transaction, &request.scope, &target_slug)
+            .await?;
         assert_no_unresolved_governed_checkpoint(
             &transaction,
             &request.scope,
@@ -81,19 +93,12 @@ impl SeaOrmArtifactInstallationStore {
             "deactivation",
         )
         .await?;
-        ensure_no_active_dependents(
-            &transaction,
-            backend,
-            request.installation_id,
-            &request.scope,
-            &target_slug,
-            "deactivation",
-        )
-        .await?;
-
+        let previous = if let Some(fence) = &tenant_fence {
+            fence.current(&transaction, backend).await?
+        } else {
+            None
+        };
         let operation_id = self.infrastructure.new_id();
-        record_deactivation_operation(&transaction, backend, operation_id, &request, revision)
-            .await?;
         let updated = transaction
             .execute_raw(Statement::from_sql_and_values(
                 backend.db_backend(),
@@ -112,6 +117,16 @@ impl SeaOrmArtifactInstallationStore {
                 "installation became stale during deactivation".into(),
             ));
         }
+        if let Some(fence) = &tenant_fence {
+            fence
+                .require_changed_selection(&transaction, backend, previous)
+                .await?;
+        } else {
+            require_dependents_after_change(&transaction, backend, &target_slug, &request.scope)
+                .await?;
+        }
+        record_deactivation_operation(&transaction, backend, operation_id, &request, revision)
+            .await?;
         advance_artifact_selection_generation(&transaction, &request.scope, &target_slug).await?;
         self.infrastructure
             .write_event(
@@ -167,7 +182,15 @@ impl SeaOrmArtifactInstallationStore {
             &request.scope,
         )
         .await?;
-        acquire_artifact_serving_locks(&transaction, &request.scope, &target_slug).await?;
+        acquire_artifact_activation_lock(
+            &transaction,
+            &ModuleInstallationScope::Platform,
+            &target_slug,
+        )
+        .await?;
+        if matches!(request.scope, ModuleInstallationScope::Tenant { .. }) {
+            acquire_artifact_activation_lock(&transaction, &request.scope, &target_slug).await?;
+        }
         // A retry can wait behind its original transaction. Read the
         // immutable receipt before testing current admission eligibility.
         if let Some(replay) = find_uninstall_replay(&transaction, backend, &request).await? {
@@ -188,6 +211,8 @@ impl SeaOrmArtifactInstallationStore {
                 "installation must be inactive at the expected revision before uninstall".into(),
             ));
         }
+        require_no_artifact_serving_journal_claim(&transaction, &request.scope, &target_slug)
+            .await?;
         assert_no_unresolved_governed_checkpoint(
             &transaction,
             &request.scope,
@@ -202,15 +227,11 @@ impl SeaOrmArtifactInstallationStore {
             &request.scope,
         )
         .await?;
-        ensure_no_active_dependents(
-            &transaction,
-            backend,
-            request.installation_id,
-            &request.scope,
-            &target_slug,
-            "uninstall",
-        )
-        .await?;
+        // The target is already inactive. Retain rollback-predecessor
+        // protection, but do not mistake a different active exact provider
+        // of this slug for the inactive installation being removed.
+        require_dependents_after_change(&transaction, backend, &target_slug, &request.scope)
+            .await?;
 
         let operation_id = self.infrastructure.new_id();
         record_uninstall_operation(&transaction, backend, operation_id, &request, revision).await?;

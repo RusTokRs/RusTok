@@ -167,6 +167,32 @@ fn coverage_catalog_admission_is_bounded_for_both_projections() {
 }
 
 #[test]
+fn coverage_rejects_catalog_inventory_over_limit_in_both_projections() {
+    use std::fmt::Write;
+
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let catalog = root.join("docs/standards/logic-hygiene-patterns.md");
+    fs::create_dir_all(catalog.parent().unwrap()).unwrap();
+    let mut markdown = String::new();
+    for index in 0..=100_000 {
+        writeln!(markdown, "### P-FIXTURE-{index:06}").unwrap();
+    }
+    assert!(markdown.len() < 8 * 1024 * 1024);
+    fs::write(catalog, markdown).unwrap();
+    for args in [
+        &["coverage", "--json"][..],
+        &["coverage", "--security", "--json"][..],
+    ] {
+        let output = doctor(root, args);
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        assert!(output.stdout.is_empty());
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(error.contains("100000 distinct pattern ID limit"));
+    }
+}
+
+#[test]
 fn coverage_reports_the_repository_catalog_and_detects_missing_documentation() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
     let output = doctor(&root, &["coverage", "--json"]);
@@ -2301,6 +2327,23 @@ fn large_staged_patch_keeps_all_suggestions_and_is_worker_deterministic() {
     git(root, &["apply", "--cached", "--check", "serial.patch"]);
 }
 
+#[cfg(unix)]
+#[test]
+fn patch_streams_quoted_unicode_paths_that_git_can_read() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q", "--template="]);
+    let source = "data\té\".rs";
+    fs::write(root.join(source), "include!(\"local.rs\");\n").unwrap();
+    let output = doctor(root, &["--path", source, "--patch", "quoted.patch"]);
+    assert!(output.status.success(), "{output:?}");
+    let patch = fs::read_to_string(root.join("quoted.patch")).unwrap();
+    let mut lines = patch.lines();
+    assert_eq!(lines.next(), Some(r#"--- "a/data\011\303\251\042.rs""#));
+    assert_eq!(lines.next(), Some(r#"+++ "b/data\011\303\251\042.rs""#));
+    git(root, &["apply", "--check", "quoted.patch"]);
+}
+
 #[test]
 fn patch_preserves_crlf_and_missing_final_newline() {
     let dir = TempDir::new().unwrap();
@@ -4432,6 +4475,48 @@ fn output_paths_cannot_overwrite_sources_or_each_other() {
 }
 
 #[test]
+fn report_output_preflight_checks_capture_and_selected_inputs() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    fs::create_dir(root.join("nested")).unwrap();
+    fs::write(root.join("source.rs"), "fn clean() {}\n").unwrap();
+    let capture = root.join("cargo.jsonl");
+    write_cargo_capture(&capture, &[], Some(true));
+    let before = fs::read(&capture).unwrap();
+    let output = doctor(
+        root,
+        &[
+            "--path",
+            "source.rs",
+            "--cargo-diagnostics",
+            "cargo.jsonl",
+            "--csv",
+            "clean.csv",
+            "--markdown-report",
+            "nested/../cargo.jsonl",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(output.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("Cargo diagnostics input"));
+    assert!(!root.join("clean.csv").exists());
+    assert_eq!(fs::read(&capture).unwrap(), before);
+
+    #[cfg(unix)]
+    {
+        let source = root.join("source.txt");
+        let original = b"fn clean() {}\n";
+        fs::write(&source, original).unwrap();
+        std::os::unix::fs::symlink(&source, root.join("alias.rs")).unwrap();
+        let output = doctor(root, &["--path", "alias.rs", "--csv", "source.txt"]);
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        assert!(output.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("scanned source"));
+        assert_eq!(fs::read(&source).unwrap(), original);
+    }
+}
+
+#[test]
 fn report_outputs_cannot_replace_or_create_unscanned_rust_sources() {
     let dir = TempDir::new().unwrap();
     let root = dir.path();
@@ -5192,11 +5277,17 @@ fn hotspots_rank_selected_files_and_exclude_generated_and_vendored() {
     fs::create_dir_all(root.join("src")).unwrap();
     fs::create_dir_all(root.join("tests")).unwrap();
     fs::create_dir_all(root.join("vendor")).unwrap();
+    fs::create_dir_all(root.join("VENDORED-abc")).unwrap();
+    fs::create_dir_all(root.join("vendored_abc")).unwrap();
+    fs::create_dir_all(root.join("vendorish")).unwrap();
     fs::write(root.join("src/long.rs"), "a\nb\nc\n").unwrap();
     fs::write(root.join("src/short.rs"), "a\n").unwrap();
     fs::write(root.join("tests/test.rs"), "a\nb\n").unwrap();
     fs::write(root.join("src/generated.rs"), "// @generated\na\nb\nc\nd\n").unwrap();
     fs::write(root.join("vendor/copied.rs"), "a\nb\nc\nd\n").unwrap();
+    fs::write(root.join("VENDORED-abc/upper.rs"), "a\nb\nc\nd\n").unwrap();
+    fs::write(root.join("vendored_abc/under.rs"), "a\nb\nc\nd\n").unwrap();
+    fs::write(root.join("vendorish/ordinary.rs"), "a\n").unwrap();
     let output = doctor(root, &["hotspots", "--path", ".", "--top", "2", "--json"]);
     assert!(
         output.status.success(),
@@ -5204,10 +5295,10 @@ fn hotspots_rank_selected_files_and_exclude_generated_and_vendored() {
         String::from_utf8_lossy(&output.stderr)
     );
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(report["selected_files"], 5);
-    assert_eq!(report["ranked_files"], 3);
+    assert_eq!(report["selected_files"], 8);
+    assert_eq!(report["ranked_files"], 4);
     assert_eq!(report["excluded_generated"], 1);
-    assert_eq!(report["excluded_vendor"], 1);
+    assert_eq!(report["excluded_vendor"], 3);
     assert_eq!(report["files"][0]["file"], "src/long.rs");
     assert_eq!(report["files"][0]["lines"], 3);
     assert_eq!(report["files"][1]["kind"], "test");

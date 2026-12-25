@@ -108,6 +108,7 @@ macro_rules! assert_error_type {
 }
 
 /// Asserts that a result is Ok and returns the value.
+/// Failure does not format the error or require it to implement Debug.
 ///
 /// # Example
 ///
@@ -127,12 +128,13 @@ macro_rules! assert_ok {
     ($result:expr) => {
         match $result {
             Ok(v) => v,
-            Err(e) => panic!("Expected Ok, got Err: {:?}", e),
+            Err(_) => panic!("Expected Ok, got Err"),
         }
     };
 }
 
 /// Asserts that a result is Err and returns the error.
+/// Failure does not format the success value or require it to implement Debug.
 ///
 /// # Example
 ///
@@ -152,7 +154,7 @@ macro_rules! assert_err {
     ($result:expr) => {
         match $result {
             Err(e) => e,
-            Ok(v) => panic!("Expected Err, got Ok: {:?}", v),
+            Ok(_) => panic!("Expected Err, got Ok"),
         }
     };
 }
@@ -160,6 +162,10 @@ macro_rules! assert_err {
 /// Waits for a condition to be true with a timeout.
 ///
 /// This is useful for async tests that need to wait for some condition.
+/// A zero timeout performs one immediate predicate check. For nonzero timeouts,
+/// success must be observed by the deadline, including predicate evaluation.
+/// Predicates are synchronous and must be nonblocking; this helper cannot
+/// interrupt a blocking predicate.
 ///
 /// # Example
 ///
@@ -188,7 +194,13 @@ where
     let start = tokio::time::Instant::now();
     let check_interval = std::time::Duration::from_millis(10);
 
-    if condition() {
+    let satisfied = condition();
+    if timeout.is_zero() {
+        assert!(satisfied, "Timeout waiting for condition");
+        return;
+    }
+    assert!(start.elapsed() <= timeout, "Timeout waiting for condition");
+    if satisfied {
         return;
     }
     loop {
@@ -196,7 +208,9 @@ where
         assert!(!remaining.is_zero(), "Timeout waiting for condition");
         tokio::time::sleep(check_interval.min(remaining)).await;
         assert!(start.elapsed() <= timeout, "Timeout waiting for condition");
-        if condition() {
+        let satisfied = condition();
+        assert!(start.elapsed() <= timeout, "Timeout waiting for condition");
+        if satisfied {
             return;
         }
     }
@@ -226,13 +240,10 @@ pub fn unique_test_id(prefix: &str) -> String {
 /// use rustok_test_utils::helpers::unique_email;
 ///
 /// let email = unique_email();
-/// // email might be "test-550e8400@example.com"
+/// // email has a complete compact UUID suffix
 /// ```
 pub fn unique_email() -> String {
-    format!(
-        "test-{}@example.com",
-        Uuid::new_v4().to_string().split('-').next().unwrap()
-    )
+    format!("test-{}@example.com", Uuid::new_v4().simple())
 }
 
 /// Generates a unique slug for testing.
@@ -243,14 +254,10 @@ pub fn unique_email() -> String {
 /// use rustok_test_utils::helpers::unique_slug;
 ///
 /// let slug = unique_slug("post");
-/// // slug might be "post-550e8400"
+/// // slug has a complete compact UUID suffix
 /// ```
 pub fn unique_slug(prefix: &str) -> String {
-    format!(
-        "{}-{}",
-        prefix,
-        Uuid::new_v4().to_string().split('-').next().unwrap()
-    )
+    format!("{}-{}", prefix, Uuid::new_v4().simple())
 }
 
 /// Creates a test JSON payload.
@@ -267,7 +274,7 @@ pub fn unique_slug(prefix: &str) -> String {
 /// }));
 /// ```
 pub fn json_payload<T: serde::Serialize>(data: T) -> serde_json::Value {
-    serde_json::to_value(data).expect("Failed to serialize to JSON")
+    serde_json::to_value(data).unwrap_or_else(|_| panic!("Failed to serialize to JSON"))
 }
 
 /// Asserts that a permission scope is as expected.
@@ -322,6 +329,7 @@ where
     F: Fn(SecurityContext) -> Fut,
     Fut: std::future::Future<Output = ()>,
 {
+    assert!(!roles.is_empty(), "At least one role must be selected");
     for role in roles {
         let ctx = SecurityContext::new(role.clone(), Some(Uuid::new_v4()));
         test(ctx).await;

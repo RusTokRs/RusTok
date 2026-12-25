@@ -292,3 +292,277 @@ async fn mounted_adapter_rejects_invalid_json_and_stream_failures() {
         None,
     );
 }
+
+#[test]
+fn malformed_graphql_envelopes_cannot_claim_no_errors() {
+    use rustok_test_utils::response::GraphqlCheck;
+    use serde_json::json;
+    for (envelope, assertion, path) in [
+        (
+            json!({"data":{"ok":true},"errors":[]}),
+            "invalid GraphQL errors",
+            Some("/errors"),
+        ),
+        (
+            json!({"data":null}),
+            "missing or null GraphQL data without errors",
+            Some("/data"),
+        ),
+        (
+            json!({"extensions":{"extra":"SYNTHETIC_SECRET"}}),
+            "missing or null GraphQL data without errors",
+            Some("/data"),
+        ),
+        (
+            json!({"data":{"ok":true},"extensions":"SYNTHETIC_SECRET"}),
+            "invalid GraphQL extensions",
+            Some("/extensions"),
+        ),
+        (
+            json!({"data":{"ok":true},"unexpected":"SYNTHETIC_SECRET"}),
+            "unexpected GraphQL response member",
+            None,
+        ),
+        (
+            json!({"errors":[{"message": "SYNTHETIC_SECRET", "extensions": 42}]}),
+            "invalid GraphQL error extensions",
+            Some("/errors/extensions"),
+        ),
+        (
+            json!({"errors":[{"message":"SYNTHETIC_SECRET","path":["result",-1]}]}),
+            "invalid GraphQL error path",
+            Some("/errors/path"),
+        ),
+        (
+            json!({"errors":[{"message":"SYNTHETIC_SECRET","path":["result",true]}]}),
+            "invalid GraphQL error path",
+            Some("/errors/path"),
+        ),
+        (
+            json!({"errors":[{"message":"SYNTHETIC_SECRET","locations":[{"line":0,"column":1}]}]}),
+            "invalid GraphQL error locations",
+            Some("/errors/locations"),
+        ),
+        (
+            json!({"errors":[{"message":42}]}),
+            "invalid GraphQL error message",
+            Some("/errors/message"),
+        ),
+    ] {
+        failure(
+            GraphqlCheck::new("edit post", &envelope)
+                .err()
+                .expect("invalid envelope"),
+            assertion,
+            path,
+        );
+    }
+    for envelope in [
+        json!({"errors":[{"message":"denied","extensions":{"code":"DENIED"}}]}),
+        json!({"data":null,"errors":[{"message":"failed","path":["result",0],"locations":[{"line":1,"column":2}]}]}),
+        json!({"data":{"result":null},"errors":[{"message":"failed","path":["result"]}],"extensions":{"trace":"opaque"}}),
+    ] {
+        let check = GraphqlCheck::new("edit post", &envelope).unwrap();
+        check.assert_error_count(1).unwrap();
+        assert!(check.assert_no_errors().is_err());
+    }
+}
+
+#[test]
+fn duplicate_json_members_cannot_be_collapsed_into_a_successful_assertion() {
+    for body in [
+        br#"{"id":1,"id":2}"#.as_slice(),
+        br#"{"nested":{"SYNTHETIC_SECRET":null,"SYNTHETIC_SECRET":true}}"#,
+        br#"{"items":[{"name":1,"\u006eame":2}]}"#,
+    ] {
+        let response = json(body);
+        failure(
+            response.json::<Value>().unwrap_err(),
+            "duplicate JSON object member",
+            None,
+        );
+        failure(
+            response.json_missing("/denied").unwrap_err(),
+            "duplicate JSON object member",
+            None,
+        );
+        failure(
+            response.json_null("/id").unwrap_err(),
+            "duplicate JSON object member",
+            None,
+        );
+    }
+    let valid =
+        json(br#"{"left":{"name":1},"right":{"name":2},"list":[true,null,-1,1.25,"string"]}"#);
+    assert_eq!(valid.json_at::<u32>("/right/name").unwrap(), 2);
+    assert_eq!(valid.json_at::<f64>("/list/3").unwrap(), 1.25);
+}
+
+#[test]
+fn absence_does_not_hide_malformed_array_indices_or_wrong_container_types() {
+    let response = json(br#"{"items":[1,2],"scalar":7,"null":null,"keys":{"01":true,"-":false}}"#);
+    for path in ["/items/01", "/items/-", "/items/+1", "/items/-1", "/items/"] {
+        failure(
+            response.json_missing(path).unwrap_err(),
+            "invalid JSON array index",
+            Some(path),
+        );
+    }
+    for path in ["/scalar/field", "/null/field"] {
+        failure(
+            response.json_missing(path).unwrap_err(),
+            "JSON pointer crosses a non-container",
+            Some(path),
+        );
+    }
+    response.json_missing("/items/2").unwrap();
+    response.json_missing("/unavailable/child").unwrap();
+    assert!(response.json_at::<bool>("/keys/01").unwrap());
+    assert!(!response.json_at::<bool>("/keys/-").unwrap());
+
+    // GraphQL error-only and explicitly null data are legitimate no-result
+    // envelopes. This exception does not excuse a wrong nested shape.
+    use rustok_test_utils::response::GraphqlCheck;
+    use serde_json::json;
+    let no_result = json!({"data": null, "errors": [{"message": "denied"}]});
+    let check = GraphqlCheck::new("edit post", &no_result).unwrap();
+    check.data_missing("/field").unwrap();
+    check.data_null("").unwrap();
+    assert!(check.data_missing("").is_err());
+    let wrong = json!({"data":{"field":5}});
+    failure(
+        GraphqlCheck::new("edit post", &wrong)
+            .unwrap()
+            .data_missing("/field/child")
+            .unwrap_err(),
+        "JSON pointer crosses a non-container",
+        Some("/field/child"),
+    );
+}
+
+#[test]
+fn media_type_rejects_ambiguous_and_malformed_headers() {
+    fn check(media: &str) -> ResponseCheck<'_> {
+        ResponseCheck::new("edit post", 200, 200, Some(media), Ok::<_, ()>(b"true"), 4).unwrap()
+    }
+    for invalid in [
+        "application/json; charset",
+        "application/json; charset=UTF-8, text/plain",
+        "application/json; CHARSET=UTF-8; charset=ascii",
+        "application/json; profile=\"unterminated",
+        "application/json; profile=\"x\ny\"",
+        "application/json\r\n",
+        "application /json",
+        "*/*",
+    ] {
+        failure(
+            check(invalid).json::<bool>().unwrap_err(),
+            "unexpected content type",
+            None,
+        );
+    }
+    // Comma and semicolon are allowed inside a correctly quoted parameter.
+    for valid in [
+        "Application/JSON; charset=UTF-8",
+        "application/json; profile=\"a,b;c\"",
+        "application/json; profile=\"a\\\"quoted\"",
+    ] {
+        assert!(check(valid).json::<bool>().unwrap());
+    }
+    failure(
+        check("application/json").media_type("*/*").unwrap_err(),
+        "invalid expected content type",
+        None,
+    );
+}
+
+#[test]
+fn equal_invalid_http_statuses_do_not_pass() {
+    for invalid in [0, 99, 600, 999] {
+        let error = ResponseCheck::new("edit post", invalid, invalid, None, Ok::<_, ()>(b""), 0)
+            .err()
+            .unwrap();
+        failure(error, "invalid HTTP status code", None);
+    }
+    for valid in [100, 200, 204, 599] {
+        ResponseCheck::new("edit post", valid, valid, None, Ok::<_, ()>(b""), 0)
+            .unwrap()
+            .empty()
+            .unwrap();
+    }
+}
+
+#[cfg(feature = "axum")]
+#[tokio::test]
+async fn mounted_adapter_rejects_duplicate_headers_and_bounds_multi_chunk_streams() {
+    use axum::{
+        body::{Body, Bytes},
+        http::{Response, StatusCode, header::CONTENT_TYPE},
+    };
+    use rustok_test_utils::response::axum::collect;
+    let response = Response::builder()
+        .status(StatusCode::OK)
+        .header(CONTENT_TYPE, "application/json")
+        .header(CONTENT_TYPE, "application/json")
+        .body(Body::from("true"))
+        .unwrap();
+    let collected = collect("edit post", StatusCode::OK, response, 4)
+        .await
+        .unwrap();
+    failure(
+        collected.check().json::<bool>().unwrap_err(),
+        "unexpected content type",
+        None,
+    );
+    failure(
+        collected
+            .header(CONTENT_TYPE, "application/json")
+            .unwrap_err(),
+        "unexpected HTTP header",
+        None,
+    );
+
+    let chunks = || {
+        Body::from_stream(futures_util::stream::iter([
+            Ok::<_, std::io::Error>(Bytes::from_static(b"tr")),
+            Ok(Bytes::from_static(b"ue")),
+        ]))
+    };
+    let response = |body| {
+        Response::builder()
+            .status(StatusCode::OK)
+            .header(CONTENT_TYPE, "application/json")
+            .body(body)
+            .unwrap()
+    };
+    assert!(
+        collect("edit post", StatusCode::OK, response(chunks()), 4)
+            .await
+            .unwrap()
+            .check()
+            .json::<bool>()
+            .unwrap()
+    );
+    failure(
+        collect("edit post", StatusCode::OK, response(chunks()), 3)
+            .await
+            .err()
+            .unwrap(),
+        "bounded body collection failed",
+        None,
+    );
+    collect("edit post", StatusCode::OK, response(Body::empty()), 0)
+        .await
+        .unwrap()
+        .check()
+        .empty()
+        .unwrap();
+    failure(
+        collect("edit post", StatusCode::OK, response(Body::from("x")), 0)
+            .await
+            .err()
+            .unwrap(),
+        "bounded body collection failed",
+        None,
+    );
+}

@@ -22,11 +22,21 @@ ordering.
 - Validate declared cross-module migration dependencies.
 - Keep schema composition independent from HTTP routing and executable hosts.
 
-The Ecommerce service smoke executes actual Order, Cart, Commerce, Customer,
-Fulfillment, Inventory, Payment and Region services over the SQLite test
-migrator. Those runtime features and the native Order Flex donor binding
-are explicit dev dependencies; normal migration composition still selects
-only owner schema features, not the service runtimes.
+The selected Ecommerce Order lifecycle smoke applies the real
+`checkout-schema` migration inventory on a uniquely owned PostgreSQL
+database from `template0` using the step runner. It exercises the actual
+Order service and native Flex donor binding, with real tenant and customer
+rows. Run the exact ignored case with `RUSTOK_MIGRATION_SMOKE_ADMIN_URL`
+on a disposable server:
+```sh
+cargo test --locked -p rustok-migrations --no-default-features --features checkout-schema --test ecommerce_schema_smoke order_service_supports_order_lifecycle_on_migrated_schema -- --exact --ignored
+```
+The other Cart, Commerce, Customer, Fulfillment,
+Inventory, Payment and Region cases retain the SQLite test migrator;
+their current runtime verification remains pending. All service runtime
+features are dev-only; normal composition selects only owner schema features.
+The PostgreSQL-only Product variant image attachment step remains in the
+production inventory and is explicitly excluded from the portable test plan.
 
 ## Interactions
 

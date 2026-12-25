@@ -105,13 +105,32 @@ fn command_is_bound_to_operator(
     permissions: &[Permission],
     command: &ModuleArtifactSecurityCommand,
 ) -> bool {
+    context_is_bound_to_operator(
+        actor_id,
+        tenant_id,
+        principal_kind,
+        permissions,
+        &command.context,
+        None,
+    )
+}
+
+fn context_is_bound_to_operator(
+    actor_id: Uuid,
+    tenant_id: Uuid,
+    principal_kind: AuthPrincipalKind,
+    permissions: &[Permission],
+    context: &ModuleCommandContext,
+    scope_tenant: Option<Uuid>,
+) -> bool {
     !actor_id.is_nil()
         && !tenant_id.is_nil()
         && principal_kind == AuthPrincipalKind::DirectUser
-        && command.context.actor_id == actor_id
-        && command.context.tenant_id.is_none()
-        && !command.context.idempotency_key.is_nil()
-        && command.context.correlation_id == command.context.idempotency_key
+        && context.actor_id == actor_id
+        && context.tenant_id == scope_tenant
+        && scope_tenant.is_none_or(|scope| scope == tenant_id)
+        && !context.idempotency_key.is_nil()
+        && context.correlation_id == context.idempotency_key
         && has_effective_permission(permissions, &Permission::MODULES_MANAGE)
 }
 
@@ -213,10 +232,16 @@ impl ServerArtifactSecurityAuthorizer {
             command,
         ) {
             return Err(ModuleArtifactSecurityError::AuthorizationDenied(
-                "direct session user with modules:manage required".to_string(),
+                "direct session user with modules:manage required".into(),
             ));
         }
+        self.authorize_current_bound(transaction).await
+    }
 
+    async fn authorize_current_bound(
+        &self,
+        transaction: &DatabaseTransaction,
+    ) -> Result<(), ModuleArtifactSecurityError> {
         let identity_deadline = self
             .credential_deadline
             .lock()
@@ -274,10 +299,16 @@ impl ServerArtifactSecurityAuthorizer {
             command,
         ) {
             return Err(ModuleArtifactSecurityError::AuthorizationDenied(
-                "direct session user with modules:manage required".to_string(),
+                "direct session user with modules:manage required".into(),
             ));
         }
+        self.recheck_bound_deadline(transaction).await
+    }
 
+    async fn recheck_bound_deadline(
+        &self,
+        transaction: &DatabaseTransaction,
+    ) -> Result<(), ModuleArtifactSecurityError> {
         let deadline = {
             self.credential_deadline
                 .lock()
@@ -300,6 +331,99 @@ impl ServerArtifactSecurityAuthorizer {
             .await
             .map_err(map_admin_authorization_error)
     }
+
+    async fn lock_bound_identity(
+        &self,
+        transaction: &DatabaseTransaction,
+    ) -> Result<(), ModuleArtifactSecurityError> {
+        // Lock only the tenant/app/user/session prefix here. The platform slug
+        // fence is acquired by the Modules owner before role/policy locks.
+        let deadline = self
+            .provider
+            .lock_artifact_security_identity_on(transaction, self.tenant_id, self.actor_id)
+            .await
+            .map_err(map_admin_authorization_error)?;
+        let mut admitted = self.credential_deadline.lock().map_err(|_| {
+            ModuleArtifactSecurityError::Store(
+                "artifact security credential deadline is unavailable".to_string(),
+            )
+        })?;
+        *admitted = Some(deadline);
+        Ok(())
+    }
+}
+
+fn map_initial_admission_auth_error(
+    error: ModuleArtifactSecurityError,
+) -> rustok_modules::ModuleInstallationError {
+    match error {
+        ModuleArtifactSecurityError::AuthorizationDenied(_) => {
+            rustok_modules::ModuleInstallationError::AdmissionAuthorizationDenied
+        }
+        _ => rustok_modules::ModuleInstallationError::Store(
+            "artifact admission authorization unavailable".into(),
+        ),
+    }
+}
+
+impl ServerArtifactSecurityAuthorizer {
+    fn require_tenant_admission_context(
+        &self,
+        scope: &rustok_modules::ModuleInstallationScope,
+        context: &ModuleCommandContext,
+    ) -> Result<(), rustok_modules::ModuleInstallationError> {
+        if matches!(scope, rustok_modules::ModuleInstallationScope::Tenant { tenant_id } if *tenant_id == self.tenant_id)
+            && context_is_bound_to_operator(
+                self.actor_id,
+                self.tenant_id,
+                self.principal_kind,
+                &self.permissions,
+                context,
+                Some(self.tenant_id),
+            )
+        {
+            Ok(())
+        } else {
+            Err(rustok_modules::ModuleInstallationError::AdmissionAuthorizationDenied)
+        }
+    }
+}
+
+#[async_trait]
+impl rustok_modules::ArtifactInitialAdmissionAuthorizer for ServerArtifactSecurityAuthorizer {
+    async fn authorize_identity(
+        &self,
+        transaction: &DatabaseTransaction,
+        scope: &rustok_modules::ModuleInstallationScope,
+        context: &ModuleCommandContext,
+    ) -> Result<(), rustok_modules::ModuleInstallationError> {
+        self.require_tenant_admission_context(scope, context)?;
+        self.lock_bound_identity(transaction)
+            .await
+            .map_err(map_initial_admission_auth_error)
+    }
+    async fn authorize_admission(
+        &self,
+        transaction: &DatabaseTransaction,
+        scope: &rustok_modules::ModuleInstallationScope,
+        context: &ModuleCommandContext,
+    ) -> Result<(), rustok_modules::ModuleInstallationError> {
+        self.require_tenant_admission_context(scope, context)?;
+        self.authorize_current_bound(transaction)
+            .await
+            .map_err(map_initial_admission_auth_error)
+    }
+    async fn ensure_authority_at_commit(
+        &self,
+        transaction: &DatabaseTransaction,
+        scope: &rustok_modules::ModuleInstallationScope,
+        context: &ModuleCommandContext,
+    ) -> Result<(), rustok_modules::ModuleInstallationError> {
+        self.require_tenant_admission_context(scope, context)?;
+        self.recheck_bound_deadline(transaction)
+            .await
+            .map_err(map_initial_admission_auth_error)
+    }
 }
 
 #[async_trait]
@@ -321,20 +445,7 @@ impl ModuleArtifactSecurityAuthorizer for ServerArtifactSecurityAuthorizer {
             ));
         }
 
-        // Lock only the tenant/app/user/session prefix here. The platform slug
-        // fence is acquired by the Modules owner before role/policy locks.
-        let deadline = self
-            .provider
-            .lock_artifact_security_identity_on(transaction, self.tenant_id, self.actor_id)
-            .await
-            .map_err(map_admin_authorization_error)?;
-        let mut admitted = self.credential_deadline.lock().map_err(|_| {
-            ModuleArtifactSecurityError::Store(
-                "artifact security credential deadline is unavailable".to_string(),
-            )
-        })?;
-        *admitted = Some(deadline);
-        Ok(())
+        self.lock_bound_identity(transaction).await
     }
 
     async fn authorize_quarantine(
@@ -625,4 +736,60 @@ mod tests {
         assert_eq!(view.registry_status, "yanked");
         assert_eq!(view.reason_code.as_deref(), Some("security-review"));
     }
+}
+
+#[cfg(test)]
+#[test]
+fn artifact_initial_admission_context_is_tenant_and_actor_bound() {
+    let actor = Uuid::new_v4();
+    let tenant = Uuid::new_v4();
+    let key = Uuid::new_v4();
+    let context = ModuleCommandContext {
+        actor_id: actor,
+        tenant_id: Some(tenant),
+        trace_id: "test".into(),
+        correlation_id: key,
+        idempotency_key: key,
+    };
+    let allowed = [Permission::MODULES_MANAGE];
+    assert!(context_is_bound_to_operator(
+        actor,
+        tenant,
+        AuthPrincipalKind::DirectUser,
+        &allowed,
+        &context,
+        Some(tenant)
+    ));
+    assert!(!context_is_bound_to_operator(
+        actor,
+        tenant,
+        AuthPrincipalKind::DirectUser,
+        &allowed,
+        &context,
+        None
+    ));
+    assert!(!context_is_bound_to_operator(
+        actor,
+        tenant,
+        AuthPrincipalKind::DirectUser,
+        &allowed,
+        &context,
+        Some(Uuid::new_v4())
+    ));
+    assert!(!context_is_bound_to_operator(
+        actor,
+        tenant,
+        AuthPrincipalKind::DelegatedUser,
+        &allowed,
+        &context,
+        Some(tenant)
+    ));
+    assert!(!context_is_bound_to_operator(
+        actor,
+        tenant,
+        AuthPrincipalKind::DirectUser,
+        &[],
+        &context,
+        Some(tenant)
+    ));
 }

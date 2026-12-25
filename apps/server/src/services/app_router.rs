@@ -678,6 +678,9 @@ pub fn compose_application_router(
         ));
     }
     let settings = middleware_runtime_ctx.settings_arc();
+    if settings.runtime.serves_http() && !settings.runtime.is_registry_only() {
+        crate::services::artifact_initial_admission::initialize(&middleware_runtime_ctx)?;
+    }
     if runtime.rate_limit_state.request_trust != settings.runtime.request_trust
         || runtime.rate_limit_state.trusted_auth_dimensions
             != settings.rate_limit.trusted_auth_dimensions

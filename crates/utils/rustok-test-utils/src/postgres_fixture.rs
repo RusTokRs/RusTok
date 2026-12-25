@@ -7,23 +7,38 @@ use crate::db::{
     connect_postgres, create_postgres_database_with_template, drop_postgres_database_if_exists,
     postgres_connect_options, postgres_database_url,
 };
-use sea_orm::{Database, DatabaseConnection, DbErr};
+use sea_orm::{
+    ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbBackend, DbErr, Statement,
+};
 use std::{
     fmt,
     future::Future,
     sync::{Arc, Mutex},
     time::Duration,
 };
-use tokio::{process::Command, sync::oneshot, task::JoinError};
+use tokio::{
+    process::Command,
+    sync::{RwLock, oneshot},
+    task::JoinError,
+};
 
 mod child;
 use child::ChildRegistry;
 pub use child::{PostgresChild, PostgresExternalCompletion};
 
+// CREATE is not interrupted merely because the caller cancels. A separate
+// supervisor budget prevents indefinitely blocked acquisition. A timed-out
+// CREATE is ambiguous, not a confirmed acquisition or proof of absence.
+const CREATE_TIMEOUT: Duration = Duration::from_secs(30);
+
 #[derive(Debug)]
 pub enum FixtureFailure<E> {
     ConnectAdmin(DbErr),
     Create(DbErr),
+    /// The supervisor did not receive a CREATE result within its budget.
+    /// The name is not added to confirmed ownership; inspect it manually
+    /// on the disposable target rather than force-dropping it.
+    CreateTimedOut,
     ConnectDatabase(DbErr),
     Work(E),
     Worker(JoinError),
@@ -67,6 +82,9 @@ fn fixture_stage<E>(primary: &Option<FixtureFailure<E>>) -> &'static str {
     match primary {
         Some(FixtureFailure::ConnectAdmin(_)) => "admin connection failed",
         Some(FixtureFailure::Create(_)) => "exclusive creation failed",
+        Some(FixtureFailure::CreateTimedOut) => {
+            "exclusive creation timed out; database outcome uncertain"
+        }
         Some(FixtureFailure::ConnectDatabase(_)) => "fixture connection failed",
         Some(FixtureFailure::Work(_)) => "fixture operation failed",
         Some(FixtureFailure::Worker(_)) => "fixture task failed",
@@ -221,13 +239,80 @@ async fn close_connection(db: DatabaseConnection) -> Result<(), DbErr> {
         .map_err(|_| DbErr::Custom("timed out closing fixture connection".into()))?
 }
 
+// Keep pool admission live through opening, registering and checking
+// identity. Cleanup takes the exclusive side before draining pools, so an
+// escaped clone cannot connect to a later database with the same name.
+struct PoolRegistry {
+    open: RwLock<bool>,
+    pools: Mutex<Vec<DatabaseConnection>>,
+}
+
+impl PoolRegistry {
+    fn new(primary: DatabaseConnection) -> Self {
+        Self {
+            open: RwLock::new(true),
+            pools: Mutex::new(vec![primary]),
+        }
+    }
+
+    async fn connect(
+        &self,
+        options: ConnectOptions,
+        expected_name: &str,
+    ) -> Result<DatabaseConnection, DbErr> {
+        let open = self.open.read().await;
+        if !*open {
+            return Err(DbErr::Custom(
+                "PostgreSQL fixture pool admission is closed".into(),
+            ));
+        }
+        let db = Database::connect(options).await?;
+        // Register before another cancellable operation. The supervisor owns
+        // the pool even if identity verification fails or is cancelled.
+        self.pools.lock().unwrap().push(db.clone());
+        verify_database_identity(&db, expected_name).await?;
+        drop(open);
+        Ok(db)
+    }
+
+    async fn seal(&self) -> Vec<DatabaseConnection> {
+        let mut open = self.open.write().await;
+        *open = false;
+        std::mem::take(&mut *self.pools.lock().unwrap())
+    }
+}
+
+async fn verify_database_identity(
+    db: &DatabaseConnection,
+    expected_name: &str,
+) -> Result<(), DbErr> {
+    let row = tokio::time::timeout(
+        Duration::from_secs(5),
+        db.query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT pg_catalog.current_database()::text = $1 AS matches",
+            [expected_name.to_owned().into()],
+        )),
+    )
+    .await
+    .map_err(|_| DbErr::Custom("PostgreSQL fixture identity query timed out".into()))??
+    .ok_or_else(|| DbErr::Custom("PostgreSQL fixture identity query returned no row".into()))?;
+    if !row.try_get::<bool>("", "matches")? {
+        return Err(DbErr::Custom(
+            "connected PostgreSQL database does not match the owned fixture".into(),
+        ));
+    }
+    Ok(())
+}
+
 /// Connections owned by one fixture database. Clones share its acquired pools;
 /// all handles in a database group share the direct-child registry.
 #[derive(Clone)]
 pub struct PostgresDatabase {
     url: String,
+    name: String,
     primary: DatabaseConnection,
-    pools: Arc<Mutex<Vec<DatabaseConnection>>>,
+    pools: Arc<PoolRegistry>,
     children: ChildRegistry,
 }
 
@@ -239,9 +324,9 @@ impl PostgresDatabase {
 
     /// Opens and registers a separate pool for multi-replica tests.
     pub async fn connect(&self) -> Result<DatabaseConnection, DbErr> {
-        let db = connect_postgres(&self.url).await?;
-        self.pools.lock().unwrap().push(db.clone());
-        Ok(db)
+        self.pools
+            .connect(postgres_connect_options(&self.url), &self.name)
+            .await
     }
 
     /// Opens a registered one-session pool for PostgreSQL lock witnesses.
@@ -250,9 +335,7 @@ impl PostgresDatabase {
     pub async fn connect_single_session(&self) -> Result<DatabaseConnection, DbErr> {
         let mut options = postgres_connect_options(&self.url);
         options.max_connections(1).min_connections(1);
-        let db = Database::connect(options).await?;
-        self.pools.lock().unwrap().push(db.clone());
-        Ok(db)
+        self.pools.connect(options, &self.name).await
     }
 
     /// For tests that need independent client processes; keep this URL private.
@@ -285,7 +368,16 @@ impl PostgresDatabase {
     /// completion obligation. Confirm only after its explicit shutdown/drain
     /// evidence. Unconfirmed work retains all acquired databases on failure or
     /// cancellation; no arbitrary external process is signalled by this guard.
+    /// Panics if fixture cleanup has already sealed admission. Use the
+    /// fallible form when an expired fixture handle is a tested condition.
     pub fn require_external_completion(&self) -> PostgresExternalCompletion {
+        self.try_require_external_completion()
+            .expect("PostgreSQL fixture external completion admission is closed")
+    }
+
+    /// Fallible registration; rejects expired fixture handles before the
+    /// caller enters opaque runtime work.
+    pub fn try_require_external_completion(&self) -> std::io::Result<PostgresExternalCompletion> {
         self.children.require_external_completion()
     }
 }
@@ -293,7 +385,10 @@ impl PostgresDatabase {
 /// Run work against a freshly and exclusively created named database.
 ///
 /// The supervisor owns creation and cleanup, so a cancelled caller cannot
-/// drop ownership information while creation is outstanding. After creation,
+/// drop ownership information while creation is outstanding. A CREATE
+/// without a successful response within the supervisor's 30-second budget
+/// is uncertain; it is not added to confirmed ownership or force-dropped.
+/// After acknowledged creation,
 /// cancellation aborts and joins the work, reaps registered direct children,
 /// then closes the primary and replica pools and force-drops only the database
 /// this invocation created. A panic in work becomes a typed join failure;
@@ -329,7 +424,9 @@ where
 ///
 /// Names must be nonempty as a group, unique and valid identifiers. Partial
 /// acquisition failure never drops the colliding database and rolls back
-/// earlier confirmed acquisitions. Do not nest independent supervisors when
+/// earlier confirmed acquisitions. Caller cancellation does not interrupt a
+/// pending CREATE; the supervisor waits up to its 30-second budget and
+/// retains an uncertain name for operator inspection. Do not nest independent supervisors when
 /// work or child processes span databases; use this group instead.
 /// Whole-runtime shutdown still cannot guarantee asynchronous cleanup.
 pub async fn with_postgres_databases<const N: usize, F, Fut, R, E>(
@@ -396,29 +493,42 @@ where
     let (mut reply, result) = oneshot::channel();
 
     let _supervisor = tokio::spawn(async move {
+        if reply.is_closed() {
+            return;
+        }
         let mut confirmed_names = Vec::new();
         let mut failed_database = None;
         let mut named_cleanup = Vec::new();
-        let outcome = async {
-            let admin = connect_postgres(&admin_url)
-                .await
-                .map_err(FixtureFailure::ConnectAdmin)?;
-            let children = ChildRegistry::default();
-            let mut pool_registries = Vec::new();
-            let outcome = async {
+        let outcome =
+            async {
+                let admin = connect_postgres(&admin_url)
+                    .await
+                    .map_err(FixtureFailure::ConnectAdmin)?;
+                let children = ChildRegistry::default();
+                let mut pool_registries = Vec::new();
+                let outcome = async {
                 let mut databases = Vec::with_capacity(N);
                 for (name, target_url) in targets {
                     if reply.is_closed() {
                         return Err(FixtureFailure::Cancelled);
                     }
-                    // Never cancel CREATE midflight or drop an uncertain creation.
-                    if let Err(error) =
-                        create_postgres_database_with_template(&admin, &name, template0).await
-                    {
-                        failed_database = Some(name);
-                        return Err(FixtureFailure::Create(error));
+                    // Caller cancellation must not abandon ownership while
+                    // CREATE is in flight. Bound the supervisor's own wait;
+                    // an uncertain result never enters confirmed ownership.
+                    match tokio::time::timeout(
+                        CREATE_TIMEOUT,
+                        create_postgres_database_with_template(&admin, &name, template0),
+                    ).await {
+                        Ok(Ok(())) => confirmed_names.push(name.clone()),
+                        Ok(Err(error)) => {
+                            failed_database = Some(name);
+                            return Err(FixtureFailure::Create(error));
+                        }
+                        Err(_) => {
+                            failed_database = Some(name);
+                            return Err(FixtureFailure::CreateTimedOut);
+                        }
                     }
-                    confirmed_names.push(name.clone());
                     if reply.is_closed() {
                         return Err(FixtureFailure::Cancelled);
                     }
@@ -430,10 +540,15 @@ where
                         }
                     };
                     // Register the pool even if cancellation occurred during connect.
-                    let pools = Arc::new(Mutex::new(vec![db.clone()]));
-                    pool_registries.push((name, Arc::clone(&pools)));
+                    let pools = Arc::new(PoolRegistry::new(db.clone()));
+                    pool_registries.push((name.clone(), Arc::clone(&pools)));
+                    if let Err(error) = verify_database_identity(&db, &name).await {
+                        failed_database = Some(name);
+                        return Err(FixtureFailure::ConnectDatabase(error));
+                    }
                     databases.push(PostgresDatabase {
                         url: target_url,
+                        name,
                         primary: db,
                         pools,
                         children: children.clone(),
@@ -470,63 +585,66 @@ where
             }
             .await;
 
-            // No child from any database may race with pool close or deletion
-            // of any other database in the group.
-            let mut cleanup = Vec::new();
-            cleanup.extend(children.reap_all().await);
-            for (name, pools) in pool_registries {
-                let pools = std::mem::take(&mut *pools.lock().unwrap());
-                for pool in pools {
-                    if let Err(error) = close_connection(pool).await {
-                        named_cleanup.push(GroupCleanupFailure {
-                            database_name: Some(name.clone()),
-                            failure: CleanupFailure::CloseDatabase(error),
-                        });
+                // No child from any database may race with pool close or deletion
+                // of any other database in the group.
+                let mut sealed_pools = Vec::with_capacity(pool_registries.len());
+                for (name, registry) in pool_registries {
+                    sealed_pools.push((name, registry.seal().await));
+                }
+                let mut cleanup = Vec::new();
+                cleanup.extend(children.reap_all().await);
+                for (name, pools) in sealed_pools {
+                    for pool in pools {
+                        if let Err(error) = close_connection(pool).await {
+                            named_cleanup.push(GroupCleanupFailure {
+                                database_name: Some(name.clone()),
+                                failure: CleanupFailure::CloseDatabase(error),
+                            });
+                        }
                     }
                 }
-            }
 
-            if !child_reap_failed(&cleanup) {
-                for name in confirmed_names.iter().rev().cloned() {
-                    let failure = match tokio::time::timeout(
-                        Duration::from_secs(10),
-                        drop_postgres_database_if_exists(&admin, &name),
-                    )
-                    .await
-                    {
-                        Ok(Ok(())) => None,
-                        Ok(Err(error)) => Some(CleanupFailure::DropDatabase(error)),
-                        Err(_) => Some(CleanupFailure::DropDatabase(DbErr::Custom(
-                            "fixture drop timed out; database outcome is uncertain".into(),
-                        ))),
-                    };
-                    if let Some(failure) = failure {
-                        named_cleanup.push(GroupCleanupFailure {
-                            database_name: Some(name),
-                            failure,
-                        });
+                if !child_reap_failed(&cleanup) {
+                    for name in confirmed_names.iter().rev().cloned() {
+                        let failure = match tokio::time::timeout(
+                            Duration::from_secs(10),
+                            drop_postgres_database_if_exists(&admin, &name),
+                        )
+                        .await
+                        {
+                            Ok(Ok(())) => None,
+                            Ok(Err(error)) => Some(CleanupFailure::DropDatabase(error)),
+                            Err(_) => Some(CleanupFailure::DropDatabase(DbErr::Custom(
+                                "fixture drop timed out; database outcome is uncertain".into(),
+                            ))),
+                        };
+                        if let Some(failure) = failure {
+                            named_cleanup.push(GroupCleanupFailure {
+                                database_name: Some(name),
+                                failure,
+                            });
+                        }
                     }
                 }
+                // Unscoped child failures precede per-database cleanup failures.
+                let database_cleanup = std::mem::take(&mut named_cleanup);
+                named_cleanup = cleanup
+                    .into_iter()
+                    .map(|failure| GroupCleanupFailure {
+                        database_name: None,
+                        failure,
+                    })
+                    .chain(database_cleanup)
+                    .collect();
+                if let Err(error) = close_connection(admin).await {
+                    named_cleanup.push(GroupCleanupFailure {
+                        database_name: None,
+                        failure: CleanupFailure::CloseAdmin(error),
+                    });
+                }
+                outcome
             }
-            // Unscoped child failures precede per-database cleanup failures.
-            let database_cleanup = std::mem::take(&mut named_cleanup);
-            named_cleanup = cleanup
-                .into_iter()
-                .map(|failure| GroupCleanupFailure {
-                    database_name: None,
-                    failure,
-                })
-                .chain(database_cleanup)
-                .collect();
-            if let Err(error) = close_connection(admin).await {
-                named_cleanup.push(GroupCleanupFailure {
-                    database_name: None,
-                    failure: CleanupFailure::CloseAdmin(error),
-                });
-            }
-            outcome
-        }
-        .await;
+            .await;
 
         let final_result = finish_group_fixture(
             supervisor_names,
@@ -537,7 +655,10 @@ where
         );
         if let Err(Err(error)) = reply.send(final_result)
             && (!error.cleanup.is_empty()
-                || matches!(&error.primary, Some(FixtureFailure::Create(_))))
+                || matches!(
+                    &error.primary,
+                    Some(FixtureFailure::Create(_) | FixtureFailure::CreateTimedOut)
+                ))
         {
             tracing::error!(
                 error = %error,
