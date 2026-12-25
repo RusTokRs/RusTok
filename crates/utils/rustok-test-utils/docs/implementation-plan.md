@@ -1932,10 +1932,44 @@ Clippy. The earlier three exact owner cases in run 51788696596 passed.
 and [ruleset](https://github.com/RusTokRs/RusTok/actions/runs/51790270139)
 also passed. This closes Slice B, not all repository tests.
 
+### Slice C: call/event admission and callback boundaries
+
+- [x] Inspect typed recorder closure, caller-owned key destructors, the canonical
+  envelope admission path and mock event callback/clear ordering. Reject
+  malformed root and contract envelopes with redacted diagnostics through
+  the existing registered-schema validator; honor task-local dispatch fences
+  before recording. Do not hold the mock bus lock across Core publication
+  (which invokes synchronous tracing/metrics callbacks); bind acceptance
+  to an exact attempt so a clear during send cannot restore old evidence.
+  Preserve historical aliases and support compound canonical names.
+- [x] Add seven exact regressions: malformed root/contract schema and identity,
+  revoked/cancelled/allowed dispatch admission, compound selectors, eight
+  concurrent publishers with actual receipt identity, closure during comparison,
+  stale handles after finish and key destructor reentry. Extend the dedicated
+  trace process to inspect during rejection and clear during successful send;
+  use bounded witnesses so deadlock fails rather than hangs indefinitely.
+- [ ] Verify the new regressions, default/fallback independent consumers and
+  real owner event/transaction scenarios via targeted Actions.
+- [ ] Continue reviewing remaining call/event failure and capacity boundaries.
+  Equality callbacks are documented as non-reentrant and are currently
+  serialized under the matching lock; receipt and recorder order are distinct.
+
+Base `f38fba091558e77168767cf8bb680afa87f26b06`, refreshed
+`c876841dda71bc03d5a630e5555132e22bc8599a` with no affected paths changed.
+Pinned scoped rustfmt, locked no-deps Cargo metadata, seven Python
+architecture regressions, dependency and staged remediation gates, workflow
+YAML/Bash syntax and diff checks passed. Source tracing found
+that mock transport publication previously appended arbitrary envelope
+metadata without the same canonical validation used by Core and durable
+storage, and that the mock bus held its recorder mutex across Core
+synchronous tracing/metrics. The canonical `rustok-events` validators
+and Core's task-local dispatch admission are reused, with no new owner
+dependencies or storage semantics. Existing non-durable acceptance is
+not evidence of owner commit. Actual subscriber delivery remains separately
+observable. The shared recorder is not a bounded streaming sink; its
+history lasts until caller clear/drop. No local Rust tests are claimed.
+
 ### Further slices (not yet claimed)
-- [ ] Call/event follow-up: concurrent closure/admission linearization,
-  lock failure and reentrancy boundaries, recorder capacity/ordering,
-  cancellation and stale handles; actual owner transaction effects.
 - [ ] SQLite and PostgreSQL/child supervision: exclusive acquisition,
   partial creation, caller cancellation at each await, late pool/child work,
   timeout/overflow, cleanup failure, registered sessions, operator recovery;

@@ -151,6 +151,13 @@ jobs:
           grep -F 'test failed_teardown_does_not_poison_escaped_handles ... ok' "$RUNNER_TEMP/public-contracts.log"
           grep -F 'test poisoned_comparison_fails_closed_with_typed_diagnostics ... ok' "$RUNNER_TEMP/public-contracts.log"
           grep -F 'test concurrent_handles_consume_each_required_response_only_once ... ok' "$RUNNER_TEMP/public-contracts.log"
+          grep -F 'test malformed_envelopes_cannot_be_recorded_as_accepted ... ok' "$RUNNER_TEMP/public-contracts.log"
+          grep -F 'test dispatch_fence_rejection_and_cancellation_leave_no_record ... ok' "$RUNNER_TEMP/public-contracts.log"
+          grep -F 'test compound_canonical_names_have_compatible_fixture_aliases ... ok' "$RUNNER_TEMP/public-contracts.log"
+          grep -F 'test concurrent_bus_acceptance_preserves_attempt_identity_and_real_receipts ... ok' "$RUNNER_TEMP/public-contracts.log"
+          grep -F 'test owner_unwind_closes_in_flight_comparison_without_waiting ... ok' "$RUNNER_TEMP/public-contracts.log"
+          grep -F 'test finished_owner_rejects_stale_handles ... ok' "$RUNNER_TEMP/public-contracts.log"
+          grep -F 'test matched_key_destructor_can_reenter_without_deadlocking ... ok' "$RUNNER_TEMP/public-contracts.log"
           grep -F 'test duplicate_json_members_cannot_be_collapsed_into_a_successful_assertion ... ok' "$RUNNER_TEMP/public-contracts.log"
           grep -F 'test absence_does_not_hide_malformed_array_indices_or_wrong_container_types ... ok' "$RUNNER_TEMP/public-contracts.log"
           grep -F 'test media_type_rejects_ambiguous_and_malformed_headers ... ok' "$RUNNER_TEMP/public-contracts.log"
@@ -268,6 +275,7 @@ jobs:
               extra = common + (
                   f'rustok-core = {{ path = {json.dumps(str(root / "crates/libs/rustok-core"))}{core_features} }}\n'
                   f'rustok-events = {{ path = {json.dumps(str(root / "crates/libs/rustok-events"))} }}\n'
+                  f'async-trait = "{pinned("async-trait")}"\n'
               )
           (fixture / "Cargo.toml").write_text(
               '[package]\nname = "independent-observatory-fixture"\nversion = "0.0.0"\nedition = "2024"\npublish = false\n'
@@ -342,6 +350,8 @@ jobs:
           elif test "$profile" = fallback; then
             CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target" cargo test --locked --manifest-path "$fixture/Cargo.toml" "${feature_flags[@]}" --test events mock_transactional_fallback_matches_requested_feature -- --exact | tee "$RUNNER_TEMP/independent-fallback.log"
             grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/independent-fallback.log"
+            CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target" cargo test --locked --manifest-path "$fixture/Cargo.toml" "${feature_flags[@]}" --test events malformed_envelopes_cannot_be_recorded_as_accepted -- --exact | tee "$RUNNER_TEMP/independent-fallback-schema.log"
+            grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/independent-fallback-schema.log"
             CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target" cargo test --locked --manifest-path "$fixture/Cargo.toml" "${feature_flags[@]}" --test events strict_fixture_rejects_transaction_fallback_even_when_enabled -- --exact | tee "$RUNNER_TEMP/independent-strict-with-fallback.log"
             grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/independent-strict-with-fallback.log"
           elif test "$profile" = axum || test "$profile" = jwt || test "$profile" = mixed-core; then
@@ -354,6 +364,10 @@ jobs:
             grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/independent-default-events.log"
             CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target" cargo test --locked --manifest-path "$fixture/Cargo.toml" --test events public_event_recorder_debug_redacts_payloads_and_identities -- --exact | tee "$RUNNER_TEMP/independent-event-debug.log"
             grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/independent-event-debug.log"
+            CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target" cargo test --locked --manifest-path "$fixture/Cargo.toml" --test events dispatch_fence_rejection_and_cancellation_leave_no_record -- --exact | tee "$RUNNER_TEMP/independent-event-fence.log"
+            grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/independent-event-fence.log"
+            CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target" cargo test --locked --manifest-path "$fixture/Cargo.toml" --test events malformed_envelopes_cannot_be_recorded_as_accepted -- --exact | tee "$RUNNER_TEMP/independent-event-schema.log"
+            grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/independent-event-schema.log"
             CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target" cargo test --locked --manifest-path "$fixture/Cargo.toml" --test events strict_fixture_rejects_transaction_fallback_even_when_enabled -- --exact | tee "$RUNNER_TEMP/independent-strict-default.log"
             grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/independent-strict-default.log"
             CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target" cargo test --locked --manifest-path "$fixture/Cargo.toml" --test independent_consumer -- --exact independent_consumer_supplies_its_own_schema_requests_and_expectations | tee "$RUNNER_TEMP/independent-consumer.log"

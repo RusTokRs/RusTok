@@ -166,6 +166,9 @@ impl<K: PartialEq, V> CallRecorder<K, V> {
     /// Matches the exact input. Repeated identical keys consume their matching
     /// expectations in order, useful for controlled retries with a stable ID.
     /// An unmatched operation fails before returning any configured result.
+    /// Input equality must be a non-reentrant comparison: it runs under the
+    /// expectation lock so concurrent callers cannot consume the same value.
+    /// Do not call this recorder or wait for its owner from PartialEq.
     pub fn take(&self, key: &K) -> Result<V, CallError> {
         let (mut state, poisoned) = self.state.lock();
         if !poisoned
@@ -176,7 +179,11 @@ impl<K: PartialEq, V> CallRecorder<K, V> {
                 .position(|(expected, _)| expected == key)
             && !self.state.is_closed()
         {
-            return Ok(state.expected.remove(index).1);
+            let (matched_key, response) = state.expected.remove(index);
+            drop(state);
+            // Consumer-owned destructors must not run under the recorder lock.
+            drop(matched_key);
+            return Ok(response);
         }
         Err(self.record_rejection(&mut state, poisoned))
     }

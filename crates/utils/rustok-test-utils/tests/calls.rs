@@ -123,3 +123,126 @@ fn concurrent_handles_consume_each_required_response_only_once() {
     assert_eq!(error.unexpected(), 7);
     assert!(!error.is_poisoned());
 }
+
+#[test]
+fn owner_unwind_closes_in_flight_comparison_without_waiting() {
+    use std::{
+        sync::{Arc, Mutex, mpsc},
+        thread,
+    };
+
+    struct Key {
+        entered: Option<mpsc::Sender<()>>,
+        release: Arc<Mutex<mpsc::Receiver<()>>>,
+    }
+    impl PartialEq for Key {
+        fn eq(&self, _: &Self) -> bool {
+            self.entered.as_ref().unwrap().send(()).unwrap();
+            self.release
+                .lock()
+                .unwrap()
+                .recv_timeout(Duration::from_secs(5))
+                .unwrap();
+            true
+        }
+    }
+
+    let (entered, comparing) = mpsc::channel();
+    let (release, blocked) = mpsc::channel();
+    let blocked = Arc::new(Mutex::new(blocked));
+    let owner = ExpectedCalls::new(
+        "fixture",
+        [(
+            Key {
+                entered: Some(entered),
+                release: blocked.clone(),
+            },
+            42,
+        )],
+    );
+    let recorder = owner.recorder();
+    let caller = thread::spawn(move || {
+        recorder.take(&Key {
+            entered: None,
+            release: blocked,
+        })
+    });
+    comparing.recv_timeout(Duration::from_secs(5)).unwrap();
+    let (closed, closure) = mpsc::channel();
+    let owner_thread = thread::spawn(move || {
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+            let _owner = owner;
+            panic!("synthetic owner unwind");
+        }));
+        closed.send(result.is_err()).unwrap();
+    });
+    // Unwind must close before the blocked caller is released.
+    let closed_before_release = closure.recv_timeout(Duration::from_secs(2));
+    release.send(()).unwrap();
+    owner_thread.join().unwrap();
+    let rejection = caller.join().unwrap().unwrap_err();
+    assert!(closed_before_release.unwrap());
+    assert_eq!(rejection.remaining(), 1);
+    assert_eq!(rejection.unexpected(), 1);
+    assert!(!rejection.is_poisoned());
+}
+
+#[test]
+fn finished_owner_rejects_stale_handles() {
+    let owner = ExpectedCalls::new("fixture", [(1, 42)]);
+    let recorder = owner.recorder();
+    assert_eq!(recorder.take(&1).unwrap(), 42);
+    owner.finish().unwrap();
+    let rejected = recorder.take(&1).unwrap_err();
+    assert_eq!(rejected.remaining(), 0);
+    assert_eq!(rejected.unexpected(), 1);
+    assert!(!rejected.is_poisoned());
+}
+
+#[test]
+fn matched_key_destructor_can_reenter_without_deadlocking() {
+    use rustok_test_utils::calls::CallRecorder;
+    use std::{cell::RefCell, rc::Rc, sync::mpsc, thread};
+
+    struct Key(Option<Box<dyn FnOnce()>>);
+    impl PartialEq for Key {
+        fn eq(&self, _: &Self) -> bool {
+            true
+        }
+    }
+    impl Drop for Key {
+        fn drop(&mut self) {
+            if let Some(drop_hook) = self.0.take() {
+                drop_hook();
+            }
+        }
+    }
+
+    let (finished, result) = mpsc::channel();
+    let worker = thread::spawn(move || {
+        let handle = Rc::new(RefCell::new(None::<CallRecorder<Key, i32>>));
+        let hook_handle = handle.clone();
+        let owner = ExpectedCalls::new(
+            "fixture",
+            [(
+                Key(Some(Box::new(move || {
+                    let error = hook_handle.borrow().as_ref().unwrap().reject();
+                    assert_eq!(error.unexpected(), 1);
+                    assert_eq!(error.remaining(), 0);
+                }))),
+                42,
+            )],
+        );
+        let recorder = owner.recorder();
+        *handle.borrow_mut() = Some(recorder.clone());
+        assert_eq!(recorder.take(&Key(None)).unwrap(), 42);
+        let error = owner.finish().unwrap_err();
+        assert_eq!(error.unexpected(), 1);
+        assert_eq!(error.remaining(), 0);
+        finished.send(()).unwrap();
+    });
+    result
+        .recv_timeout(Duration::from_secs(5))
+        .expect("key destructor must not hold the recorder lock");
+    worker.join().unwrap();
+}
