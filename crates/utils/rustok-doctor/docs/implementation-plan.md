@@ -4762,6 +4762,34 @@ Automatic workspace formatting did not pass; only Doctor formatting
 is claimed here. No full package/workspace tests, Clippy, local build
 or external analyzer ran.
 
+### D09: replace pairwise baseline boundary discovery with ancestor lookup — 2026-12-25
+
+Input main `f050c2d80aa8fea463af432838068f21afe5854c`.
+Baseline manifest expansion previously iterated every affected directory
+for each retained manifest directory, even when there was no common
+ancestor. Check exact strict path ancestors against the existing ordered
+set instead; retain the exclusion of a currently affected directory and
+the existing working-file and budget checks. The lookup now scales with
+path depth and ordered-set lookup cost rather than a scan of all affected
+directories for each candidate. No new retained index, source-selection
+semantics, rules or dependencies. This is an algorithmic improvement,
+not a measured end-to-end speedup.
+
+**Verification:** [Doctor Focused Tests run 51762996587](https://github.com/RusTokRs/RusTok/actions/runs/51762996587)
+(job 160022341454) on `66ba127219f88f252730024cfaa371a5c6978511`
+tested code from `6c392c9e455d7a05986bfabd0dcc60ea7acb3a35`
+after a formatting-only correction. Doctor fmt and exactly three tests
+passed with zero failures:
+`discovery::tests::nested_manifest_boundary_lookup_uses_exact_ancestors`,
+`manifest_only_baseline_stops_at_unchanged_nested_crates`, and
+`manifest_only_baseline_skips_removed_directories_replaced_with_files`.
+The unit control covers 1,024 unrelated directories, exact components,
+nested affected roots, self exclusion and the empty root. Both CLI
+controls preserve source selection. Test commands took about 18 seconds
+including compilation. Repository Ruleset Contract passed; automatic
+workspace formatting failed separately, outside the Doctor-only check.
+No full package/workspace tests, Clippy, local build or external analyzer ran.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.
