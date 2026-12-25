@@ -4496,6 +4496,34 @@ commands took about 18 seconds including compilation. Repository
 Ruleset Contract and automatic Rust Formatting passed. No full
 package/workspace tests, Clippy, local build or external analyzer ran.
 
+### D09: bound Cargo workspace metadata capture — 2026-12-25
+
+Input main `71d3e12599c65cbe239e1999db55b624941bf7a4`.
+The crate-name selector used unbounded command output for offline
+`cargo metadata --no-deps --format-version 1`. Reuse the existing
+concurrent bounded stdout/stderr capture for this command, with independent
+32 MiB stdout and 1 MiB stderr limits. Terminate and reap the child on
+capture failure; no truncated JSON, unsuccessful command or over-limit
+response establishes a partial crate list. Keep existing Cargo arguments,
+Git selection behavior and Git batch cleanup. This bounds captured
+output, not Cargo runtime or process RSS.
+
+**Verification:** Initial [run 51739670205](https://github.com/RusTokRs/RusTok/actions/runs/51739670205)
+on `9c2156879ee6835c52d5f53423f5093d8e3811c6` stopped at Doctor
+formatting (two formatting differences); no tests ran. After the
+formatting-only correction, [run 51739871613](https://github.com/RusTokRs/RusTok/actions/runs/51739871613)
+(job 159948065252) on `1fea9d93594c86dbbec19937a0ee1f0fa301f063`
+passed Doctor formatting and exactly three tests with zero failures:
+`discovery::tests::git_command_capture_keeps_both_streams_and_stops_either_overflow`,
+`discovery::tests::cargo_metadata_requires_complete_bounded_capture`, and
+`crate_selection_uses_package_names_and_rejects_non_packages`.
+The new test covers exact stdout admission, both overflow paths, malformed
+metadata and a failing command. Existing controls verify concurrent pipe
+capture/reaping and actual Cargo workspace package selection. The three
+test commands took about 18 seconds including compilation. Repository
+Ruleset Contract and automatic Rust Formatting passed. No full
+package/workspace tests, Clippy, local build or external analyzer ran.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.
