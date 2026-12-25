@@ -321,14 +321,16 @@ are not linked binaries, WASM or mounted client evidence. The separate
 passed with demo off/on at that revision.
 
 [Digital Case Query Budget](../../.github/workflows/digital-case-query-budget.yml)
-runs one exact SQLite read-budget regression in each of Digital Keys and
-Accounting. It compares a one-row inventory with a full 100-row page and
+runs one exact read-budget regression per backend (SQLite and disposable
+PostgreSQL) in each of Digital Keys and Accounting. It compares a one-row inventory with a full 100-row page and
 the corresponding two or 200 distinct journal references. Real SeaORM
 callbacks record only bounded query counts, errors and timings.
 [Run 51858474911](https://github.com/RusTokRs/RusTok/actions/runs/51858474911)
-passed both exact cases on `74b6ae5`: one successful query on every first
+passed both exact SQLite cases on `74b6ae5`: one successful query on every first
 and repeat read, for one and 100 rows or two and 200 journal links. This is
-owner-service evidence, not mounted or installed PostgreSQL performance.
+owner-service evidence. PostgreSQL verification uses a fresh fixed CI-only
+loopback database with explicit fixture opt-in; its result is pending.
+Neither claims mounted or installed PostgreSQL performance.
 
 Dependency-specific checks on manifest/lockfile changes, release workflows,
 and required repository approval evaluators retain their own triggers.

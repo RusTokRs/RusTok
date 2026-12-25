@@ -25,6 +25,20 @@ jobs:
     name: Read query budget (${{ matrix.owner }})
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: query_budget_fixture
+          POSTGRES_PASSWORD: query_budget_fixture_password
+          POSTGRES_DB: rustok_query_budget
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U query_budget_fixture -d rustok_query_budget"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
     strategy:
       fail-fast: false
       matrix:
@@ -32,13 +46,16 @@ jobs:
           - owner: digital_key
             package: rustok-digital-key
             case: tests::vault::inventory_query_budget_is_constant_for_one_and_full_page
+            postgres_case: tests::vault::postgres_inventory_query_budget_is_constant_for_one_and_full_page
           - owner: accounting
             package: rustok-accounting
             case: services::journal::tests::stock_journal_query_budget_is_constant_for_one_and_full_page
+            postgres_case: services::journal::tests::postgres_stock_journal_query_budget_is_constant_for_one_and_full_page
     env:
       OWNER: ${{ matrix.owner }}
       PACKAGE: ${{ matrix.package }}
       CASE: ${{ matrix.case }}
+      POSTGRES_CASE: ${{ matrix.postgres_case }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -54,8 +71,20 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          cargo test --locked -p "$PACKAGE" --lib "$CASE" -- --exact --nocapture | tee "$RUNNER_TEMP/query-budget-test.log"
-          grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/query-budget-test.log"
+          cargo test --locked -p "$PACKAGE" --lib "$CASE" -- --exact --nocapture | tee "$RUNNER_TEMP/query-budget-sqlite.log"
+          grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/query-budget-sqlite.log"
+      - name: Observe exact disposable PostgreSQL owner read
+        shell: bash
+        env:
+          RUSTOK_DIGITAL_CASE_QUERY_BUDGET_POSTGRES: "1"
+        run: |
+          set -euo pipefail
+          cargo test --locked -p "$PACKAGE" --lib "$POSTGRES_CASE" -- --ignored --exact --nocapture | tee "$RUNNER_TEMP/query-budget-postgres.log"
+          grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/query-budget-postgres.log"
+      - name: Retain only bounded query evidence
+        shell: bash
+        run: |
+          set -euo pipefail
           python3 - <<'PYTHON'
           import os, re
           from pathlib import Path
@@ -63,26 +92,28 @@ jobs:
           owner = os.environ["OWNER"]
           rows = []
           seen = set()
-          for line in (root / "query-budget-test.log").read_text().splitlines():
-              if not line.startswith("query-budget: "):
-                  continue
-              match = re.fullmatch(
-                  r"query-budget: owner=(digital_key|accounting) scope=(one|full) round=(first|repeat) "
-                  r"(?:(?:rows=(\d+))|(?:references=(\d+) links=(\d+))) "
-                  r"queries=(\d+) sql_us=(\d+) wall_us=(\d+) errors=(\d+)", line
-              )
-              assert match, "Malformed bounded query evidence"
-              measured, scope, round_name, inventory, references, links, queries, sql, wall, errors = match.groups()
-              assert measured == owner and (scope, round_name) not in seen
-              seen.add((scope, round_name))
-              size = 1 if scope == "one" else 100
-              assert int(queries) == 1 and int(errors) == 0
-              if owner == "digital_key":
-                  assert inventory is not None and int(inventory) == size
-              else:
-                  assert references is not None and int(references) == int(links) == 2 * size
-              rows.append(line)
-          assert len(rows) == 4
+          for backend in ("sqlite", "postgres"):
+              for line in (root / f"query-budget-{backend}.log").read_text().splitlines():
+                  if not line.startswith("query-budget: "):
+                      continue
+                  match = re.fullmatch(
+                      r"query-budget: backend=(sqlite|postgres) owner=(digital_key|accounting) scope=(one|full) round=(first|repeat) "
+                      r"(?:(?:rows=(\d+))|(?:references=(\d+) links=(\d+))) "
+                      r"queries=(\d+) sql_us=(\d+) wall_us=(\d+) errors=(\d+)", line
+                  )
+                  assert match, "Malformed bounded query evidence"
+                  engine, measured, scope, round_name, inventory, references, links, queries, sql, wall, errors = match.groups()
+                  key = (engine, scope, round_name)
+                  assert engine == backend and measured == owner and key not in seen
+                  seen.add(key)
+                  size = 1 if scope == "one" else 100
+                  assert int(queries) == 1 and int(errors) == 0
+                  if owner == "digital_key":
+                      assert inventory is not None and int(inventory) == size
+                  else:
+                      assert references is not None and int(references) == int(links) == 2 * size
+                  rows.append(line)
+          assert len(rows) == 8 and len(seen) == 8
           (root / "query-budget-evidence.txt").write_text(
               f"revision={os.environ['GITHUB_SHA']}\n" + "\n".join(rows) + "\n"
           )

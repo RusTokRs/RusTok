@@ -1056,18 +1056,62 @@ async fn verify_stock_links(
 
 #[tokio::test]
 async fn stock_journal_query_budget_is_constant_for_one_and_full_page() {
-    use std::{
-        sync::{Arc, Mutex},
-        time::Instant,
-    };
-
-    const PAGE: usize = 100;
     let mut options = ConnectOptions::new("sqlite::memory:");
     options.max_connections(1).sqlx_logging(false);
     let db = Database::connect(options).await.unwrap();
     db.execute_unprepared("PRAGMA foreign_keys=ON")
         .await
         .unwrap();
+    verify_stock_journal_query_budget(db).await;
+}
+
+#[tokio::test]
+#[ignore = "requires the disposable Digital Case query-budget PostgreSQL service"]
+async fn postgres_stock_journal_query_budget_is_constant_for_one_and_full_page() {
+    // This is a dedicated, fresh CI-owned database; never use an ambient URL.
+    assert!(
+        std::env::var("RUSTOK_DIGITAL_CASE_QUERY_BUDGET_POSTGRES")
+            .ok()
+            .as_deref()
+            == Some("1"),
+        "explicit disposable query-budget PostgreSQL opt-in required"
+    );
+    let mut options = ConnectOptions::new(
+        "postgres://query_budget_fixture:query_budget_fixture_password@127.0.0.1:5432/rustok_query_budget",
+    );
+    options.max_connections(1).sqlx_logging(false);
+    let db = Database::connect(options).await.unwrap();
+    let pristine = db
+        .query_one_raw(sea_orm::Statement::from_string(
+            sea_orm::DbBackend::Postgres,
+            "SELECT current_database() = 'rustok_query_budget'
+               AND current_user = 'query_budget_fixture'
+               AND current_schema() = 'public'
+               AND NOT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = 'public')
+               AS pristine",
+        ))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        pristine.try_get_by::<bool, _>("pristine").unwrap(),
+        "query-budget PostgreSQL fixture must be fresh and isolated"
+    );
+    verify_stock_journal_query_budget(db).await;
+}
+
+async fn verify_stock_journal_query_budget(db: DatabaseConnection) {
+    use std::{
+        sync::{Arc, Mutex},
+        time::Instant,
+    };
+
+    const PAGE: usize = 100;
+    let backend = match db.get_database_backend() {
+        sea_orm::DbBackend::Sqlite => "sqlite",
+        sea_orm::DbBackend::Postgres => "postgres",
+        _ => panic!("unsupported query-budget fixture backend"),
+    };
     let (mut db, tenant, _, service) = setup_on(db).await;
     provision_chart(&service, tenant).await;
     for operation in ["receive", "issue"] {
@@ -1156,7 +1200,7 @@ async fn stock_journal_query_budget_is_constant_for_one_and_full_page() {
             );
             assert!(!measurements[0].1);
             println!(
-                "query-budget: owner=accounting scope={scope} round={round} references={} links={} queries={} sql_us={} wall_us={} errors=0",
+                "query-budget: backend={backend} owner=accounting scope={scope} round={round} references={} links={} queries={} sql_us={} wall_us={} errors=0",
                 size * 2,
                 size * 2,
                 measurements.len(),

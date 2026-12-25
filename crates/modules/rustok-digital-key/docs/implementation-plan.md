@@ -106,7 +106,8 @@ a real configured provider remain separate acceptance requirements.
 ## Inventory query-budget fixture
 
 The [Digital Case Query Budget workflow](../../../../.github/workflows/digital-case-query-budget.yml)
-executes a named owner-service SQLite case over 100 distinct received batches
+executes a named owner-service case on SQLite and disposable PostgreSQL over
+100 distinct received batches
 and approved invoice receipts. It observes the real bounded inventory query
 for one row and a full 100-row page, twice each, with fixture mutations
 excluded. The query callback must report exactly one successful query per
@@ -114,8 +115,10 @@ read and returned batch/receipt identities must match the occupied page.
 See the [measurement boundary](../../../libs/rustok-telemetry/docs/implementation-plan.md#first-digital-case-owner-query-fixture).
 [Run 51858474911](https://github.com/RusTokRs/RusTok/actions/runs/51858474911)
 passed the exact case on `74b6ae5`: one successful query per read, both
-for one and for 100 rows, first and repeat. HTTP admission, mounted client
-requests and installed PostgreSQL performance are not inferred.
+for one and for 100 rows, first and repeat. The same exact PostgreSQL fixture
+requires a fresh, explicitly opted-in CI service; its result is pending. HTTP
+admission, mounted client requests and installed PostgreSQL performance are
+not inferred.
 
 ## Installed operator scenario
 

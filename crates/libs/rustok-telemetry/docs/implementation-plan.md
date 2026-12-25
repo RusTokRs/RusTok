@@ -162,7 +162,8 @@ hook); the read-path helper records only the steps its caller supplies.
 Neither measures these owner reads on its own.
 
 The [Digital Case Query Budget](../../../../.github/workflows/digital-case-query-budget.yml)
-CI runs one exact real SQLite owner case per package. The stock fixture receives
+CI runs one exact real owner case per package on each of SQLite and a
+disposable PostgreSQL 16 service. The stock fixture receives
 100 distinct one-unit batches and approves 100 receipts before observing reads;
 the Accounting fixture posts 100 receive and 100 issue journals before
 observing links. Each case measures one row (two journal references) and a
@@ -172,7 +173,12 @@ failure only; the test also records owner-call wall time. Each result must
 contain one observed successful query and the exact returned stock or journal
 identities, never a mock or an inferred query count. SQL statements, values,
 key material, tenant identities and correlation IDs are not retained; only
-eight bounded numeric evidence rows and the revision are uploaded.
+eight bounded numeric observations per backend and the revision are uploaded.
+Each PostgreSQL job has its own fresh CI database and fixture identity. The
+ignored PostgreSQL case requires explicit opt-in, connects only to the fixed
+loopback fixture (never an ambient runtime URL), and verifies the expected
+database, role, schema and empty public tables before applying owner migrations.
+It is the same measured read fixture with no host or production data.
 
 [Run 51858474911](https://github.com/RusTokRs/RusTok/actions/runs/51858474911)
 on `74b6ae53c39c0749ff42b33a00ea16b2c8bbae2e` passed both exact cases
@@ -187,9 +193,10 @@ bounded evidence and passed their scoped format checks.
 | Accounting | 2 references and links | 544 / 665 | 488 / 627 |
 | Accounting | 200 references and links | 4946 / 5867 | 4539 / 5353 |
 
-This is an isolated SQLite owner-service baseline, with setup outside the
-timings and first/repeat reads on an already initialized fixture. It does not
-measure cold PostgreSQL connections, authorization, network, mounted UI,
+The SQLite result is an isolated owner-service baseline, with setup outside
+the timings and first/repeat reads on an already initialized fixture. The
+new disposable PostgreSQL cases await CI evidence. Neither measures cold
+connections, authorization, external network, mounted UI,
 cross-request attribution, pool pressure or lock waits. The two jobs are
 separate fixtures, not a combined request latency or a p95 estimate.
 No production instrumentation or latency threshold is added from these
