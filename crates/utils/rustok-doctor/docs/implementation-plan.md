@@ -4847,6 +4847,34 @@ was canceled and workspace Rust Formatting failed separately; neither
 is claimed as passed. No full package/workspace tests, Clippy, local
 build or external analyzer ran.
 
+### D09: avoid rendering noncompetitive hotspots paths — 2026-12-25
+
+Input main `73f1b39fcc36a78fb6786469cfa5bca355403cd6`.
+After the top-N heap is full, a strictly shorter candidate cannot
+replace its worst entry. Previously every admitted candidate still
+allocated a rendered path and computed the source/test label. Compare
+the line count first after complete source measurement and incrementing
+the ranked-file count. Shorter entries bypass only rendering and label
+classification; equal counts retain the full existing tuple comparison.
+Keep generated/vendor exclusions, full UTF-8 validation, counts, stable
+ordering and JSON schema. No RSS or wall-time improvement is claimed
+without measurement.
+
+**Verification:** [Doctor Focused Tests run 51764637379](https://github.com/RusTokRs/RusTok/actions/runs/51764637379)
+(job 160027591135) on `3f680cc1de6ad6f400207927bd607a5ffc7e34c7`
+passed Doctor formatting and exactly three tests with zero failures:
+`hotspots::tests::top_rank_prefilter_preserves_ties_and_unfilled_heaps`,
+`hotspots_keeps_only_the_requested_prefix_with_stable_ties`, and
+`hotspots_rank_selected_files_and_exclude_generated_and_vendored`.
+The unit control covers empty/unfilled/full heaps and lower/equal/higher
+counts. The extended CLI control preserves all ranking limits and ties,
+and rejects invalid UTF-8 in a later short file even with a much longer
+leader already occupying the sole slot, without partial JSON. The
+exclusion control remains green. Test commands took about 17 seconds
+including compilation. Repository Ruleset Contract passed; automatic
+workspace formatting failed separately. No full package/workspace tests,
+Clippy, local build or external analyzer ran.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.
