@@ -4790,6 +4790,33 @@ including compilation. Repository Ruleset Contract passed; automatic
 workspace formatting failed separately, outside the Doctor-only check.
 No full package/workspace tests, Clippy, local build or external analyzer ran.
 
+### D09: bound ambiguous crate selection previews — 2026-12-25
+
+Input main `60ab7eb01ffb3c0ec8c76c8fd5f365f3c94f1b43`.
+Crate resolution previously retained every matching path and formatted
+every example into one ambiguity diagnostic. Count all matches at the
+winning priority, keep at most ten borrowed paths in sorted inventory
+order, and include the exact omitted count when there are more. Keep
+exact and rustok-prefixed names ahead of substring matches, preserve
+missing/ambiguous exit 2 and all-or-nothing selection. Deduplicate
+selected borrowed paths before materializing the returned roots.
+This bounds the number of examples, not the length of each path or
+total process memory; no package inventory budget or rule changes.
+
+**Verification:** [Doctor Focused Tests run 51763560649](https://github.com/RusTokRs/RusTok/actions/runs/51763560649)
+(job 160024131744) on `a9393e3884d2885f4dbe2431f32471e2219678a9`
+passed Doctor formatting and exactly three tests with zero failures:
+`discovery::tests::crate_resolution_limits_ambiguity_examples_and_preserves_exact_priority`,
+`ambiguous_crate_selection_reports_only_ten_examples`, and
+`crate_selection_uses_package_names_and_rejects_non_packages`.
+The fixture with twelve standalone packages checks exact-name selection,
+ten ordered ambiguity examples, two omitted matches and no partial JSON.
+Unit controls also check exact-name ambiguity and missing names; the
+workspace/standalone selector regression remains green. Test commands
+took about 20 seconds including compilation. Repository Ruleset Contract
+passed; automatic workspace formatting failed separately. No full
+package/workspace tests, Clippy, local build or external analyzer ran.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.
