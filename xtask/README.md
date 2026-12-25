@@ -365,6 +365,16 @@ the name of the required environment variable, never its value. The
 intentional response regression still executes only the SQLite case.
 
 
+For generated native HTTP use
+`cargo xtask module verify-scaffold --generated-mounted-api-tests-only`.
+`--dry-run` previews the two named generated SSR packages, three exact
+tests, dependency and feature graphs and disposable SQLite fixtures; no browser,
+host, non-durable event fallback or external service is selected. Actual registered Leptos server functions
+are exercised through their HTTP handler with explicit fixture admission.
+The independent JSON and typed rejection checks cover tenant isolation,
+revision conflicts, publication effects and embedded FBA receipt replay.
+A disposable native title mapping must fail at its named assertion.
+
 To verify the generated, embedded Index browse profile separately, set
 `RUSTOK_SCAFFOLD_TEST_POSTGRES_URL` to a disposable PostgreSQL role/database
 that can create a test database, then run

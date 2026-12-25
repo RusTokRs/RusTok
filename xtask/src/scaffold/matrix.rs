@@ -9,8 +9,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 mod fixtures;
+mod mounted_api;
 
-pub(crate) const USAGE: &str = "cargo xtask module verify-scaffold [--offline] [--generated-api-tests-only | --record-ports-only | --flex-donor-only | --public-index-only | --public-search-only | --public-cache-only | --public-events-only | --standalone-outbox-only | --standalone-projections-only | --composition-only | --admin-clients-only | --storefront-browser-only] [--postgres (generated API tests only)] [--dry-run (generated API tests only)]";
+pub(crate) const USAGE: &str = "cargo xtask module verify-scaffold [--offline] [--generated-api-tests-only | --generated-mounted-api-tests-only | --record-ports-only | --flex-donor-only | --public-index-only | --public-search-only | --public-cache-only | --public-events-only | --standalone-outbox-only | --standalone-projections-only | --composition-only | --admin-clients-only | --storefront-browser-only] [--postgres (generated API tests only)] [--dry-run (generated API tests only)]";
 
 const GENERATED_API_OWNER: &str = "rustok-scaffold-matrix-localized";
 const GENERATED_API_TEST: &str =
@@ -147,6 +148,7 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
             "--dry-run" if !dry_run => dry_run = true,
             "--postgres" if !generated_postgres => generated_postgres = true,
             "--generated-api-tests-only"
+            | "--generated-mounted-api-tests-only"
             | "--record-ports-only"
             | "--flex-donor-only"
             | "--public-index-only"
@@ -166,13 +168,24 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
         }
     }
     ensure!(
-        !(dry_run || generated_postgres) || profile == Some("--generated-api-tests-only"),
+        (!generated_postgres || profile == Some("--generated-api-tests-only"))
+            && (!dry_run
+                || matches!(
+                    profile,
+                    Some("--generated-api-tests-only" | "--generated-mounted-api-tests-only")
+                )),
         "Usage: {USAGE}"
     );
     if dry_run {
         println!(
             "{}",
-            serde_json::to_string_pretty(&generated_api_preview(offline, generated_postgres))?
+            serde_json::to_string_pretty(
+                &if profile == Some("--generated-mounted-api-tests-only") {
+                    mounted_api::preview(offline)
+                } else {
+                    generated_api_preview(offline, generated_postgres)
+                }
+            )?
         );
         return Ok(());
     }
@@ -188,6 +201,12 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
         println!(
             "{}",
             serde_json::to_string_pretty(&generated_api_preview(offline, generated_postgres))?
+        );
+    }
+    if profile == Some("--generated-mounted-api-tests-only") {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&mounted_api::preview(offline))?
         );
     }
     ensure!(
@@ -265,6 +284,8 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
                 "Generated native admin/public GraphQL contracts passed (SQLite); response regression rejected. PostgreSQL not selected."
             );
         }
+    } else if profile == Some("--generated-mounted-api-tests-only") {
+        matrix.generated_mounted_api_tests()?;
     } else if profile == Some("--record-ports-only") {
         matrix.record_ports(&scratch.root, record_postgres)?;
         if record_postgres {

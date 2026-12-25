@@ -152,6 +152,21 @@ policy providers without reading the actual connection URL. This profile is
 native schema evidence only, not mounted HTTP, external provider or FBA
 receipt replay evidence. Record execution results separately.
 
+**Generated mounted native HTTP increment.** The generated Leptos admin
+SSR tests use the registered server function handler, real owner migrations,
+explicit injected fixture tenant and actor, and the shared bounded Axum
+response collector. Independent wire response shapes assert exact declared
+success and rejection status/media, tenant and permission denial, stale
+revision rejection, and actual publication effects. The embedded FBA
+profile also replays create, edit and publication operation UUIDs and denies
+revoked authority. A focused
+`--generated-mounted-api-tests-only` matrix previews and executes three
+named cases on disposable SQLite, checks the graph excludes the explicit
+non-durable event fixture fallback, and proves that an isolated native response
+title mutation fails at its intended assertion. This is owner transport
+evidence, not production host credential/RBAC middleware, browser,
+PostgreSQL or remote service evidence. Record execution evidence separately.
+
 After [two consumers](../../crates/utils/rustok-test-utils/docs/implementation-plan.md#mounted-consumer-tests)
 verify the shared helpers, extend the current scaffold and integration profile.
 

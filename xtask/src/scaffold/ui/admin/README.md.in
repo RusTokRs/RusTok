@@ -69,6 +69,18 @@ setting. Add the corresponding labels and controls in both admin clients.
 
 ## Verification
 
+The mounted native HTTP contract runs only the selected SSR library case:
+
+```sh
+cargo test -p __CRATE__-admin --no-default-features --features ssr --lib tests::native::generated_mounted_http_contract -- --exact
+```
+
+It executes the registered Leptos server functions with owner migrations and
+explicit fixture-injected actor, tenant and admission; it checks exact
+HTTP status, success JSON and rejection media/header/envelope, independent
+wire DTOs, revision conflicts and real transactional Outbox effects. This
+is not production host authentication middleware or browser evidence.
+
 - cargo test -p __CRATE__-admin --features ssr --lib
 - cargo check -p __CRATE__-admin --features csr --target wasm32-unknown-unknown
 - cargo check -p __CRATE__-admin --features hydrate --target wasm32-unknown-unknown

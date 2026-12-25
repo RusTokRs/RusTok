@@ -13,9 +13,10 @@ use rustok_api::{
 };
 use rustok_core::{MigrationSource, ModuleRegistry};
 use rustok_modules::{DatabaseStaticModuleSettingsReader, ModuleLifecycleDbWriter, ModulesModule};
-use rustok_outbox_storage::SysEventsMigration;
+use rustok_outbox_storage::{SysEvents, SysEventsMigration};
 use sea_orm::{
-    ConnectionTrait, DatabaseConnection,
+    ConnectionTrait, DatabaseConnection, EntityTrait,
+    PaginatorTrait,
     sea_query::{Alias, Expr, Query},
 };
 use sea_orm_migration::{MigrationTrait, SchemaManager};
@@ -473,13 +474,13 @@ impl Fixture {
         }
     }
 
-    async fn execute(
+    async fn response(
         &self,
         operation: &str,
         tenant: &TenantContext,
         auth: Option<AuthContext>,
         input: Value,
-    ) -> (StatusCode, String) {
+    ) -> axum::response::Response {
         let mut request = Request::post(format!("/api/fn/__SLUG__/admin/{operation}"))
             .header("content-type", "application/json")
             .body(Body::from(test_input(operation, input).to_string()))
@@ -505,6 +506,17 @@ impl Fixture {
         )
         .await
         .into_response();
+        response
+    }
+
+    async fn execute(
+        &self,
+        operation: &str,
+        tenant: &TenantContext,
+        auth: Option<AuthContext>,
+        input: Value,
+    ) -> (StatusCode, String) {
+        let response = self.response(operation, tenant, auth, input).await;
         let status = response.status();
         if operation.starts_with("document-") && status.is_success() {
             assert!(response.headers().get(axum::http::header::CACHE_CONTROL)
@@ -730,4 +742,143 @@ async fn native_http_uses_trusted_tenant_and_exercises_every_operation() {
             .await["published"],
         false
     );
+}
+
+
+/// Independent wire shape: do not decode through the owner's or UI's DTO.
+#[derive(Debug, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct WireRecord {
+    id: Uuid,
+    revision: String,
+    published: bool,
+    title: String,
+    requested_locale: String,
+    effective_locale: String,
+    available_locales: Vec<String>,
+}
+
+#[derive(Debug, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct WirePage {
+    items: Vec<WireRecord>,
+    total: u64,
+    page: u32,
+    per_page: u16,
+}
+
+impl Fixture {
+    async fn checked_json<T: serde::de::DeserializeOwned>(
+        &self,
+        operation: &'static str,
+        tenant: &TenantContext,
+        actor: AuthContext,
+        body: Value,
+    ) -> T {
+        rustok_test_utils::response::axum::collect(
+            operation, StatusCode::OK,
+            self.response(operation, tenant, Some(actor), body).await,
+            64 * 1024,
+        ).await.unwrap().check().json().unwrap()
+    }
+
+    async fn checked_error(
+        &self,
+        operation: &'static str,
+        tenant: &TenantContext,
+        actor: Option<AuthContext>,
+        body: Value,
+        code: &str,
+    ) {
+        // Leptos defines a server function rejection as 500 + the
+        // serverfnerror path header and a text/plain ServerError envelope.
+        let collected = rustok_test_utils::response::axum::collect(
+            operation, StatusCode::INTERNAL_SERVER_ERROR,
+            self.response(operation, tenant, actor, body).await, 64 * 1024,
+        ).await.unwrap();
+        collected.header(
+            axum::http::HeaderName::from_static("serverfnerror"),
+            &format!("/api/fn/__SLUG__/admin/{operation}"),
+        ).unwrap();
+        let error = collected.check().text("text/plain").unwrap();
+        assert!(error.starts_with(&format!("ServerError|{code}: ")), "unexpected server function rejection code; expected {code}");
+    }
+
+    async fn outbox_count(&self) -> u64 {
+        SysEvents::find().count(&self.db).await.unwrap()
+    }
+}
+
+#[tokio::test]
+async fn generated_mounted_http_contract() {
+    assert_mounted_http_contract(Fixture::new().await).await;
+}
+
+async fn assert_mounted_http_contract(fixture: Fixture) {
+    use rustok_events::{ContractEventEnvelope, ContractEventPayload, LOCALIZED_INDEX_REFRESH_EVENT_TYPE};
+
+    let actor = auth(&fixture.tenant, Action::Manage);
+    let create = json!({"input":{"locale":"en","title":"Mounted contract title"}});
+    let before = fixture.outbox_count().await;
+    fixture.checked_error("create-record", &fixture.tenant, None, create.clone(), "UNAUTHENTICATED").await;
+    fixture.checked_error("create-record", &fixture.tenant, Some(auth(&fixture.tenant, Action::Read)), create.clone(), "PERMISSION_DENIED").await;
+    fixture.checked_error("create-record", &fixture.tenant, Some(auth(&fixture.foreign, Action::Manage)), create.clone(), "PERMISSION_DENIED").await;
+    assert_eq!(fixture.outbox_count().await, before);
+    let draft: WireRecord = fixture.checked_json("create-record", &fixture.tenant, actor.clone(), create).await;
+    assert_eq!(draft.title, "Mounted contract title", "generated mounted create response title");
+    assert_eq!(draft.revision, "1");
+    assert!(!draft.published);
+    assert_eq!(draft.requested_locale, "en");
+    assert_eq!(draft.effective_locale, "en");
+    assert_eq!(draft.available_locales, ["en"]);
+    let id = draft.id;
+    assert_eq!(fixture.outbox_count().await, before);
+
+    let filter = json!({"input":{"page":1,"order":"NEWEST_FIRST"}});
+    let page: WirePage = fixture.checked_json("records", &fixture.tenant, actor.clone(), filter.clone()).await;
+    assert_eq!((page.page, page.per_page, page.total), (1, 1, 1));
+    assert_eq!(page.items.len(), 1);
+    assert_eq!(page.items[0].id, id);
+    assert_eq!(page.items[0].requested_locale, "fr");
+    assert_eq!(page.items[0].effective_locale, "en");
+    let edit = json!({"id":id,"expected_revision":"1","input":{"locale":"en","title":"Mounted edited title"}});
+    enable(&fixture.db, fixture.foreign.id).await;
+    let foreign = auth(&fixture.foreign, Action::Manage);
+    fixture.checked_error("record", &fixture.foreign, Some(foreign.clone()), json!({"id":id}), "NOT_FOUND").await;
+    fixture.checked_error("save-record-title", &fixture.foreign, Some(foreign.clone()), edit.clone(), "NOT_FOUND").await;
+    let empty: WirePage = fixture.checked_json("records", &fixture.foreign, foreign, filter).await;
+    assert_eq!(empty.total, 0);
+    assert!(empty.items.is_empty());
+    let edited: WireRecord = fixture.checked_json("save-record-title", &fixture.tenant, actor.clone(), edit.clone()).await;
+    assert_eq!(edited.title, "Mounted edited title");
+    assert_eq!(edited.revision, "2");
+    // A fresh write with the old revision must fail (FBA receives a fresh
+    // operation UUID from the fixture, rather than replaying a receipt).
+    fixture.checked_error("save-record-title", &fixture.tenant, Some(actor.clone()), edit, "CONFLICT").await;
+    let read: WireRecord = fixture.checked_json("record", &fixture.tenant, actor.clone(), json!({"id":id,"locale":"en"})).await;
+    assert_eq!(read, edited);
+    assert_eq!(fixture.outbox_count().await, before);
+
+    let publish = json!({"id":id,"expected_revision":"2","locale":"en","published":true});
+    let published: WireRecord = fixture.checked_json("set-record-publication", &fixture.tenant, actor.clone(), publish.clone()).await;
+    assert!(published.published);
+    assert_eq!(published.revision, "3");
+    let after = fixture.outbox_count().await;
+    assert!(after > before);
+    fixture.checked_error("set-record-publication", &fixture.tenant, Some(actor.clone()), publish, "CONFLICT").await;
+    assert_eq!(fixture.outbox_count().await, after);
+    let unchanged: WireRecord = fixture.checked_json("record", &fixture.tenant, actor, json!({"id":id,"locale":"en"})).await;
+    assert_eq!(unchanged, published);
+    let facts: Vec<_> = SysEvents::find().all(&fixture.db).await.unwrap().into_iter()
+        .filter(|event| event.event_type == LOCALIZED_INDEX_REFRESH_EVENT_TYPE)
+        .collect();
+    assert_eq!(facts.len(), 1);
+    let envelope: ContractEventEnvelope = serde_json::from_value(facts.into_iter().next().unwrap().payload).unwrap();
+    assert_eq!(envelope.tenant_id(), fixture.tenant.id);
+    let ContractEventPayload::LocalizedIndexRefresh(fact) = envelope.payload().unwrap() else {
+        panic!("expected a localized Index refresh");
+    };
+    assert_eq!(fact.module_slug, "__SLUG__");
+    assert_eq!(fact.record_id, id);
+    assert_eq!(fact.source_version, 3);
 }
