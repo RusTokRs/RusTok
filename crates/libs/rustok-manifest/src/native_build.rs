@@ -197,12 +197,13 @@ pub fn leptos_features(
         // merely because the frontend edge is now optional.
         .chain((surface == LeptosSurface::Admin && installed("ai")).then(|| "ui-ai".to_owned()))
         // Optional Admin packages follow reviewed membership without
-        // admitting native Order, Commerce or SEO install/uninstall.
+        // admitting native Order, Commerce, SEO or Automation install/uninstall.
         .chain(
             [
                 ("order", "ui-order"),
                 ("commerce", "ui-commerce"),
                 ("seo", "ui-seo"),
+                ("automation", "ui-automation"),
             ]
             .into_iter()
             .filter(|(slug, _)| surface == LeptosSurface::Admin && installed(slug))
@@ -655,6 +656,98 @@ loop = ["checkout"]
         for slug in ["order", "commerce", "seo"] {
             assert!(!supports_native_membership_candidate(slug));
         }
+    }
+
+    #[test]
+    fn automation_admin_follows_all_shipped_profiles() {
+        let server =
+            ServerFeatureGraph::from_cargo_toml(include_str!("../../../../apps/server/Cargo.toml"))
+                .unwrap();
+        let admin: toml::Value =
+            toml::from_str(include_str!("../../../../apps/admin/Cargo.toml")).unwrap();
+        let feature = |name: &str| {
+            admin["features"][name]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|edge| edge.as_str().unwrap())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(feature("ui-automation"), ["dep:rustok-automation-admin"]);
+        assert_eq!(
+            admin["dependencies"]["rustok-automation-admin"]["optional"].as_bool(),
+            Some(true)
+        );
+        let embedded_edge = "rustok-admin?/ui-automation".to_owned();
+        assert!(server.features["mod-automation"].contains(&embedded_edge));
+        assert!(!server.features["embed-admin"].contains(&embedded_edge));
+
+        let profiles = [
+            ("stock", include_str!("../../../../modules.toml")),
+            ("example", include_str!("../../../../modules.toml.example")),
+            (
+                "browser",
+                include_str!("../../../../modules.browser-smoke.toml"),
+            ),
+            ("content", include_str!("../../../../modules.content.toml")),
+            (
+                "digital",
+                include_str!("../../../../modules.digital-case.toml"),
+            ),
+            (
+                "marketplace",
+                include_str!("../../../../modules.marketplace.toml"),
+            ),
+            (
+                "local",
+                include_str!("../../../../modules.runtime-local.toml"),
+            ),
+        ];
+        for (profile, raw) in profiles {
+            let manifest = crate::parse_modules_manifest(raw).unwrap();
+            crate::validate_modules_manifest(&manifest).unwrap();
+            let installed = |slug: &str| manifest.modules.contains_key(slug);
+            let roots = server.composition_roots(installed, true, false).unwrap();
+            let effective = server.effective_module_slugs(&roots).unwrap();
+            assert!(
+                server
+                    .omitted_module_features(&effective, installed)
+                    .is_empty(),
+                "{profile}: omitted native owner"
+            );
+            assert!(
+                unexpected_module_features(&effective, installed).is_empty(),
+                "{profile}: extra native owner"
+            );
+            assert_eq!(
+                effective.contains("automation"),
+                installed("automation"),
+                "{profile}"
+            );
+            for mode in ["ssr", "hydrate", "csr"] {
+                let standalone = leptos_features(LeptosSurface::Admin, mode, installed);
+                assert_eq!(
+                    standalone.iter().any(|value| value == "ui-automation"),
+                    effective.contains("automation"),
+                    "{profile}/{mode}: Automation Admin parity"
+                );
+                let weak_edge = format!("rustok-automation-admin?/{mode}");
+                assert!(feature(mode).contains(&weak_edge.as_str()));
+                assert!(!feature(mode).contains(&"ui-automation"));
+            }
+        }
+        let workflow_only = |slug: &str| slug == "workflow";
+        assert_eq!(
+            leptos_features(LeptosSurface::Admin, "hydrate", workflow_only),
+            ["hydrate"]
+        );
+        assert_eq!(
+            leptos_features(LeptosSurface::Storefront, "hydrate", |slug| {
+                slug == "automation"
+            }),
+            ["hydrate"]
+        );
+        assert!(!supports_native_membership_candidate("automation"));
     }
 
     #[test]

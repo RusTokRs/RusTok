@@ -220,10 +220,27 @@ pub struct ModuleTransitionWatchdogPage {
     pub first_failure: Option<ModuleTransitionServiceError>,
 }
 
+fn map_serving_gate_error(
+    error: crate::ModuleInstallationError,
+) -> GovernedArtifactTransitionError {
+    match error {
+        crate::ModuleInstallationError::OperatorAuthorizationDenied => {
+            GovernedArtifactTransitionError::AuthorizationDenied
+        }
+        crate::ModuleInstallationError::ServingPolicyDenied => {
+            GovernedArtifactTransitionError::Conflict(
+                "current deployment serving approval is missing or stale".into(),
+            )
+        }
+        _ => GovernedArtifactTransitionError::Installation(error.to_string()),
+    }
+}
+
 #[derive(Clone)]
 pub struct SeaOrmModuleTransitionService {
     db: DatabaseConnection,
     infrastructure: ControlPlaneInfrastructure,
+    serving_authorization: Option<crate::ArtifactServingAuthorization>,
 }
 
 impl SeaOrmModuleTransitionService {
@@ -231,7 +248,19 @@ impl SeaOrmModuleTransitionService {
         db: DatabaseConnection,
         infrastructure: ControlPlaneInfrastructure,
     ) -> Self {
-        Self { db, infrastructure }
+        Self {
+            db,
+            infrastructure,
+            serving_authorization: None,
+        }
+    }
+
+    pub(crate) fn with_serving_authorization(
+        mut self,
+        authorization: crate::ArtifactServingAuthorization,
+    ) -> Self {
+        self.serving_authorization = Some(authorization);
+        self
     }
 
     pub async fn checkpoint(
@@ -312,6 +341,50 @@ impl SeaOrmModuleTransitionService {
         Ok(holds)
     }
 
+    /// Recover the exact authenticated governed activation receipt before
+    /// composing mutable executor readiness or loading deployment policy.
+    pub async fn replay_authorized_governed_activation(
+        &self,
+        request: &ArtifactActivationRequest,
+    ) -> Result<Option<GovernedArtifactTransitionReceipt>, GovernedArtifactTransitionError> {
+        let authorization = self
+            .serving_authorization
+            .clone()
+            .ok_or(GovernedArtifactTransitionError::AuthorizationDenied)?;
+        let installations = SeaOrmArtifactInstallationStore::with_infrastructure(
+            self.db.clone(),
+            self.infrastructure.clone(),
+        )
+        .with_serving_authorization(authorization);
+        let Some(activation) = installations
+            .authorized_activation_replay(request)
+            .await
+            .map_err(map_serving_gate_error)?
+        else {
+            return Ok(None);
+        };
+        let tenant = match &request.scope {
+            ModuleInstallationScope::Platform => None,
+            ModuleInstallationScope::Tenant { tenant_id } => Some(*tenant_id),
+        };
+        let checkpoint = self
+            .checkpoint(activation.operation_id, tenant)
+            .await
+            .map_err(|error| GovernedArtifactTransitionError::Store(error.to_string()))?
+            .ok_or_else(|| {
+                GovernedArtifactTransitionError::Conflict(
+                    "activation receipt does not belong to a governed checkpoint".into(),
+                )
+            })?;
+        Ok(Some(GovernedArtifactTransitionReceipt {
+            checkpoint,
+            activation,
+            preflight: None,
+            readiness_receipt_ids: Vec::new(),
+            resumed: true,
+        }))
+    }
+
     /// Starts one governed automatic artifact transition and drives it
     /// to `Observing`.
     ///
@@ -356,6 +429,29 @@ impl SeaOrmModuleTransitionService {
             self.db.clone(),
             self.infrastructure.clone(),
         );
+        let installations = match &self.serving_authorization {
+            Some(authorization) => installations.with_serving_authorization(authorization.clone()),
+            None => installations,
+        };
+        let activation_request = ArtifactActivationRequest {
+            installation_id: command.candidate_installation_id,
+            scope: command.scope.clone(),
+            expected_revision: command.expected_candidate_revision,
+            context: command.context.clone(),
+            reason: command.reason.clone(),
+        };
+        if self.serving_authorization.is_some() {
+            if let Some(receipt) = self
+                .replay_authorized_governed_activation(&activation_request)
+                .await?
+            {
+                return Ok(receipt);
+            }
+            installations
+                .check_authorized_activation(&activation_request)
+                .await
+                .map_err(map_serving_gate_error)?;
+        }
         let candidate = installations
             .load_admitted_installation_exact(command.candidate_installation_id, &command.scope)
             .await
@@ -377,6 +473,12 @@ impl SeaOrmModuleTransitionService {
         {
             match &existing.state {
                 ModuleTransitionState::Observing { .. } => {
+                    if self.serving_authorization.is_some() {
+                        return Err(GovernedArtifactTransitionError::Conflict(
+                            "observing transition requires its exact activation receipt identity"
+                                .into(),
+                        ));
+                    }
                     let activation = installations
                         .load_activation_result(existing.operation_id, &command.scope)
                         .await
@@ -464,6 +566,7 @@ impl SeaOrmModuleTransitionService {
                         predecessor
                             .as_ref()
                             .map(|artifact| artifact.installation_id),
+                        Some(&command.context),
                     )
                     .await?;
                 }
@@ -493,6 +596,7 @@ impl SeaOrmModuleTransitionService {
                     predecessor
                         .as_ref()
                         .map(|artifact| artifact.installation_id),
+                    Some(&command.context),
                 )
                 .await?;
                 coordinator
@@ -529,13 +633,7 @@ impl SeaOrmModuleTransitionService {
 
         let activation = match installations
             .activate_artifact_governed(
-                ArtifactActivationRequest {
-                    installation_id: command.candidate_installation_id,
-                    scope: command.scope.clone(),
-                    expected_revision: command.expected_candidate_revision,
-                    context: command.context.clone(),
-                    reason: command.reason.clone(),
-                },
+                activation_request,
                 GovernedArtifactActivation {
                     operation_id,
                     expected_candidate_digest: candidate_digest,
@@ -553,6 +651,7 @@ impl SeaOrmModuleTransitionService {
                     &installations,
                     &command.scope,
                     &candidate.release.slug,
+                    matches!(error, crate::ModuleInstallationError::ServingPolicyDenied),
                 )
                 .await
                 .map_err(|mark_error| {
@@ -560,9 +659,7 @@ impl SeaOrmModuleTransitionService {
                         "governed activation failed ({error}); recording intervention also failed ({mark_error})"
                     ))
                 })?;
-                return Err(GovernedArtifactTransitionError::Installation(
-                    error.to_string(),
-                ));
+                return Err(map_serving_gate_error(error));
             }
         };
         let checkpoint = self
@@ -597,6 +694,7 @@ impl SeaOrmModuleTransitionService {
         installations: &SeaOrmArtifactInstallationStore,
         scope: &ModuleInstallationScope,
         module_slug: &str,
+        policy_denied: bool,
     ) -> Result<(), GovernedArtifactTransitionError> {
         let Some(observed) = self
             .checkpoint(operation_id, tenant_id)
@@ -612,6 +710,11 @@ impl SeaOrmModuleTransitionService {
             return Ok(());
         }
         let mut reasons = Vec::new();
+        if policy_denied {
+            reasons.push(
+                "deployment serving approval changed after the transition was staged".to_string(),
+            );
+        }
         let security_registry = SeaOrmSecurityEpochStore::load_registry(&self.db)
             .await
             .map_err(|error| GovernedArtifactTransitionError::Store(error.to_string()))?;
@@ -676,6 +779,7 @@ impl SeaOrmModuleTransitionService {
         &self,
         checkpoint: &ModuleTransitionCheckpoint,
         expected_predecessor: Option<Uuid>,
+        context: Option<&ModuleCommandContext>,
     ) -> Result<(), GovernedArtifactTransitionError> {
         let transaction = crate::backend::begin_fenced_transaction(&self.db)
             .await
@@ -685,6 +789,24 @@ impl SeaOrmModuleTransitionService {
             None => crate::backend::set_platform_scope(&transaction).await,
         }
         .map_err(|error| GovernedArtifactTransitionError::Store(error.to_string()))?;
+        let scope = match checkpoint.tenant_id {
+            Some(tenant_id) => ModuleInstallationScope::Tenant { tenant_id },
+            None => ModuleInstallationScope::Platform,
+        };
+        let operator = self
+            .serving_authorization
+            .as_ref()
+            .map(|authority| &authority.operator);
+        if let Some(operator) = operator {
+            operator
+                .authorize_identity(
+                    &transaction,
+                    &scope,
+                    context.ok_or(GovernedArtifactTransitionError::AuthorizationDenied)?,
+                )
+                .await
+                .map_err(map_serving_gate_error)?;
+        }
         // Serialize governed checkpoint creation with static settings commits.
         // The platform row is shared by tenant and platform checkpoints for
         // this slug and is held until this transaction commits or rolls back.
@@ -695,6 +817,17 @@ impl SeaOrmModuleTransitionService {
         )
         .await
         .map_err(|error| GovernedArtifactTransitionError::Store(error.to_string()))?;
+
+        if let Some(operator) = operator {
+            operator
+                .authorize_operator(
+                    &transaction,
+                    &scope,
+                    context.ok_or(GovernedArtifactTransitionError::AuthorizationDenied)?,
+                )
+                .await
+                .map_err(map_serving_gate_error)?;
+        }
 
         // Retain the epoch through staging, not only its unlocked preflight.
         let security_registry = SeaOrmSecurityEpochStore::load_registry_for_commit(&transaction)
@@ -708,10 +841,6 @@ impl SeaOrmModuleTransitionService {
         // transaction. Recheck after acquiring the common lock, otherwise
         // concurrent starts can both stage and a serving mutation can leave
         // the checkpoint pinned to a predecessor that is no longer active.
-        let scope = match checkpoint.tenant_id {
-            Some(tenant_id) => ModuleInstallationScope::Tenant { tenant_id },
-            None => ModuleInstallationScope::Platform,
-        };
         if crate::lifecycle_transition_fence::has_journal_claim(
             &transaction,
             &scope,
@@ -770,6 +899,16 @@ impl SeaOrmModuleTransitionService {
         TransitionCheckpointStore::save_checkpoint(&transaction, checkpoint)
             .await
             .map_err(|error| GovernedArtifactTransitionError::Store(error.to_string()))?;
+        if let Some(operator) = operator {
+            operator
+                .ensure_authority_at_commit(
+                    &transaction,
+                    &scope,
+                    context.ok_or(GovernedArtifactTransitionError::AuthorizationDenied)?,
+                )
+                .await
+                .map_err(map_serving_gate_error)?;
+        }
         transaction
             .commit()
             .await
@@ -1603,22 +1742,26 @@ mod preflight_tests {
         };
         let first = make(Some(tenant_a));
         service
-            .save_governed_checkpoint(&first, None)
+            .save_governed_checkpoint(&first, None, None)
             .await
             .unwrap();
         let duplicate = make(Some(tenant_a));
         assert!(matches!(
-            service.save_governed_checkpoint(&duplicate, None).await,
+            service
+                .save_governed_checkpoint(&duplicate, None, None)
+                .await,
             Err(GovernedArtifactTransitionError::Conflict(_))
         ));
         let other_tenant = make(Some(tenant_b));
         service
-            .save_governed_checkpoint(&other_tenant, None)
+            .save_governed_checkpoint(&other_tenant, None, None)
             .await
             .unwrap();
         let platform = make(None);
         assert!(matches!(
-            service.save_governed_checkpoint(&platform, None).await,
+            service
+                .save_governed_checkpoint(&platform, None, None)
+                .await,
             Err(GovernedArtifactTransitionError::Conflict(_))
         ));
         assert!(
@@ -1632,7 +1775,7 @@ mod preflight_tests {
         other_slug.module_slug = "other".into();
         assert!(matches!(
             service
-                .save_governed_checkpoint(&other_slug, Some(Uuid::new_v4()))
+                .save_governed_checkpoint(&other_slug, Some(Uuid::new_v4()), None)
                 .await,
             Err(GovernedArtifactTransitionError::Conflict(_))
         ));
@@ -1659,24 +1802,28 @@ mod preflight_tests {
         .unwrap();
         other_slug.predecessor_digest = Some("predecessor".into());
         assert!(matches!(
-            service.save_governed_checkpoint(&other_slug, None).await,
+            service
+                .save_governed_checkpoint(&other_slug, None, None)
+                .await,
             Err(GovernedArtifactTransitionError::Conflict(_))
         ));
         service
-            .save_governed_checkpoint(&other_slug, Some(predecessor))
+            .save_governed_checkpoint(&other_slug, Some(predecessor), None)
             .await
             .unwrap();
 
         let mut platform_first = make(None);
         platform_first.module_slug = "third".into();
         service
-            .save_governed_checkpoint(&platform_first, None)
+            .save_governed_checkpoint(&platform_first, None, None)
             .await
             .unwrap();
         let mut tenant_after = make(Some(tenant_b));
         tenant_after.module_slug = "third".into();
         assert!(matches!(
-            service.save_governed_checkpoint(&tenant_after, None).await,
+            service
+                .save_governed_checkpoint(&tenant_after, None, None)
+                .await,
             Err(GovernedArtifactTransitionError::Conflict(_))
         ));
 
@@ -1694,7 +1841,9 @@ mod preflight_tests {
         let mut same_tenant = make(Some(tenant_a));
         same_tenant.module_slug = "claimed".into();
         assert!(matches!(
-            service.save_governed_checkpoint(&same_tenant, None).await,
+            service
+                .save_governed_checkpoint(&same_tenant, None, None)
+                .await,
             Err(GovernedArtifactTransitionError::Conflict(_))
         ));
         assert!(
@@ -1707,20 +1856,20 @@ mod preflight_tests {
         platform_claimed.module_slug = "claimed".into();
         assert!(matches!(
             service
-                .save_governed_checkpoint(&platform_claimed, None)
+                .save_governed_checkpoint(&platform_claimed, None, None)
                 .await,
             Err(GovernedArtifactTransitionError::Conflict(_))
         ));
         let mut different_tenant = make(Some(tenant_b));
         different_tenant.module_slug = "claimed".into();
         service
-            .save_governed_checkpoint(&different_tenant, None)
+            .save_governed_checkpoint(&different_tenant, None, None)
             .await
             .unwrap();
         db.execute_unprepared("UPDATE module_static_tenant_lifecycle SET active_idempotency_key = NULL WHERE module_slug = 'claimed'")
             .await.unwrap();
         service
-            .save_governed_checkpoint(&same_tenant, None)
+            .save_governed_checkpoint(&same_tenant, None, None)
             .await
             .unwrap();
     }

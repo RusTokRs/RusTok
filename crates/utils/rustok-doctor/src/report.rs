@@ -107,12 +107,11 @@ struct FindingGroup<'a> {
 
 fn groups(findings: &[Finding], example_limit: usize) -> BTreeMap<GroupKey<'_>, FindingGroup<'_>> {
     let mut result = BTreeMap::<_, FindingGroup<'_>>::new();
-    for finding in findings {
-        let group = result.entry(group_key(finding)).or_default();
-        group.count += 1;
-        if group.examples.len() < example_limit {
-            group.examples.push(finding);
-        }
+    for run in findings.chunk_by(|a, b| group_key(a) == group_key(b)) {
+        let group = result.entry(group_key(&run[0])).or_default();
+        group.count += run.len();
+        let remaining = example_limit - group.examples.len();
+        group.examples.extend(run.iter().take(remaining));
     }
     result
 }
@@ -132,21 +131,27 @@ fn module(path: &str) -> &str {
 
 fn scorecard(findings: &[Finding]) -> Vec<(&str, [usize; 5])> {
     let mut counts = BTreeMap::<&str, [usize; 5]>::new();
-    for finding in findings {
-        let values = counts.entry(module(&finding.file)).or_default();
-        values[match finding.severity {
-            Severity::Critical => 0,
-            Severity::High => 1,
-            Severity::Medium => 2,
-        }] += 1;
-        values[if finding.confidence == Confidence::High {
-            3
-        } else {
-            4
-        }] += 1;
+    // Reports commonly contain consecutive findings for the same file.
+    // Resolve its module and map entry once per run, without requiring
+    // input order or retaining any additional file index.
+    for file_findings in findings.chunk_by(|a, b| a.file == b.file) {
+        let values = counts.entry(module(&file_findings[0].file)).or_default();
+        for finding in file_findings {
+            values[match finding.severity {
+                Severity::Critical => 0,
+                Severity::High => 1,
+                Severity::Medium => 2,
+            }] += 1;
+            values[if finding.confidence == Confidence::High {
+                3
+            } else {
+                4
+            }] += 1;
+        }
     }
     let mut result: Vec<_> = counts.into_iter().collect();
-    result.sort_by(|a, b| {
+    // The module name is a unique final tie breaker.
+    result.sort_unstable_by(|a, b| {
         b.1[3]
             .cmp(&a.1[3])
             .then(b.1[0].cmp(&a.1[0]))
@@ -164,11 +169,12 @@ pub(crate) fn display_control(ch: char) -> bool {
 
 // Keep untrusted report data on one visible line.
 pub(crate) fn text_value(value: &str) -> Cow<'_, str> {
-    if !value.chars().any(display_control) {
+    let Some(start) = value.find(display_control) else {
         return Cow::Borrowed(value);
-    }
+    };
     let mut escaped = String::with_capacity(value.len());
-    for ch in value.chars() {
+    escaped.push_str(&value[..start]);
+    for ch in value[start..].chars() {
         if display_control(ch) {
             escaped.extend(ch.escape_default());
         } else {
@@ -884,6 +890,57 @@ mod tests {
     }
 
     #[test]
+    fn scorecard_groups_consecutive_files_and_preserves_rank_order() {
+        let findings: Vec<_> = [
+            ("modules/beta/a.rs", Severity::Critical, Confidence::High),
+            ("modules/beta/a.rs", Severity::Medium, Confidence::High),
+            ("crates/libs/alpha/a.rs", Severity::High, Confidence::High),
+            ("crates/tools/delta/a.rs", Severity::High, Confidence::High),
+            ("crates/libs/alpha/a.rs", Severity::High, Confidence::High),
+            ("crates/tools/delta/b.rs", Severity::High, Confidence::High),
+            ("src/main.rs", Severity::Medium, Confidence::High),
+            ("apps/gamma/a.rs", Severity::Critical, Confidence::Heuristic),
+        ]
+        .into_iter()
+        .map(|(file, severity, confidence)| Finding {
+            pattern_id: "P-FIXTURE",
+            rule_name: "Fixture",
+            severity,
+            confidence,
+            file: file.to_owned(),
+            line: 1,
+            content: "fixture".to_owned(),
+            message: "review fixture".to_owned(),
+            suggested_fix: None,
+            evidence: Evidence::Lexical,
+        })
+        .collect();
+        assert_eq!(
+            scorecard(&findings),
+            [
+                ("beta", [1, 0, 1, 2, 0]),
+                ("alpha", [0, 2, 0, 2, 0]),
+                ("delta", [0, 2, 0, 2, 0]),
+                ("root", [0, 0, 1, 1, 0]),
+                ("gamma", [1, 0, 0, 0, 1]),
+            ]
+        );
+        let mut reversed = findings;
+        reversed.reverse();
+        assert_eq!(
+            scorecard(&reversed),
+            [
+                ("beta", [1, 0, 1, 2, 0]),
+                ("alpha", [0, 2, 0, 2, 0]),
+                ("delta", [0, 2, 0, 2, 0]),
+                ("root", [0, 0, 1, 1, 0]),
+                ("gamma", [1, 0, 0, 0, 1]),
+            ]
+        );
+        assert!(scorecard(&[]).is_empty());
+    }
+
+    #[test]
     fn text_groups_retain_only_displayed_examples_and_exact_counts() {
         let findings: Vec<_> = (1..=13)
             .map(|line| Finding {
@@ -920,6 +977,34 @@ mod tests {
         assert!(markdown.contains("(13 occurrence(s))"));
         assert_eq!(markdown.matches("| `source.rs:").count(), 13);
         assert!(markdown.contains("`source.rs:13`"));
+
+        // Interleaved keys remain separate by pattern, severity and rule
+        // name. Subsequent runs fill only the remaining example slots.
+        drop(text_groups);
+        let mut mixed = findings;
+        for index in [2, 3, 11] {
+            mixed[index].severity = Severity::Medium;
+        }
+        mixed[5].rule_name = "Other";
+        mixed[7].pattern_id = "P-OTHER";
+        let limited = groups(&mixed, 3);
+        assert_eq!(limited[&key].count, 8);
+        let lines = |group: &FindingGroup<'_>| {
+            group
+                .examples
+                .iter()
+                .map(|item| item.line)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(lines(&limited[&key]), [1, 2, 5]);
+        let medium = ("P-FIXTURE", Severity::Medium, "Fixture");
+        assert_eq!(limited[&medium].count, 3);
+        assert_eq!(lines(&limited[&medium]), [3, 4, 12]);
+        assert_eq!(limited.len(), 4);
+        let empty = groups(&mixed, 0);
+        assert_eq!(empty[&key].count, 8);
+        assert!(empty.values().all(|group| group.examples.is_empty()));
+        assert!(groups(&[], 3).is_empty());
     }
 
     #[test]
@@ -976,6 +1061,13 @@ mod tests {
         assert_eq!(markdown_cell(raw), expected);
         assert_eq!(markdown_prose(raw), expected);
         assert!(matches!(text_value("日本語"), Cow::Borrowed(_)));
+        assert!(matches!(text_value(""), Cow::Borrowed(_)));
+        assert_eq!(text_value("\n日本語"), r"\n日本語");
+        assert_eq!(text_value("日本語\u{2069}"), r"日本語\u{2069}");
+        let prefix = "日本語\\|".repeat(128);
+        let raw = format!("{prefix}\u{202e}尾\t");
+        let expected = format!(r"{prefix}\u{{202e}}尾\t");
+        assert_eq!(text_value(&raw), expected);
         assert_eq!(markdown_cell("a|b"), r"a\|b");
         assert_eq!(markdown_prose("<a>"), "&lt;a&gt;");
     }

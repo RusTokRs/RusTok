@@ -127,21 +127,25 @@ and dependency resolution. Installation and tenant tests remain open.
 1. **Compare inputs before merging.** For the seven tracked manifests and a
    local override, compare each local package's mandatory dependencies to project
    `depends_on`. The sole discrepancy in that comparison was
-   [Digital Case](../../modules.digital-case.toml). It omits the
+   [Digital Case](../../modules.digital-case.toml). It omitted the
    [DigiSeller requirement](../../crates/modules/rustok-digiseller-connector/rustok-module.toml)
    on Digital Keys. The [validator](../../crates/libs/rustok-manifest/src/validation.rs)
    follows declared edges. Both [server](../../apps/server/Cargo.toml) and
    [Distribution](../../crates/modules/rustok-distribution/Cargo.toml)
-   enable Digital Keys through DigiSeller. Align the project declaration and
-   [validate every profile](../../xtask/docs/implementation-plan.md#restore-the-baseline).
+   enable Digital Keys through DigiSeller. Digital Case now declares that
+   mandatory edge, matching the owner. [Validate every profile](../../xtask/docs/implementation-plan.md#restore-the-baseline)
+   before accepting the general package-metadata admission gate.
 2. **Exercise valid and invalid selections.** All eight inputs passed
    server and Admin feature selection. On temporary Digital Case copies,
    remove `settings.default_enabled` and vary only the five optional entries
    over all 32 subsets. The [server selector](../../crates/libs/rustok-manifest/src/bin/rustok-release-composition.rs)
    accepted 24. All eight that included DigiSeller without Digital Keys
    failed late with `Native release features include modules absent from composition: digital_key`.
-   Require preview to explain the prerequisite before confirmation. Reject
-   an inconsistent reviewed target before enqueue or writes. Retain the
+   The [focused selector CI](../../.github/workflows/digital-case-composition.yml)
+   now checks all 32 subsets at the declared-graph gate and rejects a stock
+   installer profile with the edge edited out. Host preview and queue
+   checks remain open: explain the prerequisite before confirmation and
+   reject an inconsistent reviewed target before enqueue or writes. Retain the
    independent [worker check](../../crates/workers/rustok-static-distribution-worker/src/job/native_plan.rs)
    against the admitted source and expanded features.
 3. **Inspect the outputs.** Compare [resolved graphs](#reduced-server-cargo-dependency-inventory)

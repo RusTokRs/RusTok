@@ -52,27 +52,55 @@ Local observations on 2026-12-23 using `target/debug/xtask` on the
 `c6a85ef09b` checkout. The Blog dry run listed five commands. It did
 not execute them. Resolve two failures before relying on these checks.
 
-- [ ] `module test accounting --dry-run` reported `Accounting` as the slug.
+- [x] `module test accounting --dry-run` reported `Accounting` as the slug.
   The [owner](../../crates/modules/rustok-accounting/src/module.rs)
   returns [a constant](../../crates/modules/rustok-accounting/src/migrations/mod.rs)
   with value `accounting`. The [source reader](../src/runtime_parsing_helpers.rs)
   scans into the next method and picks up the display name. Verify constant
   and literal identities without reading outside the method. Reject real
   mismatches and report unresolved expressions explicitly.
-- [ ] `validate-manifest` rejected `rustok-marketplace-listing-admin`.
+  The reader now parses the actual trait method and resolves direct
+  crate-root and child-module string constants; unresolved expressions
+  cannot read another method. [Focused metadata CI](../../../.github/workflows/xtask-runtime-metadata.yml)
+  covers Accounting, literal escaping and mismatch/refusal controls, then
+  exercises the Accounting and Blog dry runs. [Run 51821682845](https://github.com/RusTokRs/RusTok/actions/runs/51821682845)
+  on `5c6566af52bad34e1df04baa82c369b7d34b9859` passed all five exact
+  regressions, both dry runs and scoped xtask formatting.
+- [x] `validate-manifest` rejected `rustok-marketplace-listing-admin`.
   The [UI declaration](../../crates/modules/rustok-marketplace-listing/rustok-module.toml)
   exists in a package selected by [Marketplace](../../modules.marketplace.toml).
   Reconcile the [package inventory](../src/root_commands.rs) with shipped
   profiles. Test conflicting declarations and genuinely undeclared UI.
   Inventory membership must never activate the package in Core or Digital Case.
-- [ ] Exercise [module semantics](../src/module_semantics.rs) with each
+  The inventory now includes Content and Marketplace alongside the other
+  tracked profiles. The [focused CI](../../../.github/workflows/xtask-inventory.yml)
+  checks the shipped host UI and central registry, absence from stock and
+  Digital Case, conflicts, and the existing undeclared-UI control.
+  [Run 51820862626](https://github.com/RusTokRs/RusTok/actions/runs/51820862626)
+  on `0b3305a571c090b761e1dc4a5b8756f847017248` passed all three exact
+  regressions and scoped xtask formatting. The same metadata CI also passed
+  `validate-manifest`. This does not establish build or runtime acceptance.
+- [x] Exercise [module semantics](../src/module_semantics.rs) with each
   checked-in project manifest. [Manifest loading](../src/manifest_io.rs)
   defaults to stock. The inventory also reads browser-smoke, Digital Case,
   runtime-local and the example. Include Content and Marketplace. Check
   ignored local overrides only when supplied explicitly.
   Compare each project's required edges to its own packages before merging
   facts. Cover a missing DigiSeller prerequisite, a spurious dependency and
-  a version mismatch. See the [profile results](../../docs/modules/module-presets-plan.md#module-interaction-review).
+  a version mismatch. Each tracked profile now validates the selected local
+  package identity, semantics, mandatory edges and declared provider versions
+  before contributing to the package inventory. The new exact Digital Case
+  regression covers missing providers, missing/spurious edges and version
+  mismatch. [Run 51822094010](https://github.com/RusTokRs/RusTok/actions/runs/51822094010)
+  on `26f32ce539e5c42282ad3d5b99b712c1df6195d2` passed four exact
+  regressions, the stock CLI validation and scoped formatting.
+  `cargo xtask validate-manifest --manifest modules.local.toml` now checks
+  only the explicitly named project's graph, local package semantics and
+  provider versions; the default inventory still ignores local overrides.
+  [Run 51822828333](https://github.com/RusTokRs/RusTok/actions/runs/51822828333)
+  on `06a3b0dcf6c80fd50dad4723e3d673e4d4a0f063` passed all four exact
+  tests, explicit valid/invalid local override controls, the default stock
+  validation with an invalid ignored override, and scoped xtask formatting. See the [profile results](../../docs/modules/module-presets-plan.md#module-interaction-review).
 
 ### Extend the planner
 
@@ -327,6 +355,20 @@ previews and executes only this contract and its mounted title negative
 control. Fixture effective policy and direct delivery of durable envelopes
 are explicit boundaries: broker acknowledgement/retry, full host middleware,
 remote projection readers and FBA actual-provider composition remain separate.
+
+**Selected remote FBA administration increment.** The dedicated
+`--generated-selected-fba-admin-api-tests-only --postgres` profile compiles
+an external selected Distribution and the actual generated owner service,
+with separate disposable host and owner PostgreSQL databases. GraphQL and
+mounted JSON share the production Remote AdminGateway. Write in one protocol
+and replay the same UUID through the other; the owner must persist one
+delegated receipt per operation and exactly one sealed publication fact with
+the delegated user, not the service identity. Check live tenant allowance
+and permissions before replay, foreign tenant denial, revision conflicts,
+credential separation, exact list settings, and process outage/restart.
+The fixture uses actual database settings and explicit fixture delegation
+and request authority; does not claim production authentication middleware.
+The mounted title mutation is an independent negative control.
 
 **Selected remote FBA projection transport increment.** Generate an
 external selected Distribution profile with the actual gRPC owner

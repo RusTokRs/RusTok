@@ -473,6 +473,16 @@ fail at its exact assertion. External PostgreSQL, selected gRPC service
 and explicit fixture policy/key material are visible in the dry run; this
 does not certify a separate broker deployment or production host middleware.
 
+Use `cargo xtask module verify-scaffold --generated-selected-fba-admin-api-tests-only --postgres`
+for actual generated remote FBA administration through GraphQL and mounted
+JSON. Two separately provisioned PostgreSQL databases and a supervised
+generated gRPC service keep owner data outside the selected host. A shared
+operation UUID must replay across transports, preserve the delegated user
+in the durable receipt and publication fact, and recheck current allowance
+and permissions. The isolated service also exercises credential boundaries,
+conflicts and restart; dependencies exclude the default host and unrelated
+owners. Fixture delegation is not production RBAC or middleware.
+
 Use `cargo xtask module verify-scaffold --generated-remote-port-api-tests-only --postgres`
 for the portable generated RecordPort consumer bound through its real
 published gRPC client, using an independently acquired disposable PostgreSQL

@@ -319,12 +319,13 @@ pub(crate) fn changed(root: &Path, reference: Option<&str>) -> Result<Vec<Target
     reject_unmerged(root)?;
     let commit = commit_at(root, reference.unwrap_or("HEAD"))?;
     let mut selected = PathSelection::git();
+    let mut probe = WorkingFileProbe::new(root);
     // Consume each response independently: the per-command byte cap is
     // not a cap on concatenated output or retained unique paths.
     let mut admit = |files: Vec<u8>| -> Result<(), String> {
         for bytes in nul_records(&files)? {
             let path = borrowed_git_path(bytes)?;
-            if is_rust_file(path) && is_working_file(root, path)? {
+            if is_rust_file(path) && probe.is_file(path)? {
                 selected.insert(path)?;
             }
         }
@@ -392,6 +393,7 @@ fn select_working(
         ],
     )?;
     let mut selected = PathSelection::git();
+    let mut probe = WorkingFileProbe::new(root);
     let mut previous_paths = Vec::new();
     let mut manifests = BTreeSet::new();
 
@@ -417,7 +419,7 @@ fn select_working(
             if status == b"U" {
                 return Err(format!("Unmerged Rust file: {}", current.display()));
             }
-            if !is_working_file(root, current)? {
+            if !probe.is_file(current)? {
                 continue;
             }
             selected.insert(current)?;
@@ -440,7 +442,7 @@ fn select_working(
                 selected.insert_metadata_path(&mut manifests, path)?;
                 continue;
             }
-            if is_rust_file(path) && is_working_file(root, path)? {
+            if is_rust_file(path) && probe.is_file(path)? {
                 let newly_selected = selected.insert(path)?;
                 // A path removed from the index can be untracked again
                 // while still having a source in the comparison commit.
@@ -508,7 +510,7 @@ fn select_working(
         for path in baseline_manifests.keys() {
             if let Some(dir) = path.parent()
                 && is_nested_unaffected_dir(dir, &affected)
-                && is_working_file(root, path)?
+                && probe.is_file(path)?
                 && !boundaries.contains(dir)
             {
                 selected.reserve(std::mem::size_of::<&Path>())?;
@@ -538,7 +540,7 @@ fn select_working(
                 .skip(1)
                 .find(|dir| affected.contains(*dir) || boundaries.contains(dir))
                 .is_some_and(|dir| affected.contains(dir))
-            && is_working_file(root, path)?
+            && probe.is_file(path)?
         {
             selected.insert(path)?;
             if compare_findings {
@@ -597,7 +599,7 @@ fn changed_manifest_dirs(
     let mut reader = SourceReader::new(root);
     let mut changed = BTreeSet::new();
     for path in manifests {
-        let current = read_manifest(root, &path)?;
+        let current = reader.read_working_manifest(&path)?;
         let dev_only = |manifest: &str| {
             parse_dev_only_crates(manifest).map_err(|error| format!("{}: {error}", path.display()))
         };
@@ -634,18 +636,6 @@ fn manifest_context(
         return Ok(None);
     };
     Ok(parse_dev_only_crates(text).ok())
-}
-
-pub(crate) fn read_manifest(root: &Path, path: &Path) -> Result<Option<String>, String> {
-    if !is_working_file(root, path)? {
-        return Ok(None);
-    }
-    SourceReader::new(root)
-        .read(&Target {
-            path: path.to_path_buf(),
-            blob: None,
-        })
-        .map(Some)
 }
 
 fn baseline_tree_paths<'a>(sources: impl Iterator<Item = &'a Path>) -> Option<BTreeSet<PathBuf>> {
@@ -793,8 +783,27 @@ fn is_rust_file(path: &Path) -> bool {
     path.extension().is_some_and(|extension| extension == "rs")
 }
 
-fn is_working_file(root: &Path, path: &Path) -> Result<bool, String> {
-    let file = root.join(path);
+// Reuse only the transient joined path, never the filesystem metadata.
+// Every selection check still inspects the current working snapshot.
+struct WorkingFileProbe<'a> {
+    root: &'a Path,
+    scratch: PathBuf,
+}
+
+impl<'a> WorkingFileProbe<'a> {
+    fn new(root: &'a Path) -> Self {
+        Self {
+            root,
+            scratch: PathBuf::new(),
+        }
+    }
+
+    fn is_file(&mut self, path: &Path) -> Result<bool, String> {
+        is_working_file_at(join_path_in(&mut self.scratch, self.root, path))
+    }
+}
+
+fn is_working_file_at(file: &Path) -> Result<bool, String> {
     match file.symlink_metadata() {
         Ok(metadata) => Ok(metadata.is_file()),
         // An old tree path may now sit below a regular file that replaced
@@ -954,25 +963,31 @@ pub(crate) fn walk(root: &Path, path: &Path, selection: &mut PathSelection) -> R
     // handles or recursive call frames. The selection set preserves order.
     selection.reserve(PathSelection::pending_bytes(path))?;
     let mut pending = vec![path.to_path_buf()];
+    let mut scratch = PathBuf::new();
     while let Some(directory) = pending.pop() {
         let entries = fs::read_dir(&directory)
             .map_err(|error| format!("{}: {error}", directory.display()))?;
         for entry in entries {
             let entry = entry.map_err(|error| format!("{}: {error}", directory.display()))?;
-            let path = entry.path();
             let file_type = entry
                 .file_type()
-                .map_err(|error| format!("{}: {error}", path.display()))?;
+                .map_err(|error| format!("{}: {error}", entry.path().display()))?;
             if file_type.is_dir() {
-                if !matches!(
-                    entry.file_name().to_str(),
-                    Some("target" | "node_modules" | ".git")
-                ) {
+                let name = entry.file_name();
+                if !matches!(name.to_str(), Some("target" | "node_modules" | ".git")) {
+                    let path = directory.join(name);
                     selection.reserve(PathSelection::pending_bytes(&path))?;
                     pending.push(path);
                 }
-            } else if file_type.is_file() && is_rust_file(&path) {
-                selection.select(root, &path)?;
+            } else if file_type.is_file() {
+                // Check the final name before joining the full path.
+                // Only admitted source paths need retained owned copies.
+                let name = entry.file_name();
+                let name = Path::new(&name);
+                if is_rust_file(name) {
+                    let path = join_path_in(&mut scratch, &directory, name);
+                    selection.select(root, path)?;
+                }
             }
         }
         // The current directory is still retained while its children are
@@ -1126,6 +1141,9 @@ pub(crate) fn crates(root: &Path, names: &str) -> Result<Vec<PathBuf>, String> {
         mut budget,
     } = workspace_packages(root)?;
     // Standalone packages can be excluded from the root Cargo workspace.
+    let mut reader = SourceReader::new(root);
+    let mut candidate_path = PathBuf::new();
+    let mut manifest_path = PathBuf::new();
     for base in [
         "crates/modules",
         "crates/libs",
@@ -1143,17 +1161,20 @@ pub(crate) fn crates(root: &Path, names: &str) -> Result<Vec<PathBuf>, String> {
             .map_err(|error| format!("{}: {error}", directory.display()))?;
         for entry in entries {
             let entry = entry.map_err(|error| format!("{}: {error}", directory.display()))?;
-            let path = entry.path();
             if !entry
                 .file_type()
-                .map_err(|error| format!("{}: {error}", path.display()))?
+                .map_err(|error| format!("{}: {error}", entry.path().display()))?
                 .is_dir()
-                || packages.contains_key(&path)
             {
                 continue;
             }
-            let manifest = path.join("Cargo.toml");
-            if let Some(content) = read_manifest(root, &manifest)? {
+            let name = entry.file_name();
+            let path = join_path_in(&mut candidate_path, &directory, Path::new(&name));
+            if packages.contains_key(path) {
+                continue;
+            }
+            let manifest = join_path_in(&mut manifest_path, path, Path::new("Cargo.toml"));
+            if let Some(content) = reader.read_working_manifest(manifest)? {
                 let document: toml::Table = toml::from_str(&content)
                     .map_err(|error| format!("{}: {error}", manifest.display()))?;
                 if let Some(name) = document
@@ -1161,7 +1182,7 @@ pub(crate) fn crates(root: &Path, names: &str) -> Result<Vec<PathBuf>, String> {
                     .and_then(|package| package.get("name"))
                     .and_then(toml::Value::as_str)
                 {
-                    retain_package(&mut packages, &mut budget, &path, name)?;
+                    retain_package(&mut packages, &mut budget, path, name)?;
                 }
             }
         }
@@ -1186,41 +1207,40 @@ fn resolve_package<'a>(
     name: &str,
 ) -> Result<&'a PathBuf, String> {
     const MAX_EXAMPLES: usize = 10;
-    let prefixed = format!("rustok-{name}");
     for exact in [true, false] {
         let mut count = 0;
-        let mut examples = Vec::new();
+        let mut examples = [None; MAX_EXAMPLES];
         for (path, package) in packages {
             let matched = if exact {
-                package == name || package == &prefixed
+                package == name || package.strip_prefix("rustok-") == Some(name)
             } else {
                 package.contains(name)
             };
             if matched {
-                count += 1;
-                if examples.len() < MAX_EXAMPLES {
-                    examples.push(path);
+                if count < MAX_EXAMPLES {
+                    examples[count] = Some(path);
                 }
+                count += 1;
             }
         }
-        match count {
-            0 => continue,
-            1 => return Ok(examples[0]),
-            _ => {
-                let paths = examples
-                    .iter()
-                    .map(|path| path.display().to_string())
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                let more = count - examples.len();
-                let suffix = if more > 0 {
-                    format!(", ... ({more} more)")
-                } else {
-                    String::new()
-                };
-                return Err(format!("Ambiguous crate '{name}': {paths}{suffix}"));
-            }
+        let Some(first) = examples[0] else {
+            continue;
+        };
+        if count == 1 {
+            return Ok(first);
         }
+        let mut message = format!("Ambiguous crate '{name}': ");
+        for (index, path) in examples.into_iter().flatten().enumerate() {
+            if index != 0 {
+                message.push_str(", ");
+            }
+            message.push_str(&path.to_string_lossy());
+        }
+        if count > MAX_EXAMPLES {
+            let more = count - MAX_EXAMPLES;
+            message.push_str(&format!(", ... ({more} more)"));
+        }
+        return Err(message);
     }
     Err(format!("Could not find crate '{name}'"))
 }
@@ -1304,15 +1324,40 @@ fn read_working_payload(
     }
 }
 
+// Match Path::join semantics while reusing storage for transient paths.
+pub(crate) fn join_path_in<'a>(scratch: &'a mut PathBuf, root: &Path, file: &Path) -> &'a Path {
+    scratch.clear();
+    scratch.push(root);
+    scratch.push(file);
+    scratch.as_path()
+}
+
+fn decode_bounded_text(
+    path: &Path,
+    bytes: Admission<Vec<u8>>,
+) -> Result<Admission<String>, String> {
+    match bytes {
+        Admission::Admitted(bytes) => String::from_utf8(bytes)
+            .map(Admission::Admitted)
+            .map_err(|error| format!("{}: {error}", path.display())),
+        Admission::Skipped(reason) => Ok(Admission::Skipped(reason)),
+    }
+}
+
 /// One lazy batch per reader. Working-tree reads never start Git.
 pub(crate) struct SourceReader<'a> {
     root: &'a Path,
     batch: Option<GitBlobBatch>,
+    working_path: PathBuf,
 }
 
 impl<'a> SourceReader<'a> {
     pub(crate) fn new(root: &'a Path) -> Self {
-        Self { root, batch: None }
+        Self {
+            root,
+            batch: None,
+            working_path: PathBuf::new(),
+        }
     }
 
     pub(crate) fn read(&mut self, target: &Target) -> Result<String, String> {
@@ -1339,11 +1384,23 @@ impl<'a> SourceReader<'a> {
         target: &Target,
         limit: u64,
     ) -> Result<Admission<String>, String> {
-        match self.read_bounded_bytes(target, limit)? {
-            Admission::Admitted(bytes) => String::from_utf8(bytes)
-                .map(Admission::Admitted)
-                .map_err(|error| format!("{}: {error}", target.path.display())),
-            Admission::Skipped(reason) => Ok(Admission::Skipped(reason)),
+        let bytes = self.read_bounded_bytes(target, limit)?;
+        decode_bounded_text(&target.path, bytes)
+    }
+
+    // Manifest lookup treats a missing or nonregular final path as absent.
+    // Reuse the reader's joined path for both admission and reading instead
+    // of constructing a temporary Target or a second reader.
+    pub(crate) fn read_working_manifest(&mut self, path: &Path) -> Result<Option<String>, String> {
+        let file = join_path_in(&mut self.working_path, self.root, path);
+        if !is_working_file_at(file)? {
+            return Ok(None);
+        }
+        let bytes = read_working_bounded(file, MAX_MANIFEST_BYTES)
+            .map_err(|error| format!("{}: working-tree read: {error}", path.display()))?;
+        match decode_bounded_text(path, bytes)? {
+            Admission::Admitted(text) => Ok(Some(text)),
+            Admission::Skipped(reason) => Err(format!("{}: {reason}", path.display())),
         }
     }
 
@@ -1365,7 +1422,8 @@ impl<'a> SourceReader<'a> {
                 }
                 Ok(value)
             } else {
-                read_working_bounded(&self.root.join(&target.path), limit)
+                let path = join_path_in(&mut self.working_path, self.root, &target.path);
+                read_working_bounded(path, limit)
                     .map_err(|error| format!("working-tree read: {error}"))
             }
         })();
@@ -1380,7 +1438,8 @@ impl<'a> SourceReader<'a> {
         let result = if let Some(blob) = &target.blob {
             self.read_blob(blob, consume)
         } else {
-            open_regular_file(&self.root.join(&target.path), "source")
+            let path = join_path_in(&mut self.working_path, self.root, &target.path);
+            open_regular_file(path, "source")
                 .and_then(|(file, _)| consume(&mut BufReader::new(file)))
                 .map_err(|error| error.to_string())
         };
@@ -1634,6 +1693,126 @@ mod tests {
     }
 
     #[test]
+    fn working_file_probe_reuses_paths_without_caching_file_state() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let first = Path::new("nested/longer-file.rs");
+        let second = Path::new("short.rs");
+        fs::create_dir(root.join("nested")).unwrap();
+        fs::write(root.join(first), "").unwrap();
+        fs::write(root.join(second), "").unwrap();
+
+        let mut probe = WorkingFileProbe::new(root);
+        assert!(probe.is_file(first).unwrap());
+        assert_eq!(probe.scratch, root.join(first));
+        let pointer = probe.scratch.as_os_str().as_encoded_bytes().as_ptr();
+        assert!(probe.is_file(second).unwrap());
+        assert_eq!(probe.scratch, root.join(second));
+        let reused = probe.scratch.as_os_str().as_encoded_bytes().as_ptr();
+        assert_eq!(reused, pointer);
+        assert!(!probe.is_file(Path::new("missing.rs")).unwrap());
+        assert!(!probe.is_file(Path::new("nested")).unwrap());
+        assert!(probe.is_file(&root.join(first)).unwrap());
+
+        fs::remove_file(root.join(second)).unwrap();
+        assert!(!probe.is_file(second).unwrap());
+        fs::create_dir(root.join(second)).unwrap();
+        assert!(!probe.is_file(second).unwrap());
+        fs::remove_dir(root.join(second)).unwrap();
+        fs::write(root.join(second), "").unwrap();
+        assert!(!probe.is_file(Path::new("short.rs/child.rs")).unwrap());
+        assert!(probe.is_file(second).unwrap());
+        #[cfg(unix)]
+        {
+            fs::remove_file(root.join(second)).unwrap();
+            std::os::unix::fs::symlink(first, root.join(second)).unwrap();
+            assert!(!probe.is_file(second).unwrap());
+        }
+    }
+
+    #[test]
+    fn working_manifest_reader_reuses_paths_and_preserves_admission() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir(root.join("nested")).unwrap();
+        let first = Path::new("nested/Cargo.toml");
+        let second = Path::new("Cargo.toml");
+        let content = "[package]\nname = \"example\"\n";
+        fs::write(root.join(first), content).unwrap();
+        fs::write(root.join(second), content).unwrap();
+        let mut reader = SourceReader::new(root);
+        let text = reader.read_working_manifest(first).unwrap();
+        assert_eq!(text.as_deref(), Some(content));
+        let pointer = reader.working_path.as_os_str().as_encoded_bytes().as_ptr();
+        let text = reader.read_working_manifest(second).unwrap();
+        assert_eq!(text.as_deref(), Some(content));
+        assert_eq!(
+            reader.working_path.as_os_str().as_encoded_bytes().as_ptr(),
+            pointer
+        );
+
+        fs::remove_file(root.join(second)).unwrap();
+        assert!(reader.read_working_manifest(second).unwrap().is_none());
+        fs::create_dir(root.join(second)).unwrap();
+        assert!(reader.read_working_manifest(second).unwrap().is_none());
+        fs::remove_dir(root.join(second)).unwrap();
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(first, root.join(second)).unwrap();
+            assert!(reader.read_working_manifest(second).unwrap().is_none());
+            fs::remove_file(root.join(second)).unwrap();
+        }
+        fs::write(root.join(second), [0xff]).unwrap();
+        let error = reader.read_working_manifest(second).unwrap_err();
+        assert!(error.starts_with("Cargo.toml:"));
+        assert!(error.contains("utf-8"));
+        assert!(reader.batch.is_none());
+        reader.finish().unwrap();
+    }
+
+    #[test]
+    fn source_reader_reuses_working_path_across_bounded_and_streaming_reads() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir(root.join("nested")).unwrap();
+        let first = Target {
+            path: PathBuf::from("nested/longer-file.rs"),
+            blob: None,
+        };
+        let second = Target {
+            path: PathBuf::from("short.rs"),
+            blob: None,
+        };
+        fs::write(root.join(&first.path), "first").unwrap();
+        fs::write(root.join(&second.path), "second").unwrap();
+        let mut reader = SourceReader::new(root);
+        assert_eq!(reader.read(&first).unwrap(), "first");
+        assert_eq!(reader.working_path, root.join(&first.path));
+        let pointer = reader.working_path.as_os_str().as_encoded_bytes().as_ptr();
+        let streamed = reader
+            .with_source(&second, |input| {
+                let mut text = String::new();
+                input.read_to_string(&mut text)?;
+                Ok(text)
+            })
+            .unwrap();
+        assert_eq!(streamed, "second");
+        assert_eq!(reader.working_path, root.join(&second.path));
+        assert_eq!(
+            reader.working_path.as_os_str().as_encoded_bytes().as_ptr(),
+            pointer
+        );
+        let absolute = Target {
+            path: root.join(&first.path),
+            blob: None,
+        };
+        assert_eq!(reader.read(&absolute).unwrap(), "first");
+        assert_eq!(reader.working_path, absolute.path);
+        assert!(reader.batch.is_none());
+        reader.finish().unwrap();
+    }
+
+    #[test]
     fn working_readers_require_regular_files_before_consuming() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("source.rs");
@@ -1813,6 +1992,50 @@ mod tests {
                 .unwrap_err()
                 .contains("Git selection exceeds")
         );
+    }
+
+    #[test]
+    fn filesystem_walk_preserves_extension_and_directory_selection() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let directories = [
+            "nested",
+            "dir.rs",
+            "target",
+            "node_modules",
+            ".git",
+            "target-extra",
+        ];
+        for name in directories {
+            fs::create_dir(root.join(name)).unwrap();
+            fs::write(root.join(name).join("file.rs"), "").unwrap();
+        }
+        let files = ["a.rs", "日本語.rs", "upper.RS", ".rs"];
+        fs::write(root.join("notes.txt"), "").unwrap();
+        fs::write(root.join("file.rs.bak"), "").unwrap();
+        for name in files {
+            fs::write(root.join(name), "").unwrap();
+        }
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink("a.rs", root.join("alias.rs")).unwrap();
+            std::os::unix::fs::symlink("nested", root.join("alias-dir")).unwrap();
+        }
+        let mut selection = PathSelection::default();
+        walk(root, root, &mut selection).unwrap();
+        let targets: Vec<_> = selection
+            .into_targets()
+            .into_iter()
+            .map(|target| target.path)
+            .collect();
+        let expected = BTreeSet::from([
+            PathBuf::from("target-extra/file.rs"),
+            PathBuf::from("a.rs"),
+            PathBuf::from("dir.rs/file.rs"),
+            PathBuf::from("nested/file.rs"),
+            PathBuf::from("日本語.rs"),
+        ]);
+        assert_eq!(targets, expected.into_iter().collect::<Vec<_>>());
     }
 
     #[test]
@@ -2004,6 +2227,32 @@ mod tests {
         assert_eq!(
             resolve_package(&packages, "missing").unwrap_err(),
             "Could not find crate 'missing'"
+        );
+        assert_eq!(
+            resolve_package(&packages, "rustok-example").unwrap(),
+            Path::new("candidate-11")
+        );
+        let exactly_ten: BTreeMap<_, _> = (0..10)
+            .map(|index| {
+                (
+                    PathBuf::from(format!("p{index}")),
+                    format!("rustok-unique-{index}"),
+                )
+            })
+            .collect();
+        assert_eq!(
+            resolve_package(&exactly_ten, "unique").unwrap_err(),
+            "Ambiguous crate 'unique': p0, p1, p2, p3, p4, p5, p6, p7, p8, p9"
+        );
+        let prefixed = BTreeMap::from([
+            (PathBuf::from("a"), "rustok-é".to_owned()),
+            (PathBuf::from("b"), "rustok-rustok-é".to_owned()),
+            (PathBuf::from("c"), "other-é".to_owned()),
+        ]);
+        assert_eq!(resolve_package(&prefixed, "é").unwrap(), Path::new("a"));
+        assert_eq!(
+            resolve_package(&prefixed, "rustok-é").unwrap_err(),
+            "Ambiguous crate 'rustok-é': a, b"
         );
     }
 

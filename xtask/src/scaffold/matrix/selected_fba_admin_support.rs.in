@@ -1,0 +1,331 @@
+use async_graphql::{
+    EmptySubscription, Request as GraphqlRequest, Response as GraphqlResponse, Schema, Variables,
+};
+use axum::{
+    body::Body,
+    http::{Request, StatusCode},
+    response::IntoResponse,
+};
+use leptos::prelude::provide_context;
+use rustok_api::{
+    Action, AuthContext, AuthPrincipalContext, AuthPrincipalContextExtension, AuthPrincipalKind,
+    HostRuntimeContext, Permission, PortActor, PortContext, PortError, PortErrorKind,
+    RequestContext, ResolvedRequestLocale, Resource, TenantContext,
+    admin_delegation::{AdminDelegation, AdminDelegationAuthority},
+    context::{AuthContextExtension, TenantContextExtension},
+    graphql::GraphqlRuntimeInputs,
+};
+use rustok_core::{MigrationSource, RusToKModule};
+use rustok_modules::{DatabaseStaticModuleSettingsReader, ModulesModule};
+use rustok_outbox_storage::{
+    SysEvents, SysEventsMigration,
+    idempotency::{
+        OwnerOperationScope, ReceiptObservation, observe_receipt, scoped_caller_idempotency_key,
+    },
+};
+use rustok_scaffold_matrix_fba_projection_api::{
+    ScaffoldMatrixFbaProjectionApiModule,
+    graphql::{
+        ScaffoldMatrixFbaProjectionApiAdminMutation, ScaffoldMatrixFbaProjectionApiQuery,
+        attach_schema_data,
+    },
+};
+use rustok_scaffold_matrix_fba_projection_api_admin as _;
+use rustok_scaffold_matrix_fba_projection_api_ports::{
+    AdminOperation, RecordAdminPort, RecordOperation, RecordView, SaveTitle, grpc::GrpcAdminRecords,
+};
+use rustok_test_utils::{
+    db::unique_postgres_database_name,
+    postgres_fixture::{PostgresChild, PostgresDatabase, with_postgres_databases},
+    response::{GraphqlCheck, axum::collect},
+};
+use sea_orm::{ConnectionTrait, DatabaseConnection, EntityTrait, Statement, TransactionTrait};
+use sea_orm_migration::{MigrationTrait, SchemaManager};
+use serde::{Deserialize, de::DeserializeOwned};
+use serde_json::{Value, json};
+use std::{sync::Arc, time::Duration};
+use tokio::process::Command;
+use uuid::Uuid;
+
+const MODULE: &str = "scaffold_matrix_fba_projection_api";
+const CREATE: &str = "/scaffoldMatrixFbaProjectionApiCreateAdminRecord";
+const GET: &str = "/scaffoldMatrixFbaProjectionApiAdminRecord";
+const EDIT: &str = "/scaffoldMatrixFbaProjectionApiSaveAdminRecordTitle";
+const LIST: &str = "/scaffoldMatrixFbaProjectionApiAdminRecords";
+const PUBLISH: &str = "/scaffoldMatrixFbaProjectionApiSetAdminRecordPublication";
+type AdminSchema = Schema<
+    ScaffoldMatrixFbaProjectionApiQuery,
+    ScaffoldMatrixFbaProjectionApiAdminMutation,
+    EmptySubscription,
+>;
+
+macro_rules! document {
+    ($name:literal) => {
+        concat!(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../ws/crates/modules/rustok-scaffold-matrix-fba-projection-api/contracts/graphql/", $name, ".graphql")), "\n",
+        include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../ws/crates/modules/rustok-scaffold-matrix-fba-projection-api/contracts/graphql/admin_record_fields.graphql")))
+    };
+}
+
+// Explicit fixture delegation rechecks the actual stored allowance and
+// requested permission on every call. This is not production RBAC/middleware.
+struct Authority(DatabaseConnection);
+#[async_trait::async_trait]
+impl AdminDelegationAuthority for Authority {
+    async fn authorize(
+        &self,
+        auth: &AuthContext,
+        module: &str,
+        permission: Permission,
+    ) -> Result<Duration, PortError> {
+        if module != MODULE
+            || !rustok_api::is_tenant_module_enabled(&self.0, auth.tenant_id, module)
+                .await
+                .unwrap()
+        {
+            return Err(PortError::forbidden(
+                "admin_delegation.module_disabled",
+                "Module disabled",
+            ));
+        }
+        if !rustok_api::has_effective_permission(&auth.permissions, &permission) {
+            return Err(PortError::forbidden(
+                "fixture.admin_denied",
+                "Permission denied",
+            ));
+        }
+        Ok(Duration::from_secs(3))
+    }
+}
+
+async fn prepare(owner: &DatabaseConnection, host: &DatabaseConnection, tenants: [Uuid; 2]) {
+    for db in [owner, host] {
+        let manager = SchemaManager::new(db);
+        for migration in rustok_migrations::identity::migrations() {
+            migration.up(&manager).await.unwrap();
+        }
+        for tenant in tenants {
+            db.execute_raw(Statement::from_sql_and_values(
+                db.get_database_backend(),
+                "INSERT INTO tenants (id,name,slug) VALUES ($1,$2,$3)",
+                [
+                    tenant.into(),
+                    "Remote admin".into(),
+                    tenant.to_string().into(),
+                ],
+            ))
+            .await
+            .unwrap();
+        }
+    }
+    let manager = SchemaManager::new(owner);
+    SysEventsMigration.up(&manager).await.unwrap();
+    for migration in ScaffoldMatrixFbaProjectionApiModule.migrations() {
+        migration.up(&manager).await.unwrap();
+    }
+    let tx = host.begin().await.unwrap();
+    let manager = SchemaManager::new(&tx);
+    let mut migrations = ModulesModule.migrations();
+    for name in [
+        "m20250101_000060_create_tenant_modules",
+        "m20261127_000105_static_intent_authority_generation",
+        "m20261225_000354_native_module_grants",
+    ] {
+        let i = migrations
+            .iter()
+            .position(|migration| migration.name() == name)
+            .unwrap();
+        migrations.remove(i).up(&manager).await.unwrap();
+    }
+    tx.commit().await.unwrap();
+    for tenant in tenants {
+        host.execute_raw(Statement::from_sql_and_values(host.get_database_backend(),
+            "INSERT INTO tenant_modules (id,tenant_id,module_slug,enabled,settings) VALUES ($1,$2,$3,true,$4)",
+            [Uuid::new_v4().into(),tenant.into(),MODULE.into(),json!({"admin_page_size":1}).into()])).await.unwrap();
+    }
+    for table in [
+        "scaffold_matrix_fba_projection_api_records",
+        "owner_operation_receipts",
+        "sys_events",
+    ] {
+        assert!(
+            !SchemaManager::new(host).has_table(table).await.unwrap(),
+            "no owner table in host: {table}"
+        );
+    }
+}
+
+async fn grant(host: &DatabaseConnection, tenant: Uuid, allowed: bool) {
+    host.execute_raw(Statement::from_sql_and_values(
+        host.get_database_backend(),
+        "UPDATE tenant_modules SET allowed=$1 WHERE tenant_id=$2 AND module_slug=$3",
+        [allowed.into(), tenant.into(), MODULE.into()],
+    ))
+    .await
+    .unwrap();
+}
+
+fn tenant(id: Uuid) -> TenantContext {
+    TenantContext {
+        id,
+        name: "Fixture".into(),
+        slug: id.to_string(),
+        domain: None,
+        settings: json!({}),
+        default_locale: "en".into(),
+        is_active: true,
+    }
+}
+fn auth(tenant: Uuid) -> AuthContext {
+    AuthContext {
+        tenant_id: tenant,
+        user_id: Uuid::new_v4(),
+        session_id: Uuid::new_v4(),
+        permissions: [
+            Action::List,
+            Action::Read,
+            Action::Create,
+            Action::Update,
+            Action::Publish,
+        ]
+        .map(|action| Permission::new(Resource::Posts, action))
+        .to_vec(),
+        client_id: None,
+        scopes: vec![],
+        grant_type: "password".into(),
+    }
+}
+
+fn composition(db: &DatabaseConnection) -> HostRuntimeContext {
+    let registry = rustok_distribution::build_registry();
+    assert!(registry.contains(MODULE));
+    let extensions = rustok_distribution::build_runtime_extensions(&registry).unwrap();
+    extensions
+        .apply_to_host_runtime(HostRuntimeContext::new(db.clone()))
+        .with_shared_value(DatabaseStaticModuleSettingsReader::shared(db.clone()))
+        .with_shared_value(AdminDelegation(Arc::new(Authority(db.clone()))))
+}
+
+include!("wire.rs");
+
+async fn receipt_count(db: &DatabaseConnection) -> i64 {
+    db.query_one_raw(Statement::from_string(
+        db.get_database_backend(),
+        "SELECT COUNT(*) AS total FROM owner_operation_receipts",
+    ))
+    .await
+    .unwrap()
+    .unwrap()
+    .try_get("", "total")
+    .unwrap()
+}
+async fn receipt(
+    db: &DatabaseConnection,
+    actor: &AuthContext,
+    key: Uuid,
+    operation: &str,
+    subject: Option<Uuid>,
+    intent: &RecordOperation,
+    record: &Record,
+) {
+    let scoped = scoped_caller_idempotency_key(
+        &format!("{MODULE}:admin"),
+        actor.tenant_id,
+        actor.user_id,
+        operation,
+        subject,
+        &key.to_string(),
+    );
+    let ReceiptObservation::Completed(value) = observe_receipt(
+        db,
+        OwnerOperationScope::Tenant(actor.tenant_id),
+        MODULE,
+        &scoped,
+        operation,
+        intent,
+    )
+    .await
+    .unwrap() else {
+        panic!("missing delegated owner receipt")
+    };
+    let stored: RecordView = serde_json::from_value(value).unwrap();
+    assert_eq!(
+        (
+            stored.id,
+            stored.revision.to_string(),
+            stored.title,
+            stored.published
+        ),
+        (
+            record.id,
+            record.revision.clone(),
+            record.title.clone(),
+            record.published
+        )
+    );
+}
+
+fn setting(name: &str) -> String {
+    std::env::var(format!("SCAFFOLD_MATRIX_FBA_PROJECTION_API_{name}")).unwrap()
+}
+fn start(owner: &PostgresDatabase, tenants: [Uuid; 2]) -> PostgresChild {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_generated-fba-owner-service"));
+    command
+        .env(
+            "SCAFFOLD_MATRIX_FBA_PROJECTION_API_DATABASE_URL",
+            owner.url(),
+        )
+        .env(
+            "SCAFFOLD_MATRIX_FBA_PROJECTION_API_GRPC_BIND",
+            std::env::var("RUSTOK_SELECTED_FBA_LOOPBACK").unwrap(),
+        )
+        .env(
+            "SCAFFOLD_MATRIX_FBA_PROJECTION_API_GRPC_TENANTS",
+            format!("{},{}", tenants[0], tenants[1]),
+        )
+        .env(
+            "SCAFFOLD_MATRIX_FBA_PROJECTION_API_ALLOW_INSECURE_LOOPBACK",
+            "true",
+        )
+        .env_remove("SCAFFOLD_MATRIX_FBA_PROJECTION_API_TLS_CERT")
+        .env_remove("SCAFFOLD_MATRIX_FBA_PROJECTION_API_TLS_KEY");
+    owner.spawn_child(&mut command).unwrap()
+}
+
+async fn probe(actor: &AuthContext, token: &str) -> Result<(), PortError> {
+    let client =
+        GrpcAdminRecords::connect_lazy(setting("INDEX_ENDPOINT"), token, None, true).unwrap();
+    let ctx = PortContext::new(
+        actor.tenant_id.to_string(),
+        PortActor::user(actor.user_id.to_string()),
+        "en",
+        "admin-ready",
+    )
+    .with_claim(Permission::new(Resource::Posts, Action::Read).to_string())
+    .with_deadline(Duration::from_millis(500));
+    client
+        .execute_admin(
+            ctx,
+            AdminOperation::Record(RecordOperation::Get {
+                id: Uuid::new_v4(),
+                fallback_locale: None,
+            }),
+        )
+        .await
+        .map(|_| ())
+}
+async fn ready(child: &PostgresChild, actor: &AuthContext) {
+    for _ in 0..80 {
+        assert!(
+            child.try_wait().await.unwrap().is_none(),
+            "generated owner exited"
+        );
+        if probe(actor, &setting("ADMIN_TOKEN"))
+            .await
+            .is_err_and(|err| err.kind == PortErrorKind::NotFound)
+        {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("actual gRPC admin owner did not become ready")
+}

@@ -1670,6 +1670,36 @@ export type AppMessageKey =
   | 'modules.holds.tenant.title'
   | 'modules-holds-unavailable'
   | 'modules.holds.unavailable'
+  | 'modules-inventory-close'
+  | 'modules.inventory.close'
+  | 'modules-inventory-confirm'
+  | 'modules.inventory.confirm'
+  | 'modules-inventory-confirming'
+  | 'modules.inventory.confirming'
+  | 'modules-inventory-description'
+  | 'modules.inventory.description'
+  | 'modules-inventory-empty'
+  | 'modules.inventory.empty'
+  | 'modules-inventory-loading'
+  | 'modules.inventory.loading'
+  | 'modules-inventory-not_rollout'
+  | 'modules.inventory.not_rollout'
+  | 'modules-inventory-reason'
+  | 'modules.inventory.reason'
+  | 'modules-inventory-receipt'
+  | 'modules.inventory.receipt'
+  | 'modules-inventory-refresh'
+  | 'modules.inventory.refresh'
+  | 'modules-inventory-review'
+  | 'modules.inventory.review'
+  | 'modules-inventory-seconds'
+  | 'modules.inventory.seconds'
+  | 'modules-inventory-stale'
+  | 'modules.inventory.stale'
+  | 'modules-inventory-status'
+  | 'modules.inventory.status'
+  | 'modules-inventory-title'
+  | 'modules.inventory.title'
   | 'modules-policy-error-description'
   | 'modules.policy.error.description'
   | 'modules-policy-error-retry'
@@ -5704,6 +5734,36 @@ export interface AppMessageArgs {
   'modules.holds.tenant.title'?: Record<string, never>;
   'modules-holds-unavailable'?: Record<string, never>;
   'modules.holds.unavailable'?: Record<string, never>;
+  'modules-inventory-close'?: Record<string, never>;
+  'modules.inventory.close'?: Record<string, never>;
+  'modules-inventory-confirm'?: Record<string, never>;
+  'modules.inventory.confirm'?: Record<string, never>;
+  'modules-inventory-confirming'?: Record<string, never>;
+  'modules.inventory.confirming'?: Record<string, never>;
+  'modules-inventory-description'?: Record<string, never>;
+  'modules.inventory.description'?: Record<string, never>;
+  'modules-inventory-empty'?: Record<string, never>;
+  'modules.inventory.empty'?: Record<string, never>;
+  'modules-inventory-loading'?: Record<string, never>;
+  'modules.inventory.loading'?: Record<string, never>;
+  'modules-inventory-not_rollout'?: Record<string, never>;
+  'modules.inventory.not_rollout'?: Record<string, never>;
+  'modules-inventory-reason'?: Record<string, never>;
+  'modules.inventory.reason'?: Record<string, never>;
+  'modules-inventory-receipt'?: Record<string, never>;
+  'modules.inventory.receipt'?: Record<string, never>;
+  'modules-inventory-refresh'?: Record<string, never>;
+  'modules.inventory.refresh'?: Record<string, never>;
+  'modules-inventory-review'?: Record<string, never>;
+  'modules.inventory.review'?: Record<string, never>;
+  'modules-inventory-seconds'?: Record<string, never>;
+  'modules.inventory.seconds'?: Record<string, never>;
+  'modules-inventory-stale'?: Record<string, never>;
+  'modules.inventory.stale'?: Record<string, never>;
+  'modules-inventory-status'?: Record<string, never>;
+  'modules.inventory.status'?: Record<string, never>;
+  'modules-inventory-title'?: Record<string, never>;
+  'modules.inventory.title'?: Record<string, never>;
   'modules-policy-error-description'?: Record<string, never>;
   'modules.policy.error.description'?: Record<string, never>;
   'modules-policy-error-retry'?: Record<string, never>;
@@ -9739,6 +9799,36 @@ export interface AppMessages {
   'modules.holds.tenant.title': Record<string, never>;
   'modules-holds-unavailable': Record<string, never>;
   'modules.holds.unavailable': Record<string, never>;
+  'modules-inventory-close': Record<string, never>;
+  'modules.inventory.close': Record<string, never>;
+  'modules-inventory-confirm': Record<string, never>;
+  'modules.inventory.confirm': Record<string, never>;
+  'modules-inventory-confirming': Record<string, never>;
+  'modules.inventory.confirming': Record<string, never>;
+  'modules-inventory-description': Record<string, never>;
+  'modules.inventory.description': Record<string, never>;
+  'modules-inventory-empty': Record<string, never>;
+  'modules.inventory.empty': Record<string, never>;
+  'modules-inventory-loading': Record<string, never>;
+  'modules.inventory.loading': Record<string, never>;
+  'modules-inventory-not_rollout': Record<string, never>;
+  'modules.inventory.not_rollout': Record<string, never>;
+  'modules-inventory-reason': Record<string, never>;
+  'modules.inventory.reason': Record<string, never>;
+  'modules-inventory-receipt': Record<string, never>;
+  'modules.inventory.receipt': Record<string, never>;
+  'modules-inventory-refresh': Record<string, never>;
+  'modules.inventory.refresh': Record<string, never>;
+  'modules-inventory-review': Record<string, never>;
+  'modules.inventory.review': Record<string, never>;
+  'modules-inventory-seconds': Record<string, never>;
+  'modules.inventory.seconds': Record<string, never>;
+  'modules-inventory-stale': Record<string, never>;
+  'modules.inventory.stale': Record<string, never>;
+  'modules-inventory-status': Record<string, never>;
+  'modules.inventory.status': Record<string, never>;
+  'modules-inventory-title': Record<string, never>;
+  'modules.inventory.title': Record<string, never>;
   'modules-policy-error-description': Record<string, never>;
   'modules.policy.error.description': Record<string, never>;
   'modules-policy-error-retry': Record<string, never>;

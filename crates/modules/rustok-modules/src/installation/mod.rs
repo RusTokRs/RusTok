@@ -53,8 +53,8 @@ pub(crate) use store::{
 };
 pub use traits::{
     ArtifactAdmissionStore, ArtifactBlobGcCandidateStore, ArtifactBlobRetentionPolicy,
-    ArtifactBlobStore, ArtifactInitialAdmissionAuthorizer, ArtifactRegistry,
-    DurableArtifactBlobStore,
+    ArtifactBlobStore, ArtifactRegistry, ArtifactServingAuthorization, ArtifactServingPolicy,
+    ArtifactTenantOperatorAuthorizer, DurableArtifactBlobStore,
 };
 pub use types::{
     ArtifactAdmissionLimits, ArtifactAdmissionReplay, ArtifactAdmissionResult,

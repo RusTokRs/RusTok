@@ -451,7 +451,7 @@ fn manifest_context_bytes(directory: &Path, dependencies: &BTreeSet<String>) -> 
         |bytes, dependency| {
             bytes
                 .saturating_add(std::mem::size_of::<String>())
-                .saturating_add(dependency.len())
+                .saturating_add(dependency.capacity())
         },
     )
 }
@@ -498,7 +498,7 @@ fn load_dev_only_crates_by_manifest<'a>(
                         .get(&path)
                         .map(|manifest| reader.read(manifest))
                         .transpose()?,
-                    None => discovery::read_manifest(root, &path)?,
+                    None => reader.read_working_manifest(&path)?,
                 };
                 if let Some(content) = content {
                     let dev_only = parse_dev_only_crates(&content)
@@ -1950,6 +1950,52 @@ mod scan_worker_tests {
             let error = validate_tracked_output_records(input).unwrap_err();
             assert!(error.contains("empty Git NUL-delimited record"));
         }
+    }
+
+    #[test]
+    fn manifest_context_accounts_retained_dependency_capacity() {
+        use super::{ManifestContextBudget, manifest_context_bytes};
+        use std::collections::BTreeSet;
+        use std::path::{Path, PathBuf};
+
+        let directory = Path::new("crate");
+        let mut dependency = String::with_capacity(256);
+        dependency.push_str("helper");
+        let capacity = dependency.capacity();
+        let dependencies = BTreeSet::from([dependency]);
+        let entry = std::mem::size_of::<(PathBuf, BTreeSet<String>)>();
+        let expected = entry + directory.as_os_str().len();
+        let expected = expected + std::mem::size_of::<String>() + capacity;
+        let bytes = manifest_context_bytes(directory, &dependencies);
+        assert_eq!(bytes, expected);
+        let mut insufficient = ManifestContextBudget::new(expected - 1);
+        assert!(insufficient.reserve(directory, bytes).is_err());
+        let mut exact = ManifestContextBudget::new(expected);
+        exact.reserve(directory, bytes).unwrap();
+        assert_eq!(exact.remaining, 0);
+
+        let manifest = r#"
+[dependencies]
+common_name = "1"
+
+[dev-dependencies]
+common-name = "1"
+plain_helper = "1"
+hyphen-helper = "1"
+
+[target.'cfg(unix)'.dev-dependencies]
+plain_helper = "1"
+target-helper = "1"
+"#;
+        let parsed = crate::parse_dev_only_crates(manifest).unwrap();
+        assert_eq!(
+            parsed,
+            BTreeSet::from([
+                "hyphen_helper".to_owned(),
+                "plain_helper".to_owned(),
+                "target_helper".to_owned(),
+            ])
+        );
     }
 
     #[test]

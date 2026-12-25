@@ -2989,9 +2989,44 @@ were intentionally not run.
   replacement or tenant shadowing that would invalidate an active dependent's
   lock, including platform dependents and legacy tenant fallbacks; unaffected
   enabled tenant-local exact providers are retained. Ordinary yanking does
-  not revoke an already-admitted serving release. The host's current policy
-  selection, observed recovery, broader native/co-requisite policy and
-  PostgreSQL race proof remain open before live initial-install admission.
+  not revoke an already-admitted serving release.
+  Authenticated serving selection now composes the shared direct-session
+  operator authority and the immutable deployment tenant/release policy.
+  Root and locked dependencies must match the current exact deployment
+  approval, both evidence policy revisions, grant revision, actual persisted
+  sandbox grants and limits before new activation/rollback; lack of policy
+  cannot authorize a new selection. Operator identity precedes graph locks,
+  current RBAC follows them, deadline is checked before commit. Exact
+  activation and rollback replay check current direct authority without
+  consulting stale serving/current policy facts. Governed staging obtains
+  the same operator authorization and preflights current policy before
+  external readiness; final selection rechecks it through the owner fence.
+  The governed replay path checks its recorded actor/install/revision/key
+  and checkpoint before composing mutable readiness. The retained checkpoint
+  owns the original observation window; later retry cannot alter that window.
+  Durable original observation-duration request identity and terminal
+  checkpoint receipt projection remain a separate refinement.
+  A bounded, tenant-only installation inventory reports exact owner admission
+  status, permission registration and revision; neither that projection nor
+  an activation receipt is node-observed serving readiness. Both Admins
+  review the exact candidate and audit reason/window, share the workspace
+  write gate and keep the same activation command key after uncertain failure.
+  Focused verification (2026-12-25, base `1c8f5889a1`): the two new
+  SQLite owner scenarios passed (root/closure policy denial, tenant isolation,
+  revoked operator and late deadline, exact receipt replay, retained rollback
+  approval). Eight targeted predecessor, admission and governed-preflight
+  regressions also passed. Both Marketplace workspaces compile; the Next.js
+  transport and mounted-panel tests passed 21 cases and the Leptos review
+  model passed its focused regression. CSR and hydration check succeeded.
+  The complete scoped remediation gate passed on the FBA-updated base
+  `c344602936` (with later independent Doctor/SDK documentation changes):
+  strict all-target Clippy for Admin, API, Modules, Server and Settings.
+  Two focused Settings JSON regressions also passed after mechanical
+  lint compatibility corrections to the concurrent Settings change.
+  These are local checks, not mounted runtime readiness or PostgreSQL proof.
+  Current host authorization for tenant intent/removal that can expose a
+  fallback, cross-replica deployment policy agreement, observed recovery,
+  broader native/co-requisite policy and PostgreSQL race proof remain open.
   Tenant lifecycle and removal now share the exact lock graph reverse
   dependency check. Deactivation checks the prospective active selection
   transactionally, and uninstall retains the active rollback-predecessor

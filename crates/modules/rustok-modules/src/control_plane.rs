@@ -372,6 +372,15 @@ impl ModuleControlPlane {
         )
     }
 
+    /// Authenticated tenant serving entry; receipt replay does not require a
+    /// currently configured policy, a new selection does.
+    pub fn authorized_artifact_serving(
+        &self,
+        authority: crate::ArtifactServingAuthorization,
+    ) -> SeaOrmArtifactInstallationStore {
+        self.installation().with_serving_authorization(authority)
+    }
+
     /// Owner-backed dependency review. Host authorization and policy selection
     /// precede this read; the reviewed digest is revalidated during admission.
     pub async fn review_artifact_dependencies(
@@ -432,7 +441,7 @@ impl ModuleControlPlane {
         verifier: Arc<dyn TrustVerifier>,
         trust_policy: crate::TrustPolicyRevision,
         permission_registrar: P,
-        authorizer: Arc<dyn crate::ArtifactInitialAdmissionAuthorizer>,
+        authorizer: Arc<dyn crate::ArtifactTenantOperatorAuthorizer>,
     ) -> crate::ModuleInstaller<R, SeaOrmArtifactInstallationStore, B, P>
     where
         R: ArtifactRegistry,
@@ -441,8 +450,7 @@ impl ModuleControlPlane {
     {
         crate::ModuleInstaller::new(
             registry,
-            self.installation()
-                .with_initial_admission_authorizer(authorizer),
+            self.installation().with_operator_authorizer(authorizer),
             blobs,
             verifier,
             trust_policy,
@@ -459,11 +467,9 @@ impl ModuleControlPlane {
         &self,
         request: crate::ArtifactAdmissionReceiptRequest,
         permission_registrar: P,
-        authorizer: Arc<dyn crate::ArtifactInitialAdmissionAuthorizer>,
+        authorizer: Arc<dyn crate::ArtifactTenantOperatorAuthorizer>,
     ) -> Result<Option<crate::ArtifactAdmissionResult>, crate::ModuleInstallationError> {
-        let store = self
-            .installation()
-            .with_initial_admission_authorizer(authorizer);
+        let store = self.installation().with_operator_authorizer(authorizer);
         let Some(replay) = store.find_admission_receipt_for_selection(&request).await? else {
             return Ok(None);
         };
@@ -492,6 +498,13 @@ impl ModuleControlPlane {
     }
 
     /// Returns the durable owner for transition reads and convergence writes.
+    pub fn authorized_artifact_transitions(
+        &self,
+        authority: crate::ArtifactServingAuthorization,
+    ) -> SeaOrmModuleTransitionService {
+        self.transitions().with_serving_authorization(authority)
+    }
+
     pub fn transitions(&self) -> SeaOrmModuleTransitionService {
         SeaOrmModuleTransitionService::with_infrastructure(
             self.db.clone(),

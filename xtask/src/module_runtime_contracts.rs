@@ -66,22 +66,20 @@ pub(crate) fn validate_module_runtime_metadata_contract(
     let Some(source) = load_runtime_module_source(module_root)? else {
         return Ok(());
     };
-    let content = &source.content;
-
-    let runtime_slug = extract_runtime_string_method(content, "slug").with_context(|| {
+    let runtime_slug = extract_runtime_string_method(&source, "slug").with_context(|| {
         format!(
             "Module '{slug}' must expose fn slug(&self) -> &'static str in {}",
             source.path.display()
         )
     })?;
-    let runtime_name = extract_runtime_string_method(content, "name").with_context(|| {
+    let runtime_name = extract_runtime_string_method(&source, "name").with_context(|| {
         format!(
             "Module '{slug}' must expose fn name(&self) -> &'static str in {}",
             source.path.display()
         )
     })?;
     let runtime_description =
-        extract_runtime_string_method(content, "description").with_context(|| {
+        extract_runtime_string_method(&source, "description").with_context(|| {
             format!(
                 "Module '{slug}' must expose fn description(&self) -> &'static str in {}",
                 source.path.display()

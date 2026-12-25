@@ -2549,7 +2549,7 @@ activate every optional adapter on a single independently resolved graph.
   explicit fallback acceptance and strict fixture rejection), and one
   owner-private schema/typed request/rollback/response case. Require exact
   per-target counts and lock checksum stability; retain a separate artifact.
-- [ ] Verify the nine-profile graph union, all 28 combined cases and the
+- [x] Verify the nine-profile graph union, all 28 combined cases and the
   entire scoped workflow on GitHub Actions, including the separate artifact
   and existing strict/default and seeded profiles. Record exact evidence.
 
@@ -2568,10 +2568,43 @@ same-revision Git dependencies, patches and mapped features. Workflow YAML,
 shell and Python syntax, the six trigger-contract and seven architecture
 regressions, locked workspace metadata, architecture dependency guard and
 staged remediation gate (without local Rust tests) passed. Actual combined
-resolution and execution remain pending GitHub Actions.
+resolution and execution are verified below.
 This is one pinned Git revision and one fresh combined graph,
 not an exhaustive feature powerset, registry publication or a real broker
 integration.
+
+The [public boundary run 51817392111](https://github.com/RusTokRs/RusTok/actions/runs/51817392111)
+on `9e6ca7dd5002b886628b16476cda814d50195d62` passed **227 Rust test
+invocations**, zero failed or ignored, including all 28 combined cases
+with exact counts of 13 Translation, three Axum, two RSA/JOSE, nine event
+contracts and one private-schema consumer. The job verified the explicit
+fallback acceptance and strict fixture rejection in the same graph, wrong-key
+and malformed/tampered signing rejection, exact adapter edges and pinned
+Git identities (including Translation and both locale patches), and the
+owner-neutral dependency closure. The fresh default consumer continued
+to reject unsupported writes without either fallback feature. The actual
+metadata union reported `Public SDK trigger coverage: 24 exact paths across 9 resolved consumer profiles.`
+All six trigger regressions, seven architecture regressions, formatting,
+doctests and all-feature library Clippy passed.
+[Workflow Quality](https://github.com/RusTokRs/RusTok/actions/runs/51817392088)
+and [repository ruleset contract](https://github.com/RusTokRs/RusTok/actions/runs/51817392079)
+passed.
+
+Both fresh consumers started without Cargo.lock; both generated locks passed
+the post-test checksum validation:
+
+| Profile | Lock entries | Lock SHA-256 | Reproducible artifact |
+| --- | ---: | --- | --- |
+| Strict/default | 458 | `3b8bb97376c71cbcb4fea3527298f726ea964da467e9620d84bbfbd9d566be66` | [17861591236](https://github.com/RusTokRs/RusTok/actions/runs/51817392111/artifacts/17861591236) |
+| All four opt-ins | 478 | `ccff4c082a910f052a2eafbcbb777254620ae845ca2674da1104f53df7f65469` | [17861197500](https://github.com/RusTokRs/RusTok/actions/runs/51817392111/artifacts/17861197500) |
+
+The default ZIP is 33,896 bytes (SHA-256
+`4b189d166b3c507f0fd5814136caa76223a487ee072145e631cc1f57af8a9a81`);
+the combined ZIP is 43,214 bytes (SHA-256
+`ccc3d7d4a7d0135d48d4ed1cb800e54fc6fa71b6ba1745ce5bf877d3dfa31db3`).
+GitHub reports both artifacts expire on 2026-12-28 16:51:11 UTC.
+All 117 scoped plan items are now closed. This final evidence update is
+documentation only; the runtime proof refers to the exact code revision above.
 
 ## Verification
 

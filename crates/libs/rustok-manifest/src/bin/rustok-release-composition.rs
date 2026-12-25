@@ -1,14 +1,18 @@
 //! Prints the Cargo feature selection used by the native release build scripts.
 
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     error::Error,
     ffi::{OsStr, OsString},
     io::{self, Write},
-    path::Path,
+    path::{Component, Path, PathBuf},
 };
 
-use rustok_manifest::{load_modules_manifest, native_build, validate_modules_manifest};
+use rustok_manifest::{
+    ModulesManifest,
+    deployment::{DeploymentPackage, validate_deployment_selection},
+    load_modules_manifest, native_build, validate_modules_manifest,
+};
 
 fn main() -> Result<(), Box<dyn Error>> {
     let args = std::env::args_os().skip(1).collect::<Vec<_>>();
@@ -16,6 +20,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         && mode == OsStr::new("installer")
     {
         let manifest = load_modules_manifest(Path::new(manifest))?;
+        validate_release_selection(&manifest)?;
         let plan = installer_plan(&manifest, &std::fs::read_to_string(server_cargo)?)?;
         serde_json::to_writer(io::stdout().lock(), &plan)?;
         return Ok(());
@@ -37,7 +42,7 @@ fn features(args: &[OsString]) -> Result<Vec<String>, Box<dyn Error>> {
         ),
     };
     let manifest = load_modules_manifest(Path::new(manifest))?;
-    validate_modules_manifest(&manifest)?;
+    validate_release_selection(&manifest)?;
     let installed = |slug: &str| manifest.modules.contains_key(slug);
     let build = manifest.build.as_ref();
     let server = build.and_then(|build| build.server.as_ref());
@@ -75,6 +80,66 @@ fn features(args: &[OsString]) -> Result<Vec<String>, Box<dyn Error>> {
     ))
 }
 
+fn release_source_root() -> PathBuf {
+    // Package paths belong to the checked-out source used to compile this
+    // selector, not to the directory holding a reviewed temporary snapshot.
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..")
+}
+
+fn validate_release_selection(manifest: &ModulesManifest) -> Result<(), Box<dyn Error>> {
+    validate_modules_manifest(manifest)?;
+    let packages = load_release_packages(manifest, &release_source_root())?;
+    validate_deployment_selection(manifest, &packages)?;
+    Ok(())
+}
+
+fn load_release_packages(
+    manifest: &ModulesManifest,
+    source_root: &Path,
+) -> Result<BTreeMap<String, DeploymentPackage>, Box<dyn Error>> {
+    let root = source_root.canonicalize()?;
+    let mut packages = BTreeMap::new();
+    for (slug, spec) in &manifest.modules {
+        let relative = spec
+            .path
+            .as_ref()
+            .filter(|_| spec.source == "path")
+            .ok_or_else(|| {
+                format!("Module '{slug}' package evidence must be materialized in source")
+            })?;
+        let relative = Path::new(relative);
+        if relative.as_os_str().is_empty()
+            || relative.is_absolute()
+            || !relative
+                .components()
+                .all(|part| matches!(part, Component::Normal(_)))
+        {
+            return Err(format!("Module '{slug}' package path is unsafe").into());
+        }
+        let path = root.join(relative);
+        if path.canonicalize()? != path {
+            return Err(format!("Module '{slug}' package path is redirected").into());
+        }
+        let package_path = path.join("rustok-module.toml");
+        let cargo_path = path.join("Cargo.toml");
+        if package_path.canonicalize()? != package_path || cargo_path.canonicalize()? != cargo_path
+        {
+            return Err(format!("Module '{slug}' package metadata is redirected").into());
+        }
+        let cargo: toml::Value = toml::from_str(&std::fs::read_to_string(cargo_path)?)?;
+        let crate_name = cargo
+            .get("package")
+            .and_then(|package| package.get("name"))
+            .and_then(toml::Value::as_str);
+        if crate_name != Some(spec.crate_name.as_str()) {
+            return Err(format!("Module '{slug}' release crate identity mismatch").into());
+        }
+        let raw = std::fs::read_to_string(package_path)?;
+        packages.insert(slug.clone(), DeploymentPackage::parse(&raw)?);
+    }
+    Ok(packages)
+}
+
 /// The stock installer CLI supports four exact module sets. Never substitute
 /// the full CLI (or silently add modules) for a partial custom selection.
 fn installer_cli_features(
@@ -101,6 +166,21 @@ fn installer_cli_features(
         // alternate sources cannot be linked by this bootstrap builder.
         for (slug, spec) in &manifest.modules {
             let owner = &expected[slug];
+            let dependencies = spec
+                .depends_on
+                .as_deref()
+                .unwrap_or_default()
+                .iter()
+                .collect::<BTreeSet<_>>();
+            let expected_dependencies = owner
+                .depends_on
+                .as_deref()
+                .unwrap_or_default()
+                .iter()
+                .collect::<BTreeSet<_>>();
+            if dependencies != expected_dependencies {
+                return Err(format!("Installer build dependency mismatch for {slug}").into());
+            }
             if spec.crate_name != owner.crate_name
                 || spec.source != owner.source
                 || spec.path != owner.path
@@ -606,6 +686,146 @@ mod tests {
         assert!(!native_build::supports_native_membership_candidate(
             "digital_key"
         ));
+    }
+
+    #[test]
+    fn digital_case_subsets_require_custody_before_feature_selection() {
+        let case = rustok_manifest::parse_modules_manifest(include_str!(
+            "../../../../../modules.digital-case.toml"
+        ))
+        .unwrap();
+        let cargo = include_str!("../../../../../apps/server/Cargo.toml");
+        let optional = [
+            "accounting",
+            "digital_key",
+            "digiseller_connector",
+            "flex",
+            "media",
+        ];
+        let mut accepted = 0;
+        let mut refused = 0;
+        for mask in 0..(1 << optional.len()) {
+            let mut selection = case.clone();
+            for (index, slug) in optional.iter().enumerate() {
+                if mask & (1 << index) == 0 {
+                    selection.modules.remove(*slug);
+                }
+            }
+            selection.settings.as_mut().unwrap().default_enabled = None;
+            let installed = |slug: &str| selection.modules.contains_key(slug);
+            if installed("digiseller_connector") && !installed("digital_key") {
+                let error = validate_modules_manifest(&selection).unwrap_err();
+                assert!(matches!(
+                    error,
+                    rustok_manifest::ManifestError::MissingDependency(ref consumer, ref provider)
+                        if consumer == "digiseller_connector" && provider == "digital_key"
+                ));
+                refused += 1;
+            } else {
+                validate_modules_manifest(&selection).unwrap();
+                let features = reviewed_server_features(cargo, installed, false, false).unwrap();
+                assert_eq!(
+                    features
+                        .iter()
+                        .any(|feature| feature == "mod-digiseller_connector"),
+                    installed("digiseller_connector")
+                );
+                assert_eq!(
+                    features.iter().any(|feature| feature == "mod-digital_key"),
+                    installed("digital_key")
+                );
+                accepted += 1;
+            }
+        }
+        assert_eq!((accepted, refused), (24, 8));
+
+        // Selecting both owners does not authorize an edited stock profile
+        // that removes the canonical dependency.
+        let mut edited = case;
+        edited
+            .modules
+            .get_mut("digiseller_connector")
+            .unwrap()
+            .depends_on = None;
+        assert!(
+            installer_plan(&edited, cargo)
+                .unwrap_err()
+                .to_string()
+                .contains("Installer build dependency mismatch for digiseller_connector")
+        );
+    }
+
+    #[test]
+    fn reviewed_release_requires_product_corequisites_and_versions() {
+        let root = release_source_root();
+        let mut selection = load_modules_manifest(root.join("modules.browser-smoke.toml")).unwrap();
+        let stock = load_modules_manifest(root.join("modules.toml")).unwrap();
+        for slug in ["product", "taxonomy"] {
+            selection
+                .modules
+                .insert(slug.into(), stock.modules[slug].clone());
+        }
+        // Membership must be valid even when the tenant defaults are absent.
+        selection.settings = None;
+        validate_modules_manifest(&selection).unwrap();
+        let error = validate_release_selection(&selection).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("missing deployment co-requisite 'inventory'")
+        );
+
+        for slug in ["inventory", "pricing", "region"] {
+            selection
+                .modules
+                .insert(slug.into(), stock.modules[slug].clone());
+        }
+        validate_release_selection(&selection).unwrap();
+
+        let mut facts = load_release_packages(&selection, &root).unwrap();
+        facts.get_mut("pricing").unwrap().manifest.module.version = "0.0.1".into();
+        let error = validate_deployment_selection(&selection, &facts).unwrap_err();
+        assert!(error.to_string().contains("selected 0.0.1"));
+
+        let mut edited = selection.clone();
+        edited.modules.get_mut("product").unwrap().depends_on = None;
+        let error = validate_release_selection(&edited).unwrap_err();
+        assert!(error.to_string().contains("package dependency mismatch"));
+
+        let mut pinned = selection.clone();
+        pinned.modules.get_mut("pricing").unwrap().version = Some("9.0.0".into());
+        let error = validate_release_selection(&pinned).unwrap_err();
+        assert!(error.to_string().contains("selects version 9.0.0"));
+    }
+
+    #[test]
+    fn reviewed_release_rejects_unmaterialized_or_wrong_package_evidence() {
+        let mut selection =
+            load_modules_manifest(release_source_root().join("modules.browser-smoke.toml"))
+                .unwrap();
+        let spec = selection.modules.get_mut("auth").unwrap();
+        spec.source = "registry".into();
+        let error = validate_release_selection(&selection).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("package evidence must be materialized")
+        );
+
+        let spec = selection.modules.get_mut("auth").unwrap();
+        spec.source = "path".into();
+        spec.path = Some("../crates/modules/rustok-auth".into());
+        let error = validate_release_selection(&selection).unwrap_err();
+        assert!(error.to_string().contains("package path is unsafe"));
+
+        let spec = selection.modules.get_mut("auth").unwrap();
+        spec.path = Some("crates/modules/rustok-email".into());
+        let error = validate_release_selection(&selection).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("release crate identity mismatch")
+        );
     }
 
     #[test]

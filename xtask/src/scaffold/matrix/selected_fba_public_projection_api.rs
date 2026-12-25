@@ -63,7 +63,7 @@ pub(super) fn preview(offline: bool, postgres: bool) -> serde_json::Value {
 // Lease a loopback address before setting the child process's environment. The
 // test owns and supervises the service; a startup collision fails the case.
 // Never mutate the Tokio test process environment or use ambient credentials.
-fn select_remote(command: &mut Command) -> Result<()> {
+pub(super) fn select_remote(command: &mut Command) -> Result<()> {
     let address = TcpListener::bind("127.0.0.1:0")?.local_addr()?;
     command
         .env("SCAFFOLD_MATRIX_FBA_PROJECTION_API_INDEX_PROVIDER", "grpc")

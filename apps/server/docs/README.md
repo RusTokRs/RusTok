@@ -3706,10 +3706,17 @@ This is a tenant-scoped REST operator entry, not a platform-composition
 mutation. Both Admin Marketplace tabs consume its shared
 `rustok_api::module_marketplace` browser DTOs and explicit reviewed
 confirmation. Platform-wide admission, private registry credential-broker
-composition, current-policy
-activation/recovery authorization and fleet PostgreSQL/real mounted OCI
-verification remain open. Timeout/transport loss does not prove that a
-commit failed; retry the original confirmation/key. No production rollout
+composition, current-policy intent/removal fallback authorization and
+fleet PostgreSQL/real mounted OCI verification remain open. Authenticated
+GraphQL plain/governed activation and direct/transition rollback now bind
+the same direct-session operator and exact current deployment approval
+through owner selection. A missing deployment policy rejects new selection,
+not an exact authorized receipt. The governed entry recovers exact recorded
+activation receipts before runtime readiness lookup. The
+`tenantArtifactInstallations` GraphQL inventory returns bounded tenant-owned
+admission facts and decimal CAS revisions, not node-observed readiness.
+Timeout/transport loss does not prove that a commit failed; retry the
+original confirmation/key. No production rollout
 or activation is inferred from successful admission.
 
 ## Server follow-up — global artifact release security API (2026-11-27)

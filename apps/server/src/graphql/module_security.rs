@@ -52,6 +52,7 @@ const MANAGE_QUERIES: &[&str] = &[
     "moduleDeployment",
     "marketplaceRegistryFreshness",
     "moduleArtifactSecurity",
+    "tenantArtifactInstallations",
     "moduleDependencyPreview",
 ];
 const READ_MUTATIONS: &[&str] = &["executeArtifactUiAction"];
@@ -665,7 +666,11 @@ mod tests {
                 ModuleAuthority::Read
             );
         }
-        for name in ["tenantModuleSettings", "moduleDeployment"] {
+        for name in [
+            "tenantModuleSettings",
+            "moduleDeployment",
+            "tenantArtifactInstallations",
+        ] {
             assert_eq!(
                 ModuleGraphqlField::classify(Query, name).unwrap().authority,
                 ModuleAuthority::Manage

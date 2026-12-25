@@ -1,0 +1,52 @@
+name: Native Host Package Admission
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/native-host-package-admission.yml'
+      - 'apps/server/src/modules/manifest/corequisites.rs'
+      - 'apps/server/src/modules/manifest/mod.rs'
+      - 'apps/server/src/modules/manifest/tests.rs'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  SQLX_OFFLINE: "true"
+
+jobs:
+  selection:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: "1.100.1"
+          components: rustfmt
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          key: native-host-package-admission
+      - name: Verify exact host admission and Admin parity regressions
+        shell: bash
+        run: |
+          set -euo pipefail
+          for test_name in \
+            modules::manifest::tests::native_candidate_requires_product_corequisites_even_without_tenant_defaults \
+            modules::manifest::tests::forum_install_selection_preserves_shared_taxonomy_and_blog \
+            modules::manifest::tests::native_candidate_detects_tax_pulled_by_cart_even_when_explicit_tax_feature_is_filtered
+          do
+            cargo test --locked -p rustok-server --no-default-features --lib "$test_name" -- --exact | tee "$RUNNER_TEMP/native-host.log"
+            grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/native-host.log"
+          done
+      - name: Check server formatting
+        if: always()
+        run: cargo fmt -p rustok-server -- --check

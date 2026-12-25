@@ -1627,6 +1627,74 @@ export async function compensateFailedModuleOperation(
   return data.compensateFailedModuleOperation;
 }
 
+/** The owner inventory lists admissions, not observed serving assignments. */
+export interface ArtifactInstallationInventoryItem {
+  installationId: string;
+  slug: string;
+  version: string;
+  manifestDigest: string;
+  payloadDigest: string;
+  status: string;
+  permissionRegistration: string;
+  revision: string;
+}
+
+export interface GovernedArtifactActivationCommand {
+  installationId: string;
+  expectedRevision: number;
+  observationSeconds: number;
+  reason: string;
+  idempotencyKey: string;
+}
+
+export interface GovernedArtifactActivationReceipt {
+  operationId: string;
+  checkpointRevision: number;
+  installationId: string;
+  installationRevision: number;
+  predecessorInstallationId?: string | null;
+  predecessorRevision?: number | null;
+  readinessReceiptIds: string[];
+  resumed: boolean;
+}
+
+const ARTIFACT_INSTALLATION_INVENTORY = `query TenantArtifactInstallations {
+  tenantArtifactInstallations { installationId slug version manifestDigest payloadDigest status permissionRegistration revision }
+}`;
+
+const GOVERNED_ARTIFACT_ACTIVATION = `mutation StartGovernedTenantArtifactTransition($installationId: UUID!, $expectedRevision: Int!, $observationSeconds: Int!, $reason: String!, $idempotencyKey: UUID!) {
+  startGovernedTenantArtifactTransition(installationId: $installationId, expectedRevision: $expectedRevision, observationSeconds: $observationSeconds, reason: $reason, idempotencyKey: $idempotencyKey) {
+    operationId checkpointRevision installationId installationRevision predecessorInstallationId predecessorRevision readinessReceiptIds resumed
+  }
+}`;
+
+export async function listTenantArtifactInstallations(
+  opts: GqlOpts
+): Promise<ArtifactInstallationInventoryItem[]> {
+  const result = await graphqlRequest<
+    Record<string, never>,
+    { tenantArtifactInstallations: ArtifactInstallationInventoryItem[] }
+  >(ARTIFACT_INSTALLATION_INVENTORY, {}, opts.token, opts.tenantSlug, {
+    tenantId: opts.tenantId,
+    expectedSessionId: opts.expectedSessionId
+  });
+  return result.tenantArtifactInstallations;
+}
+
+export async function startGovernedArtifactActivation(
+  command: GovernedArtifactActivationCommand,
+  opts: GqlOpts
+): Promise<GovernedArtifactActivationReceipt> {
+  const result = await graphqlRequest<
+    GovernedArtifactActivationCommand,
+    { startGovernedTenantArtifactTransition: GovernedArtifactActivationReceipt }
+  >(GOVERNED_ARTIFACT_ACTIVATION, command, opts.token, opts.tenantSlug, {
+    tenantId: opts.tenantId,
+    expectedSessionId: opts.expectedSessionId
+  });
+  return result.startGovernedTenantArtifactTransition;
+}
+
 // Browser projection of rustok_api::module_marketplace admission DTOs.
 export interface ArtifactAdmissionSelection {
   slug: string;

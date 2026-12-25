@@ -5927,6 +5927,259 @@ Contract passed; automatic workspace Rust Formatting failed while
 scoped Doctor formatting passed. No full package/workspace tests,
 Clippy, local build or external analyzer was manually initiated.
 
+### D09: reuse working-file path storage in source readers — 2026-12-25
+
+Input main `2658aec82ca22234a6a45a32161b3408f319d1f6`.
+Working source readers previously allocated a joined PathBuf for each
+bounded or streaming read. Move the existing diagnostic path scratch
+helper into discovery and keep one reusable scratch path per source
+reader. Preserve relative and absolute Path::join semantics, regular
+file checks, source limits, lazy Git batch handling and diagnostic
+alias-cache ownership. No measured RSS or throughput improvement
+is claimed.
+
+**Verification:** [Doctor Focused Tests run 51818667760](https://github.com/RusTokRs/RusTok/actions/runs/51818667760)
+(job 160200238195) on `9459a1c45f1749b6cfa41eba0ca3d3173871418f`
+passed Doctor formatting and exactly three tests with zero failures:
+`discovery::tests::source_reader_reuses_working_path_across_bounded_and_streaming_reads`,
+`compiler::tests::cargo_span_lookup_reuses_relative_storage_and_retains_only_cached_keys`,
+and `hotspots_validate_working_file_bodies_and_count_physical_lines`.
+The real-file unit verifies reused storage between bounded and streaming
+reads, absolute path parity, correct read contents and no Git batch
+for working files. Existing diagnostic alias identity and streaming
+hotspots validation controls pass. Test commands took about 21 seconds
+including compilation. Repository Ruleset Contract passed; automatic
+workspace Rust Formatting failed while scoped Doctor formatting passed.
+No full package/workspace tests, Clippy, local build or external
+analyzer was manually initiated.
+
+### D09: reuse source readers for working manifest lookup — 2026-12-25
+
+Input main `f9457bcae4e2cef58be30b4c7ff83bd24817f58b`.
+Working Cargo.toml lookups formerly constructed a temporary Target
+and SourceReader and joined the same path for regular-file admission
+and reading. Use the existing SourceReader across each manifest
+inventory pass and its joined path for both operations. Share UTF-8
+decoding with other bounded source reads. Preserve missing/nonregular
+manifest behavior, symlink handling, input limits, error context,
+manifest identity and lazy Git snapshot reading. No measured RSS
+or throughput improvement is claimed.
+
+**Verification:** [Doctor Focused Tests run 51819397903](https://github.com/RusTokRs/RusTok/actions/runs/51819397903)
+(job 160202554607) on `30ef02fb880a315511e46a634d44167167d95f4c`
+passed Doctor formatting and exactly three tests with zero failures:
+`discovery::tests::working_manifest_reader_reuses_paths_and_preserves_admission`,
+`deep_working_manifest_lookup_does_not_copy_missing_ancestor_paths`,
+and `crate_selection_uses_package_names_and_rejects_non_packages`.
+The real-file control checks reused path storage, missing and directory
+paths, Unix symlink absence, invalid UTF-8 and no working-file Git batch.
+Existing deep ancestor and crate selection controls pass. Test commands
+took about 26 seconds including compilation. Repository Ruleset Contract
+passed; automatic workspace Rust Formatting failed while scoped Doctor
+formatting passed. Concurrent owner changes were retained. No full
+package/workspace tests, Clippy, local build or external analyzer
+was manually initiated.
+
+### D09: reuse working-file probe paths during Git selection — 2026-12-25
+
+Input main `a7f7511bee29737f58ce7a34ab7b470eb2d95c93`.
+Working-tree Git selections previously joined a new PathBuf for each
+regular-file check. Reuse one transient joined path during changed
+selection and baseline expansion, without caching filesystem metadata.
+Preserve working-file and symlink semantics, missing/not-a-directory
+handling, literal path identities, manifest boundaries and Git
+selection budgets. No measured RSS or throughput improvement is
+claimed.
+
+**Verification:** [Doctor Focused Tests run 51820137866](https://github.com/RusTokRs/RusTok/actions/runs/51820137866)
+(job 160204928603) on `01ce7084aad3c33dcf7cb5b7cf544960a782012f`
+passed Doctor formatting and exactly three tests with zero failures:
+`discovery::tests::working_file_probe_reuses_paths_without_caching_file_state`,
+`manifest_only_baseline_skips_removed_directories_replaced_with_files`,
+and `baseline_skips_unused_history_without_losing_untracked_predecessors`.
+The real-file control verifies scratch storage reuse, absolute joining,
+missing/nonregular and not-a-directory paths, refreshed file state
+and Unix symlink exclusion. Existing manifest expansion and untracked
+predecessor controls pass. Test commands took about 24 seconds
+including compilation. Repository Ruleset Contract passed; automatic
+workspace Rust Formatting failed while scoped Doctor formatting passed.
+No full package/workspace tests, Clippy, local build or external
+analyzer was manually initiated.
+
+### D09: defer joining paths in filesystem walks — 2026-12-25
+
+Input main `7fae601b0e33d34151f8fff071c2861b942bfcae`.
+Filesystem discovery previously built a complete PathBuf for every
+directory entry, including irrelevant files and excluded directories.
+Inspect file type and final name first; join only admitted directory
+paths and use shared scratch storage for candidate Rust paths. Retain
+owned paths only through the existing selection budget. Preserve
+explicit-path behavior, exact extension and excluded-directory names,
+nonregular entry handling and sorted target identity. No measured
+RSS or throughput improvement is claimed.
+
+**Verification:** [Doctor Focused Tests run 51820786406](https://github.com/RusTokRs/RusTok/actions/runs/51820786406)
+(job 160207007500) on `55bf5cd732fb2a757dc224d59a21aac5afdfcadb`
+passed Doctor formatting and exactly three tests with zero failures:
+`discovery::tests::filesystem_walk_preserves_extension_and_directory_selection`,
+`discovery::tests::filesystem_selection_budget_charges_unique_targets_and_pending_directories`,
+and `hotspots_rank_selected_files_and_exclude_generated_and_vendored`.
+The new real-tree control checks nested directories, exact extension
+case, dot files, Unicode, excluded directory names, nonexcluded
+similarly named directories and Unix symlinks. Existing path budget
+and hotspots ranking controls pass. Test commands took about 25 seconds
+including compilation. Repository Ruleset Contract passed; automatic
+workspace Rust Formatting was cancelled. No full package/workspace
+tests, Clippy, local build or external analyzer was manually initiated.
+
+### D09: reuse standalone package inventory paths — 2026-12-25
+
+Input main `87c4901d716933a3a16e7b902ce28e6405ca799c`.
+Standalone package inventory previously joined each directory entry path
+before checking its type, then allocated another path for each manifest.
+Check entry type first; reuse candidate and manifest path buffers across
+the inventory, retaining owned package paths only through the existing
+inventory budget. Preserve workspace metadata precedence, manifest
+admission and parsing, symlink directory exclusion, exact package name
+resolution and error paths. No measured RSS or throughput improvement
+is claimed.
+
+**Verification:** [Doctor Focused Tests run 51821488682](https://github.com/RusTokRs/RusTok/actions/runs/51821488682)
+(job 160209238619) on `4c6f53f76ad733b02ee36735aa402f3b98215ec1`
+passed Doctor formatting and exactly three tests with zero failures:
+`standalone_crate_inventory_preserves_directory_and_manifest_selection`,
+`crate_selection_uses_package_names_and_rejects_non_packages`,
+and `ambiguous_crate_selection_reports_only_ten_examples`.
+The new CLI fixture covers standalone packages across inventory bases,
+long and short paths, files, missing manifests, manifests without
+package names and Unix symlink directories. Workspace and ambiguity
+controls pass. Test commands took about 10 seconds including compilation.
+Automatic workspace Rust Formatting and Repository Ruleset Contract
+were cancelled. Concurrent owner changes were retained. No full
+package/workspace tests, Clippy, local build or external analyzer
+was manually initiated.
+
+### D09: reduce crate resolution temporary allocations — 2026-12-25
+
+Input main `5ee28714272627ef5559ed8115549ddb25d77179`.
+Compare the optional rustok- prefix by borrowing package name text,
+hold the first ten matching paths in fixed-size stack storage, and
+append their displayed values directly to the ambiguity message.
+Preserve exact/prefixed match precedence, sorted examples, exact
+omitted count and missing-name errors. No measured RSS or throughput
+improvement is claimed.
+
+**Verification:** [Doctor Focused Tests run 51821921142](https://github.com/RusTokRs/RusTok/actions/runs/51821921142)
+(job 160210639095) on `ed750562faaa893f6fa8928a7211931fd6b0fcf2`
+passed Doctor formatting and exactly three tests with zero failures:
+`discovery::tests::crate_resolution_limits_ambiguity_examples_and_preserves_exact_priority`,
+`ambiguous_crate_selection_reports_only_ten_examples`, and
+`standalone_crate_inventory_preserves_directory_and_manifest_selection`.
+The extended unit control checks exactly ten examples without an omitted
+suffix, Unicode names and nested rustok- prefixes. CLI ambiguity and
+standalone inventory controls pass. Test commands took about 24 seconds
+including compilation. Automatic workspace Rust Formatting and Repository
+Ruleset Contract were cancelled. No full package/workspace tests, Clippy,
+local build or external analyzer was manually initiated.
+
+### D09: copy ordinary text report prefixes directly — 2026-12-25
+
+Input main `4dcda5d4a3b3dc1784703894aaef12b8999054d4`.
+Text report escaping previously scanned the ordinary prefix a second
+time when a display control occurred. Locate the first control at a
+UTF-8 boundary, copy the unchanged prefix as a slice, and escape only
+the remaining characters. Keep plain strings borrowed and preserve
+the shared display-control predicate, exact rendered text and
+machine-readable report semantics. No measured throughput improvement
+is claimed.
+
+**Verification:** [Doctor Focused Tests run 51823050003](https://github.com/RusTokRs/RusTok/actions/runs/51823050003)
+(job 160214220711) on `99b04eebd7edb0b974bc3279f0bafd4cee753864`
+passed Doctor formatting and exactly three tests with zero failures:
+`report::tests::human_report_values_escape_controls`,
+`text_reports_keep_untrusted_path_data_on_one_line`, and
+`markdown_escapes_unusual_source_paths`.
+The extended unit control covers empty values, leading and trailing
+controls, and a long multibyte prefix containing ordinary punctuation.
+CLI text and Markdown rendering controls pass. Test commands took about
+18 seconds including compilation. Automatic workspace Rust Formatting
+and Repository Ruleset Contract were cancelled. No full package/workspace
+tests, Clippy, local build or external analyzer was manually initiated.
+
+### D09: account retained manifest dependency string capacity — 2026-12-25
+
+Input main `9e4542a360c26d4f8943f81b5441e6fcbd919ab4`.
+Dependency normalization previously allocated a replacement string even
+when its owned name contained no hyphens. Retain already normalized
+keys directly, and charge their actual string capacity rather than
+length to the existing 32 MiB manifest context accounting envelope.
+Preserve hyphen normalization, target-specific dependency merging,
+normal dependency precedence, shared snapshot budget and negative
+lookup release. This is retained storage accounting, not an RSS cap.
+
+**Verification:** [Doctor Focused Tests run 51823660397](https://github.com/RusTokRs/RusTok/actions/runs/51823660397)
+(job 160216182155) on `c1743d8c3aa56883a07e6b3dac7af5be7241a01a`
+passed Doctor formatting and exactly three tests with zero failures:
+`cli::scan_worker_tests::manifest_context_accounts_retained_dependency_capacity`,
+`cli::scan_worker_tests::manifest_context_budget_shares_snapshots_and_releases_negative_cache`,
+and `strict_dev_dependency_gate_distinguishes_grouped_imports_from_nested_modules`.
+The new control checks an overallocated dependency name, exact and
+one-byte-insufficient budgets, duplicate normalized dependency names
+and target-specific dev dependencies. Existing snapshot and CLI controls
+pass. Test commands took about 19 seconds including compilation. Automatic
+workspace Rust Formatting and Repository Ruleset Contract were cancelled.
+No full package/workspace tests, Clippy, local build or external analyzer
+was manually initiated.
+
+### D09: eliminate the intermediate normal dependency set — 2026-12-25
+
+Input main `8b18f258cf0ecbdadc36c9d8311431c49042b487`.
+Manifest parsing previously built two normalized dependency sets before
+taking their difference. Collect all dev names first, then remove normal
+names directly across the root and every target-specific table. Return
+early when the dev inventory is empty, after complete manifest parsing.
+Preserve aliases by local key, normalization, deduplication and normal
+dependency precedence regardless of table order. No measured RSS or
+throughput improvement is claimed.
+
+**Verification:** [Doctor Focused Tests run 51824233922](https://github.com/RusTokRs/RusTok/actions/runs/51824233922)
+(job 160217989032) on `925dca98441fa97be032b412b661d711b6d38e19`
+passed Doctor formatting and exactly three tests with zero failures:
+`hygiene::manifest_tests::normal_dependencies_remove_dev_names_across_all_target_tables`,
+`cli::scan_worker_tests::manifest_context_accounts_retained_dependency_capacity`,
+and `strict_dev_dependency_gate_distinguishes_grouped_imports_from_nested_modules`.
+The new fixture verifies cross-target and root precedence, normalized
+duplicates, renamed dependencies, normal-only and fully shared manifests.
+Existing capacity and CLI controls pass. Test commands took about 19 seconds
+including compilation. Repository Ruleset Contract passed; automatic
+workspace Rust Formatting failed while Doctor formatting passed.
+Concurrent owner changes were retained. No full package/workspace tests,
+Clippy, local build or external analyzer was manually initiated.
+
+### D09: aggregate scorecard by consecutive file findings — 2026-12-25
+
+Input main `d2533b4bbc936f5abd716d8da8fc35c2058057f3`.
+The text scorecard previously resolved the module and count map entry
+for every finding. Reuse that entry for each consecutive run of the
+same file; interleaved files remain valid and counts merge by module.
+Use in-place unstable ranking because the module name is a unique final
+tie breaker. Preserve all severity and confidence counts and exact
+ranking order. No measured RSS or throughput improvement is claimed.
+
+**Verification:** [Doctor Focused Tests run 51824704941](https://github.com/RusTokRs/RusTok/actions/runs/51824704941)
+(job 160219477412) on `89decc38903e836c29f25dbc88383859436a1080`
+passed Doctor formatting and exactly three tests with zero failures:
+`report::tests::scorecard_groups_consecutive_files_and_preserves_rank_order`,
+`report::tests::text_groups_retain_only_displayed_examples_and_exact_counts`,
+and `report_groups_do_not_mislabel_mixed_severity_for_one_pattern`.
+The new control covers consecutive and interleaved files, different files
+in one module, root fallback, severity/confidence counts, lexical tie
+order, reversed and empty input. Existing text grouping and mixed
+severity controls pass. Test commands took about 26 seconds including
+compilation. Automatic workspace Rust Formatting and Repository Ruleset
+Contract were cancelled. No full package/workspace tests, Clippy, local
+build or external analyzer was manually initiated.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.

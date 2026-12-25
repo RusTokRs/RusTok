@@ -2263,7 +2263,7 @@ struct InitialAdmissionTestAuthorizer {
 }
 
 #[async_trait]
-impl crate::ArtifactInitialAdmissionAuthorizer for InitialAdmissionTestAuthorizer {
+impl crate::ArtifactTenantOperatorAuthorizer for InitialAdmissionTestAuthorizer {
     async fn authorize_identity(
         &self,
         _tx: &sea_orm::DatabaseTransaction,
@@ -2278,7 +2278,7 @@ impl crate::ArtifactInitialAdmissionAuthorizer for InitialAdmissionTestAuthorize
         Ok(())
     }
 
-    async fn authorize_admission(
+    async fn authorize_operator(
         &self,
         _tx: &sea_orm::DatabaseTransaction,
         _scope: &ModuleInstallationScope,
@@ -2289,7 +2289,7 @@ impl crate::ArtifactInitialAdmissionAuthorizer for InitialAdmissionTestAuthorize
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         assert!(self.identities.load(std::sync::atomic::Ordering::SeqCst) > n);
         if self.deny_replay {
-            return Err(ModuleInstallationError::AdmissionAuthorizationDenied);
+            return Err(ModuleInstallationError::OperatorAuthorizationDenied);
         }
         Ok(())
     }
@@ -2309,7 +2309,7 @@ impl crate::ArtifactInitialAdmissionAuthorizer for InitialAdmissionTestAuthorize
             .unwrap()
             .unwrap();
         if self.deny_commit && row.try_get::<i64>("", "count").unwrap() > 0 {
-            return Err(ModuleInstallationError::AdmissionAuthorizationDenied);
+            return Err(ModuleInstallationError::OperatorAuthorizationDenied);
         }
         Ok(())
     }
@@ -2345,7 +2345,7 @@ async fn artifact_initial_admission_authorizes_commit_and_receipt_without_regist
         .await;
     assert!(matches!(
         result,
-        Err(ModuleInstallationError::AdmissionAuthorizationDenied)
+        Err(ModuleInstallationError::OperatorAuthorizationDenied)
     ));
     assert!(
         denied
@@ -2385,7 +2385,7 @@ async fn artifact_initial_admission_authorizes_commit_and_receipt_without_regist
                 }),
             )
             .await,
-        Err(ModuleInstallationError::AdmissionAuthorizationDenied)
+        Err(ModuleInstallationError::OperatorAuthorizationDenied)
     ));
     let mut wrong = receipt_request.clone();
     wrong.slug = "other_module".into();
@@ -2422,4 +2422,245 @@ async fn artifact_initial_admission_authorizes_commit_and_receipt_without_regist
         .unwrap();
     assert_eq!(result.installation_id, committed.installation_id);
     assert!(!result.created);
+}
+
+struct ServingPolicyFixture {
+    deny_slug: Option<String>,
+    seen: Mutex<Vec<String>>,
+}
+
+impl crate::ArtifactServingPolicy for ServingPolicyFixture {
+    fn authorize_selection(
+        &self,
+        artifact: &InstalledModuleArtifact,
+        evidence: &ArtifactVerificationEvidence,
+        policy: &SandboxPolicy,
+    ) -> Result<(), ModuleInstallationError> {
+        assert_eq!(artifact.reference.digest, evidence.manifest_digest);
+        assert_eq!(artifact.release.digest, evidence.payload_digest);
+        assert!(policy.limits.wall_clock_ms > 0);
+        self.seen
+            .lock()
+            .unwrap()
+            .push(artifact.release.slug.clone());
+        if self.deny_slug.as_deref() == Some(artifact.release.slug.as_str()) {
+            return Err(ModuleInstallationError::ServingPolicyDenied);
+        }
+        Ok(())
+    }
+}
+
+fn serving_authority(
+    deny_slug: Option<&str>,
+    deny_operator: bool,
+    deny_commit: bool,
+) -> crate::ArtifactServingAuthorization {
+    crate::ArtifactServingAuthorization {
+        operator: Arc::new(InitialAdmissionTestAuthorizer {
+            deny_commit,
+            deny_replay: deny_operator,
+            ..Default::default()
+        }),
+        policy: Some(Arc::new(ServingPolicyFixture {
+            deny_slug: deny_slug.map(str::to_owned),
+            seen: Mutex::new(Vec::new()),
+        })),
+    }
+}
+
+#[tokio::test]
+async fn artifact_serving_policy_authorizes_root_dependencies_and_terminal_replay() {
+    let (db, owner, tenant) = dependency_review_fixture().await;
+    let scope = ModuleInstallationScope::Tenant { tenant_id: tenant };
+    let leaf = dependency_review_package("approval_leaf", 'a', &[]);
+    let command = reviewed_admission_command(&owner, &leaf, scope.clone()).await;
+    let leaf_id = admit_reviewed_fixture(&owner, leaf, command)
+        .await
+        .unwrap()
+        .installation_id;
+    activate_reviewed_fixture(&owner, leaf_id, scope.clone(), 1).await;
+    let root = dependency_review_package("approval_root", 'b', &["approval_leaf"]);
+    let command = reviewed_admission_command(&owner, &root, scope.clone()).await;
+    let root_id = admit_reviewed_fixture(&owner, root, command)
+        .await
+        .unwrap()
+        .installation_id;
+    let other = Uuid::new_v4();
+    db.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Sqlite,
+        "INSERT INTO tenants (id) VALUES (?1)",
+        vec![other.to_string().into()],
+    ))
+    .await
+    .unwrap();
+    let foreign_scope = ModuleInstallationScope::Tenant { tenant_id: other };
+    let foreign = dependency_review_package("approval_root", 'c', &[]);
+    let command = reviewed_admission_command(&owner, &foreign, foreign_scope.clone()).await;
+    let foreign_id = admit_reviewed_fixture(&owner, foreign, command)
+        .await
+        .unwrap()
+        .installation_id;
+
+    let read_context = lifecycle_context(Some(tenant));
+    let read_store = owner.authorized_artifact_serving(serving_authority(None, false, false));
+    let inventory = read_store
+        .tenant_artifact_inventory(tenant, &read_context)
+        .await
+        .unwrap();
+    assert_eq!(inventory.len(), 2);
+    assert!(inventory.iter().any(|item| item.installation_id == root_id
+        && item.status == "admitted"
+        && item.revision == "1"));
+    assert!(
+        inventory
+            .iter()
+            .any(|item| item.installation_id == leaf_id && item.status == "active")
+    );
+    assert!(
+        !inventory
+            .iter()
+            .any(|item| item.installation_id == foreign_id)
+    );
+    assert!(matches!(
+        read_store
+            .tenant_artifact_inventory(other, &read_context)
+            .await,
+        Err(ModuleInstallationError::OperatorAuthorizationDenied)
+    ));
+
+    let request = ArtifactActivationRequest {
+        installation_id: root_id,
+        scope: scope.clone(),
+        expected_revision: 1,
+        context: lifecycle_context(Some(tenant)),
+        reason: "Current serving review".into(),
+    };
+    for (auth, policy_denied) in [
+        (serving_authority(Some("approval_leaf"), false, false), true),
+        (serving_authority(Some("approval_root"), false, false), true),
+        (serving_authority(None, true, false), false),
+        (serving_authority(None, false, true), false),
+        (
+            crate::ArtifactServingAuthorization {
+                operator: Arc::new(InitialAdmissionTestAuthorizer::default()),
+                policy: None,
+            },
+            true,
+        ),
+    ] {
+        let result = owner
+            .authorized_artifact_serving(auth)
+            .activate_artifact(request.clone())
+            .await;
+        if policy_denied {
+            assert!(matches!(
+                result,
+                Err(ModuleInstallationError::ServingPolicyDenied)
+            ));
+        } else {
+            assert!(matches!(
+                result,
+                Err(ModuleInstallationError::OperatorAuthorizationDenied)
+            ));
+        }
+        let inventory = owner
+            .installation()
+            .tenant_artifact_inventory(tenant, &read_context)
+            .await
+            .unwrap();
+        assert!(inventory.iter().any(|item| item.installation_id == root_id
+            && item.status == "admitted"
+            && item.revision == "1"));
+    }
+    let policy = Arc::new(ServingPolicyFixture {
+        deny_slug: None,
+        seen: Mutex::new(Vec::new()),
+    });
+    let activated = owner
+        .authorized_artifact_serving(crate::ArtifactServingAuthorization {
+            operator: Arc::new(InitialAdmissionTestAuthorizer::default()),
+            policy: Some(policy.clone()),
+        })
+        .activate_artifact(request.clone())
+        .await
+        .unwrap();
+    assert_eq!(activated.installation_revision, 2);
+    assert_eq!(
+        policy.seen.lock().unwrap().as_slice(),
+        &["approval_root", "approval_leaf"]
+    );
+    let replay = owner
+        .authorized_artifact_serving(crate::ArtifactServingAuthorization {
+            operator: Arc::new(InitialAdmissionTestAuthorizer::default()),
+            policy: None,
+        })
+        .activate_artifact(request.clone())
+        .await
+        .unwrap();
+    assert_eq!(replay, activated);
+    let governed = owner.authorized_artifact_transitions(serving_authority(None, false, false));
+    assert!(matches!(
+        governed
+            .replay_authorized_governed_activation(&request)
+            .await,
+        Err(crate::GovernedArtifactTransitionError::Conflict(_))
+    ));
+    assert!(matches!(
+        owner
+            .authorized_artifact_serving(serving_authority(None, true, false))
+            .activate_artifact(request)
+            .await,
+        Err(ModuleInstallationError::OperatorAuthorizationDenied)
+    ));
+}
+
+#[tokio::test]
+async fn artifact_serving_policy_rechecks_retained_rollback_target() {
+    let (_db, owner, tenant) = dependency_review_fixture().await;
+    let scope = ModuleInstallationScope::Tenant { tenant_id: tenant };
+    let old = dependency_review_package("approval_rollback", 'a', &[]);
+    let command = reviewed_admission_command(&owner, &old, scope.clone()).await;
+    let old_id = admit_reviewed_fixture(&owner, old, command)
+        .await
+        .unwrap()
+        .installation_id;
+    activate_reviewed_fixture(&owner, old_id, scope.clone(), 1).await;
+    let mut new = dependency_review_package("approval_rollback", 'b', &[]);
+    new.descriptor.version = "2.0.0".into();
+    let command = reviewed_admission_command(&owner, &new, scope.clone()).await;
+    let new_id = admit_reviewed_fixture(&owner, new, command)
+        .await
+        .unwrap()
+        .installation_id;
+    activate_reviewed_fixture(&owner, new_id, scope.clone(), 1).await;
+    let rollback = ArtifactRollbackRequest {
+        installation_id: new_id,
+        scope,
+        expected_revision: 2,
+        context: lifecycle_context(Some(tenant)),
+        reason: "Restore reviewed predecessor".into(),
+        target_capability_grant_revision: trust_policy().capability_grant_revision,
+    };
+    assert!(matches!(
+        owner
+            .authorized_artifact_serving(serving_authority(Some("approval_rollback"), false, false))
+            .rollback_artifact(rollback.clone())
+            .await,
+        Err(ModuleInstallationError::ServingPolicyDenied)
+    ));
+    let receipt = owner
+        .authorized_artifact_serving(serving_authority(None, false, false))
+        .rollback_artifact(rollback.clone())
+        .await
+        .unwrap();
+    assert_eq!(receipt.target_installation_id, old_id);
+    let replay = owner
+        .authorized_artifact_serving(crate::ArtifactServingAuthorization {
+            operator: Arc::new(InitialAdmissionTestAuthorizer::default()),
+            policy: None,
+        })
+        .rollback_artifact(rollback)
+        .await
+        .unwrap();
+    assert_eq!(receipt, replay);
 }

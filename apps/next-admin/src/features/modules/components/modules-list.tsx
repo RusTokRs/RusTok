@@ -104,6 +104,7 @@ import {
 import { ModuleDetailPanel } from './module-detail-panel';
 import { ModuleCard } from './module-card';
 import { ArtifactAdmissionPanel } from './artifact-admission-panel';
+import { ArtifactInventoryPanel } from './artifact-inventory-panel';
 import { ModuleUpdateCard } from './module-update-card';
 import {
   TransitionControlCard,
@@ -438,6 +439,7 @@ export function ModulesList({
   const activeScope = useRef<GqlOpts | null>(null);
   const commandGate = useRef(createWorkspaceCommandGate<GqlOpts>());
   const [workspaceBusy, setWorkspaceBusy] = useState(false);
+  const [artifactInventoryEpoch, setArtifactInventoryEpoch] = useState(0);
   const recoveryCommands = useRef(new Map<string, PendingRecoveryCommand>());
 
   const beginCommand = useCallback((scope: GqlOpts) => {
@@ -951,7 +953,13 @@ export function ModulesList({
   // still holds the workspace's exclusive write lease through reconciliation.
   const beginAdmissionWrite = useCallback(() => {
     const lease = beginCommand(apiOpts);
-    return lease ? () => reconcileCommand(lease) : null;
+    return lease
+      ? async () => {
+          await reconcileCommand(lease);
+          if (activeScope.current === apiOpts)
+            setArtifactInventoryEpoch((value) => value + 1);
+        }
+      : null;
   }, [apiOpts, beginCommand, reconcileCommand]);
 
   const beginChildWrite = useCallback(
@@ -2314,6 +2322,12 @@ export function ModulesList({
             apiOpts={apiOpts}
             writeBlocked={workspaceBusy}
             beginWrite={beginAdmissionWrite}
+          />
+          <ArtifactInventoryPanel
+            apiOpts={apiOpts}
+            writeBlocked={workspaceBusy}
+            beginWrite={beginAdmissionWrite}
+            refreshEpoch={artifactInventoryEpoch}
           />
           <Card>
             <CardHeader>

@@ -67,6 +67,89 @@ impl SeaOrmArtifactInstallationStore {
         self.activate_artifact_inner(request, None).await
     }
 
+    /// Recheck current authority and recover only this exact committed request.
+    /// Used by governed resume before mutable policy/readiness checks.
+    pub(crate) async fn authorized_activation_replay(
+        &self,
+        request: &ArtifactActivationRequest,
+    ) -> Result<Option<ArtifactActivationResult>, ModuleInstallationError> {
+        validate_lifecycle_command(
+            request.installation_id,
+            &request.scope,
+            request.expected_revision,
+            &request.context,
+            &request.reason,
+        )?;
+        let tx = crate::backend::begin_fenced_transaction(&self.db)
+            .await
+            .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
+        configure_rls_scope(&tx, &request.scope).await?;
+        self.lock_operator_identity(&tx, &request.scope, &request.context)
+            .await?;
+        let backend = SupportedBackend::new(tx.get_database_backend())
+            .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
+        let replay = find_activation_replay(&tx, backend, request, None).await?;
+        self.commit_operator_replay(tx, &request.scope, &request.context)
+            .await?;
+        Ok(replay)
+    }
+
+    /// Reject stale approval before staging a governed transition. This is
+    /// only preflight; the serving transaction repeats all fences.
+    pub(crate) async fn check_authorized_activation(
+        &self,
+        request: &ArtifactActivationRequest,
+    ) -> Result<(), ModuleInstallationError> {
+        validate_lifecycle_command(
+            request.installation_id,
+            &request.scope,
+            request.expected_revision,
+            &request.context,
+            &request.reason,
+        )?;
+        let tx = crate::backend::begin_fenced_transaction(&self.db)
+            .await
+            .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
+        configure_rls_scope(&tx, &request.scope).await?;
+        self.lock_operator_identity(&tx, &request.scope, &request.context)
+            .await?;
+        let backend = SupportedBackend::new(tx.get_database_backend())
+            .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
+        let selection =
+            ServingDependencyFence::lock(&tx, backend, request.installation_id, &request.scope)
+                .await?;
+        self.lock_current_operator(&tx, &request.scope, &request.context)
+            .await?;
+        let candidate = load_activation_candidate(&tx, backend, request).await?;
+        if candidate.slug != selection.slug
+            || candidate.revision != request.expected_revision as i64
+            || !matches!(
+                candidate.status.as_str(),
+                "admitted" | "installed" | "inactive"
+            )
+        {
+            return Err(ModuleInstallationError::AdmissionRevisionConflict(
+                "activation requires an eligible installation at the expected revision".into(),
+            ));
+        }
+        require_activation_permission_registration(
+            &tx,
+            backend,
+            request.installation_id,
+            &request.scope,
+            &candidate.descriptor,
+        )
+        .await?;
+        selection
+            .require_current(&tx, self.current_serving_policy()?)
+            .await?;
+        self.ensure_operator_at_commit(&tx, &request.scope, &request.context)
+            .await?;
+        tx.commit()
+            .await
+            .map_err(|error| ModuleInstallationError::Store(error.to_string()))
+    }
+
     /// Governed form of [`Self::activate_artifact`]: the selection change,
     /// predecessor retention holds, and the checkpoint's
     /// `PreStaging -> Observing` advance commit in one transaction under
@@ -95,11 +178,15 @@ impl SeaOrmArtifactInstallationStore {
             .await
             .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
         configure_rls_scope(&transaction, &request.scope).await?;
+        self.lock_operator_identity(&transaction, &request.scope, &request.context)
+            .await?;
         let backend = SupportedBackend::new(transaction.get_database_backend())
             .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
         if let Some(replay) =
             find_activation_replay(&transaction, backend, &request, governed.as_ref()).await?
         {
+            self.commit_operator_replay(transaction, &request.scope, &request.context)
+                .await?;
             return Ok(replay);
         }
 
@@ -115,9 +202,13 @@ impl SeaOrmArtifactInstallationStore {
         if let Some(replay) =
             find_activation_replay(&transaction, backend, &request, governed.as_ref()).await?
         {
+            self.commit_operator_replay(transaction, &request.scope, &request.context)
+                .await?;
             return Ok(replay);
         }
 
+        self.lock_current_operator(&transaction, &request.scope, &request.context)
+            .await?;
         let candidate = load_activation_candidate(&transaction, backend, &request).await?;
         if candidate.slug != selection.slug {
             return Err(ModuleInstallationError::AdmissionRevisionConflict(
@@ -161,7 +252,9 @@ impl SeaOrmArtifactInstallationStore {
             ));
         }
 
-        selection.require_current(&transaction).await?;
+        selection
+            .require_current(&transaction, self.current_serving_policy()?)
+            .await?;
         let predecessor_installation_id =
             active_predecessor_installation(&transaction, &request.scope, &candidate.slug, backend)
                 .await?;
@@ -231,6 +324,8 @@ impl SeaOrmArtifactInstallationStore {
             )
             .await
             .map_err(|error| ModuleInstallationError::Outbox(error.to_string()))?;
+        self.ensure_operator_at_commit(&transaction, &request.scope, &request.context)
+            .await?;
         transaction
             .commit()
             .await

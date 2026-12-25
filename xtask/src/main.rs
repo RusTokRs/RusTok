@@ -139,7 +139,7 @@ fn main() -> Result<()> {
 
     match args[1].as_str() {
         "generate-registry" => generate_registry()?,
-        "validate-manifest" => validate_manifest()?,
+        "validate-manifest" => validate_manifest(&args[2..])?,
         "ai-cutover-preview" => ai_cutover_preview::run(&args[2..])?,
         "install-dev" => install_dev(&args[2..])?,
         "list-modules" => list_modules()?,
@@ -163,7 +163,7 @@ fn print_usage() {
     println!();
     println!("Commands:");
     println!("  generate-registry   Generate ModuleRegistry from modules.toml");
-    println!("  validate-manifest   Validate modules.toml and rustok-module.toml files");
+    println!("  validate-manifest   Validate shipped manifests or an explicit --manifest <path>");
     println!("  ai-cutover-preview  Review retired AI settings from offline snapshots");
     println!("  install-dev         Bootstrap local non-Docker development install");
     println!("  list-modules        List all configured modules");

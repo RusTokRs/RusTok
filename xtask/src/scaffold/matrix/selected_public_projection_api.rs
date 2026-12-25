@@ -201,7 +201,7 @@ pub(super) fn harness_manifest(
     Ok(toml::to_string_pretty(&manifest)?)
 }
 
-fn path_dependency(owner: &str, suffix: &str, features: &[&str]) -> Value {
+pub(super) fn path_dependency(owner: &str, suffix: &str, features: &[&str]) -> Value {
     Value::Table(Table::from_iter([
         (
             "path".into(),

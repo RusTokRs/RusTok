@@ -1,0 +1,50 @@
+name: Digital Case Composition Checks
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/digital-case-composition.yml'
+      - 'modules.digital-case.toml'
+      - 'crates/libs/rustok-manifest/src/bin/rustok-release-composition.rs'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+
+jobs:
+  selection:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: "1.100.1"
+          components: rustfmt
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          key: digital-case-composition
+      - name: Verify exact selector regressions
+        shell: bash
+        run: |
+          set -euo pipefail
+          for test_name in \
+            tests::digital_case_subsets_require_custody_before_feature_selection \
+            tests::digital_case_enables_stock_accounting_fields_and_delivery \
+            tests::installer_build_plan_requires_exact_named_cli_profiles
+          do
+            cargo test --locked -p rustok-manifest --bin rustok-release-composition "$test_name" -- --exact | tee "$RUNNER_TEMP/digital-case.log"
+            grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/digital-case.log"
+          done
+      - name: Check Manifest formatting
+        if: always()
+        run: cargo fmt -p rustok-manifest -- --check

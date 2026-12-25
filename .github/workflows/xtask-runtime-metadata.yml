@@ -1,0 +1,58 @@
+name: Xtask Runtime Metadata Checks
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/xtask-runtime-metadata.yml'
+      - 'xtask/src/runtime_parsing_helpers.rs'
+      - 'xtask/src/module_runtime_contracts.rs'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+
+jobs:
+  metadata:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: "1.100.1"
+          components: rustfmt
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          key: xtask-inventory
+      - name: Verify exact metadata regressions
+        shell: bash
+        run: |
+          set -euo pipefail
+          for test_name in \
+            runtime_parsing_helpers::runtime_string_tests::parses_escaped_rust_metadata_strings \
+            runtime_parsing_helpers::runtime_string_tests::rejects_invalid_rust_metadata_escapes \
+            runtime_parsing_helpers::runtime_string_tests::unresolved_expression_cannot_read_the_next_method \
+            runtime_parsing_helpers::runtime_string_tests::accounting_runtime_metadata_resolves_the_owner_constant \
+            tests::contracts::validate_module_runtime_metadata_contract_rejects_description_drift
+          do
+            cargo test --locked -p xtask --bin xtask "$test_name" -- --exact | tee "$RUNNER_TEMP/xtask-metadata.log"
+            grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/xtask-metadata.log"
+          done
+      - name: Verify Accounting and Blog dry runs
+        run: |
+          cargo run --locked -p xtask -- module test accounting --dry-run
+          cargo run --locked -p xtask -- module test blog --dry-run
+      - name: Verify stock manifest
+        run: cargo run --locked -p xtask -- validate-manifest
+      - name: Check xtask formatting
+        if: always()
+        run: cargo fmt -p xtask -- --check

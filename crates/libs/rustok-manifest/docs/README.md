@@ -28,6 +28,15 @@ but follow reviewed manifest membership for explicit native builds. This does
 not admit live module membership changes. Physical dependency isolation
 requires actual builds.
 
+The release selector materializes package contracts from the checkout used
+to build the selector. [Deployment selection](../src/deployment.rs) checks
+package identities, exact version pins, ordinary dependency declarations and
+deployment co-requisite membership/version ranges before returning features.
+It does not add co-requisites to the dependency order or enable tenant
+modules. Missing or unmaterialized package evidence is a refusal, not proof
+of no requirements. The pure validator accepts package facts from callers;
+it does not perform source discovery or verify a running release.
+
 ## Integration
 
 - Used by `apps/server/build.rs` to eliminate custom TOML structs.

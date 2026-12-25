@@ -1,4 +1,5 @@
 use std::{
+    collections::BTreeMap,
     fs::{self, OpenOptions},
     io::{Read, Write},
     path::{Component, Path, PathBuf},
@@ -6,6 +7,10 @@ use std::{
 
 use rustok_build_source::{ArchiveLimits, CasArchiveError, CasArchiveReceipt, CasArchiveStore};
 use rustok_distribution::generate_static_distribution;
+use rustok_manifest::{
+    deployment::{DeploymentPackage, validate_deployment_selection},
+    parse_modules_manifest, validate_modules_manifest,
+};
 
 use super::{
     PreparedStaticDistributionWorkspace, StaticDistributionJobConfig, StaticDistributionJobError,
@@ -124,6 +129,7 @@ pub(super) fn validate_native_workspace_plan(
             "native candidate manifest no longer matches the owner's exact bytes".into(),
         ));
     }
+    validate_native_package_selection(&files.workspace, &manifest)?;
     let server_cargo = read_bounded_regular(
         &files.workspace.join("apps/server/Cargo.toml"),
         MAX_CARGO_MANIFEST_BYTES,
@@ -134,6 +140,73 @@ pub(super) fn validate_native_workspace_plan(
         plan,
         &config.build_target,
     )
+}
+
+fn validate_native_package_selection(
+    workspace: &Path,
+    manifest: &[u8],
+) -> Result<(), StaticDistributionJobError> {
+    let invalid = StaticDistributionJobError::InvalidInput;
+    let manifest = parse_modules_manifest(
+        std::str::from_utf8(manifest)
+            .map_err(|_| invalid("native manifest is not UTF-8".into()))?,
+    )
+    .map_err(|error| invalid(format!("invalid native manifest: {error}")))?;
+    validate_modules_manifest(&manifest)
+        .map_err(|error| invalid(format!("invalid native manifest: {error}")))?;
+
+    let root = fs::canonicalize(workspace).map_err(io_error)?;
+    let mut packages = BTreeMap::new();
+    for (slug, spec) in &manifest.modules {
+        let relative = spec
+            .path
+            .as_ref()
+            .filter(|_| spec.source == "path")
+            .ok_or_else(|| {
+                invalid(format!(
+                    "Module '{slug}' package evidence is not materialized"
+                ))
+            })?;
+        let directory = root.join(validated_relative_path(relative)?);
+        let canonical = fs::canonicalize(&directory).map_err(io_error)?;
+        if canonical != directory || !canonical.starts_with(&root) {
+            return Err(invalid(format!(
+                "Module '{slug}' package path is redirected"
+            )));
+        }
+        validate_directory(&canonical, "native package directory")?;
+
+        let cargo = read_bounded_regular(&canonical.join("Cargo.toml"), MAX_CARGO_MANIFEST_BYTES)?;
+        let cargo = std::str::from_utf8(&cargo)
+            .map_err(|_| invalid(format!("Module '{slug}' Cargo manifest is not UTF-8")))?;
+        let cargo: toml::Value = toml::from_str(cargo).map_err(|error| {
+            invalid(format!(
+                "Module '{slug}' Cargo manifest is invalid: {error}"
+            ))
+        })?;
+        if cargo
+            .get("package")
+            .and_then(|package| package.get("name"))
+            .and_then(toml::Value::as_str)
+            != Some(spec.crate_name.as_str())
+        {
+            return Err(invalid(format!(
+                "Module '{slug}' release crate identity mismatch"
+            )));
+        }
+
+        let raw = read_bounded_regular(
+            &canonical.join("rustok-module.toml"),
+            MAX_CARGO_MANIFEST_BYTES,
+        )?;
+        let raw = std::str::from_utf8(&raw)
+            .map_err(|_| invalid(format!("Module '{slug}' package is not UTF-8")))?;
+        let package = DeploymentPackage::parse(raw)
+            .map_err(|error| invalid(format!("Module '{slug}' package is invalid: {error}")))?;
+        packages.insert(slug.clone(), package);
+    }
+    validate_deployment_selection(&manifest, &packages)
+        .map_err(|error| invalid(format!("invalid native package selection: {error}")))
 }
 
 fn prepare_native_workspace(
@@ -731,6 +804,97 @@ mod native_candidate_tests {
             ))
         ));
         assert_eq!(fs::read(&prepared.manifest_path).unwrap(), manifest);
+    }
+
+    #[test]
+    fn native_package_gate_uses_exact_materialized_source() {
+        let fixture = Fixture::new();
+        let source = fixture.0.join("source");
+        let cas = fixture.0.join("cas");
+        fs::create_dir(&source).unwrap();
+        fs::create_dir(&cas).unwrap();
+        for (slug, contract) in [
+            (
+                "product",
+                "[module]\nslug = 'product'\nversion = '0.1.0'\n[co_requisites]\ninventory = { version_req = '>=0.1.0' }\n",
+            ),
+            (
+                "inventory",
+                "[module]\nslug = 'inventory'\nversion = '0.1.0'\n[dependencies]\nproduct = {}\n",
+            ),
+        ] {
+            let path = source.join("crates").join(slug);
+            fs::create_dir_all(&path).unwrap();
+            fs::write(
+                path.join("Cargo.toml"),
+                format!("[package]\nname = 'rustok-{slug}'\nversion = '0.1.0'\n"),
+            )
+            .unwrap();
+            fs::write(path.join("rustok-module.toml"), contract).unwrap();
+        }
+
+        let limits = ArchiveLimits::new(131072, 65536, 32).unwrap();
+        let archive = fixture.0.join("source.tar");
+        let receipt = SourceArchiveBuilder::new(limits)
+            .write(&source, &archive)
+            .unwrap();
+        CasArchivePublisher::new(cas.clone())
+            .unwrap()
+            .publish(&archive, &receipt.source_digest, limits)
+            .unwrap();
+        let store = CasArchiveStore::new(cas).unwrap();
+        let manifest = r#"
+schema = 2
+[modules]
+product = { crate = "rustok-product", source = "path", path = "crates/product" }
+inventory = { crate = "rustok-inventory", source = "path", path = "crates/inventory", depends_on = ["product"] }
+"#;
+        let digest = digest_bytes(manifest.as_bytes());
+        let files = prepare_native_workspace(
+            &fixture.0,
+            &store,
+            &receipt.source_digest,
+            manifest.as_bytes(),
+            digest.strip_prefix("sha256:").unwrap(),
+            limits,
+            65536,
+        )
+        .unwrap();
+        validate_native_package_selection(&files.workspace, manifest.as_bytes()).unwrap();
+
+        let without_inventory = manifest
+            .lines()
+            .filter(|line| !line.starts_with("inventory ="))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let error =
+            validate_native_package_selection(&files.workspace, without_inventory.as_bytes())
+                .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("missing deployment co-requisite 'inventory'")
+        );
+
+        // The same source gate runs again before compilation. A changed
+        // provider version cannot be rescued by the previously valid plan.
+        fs::write(
+            files.workspace.join("crates/inventory/rustok-module.toml"),
+            "[module]\nslug = 'inventory'\nversion = '0.0.1'\n[dependencies]\nproduct = {}\n",
+        )
+        .unwrap();
+        let error =
+            validate_native_package_selection(&files.workspace, manifest.as_bytes()).unwrap_err();
+        assert!(error.to_string().contains("selected 0.0.1"));
+
+        let escaped = manifest.replace("crates/product", "../source/crates/product");
+        let error =
+            validate_native_package_selection(&files.workspace, escaped.as_bytes()).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("generated output path is unsafe")
+        );
     }
 
     #[test]
