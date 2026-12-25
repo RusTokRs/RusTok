@@ -164,11 +164,12 @@ pub(crate) fn display_control(ch: char) -> bool {
 
 // Keep untrusted report data on one visible line.
 pub(crate) fn text_value(value: &str) -> Cow<'_, str> {
-    if !value.chars().any(display_control) {
+    let Some(start) = value.find(display_control) else {
         return Cow::Borrowed(value);
-    }
+    };
     let mut escaped = String::with_capacity(value.len());
-    for ch in value.chars() {
+    escaped.push_str(&value[..start]);
+    for ch in value[start..].chars() {
         if display_control(ch) {
             escaped.extend(ch.escape_default());
         } else {
@@ -976,6 +977,13 @@ mod tests {
         assert_eq!(markdown_cell(raw), expected);
         assert_eq!(markdown_prose(raw), expected);
         assert!(matches!(text_value("日本語"), Cow::Borrowed(_)));
+        assert!(matches!(text_value(""), Cow::Borrowed(_)));
+        assert_eq!(text_value("\n日本語"), r"\n日本語");
+        assert_eq!(text_value("日本語\u{2069}"), r"日本語\u{2069}");
+        let prefix = "日本語\\|".repeat(128);
+        let raw = format!("{prefix}\u{202e}尾\t");
+        let expected = format!(r"{prefix}\u{{202e}}尾\t");
+        assert_eq!(text_value(&raw), expected);
         assert_eq!(markdown_cell("a|b"), r"a\|b");
         assert_eq!(markdown_prose("<a>"), "&lt;a&gt;");
     }
