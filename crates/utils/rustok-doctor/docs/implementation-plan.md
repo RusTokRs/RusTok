@@ -4150,6 +4150,59 @@ coverage remains 56 IDs; the resource rule description now includes
 the SIEM owner. Full workspace/runtime tests remain with maintainer.
 D07.7 remains evidence-led; D08 conditional on managed Rust CodeQL.
 
+### D07.5/D07.6: SIEM webhook redirect authority — 2026-12-25
+
+Input main `1e7bd2ef04707230e86b4d0d0930c0cdc744b07c`.
+The core optional `SiemWebhookExporter::new` (audit.rs line 84)
+builds a reqwest client with the default redirect policy and
+`unwrap_or_default()`. Its `send_batch` serializes AuditEvent
+values and POSTs JSON to the configured webhook URL (line 110),
+with optional Authorization and arbitrary configured headers
+(lines 112–118). An initial destination is not a redirect
+authority constraint. The actual enabled configuration was not
+inspected; SIEM is disabled by default.
+
+The locked reqwest 0.13.5 and tower-http 0.6.11 archives were
+verified against Cargo.lock. Reqwest serializes JSON into
+reusable body bytes, clones reusable bodies for redirect handling,
+defaults to ten hops, and removes only its listed sensitive
+headers when authority changes. Tower's 307/308 branch preserves
+the method and reusable body. A standalone loopback fixture with
+reqwest 0.13.5, tower-http 0.6.11 and Tokio 1.54.1 checked both
+307/308 statuses: the second ephemeral listener receives the
+synthetic JSON POST and nonstandard marker header under the
+default client, but not the standard Authorization marker.
+`Policy::none()` with no fallback returns the redirect response
+and sends zero follow-up requests for both statuses.
+The fixture passed strict Clippy and ran successfully. No real
+endpoint, configured SIEM or credential was exercised. The
+general CodeQL SSRF and transmission queries remain independent.
+
+Reuse the stable `P-RUST-CREDENTIAL-FORM-REDIRECT` advisory ID
+for this second concrete destination-authority witness, not a
+new general JSON or URL-flow rule. Reuse the existing bounded
+reqwest policy selector (including the independent default
+fallback path and last known policy). At the exact owner, require
+the typed exporter fields, immutable client local returned in
+Self, typed audit event slice, success-preserving serialization,
+same client POST/JSON request and immediately awaited send.
+Admit only the observed optional standard/custom header builder
+steps; unknown mutations, shadowed symbols, unrelated owner or
+event types, explicit nonredirecting clients without fallback
+and unknown/custom policies remain outside the proof. The
+security report stays advisory and redacts source evidence.
+
+**Verification:** five focused SIEM/form source tests and 56 security
+CLI tests passed (61 targeted tests). Strict scoped Clippy, fmt,
+docs, remediation gate and strict new-hygiene delta pass. In 46
+owner scopes, 5,027 Rust files, all 1,939 previous findings were
+preserved plus exactly one new SIEM candidate; no AST parse
+failures. Security coverage stays at 56 IDs, with only this rule's
+observation/remediation description extended. No runtime,
+dependencies or gate changes; full workspace/runtime tests remain
+with maintainer. D07 remains evidence-led, D08 conditional on
+managed Rust CodeQL evidence.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.

@@ -12346,3 +12346,79 @@ impl SecurityAudit {
         assert!(selected(path, &clean).is_empty(), "{clean}");
     }
 }
+
+#[test]
+fn siem_webhook_redirect_review_requires_owned_json_event_send() {
+    let path = "crates/libs/rustok-core/src/security/audit.rs";
+    let source = r#"struct AuditEvent { id: u64 }
+struct SiemWebhookConfig { url: String, auth_header: Option<String>, extra_headers: std::collections::HashMap<String, String>, timeout_secs: u64 }
+struct SiemWebhookExporter { config: SiemWebhookConfig, client: reqwest::Client }
+impl SiemWebhookExporter {
+    fn new(config: SiemWebhookConfig) -> Self {
+        let client = reqwest::Client::builder().timeout(Duration::from_secs(config.timeout_secs)).build().unwrap_or_default();
+        Self { client, config }
+    }
+    async fn send_batch(&self, events: &[AuditEvent]) {
+        if events.is_empty() { return; }
+        let payload = match serde_json::to_value(events) {
+            Ok(v) => v,
+            Err(e) => { return; }
+        };
+        let mut req = self.client.post(&self.config.url).json(&payload);
+        if let Some(auth) = &self.config.auth_header {
+            req = req.header(reqwest::header::AUTHORIZATION, auth);
+        }
+        for (k, v) in &self.config.extra_headers {
+            req = req.header(k.as_str(), v.as_str());
+        }
+        match req.send().await { Ok(resp) => {}, Err(e) => {} }
+    }
+}
+"#;
+    let selected = |path: &str, source: &str| {
+        rustok_doctor::scan_source(Path::new(path), source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-RUST-CREDENTIAL-FORM-REDIRECT")
+            .map(|f| f.line)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(selected(path, source), [6]);
+    assert_eq!(
+        selected(
+            path,
+            &source.replace(
+                ".build()",
+                ".redirect(reqwest::redirect::Policy::none()).build()"
+            )
+        ),
+        [6]
+    );
+    assert_eq!(selected(path, &source.replace(".build().unwrap_or_default()", ".redirect(reqwest::redirect::Policy::none()).redirect(reqwest::redirect::Policy::limited(2)).build().unwrap()")), [6]);
+    assert!(selected("src/audit.rs", source).is_empty());
+    for clean in [
+        source.replace(
+            ".build().unwrap_or_default()",
+            ".redirect(reqwest::redirect::Policy::none()).build().unwrap()",
+        ),
+        source.replace(
+            ".build().unwrap_or_default()",
+            ".redirect(custom_policy()).build().unwrap()",
+        ),
+        source.replace("req.send().await", "other.send().await"),
+        source.replace("let mut req = self.client", "let mut req = other.client"),
+        source.replace(".json(&payload)", ".json(&other)"),
+        source.replace(
+            "serde_json::to_value(events)",
+            "serde_json::to_value(other)",
+        ),
+        source.replace("let mut req =", "let payload = sanitized; let mut req ="),
+        source.replace("match req.send()", "req = other; match req.send()"),
+        source.replace("client: reqwest::Client", "client: other::Client"),
+        source.replace("events: &[AuditEvent]", "events: &[OtherEvent]"),
+        format!("use other as reqwest;\n{source}"),
+        format!("use other as serde_json;\n{source}"),
+        source.replace("let client =", "use other as reqwest; let client ="),
+    ] {
+        assert!(selected(path, &clean).is_empty(), "{clean}");
+    }
+}

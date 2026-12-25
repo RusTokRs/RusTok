@@ -233,6 +233,17 @@ redirect policy shapes are considered. An explicitly non-redirecting
 client without permissive fallback, unknown/custom policies, arbitrary
 URLs and transformed forms are outside this selector.
 
+The stable rule ID also covers the exact core SIEM JSON webhook owner
+as a second destination-authority witness. Its typed exporter stores a
+visible reqwest client and serializes the typed AuditEvent batch before
+the direct POST/JSON/send; only the recognized optional authorization
+and extra-header builder steps may intervene. Redirect replay can carry
+the JSON body and nonstandard credential headers to another authority
+even though reqwest removes standard Authorization on authority changes.
+An explicit no-redirect policy without a default fallback, unknown
+client or payload flows, and unrelated JSON senders are not candidates.
+The rule does not infer deployed SIEM or arbitrary URL taint.
+
 The `P-RUST-MANAGED-CHILD-AMBIENT-ENVIRONMENT` advisory recognizes
 a directly constructed std/Tokio managed child whose executable and
 explicit environment map are sibling fields of a config parameter, and

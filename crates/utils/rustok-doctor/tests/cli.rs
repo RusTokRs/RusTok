@@ -10043,3 +10043,37 @@ impl SecurityAudit {
     assert_eq!(data["findings"][0]["pattern_id"], id);
     assert_eq!(data["security_rules"][id]["family"], "resource_safety");
 }
+
+#[test]
+fn security_siem_webhook_redirect_reuses_advisory_redacted_rule() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "crates/libs/rustok-core/src/security/audit.rs";
+    fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+    fs::write(root.join(path), r#"struct AuditEvent { id: u64 }
+struct SiemWebhookConfig { url: String }
+struct SiemWebhookExporter { config: SiemWebhookConfig, client: reqwest::Client }
+impl SiemWebhookExporter {
+    fn new(config: SiemWebhookConfig) -> Self {
+        let client = reqwest::Client::builder().timeout(SYNTHETIC_SIEM_TIMEOUT).build().unwrap_or_default();
+        Self { client, config }
+    }
+    async fn send_batch(&self, events: &[AuditEvent]) {
+        let payload = match serde_json::to_value(events) {
+            Ok(v) => v,
+            Err(e) => { return; }
+        };
+        let req = self.client.post(&self.config.url).json(&payload);
+        match req.send().await { Ok(resp) => {}, Err(e) => {} }
+    }
+}
+"#).unwrap();
+    let output = doctor(root, &["security", "--path", path, "--strict", "--json"]);
+    assert!(output.status.success(), "{output:?}");
+    assert!(!String::from_utf8_lossy(&output.stdout).contains("SYNTHETIC_SIEM_TIMEOUT"));
+    let data: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let id = "P-RUST-CREDENTIAL-FORM-REDIRECT";
+    assert_eq!(data["total_findings"], 1);
+    assert_eq!(data["findings"][0]["pattern_id"], id);
+    assert_eq!(data["security_rules"][id]["family"], "information_exposure");
+}

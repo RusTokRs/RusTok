@@ -66,7 +66,7 @@ fn typed_fields(item: &syn::ItemStruct) -> Option<Vec<&str>> {
 // Last policy wins; unknown/custom policies and client-producing helpers
 // are not assumed to be permissive. A default fallback independently
 // admits the standard redirect policy.
-fn follows_redirects(mut expr: &Expr) -> Option<bool> {
+pub(super) fn follows_redirects(mut expr: &Expr) -> Option<bool> {
     let mut built = false;
     let mut fallback = false;
     let mut policy = None;

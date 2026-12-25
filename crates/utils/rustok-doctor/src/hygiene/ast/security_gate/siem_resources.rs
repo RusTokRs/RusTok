@@ -13,7 +13,7 @@ fn one(expr: &Expr) -> bool {
         syn::Lit::Int(value) if value.base10_parse::<usize>().ok() == Some(1)))
 }
 
-fn local(stmt: &Stmt) -> Option<&syn::Local> {
+pub(super) fn local(stmt: &Stmt) -> Option<&syn::Local> {
     match stmt {
         Stmt::Local(local)
             if local.attrs.is_empty()
@@ -56,7 +56,7 @@ fn matched_siem(expr: &Expr) -> Option<(&syn::Ident, &Expr, &Expr)> {
     Some((binding(pat.elems.first()?)?, &webhook.body, &disabled.body))
 }
 
-fn call<'a>(expr: &'a Expr, names: &[&str]) -> Option<&'a Expr> {
+pub(super) fn call<'a>(expr: &'a Expr, names: &[&str]) -> Option<&'a Expr> {
     let Expr::Call(call) = direct(expr)? else {
         return None;
     };
@@ -168,10 +168,14 @@ impl<'ast> Visit<'ast> for LocalItems {
     }
 }
 
-fn allocation(method_fn: &syn::ImplItemFn) -> Option<usize> {
+pub(super) fn no_local_items(method_fn: &syn::ImplItemFn) -> bool {
     let mut items = LocalItems::default();
     items.visit_block(&method_fn.block);
-    if items.0 {
+    !items.0
+}
+
+fn allocation(method_fn: &syn::ImplItemFn) -> Option<usize> {
+    if !no_local_items(method_fn) {
         return None;
     }
     let stmts = &method_fn.block.stmts;
