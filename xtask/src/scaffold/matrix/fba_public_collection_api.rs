@@ -72,7 +72,7 @@ pub(super) fn preview(offline: bool, postgres: bool) -> serde_json::Value {
         "providers": ["actual FBA public GraphQL and Leptos JSON storefront handlers", "real owner RecordPort and registered exact localized Index reader", "explicit fixture-only browse windows and ranked candidates, not production Index/Search", "explicit fixture-local Channel, effective policy and GraphQL quota"],
         "database": if postgres { "disposable SQLite and two supervised PostgreSQL databases" } else { "disposable SQLite" },
         "external_services": if postgres { vec![format!("explicit disposable PostgreSQL with CREATE DATABASE via {GENERATED_POSTGRES_URL}")] } else { Vec::new() },
-        "dependency_graphs": [cargo("tree", OWNER_GRAPH.to_vec()), cargo("tree", mounted_api::tree_args(STOREFRONT))],
+        "dependency_graphs": [cargo("tree", OWNER_GRAPH.to_vec()), cargo("tree", mounted_api::tree_args(STOREFRONT)), cargo("tree", mounted_api::tree_args(NATIVE))],
         "feature_graph": cargo("tree", mounted_api::feature_args(STOREFRONT)),
         "positive": [cargo("test", graphql_args(GRAPHQL, false)), cargo("test", mounted_api::test_args(STOREFRONT,COLLECTION))],
         "affected_codec_and_fixture_regressions": [cargo("test", mounted_api::test_args(STOREFRONT,DETAIL)), cargo("test", mounted_api::test_args(NATIVE,NATIVE_DETAIL))],
@@ -144,6 +144,32 @@ impl Matrix {
         // and generated storefront input codec changed; no other old tests run.
         self.generated_api_case(DETAIL, &mounted_api::test_args(STOREFRONT, DETAIL))?;
         self.generate_with_matching_previews(NATIVE_FIXTURE)?;
+        // Scaffolding adds workspace members. Resolve this second fixture's
+        // lockfile and inspect its actual dependency graph before --locked.
+        let native_graph = self
+            .cargo_process("tree")
+            .args(mounted_api::tree_args(NATIVE))
+            .output()?;
+        ensure!(
+            native_graph.status.success(),
+            "Native codec dependency graph failed: {}",
+            String::from_utf8_lossy(&native_graph.stderr)
+        );
+        port_api::assert_absent(
+            &String::from_utf8(native_graph.stdout)?,
+            &[
+                "rustok-server",
+                "rustok-admin",
+                "rustok-storefront",
+                "rustok-distribution",
+                "rustok-blog",
+                "rustok-forum",
+                "rustok-accounting",
+                "rustok-product",
+                "rustok-index",
+                "rustok-search",
+            ],
+        )?;
         self.generated_api_case(
             NATIVE_DETAIL,
             &mounted_api::test_args(NATIVE, NATIVE_DETAIL),
@@ -216,6 +242,7 @@ mod tests {
     fn collection_preview_names_only_new_cases_and_affected_codec_regressions() {
         let default = preview(true, false);
         assert_eq!(default["positive"].as_array().unwrap().len(), 2);
+        assert_eq!(default["dependency_graphs"].as_array().unwrap().len(), 3);
         assert_eq!(
             default["affected_codec_and_fixture_regressions"]
                 .as_array()
