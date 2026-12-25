@@ -211,6 +211,16 @@ positive-check SQLSTATE/constraint diagnoses, unchanged state after rejection
 and the next successful allocation. No database URL fallback or detached task
 is permitted; the ordinary test profile ignores these explicit live cases.
 
+The per-author cooldown concurrency contract uses the same registered-session
+contention witness for two real owner commands. Run `cargo test --locked -p
+rustok-forum --no-default-features --features server --test
+posting_rate_concurrency_postgres -- --ignored` with the explicit disposable
+URL. Both the topic and reply races require one success, one typed bounded
+cooldown, exact persisted rows, translations/bodies, owner counters and
+publication events, followed by a successful different-author write. Reply
+allocation stays contiguous; a topic create does not start its author's reply
+cooldown. No spawned task or absent-database success is allowed.
+
 ## Related documents
 
 - [README crate](../README.md)

@@ -88,7 +88,8 @@ class ScopeTests(unittest.TestCase):
                          {"distribution-postgres"})
 
     def test_forum_counter_and_position_use_owner_scope(self):
-        for target in ("counter_integrity_postgres", "reply_position_integrity_postgres"):
+        for target in ("counter_integrity_postgres", "reply_position_integrity_postgres",
+                       "posting_rate_concurrency_postgres"):
             self.assertEqual(
                 scope.select([f"crates/modules/rustok-forum/tests/{target}.rs"], None, None),
                 {"forum-moderation-postgres"},

@@ -9,6 +9,7 @@ on:
       - "crates/modules/rustok-forum/tests/tenant_integrity.rs"
       - "crates/modules/rustok-forum/tests/counter_integrity_postgres.rs"
       - "crates/modules/rustok-forum/tests/reply_position_integrity_postgres.rs"
+      - "crates/modules/rustok-forum/tests/posting_rate_concurrency_postgres.rs"
       - "crates/modules/rustok-taxonomy/tests/localized_tenant_integrity.rs"
       - "crates/modules/rustok-taxonomy/src/migrations/m20261225_000020_enforce_taxonomy_localized_tenant_identity.rs"
       - "crates/modules/rustok-forum/tests/support/postgres.rs"
@@ -53,6 +54,7 @@ on:
       - "crates/modules/rustok-forum/tests/tenant_integrity.rs"
       - "crates/modules/rustok-forum/tests/counter_integrity_postgres.rs"
       - "crates/modules/rustok-forum/tests/reply_position_integrity_postgres.rs"
+      - "crates/modules/rustok-forum/tests/posting_rate_concurrency_postgres.rs"
       - "crates/modules/rustok-taxonomy/tests/localized_tenant_integrity.rs"
       - "crates/modules/rustok-taxonomy/src/migrations/m20261225_000020_enforce_taxonomy_localized_tenant_identity.rs"
       - "crates/modules/rustok-forum/tests/moderation_revision_migration_contract.rs"
@@ -779,7 +781,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          rustfmt --edition 2024 --config skip_children=true --check crates/modules/rustok-forum/tests/{tenant_child_integrity_postgres.rs,tenant_relation_integrity_postgres.rs,tenant_integrity.rs,counter_integrity_postgres.rs,reply_position_integrity_postgres.rs,support/postgres.rs}
+          rustfmt --edition 2024 --config skip_children=true --check crates/modules/rustok-forum/tests/{tenant_child_integrity_postgres.rs,tenant_relation_integrity_postgres.rs,tenant_integrity.rs,counter_integrity_postgres.rs,reply_position_integrity_postgres.rs,posting_rate_concurrency_postgres.rs,support/postgres.rs}
           cargo test --locked -p rustok-forum --no-default-features --features server \
             --test tenant_child_integrity_postgres postgres_rejects_cross_tenant_forum_child_rows \
             -- --ignored --exact | tee "$RUNNER_TEMP/forum-tenant-child.log"
@@ -820,3 +822,13 @@ jobs:
             -- --ignored --exact | tee "$RUNNER_TEMP/forum-reply-position.log"
           grep -F 'test postgres_allocates_unique_contiguous_reply_positions ... ok' "$RUNNER_TEMP/forum-reply-position.log"
           grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/forum-reply-position.log"
+      - name: Execute exact Forum posting cooldown races
+        shell: bash
+        run: |
+          set -euo pipefail
+          for case in concurrent_topic_creates_by_the_same_author_honor_the_cooldown concurrent_reply_creates_by_the_same_author_honor_the_cooldown; do
+            cargo test --locked -p rustok-forum --no-default-features --features server \
+              --test posting_rate_concurrency_postgres "$case" -- --ignored --exact | tee "$RUNNER_TEMP/$case.log"
+            grep -F "test $case ... ok" "$RUNNER_TEMP/$case.log"
+            grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/$case.log"
+          done

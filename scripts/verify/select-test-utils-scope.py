@@ -240,6 +240,7 @@ def path_scope(path, read_before, read_after):
         "crates/modules/rustok-forum/tests/moderation_semantics_postgres.rs",
         "crates/modules/rustok-forum/tests/counter_integrity_postgres.rs",
         "crates/modules/rustok-forum/tests/reply_position_integrity_postgres.rs",
+        "crates/modules/rustok-forum/tests/posting_rate_concurrency_postgres.rs",
         "crates/modules/rustok-forum/tests/approved_posts_index_postgres.rs",
         "crates/modules/rustok-forum/tests/create_window_facts_index_postgres.rs",
         "crates/modules/rustok-forum/contracts/forum-approved-posts-index-hardening.json",

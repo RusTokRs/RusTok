@@ -194,19 +194,20 @@ pub async fn wait_for_postgres_blocker(
     .map_err(|_| test_error("expected PostgreSQL session blocker was not observed"))?
 }
 
-/// Start eight actual Forum commands on separately registered sessions behind
-/// the category-tree transaction lock used by both create owners. The observer
-/// must witness every waiter before release. All futures belong to the fixture
-/// worker: failure, timeout or cancellation cannot detach a command.
-pub async fn contend_forum_creates<F, Fut>(
+/// Drive Forum commands on separately registered sessions behind their
+/// category-tree transaction lock. All waiters must be observed before release.
+/// The caller drives every command future inside the supervised worker, without
+/// detached tasks. The result may retain expected typed domain rejections.
+pub async fn with_forum_create_contention<const N: usize, F, Fut, T>(
     context: &OwnedPostgresForumTestDb,
     tenant_id: Uuid,
     work: F,
-) -> TestResult<()>
+) -> TestResult<T>
 where
-    F: Fn(usize, DatabaseConnection) -> Fut,
-    Fut: Future<Output = TestResult<()>>,
+    F: FnOnce([DatabaseConnection; N]) -> Fut,
+    Fut: Future<Output = TestResult<T>>,
 {
+    assert!(N >= 2, "contention requires at least two commands");
     let lock_db = context.peer().await?;
     let lock = lock_db.begin().await?;
     lock.execute_raw(Statement::from_sql_and_values(
@@ -216,20 +217,21 @@ where
     ))
     .await?;
     let blocker = postgres_backend_pid(&lock).await?;
-    let mut peers = Vec::with_capacity(8);
-    let mut pids = Vec::with_capacity(8);
-    for _ in 0..8 {
+    let mut peers = Vec::with_capacity(N);
+    let mut pids = Vec::with_capacity(N);
+    for _ in 0..N {
         let peer = context.peer().await?;
         pids.push(postgres_backend_pid(&peer).await?);
         peers.push(peer);
     }
     assert_eq!(
         pids.iter().collect::<std::collections::HashSet<_>>().len(),
-        8
+        N
     );
-    let [a, b, c, d, e, f, g, h]: [DatabaseConnection; 8] = peers
+    assert!(!pids.contains(&blocker));
+    let peers: [DatabaseConnection; N] = peers
         .try_into()
-        .map_err(|_| test_error("expected eight registered command sessions"))?;
+        .map_err(|_| test_error("unexpected number of registered command sessions"))?;
     let release = async {
         for pid in pids {
             wait_for_postgres_blocker(&context.db, pid, blocker).await?;
@@ -238,8 +240,25 @@ where
         Ok::<(), Box<dyn std::error::Error + Send + Sync>>(())
     };
     tokio::time::timeout(Duration::from_secs(30), async {
+        let ((), result) = tokio::try_join!(release, work(peers))?;
+        Ok(result)
+    })
+    .await
+    .map_err(|_| test_error("concurrent Forum command deadline elapsed"))?
+}
+
+/// Eight successful writes use the same physical contention witness.
+pub async fn contend_forum_creates<F, Fut>(
+    context: &OwnedPostgresForumTestDb,
+    tenant_id: Uuid,
+    work: F,
+) -> TestResult<()>
+where
+    F: Fn(usize, DatabaseConnection) -> Fut,
+    Fut: Future<Output = TestResult<()>>,
+{
+    with_forum_create_contention(context, tenant_id, |[a, b, c, d, e, f, g, h]| async move {
         tokio::try_join!(
-            release,
             work(0, a),
             work(1, b),
             work(2, c),
@@ -252,7 +271,6 @@ where
         Ok(())
     })
     .await
-    .map_err(|_| test_error("concurrent Forum command deadline elapsed"))?
 }
 
 /// Drive an operation and its receipt observer within the supervised worker.

@@ -1,14 +1,13 @@
-//! Concurrent posting-rate enforcement on Postgres.
-//!
-//! Topic create takes the tenant category-tree advisory lock before the
-//! per-author cooldown check. Two overlapping creates by the same user must
-//! serialize on that lock so exactly one write commits and the other is
-//! `RateLimited`. SQLite cannot exercise this: `lock_category_tree_in_tx` is a
-//! no-op there.
+//! Both create owners serialize the per-author cooldown on PostgreSQL.
+//! A registered session blocker is observed for each contender before release;
+//! a typed losing result must leave no owner or publication side effects.
 
+#[path = "support/taxonomy_reads.rs"]
+mod taxonomy_reads;
+use rustok_forum as forum_under_test;
 mod support;
 
-use std::sync::Arc;
+use std::{fmt::Debug, sync::Arc};
 
 use async_trait::async_trait;
 use rustok_api::{
@@ -18,15 +17,20 @@ use rustok_api::{
 };
 use rustok_core::{SecurityContext, UserRole};
 use rustok_forum::{
-    CategoryService, CreateCategoryInput, CreateTopicInput, ForumError, ForumSettingsProviders,
-    TopicService,
+    CreateReplyInput, CreateTopicInput, ForumError, ForumResult, ForumSettingsProviders,
+    ReplyService, TopicService,
 };
 use rustok_outbox::{OutboxTransport, TransactionalEventBus};
-use sea_orm::DatabaseTransaction;
+use sea_orm::{
+    ConnectionTrait, DatabaseBackend, DatabaseConnection, DatabaseTransaction, Statement,
+};
 use uuid::Uuid;
 
-use support::TestResult;
-use support::postgres::PostgresForumTestDb;
+use support::postgres::{execute, with_forum_create_contention, with_owned_postgres_forum_db};
+use support::{TestResult, test_error};
+use taxonomy_reads::TestTaxonomy;
+
+const COOLDOWN_SECONDS: u64 = 60;
 
 struct CooldownSettings;
 
@@ -34,8 +38,9 @@ fn snapshot(module_slug: &str) -> Option<StaticModuleSettingsSnapshot> {
     Some(StaticModuleSettingsSnapshot {
         enabled: Some(module_slug == "forum"),
         settings: serde_json::json!({
-            "rate_limit_new_topic_seconds": 60,
-            "rate_limit_new_reply_seconds": 60,
+            "use_reactions": false,
+            "rate_limit_new_topic_seconds": COOLDOWN_SECONDS,
+            "rate_limit_new_reply_seconds": COOLDOWN_SECONDS,
         }),
     })
 }
@@ -84,79 +89,243 @@ fn topic_input(category_id: Uuid, slug: &str) -> CreateTopicInput {
     }
 }
 
-#[tokio::test]
-async fn concurrent_topic_creates_by_the_same_author_honor_the_cooldown() -> TestResult<()> {
-    let Some(database) = PostgresForumTestDb::setup("posting_rate_concurrency").await? else {
-        return Ok(());
-    };
-    let outcome = exercise(&database).await;
-    database.cleanup().await?;
-    outcome
+fn reply_input(body: &str) -> CreateReplyInput {
+    CreateReplyInput {
+        locale: "en".into(),
+        content: rustok_api::RichTextDocument::single_paragraph(body),
+        parent_reply_id: None,
+    }
 }
 
-async fn exercise(database: &PostgresForumTestDb) -> TestResult<()> {
-    let tenant = Uuid::new_v4();
-    let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
-    let author_id = Uuid::new_v4();
-    let author = SecurityContext::new(UserRole::Customer, Some(author_id));
-    let category = CategoryService::new(database.db.clone())
-        .with_event_bus(rustok_core::events::TransactionalEventBus::new(
-            std::sync::Arc::new(rustok_outbox::OutboxTransport::new(database.db.clone())),
-        ))
-        .create(
-            tenant,
-            admin,
-            CreateCategoryInput {
-                locale: "en".into(),
-                name: "Rate lock".into(),
-                slug: "rate-lock".into(),
-                description: None,
-                icon: None,
-                color: None,
-                parent_id: None,
-                position: Some(0),
-                moderated: false,
-            },
-        )
-        .await?;
+#[derive(Clone, Copy)]
+struct Seed {
+    tenant: Uuid,
+    category: Uuid,
+    author: Uuid,
+    other_author: Uuid,
+}
 
-    let first_db = database.peer().await?;
-    let second_db = database.peer().await?;
-    let first_bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(first_db.clone())));
-    let second_bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(second_db.clone())));
-    let first_author = author.clone();
-    let second_author = author.clone();
-    let first_input = topic_input(category.id, "rate-one");
-    let second_input = topic_input(category.id, "rate-two");
+async fn seed(db: &DatabaseConnection) -> TestResult<Seed> {
+    let seed = Seed {
+        tenant: Uuid::new_v4(),
+        category: Uuid::new_v4(),
+        author: Uuid::new_v4(),
+        other_author: Uuid::new_v4(),
+    };
+    execute(
+        db,
+        format!(
+            "INSERT INTO tenants (id) VALUES ('{tenant}');
+             INSERT INTO users (id, tenant_id) VALUES ('{author}', '{tenant}'), ('{other}', '{tenant}');
+             INSERT INTO forum_categories (id, tenant_id, moderated, topic_count, reply_count)
+             VALUES ('{category}', '{tenant}', FALSE, 0, 0);",
+            tenant = seed.tenant, author = seed.author, other = seed.other_author, category = seed.category,
+        ),
+    ).await?;
+    Ok(seed)
+}
 
-    let first = tokio::spawn(async move {
-        TopicService::new(first_db, first_bus)
-            .with_settings_providers(settings_providers())
-            .create(tenant, first_author, first_input)
-            .await
-    });
-    let second = tokio::spawn(async move {
-        TopicService::new(second_db, second_bus)
-            .with_settings_providers(settings_providers())
-            .create(tenant, second_author, second_input)
-            .await
-    });
+fn taxonomy_fixture(seed: Seed) -> Arc<TestTaxonomy> {
+    let mut taxonomy = TestTaxonomy::new();
+    taxonomy.tenant = seed.tenant;
+    taxonomy.category = seed.category;
+    taxonomy.parent_projection = Some([(seed.category, None)].into_iter().collect());
+    taxonomy.require_transaction = true;
+    Arc::new(taxonomy)
+}
 
-    let first_result = first.await?;
-    let second_result = second.await?;
-    let outcomes = [first_result, second_result];
-    let successes = outcomes.iter().filter(|result| result.is_ok()).count();
-    let limited = outcomes
-        .iter()
-        .filter(|result| matches!(result, Err(ForumError::RateLimited { .. })))
-        .count();
+fn customer(id: Uuid) -> SecurityContext {
+    SecurityContext::new(UserRole::Customer, Some(id))
+}
+
+fn bus(db: &DatabaseConnection) -> TransactionalEventBus {
+    TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())))
+}
+
+fn topic_service(db: DatabaseConnection, taxonomy: Arc<TestTaxonomy>) -> TopicService {
+    TopicService::new(db.clone(), bus(&db))
+        .with_settings_providers(settings_providers())
+        .with_taxonomy_port(taxonomy)
+}
+
+fn reply_service(db: DatabaseConnection, taxonomy: Arc<TestTaxonomy>) -> ReplyService {
+    ReplyService::new(db.clone(), bus(&db))
+        .with_settings_providers(settings_providers())
+        .with_taxonomy_port(taxonomy)
+}
+
+fn assert_one_winner<T: Debug>(outcomes: &[ForumResult<T>; 2]) {
     assert_eq!(
-        successes, 1,
+        outcomes.iter().filter(|result| result.is_ok()).count(),
+        1,
         "exactly one concurrent create must commit: {outcomes:?}"
     );
-    assert_eq!(
-        limited, 1,
-        "the loser must be rate-limited after the winner commits: {outcomes:?}"
-    );
+    assert_eq!(outcomes.iter().filter(|result| matches!(result,
+        Err(ForumError::RateLimited { retry_after_seconds }) if (1..=COOLDOWN_SECONDS).contains(retry_after_seconds)
+    )).count(), 1, "the loser must have a bounded typed cooldown: {outcomes:?}");
+}
+
+async fn scalar(db: &DatabaseConnection, sql: String) -> TestResult<i64> {
+    let row = db
+        .query_one_raw(Statement::from_string(DatabaseBackend::Postgres, sql))
+        .await?
+        .ok_or_else(|| test_error("missing cooldown evidence row"))?;
+    Ok(row.try_get("", "value")?)
+}
+
+// Count the committed rows, translations, publication events and owner counters
+// together; the losing command must leave no partial state.
+async fn assert_topic_state(db: &DatabaseConnection, seed: Seed, count: i64) -> TestResult<()> {
+    let t = seed.tenant;
+    let c = seed.category;
+    for sql in [
+        format!("SELECT COUNT(*)::bigint AS value FROM forum_topics WHERE tenant_id = '{t}'"),
+        format!(
+            "SELECT COUNT(*)::bigint AS value FROM forum_topics WHERE tenant_id = '{t}' AND category_id = '{c}' AND status = 'open'"
+        ),
+        format!(
+            "SELECT COUNT(*)::bigint AS value FROM forum_topic_translations WHERE tenant_id = '{t}'"
+        ),
+        format!(
+            "SELECT COUNT(*)::bigint AS value FROM sys_events WHERE tenant_id = '{t}' AND event_type = 'forum.topic.created'"
+        ),
+        format!(
+            "SELECT topic_count::bigint AS value FROM forum_categories WHERE tenant_id = '{t}' AND id = '{c}'"
+        ),
+        format!(
+            "SELECT COALESCE(SUM(topic_count), 0)::bigint AS value FROM forum_user_stats WHERE tenant_id = '{t}'"
+        ),
+    ] {
+        assert_eq!(scalar(db, sql.clone()).await?, count, "{sql}");
+    }
+    assert_eq!(scalar(db, format!("SELECT topic_count::bigint AS value FROM forum_user_stats WHERE tenant_id = '{t}' AND user_id = '{}'", seed.author)).await?, 1);
     Ok(())
+}
+
+async fn assert_reply_state(
+    db: &DatabaseConnection,
+    seed: Seed,
+    topic: Uuid,
+    count: i64,
+) -> TestResult<()> {
+    let t = seed.tenant;
+    let c = seed.category;
+    for sql in [
+        format!("SELECT COUNT(*)::bigint AS value FROM forum_replies WHERE tenant_id = '{t}'"),
+        format!(
+            "SELECT COUNT(*)::bigint AS value FROM forum_replies WHERE tenant_id = '{t}' AND topic_id = '{topic}' AND status = 'approved'"
+        ),
+        format!("SELECT COUNT(*)::bigint AS value FROM forum_reply_bodies WHERE tenant_id = '{t}'"),
+        format!(
+            "SELECT COUNT(*)::bigint AS value FROM sys_events WHERE tenant_id = '{t}' AND event_type = 'forum.topic.replied'"
+        ),
+        format!(
+            "SELECT reply_count::bigint AS value FROM forum_categories WHERE tenant_id = '{t}' AND id = '{c}'"
+        ),
+        format!(
+            "SELECT reply_count::bigint AS value FROM forum_topics WHERE tenant_id = '{t}' AND id = '{topic}'"
+        ),
+        format!(
+            "SELECT COALESCE(SUM(reply_count), 0)::bigint AS value FROM forum_user_stats WHERE tenant_id = '{t}'"
+        ),
+    ] {
+        assert_eq!(scalar(db, sql.clone()).await?, count, "{sql}");
+    }
+    assert_eq!(scalar(db, format!("SELECT COUNT(*)::bigint AS value FROM forum_replies WHERE tenant_id = '{t}' AND topic_id = '{topic}' AND position BETWEEN 1 AND {count}")).await?, count);
+    assert_eq!(scalar(db, format!("SELECT next_reply_position AS value FROM forum_topics WHERE tenant_id = '{t}' AND id = '{topic}'")).await?, count + 1);
+    assert_eq!(scalar(db, format!("SELECT reply_count::bigint AS value FROM forum_user_stats WHERE tenant_id = '{t}' AND user_id = '{}'", seed.author)).await?, 1);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires an explicitly disposable PostgreSQL admin database"]
+async fn concurrent_topic_creates_by_the_same_author_honor_the_cooldown() -> TestResult<()> {
+    with_owned_postgres_forum_db("posting_rate_topic", |database| async move {
+        let seed = seed(&database.db).await?;
+        let taxonomy = taxonomy_fixture(seed);
+        let outcomes = with_forum_create_contention(&database, seed.tenant, |[a, b]| {
+            let first = topic_service(a, taxonomy.clone());
+            let second = topic_service(b, taxonomy.clone());
+            async move {
+                let (one, two) = tokio::join!(
+                    first.create(
+                        seed.tenant,
+                        customer(seed.author),
+                        topic_input(seed.category, "rate-one")
+                    ),
+                    second.create(
+                        seed.tenant,
+                        customer(seed.author),
+                        topic_input(seed.category, "rate-two")
+                    ),
+                );
+                Ok([one, two])
+            }
+        })
+        .await?;
+        assert_one_winner(&outcomes);
+        assert_topic_state(&database.db, seed, 1).await?;
+        topic_service(database.db.clone(), taxonomy)
+            .create(
+                seed.tenant,
+                customer(seed.other_author),
+                topic_input(seed.category, "rate-other"),
+            )
+            .await?;
+        assert_topic_state(&database.db, seed, 2).await
+    })
+    .await
+}
+
+#[tokio::test]
+#[ignore = "requires an explicitly disposable PostgreSQL admin database"]
+async fn concurrent_reply_creates_by_the_same_author_honor_the_cooldown() -> TestResult<()> {
+    with_owned_postgres_forum_db("posting_rate_reply", |database| async move {
+        let seed = seed(&database.db).await?;
+        let taxonomy = taxonomy_fixture(seed);
+        // The successful topic starts only the topic cooldown. Its author can
+        // still post the first reply; the concurrent second reply is refused.
+        let topic = topic_service(database.db.clone(), taxonomy.clone())
+            .create(
+                seed.tenant,
+                customer(seed.author),
+                topic_input(seed.category, "reply-rate-topic"),
+            )
+            .await?
+            .id;
+        let outcomes = with_forum_create_contention(&database, seed.tenant, |[a, b]| {
+            let first = reply_service(a, taxonomy.clone());
+            let second = reply_service(b, taxonomy.clone());
+            async move {
+                let (one, two) = tokio::join!(
+                    first.create(
+                        seed.tenant,
+                        customer(seed.author),
+                        topic,
+                        reply_input("rate-one")
+                    ),
+                    second.create(
+                        seed.tenant,
+                        customer(seed.author),
+                        topic,
+                        reply_input("rate-two")
+                    ),
+                );
+                Ok([one, two])
+            }
+        })
+        .await?;
+        assert_one_winner(&outcomes);
+        assert_reply_state(&database.db, seed, topic, 1).await?;
+        reply_service(database.db.clone(), taxonomy)
+            .create(
+                seed.tenant,
+                customer(seed.other_author),
+                topic,
+                reply_input("rate-other"),
+            )
+            .await?;
+        assert_reply_state(&database.db, seed, topic, 2).await
+    })
+    .await
 }

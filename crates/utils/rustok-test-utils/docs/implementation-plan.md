@@ -1113,6 +1113,31 @@ source and caller inspection covered this fixture change.
 Other legacy Forum targets still use schema-scoped fixtures; this slice does
 not claim their migration or native Taxonomy composition evidence.
 
+## Forum posting cooldown fixture ownership (2026-12-25)
+
+- [x] Replace the legacy posting-rate schema fixture and obsolete Category
+  create composition with an explicitly disposable template0 database,
+  tenant/user/category prerequisites and the strict existing Taxonomy
+  transaction-bound read provider.
+- [x] Generalize the registered-session contention witness to handle the
+  two-writer typed refusal without changing the eight-writer positive contract.
+  Observe both real PostgreSQL blocker edges before releasing the owner lock.
+- [x] Verify one successful topic or reply create and one typed bounded
+  cooldown, exact persisted rows, localized content, user/category/topic
+  counters, publication events and reply allocator; verify a different
+  author's successful write and independent topic/reply cooldowns.
+- [x] Wire both cases into the explicit PostgreSQL baseline and focused
+  owner Actions job. The shared helper's existing eight exact contracts are
+  included as regression coverage.
+- [ ] Record successful exact CI evidence for the two cooldown cases and
+  shared-helper regressions.
+
+Base `71d3e12599c65cbe239e1999db55b624941bf7a4`: pinned rustfmt, locked
+Cargo metadata, 22 scope-routing regressions, Forum baseline source
+validation, remediation diff/dependency guard, workflow YAML/shell syntax
+and diff checks passed. Source and caller inspection were used without a
+graph index. No local runtime test suite or production database was used.
+
 ## Verification
 
 Run in the agent's checkout. Record revision, features, command, executed
