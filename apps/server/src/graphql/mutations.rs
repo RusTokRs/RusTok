@@ -1223,7 +1223,9 @@ impl RootMutation {
                 "Artifact tenant lifecycle revision is outside the supported range",
             )
         })?;
-        let installation = artifact_lifecycle_control_plane(ctx)?.installation();
+        let authority = serving_authorization(ctx, &auth, tenant.id).await?;
+        let installation =
+            artifact_lifecycle_control_plane(ctx)?.authorized_artifact_serving(authority);
         let command_context =
             module_command_context(auth.user_id, Some(tenant.id), idempotency_key);
         let revision = if enabled {
@@ -1337,8 +1339,9 @@ impl RootMutation {
             &reason,
             idempotency_key,
         )?;
+        let authority = serving_authorization(ctx, &auth, tenant.id).await?;
         let result = artifact_lifecycle_control_plane(ctx)?
-            .installation()
+            .authorized_artifact_serving(authority)
             .deactivate_artifact(ArtifactDeactivationRequest {
                 installation_id,
                 scope: tenant_artifact_scope(tenant.id),
@@ -1381,8 +1384,9 @@ impl RootMutation {
             &reason,
             idempotency_key,
         )?;
+        let authority = serving_authorization(ctx, &auth, tenant.id).await?;
         let result = artifact_lifecycle_control_plane(ctx)?
-            .installation()
+            .authorized_artifact_serving(authority)
             .uninstall_artifact(ArtifactUninstallRequest {
                 installation_id,
                 scope: tenant_artifact_scope(tenant.id),

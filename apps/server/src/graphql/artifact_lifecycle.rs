@@ -58,6 +58,10 @@ fn conflict(code: &'static str, message: &'static str) -> FieldError {
 /// Maps tenant intent errors without exposing admission or storage internals.
 pub(crate) fn map_artifact_tenant_lifecycle_error(error: ModuleInstallationError) -> FieldError {
     match error {
+        ModuleInstallationError::OperatorAuthorizationDenied
+        | ModuleInstallationError::ServingPolicyDenied => {
+            map_artifact_installation_lifecycle_error(error)
+        }
         ModuleInstallationError::AdmissionRevisionConflict(_) => conflict(
             "ARTIFACT_TENANT_LIFECYCLE_CONFLICT",
             "Artifact tenant lifecycle command conflicts with the current owner state",
@@ -137,6 +141,36 @@ mod tests {
             "Artifact installation lifecycle is unavailable"
         );
         assert!(!error.message.contains("database password=secret"));
+    }
+
+    #[test]
+    fn tenant_lifecycle_preserves_current_operator_and_serving_policy_denial() {
+        for error in [
+            ModuleInstallationError::OperatorAuthorizationDenied,
+            ModuleInstallationError::ServingPolicyDenied,
+        ] {
+            let matching = match error {
+                ModuleInstallationError::OperatorAuthorizationDenied => {
+                    ModuleInstallationError::OperatorAuthorizationDenied
+                }
+                _ => ModuleInstallationError::ServingPolicyDenied,
+            };
+            let tenant = map_artifact_tenant_lifecycle_error(error);
+            let installation = map_artifact_installation_lifecycle_error(matching);
+            assert_eq!(tenant.message, installation.message);
+            let tenant = tenant.extend();
+            let installation = installation.extend();
+            assert_eq!(
+                tenant
+                    .extensions
+                    .as_ref()
+                    .and_then(|value| value.get("code")),
+                installation
+                    .extensions
+                    .as_ref()
+                    .and_then(|value| value.get("code"))
+            );
+        }
     }
 
     #[test]

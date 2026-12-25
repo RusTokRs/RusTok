@@ -3024,9 +3024,36 @@ were intentionally not run.
   Two focused Settings JSON regressions also passed after mechanical
   lint compatibility corrections to the concurrent Settings change.
   These are local checks, not mounted runtime readiness or PostgreSQL proof.
-  Current host authorization for tenant intent/removal that can expose a
-  fallback, cross-replica deployment policy agreement, observed recovery,
-  broader native/co-requisite policy and PostgreSQL race proof remain open.
+  Tenant intent, deactivation and inactive uninstall now bind the same
+  direct-session operator and current RBAC/deadline through the owner
+  transaction, including exact receipt recovery. Tenant lifecycle replay
+  additionally binds the original actor. Fresh first intent writes consume
+  synthetic expected revision one by writing revision two; existing rows and
+  receipts are preserved. All newly effective providers and fresh enables of
+  effective providers require current exact root and closure approval, using
+  the serving tenant's effective sandbox policy (including an override), not
+  just the platform base policy. Withdrawal without a newly exposed provider
+  and inactive uninstall need no deployment approval. The server policy still
+  authorizes tenant-owned releases only; platform fallback approval,
+  cross-replica deployment policy agreement, observed recovery, broader
+  native/co-requisite policy and wider PostgreSQL races remain open.
+  Focused verification (2026-12-25, base `73d5d26e2b`): the new
+  SQLite owner regression passed root/closure approval denial, stale
+  tenant sandbox override, current operator and late-deadline denial,
+  exact receipt replay, foreign actor and stale first-CAS denial, safe
+  withdrawal and inactive removal. Six existing SQLite installation,
+  activation, rollback and fallback regressions passed on the same
+  final test binary. The ignored
+  `postgres_selection_generation_is_rechecked_after_lock_wait` scenario
+  ran against an isolated PostgreSQL 17.12 instance and passed: the
+  waiting transaction rejected stale selection generation after another
+  connection committed. This is lock-wait evidence, not mounted-host
+  or fleet-wide admission/rollout proof. The mandatory remediation gate
+  passed for rustok-modules and rustok-server (strict all-target Clippy)
+  after refreshing to base `aaa1e4c6cd`; subsequent unrelated manifest-test
+  formatting was unchanged semantically. Manual caller/diff inspection
+  was used because no usable CodeGraph/GitNexus index was available.
+  No full workspace tests ran.
   Tenant lifecycle and removal now share the exact lock graph reverse
   dependency check. Deactivation checks the prospective active selection
   transactionally, and uninstall retains the active rollback-predecessor

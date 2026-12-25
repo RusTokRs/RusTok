@@ -41,9 +41,13 @@ impl SeaOrmArtifactInstallationStore {
             .await
             .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
         configure_rls_scope(&transaction, &request.scope).await?;
+        self.lock_operator_identity(&transaction, &request.scope, &request.context)
+            .await?;
         let backend = SupportedBackend::new(transaction.get_database_backend())
             .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
         if let Some(replay) = find_deactivation_replay(&transaction, backend, &request).await? {
+            self.commit_operator_replay(transaction, &request.scope, &request.context)
+                .await?;
             return Ok(replay);
         }
 
@@ -67,8 +71,12 @@ impl SeaOrmArtifactInstallationStore {
         // A retry can wait behind its original transaction. Read the
         // immutable receipt before testing current admission eligibility.
         if let Some(replay) = find_deactivation_replay(&transaction, backend, &request).await? {
+            self.commit_operator_replay(transaction, &request.scope, &request.context)
+                .await?;
             return Ok(replay);
         }
+        self.lock_current_operator(&transaction, &request.scope, &request.context)
+            .await?;
         let (current_slug, status, revision) = load_scoped_installation_status(
             &transaction,
             backend,
@@ -119,7 +127,7 @@ impl SeaOrmArtifactInstallationStore {
         }
         if let Some(fence) = &tenant_fence {
             fence
-                .require_changed_selection(&transaction, backend, previous)
+                .require_changed_selection(&transaction, backend, previous, self, None)
                 .await?;
         } else {
             require_dependents_after_change(&transaction, backend, &target_slug, &request.scope)
@@ -141,6 +149,8 @@ impl SeaOrmArtifactInstallationStore {
             )
             .await
             .map_err(|error| ModuleInstallationError::Outbox(error.to_string()))?;
+        self.ensure_operator_at_commit(&transaction, &request.scope, &request.context)
+            .await?;
         transaction
             .commit()
             .await
@@ -169,9 +179,13 @@ impl SeaOrmArtifactInstallationStore {
             .await
             .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
         configure_rls_scope(&transaction, &request.scope).await?;
+        self.lock_operator_identity(&transaction, &request.scope, &request.context)
+            .await?;
         let backend = SupportedBackend::new(transaction.get_database_backend())
             .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
         if let Some(replay) = find_uninstall_replay(&transaction, backend, &request).await? {
+            self.commit_operator_replay(transaction, &request.scope, &request.context)
+                .await?;
             return Ok(replay);
         }
 
@@ -182,6 +196,16 @@ impl SeaOrmArtifactInstallationStore {
             &request.scope,
         )
         .await?;
+        // The host's transaction-bound RBAC recheck also takes the active
+        // composition lock. Acquire it before any slug fence, as activation
+        // and tenant intent do, rather than invert that order during uninstall.
+        if self.operator_authorizer.is_some() {
+            crate::SeaOrmModuleCompositionService::lock_active_snapshot_in_transaction(
+                &transaction,
+            )
+            .await
+            .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
+        }
         acquire_artifact_activation_lock(
             &transaction,
             &ModuleInstallationScope::Platform,
@@ -194,8 +218,12 @@ impl SeaOrmArtifactInstallationStore {
         // A retry can wait behind its original transaction. Read the
         // immutable receipt before testing current admission eligibility.
         if let Some(replay) = find_uninstall_replay(&transaction, backend, &request).await? {
+            self.commit_operator_replay(transaction, &request.scope, &request.context)
+                .await?;
             return Ok(replay);
         }
+        self.lock_current_operator(&transaction, &request.scope, &request.context)
+            .await?;
         let (current_slug, status, revision) = load_scoped_installation_status(
             &transaction,
             backend,
@@ -290,6 +318,8 @@ impl SeaOrmArtifactInstallationStore {
             )
             .await
             .map_err(|error| ModuleInstallationError::Outbox(error.to_string()))?;
+        self.ensure_operator_at_commit(&transaction, &request.scope, &request.context)
+            .await?;
         transaction
             .commit()
             .await

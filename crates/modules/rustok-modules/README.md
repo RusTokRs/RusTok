@@ -271,10 +271,19 @@ digests and cannot change the active composition or an existing intake record.
   does not constrain a tenant-only change, and an existing exact fallback
   can preserve a lock without authorizing new cross-scope admission.
   Inactive uninstall still protects the direct rollback predecessor.
-  Current deployment approval is required at authenticated activation/rollback,
-  but current host authorization for intent/removal that reveals a fallback,
-  cross-replica policy consistency, physical rollout/recovery, observed
-  co-requisite and native policy fences, and PostgreSQL race proof remain open.
+  Authenticated tenant enable/disable, deactivation and inactive uninstall
+  also lock the current direct operator and recheck its deadline at commit.
+  Any newly effective selection (or fresh enable of the effective provider)
+  must match current deployment approval for its exact root and dependency
+  closure, using the execution owner's tenant-effective sandbox policy.
+  Withdrawal without a new provider and inactive uninstall do not require
+  deployment approval. Actor-bound exact receipts remain recoverable under
+  current operator authority; a new first intent write consumes synthetic
+  expected revision 1 by committing revision 2. The current server tenant
+  deployment policy does not authorize a legacy platform fallback; platform
+  approval remains separate. Cross-replica policy consistency, physical
+  rollout/recovery, co-requisite/native policy and wider PostgreSQL races
+  remain open.
 
 - Registry validation gates require exact stage-owned pass events; stale generic remote attempts are retired under the request revision fence. Existing historical pass rows without that proof are not accepted as proof. The upload boundary exposes the exact current attachment generation from the immutable receipt, including same-digest reuploads (migration 000345). All three staging owners and their publication, validation, admission and promotion readers now require the latest committed stage of that exact generation. Author-signature evidence now binds its immutable fingerprint and replay receipt to the exact attachment generation (migration 000346); historical signatures without a generation cannot satisfy current validation, publication or contract assembly. Build-service attestation and platform admission now require the exact attachment and stage revisions, matching immutable OCI identities and receipt fingerprints (migration 000347). Prior admissions remain immutable and published releases select the admitted contract by its recorded evidence digest. Owner-stage pass events and marketplace approval now bind the exact attachment and committed stage revision; a stale or unbound pass projects as blocked and cannot implicitly waive review. Migration 000348 protects immutable staging receipts and the transaction-local approval. Review replay checks current authority and the original approval digest; historical releases remain readable without treating unbound approvals as fresh receipts. Validation job claim/terminal replay identity and runner-download authority still require review.
 

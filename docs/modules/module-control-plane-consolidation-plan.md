@@ -1710,12 +1710,19 @@ rollback without relying on workspace source composition.
   grants and limits). Reject missing or stale policy for new selection;
   require current operator authority for exact receipt recovery even when
   the configuration or executor readiness is unavailable.
+- [x] Fence authenticated tenant intent, deactivation and inactive uninstall
+  through current direct-session/RBAC authority and commit deadline. Bind
+  tenant-intent replay to the original actor and consume the synthetic first
+  CAS precondition. Revalidate newly effective selections and fresh enables
+  against current exact root/closure approval, including the tenant-effective
+  sandbox policy. Withdrawal without a new provider and inactive uninstall
+  remain possible without deployment approval.
 - [ ] Deliver platform-wide and private authenticated registry initial
-  admission, current host policy/credential fencing for tenant intent and
-  removal that can reveal fallback selections, live mounted OCI/verifier/
-  RBAC/CAS and PostgreSQL lock/race evidence. Prove observed activation
-  before claiming production readiness. Real authenticated browser/worker/
-  storage end-to-end proof remains pending.
+  admission and explicit platform fallback serving approval. The current
+  tenant-only host policy rejects legacy platform fallback. Live mounted
+  OCI/verifier/RBAC/CAS and wider PostgreSQL lock/race evidence remain open.
+  Prove observed activation before claiming production readiness. Real
+  authenticated browser/worker/storage end-to-end proof remains pending.
 - [x] Revalidate the exact admitted graph before plain/governed activation and
   both direct and operation-selected rollback. Acquire the active composition
   fence and the root/closure slug fences in canonical order; re-read target

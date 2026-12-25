@@ -739,7 +739,15 @@ mod tests {
             serving.authorize_selection(&artifact, &stale, &allowed),
             Err(ModuleInstallationError::ServingPolicyDenied)
         ));
+        // This deployment configuration approves only tenant-owned releases.
+        // A legacy platform fallback is not implicit tenant serving authority.
         let mut wrong_artifact = artifact.clone();
+        wrong_artifact.scope = ModuleInstallationScope::Platform;
+        assert!(matches!(
+            serving.authorize_selection(&wrong_artifact, &evidence, &allowed),
+            Err(ModuleInstallationError::ServingPolicyDenied)
+        ));
+        wrong_artifact = artifact.clone();
         wrong_artifact.capability_grant_revision = 6;
         assert!(
             serving

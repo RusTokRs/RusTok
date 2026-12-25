@@ -717,7 +717,7 @@ async fn sea_orm_store_persists_scoped_digest_pinned_installation() {
             .await
             .expect("disable tenant artifact")
             .revision,
-        1
+        2
     );
     database.execute_raw(Statement::from_sql_and_values(
         DbBackend::Sqlite,
@@ -736,7 +736,7 @@ async fn sea_orm_store_persists_scoped_digest_pinned_installation() {
             .await
             .expect("free-text reason is audit evidence, not replay identity")
             .revision,
-        1
+        2
     );
     assert_eq!(
         store
@@ -744,7 +744,7 @@ async fn sea_orm_store_persists_scoped_digest_pinned_installation() {
             .await
             .expect("idempotent tenant disable")
             .revision,
-        1
+        2
     );
     database
         .execute_unprepared("DELETE FROM module_static_tenant_lifecycle")
@@ -755,8 +755,8 @@ async fn sea_orm_store_persists_scoped_digest_pinned_installation() {
         .await
         .expect("load disabled tenant lifecycle state");
     assert!(!disabled_tenant_intent.enabled);
-    assert_eq!(disabled_tenant_intent.revision, 1);
-    assert_eq!(disabled_tenant_intent.expected_revision, 1);
+    assert_eq!(disabled_tenant_intent.revision, 2);
+    assert_eq!(disabled_tenant_intent.expected_revision, 2);
     assert!(matches!(
         store
             .enable_artifact_for_tenant(ArtifactTenantEnableRequest {
@@ -772,7 +772,7 @@ async fn sea_orm_store_persists_scoped_digest_pinned_installation() {
     let tenant_enable = ArtifactTenantEnableRequest {
         installation_id: installed.installation_id,
         tenant_id,
-        expected_revision: 1,
+        expected_revision: disabled_tenant_intent.expected_revision,
         context: lifecycle_context(Some(tenant_id)),
         reason: "restore tenant intent".to_string(),
     };
@@ -782,7 +782,7 @@ async fn sea_orm_store_persists_scoped_digest_pinned_installation() {
             .await
             .expect("enable tenant artifact")
             .revision,
-        2
+        3
     );
     assert_eq!(
         store
@@ -790,7 +790,7 @@ async fn sea_orm_store_persists_scoped_digest_pinned_installation() {
             .await
             .expect("idempotent tenant enable")
             .revision,
-        2
+        3
     );
     assert_eq!(
         store
@@ -798,15 +798,15 @@ async fn sea_orm_store_persists_scoped_digest_pinned_installation() {
             .await
             .expect("replay tenant disable after a later enable")
             .revision,
-        1
+        2
     );
     let enabled_tenant_intent = store
         .artifact_tenant_lifecycle_snapshot(installed.installation_id, tenant_id)
         .await
         .expect("load enabled tenant lifecycle state");
     assert!(enabled_tenant_intent.enabled);
-    assert_eq!(enabled_tenant_intent.revision, 2);
-    assert_eq!(enabled_tenant_intent.expected_revision, 2);
+    assert_eq!(enabled_tenant_intent.revision, 3);
+    assert_eq!(enabled_tenant_intent.expected_revision, 3);
     let tenant_disable_outbox = database
         .query_one_raw(Statement::from_string(
             DbBackend::Sqlite,
@@ -939,7 +939,7 @@ async fn sea_orm_store_persists_scoped_digest_pinned_installation() {
             .await
             .expect("replay tenant disable after uninstall")
             .revision,
-        1
+        2
     );
     let uninstall_outbox_count = database
         .query_one_raw(Statement::from_string(

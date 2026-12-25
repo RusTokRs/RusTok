@@ -2664,3 +2664,265 @@ async fn artifact_serving_policy_rechecks_retained_rollback_target() {
         .unwrap();
     assert_eq!(receipt, replay);
 }
+
+#[tokio::test]
+async fn artifact_tenant_intent_and_removal_require_current_operator_and_fallback_policy() {
+    let (db, owner, tenant_id) = dependency_review_fixture().await;
+    let tenant = ModuleInstallationScope::Tenant { tenant_id };
+    let platform = ModuleInstallationScope::Platform;
+    let leaf = admit_selection_fixture(
+        &owner,
+        dependency_review_package("approval_fallback_leaf", 'a', &[]),
+        platform.clone(),
+    )
+    .await;
+    activate_reviewed_fixture(&owner, leaf, platform.clone(), 1).await;
+    let fallback = admit_selection_fixture(
+        &owner,
+        dependency_review_package("approval_fallback_root", 'b', &["approval_fallback_leaf"]),
+        platform.clone(),
+    )
+    .await;
+    activate_reviewed_fixture(&owner, fallback, platform, 1).await;
+    let shadow = admit_selection_fixture(
+        &owner,
+        dependency_review_package("approval_fallback_root", 'c', &[]),
+        tenant.clone(),
+    )
+    .await;
+    activate_reviewed_fixture(&owner, shadow, tenant.clone(), 1).await;
+
+    let no_policy = || crate::ArtifactServingAuthorization {
+        operator: Arc::new(InitialAdmissionTestAuthorizer::default()),
+        policy: None,
+    };
+    let disable = ArtifactTenantDisableRequest {
+        installation_id: shadow,
+        tenant_id,
+        expected_revision: 1,
+        context: lifecycle_context(Some(tenant_id)),
+        reason: "review the fallback".into(),
+    };
+    for authority in [
+        serving_authority(Some("approval_fallback_leaf"), false, false),
+        serving_authority(Some("approval_fallback_root"), false, false),
+        no_policy(),
+    ] {
+        assert!(matches!(
+            owner
+                .authorized_artifact_serving(authority)
+                .disable_artifact_for_tenant(disable.clone())
+                .await,
+            Err(ModuleInstallationError::ServingPolicyDenied)
+        ));
+    }
+    for authority in [
+        serving_authority(None, true, false),
+        serving_authority(None, false, true),
+    ] {
+        assert!(matches!(
+            owner
+                .authorized_artifact_serving(authority)
+                .disable_artifact_for_tenant(disable.clone())
+                .await,
+            Err(ModuleInstallationError::OperatorAuthorizationDenied)
+        ));
+    }
+    assert_eq!(
+        owner
+            .installation()
+            .artifact_tenant_lifecycle_snapshot(shadow, tenant_id)
+            .await
+            .unwrap()
+            .revision,
+        0
+    );
+    let deactivation = ArtifactDeactivationRequest {
+        installation_id: shadow,
+        scope: tenant.clone(),
+        expected_revision: 2,
+        context: lifecycle_context(Some(tenant_id)),
+        reason: "retire reviewed shadow".into(),
+    };
+    assert!(matches!(
+        owner
+            .authorized_artifact_serving(serving_authority(
+                Some("approval_fallback_leaf"),
+                false,
+                false
+            ))
+            .deactivate_artifact(deactivation.clone())
+            .await,
+        Err(ModuleInstallationError::ServingPolicyDenied)
+    ));
+    assert_selection_status(&db, shadow, "active", 2).await;
+    // The execution resolver prefers a tenant-specific platform sandbox
+    // policy. A stale override must not be masked by the approved base row.
+    db.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Sqlite,
+        "INSERT INTO module_artifact_sandbox_policies (installation_id, tenant_id, capability_grant_revision, policy, created_at)
+         SELECT installation_id, ?1, capability_grant_revision + 1, policy, created_at
+         FROM module_artifact_sandbox_policies WHERE installation_id = ?2 AND tenant_id IS NULL",
+        vec![tenant_id.to_string().into(), leaf.to_string().into()],
+    )).await.unwrap();
+    assert!(matches!(
+        owner
+            .authorized_artifact_serving(serving_authority(None, false, false))
+            .disable_artifact_for_tenant(disable.clone())
+            .await,
+        Err(ModuleInstallationError::ServingPolicyDenied)
+    ));
+    db.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Sqlite,
+        "DELETE FROM module_artifact_sandbox_policies WHERE installation_id = ?1 AND tenant_id = ?2",
+        vec![leaf.to_string().into(), tenant_id.to_string().into()],
+    )).await.unwrap();
+    let receipt = owner
+        .authorized_artifact_serving(serving_authority(None, false, false))
+        .disable_artifact_for_tenant(disable.clone())
+        .await
+        .unwrap();
+    assert_eq!(receipt.revision, 2);
+    assert_eq!(
+        owner
+            .authorized_artifact_serving(no_policy())
+            .disable_artifact_for_tenant(disable.clone())
+            .await
+            .unwrap(),
+        receipt
+    );
+    assert!(matches!(
+        owner
+            .authorized_artifact_serving(serving_authority(None, true, false))
+            .disable_artifact_for_tenant(disable.clone())
+            .await,
+        Err(ModuleInstallationError::OperatorAuthorizationDenied)
+    ));
+    let mut foreign_actor = disable.clone();
+    foreign_actor.context.actor_id = Uuid::new_v4();
+    assert!(matches!(
+        owner
+            .authorized_artifact_serving(no_policy())
+            .disable_artifact_for_tenant(foreign_actor)
+            .await,
+        Err(ModuleInstallationError::AdmissionRevisionConflict(_))
+    ));
+    let mut enable = ArtifactTenantEnableRequest {
+        installation_id: shadow,
+        tenant_id,
+        expected_revision: 1,
+        context: lifecycle_context(Some(tenant_id)),
+        reason: "restore shadow".into(),
+    };
+    // A distinct first-review command must not be admitted after revision 1
+    // was consumed by the first write.
+    assert!(matches!(
+        owner
+            .authorized_artifact_serving(serving_authority(None, false, false))
+            .enable_artifact_for_tenant(enable.clone())
+            .await,
+        Err(ModuleInstallationError::AdmissionRevisionConflict(_))
+    ));
+    enable.expected_revision = receipt.revision;
+    assert!(matches!(
+        owner
+            .authorized_artifact_serving(no_policy())
+            .enable_artifact_for_tenant(enable.clone())
+            .await,
+        Err(ModuleInstallationError::ServingPolicyDenied)
+    ));
+    let enabled = owner
+        .authorized_artifact_serving(serving_authority(None, false, false))
+        .enable_artifact_for_tenant(enable)
+        .await
+        .unwrap();
+    assert_eq!(enabled.revision, 3);
+    // A fresh enable of the already-effective selection is not a receipt replay.
+    assert!(matches!(
+        owner
+            .authorized_artifact_serving(no_policy())
+            .enable_artifact_for_tenant(ArtifactTenantEnableRequest {
+                installation_id: shadow,
+                tenant_id,
+                expected_revision: enabled.revision,
+                context: lifecycle_context(Some(tenant_id)),
+                reason: "review current enabled intent".into(),
+            })
+            .await,
+        Err(ModuleInstallationError::ServingPolicyDenied)
+    ));
+    // A tenant may withdraw its unused fallback even with no deployment policy.
+    owner
+        .authorized_artifact_serving(no_policy())
+        .disable_artifact_for_tenant(ArtifactTenantDisableRequest {
+            installation_id: fallback,
+            tenant_id,
+            expected_revision: 1,
+            context: lifecycle_context(Some(tenant_id)),
+            reason: "withdraw inherited fallback".into(),
+        })
+        .await
+        .unwrap();
+    // Removing the only effective provider is safe without a replacement policy.
+    assert!(matches!(
+        owner
+            .authorized_artifact_serving(serving_authority(None, false, true))
+            .deactivate_artifact(deactivation.clone())
+            .await,
+        Err(ModuleInstallationError::OperatorAuthorizationDenied)
+    ));
+    assert_selection_status(&db, shadow, "active", 2).await;
+    let deactivated = owner
+        .authorized_artifact_serving(no_policy())
+        .deactivate_artifact(deactivation.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        owner
+            .authorized_artifact_serving(no_policy())
+            .deactivate_artifact(deactivation)
+            .await
+            .unwrap(),
+        deactivated
+    );
+    let uninstall = ArtifactUninstallRequest {
+        installation_id: shadow,
+        scope: tenant,
+        expected_revision: deactivated.revision,
+        context: lifecycle_context(Some(tenant_id)),
+        reason: "remove inactive installation".into(),
+    };
+    for authority in [
+        serving_authority(None, true, false),
+        serving_authority(None, false, true),
+    ] {
+        assert!(matches!(
+            owner
+                .authorized_artifact_serving(authority)
+                .uninstall_artifact(uninstall.clone())
+                .await,
+            Err(ModuleInstallationError::OperatorAuthorizationDenied)
+        ));
+    }
+    assert_selection_status(&db, shadow, "inactive", deactivated.revision).await;
+    let removed = owner
+        .authorized_artifact_serving(no_policy())
+        .uninstall_artifact(uninstall.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        owner
+            .authorized_artifact_serving(no_policy())
+            .uninstall_artifact(uninstall.clone())
+            .await
+            .unwrap(),
+        removed
+    );
+    assert!(matches!(
+        owner
+            .authorized_artifact_serving(serving_authority(None, true, false))
+            .uninstall_artifact(uninstall)
+            .await,
+        Err(ModuleInstallationError::OperatorAuthorizationDenied)
+    ));
+}
