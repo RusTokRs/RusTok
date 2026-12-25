@@ -236,8 +236,16 @@ The case denies an invalid credential and protected document, signs in the
 real fixture operator, and rechecks the mounted Profile after reload. No
 other client or browser matrix is selected. The CLI requires an explicitly
 prepared loopback host and fixture credentials; dry-run does not start or
-contact a host. Planner and browser runtime evidence are tracked separately
-and are pending.
+contact a host. Planner and browser runtime evidence are tracked separately. [Browser plan run 51834828121](https://github.com/RusTokRs/RusTok/actions/runs/51834828121)
+on `34b9dc721dbe7557881b9a6461aea13645a681f6` passed two exact xtask
+regressions, plan/refusal CLI controls and scoped formatting. Its live job
+also passed selection parity for server and Leptos Admin feature roots;
+actual startup, migration and Chromium results remain pending.
+[Module Plan 51834828152](https://github.com/RusTokRs/RusTok/actions/runs/51834828152),
+[Inventory 51834828097](https://github.com/RusTokRs/RusTok/actions/runs/51834828097),
+[Cargo Graph 51834828069](https://github.com/RusTokRs/RusTok/actions/runs/51834828069)
+and [Database 51834828096](https://github.com/RusTokRs/RusTok/actions/runs/51834828096)
+passed their complete scoped checks on the same revision.
 
 - [ ] Compare clean and incremental elapsed time, peak memory and package
   counts on the same machine and revision. Inspect [server features](../../apps/server/Cargo.toml),
