@@ -103,7 +103,7 @@ fn dependency(workspace: &Value, name: &str, features: &[&str]) -> Result<Value>
 }
 
 fn harness_manifest(workspace: &Value) -> Result<String> {
-    let mut manifest: Value = toml::from_str(
+    let mut manifest: Table = toml::from_str(
         "[workspace]\n[package]\nname = \"scaffold-selected-public-projection\"\nversion = \"0.0.0\"\nedition = \"2024\"\n",
     )?;
     let mut deps = Table::new();
@@ -153,7 +153,7 @@ fn harness_manifest(workspace: &Value) -> Result<String> {
             ])),
         );
     }
-    manifest["dependencies"] = Value::Table(deps);
+    manifest.insert("dependencies".into(), Value::Table(deps));
     if let Some(patches) = workspace.get("patch").and_then(|p| p.get("crates-io")) {
         let mut patches = patches.clone();
         for (_, entry) in patches
@@ -163,7 +163,10 @@ fn harness_manifest(workspace: &Value) -> Result<String> {
         {
             rebase_path(entry);
         }
-        manifest["patch"] = Value::Table(Table::from_iter([("crates-io".into(), patches)]));
+        manifest.insert(
+            "patch".into(),
+            Value::Table(Table::from_iter([("crates-io".into(), patches)])),
+        );
     }
     Ok(toml::to_string_pretty(&manifest)?)
 }
@@ -317,6 +320,18 @@ mod tests {
         assert_eq!(
             dependency(&source, "bar", &["ssr"]).unwrap()["version"].as_str(),
             Some("1.0")
+        );
+        let workspace: Value = toml::from_str(include_str!("../../../../Cargo.toml")).unwrap();
+        let rendered: Value = toml::from_str(&harness_manifest(&workspace).unwrap()).unwrap();
+        let distribution = &rendered["dependencies"]["rustok-distribution"];
+        assert_eq!(distribution["default-features"].as_bool(), Some(false));
+        assert_eq!(
+            distribution["features"].as_array().unwrap(),
+            &[Value::String("mod-scaffold_matrix_projection_api".into())]
+        );
+        assert_eq!(
+            rendered["patch"]["crates-io"]["fluent-bundle"]["path"].as_str(),
+            Some("../ws/crates/utils/fluent-bundle-vendored")
         );
         syn::parse_file(SOURCE).expect("selected projection fixture must be valid Rust");
         syn::parse_file(SUPPORT).expect("selected projection support must be valid Rust");
