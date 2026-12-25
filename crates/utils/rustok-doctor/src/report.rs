@@ -51,30 +51,30 @@ fn is_false(value: &bool) -> bool {
     !*value
 }
 
-pub(crate) fn ast_status(failures: &[AstParseFailure]) -> Vec<String> {
-    if failures.is_empty() {
-        return Vec::new();
-    }
-    let mut lines = vec![if failures.iter().any(|failure| failure.lexical_skipped) {
-        format!(
-            "AST coverage incomplete: {} file version(s) could not be analyzed; lexical checks continued only for admitted source.",
-            failures.len()
-        )
-    } else {
-        format!(
-            "AST coverage incomplete: {} file version(s) could not be parsed; lexical checks continued.",
-            failures.len()
-        )
-    }];
-    lines.extend(failures.iter().map(|failure| {
+// Keep the original failures as the single retained report inventory.
+// Format each status line only when a human-readable writer requests it.
+pub(crate) fn ast_status(failures: &[AstParseFailure]) -> impl Iterator<Item = String> + '_ {
+    let header = (!failures.is_empty()).then(|| {
+        if failures.iter().any(|failure| failure.lexical_skipped) {
+            format!(
+                "AST coverage incomplete: {} file version(s) could not be analyzed; lexical checks continued only for admitted source.",
+                failures.len()
+            )
+        } else {
+            format!(
+                "AST coverage incomplete: {} file version(s) could not be parsed; lexical checks continued.",
+                failures.len()
+            )
+        }
+    });
+    header.into_iter().chain(failures.iter().map(|failure| {
         let phase = if failure.baseline {
             "baseline"
         } else {
             "current"
         };
         format!("- {phase} {:?}: {:?}", failure.file, failure.message)
-    }));
-    lines
+    }))
 }
 
 type GroupKey<'a> = (&'a str, Severity, &'a str);
@@ -667,6 +667,52 @@ mod tests {
         assert!(markdown.contains("(13 occurrence(s))"));
         assert_eq!(markdown.matches("| `source.rs:").count(), 13);
         assert!(markdown.contains("`source.rs:13`"));
+    }
+
+    #[test]
+    fn ast_status_iterates_all_failures_in_original_order() {
+        assert!(ast_status(&[]).next().is_none());
+        let mut failures = [
+            AstParseFailure {
+                file: "old.rs".to_owned(),
+                baseline: true,
+                lexical_skipped: false,
+                message: "line 1: parse failed".to_owned(),
+            },
+            AstParseFailure {
+                file: "new\nfile.rs".to_owned(),
+                baseline: false,
+                lexical_skipped: false,
+                message: "line 2: unexpected token".to_owned(),
+            },
+        ];
+        assert_eq!(
+            ast_status(&failures).collect::<Vec<_>>(),
+            [
+                "AST coverage incomplete: 2 file version(s) could not be parsed; lexical checks continued.",
+                r#"- baseline "old.rs": "line 1: parse failed""#,
+                r#"- current "new\nfile.rs": "line 2: unexpected token""#,
+            ]
+        );
+
+        failures[1].lexical_skipped = true;
+        failures[1].message = "source exceeds limit".to_owned();
+        let mut lines = ast_status(&failures);
+        assert_eq!(
+            lines.next().as_deref(),
+            Some(
+                "AST coverage incomplete: 2 file version(s) could not be analyzed; lexical checks continued only for admitted source."
+            )
+        );
+        assert_eq!(
+            lines.next().as_deref(),
+            Some(r#"- baseline "old.rs": "line 1: parse failed""#)
+        );
+        assert_eq!(
+            lines.next().as_deref(),
+            Some(r#"- current "new\nfile.rs": "source exceeds limit""#)
+        );
+        assert!(lines.next().is_none());
     }
 
     #[test]

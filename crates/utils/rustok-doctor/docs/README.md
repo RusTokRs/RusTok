@@ -864,7 +864,9 @@ preflight is not a lock against concurrent filesystem or index changes.
 Existing destinations must be regular files; dangling output symlinks and multiply linked destinations on Unix are rejected before reports are written. Markdown escapes table separators and display-control characters in source paths and content, while machine-readable reports retain the original values.
 The ordinary text report counts all findings in each pattern/severity/name
 group but retains references only to its first ten displayed examples.
-Markdown continues to include all findings.
+Markdown continues to include all findings. Human-readable AST
+incompleteness details are formatted one line at a time without retaining
+a second list of rendered failure messages.
 Markdown includes the diagnostic message separately from its recommendation,
 with prose escaped for literal display. Text and Markdown use the same control,
 Unicode line/paragraph separator and bidirectional character classification as
