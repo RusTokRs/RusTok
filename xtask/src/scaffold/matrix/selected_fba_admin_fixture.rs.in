@@ -30,10 +30,7 @@ async fn contract(owner: PostgresDatabase, host_db: PostgresDatabase) {
     ready(&service, &actor).await;
     // Replay/record credentials cannot attest delegated user authority.
     for token in ["GRPC_TOKEN", "INDEX_TOKEN"] {
-        assert_eq!(
-            probe(&actor, &setting(token)).await.unwrap_err().kind,
-            PortErrorKind::Forbidden
-        );
+        credential_denied(&actor, &setting(token)).await;
     }
     let host = composition(&host_db);
     let graphql = schema(host.clone());

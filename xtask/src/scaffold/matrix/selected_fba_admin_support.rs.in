@@ -332,7 +332,7 @@ async fn probe(actor: &AuthContext, token: &str) -> Result<(), PortError> {
         "admin-ready",
     )
     .with_claim(Permission::new(Resource::Posts, Action::Read).to_string())
-    .with_deadline(Duration::from_millis(500));
+    .with_deadline(Duration::from_secs(3));
     client
         .execute_admin(
             ctx,
@@ -359,4 +359,28 @@ async fn ready(child: &PostgresChild, actor: &AuthContext) {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     panic!("actual gRPC admin owner did not become ready")
+}
+
+// A just-started process can answer the readiness client before a fresh
+// channel has finished connecting. Only an actual authentication rejection
+// proves credential separation; a transient transport error never does.
+async fn credential_denied(actor: &AuthContext, token: &str) {
+    tokio::time::timeout(Duration::from_secs(12), async {
+        loop {
+            match probe(actor, token).await {
+                Err(error) if error.kind == PortErrorKind::Forbidden => return,
+                Err(error)
+                    if matches!(
+                        error.kind,
+                        PortErrorKind::Timeout | PortErrorKind::Unavailable
+                    ) =>
+                {
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
+                result => panic!("expected credential rejection, got {result:?}"),
+            }
+        }
+    })
+    .await
+    .expect("credential rejection must arrive from the actual owner");
 }
