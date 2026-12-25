@@ -1463,6 +1463,38 @@ suites were run; runtime evidence remains in the targeted CI jobs.
 Refreshed main `43e4b8b52488bae37aa12b5fbc7bf2e8e7ffccf3` had no
 overlap with the affected dependency, owner, workflow or contract files.
 
+## Independent HTTP and key-material adapters (2026-12-25)
+
+- [x] Extend the public fixture proof to distinct external Cargo projects
+  selecting only `axum` or `jwt`, pinning the SDK lock and locale patches.
+  Keep consumer-only HTTP/JOSE libraries in the generated dev manifests;
+  add no utility dependency, production wiring or module identity.
+- [x] Inspect the resolved utility feature set and direct optional
+  dependency edges across all five independent profiles (minimal,
+  Translation, explicit event fallback, Axum and JWT). A transitive
+  foundation library using the same package is not adapter activation.
+- [x] Add an independent router with typed JSON, explicit null and absence,
+  exact header checking, duplicate header/media-type refusal, status
+  mismatch, oversize refusal and redacted diagnostics. Add consumer-chosen
+  RS256 claims and prove the generated key pair can sign/verify, while a
+  different generated public key rejects the same signature.
+- [ ] Record targeted Actions results for the existing Axum response/RSA
+  cases and both new external profiles, including the prior independent
+  minimal, Translation and fallback regressions and exact feature evidence.
+
+This extends the tested pinned checkout recipe without implying
+crates.io publication, full host authentication, owner module admission
+or production signing policy.
+
+Base `98c9dee950a64fb0b8f84409937302e9b1898509`: pinned rustfmt,
+locked workspace no-deps metadata, architecture guard and seven Python
+regressions, remediation dependency/diff gates, workflow YAML/shell/Python
+syntax passed. All five independently generated manifests were resolved
+locally with Cargo metadata only: their lock subsets, adapter direct edges,
+Core fallback state, and absence of any concrete owner runtime matched the
+selected profiles. No Rust runtime tests were run locally; count and
+behavioral proof remain pending the scoped CI invocation.
+
 ## Verification
 
 Run in the agent's checkout. Record revision, features, command, executed

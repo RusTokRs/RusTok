@@ -54,6 +54,13 @@ fluent-syntax = { path = "../RusTok/crates/utils/fluent-syntax-vendored" }
 The consumer provides its own migration, typed requests, port adapter and
 expected results. No stock module needs to be enabled. Add `axum` or `jwt`
 only when the corresponding adapter or RSA fixture material is needed.
+The [external HTTP fixture](tests/external/axum_consumer.rs) supplies its own
+router, request and header/body contracts; the [external key fixture](tests/external/jwt_consumer.rs)
+supplies its own claim format and signing library. Both run from separately
+resolved Cargo projects. Neither profile selects Translation or the
+non-durable event fallback. The dependency check inspects the utility's
+direct optional edges even when a foundation library transitively uses
+the same package.
 Enable `translation` only for a fixture testing the public
 `TranslationTargetProvider` contract. Neither default nor strict fixture
 profiles activate the Translation target contract. The caller provides

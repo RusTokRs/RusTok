@@ -103,6 +103,8 @@
 - `response::axum::collect` (opt-in `axum` feature): bounded stream collection
   against the exact HTTP status, explicit media types and header assertions.
   Enable this test dependency only for a consumer that uses Axum.
+  The external mounted-router contract exercises the public API in a
+  separately resolved Axum-only adapter profile.
 - `response::GraphqlCheck`: accepts a serialized GraphQL envelope from the
   consumer's schema or HTTP host; asserts error counts, codes and paths
   independently from typed data, null and absence. This helper does not mount
@@ -116,6 +118,9 @@
   - The consumer chooses purpose identities, key IDs, document encoding and
     rotation expectations. No fixed ring schema, embedded private keys,
     global signer cache, production wiring or external executable.
+  - A separate external JWT-only profile signs and verifies the consumer's
+    own claims using its own JOSE dev dependency; a different generated key
+    must reject the signature. No signing library is added to the utility.
 - `translation` (opt-in feature): Shared change-feed and text-bound conformance
   assertions for seeded, quiescent public Translation target provider fixtures.
   The base profiles do not activate `rustok-translation-targets`.

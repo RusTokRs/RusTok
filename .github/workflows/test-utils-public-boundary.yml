@@ -51,6 +51,7 @@ jobs:
         run: |
           set -euo pipefail
           cargo fmt -p rustok-test-utils -- --check
+          rustfmt --edition 2024 --check crates/utils/rustok-test-utils/tests/external/*.rs
           python3 -m unittest discover -s scripts/tests -p test_fba_contract_inventory.py
           python3 scripts/architecture_dependency_guard.py
           cargo tree --locked -p rustok-test-utils --all-features -e normal,build --prefix none > "$RUNNER_TEMP/test-utils-dependency-tree.txt"
@@ -134,11 +135,21 @@ jobs:
           set -euo pipefail
           cargo test --locked -p rustok-test-utils --no-default-features --features translation --test translation_contract | tee "$RUNNER_TEMP/translation-contract.log"
           grep -Eq '^test result: ok\. 7 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/translation-contract.log"
+      - name: Public opt-in HTTP and key material contracts
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked -p rustok-test-utils --no-default-features --features axum --test response | tee "$RUNNER_TEMP/axum-contract.log"
+          grep -Eq '^test result: ok\. 7 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/axum-contract.log"
+          cargo test --locked -p rustok-test-utils --no-default-features --features jwt --lib jwt::tests::independent_rsa_key_pairs_are_fresh_and_pem_encoded -- --exact | tee "$RUNNER_TEMP/jwt-library.log"
+          grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/jwt-library.log"
+          cargo test --locked -p rustok-test-utils --no-default-features --features jwt --test key_material | tee "$RUNNER_TEMP/jwt-contract.log"
+          grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/jwt-contract.log"
       - name: Run as an independent Cargo project outside the workspace
         shell: bash
         run: |
           set -euo pipefail
-          for profile in minimal translation fallback; do
+          for profile in minimal translation fallback axum jwt; do
           feature_flags=()
           if test "$profile" = fallback; then feature_flags=(--features test-transport-fallback); fi
           fixture="$(mktemp -d "$RUNNER_TEMP/independent-consumer.XXXXXX")"
@@ -147,10 +158,18 @@ jobs:
             target=translation_contract
           elif test "$profile" = fallback; then
             target=events
+          elif test "$profile" = axum; then
+            target=axum_consumer
+          elif test "$profile" = jwt; then
+            target=jwt_consumer
           else
             target=independent_consumer
           fi
-          cp "crates/utils/rustok-test-utils/tests/$target.rs" "$fixture/tests/$target.rs"
+          if test "$profile" = axum || test "$profile" = jwt; then
+            cp "crates/utils/rustok-test-utils/tests/external/$target.rs" "$fixture/tests/$target.rs"
+          else
+            cp "crates/utils/rustok-test-utils/tests/$target.rs" "$fixture/tests/$target.rs"
+          fi
           if test "$profile" = minimal; then
             cp crates/utils/rustok-test-utils/tests/events.rs "$fixture/tests/events.rs"
           fi
@@ -163,7 +182,8 @@ jobs:
 
           root = pathlib.Path.cwd()
           fixture = pathlib.Path(sys.argv[1])
-          translation = sys.argv[2] == "translation"
+          profile = sys.argv[2]
+          translation = profile == "translation"
           lock = tomllib.loads((root / "Cargo.lock").read_text())
           def pinned(name):
               versions = {p["version"] for p in lock["package"] if p["name"] == name}
@@ -172,24 +192,44 @@ jobs:
           # Cargo ignores [patch] in dependency workspaces. Replicate the
           # two SDK foundation patches used by rustok-api's locale contract.
           patches = tomllib.loads((root / "Cargo.toml").read_text())["patch"]["crates-io"]
-          feature = ', default-features = false, features = ["translation"]' if translation else ""
-          local_features = '[features]\ntest-transport-fallback = ["rustok-test-utils/test-transport-fallback"]\n'
-          extra = (
-              f'rustok-api = {{ path = {json.dumps(str(root / "crates/libs/rustok-api"))} }}\n'
-              f'rustok-translation-targets = {{ path = {json.dumps(str(root / "crates/libs/rustok-translation-targets"))} }}\n'
-              f'async-trait = "{pinned("async-trait")}"\n'
-          ) if translation else (
-              f'rustok-core = {{ path = {json.dumps(str(root / "crates/libs/rustok-core"))} }}\n'
-              f'rustok-events = {{ path = {json.dumps(str(root / "crates/libs/rustok-events"))} }}\n'
+          feature = (
+              f', default-features = false, features = [{json.dumps(profile)}]'
+              if profile in {"translation", "axum", "jwt"} else ""
           )
-          (fixture / "Cargo.toml").write_text(
-              '[package]\nname = "independent-observatory-fixture"\nversion = "0.0.0"\nedition = "2024"\npublish = false\n'
-              '[workspace]\n' + local_features + '[dev-dependencies]\n'
-              f'rustok-test-utils = {{ path = {json.dumps(str(root / "crates/utils/rustok-test-utils"))}{feature} }}\n'
+          local_features = '[features]\ntest-transport-fallback = ["rustok-test-utils/test-transport-fallback"]\n'
+          common = (
               f'sea-orm = {{ version = "{pinned("sea-orm")}", default-features = false, features = ["sqlx-sqlite", "runtime-tokio-rustls"] }}\n'
               f'tokio = {{ version = "{pinned("tokio")}", features = ["macros", "rt"] }}\n'
               f'uuid = {{ version = "{pinned("uuid")}", features = ["v4", "serde"] }}\n'
               f'serde_json = "{pinned("serde_json")}"\n'
+          )
+          if translation:
+              extra = common + (
+                  f'rustok-api = {{ path = {json.dumps(str(root / "crates/libs/rustok-api"))} }}\n'
+                  f'rustok-translation-targets = {{ path = {json.dumps(str(root / "crates/libs/rustok-translation-targets"))} }}\n'
+                  f'async-trait = "{pinned("async-trait")}"\n'
+              )
+          elif profile == "axum":
+              extra = (
+                  f'axum = "{pinned("axum")}"\n'
+                  f'tower = {{ version = "{pinned("tower")}", features = ["util"] }}\n'
+                  f'tokio = {{ version = "{pinned("tokio")}", features = ["macros", "rt"] }}\n'
+                  f'serde_json = "{pinned("serde_json")}"\n'
+              )
+          elif profile == "jwt":
+              extra = (
+                  f'jsonwebtoken = {{ version = "{pinned("jsonwebtoken")}", features = ["aws_lc_rs"] }}\n'
+                  f'serde = {{ version = "{pinned("serde")}", features = ["derive"] }}\n'
+              )
+          else:
+              extra = common + (
+                  f'rustok-core = {{ path = {json.dumps(str(root / "crates/libs/rustok-core"))} }}\n'
+                  f'rustok-events = {{ path = {json.dumps(str(root / "crates/libs/rustok-events"))} }}\n'
+              )
+          (fixture / "Cargo.toml").write_text(
+              '[package]\nname = "independent-observatory-fixture"\nversion = "0.0.0"\nedition = "2024"\npublish = false\n'
+              '[workspace]\n' + local_features + '[dev-dependencies]\n'
+              f'rustok-test-utils = {{ path = {json.dumps(str(root / "crates/utils/rustok-test-utils"))}{feature} }}\n'
               + extra + '[patch.crates-io]\n'
               + "".join(f'{name} = {{ path = {json.dumps(str(root / patches[name]["path"]))} }}\n'
                         for name in ("fluent-bundle", "fluent-syntax"))
@@ -207,8 +247,9 @@ jobs:
 
           root = pathlib.Path.cwd()
           fixture = pathlib.Path(sys.argv[1])
-          translation = sys.argv[2] == "translation"
-          fallback = sys.argv[2] == "fallback"
+          profile = sys.argv[2]
+          translation = profile == "translation"
+          fallback = profile == "fallback"
           def entries(path):
               return tomllib.loads(path.read_text())["package"]
           allowed = {(p["name"], p["version"], p.get("source")) for p in entries(root / "Cargo.lock")}
@@ -218,10 +259,26 @@ jobs:
           graph = json.loads((fixture / "metadata.json").read_text())
           names = {package["name"] for package in graph["packages"]}
           assert ("rustok-translation-targets" in names) == translation, names
-          nodes = {node["id"]: node["features"] for node in graph["resolve"]["nodes"]}
+          nodes = {node["id"]: node for node in graph["resolve"]["nodes"]}
+          packages = {package["id"]: package["name"] for package in graph["packages"]}
           for package in graph["packages"]:
               if package["name"] in {"rustok-test-utils", "rustok-core"}:
-                  assert ("test-transport-fallback" in nodes[package["id"]]) == fallback, package["name"]
+                  assert ("test-transport-fallback" in nodes[package["id"]]["features"]) == fallback, package["name"]
+              if package["name"] == "rustok-test-utils":
+                  node = nodes[package["id"]]
+                  direct = {packages[dep["pkg"]] for dep in node["deps"]}
+                  # Check direct adapter edges, not package-name absence:
+                  # a foundational transitive dependency can use the same library.
+                  for adapter, dependencies in {
+                      "translation": {"rustok-translation-targets"},
+                      "axum": {"axum"},
+                      "jwt": {"aws-lc-rs", "pem"},
+                  }.items():
+                      selected = adapter == profile
+                      assert (adapter in node["features"]) == selected, (profile, adapter, node["features"])
+                      for dependency in dependencies:
+                          assert (dependency in direct) == selected, (profile, dependency, direct)
+                  print(f"Public adapter edges for {profile}: {sorted(direct)}")
           print(f"Independent selected profile: {sys.argv[2]}; Core fallback={fallback}.")
           for package in graph["packages"]:
               path = pathlib.Path(package["manifest_path"])
@@ -240,6 +297,11 @@ jobs:
           elif test "$profile" = fallback; then
             CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target" cargo test --locked --manifest-path "$fixture/Cargo.toml" "${feature_flags[@]}" --test events mock_transactional_fallback_matches_requested_feature -- --exact | tee "$RUNNER_TEMP/independent-fallback.log"
             grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/independent-fallback.log"
+          elif test "$profile" = axum || test "$profile" = jwt; then
+            expected=1
+            if test "$profile" = axum; then expected=3; fi
+            CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target" cargo test --locked --manifest-path "$fixture/Cargo.toml" --test "$target" | tee "$RUNNER_TEMP/independent-$profile.log"
+            grep -Eq "^test result: ok\. $expected passed; 0 failed; 0 ignored;" "$RUNNER_TEMP/independent-$profile.log"
           else
             CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target" cargo test --locked --manifest-path "$fixture/Cargo.toml" --test events mock_transactional_fallback_matches_requested_feature -- --exact | tee "$RUNNER_TEMP/independent-default-events.log"
             grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/independent-default-events.log"
