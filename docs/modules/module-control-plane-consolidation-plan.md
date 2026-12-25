@@ -1691,6 +1691,18 @@ rollback without relying on workspace source composition.
   evidence is checked for consistency; the host's currently selected trust
   and capability policy, traffic/work fences, and PostgreSQL races remain
   separate production proof.
+- [x] Preserve exact transitive artifact dependencies on deactivation,
+  uninstall and tenant intent changes. Check the prospective selection under
+  the shared slug fence, including platform dependents and tenant-effective
+  fallback. Tenant intent and tenant deactivation lock both candidate graph
+  closures in canonical order and re-read their active identities after
+  receipt replay. A newly exposed candidate must still have its exact
+  effective graph; an enabled dependent cannot lose its locked provider.
+  Existing exact fallback is permitted without authorizing new cross-scope
+  admission. Uninstall retains the direct rollback-predecessor protection.
+  This is the owner artifact-graph boundary, not proof of the wider
+  native/co-requisite policy, current host authorization, physical cutover,
+  or PostgreSQL multi-replica behavior.
 - [x] Produce stable human/machine conflict explanations without exposing
   library-specific types as the public API. The owner error returns a canonical
   `DEPENDENCY_CONFLICT` code, stable message, and sorted involved root slugs;

@@ -1057,7 +1057,8 @@ Graph revisions must fit the positive signed integer persisted range.
 The installation root may not appear in its own transitive lock graph;
 installation decoding uses the same validator as admission and execution.
 These structural checks do not replace current catalog trust/admission
-evidence. Production resolution-provider composition remains pending.
+evidence. The owner review and installer factory are wired; the authorized
+server-host initial admission entry remains pending.
 Every required artifact must match the policy's installation/graph/capability
 facts and active observed assignment on the same node and reconciliation
 revision. The owner checks the observed-head revision before and after the
@@ -1075,7 +1076,17 @@ remain outstanding.
 The active installation resolver chooses the effective tenant/platform scope by
 slug before checking release identity, including when the two scopes have
 selected different versions. Disabled and uninstalled installations do not
-participate; an ambiguous winning scope fails closed. The single and batched
+participate; an ambiguous winning scope fails closed. Artifact tenant intent
+and tenant deactivation now lock the union of both active candidate graphs
+and recheck their active identities before changing selection. An enabled or
+revealed candidate must match the frozen dependency graph in that tenant's
+effective selection. Reverse dependency checks cover exact transitive locks;
+platform deactivation also checks affected tenant dependencies, and inactive
+uninstall retains the rollback-predecessor fence. A compatible existing
+fallback may retain the exact locked identity, but new admission still uses
+the exact requested scope. Owner status/intent, dependency guard, receipt,
+generation and outbox remain transactional. This is not a native/co-requisite
+policy or live node-readiness proof. The single and batched
 resolvers use the same selection. The multi-chunk read is not a repeatable-read
 snapshot and needs further transactional fencing. Lifecycle-hook dispatch also
 uses this resolver, so a hook targeting a shadowed release fails closed; its

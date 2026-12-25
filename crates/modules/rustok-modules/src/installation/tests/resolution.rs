@@ -1752,3 +1752,294 @@ async fn selection_dependency_denies_quarantine_after_admission() {
     ));
     assert_selection_status(&db, root, "admitted", 1).await;
 }
+
+#[tokio::test]
+async fn selection_dependency_tenant_intent_preserves_transitive_graph_and_replay() {
+    let (db, owner, tenant_id) = dependency_review_fixture().await;
+    let scope = ModuleInstallationScope::Platform;
+    let store = owner.installation();
+    let mut ids = Vec::new();
+    for (slug, digest, dependencies) in [
+        ("intent_leaf", 'a', &[][..]),
+        ("intent_middle", 'b', &["intent_leaf"][..]),
+        ("intent_root", 'c', &["intent_middle"][..]),
+    ] {
+        let id = admit_selection_fixture(
+            &owner,
+            dependency_review_package(slug, digest, dependencies),
+            scope.clone(),
+        )
+        .await;
+        activate_reviewed_fixture(&owner, id, scope.clone(), 1).await;
+        ids.push(id);
+    }
+    let [leaf, middle, root] = ids.as_slice() else {
+        panic!("fixture graph")
+    };
+    let disable = |id| ArtifactTenantDisableRequest {
+        installation_id: id,
+        tenant_id,
+        expected_revision: 1,
+        context: lifecycle_context(Some(tenant_id)),
+        reason: "disable fixture".into(),
+    };
+    let leaf_disable = disable(*leaf);
+    assert!(matches!(
+        store
+            .disable_artifact_for_tenant(leaf_disable.clone())
+            .await,
+        Err(ModuleInstallationError::AdmissionRevisionConflict(_))
+    ));
+    assert_eq!(
+        store
+            .artifact_tenant_lifecycle_snapshot(*leaf, tenant_id)
+            .await
+            .unwrap()
+            .revision,
+        0
+    );
+    let rejected = db.query_one_raw(Statement::from_string(
+        DbBackend::Sqlite,
+        "SELECT (SELECT COUNT(*) FROM module_artifact_tenant_lifecycle_operations) AS operations, (SELECT COUNT(*) FROM sys_events WHERE event_type = 'module.artifact.tenant_disabled') AS events",
+    )).await.unwrap().unwrap();
+    assert_eq!(rejected.try_get::<i64>("", "operations").unwrap(), 0);
+    assert_eq!(rejected.try_get::<i64>("", "events").unwrap(), 0);
+    let root_disable = disable(*root);
+    let root_disabled = store
+        .disable_artifact_for_tenant(root_disable.clone())
+        .await
+        .unwrap();
+    // The still-enabled middle independently protects the leaf.
+    assert!(
+        store
+            .disable_artifact_for_tenant(leaf_disable.clone())
+            .await
+            .is_err()
+    );
+    let middle_disabled = store
+        .disable_artifact_for_tenant(disable(*middle))
+        .await
+        .unwrap();
+    let leaf_disabled = store
+        .disable_artifact_for_tenant(leaf_disable.clone())
+        .await
+        .unwrap();
+
+    let enable = |installation_id, expected_revision| ArtifactTenantEnableRequest {
+        installation_id,
+        tenant_id,
+        expected_revision,
+        context: lifecycle_context(Some(tenant_id)),
+        reason: "enable fixture".into(),
+    };
+    let root_enable = enable(*root, root_disabled.revision);
+    assert!(matches!(
+        store.enable_artifact_for_tenant(root_enable.clone()).await,
+        Err(ModuleInstallationError::AdmissionRevisionConflict(_))
+    ));
+    assert!(
+        !store
+            .artifact_tenant_lifecycle_snapshot(*root, tenant_id)
+            .await
+            .unwrap()
+            .enabled
+    );
+    store
+        .enable_artifact_for_tenant(enable(*leaf, leaf_disabled.revision))
+        .await
+        .unwrap();
+    store
+        .enable_artifact_for_tenant(enable(*middle, middle_disabled.revision))
+        .await
+        .unwrap();
+    let restored = store
+        .enable_artifact_for_tenant(root_enable.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        store.enable_artifact_for_tenant(root_enable).await.unwrap(),
+        restored
+    );
+    assert_eq!(
+        store
+            .disable_artifact_for_tenant(root_disable)
+            .await
+            .unwrap(),
+        root_disabled
+    );
+    assert_eq!(
+        store
+            .disable_artifact_for_tenant(leaf_disable)
+            .await
+            .unwrap(),
+        leaf_disabled
+    );
+    assert!(
+        store
+            .artifact_tenant_lifecycle_snapshot(*leaf, tenant_id)
+            .await
+            .unwrap()
+            .enabled
+    );
+    let committed = db.query_one_raw(Statement::from_string(
+        DbBackend::Sqlite,
+        "SELECT (SELECT COUNT(*) FROM module_artifact_tenant_lifecycle_operations) AS operations, (SELECT COUNT(*) FROM sys_events WHERE event_type = 'module.artifact.tenant_disabled') AS disabled, (SELECT COUNT(*) FROM sys_events WHERE event_type = 'module.artifact.tenant_enabled') AS enabled",
+    )).await.unwrap().unwrap();
+    assert_eq!(committed.try_get::<i64>("", "operations").unwrap(), 6);
+    assert_eq!(committed.try_get::<i64>("", "disabled").unwrap(), 3);
+    assert_eq!(committed.try_get::<i64>("", "enabled").unwrap(), 3);
+    assert_selection_status(&db, *leaf, "active", 2).await;
+    assert_selection_status(&db, *root, "active", 2).await;
+}
+
+#[tokio::test]
+async fn selection_dependency_removal_preserves_exact_tenant_fallback() {
+    let (db, owner, tenant_id) = dependency_review_fixture().await;
+    let platform = ModuleInstallationScope::Platform;
+    let tenant = ModuleInstallationScope::Tenant { tenant_id };
+    let store = owner.installation();
+    let package = dependency_review_package("fallback_leaf", 'a', &[]);
+    let global = admit_selection_fixture(&owner, package.clone(), platform.clone()).await;
+    activate_reviewed_fixture(&owner, global, platform.clone(), 1).await;
+    let local = admit_selection_fixture(&owner, package, tenant.clone()).await;
+    activate_reviewed_fixture(&owner, local, tenant.clone(), 1).await;
+    let parent = admit_selection_fixture(
+        &owner,
+        dependency_review_package("fallback_parent", 'b', &["fallback_leaf"]),
+        tenant.clone(),
+    )
+    .await;
+    activate_reviewed_fixture(&owner, parent, tenant.clone(), 1).await;
+
+    // Removing the local provider can expose an existing byte/manifest-identical
+    // platform provider. The subsequent platform removal cannot strand the tenant.
+    let deactivate =
+        |installation_id, scope: ModuleInstallationScope, tenant_id| ArtifactDeactivationRequest {
+            installation_id,
+            scope,
+            expected_revision: 2,
+            context: lifecycle_context(tenant_id),
+            reason: "remove selection".into(),
+        };
+    // A tenant-local exact provider remains selected when the platform copy
+    // is retired. Do not block unrelated consumers of the same release.
+    let retired = store
+        .deactivate_artifact(deactivate(global, platform.clone(), None))
+        .await
+        .unwrap();
+    let restored =
+        activate_reviewed_fixture(&owner, global, platform.clone(), retired.revision).await;
+    let local_request = deactivate(local, tenant.clone(), Some(tenant_id));
+    let local_result = store
+        .deactivate_artifact(local_request.clone())
+        .await
+        .unwrap();
+    let global_request = ArtifactDeactivationRequest {
+        expected_revision: restored.installation_revision,
+        ..deactivate(global, platform.clone(), None)
+    };
+    assert!(matches!(
+        store.deactivate_artifact(global_request.clone()).await,
+        Err(ModuleInstallationError::AdmissionRevisionConflict(_))
+    ));
+    assert_selection_status(&db, global, "active", restored.installation_revision).await;
+    assert_eq!(
+        store.deactivate_artifact(local_request).await.unwrap(),
+        local_result
+    );
+    // Uninstalling the inactive local installation does not remove the exact
+    // active platform fallback. It is not a rollback predecessor.
+    let uninstall = ArtifactUninstallRequest {
+        installation_id: local,
+        scope: tenant.clone(),
+        expected_revision: local_result.revision,
+        context: lifecycle_context(Some(tenant_id)),
+        reason: "remove inactive selection".into(),
+    };
+    let removed = store.uninstall_artifact(uninstall.clone()).await.unwrap();
+    assert_eq!(store.uninstall_artifact(uninstall).await.unwrap(), removed);
+    store
+        .deactivate_artifact(deactivate(parent, tenant, Some(tenant_id)))
+        .await
+        .unwrap();
+    store.deactivate_artifact(global_request).await.unwrap();
+    assert_selection_status(&db, global, "inactive", restored.installation_revision + 1).await;
+}
+
+#[tokio::test]
+async fn selection_dependency_tenant_fallback_must_have_current_outgoing_graph() {
+    let (db, owner, tenant_id) = dependency_review_fixture().await;
+    let platform = ModuleInstallationScope::Platform;
+    let tenant = ModuleInstallationScope::Tenant { tenant_id };
+    let store = owner.installation();
+    let leaf = admit_selection_fixture(
+        &owner,
+        dependency_review_package("reveal_leaf", 'a', &[]),
+        platform.clone(),
+    )
+    .await;
+    activate_reviewed_fixture(&owner, leaf, platform.clone(), 1).await;
+    let fallback = admit_selection_fixture(
+        &owner,
+        dependency_review_package("reveal_root", 'b', &["reveal_leaf"]),
+        platform.clone(),
+    )
+    .await;
+    activate_reviewed_fixture(&owner, fallback, platform, 1).await;
+    let shadow = admit_selection_fixture(
+        &owner,
+        dependency_review_package("reveal_root", 'c', &[]),
+        tenant.clone(),
+    )
+    .await;
+    activate_reviewed_fixture(&owner, shadow, tenant.clone(), 1).await;
+    let disable = |installation_id| ArtifactTenantDisableRequest {
+        installation_id,
+        tenant_id,
+        expected_revision: 1,
+        context: lifecycle_context(Some(tenant_id)),
+        reason: "disable selection".into(),
+    };
+    let disabled = store
+        .disable_artifact_for_tenant(disable(leaf))
+        .await
+        .unwrap();
+    let reveal = disable(shadow);
+    assert!(matches!(
+        store.disable_artifact_for_tenant(reveal.clone()).await,
+        Err(ModuleInstallationError::AdmissionRevisionConflict(_))
+    ));
+    let deactivate = ArtifactDeactivationRequest {
+        installation_id: shadow,
+        scope: tenant,
+        expected_revision: 2,
+        context: lifecycle_context(Some(tenant_id)),
+        reason: "retire shadow".into(),
+    };
+    assert!(matches!(
+        store.deactivate_artifact(deactivate.clone()).await,
+        Err(ModuleInstallationError::AdmissionRevisionConflict(_))
+    ));
+    assert_selection_status(&db, shadow, "active", 2).await;
+    assert_eq!(
+        store
+            .artifact_tenant_lifecycle_snapshot(shadow, tenant_id)
+            .await
+            .unwrap()
+            .revision,
+        0
+    );
+    store
+        .enable_artifact_for_tenant(ArtifactTenantEnableRequest {
+            installation_id: leaf,
+            tenant_id,
+            expected_revision: disabled.revision,
+            context: lifecycle_context(Some(tenant_id)),
+            reason: "restore fallback graph".into(),
+        })
+        .await
+        .unwrap();
+    store.disable_artifact_for_tenant(reveal).await.unwrap();
+    store.deactivate_artifact(deactivate).await.unwrap();
+    assert_selection_status(&db, fallback, "active", 2).await;
+}

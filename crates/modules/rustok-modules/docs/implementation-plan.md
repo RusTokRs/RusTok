@@ -2910,9 +2910,35 @@ were intentionally not run.
   lock, including platform dependents and legacy tenant fallbacks; unaffected
   enabled tenant-local exact providers are retained. Ordinary yanking does
   not revoke an already-admitted serving release. The host's current policy
-  selection, full lifecycle/tenant-effective conflict set (including disable,
-  deactivation and uninstall), observed recovery and PostgreSQL race proof
-  remain open before live initial-install admission.
+  selection, observed recovery, broader native/co-requisite policy and
+  PostgreSQL race proof remain open before live initial-install admission.
+  Tenant lifecycle and removal now share the exact lock graph reverse
+  dependency check. Deactivation checks the prospective active selection
+  transactionally, and uninstall retains the active rollback-predecessor
+  fence without confusing inactive and current installations of a slug.
+  Tenant enable/disable and deactivation acquire the union of the immutable
+  tenant/platform candidate graph fences before the intent/status write;
+  re-read the candidate identities after receipt replay and before mutation;
+  validate an exposed or enabled candidate's exact effective dependency
+  closure; and reject changed selections that invalidate any enabled
+  dependent. Rejected provisional writes roll back with their receipt,
+  generation and outbox; disabled or shadowed dependents do not constrain
+  tenant-only changes. Existing exact effective fallback is not authorization
+  for cross-scope new admission.
+  Removal and tenant-intent follow-up (2026-12-25, initial base
+  `7139c878`): 68 selected dependency, resolver, installation and registry
+  authority tests passed, including the three new SQLite regressions.
+  One PostgreSQL selection-generation test was ignored without a database
+  fixture. After merging the non-overlapping Settings changes at
+  `9a738486`, the selected installation, dependency, resolver and security
+  filters passed 74 tests (four PostgreSQL-only tests ignored). The six
+  selection regressions also passed separately on that base. The three
+  control-plane source guards and the strict rustok-modules all-target
+  remediation gate passed. Manual caller/diff inspection was used because
+  no usable codegraph index was available. The regression boundary includes
+  exact fallback preservation, unaffected tenant-local providers, blocked
+  removal, denied reveal of a stale outgoing graph, rollback of provisional
+  intent/receipt/outbox writes, and idempotent receipt replay.
   Selection fence follow-up (2026-12-25, base `98c9dee9`): 65 selected
   dependency, resolver, installation and registry authority tests passed,
   including three new SQLite regressions for activation, both rollback

@@ -107,54 +107,6 @@ pub(super) fn decode_installed_descriptor(
         .ok_or_else(|| ModuleInstallationError::AdmissionRevisionConflict(error_message.into()))
 }
 
-pub(super) async fn ensure_no_active_dependents(
-    transaction: &DatabaseTransaction,
-    backend: SupportedBackend,
-    installation_id: Uuid,
-    scope: &ModuleInstallationScope,
-    target_slug: &str,
-    action: &str,
-) -> Result<(), ModuleInstallationError> {
-    let (scope_kind, tenant_id) = scope_kind_and_optional_tenant(scope);
-    let scope_predicate = installation_scope_predicate(backend, 2, 3);
-    let dependents = transaction
-        .query_all_raw(Statement::from_sql_and_values(
-            backend.db_backend(),
-            format!(
-                "SELECT installation.slug, installation.version, installation.payload_digest, \
-                 admission.payload_digest AS admission_payload_digest, \
-                 CAST(installation.descriptor AS TEXT) AS descriptor \
-                 FROM module_artifact_installations installation \
-                 JOIN module_artifact_admissions admission ON admission.installation_id = installation.installation_id \
-                 WHERE installation.installation_id <> {} AND {scope_predicate} AND admission.status = 'active'",
-                backend.placeholder(1),
-            ),
-            vec![
-                backend.uuid_value(installation_id),
-                scope_kind.into(),
-                backend.optional_uuid_value(tenant_id),
-            ],
-        ))
-        .await
-        .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
-    for dependent in dependents {
-        let descriptor = decode_installed_descriptor(
-            &dependent,
-            "active dependent descriptor does not match its persisted identity",
-        )?;
-        if descriptor
-            .dependencies
-            .iter()
-            .any(|dependency| dependency.slug == target_slug)
-        {
-            return Err(ModuleInstallationError::AdmissionRevisionConflict(format!(
-                "{action} is blocked by an active dependent in the same scope"
-            )));
-        }
-    }
-    Ok(())
-}
-
 pub(super) fn expected_media_types_for(kind: ArtifactPayloadKind) -> &'static str {
     match kind {
         ArtifactPayloadKind::Rhai => {

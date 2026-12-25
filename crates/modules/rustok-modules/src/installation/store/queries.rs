@@ -425,6 +425,42 @@ pub(crate) async fn resolve_active_many_in_transaction(
     Ok(results)
 }
 
+/// Effective winner by slug, before comparing any expected release identity.
+pub(super) async fn load_effective_artifact_for_slug_on(
+    transaction: &DatabaseTransaction,
+    tenant_id: Uuid,
+    slug: &str,
+) -> Result<Option<InstalledModuleArtifact>, ArtifactInstallationResolveError> {
+    let backend = SupportedBackend::new(transaction.get_database_backend())
+        .map_err(|error| ArtifactInstallationResolveError::Store(error.to_string()))?;
+    let rows = load_active_candidate_rows(transaction, tenant_id, Some(&[slug])).await?;
+    let selection = crate::installation_selection::select_projection_rows(rows)
+        .map_err(|error| ArtifactInstallationResolveError::Invariant(error.to_string()))?;
+    if selection.ambiguous_count != 0 || selection.rows.len() > 1 {
+        return Err(ArtifactInstallationResolveError::Invariant(
+            "ambiguous active artifact selection".into(),
+        ));
+    }
+    selection
+        .rows
+        .first()
+        .map(|row| {
+            let release = ArtifactReleaseRef {
+                slug: row.try_get("", "slug").map_err(|error| {
+                    ArtifactInstallationResolveError::Invariant(error.to_string())
+                })?,
+                version: row.try_get("", "version").map_err(|error| {
+                    ArtifactInstallationResolveError::Invariant(error.to_string())
+                })?,
+                digest: row.try_get("", "payload_digest").map_err(|error| {
+                    ArtifactInstallationResolveError::Invariant(error.to_string())
+                })?,
+            };
+            decode_installed_artifact_row(row, backend, &release)
+        })
+        .transpose()
+}
+
 /// Shared active-candidate query for exact resolution and whole-catalog policy.
 async fn load_active_candidate_rows(
     transaction: &DatabaseTransaction,
