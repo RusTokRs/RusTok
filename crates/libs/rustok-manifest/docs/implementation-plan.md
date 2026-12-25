@@ -38,7 +38,9 @@ passed 8/8 tests and `manifest_tests` passed 11/11. The library passed
   selector regressions, the seven-profile Admin test and scoped formatting.
   The worker now checks package facts from the materialized CAS source before
   feature admission; [run 51823838837](https://github.com/RusTokRs/RusTok/actions/runs/51823838837)
-  passed both exact workspace regressions, with a formatting rerun pending.
+  passed both exact workspace regressions. [Run 51824819397](https://github.com/RusTokRs/RusTok/actions/runs/51824819397)
+  on `a5b57e6e0dd98d44b9efad38f4cdbf649a2191f2` passed both regressions
+  and scoped worker formatting.
   Host native candidate preflight now checks all selected package facts,
   including owners disabled by tenant defaults; [host CI](../../../../.github/workflows/native-host-package-admission.yml)
   is pending. No build dispatch or installed release evidence is implied.
