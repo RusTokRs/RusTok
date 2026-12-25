@@ -230,31 +230,98 @@ pub struct GraphqlCheck<'a> {
 }
 
 impl<'a> GraphqlCheck<'a> {
-    /// Requires a response object containing data, errors, or both.
-    /// Error messages are structurally validated but never printed.
+    /// Checks a single GraphQL response envelope (not a multipart stream).
+    /// An error list, when present, must be nonempty. A missing or null
+    /// data entry requires errors. Metadata is structurally checked, not printed.
     pub fn new(operation: &'static str, response: &'a Value) -> Result<Self, ResponseError> {
         let object = response
             .as_object()
             .ok_or_else(|| error(operation, "invalid GraphQL envelope", None))?;
-        let errors = match object.get("errors") {
-            None => &[][..],
-            Some(Value::Array(errors))
-                if errors
-                    .iter()
-                    .all(|e| e.get("message").is_some_and(Value::is_string)) =>
-            {
-                errors.as_slice()
-            }
-            Some(_) => return Err(error(operation, "invalid GraphQL errors", Some("/errors"))),
-        };
-        if !object.contains_key("data") && errors.is_empty() {
-            return Err(error(operation, "missing GraphQL data and errors", None));
+        if object
+            .keys()
+            .any(|key| !matches!(key.as_str(), "data" | "errors" | "extensions"))
+        {
+            return Err(error(operation, "unexpected GraphQL response member", None));
         }
         if object
-            .get("data")
-            .is_some_and(|data| !data.is_null() && !data.is_object())
+            .get("extensions")
+            .is_some_and(|value| !value.is_object())
         {
-            return Err(error(operation, "invalid GraphQL data", Some("/data")));
+            return Err(error(
+                operation,
+                "invalid GraphQL extensions",
+                Some("/extensions"),
+            ));
+        }
+        let errors = match object.get("errors") {
+            None => &[][..],
+            Some(Value::Array(errors)) if !errors.is_empty() => errors.as_slice(),
+            Some(_) => return Err(error(operation, "invalid GraphQL errors", Some("/errors"))),
+        };
+        for entry in errors {
+            if !entry.get("message").is_some_and(Value::is_string) {
+                return Err(error(
+                    operation,
+                    "invalid GraphQL error message",
+                    Some("/errors/message"),
+                ));
+            }
+            if entry
+                .get("extensions")
+                .is_some_and(|value| !value.is_object())
+            {
+                return Err(error(
+                    operation,
+                    "invalid GraphQL error extensions",
+                    Some("/errors/extensions"),
+                ));
+            }
+            if entry.get("path").is_some_and(|value| {
+                !value.as_array().is_some_and(|segments| {
+                    !segments.is_empty()
+                        && segments.iter().all(|segment| {
+                            segment.as_str().is_some_and(|name| !name.is_empty())
+                                || segment.as_u64().is_some()
+                        })
+                })
+            }) {
+                return Err(error(
+                    operation,
+                    "invalid GraphQL error path",
+                    Some("/errors/path"),
+                ));
+            }
+            if entry.get("locations").is_some_and(|value| {
+                !value.as_array().is_some_and(|locations| {
+                    locations.iter().all(|location| {
+                        ["line", "column"].into_iter().all(|key| {
+                            location
+                                .get(key)
+                                .and_then(Value::as_u64)
+                                .is_some_and(|number| number > 0)
+                        })
+                    })
+                })
+            }) {
+                return Err(error(
+                    operation,
+                    "invalid GraphQL error locations",
+                    Some("/errors/locations"),
+                ));
+            }
+        }
+        match object.get("data") {
+            None | Some(Value::Null) if errors.is_empty() => {
+                return Err(error(
+                    operation,
+                    "missing or null GraphQL data without errors",
+                    Some("/data"),
+                ));
+            }
+            Some(data) if !data.is_null() && !data.is_object() => {
+                return Err(error(operation, "invalid GraphQL data", Some("/data")));
+            }
+            _ => {}
         }
         Ok(Self {
             operation,

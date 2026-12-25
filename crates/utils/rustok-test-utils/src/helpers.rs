@@ -108,6 +108,7 @@ macro_rules! assert_error_type {
 }
 
 /// Asserts that a result is Ok and returns the value.
+/// Failure does not format the error or require it to implement Debug.
 ///
 /// # Example
 ///
@@ -127,12 +128,13 @@ macro_rules! assert_ok {
     ($result:expr) => {
         match $result {
             Ok(v) => v,
-            Err(e) => panic!("Expected Ok, got Err: {:?}", e),
+            Err(_) => panic!("Expected Ok, got Err"),
         }
     };
 }
 
 /// Asserts that a result is Err and returns the error.
+/// Failure does not format the success value or require it to implement Debug.
 ///
 /// # Example
 ///
@@ -152,7 +154,7 @@ macro_rules! assert_err {
     ($result:expr) => {
         match $result {
             Err(e) => e,
-            Ok(v) => panic!("Expected Err, got Ok: {:?}", v),
+            Ok(_) => panic!("Expected Err, got Ok"),
         }
     };
 }
@@ -226,13 +228,10 @@ pub fn unique_test_id(prefix: &str) -> String {
 /// use rustok_test_utils::helpers::unique_email;
 ///
 /// let email = unique_email();
-/// // email might be "test-550e8400@example.com"
+/// // email has a complete compact UUID suffix
 /// ```
 pub fn unique_email() -> String {
-    format!(
-        "test-{}@example.com",
-        Uuid::new_v4().to_string().split('-').next().unwrap()
-    )
+    format!("test-{}@example.com", Uuid::new_v4().simple())
 }
 
 /// Generates a unique slug for testing.
@@ -243,14 +242,10 @@ pub fn unique_email() -> String {
 /// use rustok_test_utils::helpers::unique_slug;
 ///
 /// let slug = unique_slug("post");
-/// // slug might be "post-550e8400"
+/// // slug has a complete compact UUID suffix
 /// ```
 pub fn unique_slug(prefix: &str) -> String {
-    format!(
-        "{}-{}",
-        prefix,
-        Uuid::new_v4().to_string().split('-').next().unwrap()
-    )
+    format!("{}-{}", prefix, Uuid::new_v4().simple())
 }
 
 /// Creates a test JSON payload.

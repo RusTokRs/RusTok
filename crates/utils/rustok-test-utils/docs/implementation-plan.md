@@ -1818,6 +1818,62 @@ historical evidence. Four exact Rust invocations and one targeted compilation
 passed in the final retry, with no failure, ignored or zero-match case.
 No full host suite, Iggy integration suite, or unselected owner tests claimed.
 
+## Adversarial public SDK correctness review (2026-12-25)
+
+The user requested deeper behavioral verification, not new stock-module
+fixtures. Reopen the public surface in scoped slices. Prior exact delivery
+evidence is historical; passing existing tests is not a global defect-free
+claim. Check failure/admission, boundaries, resource and concurrency
+ownership, false-success controls, redaction and independent consumer usage.
+
+### Slice A: malformed response, identity and call recorder failures
+
+- [x] Inspect all direct consumers of public result assertions, UUID slug/email
+  helpers, GraphqlCheck and ExpectedCalls. Fix the four source-confirmed
+  defects: raw Debug of failed assertion values, truncated 32-bit random
+  suffix collision risk, malformed GraphQL success (empty error lists,
+  null data without errors and invalid metadata), and escaped/poisoned call
+  recorder behavior following panic or failed teardown.
+- [x] Add deterministic negative controls and real concurrent calls: full UUID
+  shape (not a probabilistic collision run), opaque typed values and redacted
+  failed macros, malformed versus valid partial/error-only envelopes, closure
+  on unwind, typed poison refusal, non-poisoning teardown, and exactly one
+  response consumed by eight simultaneous callers.
+- [ ] Verify the exact new shared/public cases, six independent profiles and
+  selected existing GraphQL (Blog), typed-port (Digital Keys) and slug
+  (Commerce) owner cases through scoped GitHub Actions. No workspace suite.
+
+Base `2cc26c5cf30c0eace50e34ff5b98a54e5aa4c7ad`, refreshed
+`83c7ee5341c8e148d38b9e2aca90cb6302541948` with no affected paths changed:
+pinned scoped
+rustfmt, locked no-deps metadata, seven Python architecture regressions,
+dependency and remediation guards, diff, YAML and Bash syntax passed.
+The GraphQL structural contract follows the
+[September 2025 specification](https://spec.graphql.org/September2025/#sec-Response).
+No local Rust test is claimed; the seven new public regressions and real
+consumer compatibility require exact CI evidence.
+
+### Further slices (not yet claimed)
+
+- [ ] Response/identity follow-up: ambiguous JSON members, pointer evaluation
+  on arrays/noncontainers, invalid MIME/header shapes, byte/time boundaries,
+  context authority and fixture diagnostics. Use adversarial/mutation controls,
+  not merely successful examples.
+- [ ] Call/event follow-up: concurrent closure/admission linearization,
+  lock failure and reentrancy boundaries, recorder capacity/ordering,
+  cancellation and stale handles; actual owner transaction effects.
+- [ ] SQLite and PostgreSQL/child supervision: exclusive acquisition,
+  partial creation, caller cancellation at each await, late pool/child work,
+  timeout/overflow, cleanup failure, registered sessions, operator recovery;
+  use disposable real PostgreSQL and process negative controls.
+- [ ] Optional adapters: Translation cursor/identity/progress and typed
+  validation integrity; RSA generation/negative key admission and diagnostics;
+  external projects with their own schema and request/response types.
+- [ ] Reconcile public docs and actual exports, and publish exact CI evidence
+  per checked profile and all remaining limitations. Expand facilities only
+  when an owner-neutral missing capability has a demonstrated consumer need.
+
+
 ## Verification
 
 Run in the agent's checkout. Record revision, features, command, executed

@@ -45,3 +45,81 @@ async fn isolated_recorders_model_timeout_cancellation_and_stable_retry_identity
     first.finish().unwrap();
     second.finish().unwrap();
 }
+
+#[test]
+fn escaped_recorder_is_closed_when_owner_unwinds() {
+    let mut escaped = None;
+    let unwind = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let owner = ExpectedCalls::new("fixture", [(1, 42)]);
+        escaped = Some(owner.recorder());
+        panic!("synthetic owner failure");
+    }));
+    assert!(unwind.is_err());
+    let rejection = escaped.unwrap().take(&1).unwrap_err();
+    assert_eq!(rejection.remaining(), 1);
+    assert_eq!(rejection.unexpected(), 1);
+    assert!(!rejection.is_poisoned());
+}
+
+#[test]
+fn failed_teardown_does_not_poison_escaped_handles() {
+    let owner = ExpectedCalls::new("fixture", [(1, 42)]);
+    let recorder = owner.recorder();
+    assert!(std::panic::catch_unwind(|| drop(owner)).is_err());
+    let rejection = recorder.take(&1).unwrap_err();
+    assert_eq!(rejection.remaining(), 1);
+    assert!(!rejection.is_poisoned());
+}
+
+#[test]
+fn poisoned_comparison_fails_closed_with_typed_diagnostics() {
+    #[derive(Debug)]
+    struct PanickingKey;
+    impl PartialEq for PanickingKey {
+        fn eq(&self, _: &Self) -> bool {
+            panic!("synthetic comparison panic");
+        }
+    }
+    let owner = ExpectedCalls::new("fixture", [(PanickingKey, 42)]);
+    let recorder = owner.recorder();
+    assert!(std::panic::catch_unwind(|| recorder.take(&PanickingKey)).is_err());
+    let rejected = recorder.take(&PanickingKey).unwrap_err();
+    assert!(rejected.is_poisoned());
+    assert_eq!(rejected.remaining(), 1);
+    let finish = owner.finish().unwrap_err();
+    assert!(finish.is_poisoned());
+    assert_eq!(finish.unexpected(), 1);
+    assert!(finish.to_string().contains("recorder state poisoned"));
+}
+
+#[test]
+fn concurrent_handles_consume_each_required_response_only_once() {
+    use std::sync::{Arc, Barrier};
+    let owner = ExpectedCalls::new("fixture", [(1, 42)]);
+    let barrier = Arc::new(Barrier::new(8));
+    let workers = (0..8)
+        .map(|_| {
+            let recorder = owner.recorder();
+            let barrier = Arc::clone(&barrier);
+            std::thread::spawn(move || {
+                barrier.wait();
+                recorder.take(&1)
+            })
+        })
+        .collect::<Vec<_>>();
+    let results = workers
+        .into_iter()
+        .map(|thread| thread.join().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        results
+            .iter()
+            .filter(|result| matches!(result, Ok(42)))
+            .count(),
+        1
+    );
+    let error = owner.finish().unwrap_err();
+    assert_eq!(error.remaining(), 0);
+    assert_eq!(error.unexpected(), 7);
+    assert!(!error.is_poisoned());
+}

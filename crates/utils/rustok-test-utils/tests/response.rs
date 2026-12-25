@@ -292,3 +292,78 @@ async fn mounted_adapter_rejects_invalid_json_and_stream_failures() {
         None,
     );
 }
+
+#[test]
+fn malformed_graphql_envelopes_cannot_claim_no_errors() {
+    use rustok_test_utils::response::GraphqlCheck;
+    use serde_json::json;
+    for (envelope, assertion, path) in [
+        (
+            json!({"data":{"ok":true},"errors":[]}),
+            "invalid GraphQL errors",
+            Some("/errors"),
+        ),
+        (
+            json!({"data":null}),
+            "missing or null GraphQL data without errors",
+            Some("/data"),
+        ),
+        (
+            json!({"extensions":{"extra":"SYNTHETIC_SECRET"}}),
+            "missing or null GraphQL data without errors",
+            Some("/data"),
+        ),
+        (
+            json!({"data":{"ok":true},"extensions":"SYNTHETIC_SECRET"}),
+            "invalid GraphQL extensions",
+            Some("/extensions"),
+        ),
+        (
+            json!({"data":{"ok":true},"unexpected":"SYNTHETIC_SECRET"}),
+            "unexpected GraphQL response member",
+            None,
+        ),
+        (
+            json!({"errors":[{"message": "SYNTHETIC_SECRET", "extensions": 42}]}),
+            "invalid GraphQL error extensions",
+            Some("/errors/extensions"),
+        ),
+        (
+            json!({"errors":[{"message":"SYNTHETIC_SECRET","path":["result",-1]}]}),
+            "invalid GraphQL error path",
+            Some("/errors/path"),
+        ),
+        (
+            json!({"errors":[{"message":"SYNTHETIC_SECRET","path":["result",true]}]}),
+            "invalid GraphQL error path",
+            Some("/errors/path"),
+        ),
+        (
+            json!({"errors":[{"message":"SYNTHETIC_SECRET","locations":[{"line":0,"column":1}]}]}),
+            "invalid GraphQL error locations",
+            Some("/errors/locations"),
+        ),
+        (
+            json!({"errors":[{"message":42}]}),
+            "invalid GraphQL error message",
+            Some("/errors/message"),
+        ),
+    ] {
+        failure(
+            GraphqlCheck::new("edit post", &envelope)
+                .err()
+                .expect("invalid envelope"),
+            assertion,
+            path,
+        );
+    }
+    for envelope in [
+        json!({"errors":[{"message":"denied","extensions":{"code":"DENIED"}}]}),
+        json!({"data":null,"errors":[{"message":"failed","path":["result",0],"locations":[{"line":1,"column":2}]}]}),
+        json!({"data":{"result":null},"errors":[{"message":"failed","path":["result"]}],"extensions":{"trace":"opaque"}}),
+    ] {
+        let check = GraphqlCheck::new("edit post", &envelope).unwrap();
+        check.assert_error_count(1).unwrap();
+        assert!(check.assert_no_errors().is_err());
+    }
+}

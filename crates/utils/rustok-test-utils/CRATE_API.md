@@ -78,7 +78,10 @@
 - `calls::ExpectedCalls`: owner-local port expectations, exact typed input
   and per-call result, shared cloneable recorder and fixture-local teardown.
   Unmatched calls fail before yielding a result; unused required expectations
-  and ignored unmatched calls fail at teardown. Repeated identical inputs
+  and ignored unmatched calls fail at teardown. Closing/dropping the owner
+  closes escaped handles even during unwinding. A poisoned recorder fails
+  closed with a typed redacted error; `remaining()`, `unexpected()` and
+  `is_poisoned()` expose counts/state without formatting consumer data. Repeated identical inputs
   consume expectations in order. Never treats a matched call as a durable
   effect or intercepts clients that were not injected with the recorder.
 - The default feature set is empty. Unsupported transactional writes reject
@@ -122,9 +125,12 @@
   Enable this test dependency only for a consumer that uses Axum.
   The external mounted-router contract exercises the public API in a
   separately resolved Axum-only adapter profile.
-- `response::GraphqlCheck`: accepts a serialized GraphQL envelope from the
-  consumer's schema or HTTP host; asserts error counts, codes and paths
-  independently from typed data, null and absence. This helper does not mount
+- `response::GraphqlCheck`: accepts a serialized single GraphQL envelope from
+  the consumer's schema or HTTP host; validates response members, nonempty
+  errors when present, missing/null data only with errors, and error metadata
+  shape before assertions (see [GraphQL response contract](https://spec.graphql.org/September2025/#sec-Response)).
+  Asserts error counts, codes and paths independently from typed data,
+  null and absence. This helper does not mount
   a schema or host and does not establish authentication coverage.
 - `fixtures`: Builder patterns for shared identity and tenancy values.
   - `UserFixture`: Creates test users (`admin`, `super_admin`, `customer`, `manager`).
@@ -151,9 +157,9 @@
     tests still stage real concurrent transactions and verify late commits.
 - `helpers`: Security context generators, test IDs, and assertion macros.
   - `super_admin_context()`, `admin_context()`, `manager_context()`, `customer_context()`, `user_context(role, id)`
-  - `unique_test_id()`, `unique_email()`, `unique_slug()`
+  - `unique_test_id()`, `unique_email()`, `unique_slug()`: full UUID v4 suffixes, not truncated random prefixes. The consumer owns domain length constraints; TenantFixture also uses the complete UUID for its default slug.
   - `wait_for(timeout, interval, condition)`
-  - Macros: `assert_ok!`, `assert_err!`, `assert_error_type!`, `assert_permission_scope!`, `with_roles!`
+  - Macros: `assert_ok!`, `assert_err!`, `assert_error_type!`, `assert_permission_scope!`. Result assertions return typed payloads without imposing Debug or printing unexpected values. `with_roles` is an async function.
 
 ---
 

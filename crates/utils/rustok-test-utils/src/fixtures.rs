@@ -194,7 +194,7 @@ impl TenantFixture {
         Self {
             id,
             name: "Test Tenant".to_string(),
-            slug: format!("tenant-{}", id.to_string().split('-').next().unwrap()),
+            slug: format!("tenant-{}", id.simple()),
             status: "active".to_string(),
             settings: serde_json::json!({}),
             created_at: Utc::now(),

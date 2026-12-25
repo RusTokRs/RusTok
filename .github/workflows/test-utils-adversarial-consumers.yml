@@ -1,0 +1,68 @@
+name: Adversarial public SDK consumers
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "crates/utils/rustok-test-utils/src/calls.rs"
+      - "crates/utils/rustok-test-utils/src/helpers.rs"
+      - "crates/utils/rustok-test-utils/src/fixtures.rs"
+      - "crates/utils/rustok-test-utils/src/response.rs"
+      - ".github/workflows/test-utils-adversarial-consumers.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-utils-adversarial-consumers-${{ github.sha }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+  SQLX_OFFLINE: true
+  RUSTFLAGS: "-Dwarnings"
+
+jobs:
+  consumer:
+    name: Exact public SDK consumer (${{ matrix.package }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - package: rustok-blog
+            target: --test post_edit_transport
+            test: graphql_edit_replays_and_distinguishes_durable_rejection_from_unconfirmed_errors
+          - package: rustok-digital-key
+            target: --lib
+            test: controllers::tests::bridge_router_bounds_receipt_and_delivery_to_the_authenticated_oauth_client
+          - package: rustok-commerce
+            target: --test catalog_service_test
+            test: test_create_product_success
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Assert exact checked-out SHA
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: "1.100.1"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          shared-key: test-utils-adversarial-${{ matrix.package }}
+      - name: Execute exact consumer contract
+        shell: bash
+        env:
+          PACKAGE: ${{ matrix.package }}
+          TARGET: ${{ matrix.target }}
+          TEST: ${{ matrix.test }}
+        run: |
+          set -euo pipefail
+          cargo test --locked -p "$PACKAGE" $TARGET "$TEST" -- --exact | tee "$RUNNER_TEMP/selected.log"
+          grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/selected.log"

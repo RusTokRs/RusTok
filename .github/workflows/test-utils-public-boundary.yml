@@ -144,6 +144,13 @@ jobs:
           grep -F 'test events::tests::rejected_publication_trace_does_not_format_payload ... ok' "$RUNNER_TEMP/public-contracts.log"
           grep -F 'test public_event_recorder_debug_redacts_payloads_and_identities ... ok' "$RUNNER_TEMP/public-contracts.log"
           grep -F 'test strict_fixture_rejects_transaction_fallback_even_when_enabled ... ok' "$RUNNER_TEMP/public-contracts.log"
+          grep -F 'test result_assertions_do_not_format_payloads_and_preserve_types ... ok' "$RUNNER_TEMP/public-contracts.log"
+          grep -F 'test generated_identity_suffixes_preserve_full_uuid_randomness ... ok' "$RUNNER_TEMP/public-contracts.log"
+          grep -F 'test malformed_graphql_envelopes_cannot_claim_no_errors ... ok' "$RUNNER_TEMP/public-contracts.log"
+          grep -F 'test escaped_recorder_is_closed_when_owner_unwinds ... ok' "$RUNNER_TEMP/public-contracts.log"
+          grep -F 'test failed_teardown_does_not_poison_escaped_handles ... ok' "$RUNNER_TEMP/public-contracts.log"
+          grep -F 'test poisoned_comparison_fails_closed_with_typed_diagnostics ... ok' "$RUNNER_TEMP/public-contracts.log"
+          grep -F 'test concurrent_handles_consume_each_required_response_only_once ... ok' "$RUNNER_TEMP/public-contracts.log"
       - name: Public opt-in Translation provider conformance
         shell: bash
         run: |
@@ -155,7 +162,7 @@ jobs:
         run: |
           set -euo pipefail
           cargo test --locked -p rustok-test-utils --no-default-features --features axum --test response | tee "$RUNNER_TEMP/axum-contract.log"
-          grep -Eq '^test result: ok\. 7 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/axum-contract.log"
+          grep -Eq '^test result: ok\. 8 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/axum-contract.log"
           cargo test --locked -p rustok-test-utils --no-default-features --features jwt --lib jwt::tests::independent_rsa_key_pairs_are_fresh_and_pem_encoded -- --exact | tee "$RUNNER_TEMP/jwt-library.log"
           grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/jwt-library.log"
           cargo test --locked -p rustok-test-utils --no-default-features --features jwt --test key_material | tee "$RUNNER_TEMP/jwt-contract.log"

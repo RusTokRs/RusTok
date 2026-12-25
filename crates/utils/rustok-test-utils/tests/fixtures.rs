@@ -282,3 +282,56 @@ fn actor_permissions_are_request_snapshots_not_ambient_grants() {
             .contains(&permission)
     );
 }
+
+#[test]
+fn result_assertions_do_not_format_payloads_and_preserve_types() {
+    use rustok_test_utils::{assert_err, assert_ok};
+
+    struct Opaque(u32);
+    let value = assert_ok!(Ok::<_, Opaque>(Opaque(17)));
+    assert_eq!(value.0, 17);
+    let error = assert_err!(Err::<Opaque, _>(Opaque(23)));
+    assert_eq!(error.0, 23);
+
+    let failures = [
+        std::panic::catch_unwind(|| {
+            assert_ok!(Err::<(), _>("SYNTHETIC_SECRET"));
+        }),
+        std::panic::catch_unwind(|| {
+            assert_err!(Ok::<_, ()>("SYNTHETIC_SECRET"));
+        }),
+    ];
+    for failure in failures {
+        let payload = failure.unwrap_err();
+        let message = payload
+            .downcast_ref::<&str>()
+            .copied()
+            .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+            .expect("static assertion failure");
+        assert!(message.contains("Expected"));
+        assert!(!message.contains("SYNTHETIC_SECRET"));
+    }
+}
+
+#[test]
+fn generated_identity_suffixes_preserve_full_uuid_randomness() {
+    use rustok_test_utils::{fixtures::TenantFixture, unique_email, unique_slug};
+
+    // A shape check, not a probabilistic collision test: truncation to the
+    // former eight hexadecimal digits must fail deterministically.
+    let email = unique_email();
+    let email_suffix = email
+        .strip_prefix("test-")
+        .unwrap()
+        .strip_suffix("@example.com")
+        .unwrap();
+    let slug = unique_slug("independent");
+    let slug_suffix = slug.strip_prefix("independent-").unwrap();
+    let tenant = TenantFixture::new().build();
+    let tenant_suffix = tenant.slug.strip_prefix("tenant-").unwrap();
+    for suffix in [email_suffix, slug_suffix, tenant_suffix] {
+        assert_eq!(suffix.len(), 32);
+        assert_eq!(Uuid::parse_str(suffix).unwrap().get_version_num(), 4);
+    }
+    assert_eq!(Uuid::parse_str(tenant_suffix).unwrap(), tenant.id);
+}
