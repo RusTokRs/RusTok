@@ -1783,6 +1783,17 @@ regressions, dependency and remediation gate, Category Flex donor source
 contract, Events host storage/admission source contract, and workflow YAML
 and Bash syntax passed. No local Rust tests were run.
 
+The [second composed writer run 51779297214](https://github.com/RusTokRs/RusTok/actions/runs/51779297214)
+on `6fede777c64ab30fa29319201bc47a1622cadbc0` passed both Events
+publisher invocations (one passed, zero failed, zero ignored in each profile)
+and the strict `mod-flex,mod-taxonomy` host library build. The minimal host
+now reports only one remaining compiler diagnostic: `TransactionTrait`
+was still imported even though its sole `DatabaseConnection::begin` caller
+was gated with the Flex write adapter. Gate that import alongside
+`ActiveModelTrait` in `34a4fd20fbad8d8b835774eb3f84b229ac6f354c`.
+No lint setting, dependency, tested behavior, or admission contract changes.
+Retry the exact host tests; final verification remains open.
+
 ## Verification
 
 Run in the agent's checkout. Record revision, features, command, executed
