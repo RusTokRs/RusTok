@@ -1902,6 +1902,25 @@ execution is claimed. The wire contracts reference
 The exact semantic acceptance policies are intentionally strict for test
 assertions; caller-parsed JSON cannot recover erased duplicate-member evidence.
 
+The [first Slice B public run 51788696604](https://github.com/RusTokRs/RusTok/actions/runs/51788696604)
+on `24d35c271eb807f9abc5a2ebbd9c2e510acad412` stopped in the parallel
+library suite (34 passed, one failed) when the older thread-local tracing
+test captured no required rejection message. The unchanged Core trace
+still logs only the canonical event type. The three exact
+[owner cases 51788696596](https://github.com/RusTokRs/RusTok/actions/runs/51788696596)
+all passed (one each, zero failed or ignored). Move the trace regression to a
+dedicated integration-test process owning the global subscriber, eliminating
+parallel suite callsite/dispatcher interference. Require the message and
+canonical type in the same observed event, no captured payload, exact
+rejection and recorder counts; execute it once in the ordinary target set
+and twice more in fresh processes. No logger/runtime semantics or exposure
+policy changes. The final Slice B public acceptance remains open until the
+entire exact retry passes. Base
+`24d35c271eb807f9abc5a2ebbd9c2e510acad412` refreshed unchanged; scoped
+pinned formatting, locked metadata, seven Python architecture regressions,
+relocation-aware staged remediation/dependency gate and YAML/Bash syntax
+passed. No local Rust tests executed.
+
 ### Further slices (not yet claimed)
 - [ ] Call/event follow-up: concurrent closure/admission linearization,
   lock failure and reentrancy boundaries, recorder capacity/ordering,
@@ -1926,7 +1945,7 @@ unavailable service leaves the corresponding check open.
 
 | When | Scoped checks |
 | --- | --- |
-| Shared crate | `cargo test --locked -p rustok-test-utils --lib --test contract_surface`, then `cargo test --locked -p rustok-test-utils --doc`. Include new integration targets explicitly: `--test response --test fixtures --test events --test calls`. |
+| Shared crate | `cargo test --locked -p rustok-test-utils --lib --test contract_surface`, then `cargo test --locked -p rustok-test-utils --doc`. Include new integration targets explicitly: `--test response --test fixtures --test events --test event_trace --test calls`. |
 | Feature isolation | `cargo test --locked -p rustok-test-utils --lib --features jwt`. Compare the default and opt-in dependency graphs. |
 | SQLite baseline | `cargo test --locked -p rustok-test-utils --lib test_setup_test_db -- --include-ignored`. After resolving the skip, require it in the ordinary run. |
 | Blog | `cargo test --locked -p rustok-blog --test post_edit_transport` |

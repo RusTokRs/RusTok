@@ -137,11 +137,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          cargo test --locked -p rustok-test-utils --no-default-features --lib --test contract_surface --test independent_consumer --test fixtures --test events --test calls --test response | tee "$RUNNER_TEMP/public-contracts.log"
+          cargo test --locked -p rustok-test-utils --no-default-features --lib --test contract_surface --test independent_consumer --test fixtures --test events --test event_trace --test calls --test response | tee "$RUNNER_TEMP/public-contracts.log"
           grep -F 'test independent_consumer_supplies_its_own_schema_requests_and_expectations ... ok' "$RUNNER_TEMP/public-contracts.log"
           grep -F 'test mock_transactional_fallback_matches_requested_feature ... ok' "$RUNNER_TEMP/public-contracts.log"
           grep -F 'test events::tests::debug_does_not_wait_for_busy_or_poisoned_recorders ... ok' "$RUNNER_TEMP/public-contracts.log"
-          grep -F 'test events::tests::rejected_publication_trace_does_not_format_payload ... ok' "$RUNNER_TEMP/public-contracts.log"
+          grep -F 'test rejected_publication_trace_does_not_format_payload ... ok' "$RUNNER_TEMP/public-contracts.log"
           grep -F 'test public_event_recorder_debug_redacts_payloads_and_identities ... ok' "$RUNNER_TEMP/public-contracts.log"
           grep -F 'test strict_fixture_rejects_transaction_fallback_even_when_enabled ... ok' "$RUNNER_TEMP/public-contracts.log"
           grep -F 'test result_assertions_do_not_format_payloads_and_preserve_types ... ok' "$RUNNER_TEMP/public-contracts.log"
@@ -160,6 +160,14 @@ jobs:
           grep -F 'test initial_predicate_cannot_return_success_after_nonzero_deadline - should panic ... ok' "$RUNNER_TEMP/public-contracts.log"
           grep -F 'test later_predicate_cannot_return_success_after_deadline ... ok' "$RUNNER_TEMP/public-contracts.log"
           grep -F 'test empty_role_matrix_is_not_a_successful_test - should panic ... ok' "$RUNNER_TEMP/public-contracts.log"
+      - name: Repeat dedicated tracing rejection proof in fresh test processes
+        shell: bash
+        run: |
+          set -euo pipefail
+          for attempt in 1 2; do
+            cargo test --locked -p rustok-test-utils --no-default-features --test event_trace rejected_publication_trace_does_not_format_payload -- --exact | tee "$RUNNER_TEMP/event-trace-$attempt.log"
+            grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/event-trace-$attempt.log"
+          done
       - name: Public opt-in Translation provider conformance
         shell: bash
         run: |
