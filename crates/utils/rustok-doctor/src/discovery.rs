@@ -22,13 +22,13 @@ const MAX_GIT_STDOUT_BYTES: usize = 32 * 1024 * 1024;
 const MAX_GIT_STDERR_BYTES: usize = 1024 * 1024;
 
 #[derive(Debug)]
-enum GitCommandFailure {
+enum CommandFailure {
     Unavailable(String),
     Exited(String),
     Operational(String),
 }
 
-impl GitCommandFailure {
+impl CommandFailure {
     fn message(self) -> String {
         match self {
             Self::Unavailable(message) | Self::Exited(message) | Self::Operational(message) => {
@@ -38,7 +38,12 @@ impl GitCommandFailure {
     }
 }
 
-fn bounded_git_stream(mut input: impl Read, name: &str, limit: usize) -> Result<Vec<u8>, String> {
+fn bounded_command_stream(
+    mut input: impl Read,
+    label: &str,
+    name: &str,
+    limit: usize,
+) -> Result<Vec<u8>, String> {
     let mut output = Vec::new();
     let mut buffer = [0u8; 16 * 1024];
     loop {
@@ -46,44 +51,46 @@ fn bounded_git_stream(mut input: impl Read, name: &str, limit: usize) -> Result<
             Ok(0) => return Ok(output),
             Ok(count) => count,
             Err(error) if error.kind() == ErrorKind::Interrupted => continue,
-            Err(error) => return Err(format!("cannot read git {name}: {error}")),
+            Err(error) => return Err(format!("cannot read {label} {name}: {error}")),
         };
         if count > limit - output.len() {
-            return Err(format!("git {name} exceeds {limit} byte limit"));
+            return Err(format!("{label} {name} exceeds {limit} byte limit"));
         }
         let needed = output.len() + count;
         if needed > output.capacity() {
             let capacity = needed.max(output.capacity().saturating_mul(2)).min(limit);
             output
                 .try_reserve_exact(capacity - output.len())
-                .map_err(|error| format!("cannot reserve git {name}: {error}"))?;
+                .map_err(|error| format!("cannot reserve {label} {name}: {error}"))?;
         }
         output.extend_from_slice(&buffer[..count]);
     }
 }
 
-fn capture_git_command(
+fn capture_command(
     command: &mut Command,
+    label: &str,
     stdout_limit: usize,
     stderr_limit: usize,
-) -> Result<std::process::Output, GitCommandFailure> {
+) -> Result<std::process::Output, CommandFailure> {
     let mut child = command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|error| {
-            let message = format!("cannot run git: {error}");
+            let message = format!("cannot run {label}: {error}");
             if error.kind() == ErrorKind::NotFound {
-                GitCommandFailure::Unavailable(message)
+                CommandFailure::Unavailable(message)
             } else {
-                GitCommandFailure::Operational(message)
+                CommandFailure::Operational(message)
             }
         })?;
     let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
-        return Err(GitCommandFailure::Operational(with_cleanup_context(
-            "missing Git command output pipe".to_owned(),
-            stop_git_child(&mut child),
+        return Err(CommandFailure::Operational(with_command_cleanup_context(
+            format!("missing {label} command output pipe"),
+            stop_command_child(&mut child, label),
+            label,
         )));
     };
     // Drain both streams concurrently. Either reader can report overflow
@@ -101,11 +108,11 @@ fn capture_git_command(
         for (index, (name, limit, pipe)) in pipes.into_iter().enumerate() {
             let sender = sender.clone();
             match std::thread::Builder::new().spawn_scoped(scope, move || {
-                sender.send((index, bounded_git_stream(pipe, name, limit)))
+                sender.send((index, bounded_command_stream(pipe, label, name, limit)))
             }) {
                 Ok(worker) => workers.push(worker),
                 Err(error) => {
-                    failure = Some(format!("cannot start git {name} capture: {error}"));
+                    failure = Some(format!("cannot start {label} {name} capture: {error}"));
                     break;
                 }
             }
@@ -121,7 +128,7 @@ fn capture_git_command(
                         break;
                     }
                     Err(error) => {
-                        failure = Some(format!("Git output capture ended early: {error}"));
+                        failure = Some(format!("{label} output capture ended early: {error}"));
                         break;
                     }
                 }
@@ -129,17 +136,22 @@ fn capture_git_command(
         }
         let stopped = failure.is_some();
         if let Some(error) = failure.take() {
-            failure = Some(with_cleanup_context(error, stop_git_child(&mut child)));
+            failure = Some(with_command_cleanup_context(
+                error,
+                stop_command_child(&mut child, label),
+                label,
+            ));
         }
         for worker in workers {
             match worker.join() {
                 Ok(Ok(())) => {}
                 Ok(Err(error)) => {
-                    failure
-                        .get_or_insert_with(|| format!("Git output capture result lost: {error}"));
+                    failure.get_or_insert_with(|| {
+                        format!("{label} output capture result lost: {error}")
+                    });
                 }
                 Err(_) => {
-                    failure.get_or_insert_with(|| "Git output capture panicked".to_owned());
+                    failure.get_or_insert_with(|| format!("{label} output capture panicked"));
                 }
             }
         }
@@ -147,22 +159,28 @@ fn capture_git_command(
             return Err(if stopped {
                 error
             } else {
-                with_cleanup_context(error, stop_git_child(&mut child))
+                with_command_cleanup_context(
+                    error,
+                    stop_command_child(&mut child, label),
+                    label,
+                )
             });
         }
         let [Some(stdout), Some(stderr)] = captures else {
-            return Err(with_cleanup_context(
-                "Git output capture was incomplete".to_owned(),
-                stop_git_child(&mut child),
+            return Err(with_command_cleanup_context(
+                format!("{label} output capture was incomplete"),
+                stop_command_child(&mut child, label),
+                label,
             ));
         };
         Ok((stdout, stderr))
     })
-    .map_err(GitCommandFailure::Operational)?;
+    .map_err(CommandFailure::Operational)?;
     let status = child.wait().map_err(|error| {
-        GitCommandFailure::Operational(with_cleanup_context(
-            format!("cannot wait for git: {error}"),
-            stop_git_child(&mut child),
+        CommandFailure::Operational(with_command_cleanup_context(
+            format!("cannot wait for {label}: {error}"),
+            stop_command_child(&mut child, label),
+            label,
         ))
     })?;
     Ok(std::process::Output {
@@ -172,14 +190,15 @@ fn capture_git_command(
     })
 }
 
-fn run_git(root: &Path, args: &[impl AsRef<OsStr>]) -> Result<Vec<u8>, GitCommandFailure> {
-    let output = capture_git_command(
+fn run_git(root: &Path, args: &[impl AsRef<OsStr>]) -> Result<Vec<u8>, CommandFailure> {
+    let output = capture_command(
         Command::new("git").current_dir(root).args(args),
+        "git",
         MAX_GIT_STDOUT_BYTES,
         MAX_GIT_STDERR_BYTES,
     )?;
     if !output.status.success() {
-        return Err(GitCommandFailure::Exited(format!(
+        return Err(CommandFailure::Exited(format!(
             "git {} failed: {}",
             args.iter()
                 .map(|arg| arg.as_ref().to_string_lossy())
@@ -192,7 +211,7 @@ fn run_git(root: &Path, args: &[impl AsRef<OsStr>]) -> Result<Vec<u8>, GitComman
 }
 
 pub(crate) fn git(root: &Path, args: &[impl AsRef<OsStr>]) -> Result<Vec<u8>, String> {
-    run_git(root, args).map_err(GitCommandFailure::message)
+    run_git(root, args).map_err(CommandFailure::message)
 }
 
 // Non-Git directory scans may use cwd, but a failed/bounded capture is
@@ -200,7 +219,7 @@ pub(crate) fn git(root: &Path, args: &[impl AsRef<OsStr>]) -> Result<Vec<u8>, St
 pub(crate) fn git_root(cwd: &Path) -> Result<Option<PathBuf>, String> {
     match run_git(cwd, &["rev-parse", "--show-toplevel"]) {
         Ok(bytes) => path_from_bytes(bytes.strip_suffix(b"\n").unwrap_or(&bytes)).map(Some),
-        Err(GitCommandFailure::Unavailable(_) | GitCommandFailure::Exited(_)) => Ok(None),
+        Err(CommandFailure::Unavailable(_) | CommandFailure::Exited(_)) => Ok(None),
         Err(error) => Err(error.message()),
     }
 }
@@ -891,17 +910,31 @@ fn workspace_packages(root: &Path) -> Result<Vec<Package>, String> {
         return Ok(Vec::new());
     }
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
-    let output = Command::new(cargo)
-        .current_dir(root)
-        .args([
+    workspace_packages_from_command(
+        Command::new(cargo).current_dir(root).args([
             "metadata",
             "--offline",
             "--no-deps",
             "--format-version",
             "1",
-        ])
-        .output()
-        .map_err(|error| format!("cannot run cargo metadata: {error}"))?;
+        ]),
+        MAX_CARGO_METADATA_STDOUT_BYTES,
+        MAX_CARGO_METADATA_STDERR_BYTES,
+    )
+}
+
+// Cargo metadata is a distinct input, with the same conservative capture
+// envelope as Git metadata. No partial response can establish a crate list.
+const MAX_CARGO_METADATA_STDOUT_BYTES: usize = 32 * 1024 * 1024;
+const MAX_CARGO_METADATA_STDERR_BYTES: usize = 1024 * 1024;
+
+fn workspace_packages_from_command(
+    command: &mut Command,
+    stdout_limit: usize,
+    stderr_limit: usize,
+) -> Result<Vec<Package>, String> {
+    let output = capture_command(command, "cargo metadata", stdout_limit, stderr_limit)
+        .map_err(CommandFailure::message)?;
     if !output.status.success() {
         return Err(format!(
             "cargo metadata failed: {}",
@@ -1278,28 +1311,40 @@ impl GitBlobBatch {
 }
 
 fn stop_git_child(child: &mut Child) -> Result<(), String> {
+    stop_command_child(child, "Git")
+}
+
+fn stop_command_child(child: &mut Child, label: &str) -> Result<(), String> {
     drop(child.stdin.take());
-    // Unread stdout can keep Git blocked. Do not wait unless we stopped
+    // Unread stdout can keep a child blocked. Do not wait unless we stopped
     // the child, or a nonblocking check confirms it has already exited.
     if let Err(error) = child.kill() {
         return match child.try_wait() {
             Ok(Some(_)) => Ok(()), // The child exited before the stop request.
-            Ok(None) => Err(format!("cannot stop Git child: {error}")),
+            Ok(None) => Err(format!("cannot stop {label} child: {error}")),
             Err(poll_error) => Err(format!(
-                "cannot stop Git child: {error}; cannot check exit: {poll_error}"
+                "cannot stop {label} child: {error}; cannot check exit: {poll_error}"
             )),
         };
     }
     child
         .wait()
         .map(|_| ())
-        .map_err(|error| format!("cannot reap Git child: {error}"))
+        .map_err(|error| format!("cannot reap {label} child: {error}"))
 }
 
 fn with_cleanup_context(primary: String, cleanup: Result<(), String>) -> String {
+    with_command_cleanup_context(primary, cleanup, "Git")
+}
+
+fn with_command_cleanup_context(
+    primary: String,
+    cleanup: Result<(), String>,
+    label: &str,
+) -> String {
     match cleanup {
         Ok(()) => primary,
-        Err(error) => format!("{primary}; Git cleanup also failed: {error}"),
+        Err(error) => format!("{primary}; {label} cleanup also failed: {error}"),
     }
 }
 
@@ -1466,16 +1511,16 @@ mod tests {
     fn bounded_git_stream_admits_exact_binary_records_and_rejects_extra_byte() {
         let data = b"a\0b\0";
         assert_eq!(
-            bounded_git_stream(data.as_slice(), "stdout", 4).unwrap(),
+            bounded_command_stream(data.as_slice(), "git", "stdout", 4).unwrap(),
             data
         );
         assert!(
-            bounded_git_stream(data.as_slice(), "stdout", 3)
+            bounded_command_stream(data.as_slice(), "git", "stdout", 3)
                 .unwrap_err()
                 .contains("git stdout exceeds 3 byte limit")
         );
         assert!(
-            bounded_git_stream(&b""[..], "stderr", 0)
+            bounded_command_stream(&b""[..], "git", "stderr", 0)
                 .unwrap()
                 .is_empty()
         );
@@ -1484,8 +1529,9 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn git_command_capture_keeps_both_streams_and_stops_either_overflow() {
-        let output = capture_git_command(
+        let output = capture_command(
             Command::new("sh").args(["-c", "printf 'abc'; printf 'de' >&2"]),
+            "git",
             3,
             2,
         )
@@ -1493,11 +1539,12 @@ mod tests {
         assert!(output.status.success());
         assert_eq!(output.stdout, b"abc");
         assert_eq!(output.stderr, b"de");
-        let output = capture_git_command(
+        let output = capture_command(
             Command::new("sh").args([
                 "-c",
                 "head -c 131072 /dev/zero >&2; exec head -c 131072 /dev/zero",
             ]),
+            "git",
             131072,
             131072,
         )
@@ -1516,11 +1563,49 @@ mod tests {
             let script = format!("printf '%s' \"$$\" > \"$1\"; {script}");
             let mut command = Command::new("sh");
             command.args(["-c", &script, "sh"]).arg(&pid_file);
-            let failure = capture_git_command(&mut command, 3, 2).unwrap_err();
-            assert!(matches!(failure, GitCommandFailure::Operational(_)));
+            let failure = capture_command(&mut command, "git", 3, 2).unwrap_err();
+            assert!(matches!(failure, CommandFailure::Operational(_)));
             assert!(failure.message().contains(&format!("git {stream} exceeds")));
             let pid = std::fs::read_to_string(pid_file).unwrap();
             assert!(!Path::new("/proc").join(pid).exists());
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn cargo_metadata_requires_complete_bounded_capture() {
+        let metadata = r#"{"packages":[{"name":"demo","manifest_path":"/demo/Cargo.toml"}]}"#;
+        let command = |script: &str| {
+            let mut command = Command::new("sh");
+            command.args(["-c", script, "sh", metadata]);
+            command
+        };
+        let mut exact = command("printf '%s' \"$1\"");
+        let packages = workspace_packages_from_command(&mut exact, metadata.len(), 0).unwrap();
+        assert_eq!(packages.len(), 1);
+        assert_eq!(packages[0].name, "demo");
+        assert_eq!(packages[0].manifest_path, Path::new("/demo/Cargo.toml"));
+
+        for (script, stdout, stderr, expected) in [
+            (
+                "printf '%s' \"$1\"",
+                metadata.len() - 1,
+                0,
+                "cargo metadata stdout exceeds",
+            ),
+            (
+                "printf '%s' \"$1\"; printf x >&2",
+                metadata.len(),
+                0,
+                "cargo metadata stderr exceeds",
+            ),
+            ("printf '{'", 16, 0, "invalid cargo metadata"),
+            ("printf 'failed' >&2; exit 1", 0, 16, "cargo metadata failed"),
+        ] {
+            let error = workspace_packages_from_command(&mut command(script), stdout, stderr)
+                .err()
+                .expect("invalid capture must not produce a crate list");
+            assert!(error.contains(expected), "{error}");
         }
     }
 

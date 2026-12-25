@@ -1,3 +1,3 @@
-lib hotspots::tests::generated_markers_require_leading_lexical_comments
-cli hotspots_use_lexical_headers_with_the_selected_snapshot
-lib hotspots::tests::complete_generated_header_is_required_within_byte_limit
+lib discovery::tests::cargo_metadata_requires_complete_bounded_capture
+lib discovery::tests::git_command_capture_keeps_both_streams_and_stops_either_overflow
+cli crate_selection_uses_package_names_and_rejects_non_packages

@@ -353,7 +353,12 @@ Run commands from the repository root. With no target option, Doctor inspects
 Select a single Rust file or directory with `--path`, one
 or more comma-separated crate names with `--crate`, all modules with
 `--all-modules`, or `crates/`, `apps/`, `ops/`, and `xtask/` with `--all`.
-Unknown and ambiguous crate names return exit code 2. Filesystem discovery
+Unknown and ambiguous crate names return exit code 2. Cargo workspace
+resolution runs offline metadata without dependencies, admitting at most
+32 MiB of stdout and 1 MiB of stderr. Both streams are drained concurrently;
+a failed or over-limit capture rejects crate selection before reporting.
+These limits bound captured output, not Cargo runtime or process memory.
+Filesystem discovery
 shared by hygiene and hotspots walks pending directory paths iteratively,
 closing each directory before opening the next. It does not follow
 descendant symlinks or descend into `target`, `node_modules` or `.git`.
