@@ -1142,6 +1142,8 @@ pub(crate) fn crates(root: &Path, names: &str) -> Result<Vec<PathBuf>, String> {
     } = workspace_packages(root)?;
     // Standalone packages can be excluded from the root Cargo workspace.
     let mut reader = SourceReader::new(root);
+    let mut candidate_path = PathBuf::new();
+    let mut manifest_path = PathBuf::new();
     for base in [
         "crates/modules",
         "crates/libs",
@@ -1159,17 +1161,20 @@ pub(crate) fn crates(root: &Path, names: &str) -> Result<Vec<PathBuf>, String> {
             .map_err(|error| format!("{}: {error}", directory.display()))?;
         for entry in entries {
             let entry = entry.map_err(|error| format!("{}: {error}", directory.display()))?;
-            let path = entry.path();
             if !entry
                 .file_type()
-                .map_err(|error| format!("{}: {error}", path.display()))?
+                .map_err(|error| format!("{}: {error}", entry.path().display()))?
                 .is_dir()
-                || packages.contains_key(&path)
             {
                 continue;
             }
-            let manifest = path.join("Cargo.toml");
-            if let Some(content) = reader.read_working_manifest(&manifest)? {
+            let name = entry.file_name();
+            let path = join_path_in(&mut candidate_path, &directory, Path::new(&name));
+            if packages.contains_key(path) {
+                continue;
+            }
+            let manifest = join_path_in(&mut manifest_path, path, Path::new("Cargo.toml"));
+            if let Some(content) = reader.read_working_manifest(manifest)? {
                 let document: toml::Table = toml::from_str(&content)
                     .map_err(|error| format!("{}: {error}", manifest.display()))?;
                 if let Some(name) = document
@@ -1177,7 +1182,7 @@ pub(crate) fn crates(root: &Path, names: &str) -> Result<Vec<PathBuf>, String> {
                     .and_then(|package| package.get("name"))
                     .and_then(toml::Value::as_str)
                 {
-                    retain_package(&mut packages, &mut budget, &path, name)?;
+                    retain_package(&mut packages, &mut budget, path, name)?;
                 }
             }
         }

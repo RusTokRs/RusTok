@@ -4274,6 +4274,48 @@ fn crate_selection_uses_package_names_and_rejects_non_packages() {
 }
 
 #[test]
+fn standalone_crate_inventory_preserves_directory_and_manifest_selection() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    for (path, name) in [
+        ("crates/utils/long-package-directory", "rustok-first"),
+        ("apps/x", "rustok-second"),
+    ] {
+        let package = root.join(path);
+        fs::create_dir_all(package.join("src")).unwrap();
+        fs::write(
+            package.join("Cargo.toml"),
+            format!("[package]\nname = '{name}'\nversion = '0.1.0'\n"),
+        )
+        .unwrap();
+        fs::write(package.join("src/lib.rs"), "fn run() {}\n").unwrap();
+    }
+    fs::write(root.join("crates/utils/not-a-directory"), "ignored").unwrap();
+    fs::create_dir_all(root.join("apps/no-manifest")).unwrap();
+    fs::create_dir_all(root.join("apps/not-a-package")).unwrap();
+    fs::write(root.join("apps/not-a-package/Cargo.toml"), "[workspace]\n").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(
+        root.join("crates/utils/long-package-directory"),
+        root.join("apps/link"),
+    )
+    .unwrap();
+
+    let output = doctor(root, &["hotspots", "--crate", "first,second", "--json"]);
+    assert!(output.status.success(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["selected_files"], 2);
+    assert_eq!(report["files"][0]["file"], "apps/x/src/lib.rs");
+    assert_eq!(
+        report["files"][1]["file"],
+        "crates/utils/long-package-directory/src/lib.rs"
+    );
+    let output = doctor(root, &["--crate", "not-a-package", "--json"]);
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(output.stdout.is_empty());
+}
+
+#[test]
 fn ambiguous_crate_selection_reports_only_ten_examples() {
     let dir = TempDir::new().unwrap();
     let root = dir.path();
