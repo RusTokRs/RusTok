@@ -264,8 +264,14 @@ performed afterwards.
    exact miss. Re-reading the session rejects a changed observation; no
    atomic cross-read or target recovery proof is claimed. The focused CI
    uses a dedicated fresh PostgreSQL service, canonical owner bootstrap,
-   two fixture sessions and receipts, and the stock Core CLI. Process-loss
-   and actual backup reconciliation on an installed release remain open.
+   two fixture sessions and receipts, and the stock Core CLI.
+   [Run 51841820729](https://github.com/RusTokRs/RusTok/actions/runs/51841820729)
+   on `beeb97e960a49bd7aed3bf24de13155d2415306e` passed 11 CLI unit, three
+   owner mock-port and one real PostgreSQL fixture test; the stock Core
+   binary build and exact/latest/missing status, bounded startup refusal,
+   secret redaction and scoped formatting checks also passed. The fixture
+   compared the unchanged session/receipt rows after diagnostic reads.
+   Process-loss and actual backup reconciliation on an installed release remain open.
 
 4. **Implement the shared admitted-bundle installation pipeline.**
    Use this pipeline for monolith and distributed topologies. Resolve and
