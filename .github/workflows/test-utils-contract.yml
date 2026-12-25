@@ -856,3 +856,4 @@ jobs:
           done
           grep -F 'FORUM_READ_STATE_NATURAL_PLAN=' "$RUNNER_TEMP/bounded_unread_aggregate_matches_large_fixture_and_plan_contract_on_postgres.log"
           grep -F 'FORUM_READ_STATE_INDEX_PLAN=' "$RUNNER_TEMP/bounded_unread_aggregate_matches_large_fixture_and_plan_contract_on_postgres.log"
+          grep -F 'FORUM_READ_STATE_INDEX_PROBES=' "$RUNNER_TEMP/bounded_unread_aggregate_matches_large_fixture_and_plan_contract_on_postgres.log"

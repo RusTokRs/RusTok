@@ -3015,9 +3015,10 @@ accelerate the badge but database position/revision remains canonical.
   100-topic page containing reply-unread, revision-unread, read and unseen rows;
 - a natural `EXPLAIN (ANALYZE, BUFFERS, COSTS OFF, FORMAT JSON)` proof requires
   exactly 100 aggregate rows, no per-topic `SubPlan` and all four owner relations;
-- a separate `enable_seqscan = off` plan proves index capability for read-state,
-  reply-position and topic-revision access without claiming a latency threshold
-  or requiring the production planner to choose one fixed plan;
+- capture a separate `enable_seqscan = off` aggregate plan and three
+  selective analyzed index probes for read-state, reply-position and
+  topic-revision access. Require one actual row and precise bound index
+  conditions per probe without imposing a fixed wide-aggregate planner choice;
 - the machine contract, source verifier and proof record require exact
   disposable PostgreSQL execution and emit both JSON plans into CI logs.
   See the test-utils implementation plan for the executed evidence, not a

@@ -58,7 +58,25 @@
         "forum reply tenant/topic/position index",
         "idx_forum_topic_revisions_tenant_topic_created"
       ],
-      "latency_threshold_claimed": false
+      "latency_threshold_claimed": false,
+      "selective_index_probes_with_actual_rows": 3,
+      "aggregate_fixed_index_choice_required": false,
+      "exact_index_condition_keys": {
+        "read_state": [
+          "tenant_id",
+          "topic_id",
+          "user_id"
+        ],
+        "approved_reply": [
+          "tenant_id",
+          "topic_id",
+          "position"
+        ],
+        "topic_revision": [
+          "tenant_id",
+          "topic_id"
+        ]
+      }
     }
   },
   "execution": {

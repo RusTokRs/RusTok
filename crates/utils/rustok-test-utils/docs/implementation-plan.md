@@ -1186,6 +1186,22 @@ bindings. Two query construction regressions assert PostgreSQL renumbering
 and unchanged SQLite binding order. The real PostgreSQL and JSON-plan
 proof remain required; no new owner logic enters the shared utility.
 
+The corrected owner path in [run 51744844192](https://github.com/RusTokRs/RusTok/actions/runs/51744844192)
+on `518ef14c7ca6bf548323a29875f4a44abab60876` passed both dialect-binding
+unit cases, eleven prior exact invocations and actual 100-topic owner
+aggregates with natural EXPLAIN root 100. The final assertion was too
+specific: at 100/128 topics PostgreSQL chose a tenant/user read-state index
+and broad tenant reply index, rather than three exact lookup paths.
+Keep the captured aggregate plan, then prove actual selective index
+capability with three analyzed lookups. Require each to return one seeded
+row using the named suitable index and bound tenant/topic/actor or position
+conditions. This preserves the bounded aggregate proof and strengthens
+the access witnesses rather than accepting arbitrary index names. The
+stale Taxonomy/Content source guard was corrected in
+`a0e18d9e0b79b3a6690add3bf850ef3b39336793`
+and [run 51745067626](https://github.com/RusTokRs/RusTok/actions/runs/51745067626)
+passed its current owner-port source job.
+
 Base `63459fb65ace39f92dcea836da21be23f87b83a5`: pinned rustfmt,
 locked metadata, Forum read-state proof verifier, Forum baseline source
 validation, 22 scope-routing regressions, remediation diff/dependency guard,

@@ -237,13 +237,48 @@ async fn bounded_unread_aggregate_matches_large_fixture_and_plan_contract_on_pos
             .map_err(|error| fixture_diagnostic("natural plan contract", error))?;
 
         execute(&context.db, "SET enable_seqscan = off").await?;
-        let index_plan_result = explain_json(&context.db, &sql, false).await;
+        let index_plan_result = async {
+            let aggregate = explain_json(&context.db, &sql, false).await?;
+            let topic_id = projection_ids[0];
+            // The aggregate covers 100/128 topics, so PostgreSQL may correctly
+            // prefer tenant-level scans and a hash/merge join. Prove index
+            // capability with selective lookups at the actual owner predicates,
+            // not a requirement that the aggregate planner choose a fixed path.
+            let state = explain_json(&context.db, &format!(
+                "SELECT last_read_position, last_read_revision FROM forum_topic_read_states
+                 WHERE tenant_id = '{tenant_id}' AND topic_id = '{topic_id}' AND user_id = '{reader_id}'"
+            ), true).await?;
+            let reply = explain_json(&context.db, &format!(
+                "SELECT id FROM forum_replies
+                 WHERE tenant_id = '{tenant_id}' AND topic_id = '{topic_id}' AND status = 'approved'
+                   AND position > {LAST_READ_REPLY_POSITION}
+                 ORDER BY position LIMIT 1"
+            ), true).await?;
+            let revision = explain_json(&context.db, &format!(
+                "SELECT id FROM forum_topic_revisions
+                 WHERE tenant_id = '{tenant_id}' AND topic_id = '{topic_id}' AND id > 0
+                 ORDER BY created_at DESC, id DESC LIMIT 1"
+            ), true).await?;
+            Ok::<_, Box<dyn std::error::Error + Send + Sync>>((aggregate, state, reply, revision))
+        }.await;
         let reset_result = execute(&context.db, "RESET enable_seqscan").await;
-        let index_plan = index_plan_result.map_err(|error| fixture_diagnostic("index EXPLAIN", error))?;
+        let (index_plan, state, reply, revision) = index_plan_result
+            .map_err(|error| fixture_diagnostic("index EXPLAIN", error))?;
         reset_result?;
         writeln!(std::io::stdout().lock(), "FORUM_READ_STATE_INDEX_PLAN={index_plan}")?;
-        assert_index_capability(&index_plan)
-            .map_err(|error| fixture_diagnostic("index plan contract", error))?;
+        writeln!(std::io::stdout().lock(), "FORUM_READ_STATE_INDEX_PROBES={}", serde_json::json!({
+            "read_state": &state, "approved_reply": &reply, "topic_revision": &revision
+        }))?;
+        assert_index_probe(&state, "topic read-state lookup",
+            &["forum_topic_read_states_pkey"], &["tenant_id", "topic_id", "user_id"])
+            .map_err(|error| fixture_diagnostic("read-state index capability", error))?;
+        assert_index_probe(&reply, "approved reply lookup",
+            &["uq_forum_replies_tenant_topic_position", "idx_forum_replies_tenant_topic_deleted"],
+            &["tenant_id", "topic_id", "position"])
+            .map_err(|error| fixture_diagnostic("reply index capability", error))?;
+        assert_index_probe(&revision, "topic revision lookup",
+            &["idx_forum_topic_revisions_tenant_topic_created"], &["tenant_id", "topic_id"])
+            .map_err(|error| fixture_diagnostic("revision index capability", error))?;
 
         Ok(())
     })
@@ -624,46 +659,40 @@ fn assert_plan_is_bounded(plan: &Value, expected_rows: i64) -> TestResult<()> {
     Ok(())
 }
 
-fn assert_index_capability(plan: &Value) -> TestResult<()> {
+fn assert_index_probe(
+    plan: &Value,
+    label: &str,
+    candidates: &[&str],
+    keys: &[&str],
+) -> TestResult<()> {
     let root = plan
         .as_array()
         .and_then(|items| items.first())
         .and_then(|item| item.get("Plan"))
         .ok_or_else(|| test_error("index-capability EXPLAIN JSON is missing the root Plan"))?;
+    assert_eq!(
+        root.get("Actual Rows").and_then(Value::as_i64),
+        Some(1),
+        "{label} must return the seeded row"
+    );
     let mut nodes = Vec::new();
     collect_plan_nodes(root, &mut nodes);
-    let index_names = nodes
+    let observed = nodes
         .iter()
-        .filter_map(|node| node.get("Index Name").and_then(Value::as_str))
+        .filter_map(|node| {
+            Some((
+                node.get("Index Name")?.as_str()?,
+                node.get("Index Cond")?.as_str()?,
+            ))
+        })
         .collect::<Vec<_>>();
 
-    for (label, candidates) in [
-        (
-            "topic read-state lookup",
-            &["forum_topic_read_states_pkey"][..],
-        ),
-        (
-            "approved reply lookup",
-            &[
-                "uq_forum_replies_tenant_topic_position",
-                "idx_forum_replies_keyset",
-                "idx_forum_replies_tenant_topic_deleted",
-                "idx_forum_replies_topic_position",
-            ][..],
-        ),
-        (
-            "topic revision lookup",
-            &["idx_forum_topic_revisions_tenant_topic_created"][..],
-        ),
-    ] {
-        if !candidates
-            .iter()
-            .any(|candidate| index_names.iter().any(|name| name == candidate))
-        {
-            return Err(test_error(format!(
-                "index-capability plan is missing {label}; observed indexes: {index_names:?}"
-            )));
-        }
+    if !observed.iter().any(|(name, condition)| {
+        candidates.contains(name) && keys.iter().all(|key| condition.contains(key))
+    }) {
+        return Err(test_error(format!(
+            "index-capability probe {label} requires {candidates:?} with bound index conditions {keys:?}; observed {observed:?}"
+        )));
     }
     Ok(())
 }

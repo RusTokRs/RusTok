@@ -14,9 +14,13 @@ Status: requires_exact_ci_evidence.
   revisions, with four unread-state partitions in a 100-topic owner projection.
   It uses the strict existing Taxonomy read provider for exact owner admission.
 - `EXPLAIN (ANALYZE, BUFFERS, COSTS OFF, FORMAT JSON)` checks bounded rows,
-  absence of per-topic SubPlans and all required relations. A separate index
-  capability plan is checked; both JSON plans are emitted in the scoped logs.
-  No latency threshold or fixed production planner choice is claimed.
+  absence of per-topic SubPlans and all required relations. Capture the
+  aggregate plan with sequential scans disabled, then run three selective
+  analyzed index probes for read-state identity, approved reply position and
+  topic revision. Each must return the seeded row through the required
+  index and index-condition keys. A 100/128-topic aggregate may correctly
+  prefer broad scans and joins. The aggregate and probe plans are all emitted
+  as JSON in the scoped logs; no fixed production planner choice is claimed.
 
 The exact execution record is maintained in the shared
 [test-utils implementation-plan.md](../../../utils/rustok-test-utils/docs/implementation-plan.md)

@@ -62,6 +62,10 @@ if (contract.scenarios?.concurrent_devices?.actual_blocker_witnesses !== true
     || contract.scenarios?.concurrent_devices?.each_coordinate_exact_trigger_diagnosis !== true) {
   failures.push("read-state proof must require both blockers and both coordinate guards");
 }
+if (contract.scenarios?.query_plan?.selective_index_probes_with_actual_rows !== 3
+    || contract.scenarios?.query_plan?.aggregate_fixed_index_choice_required !== false) {
+  failures.push("index capability must use three actual selective probes, not a fixed aggregate planner choice");
+}
 if (contract.scenarios?.query_plan?.latency_threshold_claimed !== false) {
   failures.push("source-ready query-plan evidence must not claim an unmeasured latency threshold");
 }
@@ -121,6 +125,11 @@ for (const marker of [
   "idx_forum_topic_revisions_tenant_topic_created",
   "FORUM_READ_STATE_NATURAL_PLAN=",
   "FORUM_READ_STATE_INDEX_PLAN=",
+  "FORUM_READ_STATE_INDEX_PROBES=",
+  "assert_index_probe(",
+  "Index Cond",
+  "uq_forum_replies_tenant_topic_position",
+  "position > {LAST_READ_REPLY_POSITION}",
 ]) {
   requireText(testSource, marker, `query-plan proof is missing ${marker}`);
 }
