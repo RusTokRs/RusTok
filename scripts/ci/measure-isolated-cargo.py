@@ -12,17 +12,16 @@ import sys
 import tempfile
 import time
 
+from cargo_artifact_evidence import (
+    FORBIDDEN, read_artifact_records, require, summarize_artifact_records,
+    timed_cargo, workspace_package_ids,
+)
+
 CASE = "domain::posting::tests::test_balanced_transaction"
 PACKAGE = "rustok-accounting"
 SOURCE = Path("crates/modules/rustok-accounting/src/domain/posting.rs")
 EXPECTED = ["cargo", "test", "--locked", "-p", PACKAGE, "--lib", CASE, "--", "--exact"]
-FORBIDDEN = {"rustok-server", "rustok-admin", "rustok-storefront", "rustok-distribution"}
 JOBS = 2
-
-
-def require(condition, message):
-    if not condition:
-        raise RuntimeError(message)
 
 
 def validate_plan(plan):
@@ -54,44 +53,12 @@ def validate_plan(plan):
 
 
 def artifact_summary(lines, owner_id, forbidden_ids):
-    """Count observed compiler-artifact records, not inferred compiler/linker units."""
-    records = []
-    text_lines = []
-    builds = []
-    test_artifacts = []
-    for raw in lines:
-        line = raw.strip()
-        if not line.startswith("{"):
-            text_lines.append(line)
-            continue
-        event = json.loads(line)
-        reason = event.get("reason")
-        if reason == "build-finished":
-            builds.append(event["success"])
-        if reason != "compiler-artifact":
-            continue
-        package_id = event["package_id"]
-        require(package_id not in forbidden_ids
-                and event["target"]["name"].replace("_", "-") not in FORBIDDEN,
-                "observed a forbidden platform package/target")
-        require(type(event["fresh"]) is bool and type(event["profile"]["test"]) is bool,
-                "Cargo artifact omitted cache or test evidence")
-        features = event["features"]
-        require(isinstance(features, list) and all(isinstance(item, str) for item in features),
-                "invalid Cargo feature evidence")
-        record = {
-            "package_id": package_id,
-            "target": event["target"]["name"],
-            "kind": sorted(event["target"]["kind"]),
-            "features": sorted(features),
-            "test_profile": event["profile"]["test"],
-            "fresh": event["fresh"],
-        }
-        records.append(record)
-        if (package_id == owner_id and record["target"] == "rustok_accounting"
-                and record["test_profile"] and event.get("executable")):
-            test_artifacts.append(record)
-    require(builds == [True], "missing successful Cargo build-finished event")
+    """Count observed compiler-artifact records and prove exactly one libtest case."""
+    records, executables, text_lines = read_artifact_records(lines, forbidden_ids)
+    test_artifacts = [record for record in executables
+                      if record["package_id"] == owner_id
+                      and record["target"] == "rustok_accounting"
+                      and record["test_profile"]]
     require(len(test_artifacts) == 1, "expected exactly one Accounting library test executable")
     require(text_lines.count("running 1 test") == 1
             and text_lines.count(f"test {CASE} ... ok") == 1,
@@ -100,66 +67,18 @@ def artifact_summary(lines, owner_id, forbidden_ids):
     require(len(outcomes) == 1
             and outcomes[0].startswith("test result: ok. 1 passed; 0 failed; 0 ignored;"),
             "libtest result was not exactly one unskipped passing case")
-    compiled = [record for record in records if not record["fresh"]]
     return {
-        "artifact_records": len(records),
-        "fresh_artifact_records": len(records) - len(compiled),
-        "nonfresh_artifact_records": len(compiled),
-        "observed_package_ids": len({record["package_id"] for record in records}),
-        "observed_package_feature_variants": len({
-            (record["package_id"], tuple(record["features"])) for record in records
-        }),
-        "nonfresh_package_ids": len({record["package_id"] for record in compiled}),
+        **summarize_artifact_records(records),
         "owner_test_artifact_fresh": test_artifacts[0]["fresh"],
         "test_result": outcomes[0],
-        "artifacts": records,
     }
 
 
-def print_failed_output(path):
-    """Keep compiler errors and libtest refusal visible without printing every artifact."""
-    messages = []
-    for raw in path.read_text(encoding="utf-8").splitlines():
-        if not raw.startswith("{"):
-            messages.append(raw)
-            continue
-        try:
-            event = json.loads(raw)
-        except json.JSONDecodeError:
-            continue
-        if event.get("reason") == "compiler-message":
-            message = event.get("message", {})
-            if message.get("level") == "error":
-                messages.append(message.get("rendered") or "Cargo compiler error")
-    print("\n".join(messages[-100:]), file=sys.stderr)
-
-
 def phase(root, target, label, command, metadata, env):
-    raw = target / f"{label}.jsonl"
-    timing = target / f"{label}.time"
-    args = [*command[:2], "--message-format=json", *command[2:]]
-    start = time.monotonic()
-    with raw.open("w", encoding="utf-8") as output:
-        result = subprocess.run(
-            ["/usr/bin/time", "-f", "%M\t%U\t%S\t%e", "-o", str(timing), "--", *args],
-            cwd=root, env=env, stdout=output, check=False,
-        )
-    elapsed = time.monotonic() - start
-    if result.returncode != 0:
-        print_failed_output(raw)
-        raise RuntimeError(f"{label} exact Cargo case failed with exit {result.returncode}")
-    rss, user, system, elapsed_time = timing.read_text(encoding="utf-8").strip().split("\t")
+    raw, timing = timed_cargo(root, target, label, command, env)
     with raw.open(encoding="utf-8") as output:
         evidence = artifact_summary(output, metadata["owner_id"], metadata["forbidden_ids"])
-    evidence.update({
-        "phase": label,
-        "elapsed_seconds": round(elapsed, 3),
-        "gnu_time_elapsed_seconds": float(elapsed_time),
-        "user_cpu_seconds": float(user),
-        "system_cpu_seconds": float(system),
-        "gnu_time_max_rss_kib": int(rss),
-    })
-    require(evidence["gnu_time_max_rss_kib"] > 0, "missing maximum RSS evidence")
+    evidence.update({"phase": label, **timing})
     print(json.dumps({key: value for key, value in evidence.items() if key != "artifacts"}))
     return evidence
 
@@ -186,12 +105,7 @@ def main():
             "reviewed source must start clean")
     plan = json.loads(args.plan.read_text(encoding="utf-8"))
     graph = validate_plan(plan)
-    metadata = json.loads(subprocess.check_output(
-        ["cargo", "metadata", "--locked", "--no-deps", "--format-version", "1"],
-        cwd=root, text=True,
-    ))
-    packages = {item["name"]: item["id"] for item in metadata["packages"]}
-    require({PACKAGE, *FORBIDDEN}.issubset(packages), "missing workspace package identity")
+    packages = workspace_package_ids(root, [PACKAGE])
     identities = {"owner_id": packages[PACKAGE],
                   "forbidden_ids": {packages[name] for name in FORBIDDEN}}
     commit = git(root, "rev-parse", "HEAD")

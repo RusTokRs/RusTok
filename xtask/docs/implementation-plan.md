@@ -327,7 +327,24 @@ passed their complete scoped checks on the same revision.
   after the edit; the exact test still ran and passed each time. No host or
   Distribution artifact was observed. These are measured scoped values,
   not full-platform performance ratios, linked-artifact proof or aggregate
-  process-tree peak memory. Comparative Blog/UI and release profiles remain open.
+  process-tree peak memory.
+
+  [Xtask Blog Check Evidence](../../.github/workflows/xtask-blog-check-evidence.yml)
+  extends the same normalized Cargo artifact observation to the three
+  existing plan-only Blog check commands. Each isolated Linux job uses
+  the live owner's exact required scope, the existing resolved graph and
+  an independent fresh Cargo target. The current static plan declares
+  `cargo check -p <package>`; execution adds only `--locked` (matching
+  the graph) and `--message-format=json` instrumentation. It never executes
+  the plan's broad library test or other commands. Backend, Leptos Admin
+  and Leptos Storefront checks must observe their own nonfresh package,
+  reject the platform hosts/Distribution and exclude the other UI
+  package(s) as applicable. The shared artifact reader keeps build records,
+  cache freshness and declared graph separate. The two UI checks use the
+  existing declared default feature sets on the host target; this is not
+  CSR/SSR/hydrate or WASM acceptance, a linked release artifact, mounted
+  client evidence, or a comparison of timings across identical machines.
+  Exact check evidence and broader release profiles remain pending.
 
 ### Generated API tests
 

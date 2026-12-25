@@ -302,6 +302,14 @@ aggregate process-tree memory, compiler internals or evidence of a full
 platform speedup. See the
 [owner plan](../../xtask/docs/implementation-plan.md#isolated-module-checks)
 for exact prerequisites and pending comparative profiles.
+[Xtask Blog Check Evidence](../../.github/workflows/xtask-blog-check-evidence.yml)
+observes the three planned Blog backend/Admin/Storefront package checks
+separately, with a fresh target, locked graph and shared normalized Cargo
+artifact reader. The workflow refuses platform hosts and sibling UI
+packages, and never executes the default plan's library tests. These
+default-feature host-target checks are not linked binaries, WASM or
+mounted client evidence.
+
 Dependency-specific checks on manifest/lockfile changes, release workflows,
 and required repository approval evaluators retain their own triggers.
 
