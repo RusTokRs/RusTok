@@ -4630,6 +4630,32 @@ passed on both commits; automatic Rust Formatting passed on the code
 commit. No full package/workspace tests, Clippy, local build or external
 analyzer ran.
 
+### D07.10/D09: require complete catalog pattern IDs — 2026-12-25
+
+Input main `9f0939683c0ef6bace1019da405fbf920ba432d2`.
+Coverage's heading matcher previously admitted a valid-looking prefix
+of a longer malformed hyphenated identifier, and its first-column
+matcher independently accepted opening and closing backticks. Require
+complete heading ID tokens and an exact first-column ID, either bare
+or inside one balanced pair of backticks. Retain the existing limited
+catalog convention and fenced-example exclusion. A static before/after
+comparison on the input repository catalog preserves the same 867
+distinct IDs; no rule membership or scanner behavior changes.
+
+**Verification:** [Doctor Focused Tests run 51747121015](https://github.com/RusTokRs/RusTok/actions/runs/51747121015)
+(job 159971274335) on `98dc68e3a0bf1c4f1884747e9b01d3d1c87eab5f`
+passed Doctor formatting and exactly three tests with zero failures:
+`catalog::tests::catalog_entries_require_complete_pattern_ids`,
+`coverage_reports_the_repository_catalog_and_detects_missing_documentation`,
+and `security_coverage_reconciles_every_rule_with_family_and_full_catalog`.
+The regression covers partial heading IDs, unmatched backticks, bare
+and balanced table IDs and prose references. Existing CLI controls
+verify missing documentation detection and ordinary/security coverage
+reconciliation. The three commands took about 16 seconds including
+compilation. Repository Ruleset Contract and automatic Rust Formatting
+passed. No full package/workspace tests, Clippy, local build or external
+analyzer ran.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.
