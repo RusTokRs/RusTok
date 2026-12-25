@@ -33,8 +33,15 @@ passed 8/8 tests and `manifest_tests` passed 11/11. The library passed
   [pure deployment validator](../src/deployment.rs) checks selected package
   identity, exact pins, ordinary dependencies and co-requisite version
   ranges independently of tenant defaults. The [focused CI](../../../../.github/workflows/native-release-package-admission.yml)
-  exercises the actual release admission helper. Worker and host admission
-  paths, including exact CAS source evidence, remain open.
+  exercises the actual release admission helper. [Run 51824466706](https://github.com/RusTokRs/RusTok/actions/runs/51824466706)
+  on `cbdf81a059ab8dd58696795be3acadb66669eb49` passed the four exact
+  selector regressions, the seven-profile Admin test and scoped formatting.
+  The worker now checks package facts from the materialized CAS source before
+  feature admission; [run 51823838837](https://github.com/RusTokRs/RusTok/actions/runs/51823838837)
+  passed both exact workspace regressions, with a formatting rerun pending.
+  Host native candidate preflight now checks all selected package facts,
+  including owners disabled by tenant defaults; [host CI](../../../../.github/workflows/native-host-package-admission.yml)
+  is pending. No build dispatch or installed release evidence is implied.
 - [ ] Use [all shipped inputs](../../../../docs/modules/module-presets-plan.md#module-interaction-review)
   to compare server, worker and client selection. Check omitted and extra
   transitive runtime features. Cover standalone Admin with Automation and
@@ -44,8 +51,9 @@ passed 8/8 tests and `manifest_tests` passed 11/11. The library passed
   feature exactly when Automation is reviewed, matching the embedded
   host's `mod-automation` weak feature edge. The new focused regression
   compares all seven tracked compositions, including Marketplace's omission,
-  and checks independent Workflow and Storefront selection. CI evidence
-  is pending; mounted client operations and actual builds remain open.
+  and checks independent Workflow and Storefront selection. [Run 51824466706](https://github.com/RusTokRs/RusTok/actions/runs/51824466706)
+  passed this exact regression and scoped formatting. Mounted client
+  operations and actual builds remain open.
 
 ## Milestones
 

@@ -1,7 +1,9 @@
+use rustok_manifest::deployment::{DeploymentPackage, validate_deployment_selection};
 use semver::{Version, VersionReq};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::path::{Component, Path};
 
-use super::validation::{module_package_manifest_path, resolve_module_specs};
+use super::validation::{module_package_manifest_path, resolve_module_specs, workspace_root_path};
 use super::{ManifestError, ManifestManager, ManifestModuleSpec, ModulesManifest};
 
 type ModulePolicyCoRequisites = BTreeMap<String, BTreeMap<String, String>>;
@@ -85,6 +87,106 @@ pub(super) fn validate_default_corequisite_selection(
 
     validate_corequisite_selection(&modules, &selected)
         .map_err(ManifestError::DeploymentCoRequisite)
+}
+
+/// Native build admission checks the entire membership, even for owners
+/// disabled by tenant defaults. The serving-tenant policy remains separate.
+pub(super) fn validate_candidate_package_selection(
+    manifest: &ModulesManifest,
+) -> Result<(), ManifestError> {
+    let invalid = ManifestError::InvalidBuildSurface;
+    let selected: rustok_manifest::ModulesManifest = serde_json::to_value(manifest)
+        .and_then(serde_json::from_value)
+        .map_err(|error| invalid(format!("Invalid native candidate manifest: {error}")))?;
+    let source_root = workspace_root_path();
+    let root = source_root
+        .canonicalize()
+        .map_err(|error| ManifestError::ModulePackageRead {
+            path: source_root.display().to_string(),
+            error: error.to_string(),
+        })?;
+    let mut packages = BTreeMap::new();
+    for (slug, spec) in &selected.modules {
+        let relative = spec
+            .path
+            .as_ref()
+            .filter(|_| spec.source == "path")
+            .ok_or_else(|| ManifestError::MissingModulePackageManifest {
+                slug: slug.clone(),
+                path: "<native package source unavailable>".into(),
+            })?;
+        let relative = Path::new(relative);
+        if relative.as_os_str().is_empty()
+            || relative.is_absolute()
+            || !relative
+                .components()
+                .all(|part| matches!(part, Component::Normal(_)))
+        {
+            return Err(invalid(format!("Module '{slug}' package path is unsafe")));
+        }
+        let directory = root.join(relative);
+        let path = directory.join("rustok-module.toml");
+        let canonical = path
+            .canonicalize()
+            .map_err(|error| ManifestError::ModulePackageRead {
+                path: path.display().to_string(),
+                error: error.to_string(),
+            })?;
+        if canonical != path {
+            return Err(invalid(format!(
+                "Module '{slug}' package metadata is redirected"
+            )));
+        }
+        let cargo_path = directory.join("Cargo.toml");
+        let cargo_canonical =
+            cargo_path
+                .canonicalize()
+                .map_err(|error| ManifestError::ModulePackageRead {
+                    path: cargo_path.display().to_string(),
+                    error: error.to_string(),
+                })?;
+        if cargo_canonical != cargo_path {
+            return Err(invalid(format!(
+                "Module '{slug}' Cargo metadata is redirected"
+            )));
+        }
+        let cargo = std::fs::read_to_string(&cargo_canonical).map_err(|error| {
+            ManifestError::ModulePackageRead {
+                path: cargo_path.display().to_string(),
+                error: error.to_string(),
+            }
+        })?;
+        let cargo: toml::Value =
+            toml::from_str(&cargo).map_err(|error| ManifestError::ModulePackageParse {
+                path: cargo_path.display().to_string(),
+                error: error.to_string(),
+            })?;
+        if cargo
+            .get("package")
+            .and_then(|package| package.get("name"))
+            .and_then(toml::Value::as_str)
+            != Some(spec.crate_name.as_str())
+        {
+            return Err(invalid(format!(
+                "Module '{slug}' release crate identity mismatch"
+            )));
+        }
+
+        let raw = std::fs::read_to_string(&canonical).map_err(|error| {
+            ManifestError::ModulePackageRead {
+                path: path.display().to_string(),
+                error: error.to_string(),
+            }
+        })?;
+        let package =
+            DeploymentPackage::parse(&raw).map_err(|error| ManifestError::ModulePackageParse {
+                path: path.display().to_string(),
+                error: error.to_string(),
+            })?;
+        packages.insert(slug.clone(), package);
+    }
+    validate_deployment_selection(&selected, &packages)
+        .map_err(|error| invalid(format!("Invalid native package selection: {error}")))
 }
 
 pub(super) fn load_package_corequisites(

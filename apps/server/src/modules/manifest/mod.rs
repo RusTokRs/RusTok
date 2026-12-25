@@ -630,7 +630,7 @@ impl ManifestManager {
         for (slug, (spec, version)) in pinned {
             Self::require_package_version(slug, spec, version)?;
         }
-        Ok(())
+        corequisites::validate_candidate_package_selection(manifest)
     }
 
     pub fn validate_with_registry(
