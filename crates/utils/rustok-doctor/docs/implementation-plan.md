@@ -5633,6 +5633,34 @@ including compilation. Repository Ruleset Contract passed; automatic
 workspace Rust Formatting was cancelled. No full package/workspace
 tests, Clippy, local build or external analyzer was manually initiated.
 
+### D09: cap working-file buffer reservation during growth — 2026-12-25
+
+Input main `c547ddf035d98b7b44339a00d4c838031f13d30a`.
+Working-file admission previously bounded the bytes read, but generic
+vector growth could request capacity beyond the payload limit. Reserve
+the admitted metadata length as a hint, then grow with fallible exact
+reservations capped at the input limit. Reject an over-limit metadata
+length before consuming and read no more than the remaining limit plus
+one byte if the file grows. Preserve regular-file admission, interrupted
+read handling, exact-limit acceptance, and existing skip/error reporting.
+This bounds requested capacity, not process RSS or independently measured
+throughput.
+
+**Verification:** [Doctor Focused Tests run 51803959109](https://github.com/RusTokRs/RusTok/actions/runs/51803959109)
+(job 160153355615) on `335ff68a275a23a5d7f54d5477642db225c205c2`
+passed Doctor formatting and exactly three tests with zero failures:
+`discovery::tests::working_payload_bounds_growth_beyond_metadata_hint`,
+`discovery::tests::working_readers_require_regular_files_before_consuming`,
+and `oversized_inputs_preserve_other_findings_and_mark_lexical_skip`.
+The new control checks complete payload and bounded capacity across
+zero, smaller and exact size hints; over-limit growth consumes only
+the permitted extra byte, oversized metadata consumes nothing, and
+empty input requires no allocation. Existing regular-file and oversized
+input/report-status controls pass. Test commands took about 24 seconds
+including compilation. Automatic Rust Formatting and Repository Ruleset
+Contract passed. No full package/workspace tests, Clippy, local build
+or external analyzer was manually initiated.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.
