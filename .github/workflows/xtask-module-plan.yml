@@ -45,6 +45,8 @@ jobs:
             validation_plans::module_scope_tests::isolated_blog_scope_refuses_missing_selected_owner_before_commands \
             validation_plans::module_scope_tests::reviewed_accounting_unit_plan_runs_only_exact_owner_case \
             validation_plans::module_scope_tests::integration_profile_reports_only_reviewed_fixture_and_refuses_escalation \
+            validation_plans::module_scope_tests::database_profile_selects_blog_fixture_and_rejects_missing_migration_owner \
+            validation_runner::exact_library_tests::disposable_postgres_url_refuses_runtime_and_redirected_targets \
             validation_runner::exact_library_tests::exact_library_result_refuses_empty_ignored_and_multiple_results
           do
             cargo test --locked -p xtask --bin xtask "$test_name" -- --exact | tee "$RUNNER_TEMP/module-plan.log"

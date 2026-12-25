@@ -30,7 +30,7 @@ cargo xtask validate-manifest
 cargo xtask module validate
 cargo xtask module validate <slug>
 cargo xtask module test <slug> [--test <target>] [--dry-run]
-cargo xtask module test <slug> --profile <unit|integration> --case <exact-library-test> [--dry-run]
+cargo xtask module test <slug> --profile <unit|integration|database> --case <exact-library-test> [--dry-run]
 cargo xtask doctor hygiene --crate <slug>
 cargo xtask doctor hotspots --all --top 20
 cargo xtask install-dev --create-db
@@ -51,7 +51,14 @@ in-memory SQLite fixture, migration owners, injected fixture providers and
 external services. It accepts only owner-local migrations and no external
 services; unavailable fixture requirements fail before a Cargo command.
 The dry-run exposes these declarations, not live host middleware evidence.
-Database, browser and platform execution profiles are not yet implemented.
+The Database profile selects one reviewed ignored Cargo integration case
+with owner-specific URL environment name, explicit migration owners and
+foundation migrations, providers and canonical disposable fixture supervisor.
+Dry-run does not read the URL. Execution requires
+`RUSTOK_XTASK_DISPOSABLE_POSTGRES_URL` for a disposable loopback PostgreSQL
+server's `postgres` control database; the owner fixture creates and cleans
+its exclusive database. Runtime `DATABASE_URL` is never substituted.
+Browser and platform execution profiles are not yet implemented.
 The existing smoke command and registry diagnostic keep their existing behavior.
 
 Registry/operator flows use the same binary:

@@ -66,6 +66,8 @@ pub(crate) struct ModuleTestPlanPreview {
     pub(crate) unit_case: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) integration_case: Option<ModuleIntegrationCasePreview>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) database_case: Option<ModuleDatabaseCasePreview>,
     pub(crate) commands: Vec<ModuleCommandPreview>,
 }
 
@@ -86,6 +88,29 @@ pub(crate) struct ModuleIntegrationFixture {
     pub(crate) fixture_providers: Vec<String>,
     #[serde(rename(deserialize = "external-services"))]
     pub(crate) external_services: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct ModuleDatabaseCasePreview {
+    pub(crate) case: String,
+    pub(crate) fixture: ModuleDatabaseFixture,
+    pub(crate) disposable_postgres_url_env: &'static str,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ModuleDatabaseFixture {
+    #[serde(rename(deserialize = "test-target"))]
+    pub(crate) test_target: String,
+    #[serde(rename(deserialize = "owner-url-env"))]
+    pub(crate) owner_url_env: String,
+    #[serde(rename(deserialize = "migration-selections"))]
+    pub(crate) migration_selections: std::collections::BTreeMap<String, Vec<String>>,
+    #[serde(rename(deserialize = "foundation-migrations"))]
+    pub(crate) foundation_migrations: Vec<String>,
+    #[serde(rename(deserialize = "fixture-providers"))]
+    pub(crate) fixture_providers: Vec<String>,
+    pub(crate) supervisor: String,
 }
 
 /// Declared source and command facts; not a resolved Cargo graph or a

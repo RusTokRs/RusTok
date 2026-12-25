@@ -45,6 +45,7 @@ pub(crate) fn build_module_test_plan(
         scope: None,
         unit_case: None,
         integration_case: None,
+        database_case: None,
         commands,
     }
 }
@@ -340,6 +341,26 @@ fn reviewed_integration_case(
     })
 }
 
+fn load_exact_profile_owner(
+    manifest_path: &Path,
+    slug: &str,
+    spec: &ModuleSpec,
+    workspace: &TomlValue,
+) -> Result<(PathBuf, ResolvedCargoPackage)> {
+    let package_path = module_package_manifest_path(manifest_path, spec)
+        .context("Exact profile requires a local path owner")?;
+    let owner = load_module_package_manifest(&package_path)?;
+    let cargo_path = package_path.with_file_name("Cargo.toml");
+    let package = load_resolved_cargo_package(&cargo_path, workspace)?;
+    anyhow::ensure!(
+        owner.module.slug == slug
+            && package.name == spec.crate_name
+            && owner.module.version == package.version,
+        "Exact profile owner package identity or version mismatch for '{slug}'"
+    );
+    Ok((package_path, package))
+}
+
 /// An explicit profile executes only a source-reviewed owner library case,
 /// not the whole deployment closure or the generic smoke command.
 pub(crate) fn build_module_exact_test_plan(
@@ -354,17 +375,8 @@ pub(crate) fn build_module_exact_test_plan(
         valid_exact_library_case(case),
         "Exact case must be a fully qualified test name"
     );
-    let package_path = module_package_manifest_path(manifest_path, spec)
-        .context("Exact profile requires a local path owner")?;
-    let owner = load_module_package_manifest(&package_path)?;
+    let (package_path, package) = load_exact_profile_owner(manifest_path, slug, spec, workspace)?;
     let cargo_path = package_path.with_file_name("Cargo.toml");
-    let package = load_resolved_cargo_package(&cargo_path, workspace)?;
-    anyhow::ensure!(
-        owner.module.slug == slug
-            && package.name == spec.crate_name
-            && owner.module.version == package.version,
-        "Exact profile owner package identity or version mismatch for '{slug}'"
-    );
     let cargo = load_toml_value(&cargo_path)?;
     let metadata = cargo
         .get("package")
@@ -410,6 +422,7 @@ pub(crate) fn build_module_exact_test_plan(
         scope: Some(scope),
         unit_case,
         integration_case,
+        database_case: None,
         commands: vec![ModuleCommandPreview {
             label: profile.label().to_owned(),
             argv: vec![
@@ -424,6 +437,166 @@ pub(crate) fn build_module_exact_test_plan(
                 "--exact".into(),
             ],
         }],
+    })
+}
+
+fn exact_test_identifier(value: &str) -> bool {
+    !value.is_empty()
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+}
+
+fn validate_database_fixture(fixture: &ModuleDatabaseFixture, slug: &str) -> Result<()> {
+    anyhow::ensure!(
+        exact_test_identifier(&fixture.test_target),
+        "Database profile requires a named local Cargo integration test"
+    );
+    let prefix = format!("RUSTOK_{}_TEST_", slug.to_ascii_uppercase().replace('-', "_"));
+    anyhow::ensure!(
+        fixture.owner_url_env == format!("{prefix}DATABASE_URL")
+            || fixture.owner_url_env == format!("{prefix}POSTGRES_URL"),
+        "Database profile requires an owner-specific PostgreSQL fixture environment variable"
+    );
+    anyhow::ensure!(
+        fixture.supervisor == "rustok-test-utils::postgres_fixture",
+        "Database profile requires the canonical disposable database supervisor"
+    );
+    anyhow::ensure!(
+        fixture.migration_selections.contains_key(slug)
+            && fixture.migration_selections.iter().all(|(owner, migrations)| {
+                let mut unique = BTreeSet::new();
+                !owner.trim().is_empty()
+                    && !migrations.is_empty()
+                    && (!migrations.iter().any(|name| name == "all") || migrations.len() == 1)
+                    && migrations.iter().all(|name| {
+                        exact_test_identifier(name) && unique.insert(name)
+                    })
+            }),
+        "Database fixture must declare nonempty migration selections including the selected owner"
+    );
+    let mut foundation = BTreeSet::new();
+    anyhow::ensure!(
+        !fixture.foundation_migrations.is_empty()
+            && fixture.foundation_migrations.iter().all(|source| {
+                !source.trim().is_empty() && foundation.insert(source)
+            }),
+        "Database fixture must declare its distinct foundation migration sources"
+    );
+    let mut providers = BTreeSet::new();
+    anyhow::ensure!(
+        !fixture.fixture_providers.is_empty()
+            && fixture
+                .fixture_providers
+                .iter()
+                .all(|provider| !provider.trim().is_empty() && providers.insert(provider)),
+        "Database fixture must declare distinct providers"
+    );
+    Ok(())
+}
+
+/// The reviewed database case owns exclusive creation, fixture execution and
+/// shutdown through rustok-test-utils. This planner never creates a database
+/// itself, or accepts the platform runtime DATABASE_URL as fixture input.
+pub(crate) fn build_module_database_test_plan(
+    manifest_path: &Path,
+    manifest: &Manifest,
+    slug: &str,
+    spec: &ModuleSpec,
+    workspace: &TomlValue,
+    case: &str,
+) -> Result<ModuleTestPlanPreview> {
+    anyhow::ensure!(
+        exact_test_identifier(case),
+        "Database case must name one exact test"
+    );
+    let (package_path, package) = load_exact_profile_owner(manifest_path, slug, spec, workspace)?;
+    let cargo_path = package_path.with_file_name("Cargo.toml");
+    let cargo = load_toml_value(&cargo_path)?;
+    let recipe = cargo
+        .get("package")
+        .and_then(|package| package.get("metadata"))
+        .and_then(|metadata| metadata.get("rustok"))
+        .and_then(|rustok| rustok.get("database-cases"))
+        .and_then(|cases| cases.get(case))
+        .with_context(|| format!("Database case '{case}' is not reviewed for owner '{slug}'"))?;
+    let fixture: ModuleDatabaseFixture = recipe
+        .clone()
+        .try_into()
+        .context("Invalid database fixture metadata")?;
+    validate_database_fixture(&fixture, slug)?;
+    let test_path = package_path
+        .parent()
+        .context("Database owner has no package directory")?
+        .join("tests")
+        .join(format!("{}.rs", fixture.test_target));
+    anyhow::ensure!(
+        test_path.is_file(),
+        "Reviewed database test target is unavailable"
+    );
+
+    let mut owners = Vec::new();
+    for owner_slug in fixture.migration_selections.keys() {
+        let owner_spec = manifest.modules.get(owner_slug).with_context(|| {
+            format!("Required migration owner '{owner_slug}' is absent from the project")
+        })?;
+        let (owner_path, owner_package) =
+            load_exact_profile_owner(manifest_path, owner_slug, owner_spec, workspace)?;
+        let migration_sources = module_test_migration_sources(
+            owner_path
+                .parent()
+                .context("Migration owner has no package directory")?,
+        )?;
+        anyhow::ensure!(
+            !migration_sources.is_empty(),
+            "Required migration owner '{owner_slug}' has no migration sources"
+        );
+        owners.push(ModuleTestOwnerPreview {
+            slug: owner_slug.clone(),
+            crate_name: owner_package.name,
+            version: owner_package.version,
+            migration_sources,
+        });
+    }
+    owners.sort_by(|left, right| left.slug.cmp(&right.slug));
+    let target = module_test_cargo_target("module crate", &package.name, &cargo_path)?;
+    let scope = ModuleTestScopePreview {
+        selected_owners: owners,
+        required_edges: Vec::new(),
+        cargo_targets: vec![target],
+        starts_host: false,
+        starts_services: false,
+        explicit_wasm_target: false,
+        unresolved: vec!["resolved_transitive_cargo_packages_and_features"],
+    };
+    let commands = vec![ModuleCommandPreview {
+        label: "reviewed exact disposable PostgreSQL case".to_owned(),
+        argv: vec![
+            "cargo".into(),
+            "test".into(),
+            "--locked".into(),
+            "-p".into(),
+            package.name,
+            "--test".into(),
+            fixture.test_target.clone(),
+            case.to_owned(),
+            "--".into(),
+            "--ignored".into(),
+            "--exact".into(),
+        ],
+    }];
+    Ok(ModuleTestPlanPreview {
+        slug: slug.to_owned(),
+        version: package.version,
+        scope: Some(scope),
+        unit_case: None,
+        integration_case: None,
+        database_case: Some(ModuleDatabaseCasePreview {
+            case: case.to_owned(),
+            fixture,
+            disposable_postgres_url_env: DISPOSABLE_POSTGRES_URL_ENV,
+        }),
+        commands,
     })
 }
 
@@ -569,6 +742,63 @@ mod module_scope_tests {
         integration.fixture.database = "sqlite-memory".into();
         integration.fixture.migration_owners.push("blog".into());
         assert!(validate_integration_fixture(&integration.fixture, "accounting").is_err());
+    }
+
+    #[test]
+    fn database_profile_selects_blog_fixture_and_rejects_missing_migration_owner() {
+        let path = workspace_root().join("modules.toml");
+        let mut manifest = load_manifest_from(&path).unwrap();
+        let workspace = load_workspace_manifest().unwrap();
+        let case = "creation_outbox_failure_rolls_back_and_allows_the_same_command";
+        let plan = build_module_database_test_plan(
+            &path,
+            &manifest,
+            "blog",
+            &manifest.modules["blog"],
+            &workspace,
+            case,
+        )
+        .unwrap();
+        assert!(plan.unit_case.is_none() && plan.integration_case.is_none());
+        let fixture = plan.database_case.unwrap();
+        assert_eq!(
+            fixture.disposable_postgres_url_env,
+            DISPOSABLE_POSTGRES_URL_ENV
+        );
+        assert_eq!(
+            fixture.fixture.owner_url_env,
+            "RUSTOK_BLOG_TEST_DATABASE_URL"
+        );
+        assert_eq!(fixture.fixture.migration_selections["auth"].len(), 6);
+        assert_eq!(
+            plan.commands[0].argv.join(" "),
+            format!("cargo test --locked -p rustok-blog --test post_creation_postgres {case} -- --ignored --exact")
+        );
+        let scope = plan.scope.unwrap();
+        assert_eq!(
+            scope
+                .selected_owners
+                .iter()
+                .map(|owner| owner.slug.as_str())
+                .collect::<Vec<_>>(),
+            ["auth", "blog", "channel", "content", "taxonomy"]
+        );
+        assert!(!scope.starts_host && !scope.starts_services && !scope.explicit_wasm_target);
+        assert_eq!(scope.cargo_targets.len(), 1);
+        manifest.modules.remove("auth");
+        assert!(
+            build_module_database_test_plan(
+                &path,
+                &manifest,
+                "blog",
+                &manifest.modules["blog"],
+                &workspace,
+                case,
+            )
+            .unwrap_err()
+            .to_string()
+            .contains("Required migration owner 'auth' is absent")
+        );
     }
 
     #[test]

@@ -1,7 +1,7 @@
 use super::*;
 use crate::manifest_validation::module_validate_command;
 
-const MODULE_TEST_USAGE: &str = "cargo xtask module test <slug> [--test <target> | --profile <unit|integration> --case <exact-case>] [--dry-run]";
+const MODULE_TEST_USAGE: &str = "cargo xtask module test <slug> [--test <target> | --profile <unit|integration|database> --case <exact-case>] [--dry-run]";
 
 pub(crate) fn module_command(args: &[String]) -> Result<()> {
     if args.is_empty() {
@@ -119,6 +119,11 @@ pub(crate) fn lint_module_source(root: &Path, slug: &str, selector: &str) -> Res
     Ok(())
 }
 
+enum ModuleTestProfile {
+    Exact(ExactModuleTestProfile),
+    Database,
+}
+
 pub(crate) fn module_test_command(args: &[String]) -> Result<()> {
     let Some((slug, options)) = args.split_first() else {
         anyhow::bail!("module test requires a module slug");
@@ -137,16 +142,19 @@ pub(crate) fn module_test_command(args: &[String]) -> Result<()> {
             "--dry-run" if !dry_run => dry_run = true,
             "--profile" if profile.is_none() => {
                 profile = Some(match options.next() {
-                    Some("unit") => ExactModuleTestProfile::Unit,
-                    Some("integration") => ExactModuleTestProfile::Integration,
-                    _ => anyhow::bail!("Only unit and integration profiles are available"),
+                    Some("unit") => ModuleTestProfile::Exact(ExactModuleTestProfile::Unit),
+                    Some("integration") => {
+                        ModuleTestProfile::Exact(ExactModuleTestProfile::Integration)
+                    }
+                    Some("database") => ModuleTestProfile::Database,
+                    _ => anyhow::bail!("Only unit, integration and database profiles are available"),
                 });
             }
             "--case" if exact_case.is_none() => {
                 exact_case = Some(
                     options
                         .next()
-                        .context("--case requires an exact library test name")?,
+                        .context("--case requires an exact test name")?,
                 );
             }
             "--test" if integration_test.is_none() => {
@@ -173,14 +181,24 @@ pub(crate) fn module_test_command(args: &[String]) -> Result<()> {
         .get(slug.as_str())
         .with_context(|| format!("Unknown module slug '{slug}'"))?;
     let plan = if let (Some(profile), Some(case)) = (profile, exact_case) {
-        build_module_exact_test_plan(
-            &manifest_path,
-            slug,
-            spec,
-            &workspace_manifest,
-            profile,
-            case,
-        )?
+        match profile {
+            ModuleTestProfile::Exact(profile) => build_module_exact_test_plan(
+                &manifest_path,
+                slug,
+                spec,
+                &workspace_manifest,
+                profile,
+                case,
+            )?,
+            ModuleTestProfile::Database => build_module_database_test_plan(
+                &manifest_path,
+                &manifest,
+                slug,
+                spec,
+                &workspace_manifest,
+                case,
+            )?,
+        }
     } else {
         let preview =
             build_module_publish_preview(&manifest_path, slug, spec, &workspace_manifest)?;
@@ -205,7 +223,9 @@ pub(crate) fn module_test_command(args: &[String]) -> Result<()> {
     );
     for command in &plan.commands {
         println!("  > {}", command.argv.join(" "));
-        if let Some(case) = plan.unit_case.as_deref().or_else(|| {
+        if let Some(database) = &plan.database_case {
+            run_exact_database_case(command, database)?;
+        } else if let Some(case) = plan.unit_case.as_deref().or_else(|| {
             plan.integration_case
                 .as_ref()
                 .map(|case| case.case.as_str())

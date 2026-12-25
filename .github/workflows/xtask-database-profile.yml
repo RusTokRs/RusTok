@@ -1,0 +1,126 @@
+name: Xtask Database Profile
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/xtask-database-profile.yml'
+      - 'xtask/src/module_commands.rs'
+      - 'xtask/src/module_operation_previews.rs'
+      - 'xtask/src/validation_plans.rs'
+      - 'xtask/src/validation_runner.rs'
+      - 'crates/modules/rustok-blog/Cargo.toml'
+      - 'crates/modules/rustok-blog/tests/post_creation_postgres.rs'
+      - 'crates/modules/rustok-blog/tests/support/schema.rs'
+      - 'crates/modules/rustok-blog/tests/support/postgres.rs'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+
+jobs:
+  database-profile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: rustok_fixture_ci_password
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: "1.100.1"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          key: xtask-disposable-blog-postgres
+      - name: Verify database preview and missing explicit fixture refusal
+        shell: bash
+        run: |
+          set -euo pipefail
+          case_name=creation_outbox_failure_rolls_back_and_allows_the_same_command
+          cargo run --quiet --locked -p xtask -- module test blog --profile database --case "$case_name" --dry-run > "$RUNNER_TEMP/database-plan.json"
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+          plan = json.loads((Path(os.environ["RUNNER_TEMP"]) / "database-plan.json").read_text())
+          case = plan["database_case"]
+          fixture = case["fixture"]
+          assert case["disposable_postgres_url_env"] == "RUSTOK_XTASK_DISPOSABLE_POSTGRES_URL"
+          assert fixture["owner_url_env"] == "RUSTOK_BLOG_TEST_DATABASE_URL"
+          assert fixture["supervisor"] == "rustok-test-utils::postgres_fixture"
+          assert len(fixture["migration_selections"]["auth"]) == 6
+          assert fixture["migration_selections"]["blog"] == ["all"]
+          assert len(plan["commands"]) == 1
+          assert plan["commands"][0]["argv"] == ["cargo", "test", "--locked", "-p", "rustok-blog", "--test", "post_creation_postgres", case["case"], "--", "--ignored", "--exact"]
+          assert [item["slug"] for item in plan["scope"]["selected_owners"]] == ["auth", "blog", "channel", "content", "taxonomy"]
+          assert [item["package"] for item in plan["scope"]["cargo_targets"]] == ["rustok-blog"]
+          assert not plan["scope"]["starts_host"] and not plan["scope"]["starts_services"]
+          PY
+          if cargo run --quiet --locked -p xtask -- module test blog --profile database --case unknown_case --dry-run; then exit 1; fi
+          RUSTOK_XTASK_DISPOSABLE_POSTGRES_URL=postgres://fixture:preview_secret@127.0.0.1/postgres cargo run --quiet --locked -p xtask -- module test blog --profile database --case "$case_name" --dry-run > "$RUNNER_TEMP/database-secret-preview.json"
+          if grep -Fq preview_secret "$RUNNER_TEMP/database-secret-preview.json"; then exit 1; fi
+          export DATABASE_URL=postgres://runtime_must_not_be_used/forbidden
+          export RUSTOK_BLOG_TEST_DATABASE_URL=postgres://owner_env_must_not_be_used/forbidden
+          if env -u RUSTOK_XTASK_DISPOSABLE_POSTGRES_URL cargo run --quiet --locked -p xtask -- module test blog --profile database --case "$case_name" > "$RUNNER_TEMP/missing-fixture.log" 2>&1; then exit 1; fi
+          grep -Fq 'Set RUSTOK_XTASK_DISPOSABLE_POSTGRES_URL explicitly' "$RUNNER_TEMP/missing-fixture.log"
+          if RUSTOK_XTASK_DISPOSABLE_POSTGRES_URL=postgres://fixture:secret@127.0.0.1/rustok cargo run --quiet --locked -p xtask -- module test blog --profile database --case "$case_name" > "$RUNNER_TEMP/unsafe-fixture.log" 2>&1; then exit 1; fi
+          grep -Fq 'requires an explicit loopback postgres control database' "$RUNNER_TEMP/unsafe-fixture.log"
+          if grep -Fq 'fixture:secret' "$RUNNER_TEMP/unsafe-fixture.log"; then exit 1; fi
+      - name: Prove commit rollback replay and exclusive cleanup on success and failure
+        shell: bash
+        env:
+          RUSTOK_XTASK_DISPOSABLE_POSTGRES_URL: postgres://postgres:rustok_fixture_ci_password@127.0.0.1:5432/postgres
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          case_name=creation_outbox_failure_rolls_back_and_allows_the_same_command
+          catalog() {
+            docker exec "$POSTGRES_CONTAINER" psql -U postgres -d postgres -Atc 'SELECT datname FROM pg_database ORDER BY datname'
+          }
+          catalog > "$RUNNER_TEMP/before-databases"
+          cargo run --quiet --locked -p xtask -- module test blog --profile database --case "$case_name" | tee "$RUNNER_TEMP/blog-db-case.log"
+          grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/blog-db-case.log"
+          catalog > "$RUNNER_TEMP/after-success"
+          diff -u "$RUNNER_TEMP/before-databases" "$RUNNER_TEMP/after-success"
+
+          # Change only a known assertion in this disposable Actions checkout.
+          # The canonical owner test in main is not modified.
+          test_file=crates/modules/rustok-blog/tests/post_creation_postgres.rs
+          trap 'git restore -- "$test_file"' EXIT
+          python - <<'PY'
+          from pathlib import Path
+          path = Path("crates/modules/rustok-blog/tests/post_creation_postgres.rs")
+          source = path.read_text()
+          start = source.index("async fn creation_outbox_failure_rolls_back_and_allows_the_same_command()")
+          before, case = source[:start], source[start:]
+          old = "assert_eq!(cardinalities(&db).await, (0, 0));"
+          assert case.count(old) == 1
+          path.write_text(before + case.replace(old, "assert_eq!(cardinalities(&db).await, (99, 99));", 1))
+          PY
+          if cargo run --quiet --locked -p xtask -- module test blog --profile database --case "$case_name" > "$RUNNER_TEMP/blog-db-failure.log" 2>&1; then
+            echo "Expected injected assertion failure"
+            exit 1
+          fi
+          grep -Fq 'right: (99, 99)' "$RUNNER_TEMP/blog-db-failure.log"
+          catalog > "$RUNNER_TEMP/after-failure"
+          diff -u "$RUNNER_TEMP/before-databases" "$RUNNER_TEMP/after-failure"
+          echo 'Exclusive database catalog restored after both success and assertion failure.'

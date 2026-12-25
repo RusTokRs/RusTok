@@ -8,6 +8,28 @@ description.workspace = true
 repository.workspace = true
 readme = "README.md"
 
+# Source-reviewed owner database case with an exclusively supervised PostgreSQL fixture.
+[package.metadata.rustok.database-cases.creation_outbox_failure_rolls_back_and_allows_the_same_command]
+test-target = "post_creation_postgres"
+owner-url-env = "RUSTOK_BLOG_TEST_DATABASE_URL"
+foundation-migrations = ["rustok-migrations::identity", "rustok-outbox::SysEventsMigration"]
+fixture-providers = ["durable-outbox", "explicit-security-context"]
+supervisor = "rustok-test-utils::postgres_fixture"
+
+[package.metadata.rustok.database-cases.creation_outbox_failure_rolls_back_and_allows_the_same_command.migration-selections]
+auth = [
+    "m20260308_000001_create_oauth_apps",
+    "m20260308_000002_create_oauth_tokens",
+    "m20260308_000003_create_oauth_codes",
+    "m20260308_000004_create_oauth_consents",
+    "m20260713_000001_create_auth_invite_consumptions",
+    "m20260720_000002_enforce_oauth_tenant_integrity",
+]
+blog = ["all"]
+channel = ["all"]
+content = ["all"]
+taxonomy = ["all"]
+
 [package.metadata.docs.rs]
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]

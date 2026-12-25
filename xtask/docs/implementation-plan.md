@@ -161,9 +161,24 @@ a transport case in the Unit profile. It does not mount a platform host
 or prove production authentication. [Run 51829632445](https://github.com/RusTokRs/RusTok/actions/runs/51829632445)
 passed all five exact xtask regressions, both original previews, both Unit
 cases, the mounted Integration case (one passed, 39 filtered out), and the
-explicit profile/fixture refusal controls. Only scoped formatting failed;
-the format-only correction `6e8d73afc31b74c15e27c5e431d8546bf0edf9b3`
-is pending rerun.
+explicit profile/fixture refusal controls. Only scoped formatting failed.
+After the format-only correction `6e8d73afc31b74c15e27c5e431d8546bf0edf9b3`,
+[rerun 51830679253](https://github.com/RusTokRs/RusTok/actions/runs/51830679253)
+passed all exact cases, previews and scoped formatting.
+
+The first explicit Database profile selects one reviewed, ignored owner Cargo
+integration case. Blog's existing PostgreSQL Outbox rollback/replay test
+applies the fixture's real identity, Outbox, selected Auth OAuth prerequisites,
+Content, Taxonomy, Channel and Blog migrations in an exclusive database using
+the existing shared supervisor; there is no new fixture lifecycle implementation.
+Dry-run reports the exact target, migration owners and foundation prerequisites.
+Execution requires an explicitly supplied disposable loopback control URL
+(`RUSTOK_XTASK_DISPOSABLE_POSTGRES_URL`), forwards it only to the selected
+owner fixture variable and never substitutes runtime `DATABASE_URL`.
+The CLI refuses unsupported targets and missing migration owners before
+running Cargo. The dedicated CI covers successful cleanup and an intentionally
+failing assertion on the disposable checkout, not production schema or
+deployment evidence. Execution evidence is pending.
 
 - [ ] Compare clean and incremental elapsed time, peak memory and package
   counts on the same machine and revision. Inspect [server features](../../apps/server/Cargo.toml),
