@@ -163,9 +163,7 @@ fn print_usage() {
     println!();
     println!("Commands:");
     println!("  generate-registry   Generate ModuleRegistry from modules.toml");
-    println!(
-        "  validate-manifest   Validate shipped manifests or an explicit --manifest <path>"
-    );
+    println!("  validate-manifest   Validate shipped manifests or an explicit --manifest <path>");
     println!("  ai-cutover-preview  Review retired AI settings from offline snapshots");
     println!("  install-dev         Bootstrap local non-Docker development install");
     println!("  list-modules        List all configured modules");
