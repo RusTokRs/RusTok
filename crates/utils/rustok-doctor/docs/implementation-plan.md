@@ -4376,10 +4376,19 @@ records count; a complete capture at the exact boundary is valid.
 This is a bounded-input correctness change, not a new diagnostic or
 external analyzer integration.
 
-Small-limit regression fixtures exercise exact admission, ignored and
-blank record accounting, and rejection of both total limits; existing
-deduplication and CLI provider integration are checked on the same
-revision. Exact-revision CI evidence is pending.
+**Verification:** [Doctor Focused Tests run 51707443862](https://github.com/RusTokRs/RusTok/actions/runs/51707443862)
+(job 159843209699) on `db33ec4651cadce9cba2a80dc20407acf7625dfb`
+passed Doctor formatting and exactly three tests with zero failures:
+`compiler::tests::cargo_import_caps_total_bytes_and_physical_records`,
+`compiler::tests::cargo_import_budgets_unique_evidence_without_losing_conflicts`,
+and `cargo_diagnostics_join_selected_sources_and_existing_reports`.
+The new unit test covers exact admission, blank and ignored records,
+regular-file preflight and streaming byte rejection independently.
+The other controls verify retained-evidence deduplication and real CLI
+provider integration. The three commands took approximately 25 seconds
+including compilation. Repository Ruleset Contract and automatic Rust
+Formatting passed. No full package/workspace tests, Clippy, local
+build or external analyzer was run.
 
 ### Verified state
 
