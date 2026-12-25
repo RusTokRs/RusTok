@@ -4269,11 +4269,19 @@ for these presentation boundaries, retaining existing Markdown separator
 and prose escaping and ordinary JSON/CSV location identity. This is report
 maintenance, not a new scanner rule, security profile or gate.
 
-Focused controls cover Unicode text, display separators and controls in
-text and Markdown values, unusual source-path rendering through the CLI,
-and the unchanged security location projection. The exact-source targeted
-GitHub Actions checks are pending; no full package/workspace suite or
-external analyzer run is claimed.
+**Verification:** [Doctor Focused Tests run 51702024225](https://github.com/RusTokRs/RusTok/actions/runs/51702024225)
+on `1b996b8b22838dfb4d3b55b476a9bf62eafaf67c` passed Doctor
+formatting and exactly three tests (one test per invocation, zero failures):
+`report::tests::human_report_values_escape_controls`,
+`cli::security_display_tests::security_display_path_escapes_controls_and_formula_prefixes`,
+and `markdown_escapes_unusual_source_paths` (CLI integration). The
+new focused workflow uses a read-only runner, pinned Rust 1.100.1, an
+eight-minute limit and exact-name matching; it rejects zero-test results.
+Its bootstrap push runs the three regression tests above; manual dispatch
+selects one exact library or CLI test. The existing Workflow Quality,
+Repository Ruleset Contract and automatic Rust Formatting checks passed.
+No full package/workspace test suite, Clippy, corpus run, local build or
+external analyzer run is claimed. No general CI gate or scanner changed.
 
 ### Verified state
 
