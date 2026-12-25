@@ -12,9 +12,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use rustok_api::TenantContext;
-use rustok_content::resolve_by_locale_with_fallback;
+use rustok_api::locale::resolve_by_locale_with_fallback;
+use rustok_api::{PortActor, PortContext, PortError, PortErrorKind, TenantContext};
 use rustok_seo_targets::{SeoTargetBulkListRequest, SeoTargetSlug};
+use rustok_tenant_ports::{TenantReadRequest, TenantReadSelector};
 
 use crate::dto::{
     SeoBulkApplyInput, SeoBulkApplyMode, SeoBulkArtifactRecord, SeoBulkBoolFieldPatch,
@@ -29,6 +30,22 @@ use crate::{SeoError, SeoResult};
 
 use super::robots::is_valid_structured_data_payload;
 use super::{SeoService, trimmed_option};
+
+const TENANT_LOOKUP_BUDGET: std::time::Duration = std::time::Duration::from_secs(5);
+
+fn map_tenant_read_error(error: PortError) -> SeoError {
+    match error.kind {
+        PortErrorKind::NotFound => SeoError::NotFound,
+        PortErrorKind::Validation => SeoError::validation("tenant read request is invalid"),
+        PortErrorKind::Forbidden => SeoError::PermissionDenied,
+        PortErrorKind::Unavailable | PortErrorKind::Timeout => SeoError::Database(
+            sea_orm::DbErr::Custom("Tenant read projection unavailable".into()),
+        ),
+        PortErrorKind::Conflict | PortErrorKind::InvariantViolation => {
+            SeoError::configuration("Tenant read projection contract rejected")
+        }
+    }
+}
 
 const CSV_MIME_TYPE: &str = "text/csv; charset=utf-8";
 const CSV_HEADERS: [&str; 13] = [
@@ -1514,15 +1531,43 @@ impl SeoService {
     }
 
     async fn load_tenant_context(&self, tenant_id: Uuid) -> SeoResult<TenantContext> {
-        let tenant = rustok_tenant::TenantService::new(self.db.clone())
-            .get_tenant(tenant_id)
-            .await
-            .map_err(|err| match err {
-                rustok_tenant::TenantError::NotFound => SeoError::NotFound,
-                rustok_tenant::TenantError::Database(db_err) => SeoError::Database(db_err),
-                rustok_tenant::TenantError::Validation(msg) => SeoError::validation(msg),
-                other => SeoError::configuration(other.to_string()),
-            })?;
+        let port = self.tenant_read_port.as_ref().ok_or_else(|| {
+            SeoError::configuration("Selected Tenant read provider is unavailable")
+        })?;
+        if tenant_id.is_nil() {
+            return Err(SeoError::validation("tenant id must not be nil"));
+        }
+        let context = PortContext::new(
+            tenant_id.to_string(),
+            PortActor::service("seo"),
+            "en",
+            "seo_background_tenant",
+        )
+        .with_deadline(TENANT_LOOKUP_BUDGET);
+        let tenant = tokio::time::timeout(
+            TENANT_LOOKUP_BUDGET,
+            port.read_tenant(
+                context,
+                TenantReadRequest {
+                    selector: TenantReadSelector::Id(tenant_id),
+                    // Preserve the previous exact TenantService read behavior.
+                    include_inactive: true,
+                },
+            ),
+        )
+        .await
+        .map_err(|_| {
+            map_tenant_read_error(PortError::timeout(
+                "tenant.read_deadline_exceeded",
+                "Tenant read projection deadline exceeded",
+            ))
+        })?
+        .map_err(map_tenant_read_error)?;
+        if tenant.id != tenant_id {
+            return Err(SeoError::configuration(
+                "Tenant provider returned a different tenant",
+            ));
+        }
         Ok(TenantContext {
             id: tenant.id,
             name: tenant.name,
@@ -4490,7 +4535,7 @@ impl SeoService {
         &self,
         job: &crate::entities::seo_sitemap_job::Model,
     ) -> SeoResult<()> {
-        let tenant = self.load_background_sitemap_tenant(job.tenant_id).await?;
+        let tenant = self.load_tenant_context(job.tenant_id).await?;
         let settings = self.load_settings(tenant.id).await?;
         if !self.runtime_module_enabled(tenant.id).await? || !sitemaps_enabled(&settings) {
             return Err(SeoError::configuration(
@@ -4540,7 +4585,7 @@ impl SeoService {
         &self,
         job: &crate::entities::seo_sitemap_job::Model,
     ) -> SeoResult<()> {
-        let tenant = self.load_background_sitemap_tenant(job.tenant_id).await?;
+        let tenant = self.load_tenant_context(job.tenant_id).await?;
         let settings = self.load_settings(tenant.id).await?;
         if !sitemaps_enabled(&settings) || !self.any_public_sitemap_owner_enabled(tenant.id).await?
         {
@@ -4579,27 +4624,6 @@ impl SeoService {
 
         self.record_background_sitemap_submission(job, endpoint_count, error.map(|e| e.to_string()))
             .await
-    }
-
-    async fn load_background_sitemap_tenant(&self, tenant_id: Uuid) -> SeoResult<TenantContext> {
-        let tenant = rustok_tenant::TenantService::new(self.db.clone())
-            .get_tenant(tenant_id)
-            .await
-            .map_err(|err| match err {
-                rustok_tenant::TenantError::NotFound => SeoError::NotFound,
-                rustok_tenant::TenantError::Database(db_err) => SeoError::Database(db_err),
-                rustok_tenant::TenantError::Validation(msg) => SeoError::validation(msg),
-                other => SeoError::configuration(other.to_string()),
-            })?;
-        Ok(TenantContext {
-            id: tenant.id,
-            name: tenant.name,
-            slug: tenant.slug,
-            domain: tenant.domain,
-            settings: tenant.settings,
-            default_locale: tenant.default_locale,
-            is_active: tenant.is_active,
-        })
     }
 
     async fn collect_background_sitemap_urls(
@@ -5451,4 +5475,144 @@ mod index_repair_background_impl {
 #[cfg(test)]
 mod bulk_read_model {
     pub(super) use super::super::bulk_read_model::BulkReadProjection;
+}
+
+#[cfg(test)]
+mod tenant_read_contract_tests {
+    use super::*;
+    use rustok_core::events::TransactionalEventBus;
+    use rustok_seo_targets::SeoTargetRegistry;
+    use rustok_tenant_ports::{TenantReadPort, TenantReadProjection};
+    use sea_orm::DatabaseConnection;
+    use std::sync::{Arc, Mutex};
+
+    struct TenantFixture {
+        request: Mutex<Option<(PortContext, TenantReadRequest)>>,
+        response: Option<Result<TenantReadProjection, PortError>>,
+    }
+
+    #[async_trait::async_trait]
+    impl TenantReadPort for TenantFixture {
+        async fn read_tenant(
+            &self,
+            context: PortContext,
+            request: TenantReadRequest,
+        ) -> Result<TenantReadProjection, PortError> {
+            *self.request.lock().unwrap() = Some((context, request));
+            match self.response.as_ref() {
+                Some(response) => response.clone(),
+                None => std::future::pending().await,
+            }
+        }
+
+        async fn read_default_active_tenant(
+            &self,
+            _: PortContext,
+        ) -> Result<TenantReadProjection, PortError> {
+            panic!("SEO must never substitute a default tenant");
+        }
+    }
+
+    fn service() -> SeoService {
+        SeoService::new(
+            DatabaseConnection::default(),
+            TransactionalEventBus::read_only(),
+            Arc::new(SeoTargetRegistry::default()),
+        )
+    }
+
+    fn projection(id: Uuid) -> TenantReadProjection {
+        TenantReadProjection {
+            id,
+            name: "Tenant".into(),
+            slug: "tenant".into(),
+            domain: Some("example.test".into()),
+            settings: json!({"seo": true}),
+            default_locale: "en".into(),
+            is_active: false,
+        }
+    }
+
+    fn fixture(response: Option<Result<TenantReadProjection, PortError>>) -> Arc<TenantFixture> {
+        Arc::new(TenantFixture {
+            request: Mutex::new(None),
+            response,
+        })
+    }
+
+    #[tokio::test]
+    async fn selected_tenant_read_preserves_exact_inactive_projection() {
+        let id = Uuid::from_u128(1);
+        let provider = fixture(Some(Ok(projection(id))));
+        let result = service()
+            .with_tenant_read_port(provider.clone())
+            .load_tenant_context(id)
+            .await
+            .unwrap();
+        assert_eq!(result.id, id);
+        assert!(!result.is_active);
+        assert_eq!(result.settings, json!({"seo": true}));
+        let (context, request) = provider.request.lock().unwrap().take().unwrap();
+        assert_eq!(context.tenant_id, id.to_string());
+        assert_eq!(request.selector, TenantReadSelector::Id(id));
+        assert!(request.include_inactive);
+        assert_eq!(context.deadline_ms, Some(5000));
+    }
+
+    #[tokio::test]
+    async fn selected_tenant_read_rejects_absent_provider_and_foreign_identity() {
+        let id = Uuid::from_u128(1);
+        assert!(matches!(
+            service().load_tenant_context(id).await,
+            Err(SeoError::Configuration(_))
+        ));
+        let provider = fixture(Some(Ok(projection(Uuid::from_u128(2)))));
+        assert!(matches!(
+            service()
+                .with_tenant_read_port(provider)
+                .load_tenant_context(id)
+                .await,
+            Err(SeoError::Configuration(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn selected_tenant_read_preserves_not_found_and_retryable_unavailability() {
+        let id = Uuid::from_u128(1);
+        let missing = fixture(Some(Err(PortError::new(
+            PortErrorKind::NotFound,
+            "tenant.not_found",
+            "missing",
+            false,
+        ))));
+        assert!(matches!(
+            service()
+                .with_tenant_read_port(missing)
+                .load_tenant_context(id)
+                .await,
+            Err(SeoError::NotFound)
+        ));
+        let unavailable = fixture(Some(Err(PortError::unavailable(
+            "tenant.read_failed",
+            "private DB details",
+        ))));
+        let error = service()
+            .with_tenant_read_port(unavailable)
+            .load_tenant_context(id)
+            .await
+            .unwrap_err();
+        assert!(error.is_retryable());
+        assert!(!error.to_string().contains("private DB details"));
+    }
+
+    #[tokio::test]
+    async fn selected_tenant_read_cannot_outwait_worker_budget() {
+        let id = Uuid::from_u128(1);
+        let error = service()
+            .with_tenant_read_port(fixture(None))
+            .load_tenant_context(id)
+            .await
+            .unwrap_err();
+        assert!(error.is_retryable());
+    }
 }

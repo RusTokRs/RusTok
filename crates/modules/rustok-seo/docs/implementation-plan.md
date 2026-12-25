@@ -123,6 +123,42 @@ own mount and behavior evidence.
   `crates/modules/rustok-seo/contracts/seo-fba-registry.json` and
   `crates/modules/rustok-seo/contracts/evidence/seo-media-consumer-runtime-order-smoke.json`.
 
+### Selected Tenant background read — pass 2 (2026-12-25)
+
+CodeGraph initially found eight bulk worker callers of `load_tenant_context`
+and two sitemap phases calling a duplicate `load_background_sitemap_tenant`.
+Both instantiated the foreign Tenant runtime. Two refreshed CodeGraph queries on the up-to-date index identify 14 direct
+callers of the surviving method: ten production operations, four test
+functions, and no old sitemap lookup definition. The generic selected factory
+lookup is corroborated in source. The ten operations now share
+one selected `TenantReadPort`, bound by the existing TenantReadFactory in
+host runtime extensions. Missing factory is rejected during host composition;
+explicit isolated/embedded fixtures can supply a concrete portable port.
+
+The request carries the exact tenant UUID, preserves the previous include-
+inactive behavior, and enforces a five-second deadline both in the port
+context and at the caller. A foreign response UUID fails closed. Not-found,
+validation and permission outcomes retain their meaningful SEO categories;
+unavailability and timeout remain retryable without copying raw provider
+diagnostics into persisted job failure text. All pure locale-selection helpers
+now import their canonical `rustok-api::locale` implementation directly.
+
+The normal/build SEO tree now includes `rustok-tenant-ports` but not the
+Tenant root; native Tenant stays dev-only for transaction fixtures. Removing
+the runtime exposed an implicit server-feature dependency, now explicitly
+declared as `rustok-api/server` on SEO's server feature. Standalone library
+check and all seven SEO hardening source checks passed; the existing sitemap
+guard verifies the selected factory, ten callers, scope, deadline and no
+foreign owner construction. All four selected Tenant read tests passed (exact inactive projection, missing
+provider/foreign identity, bounded failure and five-second stalled provider).
+The real SQLite sitemap transaction test also passed (1/1), exercising the
+selected native Tenant factory and rollback on transactional event failure.
+The selected server library check passed with
+`--no-default-features --features mod-seo`.
+Locked workspace metadata now has 93 portable and 25 runtime declaration
+pairs; SEO has only Cache and Content root imports left to classify. This is
+not a claim of complete SEO FBA coverage.
+
 ## Next results
 
 1. **Execute the source-complete multi-replica redirect cache gate.** Run startup

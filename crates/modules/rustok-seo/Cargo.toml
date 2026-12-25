@@ -26,9 +26,10 @@ server = [
   "dep:csv",
   "dep:rustok-cache",
   "dep:rustok-api",
+  "rustok-api/server",
   "dep:rustok-content",
   "dep:rustok-media-ports",
-  "dep:rustok-tenant",
+  "dep:rustok-tenant-ports",
   "dep:rustok-translation-targets",
   "rustok-translation-targets/native-runtime",
   "dep:reqwest",
@@ -63,11 +64,13 @@ rustok-content = { workspace = true, optional = true }
 rustok-core = { workspace = true, optional = true }
 rustok-media-ports = { workspace = true, optional = true }
 rustok-seo-targets.workspace = true
-rustok-tenant = { workspace = true, optional = true }
+rustok-tenant-ports = { workspace = true, optional = true }
 rustok-translation-targets = { workspace = true, optional = true }
 reqwest = { workspace = true, optional = true }
 
 [dev-dependencies]
+# Tenant runtime is needed only by native contract/transaction fixtures.
+rustok-tenant.workspace = true
 flex = { workspace = true, features = ["migrations"] }
 rustok-blog.workspace = true
 rustok-forum.workspace = true

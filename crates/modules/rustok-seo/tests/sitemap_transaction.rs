@@ -42,11 +42,19 @@ async fn sitemap_generation_rolls_back_when_transactional_event_fails() {
 
     let tenant_id = Uuid::new_v4();
     insert_seo_settings(&db, tenant_id).await;
+    let extensions = rustok_core::ModuleRegistry::new()
+        .register(rustok_tenant::TenantModule)
+        .build_runtime_extensions()
+        .unwrap();
+    let tenant_factory = extensions
+        .get::<rustok_tenant_ports::TenantReadFactory<DatabaseConnection>>()
+        .unwrap();
     let service = SeoApplicationServices::new(
         db.clone(),
         TransactionalEventBus::new(Arc::new(FailingTransport)),
         Arc::new(SeoTargetRegistry::default()),
-    );
+    )
+    .with_tenant_read_port((tenant_factory.0)(db.clone()));
 
     service
         .sitemaps()

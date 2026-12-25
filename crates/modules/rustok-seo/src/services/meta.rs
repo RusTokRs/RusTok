@@ -7,8 +7,8 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use rustok_api::TenantContext;
+use rustok_api::locale::{normalize_locale_code, resolve_by_locale_with_fallback};
 use rustok_api::normalize_locale_tag;
-use rustok_content::{normalize_locale_code, resolve_by_locale_with_fallback};
 use rustok_seo_targets::SeoTargetSlug;
 
 use crate::dto::{

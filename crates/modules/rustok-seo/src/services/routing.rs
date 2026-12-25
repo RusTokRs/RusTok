@@ -2,7 +2,7 @@ use url::Url;
 use uuid::Uuid;
 
 use rustok_api::TenantContext;
-use rustok_content::resolve_by_locale_with_fallback;
+use rustok_api::locale::resolve_by_locale_with_fallback;
 use rustok_seo_targets::{
     SeoRouteMatchRecord, SeoTargetCapabilityKind, SeoTargetRouteResolveRequest, SeoTargetSlug,
     builtin_slug,

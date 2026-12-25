@@ -11,6 +11,7 @@ use rustok_seo_targets::{
     GeneratedSeoMetadata, SeoTargetCapabilityKind, SeoTargetRegistry, SeoTargetRegistryEntry,
     SeoTargetSlug,
 };
+use rustok_tenant_ports::TenantReadPort;
 
 use crate::dto::{
     SeoBulkApplyInput, SeoBulkExportInput, SeoBulkImportInput, SeoBulkJobRecord, SeoBulkJobStatus,
@@ -57,6 +58,14 @@ impl SeoApplicationServices {
     pub fn with_media_asset_read_port(self, port: Arc<dyn MediaAssetReadPort>) -> Self {
         Self {
             runtime: self.runtime.with_media_asset_read_port(port),
+        }
+    }
+
+    /// Explicit Tenant read binding for a co-located host or isolated fixture.
+    /// The normal server composition selects the factory from module extensions.
+    pub fn with_tenant_read_port(self, port: Arc<dyn TenantReadPort>) -> Self {
+        Self {
+            runtime: self.runtime.with_tenant_read_port(port),
         }
     }
 

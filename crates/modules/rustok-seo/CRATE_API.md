@@ -17,6 +17,10 @@ Deliberate public modules and exports:
 - **Module Name**: `SEO`
 - **Module Kind**: `ModuleKind::Optional`
 - **Dependencies**: `["content"]`
+- **Selected core Tenant read**: native host composition supplies
+  `TenantReadFactory<DatabaseConnection>` from `rustok-tenant-ports`. Bulk
+  and sitemap workers share the same exact, bounded Tenant read projection;
+  no direct Tenant runtime construction.
 - **Permissions**:
   - `SEO_READ`
   - `SEO_UPDATE`

@@ -813,7 +813,10 @@ mod tests {
     fn empty_seo_registry_runtime_extensions(
         db: DatabaseConnection,
     ) -> Arc<ModuleRuntimeExtensions> {
-        let mut extensions = ModuleRuntimeExtensions::default();
+        let mut extensions = rustok_core::ModuleRegistry::new()
+            .register(rustok_tenant::TenantModule)
+            .build_runtime_extensions()
+            .unwrap();
         extensions.insert(Arc::new(crate::SeoTargetRegistry::default()));
         extensions.insert(rustok_content::SharedCanonicalRouteResolver(Arc::new(
             rustok_content_orchestration::OwnerCanonicalRouteResolver::new(db.clone()),

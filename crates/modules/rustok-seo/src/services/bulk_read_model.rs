@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use rustok_api::TenantContext;
-use rustok_content::resolve_by_locale_with_fallback;
+use rustok_api::locale::resolve_by_locale_with_fallback;
 use rustok_seo_targets::{SeoBulkSummaryRecord, SeoTargetBulkPageRequest, SeoTargetSlug};
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder};
 use serde_json::Value;

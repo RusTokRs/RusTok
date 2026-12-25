@@ -17912,6 +17912,7 @@ dependencies = [
  "rustok-seo-targets",
  "rustok-taxonomy",
  "rustok-tenant",
+ "rustok-tenant-ports",
  "rustok-translation-targets",
  "sea-orm",
  "sea-orm-migration",
