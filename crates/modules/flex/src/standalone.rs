@@ -391,24 +391,50 @@ pub fn standalone_schema_view_from_source(
     })
 }
 
+/// A live projection is distinct from retained storage. Inactive and unknown
+/// values remain in their original owner rows, but cannot leak through an
+/// entry response or shadow an active value in the other storage scope.
+fn project_active_standalone_entry_data(
+    schema: &CustomFieldsSchema,
+    shared_source: &JsonValue,
+    localized_source: Option<&JsonValue>,
+) -> Result<Map<String, JsonValue>, FlexError> {
+    let malformed = || FlexError::Database("invalid stored standalone entry payload".into());
+    let shared = shared_source.as_object().ok_or_else(malformed)?;
+    let localized = localized_source
+        .map(|value| value.as_object().ok_or_else(malformed))
+        .transpose()?;
+    let mut projected = Map::new();
+    for def in schema.active_definitions() {
+        let values = if def.is_localized {
+            localized
+        } else {
+            Some(shared)
+        };
+        if let Some(value) = values.and_then(|values| values.get(&def.field_key)) {
+            projected.insert(def.field_key.clone(), value.clone());
+        }
+    }
+    Ok(projected)
+}
+
 pub fn standalone_entry_view_from_source(
     source: &impl StandaloneEntryViewSource,
     localized_data: Option<&JsonValue>,
-    localized_keys: &HashSet<String>,
-) -> FlexEntryView {
-    let shared_data =
-        effective_standalone_entry_data(source.data_json(), localized_data, localized_keys);
+    schema: &CustomFieldsSchema,
+) -> Result<FlexEntryView, FlexError> {
+    let data = project_active_standalone_entry_data(schema, source.data_json(), localized_data)?;
 
-    FlexEntryView {
+    Ok(FlexEntryView {
         id: source.entry_id(),
         schema_id: source.schema_id(),
         entity_type: source.entity_type().map(str::to_string),
         entity_id: source.entity_id(),
-        data: JsonValue::Object(shared_data),
+        data: JsonValue::Object(data),
         status: source.status().to_string(),
         created_at: source.created_at_rfc3339(),
         updated_at: source.updated_at_rfc3339(),
-    }
+    })
 }
 
 /// Orchestrates schema listing through standalone service.
@@ -959,6 +985,26 @@ mod tests {
         assert_eq!(candidates.len(), 1);
         after[0].is_localized = true;
         assert!(super::plan_standalone_schema_evolution(&before, &after, true, true).is_err());
+    }
+
+    #[test]
+    fn live_standalone_projection_hides_archives_and_wrong_scope_values() {
+        let shared = sample_definition("shared");
+        let mut title = sample_definition("title");
+        title.is_localized = true;
+        let mut archived = sample_definition("archived");
+        archived.is_active = false;
+        let schema = CustomFieldsSchema::new(vec![shared, title, archived]);
+        let values = super::project_active_standalone_entry_data(
+            &schema,
+            &json!({"shared":"correct", "title":"inline legacy", "archived":"retained", "unknown":"orphan"}),
+            Some(&json!({"shared":"wrong scope", "title":"translated", "archived":"old locale"})),
+        ).unwrap();
+        assert_eq!(
+            json!(values),
+            json!({"shared":"correct","title":"translated"})
+        );
+        assert!(super::project_active_standalone_entry_data(&schema, &json!([]), None).is_err());
     }
 
     #[test]

@@ -102,7 +102,7 @@ async fn clear_values(
     )
     .await
     .map_err(error)?;
-    let changed = normalized(Some(&shared)) != Value::Object(Map::new()) || !localized.is_empty();
+    let changed = shared != Value::Object(Map::new()) || !localized.is_empty();
     crate::delete_generic_attached_values(tx, entity(scope))
         .await
         .map_err(error)?;

@@ -107,6 +107,11 @@ fence, within bounded online work. No value rewrite or cross-owner query is
 implicit; immutable identities, storage scope and mandatory-value guarantees
 remain protected. Flex-owned attached storage and standalone entries implement
 the check; owner-local storage needs its own complete proof.
+Native storage mutations are transaction-only; an invalid replacement is never
+a clear. Verified scans use stable keysets when hard deletion can remove rows
+concurrently, and live reads MUST exclude inactive and wrong-scope values.
+Conflicting legacy scope copies require explicit repair rather than silent
+overwrite.
 The concrete admission bounds, compatibility policy and supported value semantics
 are owned by the [Flex guardrails](../crates/modules/flex/docs/README.md#5-guardrails).
 

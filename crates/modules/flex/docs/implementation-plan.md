@@ -517,6 +517,21 @@ cache workflow passes its compiled and PostgreSQL jobs on one revision.
    declaration and has no normal/build Flex runtime edge. Server library and
    standalone PostgreSQL test target compile; entire mounted standalone
    PostgreSQL scenario has not been executed. FBA counts unchanged.
+   **Control recheck:** protect required-default removal and conflicting legacy
+   scope copies; clear equal legacy duplicates only after successful normalization.
+   Attached online scans use stable ID keysets so concurrent tombstone deletion
+   cannot skip later rows. Native replacement helpers are transaction-only and
+   reject malformed payloads before any storage mutation. Standalone normal
+   projections exclude archived/unknown/wrong-scope values without erasing rows.
+   Evidence: 449 core/Flex library tests, 10 SQLite integration tests, four
+   isolated Flex PostgreSQL scenarios (including second-page violations and
+   malformed replacement rollback), 103 scaffold tests, four generated-owner
+   tests, and **five executed server PostgreSQL tests** across standalone policy,
+   standalone value and schema-copy Translation targets. The server checks
+   included the real migration fixture, permissions, live archive projection,
+   checked schema evolution, multiple replicas, and logical slot isolation.
+   Total: 575 distinct passing tests; 10 actual PostgreSQL tests. Contract,
+   docs, ADR, FBA table and attached/service dependency graph checks passed.
    **Follow-up:** owner-local verification and intentional type/scope migration
    remain separate work, plus mounted runtime validation and UI parity for
    all existing donor clients. No central

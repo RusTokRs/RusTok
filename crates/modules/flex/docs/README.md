@@ -493,10 +493,33 @@ remains the non-destructive edit policy above.
   localization scope and required-field guarantees cannot be bypassed by
   this option; those changes still require deliberate migrations.
 
-Raw validation-rule and select-option JSON now rejects unknown members instead
-of silently dropping misspelled constraints. Malformed legacy definitions must
+Raw field-definition, validation-rule and select-option JSON rejects unknown
+members instead of silently dropping misspelled constraints. Malformed legacy definitions must
 be deactivated or repaired under an explicit owner migration, not interpreted
 as a weaker schema.
+
+#### Recheck invariants for data preservation
+
+- A required field's existing non-null default cannot be removed while it stays
+  required, even in checked mode: a scan of stored rows does not prove absence
+  of missing values across the entire donor population.
+- Attached verification scans by stable row-ID keysets, not offsets. Hard donor
+  deletion can remove rows without taking the schema fence (to avoid reversing
+  owner locks); this must never skip a surviving invalid row in the next page.
+- A legacy same-key value in both shared and localized storage can be normalized
+  only if both copies agree, or if exactly one exists. Conflicting copies cause
+  a typed refusal before storage changes; resolve the conflict via deliberate
+  owner repair. Once a localized legacy copy is safely moved into shared storage
+  its exact old row is removed, avoiding a stale conflict on the next edit.
+- Multi-step native Flex storage mutations require a caller-owned transaction.
+  Shared/localized replacements and prepared envelopes reject non-object values
+  before any delete or update. An explicit empty object is a clear; malformed
+  JSON is not. Donor/tenant identities must be valid.
+- Standalone live entry views project only active definitions from their
+  canonical storage scopes; unknown/archived values remain stored but never
+  shadow current values or appear in normal entry responses. A locale with
+  only archived fields does not suppress a legitimate presentation fallback.
+  Mutating adapters build the fallible response before commit.
 
 ---
 

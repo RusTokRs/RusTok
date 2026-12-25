@@ -350,17 +350,18 @@ fn prepare_write(
         .map(|(key, value)| (key.clone(), value.clone()))
         .collect();
 
-    // A legacy definition may have changed storage scope before this guard. Keep its previous value when
-    // writing the exact locale, giving the existing target value precedence.
+    // Earlier releases could leave a value in both scopes after a schema
+    // change. Never erase a conflicting stored copy merely because its active
+    // scope changed; an explicit owner repair must resolve the ambiguity.
+    let mut migrated_from_localized = false;
     for (key, value) in &localized_values {
         if active_keys.contains(key.as_str()) && !localized_keys.contains(key) {
-            shared_values
-                .entry(key.clone())
-                .or_insert_with(|| value.clone());
+            retain_legacy_value(&mut shared_values, key, value.clone())?;
+            migrated_from_localized = true;
         }
     }
     for (key, value) in legacy_localized {
-        localized_values.entry(key).or_insert(value);
+        retain_legacy_value(&mut localized_values, &key, value)?;
     }
 
     merge_patch(&mut shared_values, shared_patch);
@@ -380,7 +381,11 @@ fn prepare_write(
     };
 
     let localized_values = if localized_definitions.is_empty() {
-        (!retained_localized.is_empty()).then_some(Value::Object(retained_localized))
+        // Explicitly clear the exact legacy row once its value has safely
+        // moved to shared storage. None would leave a stale copy to conflict
+        // with the next legitimate shared-field edit.
+        (migrated_from_localized || !retained_localized.is_empty())
+            .then_some(Value::Object(retained_localized))
     } else {
         let localized_schema = CustomFieldsSchema::new(localized_definitions);
         let mut localized_value = Value::Object(localized_values);
@@ -416,6 +421,23 @@ fn prepare_write(
         localized_values,
         locale: Some(locale),
     })
+}
+
+fn retain_legacy_value(
+    target: &mut Map<String, Value>,
+    key: &str,
+    previous: Value,
+) -> Result<(), FlexError> {
+    if let Some(current) = target.get(key) {
+        if current != &previous {
+            return Err(FlexError::InvalidFieldKey(format!(
+                "conflicting stored values for field '{key}' across storage scopes; explicit repair required"
+            )));
+        }
+    } else {
+        target.insert(key.to_owned(), previous);
+    }
+    Ok(())
 }
 
 fn split_definitions(schema: &CustomFieldsSchema) -> (Vec<FieldDefinition>, HashSet<String>) {
@@ -624,6 +646,41 @@ mod hardening_tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn conflicting_legacy_scope_copies_cannot_be_silently_discarded() {
+        for localized in [true, false] {
+            let schema = CustomFieldsSchema::new(vec![definition("title", localized)]);
+            let result = prepare_attached_values_update_from_values(
+                schema.clone(),
+                "fr",
+                &json!({"title":"old shared"}),
+                json!({"title":"old localized"}),
+                Some(json!({"title":"replacement"})),
+            );
+            assert!(
+                result.is_err(),
+                "ordinary writes must not erase a conflicting copy"
+            );
+            // An identical duplicate can be normalized without losing data,
+            // including on an edit. Its old bucket must not retain a stale copy.
+            let prepared = prepare_attached_values_update_from_values(
+                schema,
+                "fr",
+                &json!({"title":"same"}),
+                json!({"title":"same"}),
+                Some(json!({"title":"new"})),
+            )
+            .unwrap();
+            if localized {
+                assert_eq!(prepared.metadata, None);
+                assert_eq!(prepared.localized_values, Some(json!({"title":"new"})));
+            } else {
+                assert_eq!(prepared.metadata, Some(json!({"title":"new"})));
+                assert_eq!(prepared.localized_values, Some(json!({})));
+            }
+        }
     }
 
     #[test]

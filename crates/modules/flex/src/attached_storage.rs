@@ -9,7 +9,8 @@
 use chrono::Utc;
 use sea_orm::entity::prelude::*;
 use sea_orm::{
-    ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter,
+    ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseTransaction,
+    EntityTrait, QueryFilter,
 };
 use serde_json::{Map, Value};
 use uuid::Uuid;
@@ -60,16 +61,17 @@ where
         .map(|row| row.map(|row| row.data).unwrap_or_else(empty_object))
 }
 
-pub async fn persist_generic_attached_shared_values<C>(
-    db: &C,
+pub async fn persist_generic_attached_shared_values(
+    db: &DatabaseTransaction,
     entity: AttachedEntityRef<'_>,
     data: &Value,
-) -> Result<(), FlexError>
-where
-    C: ConnectionTrait,
-{
+) -> Result<(), FlexError> {
     validate_entity_ref(&entity)?;
-    let data = normalized_object(data);
+    // Only an explicit empty object is a clear. A malformed replacement must
+    // never turn into deletion of the owner's existing shared values.
+    let data = Value::Object(data.as_object().cloned().ok_or_else(|| {
+        FlexError::InvalidFieldKey("shared custom-field data must be a JSON object".into())
+    })?);
     let existing = Entity::find()
         .filter(Column::TenantId.eq(entity.tenant_id))
         .filter(Column::EntityType.eq(entity.entity_type))
@@ -109,13 +111,10 @@ where
     Ok(())
 }
 
-pub async fn delete_generic_attached_values<C>(
-    db: &C,
+pub async fn delete_generic_attached_values(
+    db: &DatabaseTransaction,
     entity: AttachedEntityRef<'_>,
-) -> Result<(), FlexError>
-where
-    C: ConnectionTrait,
-{
+) -> Result<(), FlexError> {
     validate_entity_ref(&entity)?;
     Entity::delete_many()
         .filter(Column::TenantId.eq(entity.tenant_id))
@@ -145,14 +144,32 @@ where
     prepare_attached_values_update(db, entity, schema, locale, &shared, payload).await
 }
 
-pub async fn persist_prepared_generic_attached_values<C>(
-    db: &C,
+pub async fn persist_prepared_generic_attached_values(
+    db: &DatabaseTransaction,
     entity: AttachedEntityRef<'_>,
     prepared: &PreparedAttachedValuesWrite,
-) -> Result<(), FlexError>
-where
-    C: ConnectionTrait,
-{
+) -> Result<(), FlexError> {
+    // Preflight the complete prepared envelope before touching either store.
+    // The caller owns the transaction; validate every replacement before
+    // writing, even if a detached owner catches an error before rollback.
+    validate_entity_ref(&entity)?;
+    if prepared
+        .metadata
+        .as_ref()
+        .is_some_and(|value| !value.is_object())
+        || prepared
+            .localized_values
+            .as_ref()
+            .is_some_and(|value| !value.is_object())
+        || (prepared.localized_values.is_some() && prepared.locale.is_none())
+    {
+        return Err(FlexError::InvalidFieldKey(
+            "invalid prepared custom-field storage envelope".into(),
+        ));
+    }
+    if let Some(locale) = prepared.locale.as_deref() {
+        rustok_core::field_schema::attached_values::canonical_locale(locale)?;
+    }
     if let Some(shared) = prepared.metadata.as_ref() {
         persist_generic_attached_shared_values(db, entity.clone(), shared).await?;
     } else {
@@ -199,14 +216,15 @@ where
 }
 
 fn validate_entity_ref(entity: &AttachedEntityRef<'_>) -> Result<(), FlexError> {
+    if entity.tenant_id.is_nil() || entity.entity_id.is_nil() {
+        return Err(FlexError::InvalidFieldKey(
+            "custom-field storage requires non-nil tenant and entity identities".into(),
+        ));
+    }
     if !is_valid_flex_entity_type(entity.entity_type) {
         return Err(FlexError::UnknownEntityType(entity.entity_type.to_string()));
     }
     Ok(())
-}
-
-fn normalized_object(value: &Value) -> Value {
-    Value::Object(value.as_object().cloned().unwrap_or_default())
 }
 
 fn empty_object() -> Value {

@@ -8,6 +8,7 @@ use serde_json::Value;
 const MAX_VALUE_PAYLOAD_BYTES: usize = 1024 * 1024;
 pub(super) const MAX_FIELD_VALUE_BYTES: usize = 256 * 1024;
 const MAX_VALUE_NODES: usize = 4096;
+const VALUE_NODE_OVERHEAD_BYTES: usize = 16;
 const MAX_CONTAINER_DEPTH: usize = 16;
 const MAX_PATTERN_BYTES: usize = 1024;
 const MAX_SELECT_OPTIONS: usize = 256;
@@ -50,7 +51,7 @@ fn validate_budget(key: &str, value: &Value, max_bytes: usize) -> Result<(), Fie
             return Err(FieldErrorCode::NestingTooDeep);
         }
         *nodes += 1;
-        *bytes = bytes.saturating_add(16);
+        *bytes = bytes.saturating_add(VALUE_NODE_OVERHEAD_BYTES);
         if let Value::String(text) = value {
             *bytes = bytes.saturating_add(text.len());
         }
@@ -318,7 +319,9 @@ fn validate_numeric_rule_shape(
                     | FieldType::Url
                     | FieldType::Email
                     | FieldType::MultiSelect
-            ) && (value < 0.0 || value.fract() != 0.0 || value > MAX_FIELD_VALUE_BYTES as f64)
+            ) && (value < 0.0
+                || value.fract() != 0.0
+                || value > (MAX_FIELD_VALUE_BYTES - VALUE_NODE_OVERHEAD_BYTES) as f64)
             {
                 return Err(FlexError::InvalidFieldKey(format!(
                     "field '{}' validation {name} must be a non-negative whole number within the value size limit",
@@ -392,13 +395,21 @@ fn definition_evolution_requirement(
             "field key, type and localization scope are immutable",
         ));
     }
+    // An existing required default is part of the admission guarantee for
+    // missing values. Removing it is just as narrowing as enabling required.
+    // Stored-value verification cannot prove presence on every donor/locale.
     if after.is_required
-        && (!before.is_required || (!before.is_active && after.is_active))
+        && (!before.is_required
+            || (!before.is_active && after.is_active)
+            || before
+                .default_value
+                .as_ref()
+                .is_some_and(|value| !value.is_null()))
         && after.default_value.as_ref().is_none_or(Value::is_null)
     {
         return Err(migration_needed(
             before,
-            "making a field required needs a valid default",
+            "making a field required or removing its existing required default needs a valid default",
         ));
     }
     // Narrowing any existing constraint can invalidate persisted values, including
@@ -542,6 +553,35 @@ mod tests {
             value: value.into(),
             label: [("en".into(), value.into())].into_iter().collect(),
         }
+    }
+
+    #[test]
+    fn required_default_cannot_be_removed_even_with_existing_value_verification() {
+        let mut before = definition(FieldType::Text);
+        before.is_required = true;
+        before.default_value = Some(json!("default"));
+        let mut after = before.clone();
+        after.default_value = None;
+        assert!(validate_definition_evolution(&before, &after).is_err());
+        assert!(definition_evolution_requires_value_verification(&before, &after).is_err());
+        // Optional fields may remove a default without invalidating missing values.
+        after.is_required = false;
+        assert!(validate_definition_evolution(&before, &after).is_ok());
+    }
+
+    #[test]
+    fn impossible_text_minimum_and_unknown_definition_member_are_rejected() {
+        let mut value = definition(FieldType::Text);
+        value.validation = Some(ValidationRule {
+            min: Some(MAX_FIELD_VALUE_BYTES as f64),
+            ..Default::default()
+        });
+        assert!(validate_definition_shape(&value).is_err());
+        let mut raw = serde_json::to_value(definition(FieldType::Text)).unwrap();
+        raw.as_object_mut()
+            .unwrap()
+            .insert("is_requried".into(), json!(true));
+        assert!(serde_json::from_value::<FieldDefinition>(raw).is_err());
     }
 
     #[test]

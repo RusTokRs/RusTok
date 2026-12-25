@@ -17,7 +17,9 @@ use rustok_api::{
     PLATFORM_FALLBACK_LOCALE, build_locale_candidates, locale_tags_match, normalize_locale_tag,
 };
 use rustok_core::events::TransactionalEventWriter;
-use rustok_core::field_schema::{FieldDefinition, FlexError, StoredFieldValueVerification};
+use rustok_core::field_schema::{
+    CustomFieldsSchema, FieldDefinition, FlexError, StoredFieldValueVerification,
+};
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseConnection,
     DatabaseTransaction, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect,
@@ -48,7 +50,6 @@ enum StandaloneWriteAdmission {
 struct PreparedStandaloneEntryWrite {
     shared_data: JsonValue,
     localized_data: Option<JsonValue>,
-    localized_keys: HashSet<String>,
 }
 
 impl FlexStandaloneSeaOrmService {
@@ -143,7 +144,26 @@ impl FlexStandaloneSeaOrmService {
     pub fn select_entry_localization<'a>(
         items: &'a [flex_entry_localized_values::Model],
         preferred_locale: &str,
+        schema: &CustomFieldsSchema,
     ) -> Option<&'a flex_entry_localized_values::Model> {
+        let active_localized: HashSet<&str> = schema
+            .active_definitions()
+            .into_iter()
+            .filter(|field| field.is_localized)
+            .map(|field| field.field_key.as_str())
+            .collect();
+        if active_localized.is_empty() {
+            return None;
+        }
+        // An archive-only locale is not a usable live translation. A malformed
+        // selected row is still passed through so the view returns an error.
+        let eligible = |item: &flex_entry_localized_values::Model| {
+            item.data.as_object().is_none_or(|values| {
+                values
+                    .keys()
+                    .any(|key| active_localized.contains(key.as_str()))
+            })
+        };
         let candidates = build_locale_candidates(
             [Some(preferred_locale), Some(PLATFORM_FALLBACK_LOCALE)],
             true,
@@ -152,13 +172,13 @@ impl FlexStandaloneSeaOrmService {
         for candidate in candidates {
             if let Some(row) = items
                 .iter()
-                .find(|item| locale_tags_match(&item.locale, &candidate))
+                .find(|item| eligible(item) && locale_tags_match(&item.locale, &candidate))
             {
                 return Some(row);
             }
         }
 
-        items.first()
+        items.iter().find(|item| eligible(item))
     }
 
     pub fn select_exact_entry_localization<'a>(
@@ -480,8 +500,7 @@ impl flex::FlexStandaloneService for FlexStandaloneSeaOrmService {
             .map_err(|e| FlexError::Database(e.to_string()))?;
         let preferred_locale = tenant_default_locale_on(&txn, tenant_id).await?;
         let schema = Self::get_schema_or_not_found(&txn, tenant_id, schema_id).await?;
-        let localized_keys =
-            flex::standalone_localized_field_keys(&schema.build_custom_fields_schema()?);
+        let custom_fields_schema = schema.build_custom_fields_schema()?;
 
         let rows = flex_entries::Entity::find()
             .filter(flex_entries::Column::TenantId.eq(tenant_id))
@@ -500,11 +519,17 @@ impl flex::FlexStandaloneService for FlexStandaloneSeaOrmService {
             .map(|row| {
                 let localized_data = localized
                     .get(&row.id)
-                    .and_then(|items| Self::select_entry_localization(items, &preferred_locale))
+                    .and_then(|items| {
+                        Self::select_entry_localization(
+                            items,
+                            &preferred_locale,
+                            &custom_fields_schema,
+                        )
+                    })
                     .map(|item| &item.data);
-                flex::standalone_entry_view_from_source(&row, localized_data, &localized_keys)
+                flex::standalone_entry_view_from_source(&row, localized_data, &custom_fields_schema)
             })
-            .collect();
+            .collect::<Result<Vec<_>, _>>()?;
         txn.commit()
             .await
             .map_err(|e| FlexError::Database(e.to_string()))?;
@@ -525,8 +550,7 @@ impl flex::FlexStandaloneService for FlexStandaloneSeaOrmService {
             .map_err(|e| FlexError::Database(e.to_string()))?;
         let preferred_locale = tenant_default_locale_on(&txn, tenant_id).await?;
         let schema = Self::get_schema_or_not_found(&txn, tenant_id, schema_id).await?;
-        let localized_keys =
-            flex::standalone_localized_field_keys(&schema.build_custom_fields_schema()?);
+        let custom_fields_schema = schema.build_custom_fields_schema()?;
         let row = flex_entries::Entity::find_by_id(entry_id)
             .filter(flex_entries::Column::TenantId.eq(tenant_id))
             .filter(flex_entries::Column::SchemaId.eq(schema_id))
@@ -544,10 +568,13 @@ impl flex::FlexStandaloneService for FlexStandaloneSeaOrmService {
         let localized = Self::load_entry_localization_map(&txn, tenant_id, &[row.id]).await?;
         let localized_data = localized
             .get(&row.id)
-            .and_then(|items| Self::select_entry_localization(items, &preferred_locale))
+            .and_then(|items| {
+                Self::select_entry_localization(items, &preferred_locale, &custom_fields_schema)
+            })
             .map(|item| &item.data);
 
-        let view = flex::standalone_entry_view_from_source(&row, localized_data, &localized_keys);
+        let view =
+            flex::standalone_entry_view_from_source(&row, localized_data, &custom_fields_schema)?;
         txn.commit()
             .await
             .map_err(|e| FlexError::Database(e.to_string()))?;
@@ -578,15 +605,12 @@ impl flex::FlexStandaloneService for FlexStandaloneSeaOrmService {
                 "cannot write an inactive Flex schema".into(),
             ));
         }
-        flex::standalone::validate_standalone_entry_patch(
-            &schema.build_custom_fields_schema()?,
-            &input.data,
-        )?;
+        let custom_fields_schema = schema.build_custom_fields_schema()?;
+        flex::standalone::validate_standalone_entry_patch(&custom_fields_schema, &input.data)?;
         let PreparedStandaloneEntryWrite {
             shared_data,
             localized_data,
-            localized_keys,
-        } = prepare_entry_write(&schema, input.data)?;
+        } = prepare_entry_write(&custom_fields_schema, input.data)?;
 
         let row = flex_entries::ActiveModel {
             id: Set(rustok_core::generate_id()),
@@ -617,15 +641,16 @@ impl flex::FlexStandaloneService for FlexStandaloneSeaOrmService {
             ),
         )
         .await?;
+        let view = flex::standalone_entry_view_from_source(
+            &row,
+            localized_data.as_ref(),
+            &custom_fields_schema,
+        )?;
         txn.commit()
             .await
             .map_err(|error| FlexError::Database(error.to_string()))?;
 
-        Ok(flex::standalone_entry_view_from_source(
-            &row,
-            localized_data.as_ref(),
-            &localized_keys,
-        ))
+        Ok(view)
     }
 
     async fn update_entry(
@@ -668,7 +693,6 @@ impl flex::FlexStandaloneService for FlexStandaloneSeaOrmService {
         let existing_row = row.clone();
         let mut model: flex_entries::ActiveModel = row.into();
         let custom_fields_schema = schema.build_custom_fields_schema()?;
-        let localized_keys = flex::standalone_localized_field_keys(&custom_fields_schema);
         let mut resolved_localized_data: Option<JsonValue> = None;
 
         if let Some(data) = input.data {
@@ -684,7 +708,7 @@ impl flex::FlexStandaloneService for FlexStandaloneSeaOrmService {
             // attached donors. Historical orphan/archived values stay in their
             // original storage bucket rather than being stripped on an edit.
             let prepared = rustok_core::field_schema::attached_values::prepare_attached_values_update_from_values(
-                custom_fields_schema, &locale, &existing_row.data, existing_localized_data,
+                custom_fields_schema.clone(), &locale, &existing_row.data, existing_localized_data,
                 Some(data),
             )?;
             model.data = Set(prepared.metadata.unwrap_or_else(|| serde_json::json!({})));
@@ -722,15 +746,16 @@ impl flex::FlexStandaloneService for FlexStandaloneSeaOrmService {
             flex::flex_entry_updated_event(tenant_id, actor_id, updated.schema_id, updated.id),
         )
         .await?;
+        let view = flex::standalone_entry_view_from_source(
+            &updated,
+            resolved_localized_data.as_ref(),
+            &custom_fields_schema,
+        )?;
         txn.commit()
             .await
             .map_err(|error| FlexError::Database(error.to_string()))?;
 
-        Ok(flex::standalone_entry_view_from_source(
-            &updated,
-            resolved_localized_data.as_ref(),
-            &localized_keys,
-        ))
+        Ok(view)
     }
 
     async fn delete_entry(
@@ -856,18 +881,20 @@ where
     }
 }
 
-async fn upsert_entry_localization_on<C>(
-    db: &C,
+async fn upsert_entry_localization_on(
+    db: &DatabaseTransaction,
     entry_id: Uuid,
     tenant_id: Uuid,
     locale: &str,
     data: Option<JsonValue>,
-) -> Result<Option<JsonValue>, FlexError>
-where
-    C: ConnectionTrait,
-{
+) -> Result<Option<JsonValue>, FlexError> {
     let locale =
         normalize_locale_tag(locale).ok_or_else(|| FlexError::InvalidLocale(locale.to_string()))?;
+    if data.as_ref().is_some_and(|value| !value.is_object()) {
+        return Err(FlexError::InvalidFieldKey(
+            "standalone localized data must be an object".into(),
+        ));
+    }
     let existing = flex_entry_localized_values::Entity::find()
         .filter(flex_entry_localized_values::Column::EntryId.eq(entry_id))
         .filter(flex_entry_localized_values::Column::TenantId.eq(tenant_id))
@@ -973,12 +1000,11 @@ async fn verify_standalone_existing_values(
 }
 
 fn prepare_entry_write(
-    schema: &flex_schemas::Model,
+    custom_fields_schema: &CustomFieldsSchema,
     data: JsonValue,
 ) -> Result<PreparedStandaloneEntryWrite, FlexError> {
-    let custom_fields_schema = schema.build_custom_fields_schema()?;
-    let localized_keys = flex::standalone_localized_field_keys(&custom_fields_schema);
-    let normalized = flex::normalize_and_validate_standalone_entry(&custom_fields_schema, data)?;
+    let localized_keys = flex::standalone_localized_field_keys(custom_fields_schema);
+    let normalized = flex::normalize_and_validate_standalone_entry(custom_fields_schema, data)?;
     let (shared, localized) = flex::split_standalone_entry_data(&normalized, &localized_keys);
     Ok(PreparedStandaloneEntryWrite {
         shared_data: JsonValue::Object(shared),
@@ -987,12 +1013,11 @@ fn prepare_entry_write(
         } else {
             Some(JsonValue::Object(localized))
         },
-        localized_keys,
     })
 }
 
 fn is_empty_object(value: &JsonValue) -> bool {
-    value.as_object().is_none_or(|object| object.is_empty())
+    value.as_object().is_some_and(|object| object.is_empty())
 }
 
 fn select_schema_translation<'a>(
@@ -1157,6 +1182,35 @@ mod tests {
         assert_eq!(selected.locale, "ru");
     }
 
+    fn view_schema() -> rustok_core::field_schema::CustomFieldsSchema {
+        rustok_core::field_schema::CustomFieldsSchema::new(vec![
+            FieldDefinition {
+                field_key: "slug".into(),
+                field_type: FieldType::Text,
+                label: HashMap::from([("en".into(), "Slug".into())]),
+                description: None,
+                is_localized: false,
+                is_required: false,
+                default_value: None,
+                validation: None,
+                position: 0,
+                is_active: true,
+            },
+            FieldDefinition {
+                field_key: "title".into(),
+                field_type: FieldType::Text,
+                label: HashMap::from([("en".into(), "Title".into())]),
+                description: None,
+                is_localized: true,
+                is_required: false,
+                default_value: None,
+                validation: None,
+                position: 1,
+                is_active: true,
+            },
+        ])
+    }
+
     #[test]
     fn entry_to_view_prefers_parallel_localized_row_and_keeps_shared_fields() {
         let now = Utc::now().fixed_offset();
@@ -1171,12 +1225,12 @@ mod tests {
             created_at: now,
             updated_at: now,
         };
-        let localized_keys = HashSet::from([String::from("title")]);
         let view = flex::standalone_entry_view_from_source(
             &row,
-            Some(&json!({"title": "Привет"})),
-            &localized_keys,
-        );
+            Some(&json!({"title": "Привет", "slug":"wrong scope", "orphan":"hidden"})),
+            &view_schema(),
+        )
+        .unwrap();
 
         assert_eq!(view.data, json!({"slug": "landing", "title": "Привет"}));
     }
@@ -1195,8 +1249,7 @@ mod tests {
             created_at: now,
             updated_at: now,
         };
-        let localized_keys = HashSet::from([String::from("title")]);
-        let view = flex::standalone_entry_view_from_source(&row, None, &localized_keys);
+        let view = flex::standalone_entry_view_from_source(&row, None, &view_schema()).unwrap();
 
         assert_eq!(view.data, json!({"slug": "landing"}));
     }

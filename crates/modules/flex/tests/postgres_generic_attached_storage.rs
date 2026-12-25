@@ -66,6 +66,21 @@ async fn generation(db: &sea_orm::DatabaseConnection) -> i64 {
     .expect("generation should decode")
 }
 
+async fn persist_fixture(
+    db: &sea_orm::DatabaseConnection,
+    entity: AttachedEntityRef<'_>,
+    prepared: &flex::PreparedAttachedValuesWrite,
+) -> Result<(), rustok_core::field_schema::FlexError> {
+    let tx = db
+        .begin()
+        .await
+        .map_err(|error| rustok_core::field_schema::FlexError::Database(error.to_string()))?;
+    persist_prepared_generic_attached_values(&tx, entity, prepared).await?;
+    tx.commit()
+        .await
+        .map_err(|error| rustok_core::field_schema::FlexError::Database(error.to_string()))
+}
+
 #[tokio::test]
 #[ignore = "requires RUSTOK_FLEX_TEST_POSTGRES_URL"]
 async fn postgres_generic_category_donor_roundtrips_and_advances_definition_generation() {
@@ -170,7 +185,7 @@ async fn postgres_generic_category_donor_roundtrips_and_advances_definition_gene
     )
     .await
     .expect("PostgreSQL Category values should prepare");
-    persist_prepared_generic_attached_values(&db, entity.clone(), &prepared)
+    persist_fixture(&db, entity.clone(), &prepared)
         .await
         .expect("PostgreSQL Category values should persist");
 
@@ -179,6 +194,48 @@ async fn postgres_generic_category_donor_roundtrips_and_advances_definition_gene
         .expect("PostgreSQL Category values should resolve")
         .expect("resolved Category values should exist");
     assert_eq!(resolved, json!({"badge": "gold", "tagline": "مرحبا"}));
+
+    // The storage boundary itself must not reinterpret malformed replacements
+    // as clear operations, even when called without a prepared validated patch.
+    let malformed_tx = db.begin().await.unwrap();
+    assert!(
+        flex::persist_generic_attached_shared_values(&malformed_tx, entity.clone(), &json!(null))
+            .await
+            .is_err()
+    );
+    assert!(
+        flex::persist_localized_values(
+            &malformed_tx,
+            tenant_id,
+            TAXONOMY_CATEGORY_ENTITY_TYPE,
+            entity_id,
+            "ar",
+            &json!([])
+        )
+        .await
+        .is_err()
+    );
+    assert!(
+        persist_prepared_generic_attached_values(
+            &malformed_tx,
+            entity.clone(),
+            &flex::PreparedAttachedValuesWrite {
+                metadata: None,
+                localized_values: Some(json!(false)),
+                locale: Some("ar".into()),
+            }
+        )
+        .await
+        .is_err()
+    );
+    malformed_tx.commit().await.unwrap();
+    assert_eq!(
+        resolve_generic_attached_values(&db, entity.clone(), schema(), "ar", "en")
+            .await
+            .unwrap()
+            .unwrap(),
+        resolved
+    );
 
     // Rejected edits do not advance generation or create outbox events.
     let generation_before_invalid = generation(&db).await;
@@ -231,7 +288,7 @@ async fn postgres_generic_category_donor_roundtrips_and_advances_definition_gene
     )
     .await
     .unwrap();
-    persist_prepared_generic_attached_values(&db, entity.clone(), &prepared)
+    persist_fixture(&db, entity.clone(), &prepared)
         .await
         .unwrap();
     service
@@ -270,7 +327,7 @@ async fn postgres_generic_category_donor_roundtrips_and_advances_definition_gene
     )
     .await
     .unwrap();
-    persist_prepared_generic_attached_values(&db, entity.clone(), &prepared)
+    persist_fixture(&db, entity.clone(), &prepared)
         .await
         .unwrap();
     let checked = |minimum, verify| flex::UpdateFieldDefinitionCommand {
@@ -328,7 +385,7 @@ async fn postgres_generic_category_donor_roundtrips_and_advances_definition_gene
     )
     .await
     .unwrap();
-    persist_prepared_generic_attached_values(&db, entity.clone(), &prepared)
+    persist_fixture(&db, entity.clone(), &prepared)
         .await
         .unwrap();
     let foreign_entity = AttachedEntityRef {
@@ -345,7 +402,7 @@ async fn postgres_generic_category_donor_roundtrips_and_advances_definition_gene
     )
     .await
     .unwrap();
-    persist_prepared_generic_attached_values(&db, foreign_entity, &foreign_prepared)
+    persist_fixture(&db, foreign_entity, &foreign_prepared)
         .await
         .unwrap();
     assert!(
@@ -433,6 +490,63 @@ async fn postgres_generic_category_donor_roundtrips_and_advances_definition_gene
         foreign.is_none(),
         "generic values must remain tenant-isolated"
     );
+
+    // Prove the verifier traverses beyond the first keyset page in both buckets.
+    // Deterministic fixture ids put a violating value strictly after page 1.
+    let paged_tenant = Uuid::new_v4();
+    let mut shared_def = create_command();
+    shared_def.field_key = "shared_scan".into();
+    shared_def.is_localized = false;
+    let (shared_field, _) = service
+        .create(&db, paged_tenant, None, shared_def)
+        .await
+        .unwrap();
+    let mut local_def = create_command();
+    local_def.field_key = "local_scan".into();
+    let (local_field, _) = service
+        .create(&db, paged_tenant, None, local_def)
+        .await
+        .unwrap();
+    for ordinal in 1..=35_u128 {
+        let fixture_id = Uuid::from_u128(ordinal);
+        let value = if ordinal == 35 { "x" } else { "valid" };
+        db.execute_raw(Statement::from_sql_and_values(
+            DatabaseBackend::Postgres,
+            "INSERT INTO flex_attached_values (id,tenant_id,entity_type,entity_id,data) VALUES ($1,$2,$3,$4,$5)",
+            [fixture_id.into(), paged_tenant.into(), TAXONOMY_CATEGORY_ENTITY_TYPE.into(), fixture_id.into(), json!({"shared_scan":value}).into()],
+        )).await.unwrap();
+        db.execute_raw(Statement::from_sql_and_values(
+            DatabaseBackend::Postgres,
+            "INSERT INTO flex_attached_localized_values (id,tenant_id,entity_type,entity_id,field_key,locale,value) VALUES ($1,$2,$3,$4,$5,'ga-IE',$6)",
+            [fixture_id.into(), paged_tenant.into(), TAXONOMY_CATEGORY_ENTITY_TYPE.into(), fixture_id.into(), "local_scan".into(), json!(value).into()],
+        )).await.unwrap();
+    }
+    for field_id in [shared_field.id, local_field.id] {
+        assert!(
+            service
+                .update(&db, paged_tenant, None, field_id, checked(3.0, true))
+                .await
+                .is_err()
+        );
+    }
+    // Removing the violating values is a legitimate owner cleanup, not an
+    // excuse to skip a surviving row due to OFFSET shifting.
+    let last_fixture = AttachedEntityRef {
+        tenant_id: paged_tenant,
+        entity_type: TAXONOMY_CATEGORY_ENTITY_TYPE,
+        entity_id: Uuid::from_u128(35),
+    };
+    let cleanup = db.begin().await.unwrap();
+    flex::delete_generic_attached_values(&cleanup, last_fixture)
+        .await
+        .unwrap();
+    cleanup.commit().await.unwrap();
+    for field_id in [shared_field.id, local_field.id] {
+        service
+            .update(&db, paged_tenant, None, field_id, checked(3.0, true))
+            .await
+            .unwrap();
+    }
 
     let capacity_tenant = Uuid::new_v4();
     let (inactive, _) = service

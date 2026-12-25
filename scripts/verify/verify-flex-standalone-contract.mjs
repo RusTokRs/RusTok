@@ -61,6 +61,26 @@ expectContains(
   "max relation depth guardrail for standalone Flex entries",
 );
 expectContains(
+  "crates/modules/flex/src/attached_definitions.rs",
+  "query.filter(shared::Column::Id.gt(id))",
+  "shared verification uses keyset cursor even when a concurrent cleanup removes earlier rows",
+);
+expectContains(
+  "crates/modules/flex/src/attached_definitions.rs",
+  "query.filter(localized::Column::Id.gt(id))",
+  "localized verification uses keyset cursor",
+);
+expectContains(
+  "crates/modules/flex/src/standalone.rs",
+  "for def in schema.active_definitions()",
+  "standalone live views do not expose retained archived data",
+);
+expectContains(
+  "crates/modules/flex/src/attached_storage.rs",
+  "db: &DatabaseTransaction",
+  "multi-step attached storage mutations use caller-owned transactions",
+);
+expectContains(
   "crates/modules/flex/src/registry.rs",
   "selected owner has no complete stored-value verification provider",
   "owner-local definitions refuse unproven checked evolution",
@@ -277,7 +297,7 @@ expectContains(
 );
 expectContains(
   "apps/server/src/services/flex_standalone_service.rs",
-  "flex::normalize_and_validate_standalone_entry(&custom_fields_schema, data)?;",
+  "flex::normalize_and_validate_standalone_entry(custom_fields_schema, data)?;",
   "SeaORM adapter delegates standalone entry normalization to owner helper",
 );
 expectContains(
@@ -287,7 +307,7 @@ expectContains(
 );
 expectContains(
   "apps/server/src/services/flex_standalone_service.rs",
-  "flex::standalone_localized_field_keys(&custom_fields_schema)",
+  "flex::standalone_localized_field_keys(custom_fields_schema)",
   "SeaORM adapter delegates standalone localized field-key resolution to owner helper",
 );
 expectNotContains(

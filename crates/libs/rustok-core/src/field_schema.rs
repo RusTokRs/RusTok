@@ -282,6 +282,7 @@ fn default_true() -> bool {
 /// this struct. It is the single source of truth for how a custom field
 /// behaves at runtime.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct FieldDefinition {
     /// Snake-case key used in metadata JSON. Must match `^[a-z][a-z0-9_]{0,127}$`.
     pub field_key: String,

@@ -455,6 +455,14 @@ async fn run_contract(database: PostgresDatabase) -> TestResult<()> {
     )).await?.ok_or_else(|| test_error("archived exact locale row was lost"))?;
     let retained_data: Value = retained.try_get("", "data")?;
     assert_eq!(retained_data[FIELD_KEY], json!("Governed standalone entry"));
+    let live_view = standalone
+        .find_entry(tenant_id, schema.id, entry.id)
+        .await?
+        .unwrap();
+    assert!(
+        live_view.data.get(FIELD_KEY).is_none(),
+        "archived retained values must not leak into live entry responses"
+    );
 
     let pruned = resolve_standalone_field_policy_resolutions(
         &db,

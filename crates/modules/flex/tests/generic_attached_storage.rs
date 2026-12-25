@@ -6,7 +6,7 @@ use flex::{
     resolve_generic_attached_values,
 };
 use rustok_core::field_schema::{CustomFieldsSchema, FieldDefinition, FieldType};
-use sea_orm::{ConnectionTrait, Database, DatabaseConnection};
+use sea_orm::{ConnectionTrait, Database, DatabaseConnection, TransactionTrait};
 use serde_json::json;
 use uuid::Uuid;
 
@@ -79,6 +79,21 @@ fn entity(tenant_id: Uuid, entity_id: Uuid) -> AttachedEntityRef<'static> {
     }
 }
 
+async fn persist_fixture(
+    db: &DatabaseConnection,
+    entity: AttachedEntityRef<'_>,
+    prepared: &flex::PreparedAttachedValuesWrite,
+) -> Result<(), rustok_core::field_schema::FlexError> {
+    let tx = db
+        .begin()
+        .await
+        .map_err(|error| rustok_core::field_schema::FlexError::Database(error.to_string()))?;
+    persist_prepared_generic_attached_values(&tx, entity, prepared).await?;
+    tx.commit()
+        .await
+        .map_err(|error| rustok_core::field_schema::FlexError::Database(error.to_string()))
+}
+
 #[tokio::test]
 async fn generic_attached_values_split_shared_and_exact_locale_rows() {
     let db = test_db().await;
@@ -94,7 +109,7 @@ async fn generic_attached_values_split_shared_and_exact_locale_rows() {
     )
     .await
     .expect("Arabic write should prepare");
-    persist_prepared_generic_attached_values(&db, entity(tenant_id, entity_id), &prepared)
+    persist_fixture(&db, entity(tenant_id, entity_id), &prepared)
         .await
         .expect("Arabic write should persist");
 
@@ -132,7 +147,7 @@ async fn exact_locale_authoring_does_not_seed_from_read_fallback() {
     )
     .await
     .expect("Arabic write should prepare");
-    persist_prepared_generic_attached_values(&db, entity(tenant_id, entity_id), &arabic)
+    persist_fixture(&db, entity(tenant_id, entity_id), &arabic)
         .await
         .expect("Arabic write should persist");
 
@@ -145,7 +160,7 @@ async fn exact_locale_authoring_does_not_seed_from_read_fallback() {
     )
     .await
     .expect("English write should prepare from exact English row only");
-    persist_prepared_generic_attached_values(&db, entity(tenant_id, entity_id), &english)
+    persist_fixture(&db, entity(tenant_id, entity_id), &english)
         .await
         .expect("English write should persist");
 

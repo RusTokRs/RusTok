@@ -545,48 +545,52 @@ async fn verify_flex_owned_values(
     use crate::attached as localized;
     use crate::attached_storage as shared;
     let page_size = StoredFieldValueVerification::PAGE_SIZE;
-    let shared_pages = shared::Entity::find()
-        .filter(shared::Column::TenantId.eq(tenant_id))
-        .filter(shared::Column::EntityType.eq(entity_type))
-        .order_by_asc(shared::Column::Id)
-        .paginate(txn, page_size);
-    let mut page = 0;
+    // A donor may hard-delete its values without the schema fence (cleanup
+    // must never invert the owner/schema lock order). Inserts and updates are
+    // fenced. Keyset pagination is essential: an OFFSET can skip a surviving
+    // invalid row if another transaction deletes an earlier row.
+    let mut after = None;
     loop {
-        let rows = shared_pages
-            .fetch_page(page)
-            .await
-            .map_err(database_error)?;
+        let mut query = shared::Entity::find()
+            .filter(shared::Column::TenantId.eq(tenant_id))
+            .filter(shared::Column::EntityType.eq(entity_type))
+            .order_by_asc(shared::Column::Id)
+            .limit(page_size);
+        if let Some(id) = after {
+            query = query.filter(shared::Column::Id.gt(id));
+        }
+        let rows = query.all(txn).await.map_err(database_error)?;
         if rows.is_empty() {
             break;
         }
         for row in rows {
+            after = Some(row.id);
             verification.observe(&row.data, false)?;
         }
-        page += 1;
     }
     // Read all locales, even disabled and archived values, and verify wrong
     // storage scope too. The field key and tenant/donor scope are bound.
-    let localized_pages = localized::Entity::find()
-        .filter(localized::Column::TenantId.eq(tenant_id))
-        .filter(localized::Column::EntityType.eq(entity_type))
-        .filter(localized::Column::FieldKey.eq(field_key.as_str()))
-        .order_by_asc(localized::Column::Id)
-        .paginate(txn, page_size);
-    let mut page = 0;
+    let mut after = None;
     loop {
-        let rows = localized_pages
-            .fetch_page(page)
-            .await
-            .map_err(database_error)?;
+        let mut query = localized::Entity::find()
+            .filter(localized::Column::TenantId.eq(tenant_id))
+            .filter(localized::Column::EntityType.eq(entity_type))
+            .filter(localized::Column::FieldKey.eq(field_key.as_str()))
+            .order_by_asc(localized::Column::Id)
+            .limit(page_size);
+        if let Some(id) = after {
+            query = query.filter(localized::Column::Id.gt(id));
+        }
+        let rows = query.all(txn).await.map_err(database_error)?;
         if rows.is_empty() {
             break;
         }
         for row in rows {
+            after = Some(row.id);
             let data =
                 serde_json::Value::Object([(field_key.clone(), row.value)].into_iter().collect());
             verification.observe(&data, true)?;
         }
-        page += 1;
     }
     Ok(())
 }
