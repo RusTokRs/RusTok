@@ -4685,6 +4685,33 @@ compilation. Repository Ruleset Contract and automatic Rust Formatting
 passed. No full package/workspace tests, Clippy, local build or external
 analyzer ran.
 
+### D09: account for the compiler selected-path index — 2026-12-25
+
+Input main `ee8374c5e8da47934447c7901ffb1e08c512580b`.
+The Cargo diagnostic bridge builds an index of absolute selected paths
+and their canonical aliases. Those retained keys can repeat a long
+workspace root and are not covered by the existing observation or
+original selection budgets. Admit up to 32 MiB of accounted distinct
+path keys and map-record slots before processing capture records.
+Charge each distinct key once, preserve exact-path priority and the
+first canonical mapping, and reject an over-limit index before report
+output. The separate alias cache, observation, expanded finding and
+capture budgets remain unchanged; this is not an exact RSS limit.
+
+**Verification:** [Doctor Focused Tests run 51755411684](https://github.com/RusTokRs/RusTok/actions/runs/51755411684)
+(job 159997918281) on `0a8ba68005a5182d07ee00dabca8ff2cd9003a38`
+passed Doctor formatting and exactly three tests with zero failures:
+`compiler::tests::cargo_import_bounds_selected_path_index_and_preserves_exact_precedence`,
+`cargo_diagnostics_normalize_aliases_and_preserve_parallel_report_order`,
+and `cargo_diagnostics_join_selected_sources_and_existing_reports`.
+The regression covers exact admission and one-byte-below rejection,
+identical keys, canonical/explicit precedence and rejecting an extra key.
+The CLI controls preserve alias normalization, deterministic ordering
+and existing report joins. The test commands took about 40 seconds
+including compilation. Repository Ruleset Contract and automatic Rust
+Formatting passed. No full package/workspace tests, Clippy, local build
+or external analyzer ran.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.
