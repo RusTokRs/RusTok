@@ -190,7 +190,9 @@ pub(crate) fn extract_runtime_string_method(
             syn::ImplItem::Fn(method) if method.sig.ident == method_name => Some(method),
             _ => None,
         });
-    let method = methods.next().context("Runtime metadata method is absent")?;
+    let method = methods
+        .next()
+        .context("Runtime metadata method is absent")?;
     anyhow::ensure!(
         methods.next().is_none(),
         "Runtime metadata method is ambiguous"
@@ -319,7 +321,8 @@ mod runtime_string_tests {
     #[test]
     fn rejects_invalid_rust_metadata_escapes() {
         let source = source(
-            r#"impl RusToKModule for Demo { fn name(&self) -> &'static str { "broken\q" } }"#.into(),
+            r#"impl RusToKModule for Demo { fn name(&self) -> &'static str { "broken\q" } }"#
+                .into(),
         );
         assert!(extract_runtime_string_method(&source, "name").is_err());
     }
@@ -342,7 +345,8 @@ mod runtime_string_tests {
 
     #[test]
     fn accounting_runtime_metadata_resolves_the_owner_constant() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../crates/modules/rustok-accounting");
+        let root =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../crates/modules/rustok-accounting");
         let mut manifest = load_module_package_manifest(&root.join("rustok-module.toml")).unwrap();
         validate_module_runtime_metadata_contract("accounting", &manifest, &root).unwrap();
         manifest.module.slug = "other".into();
