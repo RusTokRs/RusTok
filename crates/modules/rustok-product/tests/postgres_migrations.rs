@@ -71,7 +71,7 @@ async fn product_translation_cursor_reads_late_commits_and_replays_legacy_checkp
 
             let provider = ProductTranslationTargetProvider::new(Arc::new(CatalogService::new(
                 db.clone(),
-                rustok_test_utils::mock_transactional_event_bus(),
+                rustok_test_utils::mock_non_durable_event_bus(),
             )));
             let context = || {
                 PortContext::new(
@@ -178,7 +178,7 @@ async fn product_child_translation_cursors_preserve_late_commits_in_both_streams
 
             let service = Arc::new(CatalogService::new(
                 db.clone(),
-                rustok_test_utils::mock_transactional_event_bus(),
+                rustok_test_utils::mock_non_durable_event_bus(),
             ));
             let variant = ProductVariantTranslationTargetProvider::new(Arc::clone(&service));
             let image = ProductImageTranslationTargetProvider::new(service);
@@ -312,7 +312,7 @@ async fn product_schema_translation_cursors_preserve_late_commits_in_every_strea
 
             let service = Arc::new(ProductCatalogSchemaService::new(
                 db.clone(),
-                rustok_test_utils::mock_transactional_event_bus(),
+                rustok_test_utils::mock_non_durable_event_bus(),
             ));
             let attribute = ProductCatalogSchemaService::attribute_translation_target_provider(
                 Arc::clone(&service),
@@ -439,7 +439,7 @@ async fn attribute_values_use_migrated_product_schema() {
             .await?;
             let service = rustok_product::ProductCatalogSchemaService::new(
                 db,
-                rustok_test_utils::mock_transactional_event_bus(),
+                rustok_test_utils::mock_non_durable_event_bus(),
             );
             let tenant_id = Uuid::from_u128(1);
             let product_id = Uuid::from_u128(0x101);

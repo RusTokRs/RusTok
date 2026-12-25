@@ -16,7 +16,7 @@ use rustok_product::dto::{
 };
 use rustok_region::dto::{CreateRegionInput, RegionCountryTaxPolicyInput, RegionTranslationInput};
 use rustok_region::services::RegionService;
-use rustok_test_utils::{db::setup_test_db, mock_transactional_event_bus};
+use rustok_test_utils::{db::setup_test_db, mock_non_durable_event_bus};
 use sea_orm::{ConnectionTrait, DatabaseBackend, DatabaseConnection, Statement};
 use std::{str::FromStr, sync::Arc};
 use uuid::Uuid;
@@ -32,7 +32,7 @@ pub(crate) async fn setup() -> (
 ) {
     let db = setup_test_db().await;
     support::ensure_commerce_schema_with_outbox(&db).await;
-    let event_bus = mock_transactional_event_bus();
+    let event_bus = mock_non_durable_event_bus();
     (
         db.clone(),
         crate::support::native_cart_shipping_runtime(db.clone()).cart_service(db.clone()),

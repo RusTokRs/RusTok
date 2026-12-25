@@ -34,11 +34,11 @@ requires acceptance before splitting the current [lifecycle aggregate](../../../
 
 ### Native owner cutover
 
-- [ ] Run the [library extraction](../../../../docs/architecture/settings-library-plan.md)
+- [x] Run the [library extraction](../../../libs/rustok-settings/docs/implementation-plan.md#extraction-verification)
   against the existing normalized writer, reviewed edits, installer, localized
   values, recovery and translation paths. Preserve replay before fresh command
   validation and the [numeric boundary](#numeric-setting-boundary-follow-up).
-- [ ] Establish a passing localization baseline. At `45f14bc330` the
+- [x] Establish a passing localization source baseline. At `45f14bc330` the
   [Translation prerequisite check](../../../../scripts/verify/verify-translation-settings-localization-prerequisite.mjs)
   expects the revision increment on one line. The [adapter](../src/translation.rs)
   splits the expression before `.checked_add(1)`. Make the check insensitive
@@ -487,8 +487,10 @@ reject `f64` bounds with absolute value at least 2^53, where the declared value
 may already have rounded before owner validation. This is deliberately
 conservative and also rejects exactly representable large bounds. Schema bounds
 remain `f64`, so an exact schema-boundary contract and migration across manifest
-and UI projections remain open. The added owner tests require execution with the Rust toolchain; they do not
-establish runtime evidence.
+and UI projections remain open. The [Settings baseline](../../../libs/rustok-settings/docs/implementation-plan.md#baseline-evidence)
+records the signed overflow at JSON admission and the difference between the
+owner and the Leptos editor for an integral float. The scoped owner tests
+passed on SQLite and retained the existing receipt fingerprint.
 
 ## Current verification evidence
 
@@ -2896,12 +2898,32 @@ were intentionally not run.
   readiness until PostgreSQL race and live admission/activation evidence
   exist. Use the remaining work defined in
   [consolidation plan §3.2](../../../../docs/modules/module-control-plane-consolidation-plan.md#32-dependency-resolution-and-lock-graph).
-  Do not mark M4 complete on the owner-only adapter. A plain serving
-  activation can still select a dependency whose frozen transitive lock no
-  longer matches the current serving closure; new dependency review denies
-  such a selection. Revalidate the complete dependency closure at activation
-  under the release/serving fences and prove recovery before exposing a live
-  initial-install command.
+  Do not mark M4 complete on the owner-only adapter. Activation and both
+  rollback entrypoints now hold the active composition and the target's
+  complete sorted slug fence set, then revalidate the immutable dependency
+  graph before changing serving selection. The rollback predecessor pointer
+  is rechecked after its graph fences are locked. Exact terminal replay stays
+  independent of mutable facts. The owner checks current security and the
+  persisted admission-policy revisions, manifest/payload/ABI/compatibility
+  and exact transitive closure without selecting another version. It rejects
+  replacement or tenant shadowing that would invalidate an active dependent's
+  lock, including platform dependents and legacy tenant fallbacks; unaffected
+  enabled tenant-local exact providers are retained. Ordinary yanking does
+  not revoke an already-admitted serving release. The host's current policy
+  selection, full lifecycle/tenant-effective conflict set (including disable,
+  deactivation and uninstall), observed recovery and PostgreSQL race proof
+  remain open before live initial-install admission.
+  Selection fence follow-up (2026-12-25, base `98c9dee9`): 65 selected
+  dependency, resolver, installation and registry authority tests passed,
+  including three new SQLite regressions for activation, both rollback
+  entrypoints, tenant shadowing, active dependents, quarantine, and receipt
+  replay. The security/policy selection added six distinct passing tests,
+  including the non-emergency yanking contract. Four PostgreSQL-only
+  regressions remained ignored without a disposable database/schema fixture.
+  The direct binary checks used the repository's configured stack size.
+  The three new regressions passed again after the final replay-order change.
+  The strict rustok-modules remediation gate passed on `98c9dee9`,
+  `5fc97547` and `4544d14b`; the three control-plane source guards passed.
   Owner review follow-up (2026-12-25, base `ee8374c5`): 62 targeted
   installation, dependency-lock, resolver and registry authority tests passed;
   one PostgreSQL selection-generation test was ignored because the disposable

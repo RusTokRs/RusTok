@@ -3368,6 +3368,37 @@ mod tests {
     }
 
     #[test]
+    fn settings_forms_keep_exact_nested_integers_on_edit() {
+        let cases: Vec<serde_json::Value> = serde_json::from_str(include_str!(
+            "../../../../../../crates/libs/rustok-settings/tests/fixtures/settings.json"
+        ))
+        .unwrap();
+        let case = cases
+            .iter()
+            .find(|case| case["normalized"]["rules"].is_array())
+            .unwrap();
+        let field = numeric_field("rules", "array");
+        let input = case["input"]["rules"].clone();
+        let draft = HashMap::from([(
+            "rules".into(),
+            setting_field_draft_value(&field, Some(&input)),
+        )]);
+        let payload =
+            schema_settings_payload(&[field], &draft, &HashMap::new(), serde_json::Map::new())
+                .unwrap();
+        assert_eq!(parse_settings_object(&payload).unwrap()["rules"], input);
+        for raw in [
+            "-9223372036854775809",
+            "18446744073709551616",
+            "1.5",
+            "NaN",
+            "Infinity",
+        ] {
+            assert!(parse_scalar_input_value(raw, "integer").is_none());
+        }
+    }
+
+    #[test]
     fn settings_forms_preserve_large_integer_and_number_values() {
         let integer_field = numeric_field("integer", "integer");
         let number_field = numeric_field("number", "number");

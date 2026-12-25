@@ -525,7 +525,7 @@ async fn verified_static_settings_normalize_fresh_seed_module_and_reject_mismatc
     let composition = plan.topology.composition.clone().unwrap();
     let schema = std::collections::HashMap::from([(
         "mode".to_owned(),
-        rustok_modules::ModuleSettingSpec {
+        rustok_settings::ModuleSettingSpec {
             value_type: "string".to_owned(),
             default: Some(serde_json::json!("standard")),
             ..Default::default()

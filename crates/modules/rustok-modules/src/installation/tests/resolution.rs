@@ -1307,7 +1307,29 @@ async fn m4_dependency_review_binds_transitive_serving_graph_and_replays() {
         .unwrap()
         .installation_id;
     activate_reviewed_fixture(&owner, replaced_id, scope.clone(), 1).await;
-    activate_reviewed_fixture(&owner, middle_id, scope.clone(), retired_middle.revision).await;
+    assert!(matches!(
+        owner
+            .installation()
+            .activate_artifact(ArtifactActivationRequest {
+                installation_id: middle_id,
+                scope: scope.clone(),
+                expected_revision: retired_middle.revision,
+                context: lifecycle_context(None),
+                reason: "reject stale transitive lock".into(),
+            })
+            .await,
+        Err(ModuleInstallationError::AdmissionRevisionConflict(_))
+    ));
+    // Emulate an old writer that selected a stale graph. The dependency
+    // review must still reject it even when the new activation gate was
+    // not responsible for the historical serving state.
+    db.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Sqlite,
+        "UPDATE module_artifact_admissions SET status = 'active' WHERE installation_id = ?1",
+        vec![middle_id.to_string().into()],
+    ))
+    .await
+    .unwrap();
     assert!(
         owner
             .review_artifact_dependencies(dependency_review_request(&root, scope))
@@ -1415,4 +1437,318 @@ async fn m4_dependency_review_fences_native_catalog_and_root_compatibility() {
         admit_reviewed_fixture(&owner, incompatible, command).await,
         Err(ModuleInstallationError::DependencyLock(_))
     ));
+}
+
+async fn admit_selection_fixture(
+    owner: &crate::ModuleControlPlane,
+    item: ModuleArtifactPackage,
+    scope: ModuleInstallationScope,
+) -> Uuid {
+    let command = reviewed_admission_command(owner, &item, scope).await;
+    admit_reviewed_fixture(owner, item, command)
+        .await
+        .unwrap()
+        .installation_id
+}
+
+async fn assert_selection_status(
+    db: &sea_orm::DatabaseConnection,
+    installation_id: Uuid,
+    status: &str,
+    revision: u64,
+) {
+    let row = db
+        .query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "SELECT status, revision FROM module_artifact_admissions WHERE installation_id = ?1",
+            vec![installation_id.to_string().into()],
+        ))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(row.try_get::<String>("", "status").unwrap(), status);
+    assert_eq!(row.try_get::<i64>("", "revision").unwrap(), revision as i64);
+}
+
+#[tokio::test]
+async fn selection_dependency_activation_preserves_graph_and_active_dependents() {
+    let (db, owner, tenant_id) = dependency_review_fixture().await;
+    let scope = ModuleInstallationScope::Platform;
+    let original = admit_selection_fixture(
+        &owner,
+        dependency_review_package("selection_leaf", 'a', &[]),
+        scope.clone(),
+    )
+    .await;
+    activate_reviewed_fixture(&owner, original, scope.clone(), 1).await;
+
+    let old_parent = admit_selection_fixture(
+        &owner,
+        dependency_review_package("selection_parent", 'b', &["selection_leaf"]),
+        scope.clone(),
+    )
+    .await;
+    let replacement = admit_selection_fixture(
+        &owner,
+        dependency_review_package("selection_leaf", 'c', &[]),
+        scope.clone(),
+    )
+    .await;
+    let selected = activate_reviewed_fixture(&owner, replacement, scope.clone(), 1).await;
+    let old_parent_activation = ArtifactActivationRequest {
+        installation_id: old_parent,
+        scope: scope.clone(),
+        expected_revision: 1,
+        context: lifecycle_context(None),
+        reason: "activate old parent".into(),
+    };
+    assert!(matches!(
+        owner
+            .installation()
+            .activate_artifact(old_parent_activation.clone())
+            .await,
+        Err(ModuleInstallationError::AdmissionRevisionConflict(_))
+    ));
+    assert_selection_status(&db, old_parent, "admitted", 1).await;
+
+    let parent = admit_selection_fixture(
+        &owner,
+        dependency_review_package("selection_current", 'd', &["selection_leaf"]),
+        scope.clone(),
+    )
+    .await;
+    let parent_selected = activate_reviewed_fixture(&owner, parent, scope.clone(), 1).await;
+    let rollback = ArtifactRollbackRequest {
+        installation_id: replacement,
+        scope: scope.clone(),
+        expected_revision: selected.installation_revision,
+        context: lifecycle_context(None),
+        reason: "rollback dependency".into(),
+        target_capability_grant_revision: 1,
+    };
+    assert!(matches!(
+        owner
+            .installation()
+            .rollback_artifact(rollback.clone())
+            .await,
+        Err(ModuleInstallationError::AdmissionRevisionConflict(_))
+    ));
+    assert!(matches!(
+        owner
+            .installation()
+            .rollback_transition_operation(TransitionRollbackRequest {
+                operation_id: selected.operation_id,
+                expected_checkpoint_revision: None,
+                scope: scope.clone(),
+                context: lifecycle_context(None),
+                reason: "rollback dependent release".into(),
+            })
+            .await,
+        Err(ModuleInstallationError::AdmissionRevisionConflict(_))
+    ));
+    let third = admit_selection_fixture(
+        &owner,
+        dependency_review_package("selection_leaf", 'e', &[]),
+        scope.clone(),
+    )
+    .await;
+    assert!(matches!(
+        owner
+            .installation()
+            .activate_artifact(ArtifactActivationRequest {
+                installation_id: third,
+                scope: scope.clone(),
+                expected_revision: 1,
+                context: lifecycle_context(None),
+                reason: "replace dependency".into(),
+            })
+            .await,
+        Err(ModuleInstallationError::AdmissionRevisionConflict(_))
+    ));
+    assert_selection_status(&db, replacement, "active", selected.installation_revision).await;
+    assert_selection_status(&db, third, "admitted", 1).await;
+
+    // A tenant candidate of the same slug cannot shadow the exact platform
+    // release selected by an active platform dependent.
+    let tenant_scope = ModuleInstallationScope::Tenant { tenant_id };
+    let shadow = admit_selection_fixture(
+        &owner,
+        dependency_review_package("selection_leaf", 'f', &[]),
+        tenant_scope.clone(),
+    )
+    .await;
+    assert!(matches!(
+        owner
+            .installation()
+            .activate_artifact(ArtifactActivationRequest {
+                installation_id: shadow,
+                scope: tenant_scope,
+                expected_revision: 1,
+                context: lifecycle_context(Some(tenant_id)),
+                reason: "shadow platform dependency".into(),
+            })
+            .await,
+        Err(ModuleInstallationError::AdmissionRevisionConflict(_))
+    ));
+    assert_selection_status(&db, shadow, "admitted", 1).await;
+
+    owner
+        .installation()
+        .deactivate_artifact(ArtifactDeactivationRequest {
+            installation_id: parent,
+            scope: scope.clone(),
+            expected_revision: parent_selected.installation_revision,
+            context: lifecycle_context(None),
+            reason: "remove active dependent".into(),
+        })
+        .await
+        .unwrap();
+    let recovered = owner
+        .installation()
+        .rollback_artifact(rollback.clone())
+        .await
+        .unwrap();
+    assert_eq!(recovered.target_installation_id, original);
+    let activated = owner
+        .installation()
+        .activate_artifact(old_parent_activation.clone())
+        .await
+        .unwrap();
+    // Terminal replay remains independent of the current selection checks.
+    assert_eq!(
+        owner
+            .installation()
+            .activate_artifact(old_parent_activation)
+            .await
+            .unwrap(),
+        activated
+    );
+    assert_eq!(
+        owner
+            .installation()
+            .rollback_artifact(rollback)
+            .await
+            .unwrap(),
+        recovered
+    );
+}
+
+#[tokio::test]
+async fn selection_dependency_rollback_rejects_stale_predecessor_closure() {
+    let (db, owner, _) = dependency_review_fixture().await;
+    let scope = ModuleInstallationScope::Platform;
+    let leaf = admit_selection_fixture(
+        &owner,
+        dependency_review_package("rollback_leaf", 'a', &[]),
+        scope.clone(),
+    )
+    .await;
+    activate_reviewed_fixture(&owner, leaf, scope.clone(), 1).await;
+    let old = admit_selection_fixture(
+        &owner,
+        dependency_review_package("rollback_root", 'b', &["rollback_leaf"]),
+        scope.clone(),
+    )
+    .await;
+    activate_reviewed_fixture(&owner, old, scope.clone(), 1).await;
+    let new = admit_selection_fixture(
+        &owner,
+        dependency_review_package("rollback_root", 'c', &[]),
+        scope.clone(),
+    )
+    .await;
+    let selected = activate_reviewed_fixture(&owner, new, scope.clone(), 1).await;
+    let newer_leaf = admit_selection_fixture(
+        &owner,
+        dependency_review_package("rollback_leaf", 'd', &[]),
+        scope.clone(),
+    )
+    .await;
+    let leaf_selected = activate_reviewed_fixture(&owner, newer_leaf, scope.clone(), 1).await;
+
+    let rollback = ArtifactRollbackRequest {
+        installation_id: new,
+        scope: scope.clone(),
+        expected_revision: selected.installation_revision,
+        context: lifecycle_context(None),
+        reason: "restore stale predecessor".into(),
+        target_capability_grant_revision: 1,
+    };
+    assert!(matches!(
+        owner
+            .installation()
+            .rollback_artifact(rollback.clone())
+            .await,
+        Err(ModuleInstallationError::AdmissionRevisionConflict(_))
+    ));
+    assert!(matches!(
+        owner
+            .installation()
+            .rollback_transition_operation(TransitionRollbackRequest {
+                operation_id: selected.operation_id,
+                expected_checkpoint_revision: None,
+                scope: scope.clone(),
+                context: lifecycle_context(None),
+                reason: "restore stale transition predecessor".into(),
+            })
+            .await,
+        Err(ModuleInstallationError::AdmissionRevisionConflict(_))
+    ));
+    assert_selection_status(&db, new, "active", selected.installation_revision).await;
+    assert_selection_status(&db, old, "inactive", 3).await;
+
+    owner
+        .installation()
+        .rollback_artifact(ArtifactRollbackRequest {
+            installation_id: newer_leaf,
+            scope: scope.clone(),
+            expected_revision: leaf_selected.installation_revision,
+            context: lifecycle_context(None),
+            reason: "restore exact dependency".into(),
+            target_capability_grant_revision: 1,
+        })
+        .await
+        .unwrap();
+    let restored = owner
+        .installation()
+        .rollback_artifact(rollback)
+        .await
+        .unwrap();
+    assert_eq!(restored.target_installation_id, old);
+}
+
+#[tokio::test]
+async fn selection_dependency_denies_quarantine_after_admission() {
+    let (db, owner, _) = dependency_review_fixture().await;
+    let scope = ModuleInstallationScope::Platform;
+    let leaf_package = dependency_review_package("quarantine_leaf", 'a', &[]);
+    let leaf_release = leaf_package.descriptor.release_ref();
+    let leaf = admit_selection_fixture(&owner, leaf_package, scope.clone()).await;
+    activate_reviewed_fixture(&owner, leaf, scope.clone(), 1).await;
+    let root = admit_selection_fixture(
+        &owner,
+        dependency_review_package("quarantine_root", 'b', &["quarantine_leaf"]),
+        scope.clone(),
+    )
+    .await;
+
+    db.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Sqlite,
+        "INSERT INTO module_artifact_security_states (module_slug, module_version, payload_digest, revision, status, policy_revision, reason_code, reason_detail, changed_by, changed_at) VALUES (?1, ?2, ?3, 1, 'quarantined', 'test', 'test', 'test', ?4, CURRENT_TIMESTAMP)",
+        vec![leaf_release.slug.into(), leaf_release.version.into(), leaf_release.digest.into(), Uuid::new_v4().to_string().into()],
+    )).await.unwrap();
+    assert!(matches!(
+        owner
+            .installation()
+            .activate_artifact(ArtifactActivationRequest {
+                installation_id: root,
+                scope,
+                expected_revision: 1,
+                context: lifecycle_context(None),
+                reason: "activate with quarantined dependency".into(),
+            })
+            .await,
+        Err(ModuleInstallationError::AdmissionRevisionConflict(_))
+    ));
+    assert_selection_status(&db, root, "admitted", 1).await;
 }

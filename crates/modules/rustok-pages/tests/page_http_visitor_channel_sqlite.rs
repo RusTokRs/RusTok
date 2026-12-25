@@ -17,7 +17,7 @@ use rustok_api::{
 use rustok_core::MigrationSource;
 use rustok_pages::entities::{page, page_channel_visibility, page_translation};
 use rustok_pages::{PagesModule, controllers};
-use rustok_test_utils::mock_transactional_event_bus;
+use rustok_test_utils::mock_non_durable_event_bus;
 use sea_orm::{ActiveModelTrait, ConnectOptions, Database, DatabaseConnection, Set};
 use sea_orm_migration::SchemaManager;
 use serde_json::{Value, json};
@@ -35,8 +35,7 @@ async fn page_http_read_applies_the_channel_list_to_tokens_without_authoring_aut
     let tenant_id = Uuid::new_v4();
     let restricted = insert_published_page(&db, tenant_id, "en", "restricted", &["web"]).await?;
     let open = insert_published_page(&db, tenant_id, "en", "open", &[]).await?;
-    let host =
-        HostRuntimeContext::new(db.clone()).with_shared_value(mock_transactional_event_bus());
+    let host = HostRuntimeContext::new(db.clone()).with_shared_value(mock_non_durable_event_bus());
     let app = controllers::axum_router(&host)?;
 
     // The request carries no channel, so a visitor sees only pages without a channel list.
@@ -74,8 +73,7 @@ async fn page_http_visitor_falls_back_when_the_exact_locale_is_channel_restricte
     let tenant_id = Uuid::new_v4();
     let restricted = insert_published_page(&db, tenant_id, "fr", "home", &["mobile"]).await?;
     let fallback = insert_published_page(&db, tenant_id, "en", "home", &[]).await?;
-    let host =
-        HostRuntimeContext::new(db.clone()).with_shared_value(mock_transactional_event_bus());
+    let host = HostRuntimeContext::new(db.clone()).with_shared_value(mock_non_durable_event_bus());
     let app = controllers::axum_router(&host)?;
 
     let visitor = app
@@ -279,7 +277,7 @@ async fn page_http_channel_admission_uses_the_host_provider_without_channel_tabl
     let tenant = Uuid::new_v4();
     let channel = Uuid::new_v4();
     let page = insert_published_page(&db, tenant, "en", "web-page", &["web"]).await?;
-    let host = HostRuntimeContext::new(db).with_shared_value(mock_transactional_event_bus());
+    let host = HostRuntimeContext::new(db).with_shared_value(mock_non_durable_event_bus());
     let scoped_request = |permissions| {
         let mut request = page_request(tenant, "en", "web-page", permissions);
         request

@@ -72,9 +72,16 @@ Recorder `Debug` reports counts only, without
 payloads, tenant/actor/event IDs or blocking on the recorder lock; use
 explicit envelope accessors to inspect the full evidence. Only a test deliberately exercising non-durable
 publication should add `features = ["test-transport-fallback"]`. A fallback
-record can survive rollback; it is not evidence of committed delivery. Cargo
-features unify across a test graph, so keep real commit/rejection proofs in
-separate invocations and check that Core has no fallback feature enabled.
+record can survive rollback; it is not evidence of committed delivery.
+`mock_transactional_event_bus()` and `strict_mock_transactional_event_bus()`
+always reject unsupported transactional writes, even when Cargo unifies
+both compatibility features. Select `mock_non_durable_event_bus()` explicitly
+with the utility dev feature only for a non-durable scenario. A caller-owned
+strict recorder uses `TransactionalEventBus::new_strict(Arc::new(MockEventTransport::new()))`;
+an explicit non-durable recorder uses the feature-gated
+`TransactionalEventBus::new_with_test_fallback`. Keep actual commit/rollback proofs on a real transactional
+writer. The existing Core `new` constructor remains feature-dependent
+while historical non-durable callers migrate.
 This external-project SDK checkout recipe is distinct from publishing separate
 registry packages. The two locale patches are foundation dependencies, not
 stock module implementations; registry packaging/standalone distribution

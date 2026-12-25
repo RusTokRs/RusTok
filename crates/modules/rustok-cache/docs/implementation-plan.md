@@ -224,7 +224,7 @@ The detailed active-cache contract is maintained in
 ## Settings read performance
 
 Work for the [settings plan](../../../../docs/architecture/settings.md#settings-implementation-plan).
-Keep the [shared library](../../../../docs/architecture/settings-library-plan.md)
+Keep the [shared library](../../../libs/rustok-settings/docs/implementation-plan.md)
 free of cache clients. Each owner consumes the existing Cache capability.
 
 - [ ] Record an uncached baseline before adding a cache. Classify every read
@@ -232,6 +232,9 @@ free of cache clients. Each owner consumes the existing Cache capability.
   a documented staleness budget. Reuse values within one operation. Cache only
   measured repeated reads in the last category. Keep bootstrap independent
   of settings reads, including Cache's own deployment selection.
+  The [SQLite baseline](../../../../docs/architecture/settings.md#inventory-and-baseline-evidence)
+  includes the Cache audit revision lookup. Replica and transport measurements
+  remain open.
 - [ ] For bounded local projections, verify the [managed snapshot contract](../../../../DECISIONS/2026-12-12-managed-value-cache-lifecycle.md#managed-snapshots-2026-12-25)
   on the implementation revision. Reuse one handle per owner with explicit
   byte budget, hard expiry and coalesced loads. Include tenant, owner, value

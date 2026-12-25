@@ -390,7 +390,11 @@ pub fn merge_module_package_manifest(
         spec.showcase_admin_surfaces = metadata.showcase_admin_surfaces;
     }
     if !package_manifest.settings.is_empty() {
-        spec.settings_schema = package_manifest.settings;
+        spec.settings_schema = package_manifest
+            .settings
+            .into_iter()
+            .map(|(key, spec)| (key, spec.into()))
+            .collect();
     }
 
     for (dependency, dependency_spec) in package_manifest.dependencies {
@@ -422,26 +426,17 @@ pub fn merge_module_package_manifest(
     Ok(spec)
 }
 
-pub fn to_module_settings_schema(
-    schema: &HashMap<String, ModuleSettingSpec>,
-) -> HashMap<String, rustok_modules::ModuleSettingSpec> {
-    schema
-        .iter()
-        .map(|(key, spec)| (key.clone(), to_owner_setting_spec(spec)))
-        .collect()
-}
-
 pub fn map_module_settings_validation_error(
-    error: rustok_modules::ModuleSettingsValidationError,
+    error: rustok_settings::ModuleSettingsValidationError,
 ) -> ManifestError {
     match error {
-        rustok_modules::ModuleSettingsValidationError::InvalidKey { module_slug, key } => {
+        rustok_settings::ModuleSettingsValidationError::InvalidKey { module_slug, key } => {
             ManifestError::InvalidModuleSettingKey {
                 slug: module_slug,
                 key,
             }
         }
-        rustok_modules::ModuleSettingsValidationError::InvalidSchema {
+        rustok_settings::ModuleSettingsValidationError::InvalidSchema {
             module_slug,
             key,
             reason,
@@ -450,7 +445,7 @@ pub fn map_module_settings_validation_error(
             key,
             reason,
         },
-        rustok_modules::ModuleSettingsValidationError::InvalidValue {
+        rustok_settings::ModuleSettingsValidationError::InvalidValue {
             module_slug,
             key,
             reason,
@@ -459,26 +454,6 @@ pub fn map_module_settings_validation_error(
             key,
             reason,
         },
-    }
-}
-
-fn to_owner_setting_spec(spec: &ModuleSettingSpec) -> rustok_modules::ModuleSettingSpec {
-    rustok_modules::ModuleSettingSpec {
-        value_type: spec.value_type.clone(),
-        required: spec.required,
-        default: spec.default.clone(),
-        description: spec.description.clone(),
-        min: spec.min,
-        max: spec.max,
-        options: spec.options.clone(),
-        object_keys: spec.object_keys.clone(),
-        item_type: spec.item_type.clone(),
-        properties: to_module_settings_schema(&spec.properties),
-        items: spec
-            .items
-            .as_deref()
-            .map(to_owner_setting_spec)
-            .map(Box::new),
     }
 }
 
@@ -509,7 +484,7 @@ fn to_static_module_package_contract(
             })
             .collect(),
         conflicts: package_manifest.conflicts.modules.clone(),
-        settings_schema: to_module_settings_schema(&package_manifest.settings),
+        settings_schema: package_manifest.settings.clone(),
     }
 }
 

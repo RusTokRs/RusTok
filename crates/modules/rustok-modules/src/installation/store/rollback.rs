@@ -20,12 +20,12 @@ use super::super::helpers::{
     required_uuid_from_row, scope_kind_and_optional_tenant, validate_lifecycle_command,
 };
 use super::super::locks::{
-    acquire_artifact_serving_locks, advance_artifact_selection_generation,
-    assert_no_other_unresolved_governed_checkpoint,
+    advance_artifact_selection_generation, assert_no_other_unresolved_governed_checkpoint,
 };
 use super::super::types::ArtifactPermissionRegistrationStatus;
 use super::super::ui_resources::assert_artifact_ui_contributions_available;
 use super::SeaOrmArtifactInstallationStore;
+use super::dependency_resolution::ServingDependencyFence;
 
 struct RollbackSourceFacts {
     slug: String,
@@ -92,10 +92,13 @@ impl SeaOrmArtifactInstallationStore {
             return Ok(replay);
         }
 
-        // Only the immutable scope and slug are needed to acquire the
-        // fence. Read mutable predecessor and migration facts afterwards.
-        let source_slug = load_rollback_source_slug(&transaction, backend, &request).await?;
-        acquire_artifact_serving_locks(&transaction, &request.scope, &source_slug).await?;
+        // The pre-fence predecessor pointer is only a lock-set hint.
+        // Resolve its current identity and migration facts after locking.
+        let (source_slug, predecessor_id) =
+            load_rollback_selection_target(&transaction, backend, &request).await?;
+        let selection =
+            ServingDependencyFence::lock(&transaction, backend, predecessor_id, &request.scope)
+                .await?;
         if let Some(replay) = find_rollback_replay(
             &transaction,
             backend,
@@ -107,7 +110,12 @@ impl SeaOrmArtifactInstallationStore {
         {
             return Ok(replay);
         }
-        self.commit_locked_rollback(transaction, backend, request, source_slug, None)
+        if selection.slug != source_slug {
+            return Err(ModuleInstallationError::AdmissionRevisionConflict(
+                "rollback predecessor is not in the source module's scope and slug".into(),
+            ));
+        }
+        self.commit_locked_rollback(transaction, backend, request, selection, None)
             .await
     }
 
@@ -116,7 +124,7 @@ impl SeaOrmArtifactInstallationStore {
         transaction: DatabaseTransaction,
         backend: SupportedBackend,
         request: ArtifactRollbackRequest,
-        source_slug: String,
+        selection: ServingDependencyFence,
         transition_selector: Option<TransitionRollbackSelector>,
     ) -> Result<ArtifactRollbackResult, ModuleInstallationError> {
         validate_lifecycle_command(
@@ -138,12 +146,18 @@ impl SeaOrmArtifactInstallationStore {
             backend,
             &request,
             expected_revision,
-            &source_slug,
+            &selection.slug,
         )
         .await?;
+        if source_facts.target_installation_id != selection.installation_id {
+            return Err(ModuleInstallationError::AdmissionRevisionConflict(
+                "rollback predecessor changed while acquiring the dependency fence".into(),
+            ));
+        }
         let target_facts =
             load_and_validate_rollback_target(&transaction, backend, &request, &source_facts)
                 .await?;
+        selection.require_current(&transaction).await?;
         let source_revision = expected_revision.checked_add(1).ok_or_else(|| {
             ModuleInstallationError::AdmissionRevisionConflict(
                 "rollback source revision exceeds database range".into(),
@@ -276,11 +290,23 @@ impl SeaOrmArtifactInstallationStore {
         let slug: String = activation
             .try_get("", "slug")
             .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
-        acquire_artifact_serving_locks(&transaction, &request.scope, &slug).await?;
+        let selection = ServingDependencyFence::lock(
+            &transaction,
+            backend,
+            predecessor_installation_id,
+            &request.scope,
+        )
+        .await?;
         if let Some(replay) =
             find_transition_rollback_replay(&transaction, backend, &request).await?
         {
             return Ok(replay);
+        }
+
+        if selection.slug != slug {
+            return Err(ModuleInstallationError::AdmissionRevisionConflict(
+                "transition rollback target is not in the source module's scope and slug".into(),
+            ));
         }
 
         // All mutable authorization terms are resolved after the shared
@@ -338,7 +364,7 @@ impl SeaOrmArtifactInstallationStore {
                 reason: request.reason.trim().to_string(),
                 target_capability_grant_revision,
             },
-            slug,
+            selection,
             Some(TransitionRollbackSelector {
                 operation_id,
                 expected_checkpoint_revision: request.expected_checkpoint_revision,
@@ -502,18 +528,18 @@ fn decode_rollback_receipt(
     })
 }
 
-async fn load_rollback_source_slug(
+async fn load_rollback_selection_target(
     transaction: &DatabaseTransaction,
     backend: SupportedBackend,
     request: &ArtifactRollbackRequest,
-) -> Result<String, ModuleInstallationError> {
+) -> Result<(String, Uuid), ModuleInstallationError> {
     let (scope_kind, tenant_id) = scope_kind_and_optional_tenant(&request.scope);
     let scope_predicate = installation_scope_predicate(backend, 2, 3);
     let row = transaction
         .query_one_raw(Statement::from_sql_and_values(
             backend.db_backend(),
             format!(
-                "SELECT installation.slug FROM module_artifact_installations installation \
+                "SELECT installation.slug, installation.previous_installation_id FROM module_artifact_installations installation \
                  WHERE installation.installation_id = {} AND {scope_predicate}",
                 backend.placeholder(1),
             ),
@@ -530,8 +556,16 @@ async fn load_rollback_source_slug(
                 "rollback source is unavailable in the requested scope".into(),
             )
         })?;
-    row.try_get("", "slug")
-        .map_err(|error| ModuleInstallationError::Store(error.to_string()))
+    let slug = row
+        .try_get("", "slug")
+        .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
+    let predecessor = optional_uuid_from_row(&row, "previous_installation_id", backend)?
+        .ok_or_else(|| {
+            ModuleInstallationError::AdmissionRevisionConflict(
+                "rollback predecessor is unavailable".into(),
+            )
+        })?;
+    Ok((slug, predecessor))
 }
 
 async fn load_rollback_source(

@@ -10,7 +10,7 @@ use rustok_product::{
     entities::{product_image, product_media_release},
 };
 use rustok_storage::{LocalStorageConfig, StorageRuntime};
-use rustok_test_utils::mock_transactional_event_bus;
+use rustok_test_utils::mock_non_durable_event_bus;
 use sea_orm::{
     ActiveModelTrait, ConnectionTrait, Database, DatabaseConnection, EntityTrait, PaginatorTrait,
     Schema, Set, Statement, TransactionTrait,
@@ -184,11 +184,11 @@ fn context(tenant: Uuid, actor: Uuid, key: &str) -> PortContext {
 }
 async fn exercise(fixture: &Fixture, pair: MediaAssetPorts) {
     let provider = Arc::new(ProductMediaReferenceProvider::new(pair.clone()));
-    let service = CatalogService::new(fixture.product_db.clone(), mock_transactional_event_bus())
+    let service = CatalogService::new(fixture.product_db.clone(), mock_non_durable_event_bus())
         .with_media_reference_port(provider.clone());
     let runtime = ProductCatalogCommandRuntime::in_process(
         fixture.product_db.clone(),
-        mock_transactional_event_bus(),
+        mock_non_durable_event_bus(),
     )
     .with_media_reference_port(provider.clone())
     .unwrap();

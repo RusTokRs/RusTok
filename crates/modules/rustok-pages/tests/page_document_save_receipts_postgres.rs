@@ -12,7 +12,7 @@ use rustok_pages::{
     CreatePageInput, PageBodyInput, PageService, PageTemplateService, PageTranslationInput,
     PagesModule, RestorePageBodyRevisionInput, SavePageDocumentInput,
 };
-use rustok_test_utils::mock_transactional_event_bus;
+use rustok_test_utils::mock_non_durable_event_bus;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectOptions, ConnectionTrait, Database, DatabaseConnection,
     EntityTrait, QueryFilter, Set,
@@ -208,8 +208,8 @@ async fn postgres_duplicate_and_distinct_saves_are_serialized_across_connections
     let secondary = db_scope.connection().await?;
     let tenant_id = Uuid::new_v4();
     let user = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
-    let a = PageService::new(primary.clone(), mock_transactional_event_bus());
-    let b = PageService::new(secondary.clone(), mock_transactional_event_bus());
+    let a = PageService::new(primary.clone(), mock_non_durable_event_bus());
+    let b = PageService::new(secondary.clone(), mock_non_durable_event_bus());
 
     let (duplicate_id, base) = seed_page(&primary, tenant_id, "duplicate-saves").await?;
     let duplicate = command(&base, "same-body");
@@ -308,8 +308,8 @@ async fn postgres_concurrent_page_create_replays_across_independent_connections(
     let secondary = db_scope.connection().await?;
     let tenant_id = Uuid::new_v4();
     let security = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
-    let service = PageService::new(primary.clone(), mock_transactional_event_bus());
-    let peer_service = PageService::new(secondary.clone(), mock_transactional_event_bus());
+    let service = PageService::new(primary.clone(), mock_non_durable_event_bus());
+    let peer_service = PageService::new(secondary.clone(), mock_non_durable_event_bus());
     PageTemplateService::new(primary.clone())
         .save(tenant_id, &security, "site", "en", vec![], vec![], None)
         .await?;
@@ -366,8 +366,8 @@ async fn postgres_concurrent_unpublish_replays_across_independent_connections() 
     let secondary = db_scope.connection().await?;
     let tenant_id = Uuid::new_v4();
     let security = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
-    let service = PageService::new(primary.clone(), mock_transactional_event_bus());
-    let peer_service = PageService::new(secondary.clone(), mock_transactional_event_bus());
+    let service = PageService::new(primary.clone(), mock_non_durable_event_bus());
+    let peer_service = PageService::new(secondary.clone(), mock_non_durable_event_bus());
     let (page_id, _) = seed_page(&primary, tenant_id, "concurrent-unpublish").await?;
 
     let (left, right) = tokio::join!(
@@ -411,8 +411,8 @@ async fn postgres_concurrent_delete_replays_after_the_page_row_is_removed() -> T
     let secondary = db_scope.connection().await?;
     let tenant_id = Uuid::new_v4();
     let security = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
-    let service = PageService::new(primary.clone(), mock_transactional_event_bus());
-    let peer_service = PageService::new(secondary.clone(), mock_transactional_event_bus());
+    let service = PageService::new(primary.clone(), mock_non_durable_event_bus());
+    let peer_service = PageService::new(secondary.clone(), mock_non_durable_event_bus());
     let created = service
         .create(
             tenant_id,
@@ -472,8 +472,8 @@ async fn postgres_duplicate_restores_replay_across_independent_connections() -> 
     let secondary = db_scope.connection().await?;
     let tenant_id = Uuid::new_v4();
     let user = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
-    let a = PageService::new(primary.clone(), mock_transactional_event_bus());
-    let b = PageService::new(secondary.clone(), mock_transactional_event_bus());
+    let a = PageService::new(primary.clone(), mock_non_durable_event_bus());
+    let b = PageService::new(secondary.clone(), mock_non_durable_event_bus());
 
     let (page_id, base) = seed_page(&primary, tenant_id, "duplicate-restores").await?;
     let v2 = a

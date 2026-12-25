@@ -178,6 +178,48 @@ feature selection: Tonic is legitimately linked by the platform telemetry
 stack, so a package-name ban would reject the embedded profile even without
 the generated gRPC client/server. Record executable acceptance separately.
 
+**Generated FBA admin GraphQL evidence, 2026-12-25.** On PR
+[#4947](https://github.com/RusTokRs/RusTok/pull/4947) head
+`4676f40781c1be4875a4d147600d2c1826dba669`,
+`cargo xtask module verify-scaffold --generated-fba-api-tests-only --postgres`
+exited 0: two SQLite/PostgreSQL 18.7 cases passed and the disposable title
+regression failed at the intended assertion. The prior native GraphQL
+SQLite profile also passed both unchanged cases and its negative control.
+Both used source snapshot
+`84fee72f26269e8f27884497759ba89f005d1c33401d240c3fdb164d57d64651`.
+Five focused renderer/preview unit tests passed. The PR merged as
+`f2d9be9d5caa5f1cbb727471d41d203793d4cfa1`.
+
+**Generated mounted native HTTP increment.** The generated Leptos admin
+SSR tests use the registered server function handler, real owner migrations,
+explicit injected fixture tenant and actor, and the shared bounded Axum
+response collector. Independent wire response shapes assert exact declared
+success and rejection status/media, tenant and permission denial, stale
+revision rejection, and actual publication effects. The embedded FBA
+profile also replays create, edit and publication operation UUIDs and denies
+revoked authority. A focused
+`--generated-mounted-api-tests-only` matrix previews and executes three
+named cases on disposable SQLite, checks the graph excludes the explicit
+non-durable event fixture fallback, and proves that an isolated native response
+title mutation fails at its intended assertion. This is owner transport
+evidence, not production host credential/RBAC middleware, browser,
+PostgreSQL or remote service evidence. Record execution evidence separately.
+
+**Generated mounted native HTTP evidence, 2026-12-25.** PR
+[#4948](https://github.com/RusTokRs/RusTok/pull/4948) head
+`bfb07ed9cda9ce854d0848329eeaf969d7b26050` (tree
+`9a35f32def8502ec15a5a8b558fb2d272f9fc39e`) passed
+`cargo xtask module verify-scaffold --generated-mounted-api-tests-only`
+on snapshot
+`9971d984e0b437c8c6d8547b5a2c7e244ad14caa4217cd779d63adf1003e88d0`.
+All three named SQLite cases passed: native mounted HTTP, embedded FBA
+mounted HTTP and FBA receipt replay/reauthorization. The intentional native
+title regression failed at the intended assertion. Both aliases, native
+lint, publish metadata, dependency and strict feature checks passed;
+six filtered xtask unit tests and both selected dry runs passed.
+The PR merged as `d7e5e575c3972c9633a98b05430bf3962fc7d365`.
+No PostgreSQL or real host middleware evidence is claimed.
+
 **Generated port-only API increment.** The existing independent ports-only
 build merely constructed an operation without invoking the port. Extract
 the actual consumer scenario into a generated portable source file that
@@ -232,13 +274,13 @@ verify the shared helpers, extend the current scaffold and integration profile.
 ## Owner-managed settings
 
 Follow the [settings rollout](../../docs/architecture/settings.md#delivery-order-and-acceptance-gates)
-and [library plan](../../docs/architecture/settings-library-plan.md).
+and [library plan](../../crates/libs/rustok-settings/docs/implementation-plan.md).
 This work concerns the settings generated for real native owners.
 `rustok-settings` is a foundation package and has no module scaffold,
 Core registration, runtime feature or standalone service.
 
 The [current fixture](../src/scaffold/persistence/tests/settings.rs.in) uses
-Modules normalization, revision checks and replay. The
+`rustok-settings` for normalization and Modules for revision checks and replay. The
 [generated reader](../src/scaffold/persistence/settings.rs.in) and
 [Admin gateway](../src/scaffold/fba/admin_gateway.rs.in) consume a shared
 static reader. The [page list](../src/scaffold/ui.rs) already supplies

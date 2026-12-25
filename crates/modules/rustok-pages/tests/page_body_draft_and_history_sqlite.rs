@@ -21,7 +21,7 @@ use rustok_pages::{
     PageTranslationInput, PagesError, PagesModule, RestorePageBodyRevisionInput,
     SavePageDocumentInput,
 };
-use rustok_test_utils::{MockEventTransport, mock_transactional_event_bus};
+use rustok_test_utils::{MockEventTransport, mock_non_durable_event_bus};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectOptions, ConnectionTrait, Database, DatabaseConnection,
     EntityTrait, QueryFilter, QueryOrder, Set,
@@ -41,7 +41,7 @@ async fn published_page_saves_land_in_the_body_draft_with_one_journal_row_each()
     let actor_id = Uuid::new_v4();
     let security = SecurityContext::new(UserRole::Admin, Some(actor_id));
     let (page_id, body_token) = seed_published_page(&db, tenant_id).await?;
-    let service = PageService::new(db.clone(), mock_transactional_event_bus());
+    let service = PageService::new(db.clone(), mock_non_durable_event_bus());
     let page_token_before = page_model(&db, page_id).await?.updated_at.to_string();
 
     let saved = service
@@ -142,7 +142,7 @@ async fn save_and_restore_revision_tokens_advance_after_clock_rollback() -> Test
     let db = setup_db().await?;
     let security = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
     let (page_id, _) = seed_published_page(&db, tenant_id).await?;
-    let service = PageService::new(db.clone(), mock_transactional_event_bus());
+    let service = PageService::new(db.clone(), mock_non_durable_event_bus());
 
     // Simulate an existing write committed by a host whose clock was ahead.
     let ahead = Utc::now() + chrono::Duration::minutes(5);
@@ -227,7 +227,7 @@ async fn save_receipts_replay_the_original_response_after_a_newer_save() -> Test
     let user = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
     let other_user = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
     let (page_id, revision) = seed_published_page(&db, tenant_id).await?;
-    let service = PageService::new(db.clone(), mock_transactional_event_bus());
+    let service = PageService::new(db.clone(), mock_non_durable_event_bus());
     let first_request = SavePageDocumentInput {
         expected_revision: revision.clone(),
         body: builder_body("receipt-first"),
@@ -350,8 +350,8 @@ async fn concurrent_identical_saves_on_two_sqlite_connections_have_one_receipt_a
     let secondary = Database::connect(options).await?;
     let (page_id, revision) = seed_published_page(&primary, tenant_id).await?;
     let security = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
-    let a = PageService::new(primary.clone(), mock_transactional_event_bus());
-    let b = PageService::new(secondary.clone(), mock_transactional_event_bus());
+    let a = PageService::new(primary.clone(), mock_non_durable_event_bus());
+    let b = PageService::new(secondary.clone(), mock_non_durable_event_bus());
     let request = SavePageDocumentInput {
         expected_revision: revision,
         body: builder_body("one-request-two-sockets"),
@@ -413,8 +413,8 @@ async fn competing_distinct_saves_never_both_advance_same_sqlite_revision() -> T
     let secondary = Database::connect(options).await?;
     let (page_id, revision) = seed_published_page(&primary, tenant_id).await?;
     let user = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
-    let left_service = PageService::new(primary.clone(), mock_transactional_event_bus());
-    let right_service = PageService::new(secondary.clone(), mock_transactional_event_bus());
+    let left_service = PageService::new(primary.clone(), mock_non_durable_event_bus());
+    let right_service = PageService::new(secondary.clone(), mock_non_durable_event_bus());
     let left_request = SavePageDocumentInput {
         expected_revision: revision.clone(),
         body: builder_body("distinct-left"),
@@ -495,7 +495,7 @@ async fn older_receipts_remain_tombstones_after_full_response_expiration() -> Te
     let user = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
     let (page_id, mut revision) = seed_published_page(&db, tenant_id).await?;
     let first = revision.clone();
-    let service = PageService::new(db.clone(), mock_transactional_event_bus());
+    let service = PageService::new(db.clone(), mock_non_durable_event_bus());
 
     for index in 0..65 {
         let response = service
@@ -563,7 +563,7 @@ async fn rejected_saves_append_nothing_and_keep_the_working_copy() -> TestResult
     let db = setup_db().await?;
     let security = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
     let (page_id, body_token) = seed_published_page(&db, tenant_id).await?;
-    let service = PageService::new(db.clone(), mock_transactional_event_bus());
+    let service = PageService::new(db.clone(), mock_non_durable_event_bus());
 
     let error = service
         .save_document(
@@ -597,7 +597,7 @@ async fn unpublish_promotes_the_draft_and_preserves_its_revision_token() -> Test
     let actor_id = Uuid::new_v4();
     let security = SecurityContext::new(UserRole::Admin, Some(actor_id));
     let (page_id, body_token) = seed_published_page(&db, tenant_id).await?;
-    let service = PageService::new(db.clone(), mock_transactional_event_bus());
+    let service = PageService::new(db.clone(), mock_non_durable_event_bus());
 
     let saved = service
         .save_document(
@@ -655,7 +655,7 @@ async fn restore_places_a_journaled_revision_back_into_the_draft() -> TestResult
     let db = setup_db().await?;
     let security = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
     let (page_id, body_token) = seed_published_page(&db, tenant_id).await?;
-    let service = PageService::new(db.clone(), mock_transactional_event_bus());
+    let service = PageService::new(db.clone(), mock_non_durable_event_bus());
 
     let v2 = service
         .save_document(
@@ -777,8 +777,8 @@ async fn sqlite_duplicate_restores_are_serialized_across_independent_pools() -> 
     let tenant_id = Uuid::new_v4();
     let security = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
     let (page_id, base_revision) = seed_published_page(&db, tenant_id).await?;
-    let service = PageService::new(db.clone(), mock_transactional_event_bus());
-    let peer_service = PageService::new(peer_db.clone(), mock_transactional_event_bus());
+    let service = PageService::new(db.clone(), mock_non_durable_event_bus());
+    let peer_service = PageService::new(peer_db.clone(), mock_non_durable_event_bus());
 
     let v2 = service
         .save_document(
@@ -841,7 +841,7 @@ async fn historical_unchecked_create_receipts_replay_without_allowing_a_new_writ
     let tenant = Uuid::new_v4();
     let db = setup_db().await?;
     let security = SecurityContext::system();
-    let service = PageService::new(db.clone(), mock_transactional_event_bus());
+    let service = PageService::new(db.clone(), mock_non_durable_event_bus());
     let mut input = CreatePageInput {
         translations: vec![PageTranslationInput {
             locale: "en".into(),
@@ -928,7 +928,7 @@ async fn page_create_receipt_replays_the_original_result_after_later_writes() ->
     let tenant_id = Uuid::new_v4();
     let db = setup_db().await?;
     let security = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
-    let service = PageService::new(db.clone(), mock_transactional_event_bus());
+    let service = PageService::new(db.clone(), mock_non_durable_event_bus());
     let input = CreatePageInput {
         translations: vec![PageTranslationInput {
             locale: "en".to_string(),
@@ -1026,8 +1026,8 @@ async fn concurrent_page_create_replays_across_independent_sqlite_pools() -> Tes
 
     let tenant_id = Uuid::new_v4();
     let security = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
-    let service = PageService::new(db.clone(), mock_transactional_event_bus());
-    let peer_service = PageService::new(peer_db.clone(), mock_transactional_event_bus());
+    let service = PageService::new(db.clone(), mock_non_durable_event_bus());
+    let peer_service = PageService::new(peer_db.clone(), mock_non_durable_event_bus());
     let input = CreatePageInput {
         translations: vec![PageTranslationInput {
             locale: "en".to_string(),
@@ -1083,7 +1083,7 @@ async fn duplicate_requires_source_authority_when_copying_a_document() -> TestRe
     let tenant_id = Uuid::new_v4();
     let db = setup_db().await?;
     let (page_id, _) = seed_published_page(&db, tenant_id).await?;
-    let service = PageService::new(db, mock_transactional_event_bus());
+    let service = PageService::new(db, mock_non_durable_event_bus());
     let create_only = SecurityContext::from_permissions(
         UserRole::Manager,
         Some(Uuid::new_v4()),
@@ -1105,7 +1105,7 @@ async fn duplicate_copies_current_bodies_only_and_journals_each_copy() -> TestRe
     let actor_id = Uuid::new_v4();
     let security = SecurityContext::new(UserRole::Admin, Some(actor_id));
     let (page_id, body_token) = seed_published_page(&db, tenant_id).await?;
-    let service = PageService::new(db.clone(), mock_transactional_event_bus());
+    let service = PageService::new(db.clone(), mock_non_durable_event_bus());
 
     service
         .save_document(
@@ -1165,7 +1165,7 @@ async fn duplicate_copies_current_bodies_only_and_journals_each_copy() -> TestRe
 #[tokio::test]
 async fn duplicate_reserves_suffix_space_in_a_maximum_length_unicode_slug() -> TestResult<()> {
     let tenant_id = Uuid::new_v4();
-    let service = PageService::new(setup_db().await?, mock_transactional_event_bus());
+    let service = PageService::new(setup_db().await?, mock_non_durable_event_bus());
     let security = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
     let prefix = "界".repeat(249);
     let source_slug = format!("{prefix}-слово");
@@ -1231,7 +1231,7 @@ async fn history_retention_keeps_the_newest_window_per_locale() -> TestResult<()
     let db = setup_db().await?;
     let security = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
     let (page_id, mut expected) = seed_published_page(&db, tenant_id).await?;
-    let service = PageService::new(db.clone(), mock_transactional_event_bus());
+    let service = PageService::new(db.clone(), mock_non_durable_event_bus());
 
     for step in 0..55 {
         let saved = service
@@ -1282,7 +1282,7 @@ async fn page_source_follows_save_and_publish_authority() -> TestResult<()> {
     }
     .insert(&db)
     .await?;
-    let service = PageService::new(db.clone(), mock_transactional_event_bus());
+    let service = PageService::new(db.clone(), mock_non_durable_event_bus());
 
     let before = service
         .get_with_locale_fallback(tenant_id, editor.clone(), page_id, "fr", None)
@@ -1429,7 +1429,7 @@ async fn page_source_follows_save_and_publish_authority() -> TestResult<()> {
 async fn saved_draft_filter_is_source_scoped_and_runs_before_pagination() -> TestResult<()> {
     let tenant_id = Uuid::new_v4();
     let db = setup_db().await?;
-    let service = PageService::new(db.clone(), mock_transactional_event_bus());
+    let service = PageService::new(db.clone(), mock_non_durable_event_bus());
     let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
     let owner_id = Uuid::new_v4();
     let (own, own_revision) = seed_published_page(&db, tenant_id).await?;

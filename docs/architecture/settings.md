@@ -73,7 +73,7 @@ the applicable contract.
 | Invitation availability | Deployment `rustok.features.invites_enabled` | Auth issuance, role choices and acceptance read the deployment value | The generic tenant `features` API projects the live value and rejects overrides. Historical tenant rows cannot change the value served by the API. Ledger reads and revocation remain available under their own authorization. |
 | Event delivery / Iggy | Dedicated settings services and tables | Dedicated platform control-plane services | Live owner-specific direction; activation can require restart |
 | Search settings | `rustok-search::SearchSettingsService` and `search_settings` | Search owner | Live owner-specific reference direction |
-| Static/native module settings | `[settings]` in `rustok-module.toml`; value in `tenant_modules.settings` | Manifest schema resolved by host, normalization/persistence through `rustok-modules` | Partially live |
+| Static/native module settings | `[settings]` in `rustok-module.toml`; value in `tenant_modules.settings` | Host resolves the schema, [`rustok-settings`](../../crates/libs/rustok-settings/docs/README.md) validates and normalizes, and Modules owns persistence | Partially live |
 | Static lifecycle concurrency | `module_static_tenant_lifecycle` revision/claim plus owner receipts | `rustok-modules` | Live for toggle/settings/recovery serialization |
 | Static localized setting values | `module_static_localized_settings`, source-locale and change tables | `rustok-modules`, exposed to Translation by a neutral provider | Infrastructure live; no production module manifest currently opts in |
 | Dynamic artifact settings | settings instance, stable data owner, admitted schema digest, recovery/purge contracts | `rustok-modules` artifact control plane | Stronger owner model; production recovery/fence evidence remains incomplete |
@@ -500,7 +500,7 @@ covers the checkout, including pending Tenant and Cache work. It establishes
 neither installed data contents nor runtime measurements.
 
 **Goal.** Standardize the code for settings in the
-[`rustok-settings` library](./settings-library-plan.md). Store each native
+[`rustok-settings` library](../../crates/libs/rustok-settings/docs/implementation-plan.md). Store each native
 owner's values with that owner. Compose General Settings from authorized
 Admin pages. Keep the existing module registry, Core membership and SuperAdmin
 role. The library has no runtime module identity, separate service or database.
@@ -527,14 +527,15 @@ Changing authority, writes or activation requires an accepted contract first.
 
 ### Delivery order and acceptance gates
 
-1. [ ] **Inventory and decide.** Expand the [manifest inventory](#native-manifest-inventory)
+1. [ ] **Inventory and decide.** Reconcile the [source and fixture baseline](#inventory-and-baseline-evidence)
    and [server categories](#current-paths-and-first-consumers) into the
    [per-setting checklist](#definition-of-done-for-one-setting)
-   against stored rows, manifests, actual consumers and all transports. Capture
-   query counts and existing behavior first. Record active schema evidence,
-   secret handling, unknown rows and the migration or removal decision for
-   each field. Resolve the proposed ADR before moving an ownership boundary.
-2. [ ] **Extract shared code.** Follow the [library plan](./settings-library-plan.md).
+   against an installed database and the exact release it serves. Record active
+   schema evidence, secret handling, unknown rows and the final migration or
+   removal decision for each field. Measure both Admin transports and the
+   tenant profiles before cutover. Resolve the proposed ADR before moving an
+   ownership boundary.
+2. [x] **Extract shared code.** Follow the [library plan](../../crates/libs/rustok-settings/docs/implementation-plan.md#extraction-verification).
    Exercise the existing Modules path and manifest adapter with the same fixtures.
    Keep database ownership unchanged in this step. Require equal normalization,
    stable schema evidence, error semantics and replay behavior.
@@ -563,6 +564,99 @@ Changing authority, writes or activation requires an accepted contract first.
    for each claimed profile. Record the build, tenant setup, commands,
    measured results and outstanding deployment checks. Update ADR links,
    architecture, owner docs and the plans registry at the relevant cutover.
+
+### Inventory and baseline evidence
+
+The first pass covers the checkout at `9013e24b32`. Run
+[`inventory-settings.py`](../../scripts/evidence/inventory-settings.py) with
+Python 3.11 or newer. The default command reads package declarations only.
+Use `--sqlite /path/to/snapshot.sqlite` for an existing SQLite database or
+`--postgres` with a read-only libpq profile and `psql` for PostgreSQL. Use
+the checkout corresponding to the installed release. Both database modes
+read `tenant_modules` and `platform_settings` in one statement. They report
+aggregate counts without tenant IDs, stored values or unknown key names.
+An absent identity in the report means no matching rows. An empty document,
+a non-object, unreadable JSON and an undeclared key have separate counters.
+The platform field list is a review aid. A secret candidate includes a
+non-empty Redis URL and needs secure inspection before deciding on rotation.
+
+Use a disposable installation as the reference baseline. A deliberately
+malformed SQLite fixture covered absent, empty, malformed, unknown and nested
+keys, a foreign package and OAuth and Redis candidates. The file stayed
+byte-identical and the output contained no fixture secrets.
+
+On SQLite and PostgreSQL 16.16 and 18.7, the migrated reference databases used
+the existing platform Settings service and Modules lifecycle writer to save
+independent General and Channel values for two tenants. The compiled Channel
+schema admitted the document. Replaying each native write returned revision
+one, and both readers retained the original tenant scope. The three redacted
+reports matched byte for byte, with two native Channel rows and two platform
+General rows. This evidence covers the reduced registry, the owner writers,
+replay and tenant-local reads. Historical installations need a separate
+inventory against their exact release before migration. Quarantine unmatched
+rows for owner review before backfill.
+
+The SQLite measurement calls the owner runtime reader and the server
+Settings service directly. The runtime reader used one statement per exact
+lookup. At the platform service boundary on SQLite and PostgreSQL 16,
+Email used zero queries, Cache and General used one each, and the category
+list used one for all categories. The first General save and a
+revision-checked update each used six prepared statements on SQLite and
+eight on PostgreSQL 16, including Outbox admission and persistence. The
+metric counts prepared statements and excludes transaction control and
+unprepared writer reservations.
+Permissions, composition loading, network calls and the [deployment
+performance measurements](#performance-acceptance) are tracked separately.
+
+#### Native fields and decisions
+
+Each key below inherits the [static lifecycle](#current-static-settings-data-flow)
+and [package declaration](#native-manifest-inventory) for its row. The
+manifest supplies type, bounds, options and defaults. The host normalizes
+the whole document on save. A missing optional field without a default stays
+absent. The current owner stores tenant intent with lifecycle revision and
+actor-bound receipts. The exact reader and generic Admin writes require
+`modules:manage`. Both clients consume marketplace field metadata and the
+same tenant snapshot. UI labels and localized business values have separate
+contracts. No manifest here opts into the localized value registry.
+
+| Fields | Consumer and migration decision |
+| --- | --- |
+| Blog, Forum, Pages, Commerce · `storefront_home_page_id` | Preserve references. Check the [Pages resolver](../../crates/modules/rustok-pages/src/services/page/storefront_home.rs) against current publication, tenant and selected module. Blog and Forum require Pages and their own module. Commerce requires Pages, Commerce and Product. |
+| Forum and Pages · `storefront_category_layout_page_id`, Forum · `storefront_topic_layout_page_id` | Keep category and topic selections independent. Verify missing layout fallback and reactivation. The Pages category selector also requires Commerce and Product. |
+| Blog · `comments_mode`, `use_reactions` | Move together with the homepage setting. Preserve [comment policy](../../crates/modules/rustok-blog/src/domain/comment_policy.rs) and [reaction admission](../../crates/modules/rustok-blog/src/integrations/reaction_subject.rs). Test provider withdrawal and Search visibility. |
+| Forum · `min_topic_title_length`, `max_topic_title_length`, `min_post_body_length`, `max_post_body_length` | Retain the paired bounds. Apply [Forum validation](../../crates/modules/rustok-forum/src/dto/settings.rs) and check writes against the current policy. |
+| Forum · `rate_limit_new_topic_seconds`, `rate_limit_new_reply_seconds`, `posting_policy_topic_create_limit`, `posting_policy_reply_create_limit` | Preserve zero cooldown and absent window semantics. Both windows require `maximum_count` and `window_seconds`. Test concurrent admission in the posting transaction. |
+| Forum · `allow_user_content_deletion`, `pre_moderation_enabled`, `allow_anonymous_reading`, `max_edit_window_minutes`, `use_reactions`, `allow_downvotes`, `allow_self_voting` | Keep the [transactional policy boundary](../../DECISIONS/2026-11-26-forum-transactional-settings-capability.md). Check author, moderator and public access separately. Reactions require effective provider admission. |
+| Forum · `topics_per_page`, `replies_per_page`, `default_topic_sort`, `show_locked_topics_in_lists` | Preserve explicit request precedence, ordering and visibility in both storefronts. |
+| Pages · `builder.enabled`, `builder.preview.enabled`, `builder.properties.enabled`, `builder.publish.enabled`, `builder.inline_edit.enabled` | Preserve the sparse object and [feature gates](../../crates/modules/rustok-pages/src/services/page/helpers.rs). Verify [inline editing](../../crates/modules/rustok-pages/src/services/page/inline_edit_feature.rs) separately from host credentials. |
+| Commerce · `storefront_shop_urls` | Preserve locale keys through [shop route validation](../../crates/modules/rustok-commerce/src/storefront_shop_routes.rs). Check route collisions, redirects and Commerce/Product availability. |
+| Channel · `hide_storefront_locale_prefix` | Retain the tenant intent. Resolve the language policy against the selected channel before building links and redirects. |
+| AI · `order_status`, `blog_drafts`, `product_catalog`, `media_images` | Preserve each three-state choice. Resolve [integration intent](../../crates/modules/rustok-ai/src/ports/integration.rs) against the deployment profile and current provider authority. |
+| Digital Key · `auto_post_stock` | Preserve the [posting queue](../../crates/modules/rustok-digital-key/src/services/posting_queue.rs) gate. Recheck before executing pending jobs. |
+| Cache · `mode`, `redis_host`, `redis_port`, `redis_db`, `redis_password`, `redis_url` | Retire tenant overrides after reconciling the deployment projection. Treat passwords and URLs as sensitive. The generic static schema accepts strings and the snapshot carries raw JSON. Inspect historical documents and receipts before scrubbing and rotating. |
+| SEO · `submodule_redirects_enabled`, `submodule_sitemaps_enabled`, `submodule_canonical_enabled`, `submodule_hreflang_enabled`, `submodule_rich_snippets_enabled`, `submodule_bulk_editor_enabled` | Keep distinct gates. Verify the [typed SEO settings](../../crates/modules/rustok-seo/src/services/applications.rs) and disabled paths, including background work. |
+| SEO · `default_robots`, `robots_txt_custom_content`, `crawl_delay`, `disallow_paths`, `sitemap_enabled`, `sitemap_include_images`, `sitemap_changefreq`, `sitemap_priority`, `sitemap_max_entries_per_file`, `sitemap_submission_endpoints`, `sitemap_exclude_patterns` | Preserve the optional delay and string priority. Compare [robots and sitemap output](../../crates/modules/rustok-seo/src/services/sitemaps.rs) and submission behavior. Review endpoint URLs for credentials. |
+| SEO · `canonical_force_https`, `canonical_trailing_slash_mode`, `allowed_canonical_hosts`, `allowed_redirect_hosts`, `auto_redirect_on_slug_change`, `redirect_cache_ttl_seconds`, `hreflang_enabled`, `hreflang_in_sitemap`, `x_default_locale` | Preserve routing and language policy. Verify cached redirect invalidation and canonical URLs in both storefronts. |
+| SEO · `rich_snippets_enabled`, `organization_name`, `organization_logo_url`, `breadcrumbs_enabled`, `searchbox_enabled`, `og_site_name`, `default_og_image_url`, `twitter_card_type`, `twitter_site_handle` | Keep metadata scoped to SEO. Compare rendered output under each applicable gate. |
+| SEO · `title_separator`, `title_suffix`, `meta_title_max_length`, `meta_description_max_length`, `template_defaults`, `template_overrides` | Preserve all nine declared template properties and the open per-target map. Check owner decoding, precedence and rendered metadata before moving stored values. |
+
+#### Platform field decisions
+
+These are tenant category documents with `schema_version` CAS and a
+transactional change event. Deployment projections and policy checks are
+listed in [current paths](#current-paths-and-first-consumers). Camel-case
+aliases require reconciliation before removing any spelling.
+
+| Fields | Decision |
+| --- | --- |
+| `general` · `site_name`, `site_description`, `site_url`, `maintenance_mode` | Preserve pending evidence of a live consumer. Verify URL restrictions and maintenance enforcement independently. |
+| `i18n` · `default_locale`, `fallback_locale`, `locales` | Compare to Tenant and Channel policy before transferring any values. |
+| `features` · `registration_enabled`, `email_verification`, `search_indexing`, `oauth_enabled`, `invites_enabled`, `invite_only_registration` | Compare with deployment flags. Invitations are deployment-owned and stripped from writes. Remove historical `multi_tenant` and `multiTenant` after inventory. |
+| `rate_limit` · `requests_per_second`, `burst_size` | The generic validator checks these historical names. The [runtime configuration](../../apps/server/src/common/settings.rs) uses `enabled`, `backend`, `redis_key_prefix`, `requests_per_minute`, `burst`, `auth_requests_per_minute`, `auth_burst`, `oauth_requests_per_minute`, `oauth_burst` and `trusted_auth_dimensions`. Keep deployment authority. Require an explicit unit conversion decision before importing any legacy values. |
+| `oauth` · `enabled`, `allow_registration`, `providers` | Reconcile with Auth. Check object and array provider forms, identifiers, client IDs and all secret aliases. Scrub and rotate before enabling new edits. |
+| `email` · `enabled`, `provider`, `from`, `reset_base_url`, `smtp.host`, `smtp.port`, `smtp.username` | Keep deployment projection at revision zero. Review historical rows for credential removal. |
+| `cache` · `mode`, `redis_host`, `redis_port`, `redis_db`, `redis_password`, `redis_url` | Keep only the sanitized deployment target if the revisioned audit mirror has a consumer. Review legacy credentials independently of native Cache rows. |
 
 ### Native manifest inventory
 

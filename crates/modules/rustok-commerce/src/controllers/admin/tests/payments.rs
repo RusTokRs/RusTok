@@ -27,7 +27,7 @@ async fn admin_payment_collections_transport_lists_collections_with_pagination_a
         scopes: vec![],
         grant_type: "direct".to_string(),
     };
-    let order_service = OrderService::new(db.clone(), mock_transactional_event_bus());
+    let order_service = OrderService::new(db.clone(), mock_non_durable_event_bus());
     let payment_service = PaymentService::new(db.clone());
     let first_order = order_service
         .create_order(
@@ -185,7 +185,7 @@ async fn admin_refunds_transport_creates_completes_cancels_and_lists_refunds() {
         scopes: vec![],
         grant_type: "direct".to_string(),
     };
-    let order_service = OrderService::new(db.clone(), mock_transactional_event_bus());
+    let order_service = OrderService::new(db.clone(), mock_non_durable_event_bus());
     let payment_service = PaymentService::new(db.clone());
     let order = order_service
         .create_order(
@@ -427,7 +427,7 @@ async fn admin_refund_transport_hides_foreign_tenant_refund() {
     seed_tenant_context(&db, tenant_id).await;
     seed_tenant_context(&db, foreign_tenant_id).await;
 
-    let order = OrderService::new(db.clone(), mock_transactional_event_bus())
+    let order = OrderService::new(db.clone(), mock_non_durable_event_bus())
         .create_order(
             tenant_id,
             actor_id,
@@ -528,7 +528,7 @@ async fn admin_refunds_transport_list_ignores_foreign_tenant_payment_collection_
     seed_tenant_context(&db, tenant_id).await;
     seed_tenant_context(&db, foreign_tenant_id).await;
 
-    let order = OrderService::new(db.clone(), mock_transactional_event_bus())
+    let order = OrderService::new(db.clone(), mock_non_durable_event_bus())
         .create_order(
             tenant_id,
             actor_id,
@@ -639,7 +639,7 @@ async fn admin_refunds_transport_create_rejects_foreign_tenant_payment_collectio
     seed_tenant_context(&db, tenant_a).await;
     seed_tenant_context(&db, tenant_b).await;
 
-    let order = OrderService::new(db.clone(), mock_transactional_event_bus())
+    let order = OrderService::new(db.clone(), mock_non_durable_event_bus())
         .create_order(
             tenant_a,
             actor_id,
@@ -779,7 +779,7 @@ async fn admin_refunds_transport_accepts_case_insensitive_status_filter() {
     let actor_id = Uuid::new_v4();
     seed_tenant_context(&db, tenant_id).await;
 
-    let order = OrderService::new(db.clone(), mock_transactional_event_bus())
+    let order = OrderService::new(db.clone(), mock_non_durable_event_bus())
         .create_order(
             tenant_id,
             actor_id,
@@ -878,7 +878,7 @@ async fn admin_refunds_transport_supports_order_id_filter() {
     let actor_id = Uuid::new_v4();
     seed_tenant_context(&db, tenant_id).await;
 
-    let order_service = OrderService::new(db.clone(), mock_transactional_event_bus());
+    let order_service = OrderService::new(db.clone(), mock_non_durable_event_bus());
     let first_order = order_service
         .create_order(
             tenant_id,
@@ -1061,7 +1061,7 @@ async fn admin_payment_collection_transport_authorizes_captures_and_reads_detail
         scopes: vec![],
         grant_type: "direct".to_string(),
     };
-    let order = OrderService::new(db.clone(), mock_transactional_event_bus())
+    let order = OrderService::new(db.clone(), mock_non_durable_event_bus())
         .create_order(
             tenant_id,
             actor_id,

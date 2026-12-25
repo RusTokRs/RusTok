@@ -4,7 +4,7 @@ use rustok_order::dto::{
     OrderLineFulfillmentRequirement,
 };
 use rustok_order::services::OrderService;
-use rustok_test_utils::mock_transactional_event_bus;
+use rustok_test_utils::mock_non_durable_event_bus;
 use sea_orm::Database;
 use uuid::Uuid;
 
@@ -17,7 +17,7 @@ async fn commerce_test_schema_supports_order_returns_filters() {
 
     let tenant_id = Uuid::new_v4();
     let actor_id = Uuid::new_v4();
-    let service = OrderService::new(db.clone(), mock_transactional_event_bus());
+    let service = OrderService::new(db.clone(), mock_non_durable_event_bus());
 
     let order = service
         .create_order(
@@ -91,7 +91,7 @@ async fn commerce_order_returns_listing_ignores_blank_status_filter() {
 
     let tenant_id = Uuid::new_v4();
     let actor_id = Uuid::new_v4();
-    let service = OrderService::new(db.clone(), mock_transactional_event_bus());
+    let service = OrderService::new(db.clone(), mock_non_durable_event_bus());
 
     let order = service
         .create_order(
@@ -171,7 +171,7 @@ async fn commerce_post_order_decision_creates_return_bound_refund() {
 
     let tenant_id = Uuid::new_v4();
     let actor_id = Uuid::new_v4();
-    let order_service = OrderService::new(db.clone(), mock_transactional_event_bus());
+    let order_service = OrderService::new(db.clone(), mock_non_durable_event_bus());
     let payment_service = PaymentService::new(db.clone());
 
     let order = order_service
@@ -241,7 +241,7 @@ async fn commerce_post_order_decision_creates_return_bound_refund() {
         .await
         .unwrap();
 
-    let decision = PostOrderOrchestrationService::new(db.clone(), mock_transactional_event_bus())
+    let decision = PostOrderOrchestrationService::new(db.clone(), mock_non_durable_event_bus())
         .create_return_decision(
             tenant_id,
             actor_id,
@@ -301,7 +301,7 @@ async fn commerce_post_order_decision_creates_return_bound_exchange_change() {
 
     let tenant_id = Uuid::new_v4();
     let actor_id = Uuid::new_v4();
-    let order_service = OrderService::new(db.clone(), mock_transactional_event_bus());
+    let order_service = OrderService::new(db.clone(), mock_non_durable_event_bus());
 
     let order = order_service
         .create_order(
@@ -331,7 +331,7 @@ async fn commerce_post_order_decision_creates_return_bound_exchange_change() {
         .await
         .unwrap();
 
-    let decision = PostOrderOrchestrationService::new(db.clone(), mock_transactional_event_bus())
+    let decision = PostOrderOrchestrationService::new(db.clone(), mock_non_durable_event_bus())
         .create_return_decision(
             tenant_id,
             actor_id,
@@ -403,7 +403,7 @@ async fn commerce_post_order_decision_creates_return_bound_claim_change() {
 
     let tenant_id = Uuid::new_v4();
     let actor_id = Uuid::new_v4();
-    let order_service = OrderService::new(db.clone(), mock_transactional_event_bus());
+    let order_service = OrderService::new(db.clone(), mock_non_durable_event_bus());
 
     let order = order_service
         .create_order(
@@ -433,7 +433,7 @@ async fn commerce_post_order_decision_creates_return_bound_claim_change() {
         .await
         .unwrap();
 
-    let decision = PostOrderOrchestrationService::new(db.clone(), mock_transactional_event_bus())
+    let decision = PostOrderOrchestrationService::new(db.clone(), mock_non_durable_event_bus())
         .create_return_decision(
             tenant_id,
             actor_id,
@@ -539,7 +539,7 @@ async fn commerce_apply_exchange_order_change_with_explicit_refund() {
 
     let tenant_id = Uuid::new_v4();
     let actor_id = Uuid::new_v4();
-    let order_service = OrderService::new(db.clone(), mock_transactional_event_bus());
+    let order_service = OrderService::new(db.clone(), mock_non_durable_event_bus());
     let payment_service = PaymentService::new(db.clone());
 
     let order = order_service
@@ -612,7 +612,7 @@ async fn commerce_apply_exchange_order_change_with_explicit_refund() {
         .unwrap();
 
     let orchestration =
-        PostOrderOrchestrationService::new(db.clone(), mock_transactional_event_bus());
+        PostOrderOrchestrationService::new(db.clone(), mock_non_durable_event_bus());
     let decision = orchestration
         .create_return_decision(
             tenant_id,
@@ -663,7 +663,7 @@ async fn commerce_apply_exchange_order_change_with_explicit_refund() {
     let command_context = order_context.clone().with_idempotency_key(owner_key);
     let selected = rustok_commerce::OrderChangeOrchestrationService::new(
         db.clone(),
-        mock_transactional_event_bus(),
+        mock_non_durable_event_bus(),
     );
     let difference = ExchangeDifferenceRefundInput {
         amount: Decimal::new(1000, 2),
@@ -754,7 +754,7 @@ async fn commerce_apply_exchange_order_change_with_explicit_refund() {
     assert_eq!(refund.reason.as_deref(), Some("Exchange size price diff"));
 
     let refusing = std::sync::Arc::new(RefusingExchangeRefund::default());
-    let events = mock_transactional_event_bus();
+    let events = mock_non_durable_event_bus();
     let refused = rustok_commerce::OrderChangeOrchestrationService::from_order_ports(
         db.clone(),
         events.clone(),
@@ -822,7 +822,7 @@ async fn commerce_apply_exchange_order_change_with_automated_refund() {
 
     let tenant_id = Uuid::new_v4();
     let actor_id = Uuid::new_v4();
-    let order_service = OrderService::new(db.clone(), mock_transactional_event_bus());
+    let order_service = OrderService::new(db.clone(), mock_non_durable_event_bus());
     let payment_service = PaymentService::new(db.clone());
 
     let order = order_service
@@ -895,7 +895,7 @@ async fn commerce_apply_exchange_order_change_with_automated_refund() {
         .unwrap();
 
     let orchestration =
-        PostOrderOrchestrationService::new(db.clone(), mock_transactional_event_bus());
+        PostOrderOrchestrationService::new(db.clone(), mock_non_durable_event_bus());
     let decision = orchestration
         .create_return_decision(
             tenant_id,
@@ -966,7 +966,7 @@ async fn commerce_apply_claim_order_change() {
 
     let tenant_id = Uuid::new_v4();
     let actor_id = Uuid::new_v4();
-    let order_service = OrderService::new(db.clone(), mock_transactional_event_bus());
+    let order_service = OrderService::new(db.clone(), mock_non_durable_event_bus());
 
     let order = order_service
         .create_order(
@@ -997,7 +997,7 @@ async fn commerce_apply_claim_order_change() {
         .unwrap();
 
     let orchestration =
-        PostOrderOrchestrationService::new(db.clone(), mock_transactional_event_bus());
+        PostOrderOrchestrationService::new(db.clone(), mock_non_durable_event_bus());
     let decision = orchestration
         .create_return_decision(
             tenant_id,

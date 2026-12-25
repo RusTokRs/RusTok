@@ -163,8 +163,8 @@ async fn public_event_recorder_debug_redacts_payloads_and_identities() {
     assert_eq!(bus.attempted_envelopes().len(), 2);
 }
 
-// The selected Core graph, not the recorder, controls the old non-durable
-// publish-in-transaction profile. Strict append/write-once never fall back.
+// The compatibility path requires an explicitly named constructor and
+// selected feature. The public default never falls back.
 #[tokio::test]
 async fn mock_transactional_fallback_matches_requested_feature() {
     use rustok_core::{
@@ -181,7 +181,10 @@ async fn mock_transactional_fallback_matches_requested_feature() {
     let db = setup_test_db().await;
     let txn = db.begin().await.unwrap();
     let transport = Arc::new(MockEventTransport::new());
-    let bus = TransactionalEventBus::new(transport.clone());
+    #[cfg(feature = "test-transport-fallback")]
+    let bus = TransactionalEventBus::new_with_test_fallback(transport.clone());
+    #[cfg(not(feature = "test-transport-fallback"))]
+    let bus = TransactionalEventBus::new_strict(transport.clone());
     let tenant = Uuid::new_v4();
     let actor = Uuid::new_v4();
     assert!(!transport.supports_transactional_writes());
@@ -198,15 +201,33 @@ async fn mock_transactional_fallback_matches_requested_feature() {
     let helper_result = helper
         .publish_in_tx(&txn, tenant, Some(actor), created(Uuid::new_v4()))
         .await;
+    assert!(matches!(helper_result, Err(Error::Validation(message))
+        if message.starts_with("event transport does not support owner-transaction writes")));
+
+    #[cfg(feature = "test-transport-fallback")]
+    {
+        let compatibility = rustok_test_utils::mock_non_durable_event_bus();
+        assert_eq!(
+            compatibility.reliability_level(),
+            Some(ReliabilityLevel::InMemory)
+        );
+        compatibility
+            .publish_in_tx(&txn, tenant, Some(actor), created(Uuid::new_v4()))
+            .await
+            .unwrap();
+        compatibility
+            .publish_contract_in_tx(&txn, tenant, Some(actor), created(Uuid::new_v4()))
+            .await
+            .unwrap();
+    }
     let expected_count = if cfg!(feature = "test-transport-fallback") {
         let root_id = root.expect("explicit fallback accepts only a mock publication");
         let contract_id = contract.expect("explicit fallback accepts only a mock publication");
-        helper_result.unwrap();
         assert_eq!(transport.recorded_domain_events()[0].id, root_id);
         assert_eq!(transport.recorded_contract_events()[0].id(), contract_id);
         2
     } else {
-        for result in [root.map(|_| ()), contract.map(|_| ()), helper_result] {
+        for result in [root.map(|_| ()), contract.map(|_| ())] {
             assert!(
                 matches!(result, Err(Error::Validation(message)) if message.starts_with("event transport does not support owner-transaction writes"))
             );
@@ -245,4 +266,92 @@ async fn mock_transactional_fallback_matches_requested_feature() {
         assert_eq!(record.tenant_id(), tenant);
         assert_eq!(record.actor_id(), Some(actor));
     }
+}
+
+#[tokio::test]
+async fn strict_fixture_rejects_transaction_fallback_even_when_enabled() {
+    use rustok_core::{
+        Error,
+        events::{ContractEventWriteOnceError, TransactionalEventBus, TransactionalEventWriter},
+    };
+    use rustok_test_utils::{
+        mock_transactional_event_bus, setup_test_db, strict_mock_transactional_event_bus,
+    };
+    use sea_orm::TransactionTrait;
+    use std::sync::Arc;
+
+    let db = setup_test_db().await;
+    let txn = db.begin().await.unwrap();
+    let transport = Arc::new(MockEventTransport::new());
+    let strict = TransactionalEventBus::new_strict(transport.clone());
+    let tenant = Uuid::new_v4();
+    let actor = Some(Uuid::new_v4());
+    let cause = Uuid::new_v4();
+    for bus in [
+        strict.clone(),
+        strict_mock_transactional_event_bus(),
+        mock_transactional_event_bus(),
+    ] {
+        for result in [
+            bus.publish_in_tx(&txn, tenant, actor, created(Uuid::new_v4()))
+                .await,
+            bus.publish_in_tx_with_envelope_id(&txn, tenant, actor, created(Uuid::new_v4()))
+                .await
+                .map(|_| ()),
+            bus.publish_contract_in_tx(&txn, tenant, actor, created(Uuid::new_v4()))
+                .await,
+            bus.publish_contract_in_tx_with_envelope_id(
+                &txn,
+                tenant,
+                actor,
+                created(Uuid::new_v4()),
+            )
+            .await
+            .map(|_| ()),
+            bus.publish_contract_in_tx_with_causation(
+                &txn,
+                tenant,
+                actor,
+                cause,
+                created(Uuid::new_v4()),
+            )
+            .await,
+            bus.publish_contract_in_tx_with_causation_and_envelope_id(
+                &txn,
+                tenant,
+                actor,
+                cause,
+                created(Uuid::new_v4()),
+            )
+            .await
+            .map(|_| ()),
+            bus.append_contract_in_tx(&txn, tenant, actor, created(Uuid::new_v4()))
+                .await,
+            bus.write_event(
+                &txn,
+                EventEnvelope::new(tenant, actor, created(Uuid::new_v4())),
+            )
+            .await,
+        ] {
+            assert!(matches!(result, Err(Error::Validation(message))
+                if message.starts_with("event transport does not support owner-transaction writes")));
+        }
+        let envelope = ContractEventEnvelope::new(tenant, actor, created(Uuid::new_v4())).unwrap();
+        assert_eq!(
+            bus.publish_contract_once_in_tx(&txn, envelope).await,
+            Err(ContractEventWriteOnceError::Unavailable)
+        );
+    }
+    assert!(transport.is_empty());
+    txn.rollback().await.unwrap();
+    assert!(transport.is_empty());
+
+    // Strictness applies to in-transaction writes, not deliberate
+    // non-transactional publication.
+    let accepted = strict
+        .publish_with_envelope_id(tenant, actor, created(Uuid::new_v4()))
+        .await
+        .unwrap();
+    assert_eq!(transport.event_count(), 1);
+    assert_eq!(transport.recorded_domain_events()[0].id, accepted);
 }

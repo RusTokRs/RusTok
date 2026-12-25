@@ -1561,6 +1561,157 @@ and `rustok-doctor/src/discovery.rs`. Pinned formatting for the changed
 Core and utility Rust files passed. No full owner/host/production suite
 was run.
 
+## Instance-level strict event profile (2026-12-25)
+
+- [x] Add a canonical per-instance strict Core constructor that cannot
+  use the compatibility fallback through root, typed or caused publication
+  even after Cargo feature unification. Cloning preserves the restriction;
+  real transactional transports and deliberate outside-transaction
+  publication still work.
+- [x] Make the default public helper refuse unsupported writes when only
+  Core's compatibility feature is enabled by another dependency. Expose
+  an unconditional strict fixture and caller-owned strict recorder recipe
+  when the utility feature itself is unified on. Preserve existing
+  explicitly opted-in callers without adding owner-specific dependencies.
+- [x] Prove all transaction entry paths under strict and compatibility
+  graphs, and add a sixth independent Cargo profile that enables Core
+  fallback without the utility feature. The external test requires a
+  positive compatibility witness and verifies both strict helpers refuse.
+- [x] Exercise real Outbox commit, rollback, rejection and wrapped
+  root/caused typed writes with the strict constructor under both graph
+  selections. Keep the ordinary owner compatibility cases intact.
+- [x] Record exact CI counts, independent graph evidence, strict rejection
+  and actual transactional writer evidence for both feature selections.
+
+The historical Core `new` still honors the global test feature for existing
+non-durable test consumers; it is not an unconditional strict constructor.
+Repository inventory found 555 constructor references and 70 files using
+the public mock helper, including explicitly opted-in older owners. A
+complete cutover to an explicit non-durable constructor requires migration
+and verification of those owner-local call sites; this slice establishes
+the safe per-instance path and the default utility's Core-only isolation
+without silently changing existing opted-in owners. Do not treat the
+historical constructor or a compatibility mock as durable proof.
+
+Base `5fc975470216ad84919e8e15a1e0a8ce53475b01`: pinned rustfmt,
+locked no-deps metadata, architecture guard, seven Python regressions,
+remediation diff/dependency gates, workflow YAML/shell/Python syntax and
+all six generated manifest shapes passed. The actual sixth independent
+manifest was resolved locally with Cargo metadata: Core fallback true,
+utility fallback false, locked foundation/public-port closure and no
+other optional adapter selected. No local Rust test was executed;
+the behavioral and real-writer proof is the exact targeted CI below.
+
+Exact [public run 51765613043](https://github.com/RusTokRs/RusTok/actions/runs/51765613043)
+on `4544d14bfbca4e476f8e0291eac54d335d9a748b` succeeded: 126 Rust
+cases passed, zero failed or ignored. The prior 121 cases repeated plus
+four strict constructor cases (workspace default and opt-in, external
+minimal and fallback), and the independent Core-only mixed graph case
+passed. Six separately resolved profiles verified the exact lock, direct
+optional edges, and dependency closure: Core fallback true and utility
+fallback false only for mixed-core; both true only for explicit fallback;
+both false for minimal, Translation, Axum and JWT. The public default
+refused transaction writes in the Core-only graph; the explicitly strict
+constructor refused in both opt-in graphs. Seven Python regressions,
+scoped formatting, all-feature library Clippy and exact checkout passed.
+Separate [owner run 51765612948](https://github.com/RusTokRs/RusTok/actions/runs/51765612948)
+passed eleven exact tests: Order, Pages and Taxonomy once each, and
+Outbox rejection, commit, rollback, wrapped root/caused contract rollback
+in both fallback-disabled and fallback-enabled graphs. Each invocation
+was 1 passed, 0 failed, 0 ignored. Workflow quality and repository ruleset
+passed; [repository-wide formatting](https://github.com/RusTokRs/RusTok/actions/runs/51765612990)
+reported unrelated concurrent formatting in `rustok-modules/src/settings.rs`.
+No full host or production tests were run. Historical Core `new` remains
+separate cutover work.
+
+## Explicit non-durable fixture selection (2026-12-25)
+
+- [x] Make the ordinary public mock transaction bus unconditionally strict
+  in the resolved graph. Keep the explicit strict spelling equivalent.
+  Expose the feature-gated `mock_non_durable_event_bus` and canonical Core
+  `new_with_test_fallback` for tests intentionally selecting non-durable
+  publication with no rollback guarantee. No new runtime or owner dependency.
+- [x] Inventory 67 existing consumer source files using the former
+  feature-dependent helper. Cut over 62 write-capable fixture files to the
+  explicit spelling, preserving assertions and existing feature selections;
+  five verified read-only/composition-only files and the Pages read-side
+  fixture retain the now-strict ordinary helper. The Commerce Admin SSR
+  test source had no direct utility dev dependency; declare it explicitly
+  and update the lock. All existing utility-call imports remain test-only.
+- [x] Enforce explicit dev feature selection at every opting-in Rust
+  consumer in the public boundary workflow; test both strict constructors
+  in a feature-unified graph and the non-durable constructor positive
+  witness. Retain the six external Cargo profile checks.
+- [ ] Record exact public/owner CI evidence, including targeted representative
+  cases for the migrated Commerce, Commerce Admin, Distribution, Payment,
+  Pricing, Pricing Admin, Product and Migrations consumers. Order and Pages
+  are included in the existing owner profile. Host source paths and all
+  nonselected owner tests remain static/unrun by request.
+
+Initial exact [public run 51767256308](https://github.com/RusTokRs/RusTok/actions/runs/51767256308)
+on `259e721ff25877148c377d908928a6549491a711` passed all 126 Rust
+cases, including both strict spellings in the fallback-enabled graph,
+the explicit non-durable constructor, the six independent profiles,
+seven Python guard cases, scoped formatting, checkout and all-feature
+Clippy. The [owner event run 51767256531](https://github.com/RusTokRs/RusTok/actions/runs/51767256531)
+passed all eleven exact Order/Pages/Taxonomy/Outbox invocations.
+The [consumer cutover run 51767256419](https://github.com/RusTokRs/RusTok/actions/runs/51767256419)
+passed five independently selected owner cases (Payment, Distribution,
+Commerce, Product, Pricing) but exposed three owner-local verification
+gaps: Commerce Admin's former SSR test was in the alternative non-SSR
+source file (zero tests, correctly rejected by the count guard);
+Pricing Admin's included Commerce test support had no direct Flex or
+Tax dev dependency; Migrations' Ecommerce smoke imported services from
+migration-only owner profiles. Port the selected lifecycle test to the
+active SSR source using the actual Order test schema/runtime, declare
+the two Pricing Admin fixture dependencies, and select the Ecommerce
+owner runtime features solely through Migrations dev dependencies.
+The fixture also explicitly composes the current Order native Flex
+runtime instead of a bare service. No shared test-utility dependency
+or normal runtime graph is widened. The final checkbox remains open
+pending the focused retry.
+Initial workflow quality and ruleset checks passed; repository-wide
+[formatting](https://github.com/RusTokRs/RusTok/actions/runs/51767256395)
+failed only on unrelated concurrent `rustok-modules/src/settings.rs`
+formatting. Scoped formatting passed. Retry base
+`ebd78285bb81cb0d66d82af1bbc1bd5cac62ce41`: pinned rustfmt, locked
+no-deps metadata, direct dev dependency/feature assertions, seven Python
+architecture regressions, remediation gates and workflow syntax passed.
+The lock adds only six consumer dev edges; no registry version changed.
+Runtime verification is reserved for the exact CI retry.
+
+The [first retry 51769471246](https://github.com/RusTokRs/RusTok/actions/runs/51769471246)
+on `a902b43a765c7539336bc270643058ed8b60bfc9` passed six of the eight
+exact cases (including Pricing Admin). Commerce Admin reached the current
+SSR test compilation and identified the required draft idempotency key.
+The Migrations case actually ran but the full SQLite setup rejected the
+PostgreSQL-native Product variant image attachment migration. The portable
+inventory now explicitly excludes that published PostgreSQL-only step.
+The selected Order lifecycle case instead uses the production checkout
+composition in a uniquely owned PostgreSQL database, with actual tenant
+and customer rows and the step runner; no migration DDL is changed.
+The final verification remains pending the retry; the other SQLite service
+smokes are not claimed. Base `9a738486497267f9f71ed68f99ccec5b19b70849`:
+pinned scoped rustfmt, locked no-deps metadata, the architecture guard,
+seven Python guard regressions, remediation gates and workflow YAML/shell
+syntax passed. No local Rust tests were run.
+
+This removes hidden fallback from the public utility while preserving the
+behavior of explicitly migrated older tests. It does not claim global
+Core cleanup: direct `TransactionalEventBus::new` still retains historical
+feature-dependent semantics. Migrate non-durable direct transport consumers
+to the explicit Core constructor before making that constructor strict
+universally. Real Outbox proofs continue to use strict construction.
+
+Base `4544d14bfbca4e476f8e0291eac54d335d9a748b`: direct caller and
+manifest inventory, pinned rustfmt for all changed Rust files, locked
+workspace no-deps metadata (one owner dev edge added to the lock),
+architecture and seven Python regressions, remediation diff/dependency
+gates, workflow YAML/shell/Python syntax and the executable owner-feature
+inventory passed. The latter identified twelve explicit dev-only feature
+consumers after correcting the Commerce Admin manifest. No local Rust
+test was executed; exact runtime evidence is reserved for GitHub Actions.
+
 ## Verification
 
 Run in the agent's checkout. Record revision, features, command, executed

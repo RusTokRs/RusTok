@@ -26,7 +26,7 @@ impl Fixture {
         let service = rustok_commerce::fulfillment_service(
             db.clone(),
             support::outbox_event_bus(&db),
-            rustok_order::in_process_order_read_port(db.clone(), mock_transactional_event_bus()),
+            rustok_order::in_process_order_read_port(db.clone(), mock_non_durable_event_bus()),
             crate::product_reference::transaction(),
         );
         let (tenant, variant, fulfillment) =
@@ -156,7 +156,7 @@ async fn shipment_without_selected_transaction_proof_does_not_move_stock() {
     let service = rustok_commerce::fulfillment_service(
         f.db.clone(),
         support::outbox_event_bus(&f.db),
-        rustok_order::in_process_order_read_port(f.db.clone(), mock_transactional_event_bus()),
+        rustok_order::in_process_order_read_port(f.db.clone(), mock_non_durable_event_bus()),
         rustok_inventory::InventoryProductAvailabilityRuntime::default(),
     );
     let result = service
@@ -696,7 +696,7 @@ async fn shipment_provider_success_local_failure_and_owner_recovery_commit_stock
     let f = Fixture::new().await;
     f.db.execute_raw(Statement::from_string(DbBackend::Sqlite, "CREATE TRIGGER fail_shipment_progress BEFORE UPDATE OF status ON fulfillments WHEN NEW.status = 'shipped' BEGIN SELECT RAISE(ABORT, 'shipment recovery fixture'); END".to_string())).await.expect("late failure fixture");
     let selected_order =
-        || rustok_order::in_process_order_read_port(f.db.clone(), mock_transactional_event_bus());
+        || rustok_order::in_process_order_read_port(f.db.clone(), mock_non_durable_event_bus());
     let commands = rustok_commerce::fulfillment_admin_command_runtime(
         f.db.clone(),
         support::outbox_event_bus(&f.db),

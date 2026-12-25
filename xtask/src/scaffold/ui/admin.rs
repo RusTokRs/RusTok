@@ -122,6 +122,10 @@ pub(super) fn render(opts: &ScaffoldOptions, module_stem: &str) -> Vec<(PathBuf,
             "src/tests/native.rs",
             include_str!("admin/src/tests/native.rs.in"),
         ),
+        (
+            "src/tests/native/mounted.rs",
+            include_str!("admin/src/tests/native/mounted.rs.in"),
+        ),
     ]
     .into_iter()
     .map(|(path, source)| {
@@ -138,6 +142,9 @@ pub(super) fn render(opts: &ScaffoldOptions, module_stem: &str) -> Vec<(PathBuf,
                 } else { "" })
                 .replace("__ADMIN_RETRY__", if opts.has_fba_admin() {
                     "if operation.is_write() {\n            let first = self.execute_once(operation.clone(), idempotency_key).await;\n            if !matches!(&first, Err(RequestFailure::Transport(_))) {\n                return first;\n            }\n        }"
+                } else { "" })
+                .replace("__ADMIN_MOUNTED_FBA_TEST__", if opts.has_fba_admin() {
+                    include_str!("admin/src/tests/native/fba_mounted.rs.in")
                 } else { "" })
                 .replace("__ADMIN_TEST_AUTHORITY__", if opts.has_fba_admin() {
                     include_str!("admin/src/tests/fba_authority.rs.in")

@@ -19,9 +19,9 @@ use rustok_index_ports::public_localized_browse::{
 };
 use rustok_modules::{
     DatabaseStaticModuleSettingsReader, ModuleCommandContext, ModuleLifecycleDbWriter,
-    ModuleLifecycleSettingsCommand, ModuleLifecycleToggleCommand, ModuleSettingSpec,
-    normalize_module_settings,
+    ModuleLifecycleSettingsCommand, ModuleLifecycleToggleCommand,
 };
+use rustok_settings::{ModuleSettingSpec, normalize_module_settings};
 use rustok_search_ports::public_query::{
     PublicRankedHit, PublicRankedPage, PublicRankedSearchPort, PublicRankedSearchRequest,
     SharedPublicRankedSearchPort,

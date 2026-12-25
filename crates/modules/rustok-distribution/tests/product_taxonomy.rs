@@ -13,7 +13,7 @@ use rustok_taxonomy::{
     TaxonomyService, TaxonomyTermKind, sync_module_category_in_tx,
 };
 use rustok_test_utils::db::setup_test_db;
-use rustok_test_utils::mock_transactional_event_bus;
+use rustok_test_utils::mock_non_durable_event_bus;
 use sea_orm::{
     ConnectOptions, ConnectionTrait, Database, DatabaseConnection, FromQueryResult, Statement,
     TransactionTrait,
@@ -302,7 +302,7 @@ async fn product_tag_insert_failure_rolls_back_the_new_taxonomy_term() -> TestRe
     .await?;
 
     let catalog =
-        CatalogService::new(db.clone(), mock_transactional_event_bus()).with_taxonomy_port(port);
+        CatalogService::new(db.clone(), mock_non_durable_event_bus()).with_taxonomy_port(port);
     let error = catalog
         .update_product(
             tenant,
@@ -399,7 +399,7 @@ async fn product_category_schema_and_service_use_canonical_same_id_taxonomy() ->
     );
 
     // 3. Create parent and child categories using ProductCatalogSchemaService.
-    let event_bus = mock_transactional_event_bus();
+    let event_bus = mock_non_durable_event_bus();
     let service = ProductCatalogSchemaService::new(db.clone(), event_bus)
         .with_taxonomy_port(in_process_product_taxonomy_port(db.clone()));
     let actor_id = Uuid::new_v4();
@@ -557,7 +557,7 @@ async fn category_child_creation_is_independent_of_directory_limit() -> TestResu
     let db = setup_database().await?;
     let tenant_id = Uuid::new_v4();
     let actor_id = Uuid::new_v4();
-    let service = ProductCatalogSchemaService::new(db.clone(), mock_transactional_event_bus())
+    let service = ProductCatalogSchemaService::new(db.clone(), mock_non_durable_event_bus())
         .with_taxonomy_port(in_process_product_taxonomy_port(db.clone()));
 
     let input = |slug: &str, parent_id| CreateCatalogCategoryInput {
@@ -627,7 +627,7 @@ async fn product_category_move_uses_owner_revision_and_destination_sibling_snaps
     let db = setup_database().await?;
     let tenant_id = Uuid::new_v4();
     let actor_id = Uuid::new_v4();
-    let service = ProductCatalogSchemaService::new(db.clone(), mock_transactional_event_bus())
+    let service = ProductCatalogSchemaService::new(db.clone(), mock_non_durable_event_bus())
         .with_taxonomy_port(in_process_product_taxonomy_port(db.clone()));
     let input = |slug: &str, parent_id, position| CreateCatalogCategoryInput {
         code: slug.to_owned(),
@@ -806,7 +806,7 @@ async fn product_category_edit_uses_exact_locale_revision_and_preserves_placemen
     let db = setup_database().await?;
     let tenant_id = Uuid::new_v4();
     let actor_id = Uuid::new_v4();
-    let service = ProductCatalogSchemaService::new(db.clone(), mock_transactional_event_bus())
+    let service = ProductCatalogSchemaService::new(db.clone(), mock_non_durable_event_bus())
         .with_taxonomy_port(in_process_product_taxonomy_port(db.clone()));
     let input = |slug: &str, parent_id| CreateCatalogCategoryInput {
         code: slug.to_owned(),
@@ -1084,7 +1084,7 @@ async fn category_thumbnail_admin_needs_the_live_structural_product_row() -> Tes
             })
         }
     }
-    let events = mock_transactional_event_bus();
+    let events = mock_non_durable_event_bus();
     let read = rustok_product::ProductCatalogReadRuntime::in_process_with_collaborators(
         db.clone(),
         events.clone(),

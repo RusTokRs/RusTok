@@ -1677,9 +1677,20 @@ rollback without relying on workspace source composition.
   the owner review and installer factory with the authorized registry,
   isolated verification worker, concrete platform/capability policy and
   grant selection, reserved static-only slug policy, CAS and RBAC owner. Prove the PostgreSQL lock/race and
-  live entry/activation paths before claiming production readiness. Plain
-  activation still needs a serving-fenced recheck of the complete immutable
-  dependency closure; successful admission alone does not authorize it.
+  live entry/activation paths before claiming production readiness.
+- [x] Revalidate the exact admitted graph before plain/governed activation and
+  both direct and operation-selected rollback. Acquire the active composition
+  fence and the root/closure slug fences in canonical order; re-read target
+  identity, existing verification evidence, dependency eligibility, exact
+  manifest/payload, runtime ABI, platform compatibility and frozen transitive
+  locks before selection changes. No fresh version solve or historical
+  review digest can authorize serving. A yanked but already admitted exact
+  release is distinct from revocation or quarantine. Check active dependents
+  before replacement or tenant shadowing, retaining an enabled tenant's
+  separate exact provider on platform replacement. The persisted policy
+  evidence is checked for consistency; the host's currently selected trust
+  and capability policy, traffic/work fences, and PostgreSQL races remain
+  separate production proof.
 - [x] Produce stable human/machine conflict explanations without exposing
   library-specific types as the public API. The owner error returns a canonical
   `DEPENDENCY_CONFLICT` code, stable message, and sorted involved root slugs;

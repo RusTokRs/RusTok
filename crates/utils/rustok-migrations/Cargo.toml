@@ -155,6 +155,18 @@ rustok-mcp = { path = "../../modules/rustok-mcp", default-features = false, opti
 async-trait.workspace = true
 chrono.workspace = true
 rust_decimal.workspace = true
+# Test-only runtime surfaces used by the Ecommerce service smoke. The normal
+# migration dependencies above still select only owner migration features.
+flex = { workspace = true, features = ["attached"] }
+flex-ports.workspace = true
+rustok-cart = { path = "../../modules/rustok-cart", default-features = false, features = ["server"] }
+rustok-commerce = { workspace = true, features = ["server"] }
+rustok-customer = { path = "../../modules/rustok-customer", default-features = false, features = ["server"] }
+rustok-fulfillment = { path = "../../modules/rustok-fulfillment", default-features = false, features = ["server"] }
+rustok-inventory = { path = "../../modules/rustok-inventory", default-features = false, features = ["server"] }
+rustok-order = { workspace = true, features = ["server"] }
+rustok-payment = { path = "../../modules/rustok-payment", default-features = false, features = ["runtime"] }
+rustok-region = { path = "../../modules/rustok-region", default-features = false, features = ["server"] }
 # The PostgreSQL smoke also reads the migrated catalog through the live ports.
 rustok-pricing = { path = "../../modules/rustok-pricing", default-features = false, features = ["server"] }
 rustok-product = { path = "../../modules/rustok-product", default-features = false, features = ["server"] }

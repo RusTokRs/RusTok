@@ -545,7 +545,7 @@ fn optional_principal_label(
 
 fn map_setting_fields(
     module_slug: &str,
-    schema: BTreeMap<String, rustok_modules::ModuleSettingSpec>,
+    schema: BTreeMap<String, rustok_settings::ModuleSettingSpec>,
 ) -> Result<Vec<ModuleSettingField>, ModuleMarketplaceError> {
     schema
         .into_iter()
@@ -674,11 +674,11 @@ fn map_catalog_entry(
             })
             .collect()
     };
-    let settings_schema = serde_json::from_value(
-        serde_json::to_value(entry.settings_schema)
-            .map_err(|_| ModuleMarketplaceError::InvalidContract)?,
-    )
-    .map_err(|_| ModuleMarketplaceError::InvalidContract)?;
+    let settings_schema = entry
+        .settings_schema
+        .into_iter()
+        .map(|(key, spec)| (key, spec.into()))
+        .collect();
 
     Ok(ModuleMarketplaceEntry {
         slug: entry.slug.clone(),
@@ -812,6 +812,43 @@ mod tests {
     use crate::services::marketplace_catalog::{MarketplaceCatalogProvider, catalog_test_module};
     use sea_orm::{ConnectionTrait, Database, DbBackend, Statement};
     use serde_json::json;
+
+    #[test]
+    fn settings_baseline_projects_package_shapes_and_dependencies() {
+        for (slug, raw) in [
+            (
+                "blog",
+                include_str!("../../../../crates/modules/rustok-blog/rustok-module.toml"),
+            ),
+            (
+                "forum",
+                include_str!("../../../../crates/modules/rustok-forum/rustok-module.toml"),
+            ),
+            (
+                "seo",
+                include_str!("../../../../crates/modules/rustok-seo/rustok-module.toml"),
+            ),
+        ] {
+            let package: crate::modules::manifest::ModulePackageManifest =
+                toml::from_str(raw).unwrap();
+            let schema = package.settings;
+            let fields = map_setting_fields(slug, schema.clone().into_iter().collect()).unwrap();
+            assert_eq!(fields.len(), schema.len());
+            for field in fields {
+                let spec = &schema[&field.key];
+                assert_eq!(field.default_value, spec.default);
+                assert_eq!(field.options, spec.options);
+                assert_eq!(field.min, spec.min);
+                assert_eq!(field.max, spec.max);
+                if !spec.properties.is_empty() {
+                    assert_eq!(field.shape.unwrap()["properties"], json!(spec.properties));
+                }
+                if slug == "blog" && field.key == "storefront_home_page_id" {
+                    assert_eq!(field.required_modules, ["pages", "blog"]);
+                }
+            }
+        }
+    }
 
     struct CatalogSearchProvider {
         local: bool,

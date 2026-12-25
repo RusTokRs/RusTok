@@ -14,7 +14,7 @@ use rustok_inventory_ports::{
 };
 use rustok_product::CatalogService;
 use rustok_product::dto::{CreateProductInput, CreateVariantInput, ProductTranslationInput};
-use rustok_test_utils::{db::setup_test_db, helpers::unique_slug, mock_transactional_event_bus};
+use rustok_test_utils::{db::setup_test_db, helpers::unique_slug, mock_non_durable_event_bus};
 use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, PaginatorTrait, QueryFilter};
 use std::str::FromStr;
 use uuid::Uuid;
@@ -30,7 +30,7 @@ async fn setup() -> (DatabaseConnection, InventoryService, CatalogService) {
         db.clone(),
         events.clone(),
     );
-    let catalog_service = CatalogService::new(db.clone(), mock_transactional_event_bus())
+    let catalog_service = CatalogService::new(db.clone(), mock_non_durable_event_bus())
         .with_inventory_port(rustok_inventory::in_process_product_inventory_port(
             crate::product_reference::transaction(),
             db.clone(),
@@ -414,7 +414,7 @@ async fn test_custom_threshold() {
     let actor_id = Uuid::new_v4();
     let (_product_id, variant_id) = create_test_product(&catalog, tenant_id).await;
 
-    let event_bus = mock_transactional_event_bus();
+    let event_bus = mock_non_durable_event_bus();
     let service_with_custom_threshold = InventoryService::new(
         crate::product_reference::availability(&db.clone()),
         db.clone(),

@@ -19,8 +19,14 @@ use crate::{
 
 use super::super::commands::ArtifactAdmissionCommand;
 use super::super::error::ModuleInstallationError;
-use super::super::helpers::{configure_rls_scope, positive_revision};
-use super::super::locks::{acquire_artifact_activation_lock, active_predecessor_installation};
+use super::super::helpers::{
+    configure_rls_scope, installation_scope_predicate, positive_revision, required_uuid_from_row,
+    scope_kind_and_optional_tenant,
+};
+use super::super::locks::{
+    acquire_artifact_activation_lock, active_predecessor_installation,
+    assert_no_unresolved_governed_checkpoint, require_no_artifact_serving_journal_claim,
+};
 use super::super::types::{
     ArtifactVerificationEvidence, InstalledModuleArtifact, ModuleInstallationScope,
     OciArtifactReference,
@@ -146,9 +152,14 @@ impl ModuleResolutionProvider for OwnerDependencyProvider<'_> {
         if let Some(witness) = existing {
             return Ok(vec![witness.candidate]);
         }
-        let Some(witness) = load_candidate(self.tx, self.request, &dependency.slug)
-            .await
-            .map_err(provider_error)?
+        let Some(witness) = load_candidate(
+            self.tx,
+            self.request,
+            &dependency.slug,
+            DependencyUse::NewAdmission,
+        )
+        .await
+        .map_err(provider_error)?
         else {
             return Ok(Vec::new());
         };
@@ -163,10 +174,17 @@ impl ModuleResolutionProvider for OwnerDependencyProvider<'_> {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DependencyUse {
+    NewAdmission,
+    ExistingSelection,
+}
+
 async fn load_candidate(
     tx: &DatabaseTransaction,
     request: &ArtifactDependencyReviewRequest,
     slug: &str,
+    use_kind: DependencyUse,
 ) -> Result<Option<CandidateWitness>, ModuleInstallationError> {
     let backend = SupportedBackend::new(tx.get_database_backend()).map_err(store_error)?;
     let Some(installation_id) =
@@ -280,7 +298,8 @@ async fn load_candidate(
     let registry = ArtifactRegistryExecutionAuthority::load_on(tx, &artifact.release)
         .await
         .map_err(dependency_error)?;
-    if security.status != ModuleArtifactSecurityStatus::Clear || !registry.eligible_for_admission()
+    if security.status != ModuleArtifactSecurityStatus::Clear
+        || (use_kind == DependencyUse::NewAdmission && !registry.eligible_for_admission())
     {
         return Ok(None);
     }
@@ -549,6 +568,344 @@ pub(super) async fn require_reviewed_dependencies_on(
     {
         return Err(ModuleInstallationError::AdmissionRevisionConflict(
             "reviewed dependency graph or catalog authority has changed".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// Immutable pre-fence identity of the target selection. Only the graph and
+/// slug are read before the locks; mutable eligibility is read after replay.
+pub(super) struct ServingDependencyFence {
+    pub(super) installation_id: Uuid,
+    pub(super) slug: String,
+    scope: ModuleInstallationScope,
+    lock: ModuleDependencyLockGraph,
+    composition: crate::ModuleCompositionSnapshot,
+}
+
+impl ServingDependencyFence {
+    pub(super) async fn lock(
+        tx: &DatabaseTransaction,
+        backend: SupportedBackend,
+        installation_id: Uuid,
+        scope: &ModuleInstallationScope,
+    ) -> Result<Self, ModuleInstallationError> {
+        let (scope_kind, tenant_id) = scope_kind_and_optional_tenant(scope);
+        let predicate = installation_scope_predicate(backend, 2, 3);
+        let row = tx.query_one_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            format!(
+                "SELECT installation.slug, CAST(installation.dependency_lock AS TEXT) AS dependency_lock \
+                 FROM module_artifact_installations installation WHERE installation.installation_id = {} AND {predicate}",
+                backend.placeholder(1),
+            ),
+            vec![backend.uuid_value(installation_id), scope_kind.into(), backend.optional_uuid_value(tenant_id)],
+        )).await.map_err(store_error)?.ok_or_else(|| {
+            ModuleInstallationError::AdmissionRevisionConflict("selection target is absent from the requested scope".into())
+        })?;
+        let slug: String = row.try_get("", "slug").map_err(store_error)?;
+        let lock: ModuleDependencyLockGraph = serde_json::from_str(
+            &row.try_get::<String>("", "dependency_lock")
+                .map_err(store_error)?,
+        )
+        .map_err(dependency_error)?;
+        lock.validate().map_err(dependency_error)?;
+        if !rustok_api::is_valid_module_slug(&slug)
+            || lock.nodes.iter().any(|node| node.slug == slug)
+        {
+            return Err(dependency_error(
+                "invalid selection dependency fence identity",
+            ));
+        }
+        let composition =
+            crate::SeaOrmModuleCompositionService::lock_active_snapshot_in_transaction(tx)
+                .await
+                .map_err(dependency_error)?;
+        let slugs = lock
+            .nodes
+            .iter()
+            .map(|node| node.slug.as_str())
+            .chain(std::iter::once(slug.as_str()))
+            .collect::<BTreeSet<_>>();
+        for member in slugs {
+            acquire_artifact_activation_lock(tx, &ModuleInstallationScope::Platform, member)
+                .await?;
+            if matches!(scope, ModuleInstallationScope::Tenant { .. }) {
+                acquire_artifact_activation_lock(tx, scope, member).await?;
+            }
+        }
+        Ok(Self {
+            installation_id,
+            slug,
+            scope: scope.clone(),
+            lock,
+            composition,
+        })
+    }
+
+    /// No new version resolution is authorized by activation or rollback.
+    /// Validate the already-admitted exact root and every frozen transitive
+    /// dependency under their serving fences before selecting the target.
+    pub(super) async fn require_current(
+        &self,
+        tx: &DatabaseTransaction,
+    ) -> Result<(), ModuleInstallationError> {
+        require_no_artifact_serving_journal_claim(tx, &self.scope, &self.slug).await?;
+        let artifact = SeaOrmArtifactInstallationStore::load_admitted_installation_exact_on(
+            tx,
+            self.installation_id,
+            &self.scope,
+        )
+        .await
+        .map_err(dependency_error)?;
+        if artifact.release.slug != self.slug || artifact.dependency_lock != self.lock {
+            return Err(ModuleInstallationError::AdmissionRevisionConflict(
+                "selection target or its graph changed during fence acquisition".into(),
+            ));
+        }
+        let static_slugs = static_slugs(&self.composition)?;
+        if static_slugs.contains(&self.slug) {
+            return Err(dependency_error(
+                "artifact cannot replace a selected native module",
+            ));
+        }
+        let backend = SupportedBackend::new(tx.get_database_backend()).map_err(store_error)?;
+        let row = tx.query_one_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            format!("SELECT CAST(verification_evidence AS TEXT) AS evidence FROM module_artifact_admissions WHERE installation_id = {}", backend.placeholder(1)),
+            vec![backend.uuid_value(artifact.installation_id)],
+        )).await.map_err(store_error)?.ok_or_else(|| dependency_error("selection target admission evidence is missing"))?;
+        let evidence: ArtifactVerificationEvidence =
+            serde_json::from_str(&row.try_get::<String>("", "evidence").map_err(store_error)?)
+                .map_err(dependency_error)?;
+        if evidence.manifest_digest != artifact.reference.digest
+            || evidence.payload_digest != artifact.release.digest
+            || evidence.media_type != artifact.payload_media_type
+            || evidence.signer_identity.trim().is_empty()
+            || !evidence.decision().admitted()
+        {
+            return Err(dependency_error(
+                "selection target has invalid verification evidence",
+            ));
+        }
+        // These are the target's persisted owner-verified policy revisions.
+        // Host revalidation against currently configured policy remains a
+        // separate authorization prerequisite for production orchestration.
+        let request = ArtifactDependencyReviewRequest {
+            reference: artifact.reference.clone(),
+            descriptor: artifact.descriptor.clone(),
+            scope: self.scope.clone(),
+            graph_revision: self.lock.graph_revision,
+            platform_version: env!("CARGO_PKG_VERSION").into(),
+            trust_policy: TrustPolicyRevision {
+                trust_policy_revision: evidence.trust_policy_revision,
+                capability_policy_revision: evidence.capability_policy_revision,
+                capability_grant_revision: artifact.capability_grant_revision,
+            },
+        };
+        request.validate()?;
+        // Yanking affects discovery/new admission, not an existing admitted
+        // release's execution or retained rollback authority.
+        SeaOrmModuleArtifactSecurityResolver::require_clear_on(tx, &artifact.release)
+            .await
+            .map_err(dependency_error)?;
+        ArtifactRegistryExecutionAuthority::load_on(tx, &artifact.release)
+            .await
+            .map_err(dependency_error)?;
+        let nodes = self
+            .lock
+            .nodes
+            .iter()
+            .map(|node| (node.slug.as_str(), node))
+            .collect::<BTreeMap<_, _>>();
+        for node in &self.lock.nodes {
+            if static_slugs.contains(&node.slug) {
+                return Err(dependency_error(
+                    "dependency now belongs to the selected native composition",
+                ));
+            }
+            require_no_artifact_serving_journal_claim(tx, &self.scope, &node.slug).await?;
+            assert_no_unresolved_governed_checkpoint(
+                tx,
+                &self.scope,
+                &node.slug,
+                "dependency selection",
+            )
+            .await?;
+            let witness =
+                load_candidate(tx, &request, &node.slug, DependencyUse::ExistingSelection)
+                    .await?
+                    .ok_or_else(|| {
+                        ModuleInstallationError::AdmissionRevisionConflict(format!(
+                            "locked dependency `{}` is no longer an eligible serving selection",
+                            node.slug
+                        ))
+                    })?;
+            let mut selected = witness.candidate.node;
+            selected.dependencies.sort();
+            let platform =
+                semver::Version::parse(&request.platform_version).map_err(dependency_error)?;
+            let compatibility = crate::artifact::parse_module_version_requirement(
+                &witness.candidate.platform_compatibility,
+            )
+            .map_err(dependency_error)?;
+            if selected != *node
+                || witness.candidate.runtime_abi != request.descriptor.runtime_abi
+                || !compatibility.matches(&platform)
+                || witness
+                    .dependency_lock
+                    .nodes
+                    .iter()
+                    .any(|child| nodes.get(child.slug.as_str()).copied() != Some(child))
+            {
+                return Err(ModuleInstallationError::AdmissionRevisionConflict(format!(
+                    "locked dependency `{}` has a different serving identity or frozen closure",
+                    node.slug
+                )));
+            }
+        }
+        require_active_dependents_preserved(tx, backend, &artifact).await
+    }
+}
+
+fn artifact_lock_node(artifact: &InstalledModuleArtifact) -> ModuleDependencyLockNode {
+    let mut dependencies = artifact
+        .descriptor
+        .dependencies
+        .iter()
+        .map(|item| item.slug.clone())
+        .collect::<Vec<_>>();
+    dependencies.sort();
+    ModuleDependencyLockNode {
+        slug: artifact.release.slug.clone(),
+        version: artifact.release.version.clone(),
+        payload_digest: artifact.release.digest.clone(),
+        manifest_digest: artifact.reference.digest.clone(),
+        dependencies,
+    }
+}
+
+fn preserves_locked_selection(
+    dependent: &InstalledModuleArtifact,
+    locked: &ModuleDependencyLockNode,
+    provider: &InstalledModuleArtifact,
+) -> bool {
+    artifact_lock_node(provider) == *locked
+        && provider
+            .dependency_lock
+            .nodes
+            .iter()
+            .all(|child| dependent.dependency_lock.nodes.contains(child))
+}
+
+/// A global slug fence also serializes dependent selections: they must take
+/// the same fence for their outgoing graph. Do not replace or shadow a locked
+/// identity still selected by another active artifact. For platform changes
+/// a tenant's own enabled exact provider is unaffected by the replacement.
+async fn require_active_dependents_preserved(
+    tx: &DatabaseTransaction,
+    backend: SupportedBackend,
+    target: &InstalledModuleArtifact,
+) -> Result<(), ModuleInstallationError> {
+    let p = |index| backend.placeholder(index);
+    let references = match backend {
+        SupportedBackend::Postgres => format!(
+            "(CAST(installation.dependency_lock AS jsonb) @> jsonb_build_object('nodes', jsonb_build_array(jsonb_build_object('slug', CAST({} AS TEXT)))) \
+             OR CAST(installation.descriptor AS jsonb) @> jsonb_build_object('dependencies', jsonb_build_array(jsonb_build_object('slug', CAST({} AS TEXT)))))",
+            p(1),
+            p(1),
+        ),
+        SupportedBackend::Sqlite => format!(
+            "(EXISTS (SELECT 1 FROM json_each(installation.dependency_lock, '$.nodes') node WHERE json_extract(node.value, '$.slug') = {}) \
+             OR EXISTS (SELECT 1 FROM json_each(installation.descriptor, '$.dependencies') dep WHERE json_extract(dep.value, '$.slug') = {}))",
+            p(1),
+            p(1),
+        ),
+    };
+    let mut values = vec![target.release.slug.clone().into()];
+    let scope_filter = match &target.scope {
+        ModuleInstallationScope::Platform => String::new(),
+        ModuleInstallationScope::Tenant { tenant_id } => {
+            values.push(backend.uuid_value(*tenant_id));
+            format!(
+                " AND (installation.scope_kind = 'platform' OR (installation.scope_kind = 'tenant' AND installation.tenant_id = {}))",
+                p(2)
+            )
+        }
+    };
+    let dependents = tx.query_all_raw(Statement::from_sql_and_values(
+        backend.db_backend(),
+        format!("SELECT installation.installation_id, installation.scope_kind, installation.tenant_id
+          FROM module_artifact_installations installation JOIN module_artifact_admissions admission
+          ON admission.installation_id = installation.installation_id
+          WHERE admission.status = 'active' AND installation.slug <> {} AND {references}{scope_filter}
+            AND NOT EXISTS (SELECT 1 FROM module_artifact_uninstall_operations uninstall WHERE uninstall.installation_id = installation.installation_id)
+          LIMIT 1001", p(1)), values,
+    )).await.map_err(store_error)?;
+    if dependents.len() > 1000 {
+        return Err(dependency_error(
+            "active dependent selection exceeds the supported bound",
+        ));
+    }
+    for row in dependents {
+        let kind: String = row.try_get("", "scope_kind").map_err(store_error)?;
+        let scope = match kind.as_str() {
+            "platform" => ModuleInstallationScope::Platform,
+            "tenant" => ModuleInstallationScope::Tenant {
+                tenant_id: required_uuid_from_row(&row, "tenant_id", backend)?,
+            },
+            _ => {
+                return Err(dependency_error(
+                    "active dependent has an invalid installation scope",
+                ));
+            }
+        };
+        let dependent = SeaOrmArtifactInstallationStore::load_admitted_installation_exact_on(
+            tx,
+            required_uuid_from_row(&row, "installation_id", backend)?,
+            &scope,
+        )
+        .await
+        .map_err(dependency_error)?;
+        let node = dependent
+            .dependency_lock
+            .nodes
+            .iter()
+            .find(|node| node.slug == target.release.slug)
+            .ok_or_else(|| {
+                dependency_error("active dependent is missing its declared locked selection")
+            })?;
+        if preserves_locked_selection(&dependent, node, target) {
+            continue;
+        }
+
+        if let (ModuleInstallationScope::Platform, ModuleInstallationScope::Tenant { tenant_id }) =
+            (&target.scope, &scope)
+            && let Some(local_id) =
+                active_predecessor_installation(tx, &scope, &target.release.slug, backend).await?
+        {
+            let local = SeaOrmArtifactInstallationStore::load_admitted_installation_exact_on(
+                tx, local_id, &scope,
+            )
+            .await
+            .map_err(dependency_error)?;
+            let lifecycle = tx.query_one_raw(Statement::from_sql_and_values(
+                backend.db_backend(),
+                format!("SELECT enabled FROM module_artifact_tenant_lifecycle WHERE installation_id = {} AND tenant_id = {}", p(1), p(2)),
+                vec![backend.uuid_value(local_id), backend.uuid_value(*tenant_id)],
+            )).await.map_err(store_error)?;
+            let enabled = match lifecycle {
+                Some(row) => backend
+                    .bool_from_row(&row, "enabled")
+                    .map_err(store_error)?,
+                None => true,
+            };
+            if enabled && preserves_locked_selection(&dependent, node, &local) {
+                continue;
+            }
+        }
+        return Err(ModuleInstallationError::AdmissionRevisionConflict(
+            "selection would replace or shadow an active dependent's exact locked release".into(),
         ));
     }
     Ok(())

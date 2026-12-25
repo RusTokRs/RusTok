@@ -6,7 +6,9 @@ use thiserror::Error;
 use url::Url;
 
 use crate::artifact::parse_module_version_requirement;
-use crate::{ModuleSettingSpec, ModuleSettingsValidationError, validate_module_settings_schema};
+use rustok_settings::{
+    ModuleSettingSpec, ModuleSettingsValidationError, validate_module_settings_schema,
+};
 
 /// Host-parsed static package metadata supplied to the module control plane.
 #[derive(Debug, Clone, Default)]

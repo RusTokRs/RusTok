@@ -992,13 +992,12 @@ fn localization_error_to_port_error(error: StaticSettingsLocalizationError) -> P
 
 #[cfg(test)]
 mod tests {
+    use rustok_settings::ModuleSettingSpec;
     use std::collections::{BTreeMap, BTreeSet, HashMap};
     use std::time::Duration;
 
     use rustok_api::PortActor;
-    use rustok_modules::{
-        ModuleSettingSpec, static_settings_translation_read::StaticSettingsExactLocaleField,
-    };
+    use rustok_modules::static_settings_translation_read::StaticSettingsExactLocaleField;
 
     use super::*;
 

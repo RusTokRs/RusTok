@@ -17,18 +17,17 @@ use super::super::commands::{
 use super::super::error::ModuleInstallationError;
 use super::super::helpers::{
     configure_rls_scope, decode_installed_descriptor, installation_scope_predicate,
-    load_scoped_installation_slug, optional_uuid_from_row, positive_revision,
-    require_activation_permission_registration, required_uuid_from_row,
-    scope_kind_and_optional_tenant, validate_lifecycle_command,
+    optional_uuid_from_row, positive_revision, require_activation_permission_registration,
+    required_uuid_from_row, scope_kind_and_optional_tenant, validate_lifecycle_command,
 };
 use super::super::locks::{
-    acquire_artifact_serving_locks, active_predecessor_installation,
-    advance_artifact_selection_generation, assert_no_other_unresolved_governed_checkpoint,
-    assert_no_unresolved_governed_checkpoint,
+    active_predecessor_installation, advance_artifact_selection_generation,
+    assert_no_other_unresolved_governed_checkpoint, assert_no_unresolved_governed_checkpoint,
 };
 use super::super::types::{ArtifactPermissionRegistrationStatus, ModuleInstallationScope};
 use super::super::ui_resources::assert_artifact_ui_contributions_available;
 use super::SeaOrmArtifactInstallationStore;
+use super::dependency_resolution::ServingDependencyFence;
 
 struct LoadedActivationCandidate {
     slug: String,
@@ -104,14 +103,13 @@ impl SeaOrmArtifactInstallationStore {
             return Ok(replay);
         }
 
-        let target_slug = load_scoped_installation_slug(
+        let selection = ServingDependencyFence::lock(
             &transaction,
             backend,
             request.installation_id,
             &request.scope,
         )
         .await?;
-        acquire_artifact_serving_locks(&transaction, &request.scope, &target_slug).await?;
         // The first caller may have committed while this request waited for
         // the fence. Replay its immutable result before any mutable checks.
         if let Some(replay) =
@@ -121,7 +119,7 @@ impl SeaOrmArtifactInstallationStore {
         }
 
         let candidate = load_activation_candidate(&transaction, backend, &request).await?;
-        if candidate.slug != target_slug {
+        if candidate.slug != selection.slug {
             return Err(ModuleInstallationError::AdmissionRevisionConflict(
                 "activation installation identity changed while acquiring the serving fence".into(),
             ));
@@ -163,6 +161,7 @@ impl SeaOrmArtifactInstallationStore {
             ));
         }
 
+        selection.require_current(&transaction).await?;
         let predecessor_installation_id =
             active_predecessor_installation(&transaction, &request.scope, &candidate.slug, backend)
                 .await?;

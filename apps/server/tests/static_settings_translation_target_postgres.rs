@@ -12,7 +12,7 @@ use rustok_modules::translation::{
     StaticSettingsTranslationIdentity, StaticSettingsTranslationPrepareResult,
 };
 use rustok_modules::{
-    ConflictFenceSet, ModuleCommandContext, ModuleSettingSpec, ModuleTransitionState,
+    ConflictFenceSet, ModuleCommandContext, ModuleTransitionState,
     StaticLocalizedSettingApplyCommand, StaticSettingsLocalizationError,
     StaticSettingsLocalizationRegistry, StaticSettingsLocalizationService,
     StaticSettingsSourceLocaleAssignCommand, StaticSettingsSourceLocaleError,
@@ -27,6 +27,7 @@ use rustok_server::{
     modules::{ManifestManager, ManifestModuleSpec, ModulesManifest},
     static_settings_translation_target::StaticSettingsTranslationTargetProvider,
 };
+use rustok_settings::ModuleSettingSpec;
 #[cfg(feature = "mod-translation")]
 use rustok_test_utils::translation::assert_change_cursor_replay;
 use rustok_test_utils::{

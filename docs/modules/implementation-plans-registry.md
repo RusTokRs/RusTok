@@ -12,13 +12,13 @@ The [platform roadmap](../roadmaps/platform-delivery.md#start-here) sets the ord
 Local priorities below apply within each stage.
 
 The [settings rollout](../architecture/settings.md#settings-implementation-plan)
-coordinates Tenant, Modules, Cache and xtask. The [settings library plan](../architecture/settings-library-plan.md)
-stays with the architecture documents until its foundation package exists.
+coordinates Tenant, Modules, Cache and xtask.
 
 ## Live plans
 
 | Module/Crate | Local plan | Status | Nearest priority |
 | --- | --- | --- | --- |
+| `rustok-settings` | [plan](../../crates/libs/rustok-settings/docs/implementation-plan.md) | `in_progress` | Prove adoption in a native owner after the ownership decision is accepted. |
 | `rustok-manifest` | [plan](../../crates/libs/rustok-manifest/docs/implementation-plan.md#profile-verification) | `in_progress` | Reconcile Marketplace membership and check server and client selection across shipped profiles. |
 | `xtask` | [plan](../../xtask/docs/implementation-plan.md) | `in_progress` | Resolve Accounting slug and UI inventory checks before extending isolated test profiles and generated registration checks. |
 | `accounting` | [plan](../../crates/modules/rustok-accounting/docs/implementation-plan.md) | `in_progress` | Reconcile receipt and issue entries through Digital Keys after retries and restore. |

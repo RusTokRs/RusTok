@@ -1,6 +1,6 @@
 //! Compile-time package authority for static installer settings.
 //! No runtime paths or browser-supplied schemas are read.
-use rustok_modules::ModuleSettingSpec;
+use rustok_settings::ModuleSettingSpec;
 use std::collections::{BTreeMap, HashMap};
 
 pub type StaticModuleSettingsSchemas =
@@ -184,7 +184,7 @@ fn settings_schema(
         .map_err(|error| format!("compiled settings schema is invalid for {slug}: {error}"))?;
     let schema = serde_json::from_value(value)
         .map_err(|error| format!("compiled settings schema is invalid for {slug}: {error}"))?;
-    rustok_modules::validate_module_settings_schema(slug, &schema)
+    rustok_settings::validate_module_settings_schema(slug, &schema)
         .map_err(|error| error.to_string())?;
     Ok(schema)
 }
@@ -208,6 +208,115 @@ pub(crate) fn settings_schema_digests(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn compiled_settings_admission_matches_shared_fixtures() {
+        use rustok_settings::normalize_module_settings;
+        use serde_json::{Value, json};
+
+        let cases: Vec<Value> = serde_json::from_str(include_str!(
+            "../../../libs/rustok-settings/tests/fixtures/settings.json"
+        ))
+        .unwrap();
+        for case in cases {
+            let raw = toml::to_string(&json!({
+                "module": {"slug": "fixture", "version": "0.1.0"},
+                "settings": case["schema"]
+            }))
+            .unwrap();
+            let schema = settings_schema("fixture", "0.1.0", &raw);
+            match case["error"].as_str() {
+                Some("parse") => assert!(schema.unwrap_err().contains("unknown field")),
+                Some("key") => assert!(schema.unwrap_err().contains("invalid setting key")),
+                Some("schema") => assert!(schema.unwrap_err().contains("invalid schema")),
+                _ => {
+                    let result = normalize_module_settings(
+                        "fixture",
+                        &schema.unwrap(),
+                        case["input"].clone(),
+                    );
+                    if case["error"] == "value" {
+                        assert!(matches!(
+                            result,
+                            Err(rustok_settings::ModuleSettingsValidationError::InvalidValue { key, .. })
+                                if case["key"] == key
+                        ));
+                    } else {
+                        assert_eq!(result.unwrap(), case["normalized"]);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn compiled_settings_baseline_matches_package_digests_and_defaults() {
+        let schemas = compiled_module_settings_schemas();
+        let modules = crate::composition_identity().modules;
+        let digests = settings_schema_digests(&modules);
+        for (slug, count, digest) in [
+            (
+                "blog",
+                3,
+                "74e745ef52ad3472830416fe2838560d22ec9a309177786b8d491a3f50936830",
+            ),
+            (
+                "forum",
+                22,
+                "c28249d8bd0946b3884d610dd80df76f091226b07c46318c686bbd0b4ad2b5f5",
+            ),
+            (
+                "seo",
+                41,
+                "ea954a0a0c30de316bc9363afbfd84fa4ea4fb0da6c01a4f1ab5d28f1b83b8a6",
+            ),
+        ] {
+            let selected = match slug {
+                "blog" => cfg!(feature = "mod-blog"),
+                "forum" => cfg!(feature = "mod-forum"),
+                "seo" => cfg!(feature = "mod-seo"),
+                _ => unreachable!(),
+            };
+            if !selected {
+                assert!(!schemas.contains_key(slug));
+                assert!(!digests.contains_key(slug));
+                continue;
+            }
+            let schema = schemas[slug].as_ref().unwrap();
+            assert_eq!(schema.len(), count);
+            assert_eq!(digests[slug].as_deref(), Some(digest), "{slug}");
+            let normalize = |input| rustok_settings::normalize_module_settings(slug, schema, input);
+            let defaults = normalize(serde_json::json!({})).unwrap();
+            assert_eq!(normalize(defaults.clone()).unwrap(), defaults);
+            match slug {
+                "blog" => assert_eq!(
+                    defaults,
+                    serde_json::json!({
+                        "comments_mode": "open", "use_reactions": false, "storefront_home_page_id": ""
+                    })
+                ),
+                "forum" => {
+                    assert_eq!(defaults["topics_per_page"], 20);
+                    assert!(defaults.get("posting_policy_topic_create_limit").is_none());
+                    assert!(
+                        normalize(serde_json::json!({
+                            "posting_policy_topic_create_limit": {"maximum_count": 1}
+                        }))
+                        .is_err()
+                    );
+                }
+                "seo" => {
+                    assert_eq!(defaults["template_defaults"], serde_json::json!({}));
+                    assert!(defaults.get("crawl_delay").is_none());
+                    assert!(
+                        normalize(serde_json::json!({"template_defaults": {"extra": "x"}}))
+                            .is_err()
+                    );
+                }
+                _ => unreachable!(),
+            }
+        }
+    }
 
     #[test]
     fn compiled_settings_distinguish_empty_unknown_and_mismatched_package() {
@@ -257,7 +366,8 @@ mod tests {
         let blog = schemas["blog"].as_ref().unwrap();
         assert!(!blog.is_empty());
         let normalized =
-            rustok_modules::normalize_module_settings("blog", blog, serde_json::json!({})).unwrap();
+            rustok_settings::normalize_module_settings("blog", blog, serde_json::json!({}))
+                .unwrap();
         assert_eq!(normalized["comments_mode"], "open");
         assert_eq!(normalized["use_reactions"], false);
     }

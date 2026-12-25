@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use rustok_api::{PortError, TenantLocale};
 use rustok_outbox_storage::idempotency::{self, Admission};
+use rustok_settings::{ModuleSettingSpec, ModuleSettingsValidationError};
 use sea_orm::{ConnectionTrait, DatabaseConnection, Statement, TransactionTrait};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -18,8 +19,8 @@ use uuid::Uuid;
 use crate::backend::SupportedBackend;
 use crate::data::configure_tenant_scope;
 use crate::{
-    ModuleCommandContext, ModuleSettingSpec, ModuleSettingsValidationError,
-    StaticTenantLifecycleStore, StaticTenantLifecycleStoreError, is_valid_static_module_slug,
+    ModuleCommandContext, StaticTenantLifecycleStore, StaticTenantLifecycleStoreError,
+    is_valid_static_module_slug,
 };
 
 const OWNER_SLUG: &str = "modules.static_settings_localization";

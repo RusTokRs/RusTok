@@ -40,11 +40,10 @@ the schema created by `rustok-migrations`.
   duplicating the channel or changing any existing channel or default choice.
   Compositions without Channel do not attempt its storage operations.
 - Replay seed module toggles with the original owner-journal revision and reject
-  a replay when the currently observed enablement intent has changed. Fresh
-  seed enables fail closed while admitted static releases do not provide their
-  settings schemas; this blocks installations requiring new module enables until
-  release-bound schema composition is implemented. Disable and exact replay
-  do not require a new schema.
+  a replay when the currently observed enablement intent has changed. For
+  fresh seed enables, pass the compiled release evidence and its
+  [settings schemas](../../libs/rustok-settings/docs/README.md) to Modules.
+  A fresh enable requires available evidence, including for an empty schema.
 - Provide the standalone SeaORM stage adapters for tenant,
   administrator, and effective module set from the installer seed defaults and
   persisted tenant overrides. The shared executor checks the selected seed

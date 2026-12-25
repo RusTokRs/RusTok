@@ -124,7 +124,7 @@ impl SeaOrmInstallerPorts {
 /// This is not a transport DTO and must never be populated from request data.
 pub struct InstallerStaticModuleSettings {
     composition: rustok_installer::InstallComposition,
-    schemas: BTreeMap<String, Result<HashMap<String, rustok_modules::ModuleSettingSpec>, String>>,
+    schemas: BTreeMap<String, Result<HashMap<String, rustok_settings::ModuleSettingSpec>, String>>,
 }
 
 impl InstallerStaticModuleSettings {
@@ -132,7 +132,7 @@ impl InstallerStaticModuleSettings {
         composition: rustok_installer::InstallComposition,
         schemas: BTreeMap<
             String,
-            Result<HashMap<String, rustok_modules::ModuleSettingSpec>, String>,
+            Result<HashMap<String, rustok_settings::ModuleSettingSpec>, String>,
         >,
     ) -> Self {
         Self {

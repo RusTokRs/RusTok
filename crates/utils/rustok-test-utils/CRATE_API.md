@@ -85,9 +85,11 @@
   by default. The explicit `test-transport-fallback` feature forwards to Core
   only for deliberately non-durable mock publication; a recorded envelope
   can survive transaction rollback. Strict append, root writer and write-once
-  methods always reject a nontransactional transport. Cargo unifies features
-  across a selected graph; verify no Core fallback activation for actual
-  commit/rollback or rejection evidence, in separate invocations.
+  methods always reject a nontransactional transport. The default public
+  helper is strict even when both features are unified. Only the explicit
+  `mock_non_durable_event_bus` constructor permits the selected compatibility
+  path. Real commit/rollback evidence always requires an actual transactional
+  writer.
 - `events`: Event bus mocking and assertion helpers.
   - `MockEventTransport`: Implements `rustok_core::EventTransport` with
     `ReliabilityLevel::InMemory` and no transactional-write capability.
@@ -99,7 +101,16 @@
     Core's no-subscriber trace records the canonical event type, not its
     payload.
   - `mock_event_bus() -> MockEventBus`
-  - `mock_transactional_event_bus() -> TransactionalEventBus`
+  - `mock_transactional_event_bus() -> TransactionalEventBus` is strict
+    independently of Cargo features.
+  - `strict_mock_transactional_event_bus() -> TransactionalEventBus` is the
+    same strict API with explicit call-site intent. For caller-owned records,
+    pass the transport to `TransactionalEventBus::new_strict`.
+  - `mock_non_durable_event_bus() -> TransactionalEventBus` is available only
+    with the utility compatibility feature, and explicitly chooses the
+    Core test fallback. It is never commit evidence. The historical Core
+    `new` constructor remains feature-dependent for other, unmigrated
+    direct transport callers.
 - `response::ResponseCheck`: dependency-neutral HTTP response assertions. Supply
   the expected and actual status, content type, bounded body collection result
   and byte limit. Check scalar/typed JSON, JSON pointers, explicit null or

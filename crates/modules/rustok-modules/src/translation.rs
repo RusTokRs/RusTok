@@ -515,13 +515,11 @@ pub enum StaticSettingsTranslationIdentityError {
 
 #[cfg(test)]
 mod tests {
+    use rustok_settings::ModuleSettingSpec;
     use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-    use crate::{
-        ModuleSettingSpec,
-        static_settings_translation_read::{
-            StaticSettingsExactLocaleField, StaticSettingsExactLocaleSnapshot,
-        },
+    use crate::static_settings_translation_read::{
+        StaticSettingsExactLocaleField, StaticSettingsExactLocaleSnapshot,
     };
     use rustok_api::TenantLocale;
     use rustok_translation_targets::{

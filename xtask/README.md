@@ -382,7 +382,15 @@ production credential revalidation or remote gRPC evidence. The feature
 graph explicitly excludes generated service/client features rather than
 the shared telemetry stack's Tonic dependency.
 
-
+For generated native HTTP use
+`cargo xtask module verify-scaffold --generated-mounted-api-tests-only`.
+`--dry-run` previews the two named generated SSR packages, three exact
+tests, dependency and feature graphs and disposable SQLite fixtures; no browser,
+host, non-durable event fallback or external service is selected. Actual
+registered Leptos server functions are exercised through their HTTP handler with explicit fixture admission.
+The independent JSON and typed rejection checks cover tenant isolation,
+revision conflicts, publication effects and embedded FBA receipt replay.
+A disposable native title mapping must fail at its named assertion.
 
 Use `cargo xtask module verify-scaffold --generated-port-api-tests-only`
 for an embedded **port-only** profile without an HTTP or GraphQL surface.

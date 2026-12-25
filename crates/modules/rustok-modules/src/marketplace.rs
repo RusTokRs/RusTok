@@ -6,7 +6,8 @@ use rustok_api::{MarketplaceModule, MarketplaceRegistryFreshness};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::{ModuleGovernanceLifecycleSnapshot, ModuleSettingSpec};
+use crate::ModuleGovernanceLifecycleSnapshot;
+use rustok_settings::ModuleSettingSpec;
 
 pub const MODULE_MARKETPLACE_DEFAULT_LIMIT: u32 = 100;
 pub const MODULE_MARKETPLACE_MAX_LIMIT: u32 = 100;

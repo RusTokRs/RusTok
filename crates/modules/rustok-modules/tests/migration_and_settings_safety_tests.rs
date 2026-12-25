@@ -1,7 +1,7 @@
 use rustok_modules::{
-    MigrationPreflightInput, ModuleSettingSpec, SettingsCompatibilityGuard, UpdateMode,
-    evaluate_migration_preflight,
+    MigrationPreflightInput, SettingsCompatibilityGuard, UpdateMode, evaluate_migration_preflight,
 };
+use rustok_settings::ModuleSettingSpec;
 use std::collections::HashMap;
 use uuid::Uuid;
 

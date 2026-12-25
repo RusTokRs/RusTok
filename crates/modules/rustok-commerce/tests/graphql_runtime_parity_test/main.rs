@@ -33,7 +33,7 @@ use rustok_product::dto::{
 };
 use rustok_region::dto::{CreateRegionInput, RegionTranslationInput};
 use rustok_region::services::RegionService;
-use rustok_test_utils::{db::setup_test_db, helpers::unique_slug, mock_transactional_event_bus};
+use rustok_test_utils::{db::setup_test_db, helpers::unique_slug, mock_non_durable_event_bus};
 use sea_orm::{ConnectionTrait, DatabaseBackend, DatabaseConnection, Statement};
 use sea_orm_migration::{MigrationTrait, prelude::SchemaManager};
 use serde_json::Value;
@@ -552,7 +552,7 @@ fn build_schema_with_region_and_pricing_region(
     region: Option<Arc<dyn rustok_region::RegionReadPort>>,
     pricing_region: Option<Arc<dyn rustok_region::RegionReadPort>>,
 ) -> CommerceSchema {
-    let event_bus = mock_transactional_event_bus();
+    let event_bus = mock_non_durable_event_bus();
     let cart_shipping = crate::support::native_cart_shipping_runtime(db.clone());
     // Explicit detached fixture composition. Product capabilities are no longer
     // manufactured by GraphQL merely because a host has no Product binding.

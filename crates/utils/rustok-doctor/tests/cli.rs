@@ -4432,6 +4432,48 @@ fn output_paths_cannot_overwrite_sources_or_each_other() {
 }
 
 #[test]
+fn report_output_preflight_checks_capture_and_selected_inputs() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    fs::create_dir(root.join("nested")).unwrap();
+    fs::write(root.join("source.rs"), "fn clean() {}\n").unwrap();
+    let capture = root.join("cargo.jsonl");
+    write_cargo_capture(&capture, &[], Some(true));
+    let before = fs::read(&capture).unwrap();
+    let output = doctor(
+        root,
+        &[
+            "--path",
+            "source.rs",
+            "--cargo-diagnostics",
+            "cargo.jsonl",
+            "--csv",
+            "clean.csv",
+            "--markdown-report",
+            "nested/../cargo.jsonl",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(output.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("Cargo diagnostics input"));
+    assert!(!root.join("clean.csv").exists());
+    assert_eq!(fs::read(&capture).unwrap(), before);
+
+    #[cfg(unix)]
+    {
+        let source = root.join("source.txt");
+        let original = b"fn clean() {}\n";
+        fs::write(&source, original).unwrap();
+        std::os::unix::fs::symlink(&source, root.join("alias.rs")).unwrap();
+        let output = doctor(root, &["--path", "alias.rs", "--csv", "source.txt"]);
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        assert!(output.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("scanned source"));
+        assert_eq!(fs::read(&source).unwrap(), original);
+    }
+}
+
+#[test]
 fn report_outputs_cannot_replace_or_create_unscanned_rust_sources() {
     let dir = TempDir::new().unwrap();
     let root = dir.path();

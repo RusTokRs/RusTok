@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use thiserror::Error;
 use uuid::Uuid;
 
-use crate::settings::{
+use rustok_settings::{
     ModuleSettingSpec, ModuleSettingsValidationError, normalize_module_settings,
 };
 
@@ -198,6 +198,30 @@ pub fn validate_settings_intersection(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn settings_intersection_matches_shared_fixtures() {
+        let cases: Vec<serde_json::Value> = serde_json::from_str(include_str!(
+            "../../../libs/rustok-settings/tests/fixtures/settings.json"
+        ))
+        .unwrap();
+        for case in cases {
+            let schema = serde_json::from_value(case["schema"].clone());
+            if case["error"] == "parse" {
+                assert!(schema.is_err());
+                continue;
+            }
+            let schema = schema.unwrap();
+            match validate_settings_intersection("fixture", &schema, &schema, case["input"].clone())
+            {
+                Ok(settings) => assert_eq!(settings, case["normalized"]),
+                Err(SettingsGuardError::CandidateIncompatible { key, .. }) => {
+                    assert_eq!(case["key"], key);
+                }
+                Err(error) => panic!("unexpected compatibility error: {error}"),
+            }
+        }
+    }
 
     fn make_schema_n() -> HashMap<String, ModuleSettingSpec> {
         let mut map = HashMap::new();

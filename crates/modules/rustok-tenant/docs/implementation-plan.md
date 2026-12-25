@@ -153,7 +153,7 @@ company with an initial Admin. The existing Tenant overview is native-only.
   in a tenant card. Present registered, allowed, enabled and effective
   state with reasons. Submit scoped changes through Modules. Link to the
   authorized owner editor for values. Record tenant preferences through
-  Tenant with the shared [library](../../../../docs/architecture/settings-library-plan.md).
+  Tenant with the shared [library](../../../libs/rustok-settings/docs/implementation-plan.md).
 - [ ] Distinguish permission to manage available modules, install marketplace
   packages, supply tenant extensions, connect services and run scripts.
   Verify per-installation authorization and withdrawal with Modules and RBAC.

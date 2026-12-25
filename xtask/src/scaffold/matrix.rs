@@ -9,9 +9,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 mod fixtures;
+mod mounted_api;
 mod port_api;
 
-pub(crate) const USAGE: &str = "cargo xtask module verify-scaffold [--offline] [--generated-api-tests-only | --generated-fba-api-tests-only | --generated-port-api-tests-only | --record-ports-only | --flex-donor-only | --public-index-only | --public-search-only | --public-cache-only | --public-events-only | --standalone-outbox-only | --standalone-projections-only | --composition-only | --admin-clients-only | --storefront-browser-only] [--postgres (generated API tests only)] [--dry-run (generated API tests only)]";
+pub(crate) const USAGE: &str = "cargo xtask module verify-scaffold [--offline] [--generated-api-tests-only | --generated-fba-api-tests-only | --generated-mounted-api-tests-only | --generated-port-api-tests-only | --record-ports-only | --flex-donor-only | --public-index-only | --public-search-only | --public-cache-only | --public-events-only | --standalone-outbox-only | --standalone-projections-only | --composition-only | --admin-clients-only | --storefront-browser-only] [--postgres (generated API tests only)] [--dry-run (generated API tests only)]";
 
 const GENERATED_FBA_API_OWNER: &str = "rustok-scaffold-matrix-fba-api";
 const GENERATED_FBA_API_TEST: &str = "generated_fba_admin_graphql_receipts";
@@ -248,6 +249,7 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
             "--postgres" if !generated_postgres => generated_postgres = true,
             "--generated-api-tests-only"
             | "--generated-fba-api-tests-only"
+            | "--generated-mounted-api-tests-only"
             | "--generated-port-api-tests-only"
             | "--record-ports-only"
             | "--flex-donor-only"
@@ -271,13 +273,17 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
         profile,
         Some("--generated-api-tests-only" | "--generated-fba-api-tests-only")
     );
+    let mounted_api = profile == Some("--generated-mounted-api-tests-only");
     let port_api = profile == Some("--generated-port-api-tests-only");
     ensure!(
-        (!generated_postgres || generated_api) && (!dry_run || generated_api || port_api),
+        (!generated_postgres || generated_api)
+            && (!dry_run || generated_api || mounted_api || port_api),
         "Usage: {USAGE}"
     );
     let preview = || {
-        if port_api {
+        if mounted_api {
+            mounted_api::preview(offline)
+        } else if port_api {
             port_api::preview(offline)
         } else if profile == Some("--generated-fba-api-tests-only") {
             generated_fba_api_preview(offline, generated_postgres)
@@ -297,7 +303,7 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
             "--postgres requires an explicitly disposable {GENERATED_POSTGRES_URL} with CREATE DATABASE"
         );
     }
-    if generated_api || port_api {
+    if generated_api || mounted_api || port_api {
         println!("{}", serde_json::to_string_pretty(&preview())?);
     }
     ensure!(
@@ -380,6 +386,8 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
         println!(
             "Generated FBA admin GraphQL receipt contract passed; disposable response regression rejected."
         );
+    } else if mounted_api {
+        matrix.generated_mounted_api_tests()?;
     } else if port_api {
         matrix.generated_port_api_tests(&scratch.root)?;
     } else if profile == Some("--record-ports-only") {

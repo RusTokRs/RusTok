@@ -4875,6 +4875,55 @@ including compilation. Repository Ruleset Contract passed; automatic
 workspace formatting failed separately. No full package/workspace tests,
 Clippy, local build or external analyzer ran.
 
+### D09: remove lowercase copies from hotspots generated-marker matching — 2026-12-25
+
+Input main `4544d14bfbca4e476f8e0291eac54d335d9a748b`.
+Generated-file classification previously allocated an ASCII-lowercased
+copy of the entire retained header and each examined leading comment.
+Scan original bytes for candidate marker prefixes and compare the
+remaining fixed marker bytes with ASCII-insensitive equality. Preserve
+the three existing substring markers, case semantics, Unicode behavior,
+leading lexical-comment restriction, header limit and complete body
+validation. Avoid those temporary lowercase copies; no end-to-end
+throughput or RSS improvement is claimed without measurement.
+
+**Verification:** [Doctor Focused Tests run 51766023089](https://github.com/RusTokRs/RusTok/actions/runs/51766023089)
+(job 160032050071) on `2e0ff9d56d5d62b50398af5db3aec38ee9eb4484`
+passed Doctor formatting and exactly three tests with zero failures:
+`hotspots::tests::generated_marker_matches_ascii_folded_substrings_without_header_copy`,
+`hotspots::tests::generated_markers_require_leading_lexical_comments`,
+and `hotspots_use_lexical_headers_with_the_selected_snapshot`.
+The unit control compares the former lowercase predicate across mixed
+case, non-ASCII, partial and embedded markers, with a long absent/late
+marker control; the existing lexical and working/index controls retain
+their results. Test commands took about 25 seconds including compilation.
+Repository Ruleset Contract passed; automatic workspace formatting
+failed separately. No full package/workspace tests, Clippy, local build
+or external analyzer ran.
+
+### D09: validate tracked-output Git metadata framing — 2026-12-25
+
+Input main `259e721ff25877148c377d908928a6549491a711`.
+Use the same complete NUL-record framing validator for the bounded
+tracked-file listing in report-output preflight as for source selection.
+A complete empty response remains valid, a valid tracked path produces
+the existing conflict diagnostic, and malformed metadata produces an
+operational error before report output. Preserve literal path handling,
+output identity checks and existing report selection semantics.
+
+**Verification:** [Doctor Focused Tests run 51768158784](https://github.com/RusTokRs/RusTok/actions/runs/51768158784)
+(job 160038940735) on `ebd78285bb81cb0d66d82af1bbc1bd5cac62ce41`
+passed Doctor formatting and exactly three tests with zero failures:
+`cli::scan_worker_tests::tracked_output_listing_requires_complete_git_records`,
+`report_outputs_cannot_replace_tracked_non_rust_files`, and
+`report_outputs_cannot_replace_tracked_files_through_aliases`.
+The unit control covers valid and incomplete metadata, and both
+existing CLI controls preserve report-output behavior. Test commands
+took about 39 seconds including compilation. Repository Ruleset
+Contract passed; automatic workspace formatting failed separately.
+No full package/workspace tests, Clippy, local build or external
+analyzer ran.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.

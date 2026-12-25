@@ -10,10 +10,26 @@ use crate::{discovery, report};
 const GENERATED_HEADER_LINES: usize = 20;
 
 fn generated_marker(comment: &str) -> bool {
-    let comment = comment.to_ascii_lowercase();
-    ["@generated", "do not edit", "automatically generated"]
-        .iter()
-        .any(|marker| comment.contains(marker))
+    // ASCII case folding does not require allocating another copy of the
+    // bounded header (or of each leading comment). Only candidate first
+    // bytes can begin a marker; the remaining bytes must match exactly
+    // under the existing ASCII-insensitive comparison.
+    let bytes = comment.as_bytes();
+    for (index, &byte) in bytes.iter().enumerate() {
+        let marker: &[u8] = match byte {
+            b'@' => b"@generated",
+            b'd' | b'D' => b"do not edit",
+            b'a' | b'A' => b"automatically generated",
+            _ => continue,
+        };
+        if bytes[index..]
+            .get(..marker.len())
+            .is_some_and(|candidate| candidate.eq_ignore_ascii_case(marker))
+        {
+            return true;
+        }
+    }
+    false
 }
 
 fn generated_header(source: &str) -> bool {
@@ -270,7 +286,10 @@ pub(crate) fn run(
 
 #[cfg(test)]
 mod tests {
-    use super::{RankedFile, can_enter_top, count_body_lines, generated_header, measure_source};
+    use super::{
+        RankedFile, can_enter_top, count_body_lines, generated_header, generated_marker,
+        measure_source,
+    };
     use std::cmp::Reverse;
     use std::collections::BinaryHeap;
     use std::io::{Cursor, ErrorKind};
@@ -286,6 +305,34 @@ mod tests {
         assert!(!can_enter_top(&best, 2, 9));
         assert!(can_enter_top(&best, 2, 10));
         assert!(can_enter_top(&best, 2, 11));
+    }
+
+    #[test]
+    fn generated_marker_matches_ascii_folded_substrings_without_header_copy() {
+        for source in [
+            "",
+            "@GENERATED",
+            "prefix Do NoT EdIt",
+            "日本語 AuToMaTiCaLlY GeNeRaTeD🦀",
+            "not@generated_suffix",
+            "@generate",
+            "do not edi",
+            "automatically generate",
+            "do\nnot edit",
+            "dо not edit", // Cyrillic о is not ASCII o.
+            "日本語 @geNERated",
+            "automatically GENERATED followed by text",
+        ] {
+            let lowered = source.to_ascii_lowercase();
+            let expected = ["@generated", "do not edit", "automatically generated"]
+                .iter()
+                .any(|marker| lowered.contains(marker));
+            assert_eq!(generated_marker(source), expected, "{source:?}");
+        }
+
+        let prefix = "x".repeat(128 * 1024);
+        assert!(!generated_marker(&prefix));
+        assert!(generated_marker(&format!("{prefix}Do NOT EDIT")));
     }
 
     #[test]

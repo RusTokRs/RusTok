@@ -14125,6 +14125,8 @@ name = "rustok-commerce-admin"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "flex",
+ "flex-ports",
  "leptos",
  "leptos-ui-routing",
  "leptos_axum",
@@ -14136,10 +14138,12 @@ dependencies = [
  "rustok-fulfillment",
  "rustok-graphql",
  "rustok-order",
+ "rustok-test-utils",
  "rustok-ui-core",
  "rustok-ui-i18n",
  "rustok-ui-leptos",
  "sea-orm",
+ "sea-orm-migration",
  "serde",
  "serde_json",
  "tokio",
@@ -14599,6 +14603,7 @@ dependencies = [
  "rustok-search-ports",
  "rustok-security",
  "rustok-seo",
+ "rustok-settings",
  "rustok-social-graph",
  "rustok-storage",
  "rustok-tasks",
@@ -14617,6 +14622,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tokio-stream",
+ "toml",
  "tonic",
  "tower",
  "tracing",
@@ -15396,6 +15402,7 @@ dependencies = [
  "rustok-modules",
  "rustok-rbac",
  "rustok-runtime",
+ "rustok-settings",
  "rustok-tenant",
  "rustok-test-utils",
  "rustok-worker-transport",
@@ -16011,6 +16018,7 @@ dependencies = [
  "async-trait",
  "chrono",
  "flex",
+ "flex-ports",
  "hex",
  "percent-encoding",
  "rust_decimal",
@@ -16210,6 +16218,7 @@ dependencies = [
  "rustok-runtime",
  "rustok-sandbox",
  "rustok-secrets",
+ "rustok-settings",
  "rustok-storage",
  "rustok-test-utils",
  "rustok-translation-targets",
@@ -16877,6 +16886,7 @@ name = "rustok-pricing-admin"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "flex",
  "leptos",
  "leptos-ui-routing",
  "leptos_axum",
@@ -16902,6 +16912,7 @@ dependencies = [
  "rustok-product",
  "rustok-product-ports",
  "rustok-region",
+ "rustok-tax",
  "rustok-taxonomy",
  "rustok-tenant",
  "rustok-test-utils",
@@ -18057,6 +18068,7 @@ dependencies = [
  "rustok-search-ports",
  "rustok-secrets",
  "rustok-seo",
+ "rustok-settings",
  "rustok-social-graph",
  "rustok-social-graph-ports",
  "rustok-starter",
@@ -18102,6 +18114,15 @@ dependencies = [
  "url",
  "utoipa",
  "uuid",
+]
+
+[[package]]
+name = "rustok-settings"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

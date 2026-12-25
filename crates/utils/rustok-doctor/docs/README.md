@@ -431,8 +431,9 @@ Capture both streams concurrently to avoid pipe backpressure deadlocks;
 overflow stops and reaps the command, returning an operational error
 without parsing a partial response. NUL-delimited metadata must contain
 complete nonempty records; a missing terminator or empty field rejects
-the response rather than shifting or silently dropping fields. An empty
-response is valid and literal path bytes are preserved. Baseline tree selection
+the response rather than shifting or silently dropping fields. Report-output
+preflight applies the same framing check to the tracked-file listing.
+An empty response is valid and literal path bytes are preserved. Baseline tree selection
 ignores symlinks and Git links to submodule commits, even at Rust source or
 Cargo.toml paths; they cannot supply old source or manifest blobs.
 A root probe can fall back to the
@@ -879,8 +880,11 @@ files. This protects non-Rust code, configuration and uncommitted
 documentation changes. Write reports to an untracked destination (existing
 untracked reports can still be updated) or outside the checkout, then
 review and explicitly copy any report intended for version control.
-These conflicts return exit code 2 before any report is written. The
-preflight is not a lock against concurrent filesystem or index changes.
+These conflicts return exit code 2 before any report is written. Preflight
+retains only the requested output identities and compares each resolved
+input identity in turn, without retaining a duplicate inventory of selected
+source paths. The preflight is not a lock against concurrent filesystem or
+index changes.
 Existing destinations must be regular files; dangling output symlinks and multiply linked destinations on Unix are rejected before reports are written. Markdown escapes table separators and display-control characters in source paths and content, while machine-readable reports retain the original values.
 The ordinary text report counts all findings in each pattern/severity/name
 group but retains references only to its first ten displayed examples.
@@ -1036,7 +1040,9 @@ Files under `vendor`, `vendored`, `vendored-*`, or `vendored_*` directories
 are counted as vendored exclusions. A leading Rust comment on one of the
 first 20 physical lines marks a file as generated when it contains
 `@generated`, `do not edit`, or `automatically generated`. A UTF-8 BOM does
-not hide the comment. Block-comment continuation lines do not require a
+not hide the comment. Marker matching is ASCII case-insensitive without
+copying the entire header or comment to lowercase. Block-comment continuation
+lines do not require a
 leading asterisk. Only comment text before the first code on that
 physical line counts; a trailing comment after code does not count even
 when an unrelated block comment precedes that code. Text in a string

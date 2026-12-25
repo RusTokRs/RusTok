@@ -496,6 +496,7 @@ rustok-auth = { path = "crates/modules/rustok-auth" }
 rustok-auth-ports = { path = "crates/modules/rustok-auth/ports" }
 rustok-api = { path = "crates/libs/rustok-api", default-features = false }
 rustok-manifest = { path = "crates/libs/rustok-manifest", default-features = false }
+rustok-settings = { path = "crates/libs/rustok-settings" }
 rustok-runtime = { path = "crates/libs/rustok-runtime" }
 rustok-sandbox = { path = "crates/workers/rustok-sandbox" }
 rustok-sandbox-transport = { path = "crates/workers/rustok-sandbox-transport" }

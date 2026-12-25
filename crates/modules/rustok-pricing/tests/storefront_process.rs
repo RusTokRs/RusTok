@@ -248,7 +248,7 @@ async fn exercise_processes(fixture: &PostgresDatabase, product_binary: &str) ->
         .expect_err("remote Pricing must not be consulted within the Product read transaction");
     assert_eq!(refused.kind, PortErrorKind::Unavailable);
 
-    let bus = rustok_test_utils::mock_transactional_event_bus();
+    let bus = rustok_test_utils::mock_non_durable_event_bus();
     let embedded = rustok_product::CatalogService::new(database.clone(), bus.clone())
         .with_pricing_port(rustok_pricing::in_process_product_pricing_port(
             Some(rustok_product::in_process_product_variant_pricing_reference_port()),

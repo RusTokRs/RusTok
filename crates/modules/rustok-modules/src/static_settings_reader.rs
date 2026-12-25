@@ -401,6 +401,54 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn settings_baseline_counts_reads_and_distinguishes_stored_shapes() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        };
+
+        let mut db = db().await;
+        let tenant = Uuid::new_v4();
+        db.execute_unprepared(&format!(
+            r#"INSERT INTO tenant_modules VALUES
+            ('{tenant}', 'empty', NULL, '{{}}'),
+            ('{tenant}', 'legacy', 0, '{{"unknown":true}}'),
+            ('{tenant}', 'broken', 1, '{{'),
+            ('{tenant}', 'wrong_shape', 1, '[]')"#
+        ))
+        .await
+        .unwrap();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let counter = calls.clone();
+        db.set_metric_callback(move |_| {
+            counter.fetch_add(1, Ordering::Relaxed);
+        });
+        let reader = DatabaseStaticModuleSettingsReader::new(db);
+        assert!(reader.settings(tenant, "missing").await.unwrap().is_none());
+        assert_eq!(calls.load(Ordering::Relaxed), 1);
+        assert_eq!(
+            reader
+                .settings(tenant, "empty")
+                .await
+                .unwrap()
+                .unwrap()
+                .settings,
+            serde_json::json!({})
+        );
+        assert_eq!(calls.load(Ordering::Relaxed), 2);
+        let legacy = reader.settings(tenant, "legacy").await.unwrap().unwrap();
+        assert_eq!(legacy.enabled, Some(false));
+        assert_eq!(legacy.settings, serde_json::json!({"unknown": true}));
+        for slug in ["broken", "wrong_shape"] {
+            assert_eq!(
+                reader.settings(tenant, slug).await.unwrap_err().code,
+                "modules.static_settings_corrupt"
+            );
+        }
+        assert_eq!(calls.load(Ordering::Relaxed), 5);
+    }
+
+    #[tokio::test]
     async fn reader_returns_settings_and_enabled_state_for_exact_tenant_module() {
         let db = db().await;
         let tenant_id = Uuid::new_v4();

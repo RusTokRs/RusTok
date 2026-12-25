@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import {
   formatSettingsJson,
@@ -7,6 +8,31 @@ import {
   parseSettingsObject,
   parseSettingsUnsignedInteger
 } from './module-settings-json.ts';
+
+test('settings submission retains the owner fixture nested integer boundaries', () => {
+  const cases = parseSettingsObject(
+    '{"cases":' +
+      readFileSync(
+        new URL(
+          '../../../../../../crates/libs/rustok-settings/tests/fixtures/settings.json',
+          import.meta.url
+        ),
+        'utf8'
+      ) +
+      '}'
+  ).cases;
+  const fixture = cases.find(({ normalized }) => normalized?.rules);
+  const original = '{"rules":[{"limit":-9223372036854775808},{"limit":18446744073709551615}]}';
+  const edited = mergeSettingsJson('{}', fixture.input);
+  assert.equal(formatSettingsJson(edited, false), original);
+  const overflow = cases.find(
+    ({ input }) => input.limit?.toString() === '18446744073709551616'
+  );
+  assert.equal(
+    formatSettingsJson(mergeSettingsJson('{}', overflow.input), false),
+    '{"limit":18446744073709551616}'
+  );
+});
 
 test('display, edit and submission preserve large nested numbers', () => {
   const text =

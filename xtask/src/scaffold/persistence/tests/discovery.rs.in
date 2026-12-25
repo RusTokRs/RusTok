@@ -2,10 +2,11 @@ use __OWNER__::{__ENTITY__Service, __MODULE__, RecordError};
 use rustok_api::{AuthContext, Resource};
 use rustok_core::{ModuleRegistry, ModuleRuntimeExtensions, RusToKModule, SecurityContext};
 use rustok_modules::{
-    ControlPlaneInfrastructure, DatabaseStaticModuleSettingsReader, ModuleCommandContext, ModuleLifecycleDbWriter,
-    ModuleLifecycleSettingsCommand, ModuleLifecycleToggleCommand, ModuleSettingSpec,
-    normalize_module_settings,
+    ControlPlaneInfrastructure, DatabaseStaticModuleSettingsReader, ModuleCommandContext,
+    ModuleLifecycleDbWriter,
+    ModuleLifecycleSettingsCommand, ModuleLifecycleToggleCommand,
 };
+use rustok_settings::{ModuleSettingSpec, normalize_module_settings};
 use sea_orm::{DatabaseConnection, DbBackend};
 use serde_json::json;
 use std::collections::HashMap;

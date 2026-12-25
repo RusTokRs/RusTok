@@ -182,7 +182,7 @@ mod tests {
         let foreign_db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
         let region = rustok_region::in_process_region_read_port(foreign_db.clone());
         let channel = rustok_channel::ports::in_process_active_selection_port(foreign_db);
-        let events = rustok_test_utils::mock_transactional_event_bus();
+        let events = rustok_test_utils::mock_non_durable_event_bus();
         let product =
             rustok_product::ProductCatalogReadRuntime::in_process(db.clone(), events.clone());
         let inventory = rustok_inventory::InventoryCheckoutRuntime::in_process(

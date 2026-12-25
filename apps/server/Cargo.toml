@@ -197,6 +197,7 @@ rustok-customer-ports = { workspace = true, optional = true }
 libc.workspace = true
 rustok-core = { workspace = true, features = ["redis-cache", "server"] }
 rustok-modules.workspace = true
+rustok-settings.workspace = true
 rustok-sandbox = { workspace = true, features = ["wasm-component"] }
 rustok-sandbox-transport.workspace = true
 rustok-verification-transport = { path = "../../crates/workers/rustok-verification-transport" }

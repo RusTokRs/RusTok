@@ -52,6 +52,8 @@ tracing.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+flex = { workspace = true, features = ["migrations"] }
+rustok-tax.workspace = true
 rustok-core.workspace = true
 async-trait.workspace = true
 rustok-outbox.workspace = true

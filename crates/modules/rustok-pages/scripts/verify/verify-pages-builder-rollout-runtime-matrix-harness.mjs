@@ -120,7 +120,7 @@ for (const relativePath of [
   "crates/modules/rustok-pages/rustok-module.toml",
   "apps/server/src/services/module_lifecycle.rs",
   "apps/server/src/modules/manifest/mod.rs",
-  "crates/modules/rustok-modules/src/settings.rs",
+  "crates/libs/rustok-settings/src/lib.rs",
   "crates/modules/rustok-modules/src/lifecycle_writer.rs",
 ]) {
   if (!contract.required_source_files?.includes(relativePath)) {

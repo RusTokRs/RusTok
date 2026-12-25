@@ -113,7 +113,7 @@ async fn service(reads: Arc<dyn FulfillmentReadPort>) -> OrderCancellationOrches
     let payment_reads = rustok_payment::in_process_payment_admin_read_port(db.clone());
     OrderCancellationOrchestrator::new(
         db,
-        rustok_test_utils::mock_transactional_event_bus(),
+        rustok_test_utils::mock_non_durable_event_bus(),
         reads,
         commands,
         payment_reads,

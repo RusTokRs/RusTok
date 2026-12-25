@@ -783,7 +783,7 @@ async fn checkout_operation_admission_uses_the_selected_cart_owner() {
         .unwrap_err();
     assert_eq!(foreign_error.kind, PortErrorKind::NotFound);
 
-    let journal = CheckoutOperationJournal::new(db, mock_transactional_event_bus());
+    let journal = CheckoutOperationJournal::new(db, mock_non_durable_event_bus());
     let (owner_db, _, _, _) = setup().await;
     let selected = journal.clone().with_cart_identity_read_port(
         rustok_cart::in_process_cart_checkout_identity_read_port(owner_db),
@@ -840,7 +840,7 @@ async fn checkout_operation_lease_renewal_and_fencing_prevents_expired_executor_
     let cart_id = cart.id;
     let journal = rustok_commerce::services::CheckoutOperationJournal::new(
         db.clone(),
-        mock_transactional_event_bus(),
+        mock_non_durable_event_bus(),
     );
 
     let op = journal
@@ -948,7 +948,7 @@ async fn expired_lease_executor_is_fenced_from_order_creation_without_ghost_orde
 
     let journal = rustok_commerce::services::CheckoutOperationJournal::new(
         db.clone(),
-        mock_transactional_event_bus(),
+        mock_non_durable_event_bus(),
     );
     let op = journal
         .begin(rustok_commerce::services::BeginCheckoutOperation {
@@ -1001,7 +1001,7 @@ async fn expired_lease_executor_is_fenced_from_order_creation_without_ghost_orde
         .expect("lease expired");
 
     // Executor A attempts create_pending_and_adopt with expired lease
-    let event_bus = mock_transactional_event_bus();
+    let event_bus = mock_non_durable_event_bus();
     let creation_executor = rustok_commerce::services::CheckoutOrderCreationExecutor::new(
         db.clone(),
         event_bus.clone(),
@@ -1073,10 +1073,8 @@ async fn unverified_handoff_can_park_without_compensation_or_losing_the_original
         )
         .await
         .unwrap();
-    let journal = rustok_commerce::services::CheckoutOperationJournal::new(
-        db,
-        mock_transactional_event_bus(),
-    );
+    let journal =
+        rustok_commerce::services::CheckoutOperationJournal::new(db, mock_non_durable_event_bus());
     let operation = journal
         .begin(rustok_commerce::services::BeginCheckoutOperation {
             tenant_id,
@@ -1149,10 +1147,8 @@ async fn unverified_handoff_parking_is_lease_and_tenant_fenced() {
         )
         .await
         .unwrap();
-    let journal = rustok_commerce::services::CheckoutOperationJournal::new(
-        db,
-        mock_transactional_event_bus(),
-    );
+    let journal =
+        rustok_commerce::services::CheckoutOperationJournal::new(db, mock_non_durable_event_bus());
     let operation = journal
         .begin(rustok_commerce::services::BeginCheckoutOperation {
             tenant_id,

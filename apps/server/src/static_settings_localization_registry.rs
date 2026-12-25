@@ -121,14 +121,14 @@ mod tests {
             settings_schema: HashMap::from([
                 (
                     "title".to_string(),
-                    rustok_modules::ModuleSettingSpec {
+                    rustok_settings::ModuleSettingSpec {
                         value_type: "string".to_string(),
                         ..Default::default()
                     },
                 ),
                 (
                     "secret".to_string(),
-                    rustok_modules::ModuleSettingSpec {
+                    rustok_settings::ModuleSettingSpec {
                         value_type: "string".to_string(),
                         ..Default::default()
                     },

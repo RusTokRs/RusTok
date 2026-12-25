@@ -50,6 +50,10 @@ lifecycle revisions from one owner database snapshot, not from separately
 timed reads. The exact settings read binds the settings document to its own
 revision; an admin must not attach a newer registry revision to older settings.
 
+Modules uses [`rustok-settings`](../../../libs/rustok-settings/docs/README.md) for
+schema and value validation, including localization metadata. Modules owns
+settings persistence, lifecycle claims, revisions, receipts and change events.
+
 ## Functional preset selection
 
 The owner-only, read-only `module_preset_catalog` defines functional root sets and independent optional defaults; `ModulePresetCatalog::validate_against` checks complete trusted catalog membership, not active runtime state. Media is selected by all functional sets without becoming Core; Marketplace extends the Online Store roots. This does not assert universal asset integration. The owner now resolves explicit checkbox intent into deduplicated roots with typed reasons, rejects mandatory exclusions and contradictory selections, and checks the resolved graph for exclusions and explicit advanced opt-in. Additive selection preserves installed membership without implicit removal or re-opt-in for retained infrastructure. Exact version pins are checked against resolved versions without changing selected roots or package identity. The native host preview consumes these operations and the existing dependency traversal; this is not installer, HTTP, GraphQL or UI integration or runtime availability evidence. Source regressions and outstanding work are tracked in the [module presets plan](../../../../docs/modules/module-presets-plan.md).

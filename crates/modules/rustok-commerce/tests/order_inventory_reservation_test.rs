@@ -17,7 +17,7 @@ use rustok_product::CatalogService;
 use rustok_product::dto::{
     CreateProductInput, CreateVariantInput, PriceInput, ProductTranslationInput,
 };
-use rustok_test_utils::{db::setup_test_db, helpers::unique_slug, mock_transactional_event_bus};
+use rustok_test_utils::{db::setup_test_db, helpers::unique_slug, mock_non_durable_event_bus};
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseConnection, DbBackend, EntityTrait, QueryFilter, Set,
     Statement,
@@ -76,7 +76,7 @@ async fn setup() -> (
         .await
         .expect("fulfillment delivery guard should install on SQLite");
 
-    let event_bus = mock_transactional_event_bus();
+    let event_bus = mock_non_durable_event_bus();
     (
         db.clone(),
         CatalogService::new(db.clone(), event_bus.clone())
@@ -351,7 +351,7 @@ async fn fulfillment_shipping_consumes_reservation_and_gates_order_delivery() {
     let fulfillment_service = rustok_commerce::fulfillment_service(
         db.clone(),
         support::outbox_event_bus(&db),
-        rustok_order::in_process_order_read_port(db.clone(), mock_transactional_event_bus()),
+        rustok_order::in_process_order_read_port(db.clone(), mock_non_durable_event_bus()),
         crate::product_reference::transaction(),
     );
     let fulfillment = fulfillment_service
@@ -819,7 +819,7 @@ async fn cancelling_a_shipped_fulfillment_returns_stock_and_reopening_takes_it_a
     let service = rustok_commerce::fulfillment_service(
         db.clone(),
         support::outbox_event_bus(&db),
-        rustok_order::in_process_order_read_port(db.clone(), mock_transactional_event_bus()),
+        rustok_order::in_process_order_read_port(db.clone(), mock_non_durable_event_bus()),
         crate::product_reference::transaction(),
     );
     let (tenant_id, variant_id, fulfillment) =
@@ -878,7 +878,7 @@ async fn shipping_through_an_unwired_fulfillment_service_fails_closed() {
     let wired = rustok_commerce::fulfillment_service(
         db.clone(),
         support::outbox_event_bus(&db),
-        rustok_order::in_process_order_read_port(db.clone(), mock_transactional_event_bus()),
+        rustok_order::in_process_order_read_port(db.clone(), mock_non_durable_event_bus()),
         crate::product_reference::transaction(),
     );
     let (tenant_id, variant_id, fulfillment) =
@@ -912,7 +912,7 @@ async fn return_restock_adds_stock_once_and_skips_untracked_lines() {
     let service = rustok_commerce::fulfillment_service(
         db.clone(),
         support::outbox_event_bus(&db),
-        rustok_order::in_process_order_read_port(db.clone(), mock_transactional_event_bus()),
+        rustok_order::in_process_order_read_port(db.clone(), mock_non_durable_event_bus()),
         crate::product_reference::transaction(),
     );
     let (tenant_id, variant_id, fulfillment) =
@@ -1019,7 +1019,7 @@ async fn shipped_return_stock_fixture() -> ReturnStockFixture {
     let service = rustok_commerce::fulfillment_service(
         db.clone(),
         support::outbox_event_bus(&db),
-        rustok_order::in_process_order_read_port(db.clone(), mock_transactional_event_bus()),
+        rustok_order::in_process_order_read_port(db.clone(), mock_non_durable_event_bus()),
         crate::product_reference::transaction(),
     );
     let (tenant_id, variant_id, fulfillment) =
@@ -1297,7 +1297,7 @@ async fn return_restock_global_primary_key_collision_never_adopts_a_foreign_tena
     let service = rustok_commerce::fulfillment_service(
         db.clone(),
         support::outbox_event_bus(&db),
-        rustok_order::in_process_order_read_port(db.clone(), mock_transactional_event_bus()),
+        rustok_order::in_process_order_read_port(db.clone(), mock_non_durable_event_bus()),
         crate::product_reference::transaction(),
     );
     let (tenant_a, variant_a, a) =
@@ -1354,8 +1354,7 @@ async fn return_restock_global_primary_key_collision_never_adopts_a_foreign_tena
 async fn order_owner_reads_only_requested_saved_inventory_bindings_and_never_a_foreign_or_partial_batch()
  {
     let f = shipped_return_stock_fixture().await;
-    let port =
-        rustok_order::in_process_order_read_port(f.db.clone(), mock_transactional_event_bus());
+    let port = rustok_order::in_process_order_read_port(f.db.clone(), mock_non_durable_event_bus());
     let request = rustok_order::ReadOrderLineInventoryBindingsRequest {
         order_id: f.order_id,
         order_line_item_ids: vec![f.line.order_line_item_id],

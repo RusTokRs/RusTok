@@ -22,6 +22,111 @@ fn manifest_with_modules(slugs: &[&str]) -> ModulesManifest {
     }
 }
 
+#[test]
+fn settings_baseline_preserves_owner_paths_in_manifest_errors() {
+    let cases: Vec<serde_json::Value> = serde_json::from_str(include_str!(
+        "../../../../../crates/libs/rustok-settings/tests/fixtures/settings.json"
+    ))
+    .unwrap();
+    for case in cases {
+        let raw = toml::to_string(&serde_json::json!({
+            "module": {"slug": "fixture", "version": "0.1.0"},
+            "settings": case["schema"],
+        }))
+        .unwrap();
+        let parsed = toml::from_str::<super::ModulePackageManifest>(&raw);
+        if case["error"] == "parse" {
+            assert!(parsed.is_err());
+            continue;
+        }
+        let package = parsed.unwrap();
+        let admission = super::validate_module_package_metadata("fixture", &package);
+        let result = admission.and_then(|()| {
+            rustok_settings::normalize_module_settings(
+                "fixture",
+                &package.settings,
+                case["input"].clone(),
+            )
+            .map_err(super::map_module_settings_validation_error)
+        });
+        let (kind, key) = match result {
+            Ok(value) => {
+                assert_eq!(value, case["normalized"]);
+                continue;
+            }
+            Err(ManifestError::InvalidModuleSettingKey { key, .. }) => ("key", key),
+            Err(ManifestError::InvalidModuleSettingSchema { key, .. }) => ("schema", key),
+            Err(ManifestError::InvalidModuleSettingValue { key, .. }) => ("value", key),
+            Err(error) => panic!("unexpected manifest error: {error}"),
+        };
+        assert_eq!(case["error"], kind);
+        assert_eq!(case["key"], key);
+    }
+}
+
+#[test]
+fn settings_baseline_preserves_manifest_wire_omissions() {
+    let schema = serde_json::json!({
+        "type": "array",
+        "items": {"type": "object", "properties": {"flag": {"type": "boolean"}}}
+    });
+    let wire: super::ModuleSettingSpec = serde_json::from_value(schema.clone()).unwrap();
+    let encoded = serde_json::to_value(&wire).unwrap();
+    assert!(encoded.get("properties").is_none());
+    let leaf = &encoded["items"]["properties"]["flag"];
+    assert!(leaf.get("properties").is_none());
+    assert!(leaf.get("items").is_none());
+    let package: super::ModulePackageManifest =
+        serde_json::from_value(serde_json::json!({"settings": {"rules": schema.clone()}})).unwrap();
+    assert_eq!(
+        serde_json::to_value(package).unwrap()["settings"]["rules"],
+        encoded
+    );
+    let canonical: rustok_settings::ModuleSettingSpec = serde_json::from_value(schema).unwrap();
+    let projected: rustok_settings::ModuleSettingSpec = wire.into();
+    assert_eq!(
+        serde_json::to_value(canonical).unwrap(),
+        serde_json::to_value(projected).unwrap()
+    );
+}
+
+#[test]
+fn settings_baseline_compares_real_packages_with_compiled_schemas() {
+    let compiled = rustok_distribution::compiled_module_settings_schemas();
+    for (slug, raw) in [
+        (
+            "blog",
+            include_str!("../../../../../crates/modules/rustok-blog/rustok-module.toml"),
+        ),
+        (
+            "forum",
+            include_str!("../../../../../crates/modules/rustok-forum/rustok-module.toml"),
+        ),
+        (
+            "seo",
+            include_str!("../../../../../crates/modules/rustok-seo/rustok-module.toml"),
+        ),
+    ] {
+        let package: super::ModulePackageManifest = toml::from_str(raw).unwrap();
+        super::validate_module_package_metadata(slug, &package).unwrap();
+        let schema = package.settings;
+        let source = rustok_manifest::parse_module_package_manifest(raw).unwrap();
+        let owner: HashMap<String, rustok_settings::ModuleSettingSpec> =
+            serde_json::from_value(serde_json::to_value(source.settings.unwrap()).unwrap())
+                .unwrap();
+        assert_eq!(
+            serde_json::to_value(&schema).unwrap(),
+            serde_json::to_value(&owner).unwrap()
+        );
+        if let Some(embedded) = compiled.get(slug) {
+            assert_eq!(
+                serde_json::to_value(&schema).unwrap(),
+                serde_json::to_value(embedded.as_ref().unwrap()).unwrap()
+            );
+        }
+    }
+}
+
 fn write_module_manifest(crate_dir: &std::path::Path, contents: &str) {
     std::fs::create_dir_all(crate_dir).unwrap();
     std::fs::write(crate_dir.join("rustok-module.toml"), contents).unwrap();

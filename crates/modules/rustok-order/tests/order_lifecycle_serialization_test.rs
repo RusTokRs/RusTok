@@ -9,7 +9,7 @@ use rustok_order::{
     CheckoutOrderCompensationRequest, CreateCheckoutOrderIdentityInput, OrderService,
     in_process_checkout_order_compensation_port,
 };
-use rustok_test_utils::{MockEventTransport, db::setup_test_db, mock_transactional_event_bus};
+use rustok_test_utils::{MockEventTransport, db::setup_test_db, mock_non_durable_event_bus};
 use sea_orm::{ConnectOptions, ConnectionTrait, Database, DbBackend, Statement, TransactionTrait};
 use sea_orm_migration::SchemaManager;
 use uuid::Uuid;
@@ -26,7 +26,7 @@ async fn setup() -> (sea_orm::DatabaseConnection, OrderService) {
 
     (
         db.clone(),
-        OrderService::new(db, mock_transactional_event_bus()),
+        OrderService::new(db, mock_non_durable_event_bus()),
     )
 }
 
