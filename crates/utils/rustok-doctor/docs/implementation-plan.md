@@ -6032,6 +6032,33 @@ including compilation. Repository Ruleset Contract passed; automatic
 workspace Rust Formatting was cancelled. No full package/workspace
 tests, Clippy, local build or external analyzer was manually initiated.
 
+### D09: reuse standalone package inventory paths — 2026-12-25
+
+Input main `87c4901d716933a3a16e7b902ce28e6405ca799c`.
+Standalone package inventory previously joined each directory entry path
+before checking its type, then allocated another path for each manifest.
+Check entry type first; reuse candidate and manifest path buffers across
+the inventory, retaining owned package paths only through the existing
+inventory budget. Preserve workspace metadata precedence, manifest
+admission and parsing, symlink directory exclusion, exact package name
+resolution and error paths. No measured RSS or throughput improvement
+is claimed.
+
+**Verification:** [Doctor Focused Tests run 51821488682](https://github.com/RusTokRs/RusTok/actions/runs/51821488682)
+(job 160209238619) on `4c6f53f76ad733b02ee36735aa402f3b98215ec1`
+passed Doctor formatting and exactly three tests with zero failures:
+`standalone_crate_inventory_preserves_directory_and_manifest_selection`,
+`crate_selection_uses_package_names_and_rejects_non_packages`,
+and `ambiguous_crate_selection_reports_only_ten_examples`.
+The new CLI fixture covers standalone packages across inventory bases,
+long and short paths, files, missing manifests, manifests without
+package names and Unix symlink directories. Workspace and ambiguity
+controls pass. Test commands took about 10 seconds including compilation.
+Automatic workspace Rust Formatting and Repository Ruleset Contract
+were cancelled. Concurrent owner changes were retained. No full
+package/workspace tests, Clippy, local build or external analyzer
+was manually initiated.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.
