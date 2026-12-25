@@ -1764,6 +1764,24 @@ architecture regressions, dependency and remediation gates, Events host
 storage/admission boundary, workflow YAML/Bash syntax and diff checks passed.
 No local Rust tests were executed; exact runtime evidence is reserved for CI.
 
+The [first composed writer run 51777145564](https://github.com/RusTokRs/RusTok/actions/runs/51777145564)
+on `18cf560b18af0c1234e73daefd193dc94a82dda0` passed both Events
+database publisher invocations (one passed, zero failed, zero ignored in each
+feature profile), workflow quality, repository ruleset and formatting.
+The minimal server job failed before running either host test: twelve strict
+compiler diagnostics identified Flex write-only definitions and Category
+authority imported/compiled without their owning features. Align those
+imports, write admission functions, Category runtime parameters and GraphQL
+composition with `mod-flex` and `mod-taxonomy`. Core-only User custom-field
+reads remain available, while optional Category read/write/delete composition
+is retained only in its owner graph. No lint suppression, dependency changes,
+or owner selection changes. Retry the original exact host tests and compile
+the selected Flex + Taxonomy host with warnings denied to cover the opposite
+feature boundary. Base `8a62b2ab21e80ee9ee9182c6e170a35ff19ac6f6`:
+pinned scoped formatting, locked no-deps metadata, seven Python architecture
+regressions, dependency and remediation gate, Category Flex donor source
+contract, Events host storage/admission source contract, and workflow YAML
+and Bash syntax passed. No local Rust tests were run.
 
 ## Verification
 

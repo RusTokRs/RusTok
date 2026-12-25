@@ -245,8 +245,10 @@ pub fn build_schema(dependencies: GraphqlSchemaDependencies) -> crate::error::Re
                 .shared_get::<flex_ports::FlexDonorRegistry>()
                 .unwrap_or_default(),
         )
-        .with_donor_values_port(graphql_runtime_inputs.shared_get())
-        .with_category_runtime(graphql_runtime_inputs.shared_get());
+        .with_donor_values_port(graphql_runtime_inputs.shared_get());
+        #[cfg(feature = "mod-taxonomy")]
+        let attached_values =
+            attached_values.with_category_runtime(graphql_runtime_inputs.shared_get());
         #[cfg(feature = "mod-accounting")]
         let attached_values = attached_values.with_accounting_annotations(
             graphql_runtime_inputs

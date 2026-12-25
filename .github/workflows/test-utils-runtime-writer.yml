@@ -6,6 +6,10 @@ on:
     paths:
       - "apps/server/src/services/app_runtime.rs"
       - "apps/server/src/services/event_bus.rs"
+      - "apps/server/src/services/flex_attached_values.rs"
+      - "apps/server/src/services/effective_module_policy.rs"
+      - "apps/server/src/graphql/schema.rs"
+      - "apps/server/src/graphql/types.rs"
       - "apps/server/tests/event_bus_runtime_guard.rs"
       - "crates/modules/rustok-events-module/src/publisher.rs"
       - "crates/libs/rustok-core/src/events/transactional.rs"
@@ -35,7 +39,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        owner: [events, host]
+        owner: [events, host, host-flex]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -70,6 +74,10 @@ jobs:
             cargo tree --locked -p rustok-events-module --no-default-features --features outbox-publisher,rustok-core/test-transport-fallback -e features -i rustok-core > "$RUNNER_TEMP/mixed.txt"
             grep -F 'rustok-core feature "test-transport-fallback"' "$RUNNER_TEMP/mixed.txt"
             exact publisher::tests::selected_database_publishers_preserve_commit_and_rollback -p rustok-events-module --no-default-features --features outbox-publisher,rustok-core/test-transport-fallback --lib
+          elif [ "$OWNER" = host-flex ]; then
+            # Compile the actual optional owner composition after fixing the
+            # absent-owner feature graph. Do not select unrelated modules.
+            cargo check --locked -p rustok-server --no-default-features --features mod-flex,mod-taxonomy --lib
           else
             cargo tree --locked -p rustok-server --no-default-features -e normal,build,features --prefix none > "$RUNNER_TEMP/runtime.txt"
             if grep -E 'rustok-core feature "test-transport-fallback"|rustok-test-utils v' "$RUNNER_TEMP/runtime.txt"; then
