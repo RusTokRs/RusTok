@@ -1478,7 +1478,7 @@ overlap with the affected dependency, owner, workflow or contract files.
   mismatch, oversize refusal and redacted diagnostics. Add consumer-chosen
   RS256 claims and prove the generated key pair can sign/verify, while a
   different generated public key rejects the same signature.
-- [ ] Record targeted Actions results for the existing Axum response/RSA
+- [x] Record targeted Actions results for the existing Axum response/RSA
   cases and both new external profiles, including the prior independent
   minimal, Translation and fallback regressions and exact feature evidence.
 
@@ -1492,8 +1492,27 @@ regressions, remediation dependency/diff gates, workflow YAML/shell/Python
 syntax passed. All five independently generated manifests were resolved
 locally with Cargo metadata only: their lock subsets, adapter direct edges,
 Core fallback state, and absence of any concrete owner runtime matched the
-selected profiles. No Rust runtime tests were run locally; count and
-behavioral proof remain pending the scoped CI invocation.
+selected profiles. No Rust runtime tests were run locally; the behavioral
+proof is the exact scoped CI invocation below.
+
+Exact [run 51761855056](https://github.com/RusTokRs/RusTok/actions/runs/51761855056)
+on `e7bef34203e0e502ac285de82c71a78e5165109b` succeeded: 117 Rust
+cases passed, zero failed or ignored. The prior 104 cases were repeated;
+seven additional Axum response tests, one RSA library test, one public
+key-material test, three external mounted Axum cases and one external
+JWT signature case (including exact wrong-key rejection) passed. All five
+independent resolved Cargo profiles selected only their intended direct
+optional adapter edges (Axum, JWT's AWS-LC and PEM, Translation, or none);
+Core fallback was enabled only for the explicit fallback profile. The
+resolved lock subset and absence of concrete owner runtimes passed.
+Seven Python regressions, dependency guard, scoped formatting including
+external fixtures, all-feature library Clippy, exact checkout,
+[workflow quality](https://github.com/RusTokRs/RusTok/actions/runs/51761855015)
+and [ruleset](https://github.com/RusTokRs/RusTok/actions/runs/51761855047)
+passed. The [repository-wide formatting run](https://github.com/RusTokRs/RusTok/actions/runs/51761855055)
+reported unrelated concurrent formatting in `rustok-modules/src/settings.rs`;
+no test utility files were implicated. Full host/owner authentication,
+registry publication and module admission were not executed.
 
 ## Redacted event recorder diagnostics (2026-12-25)
 
