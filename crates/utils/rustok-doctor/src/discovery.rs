@@ -1350,7 +1350,9 @@ impl<'a> SourceReader<'a> {
 fn read_sized_blob(input: &mut dyn BufRead, size: u64) -> io::Result<Vec<u8>> {
     let capacity = usize::try_from(size).map_err(io::Error::other)?;
     let mut bytes = Vec::new();
-    bytes.try_reserve_exact(capacity).map_err(io::Error::other)?;
+    bytes
+        .try_reserve_exact(capacity)
+        .map_err(io::Error::other)?;
     input.read_to_end(&mut bytes)?;
     Ok(bytes)
 }
