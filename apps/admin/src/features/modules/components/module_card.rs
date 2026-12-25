@@ -404,7 +404,7 @@ pub fn ModuleCard(
                                                     }
                                                 }
                                             >
-                                                {move || if platform_loading.get() { tr(locale, "Queueing...", "Постановка в очередь...") } else { tr(locale, "Install", "Установить") }}
+                                                {move || if platform_loading.get() { tr(locale, "Queueing...", "Постановка в очередь...").to_string() } else { i18n.translate("modules.admission.platform_install") }}
                                             </button>
                                         }
                                     }

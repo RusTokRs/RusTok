@@ -229,9 +229,11 @@ digests and cannot change the active composition or an existing intake record.
   owner authorizer holds identity before composition/slug fences, current
   role authority afterward and the credential deadline through commit.
   Exact scoped receipt recovery does not require current registry/verifier
-  availability. Platform-wide initial admission, private registry access,
-  Admin entry surfaces, PostgreSQL concurrency proof and observed activation
-  remain open (see consolidation plan §3.2).
+  availability. Both host Admin Marketplace tabs now expose this tenant-only
+  operator review, with exact confirmation and same-scope retry receipts;
+  neither infers activation from admission. Platform-wide initial admission,
+  private registry access, live authenticated mounted verification, PostgreSQL
+  concurrency proof and observed activation remain open (see consolidation plan §3.2).
 - Activation (including governed activation) and both rollback entrypoints
   now revalidate the exact frozen transitive lock under composition and sorted
   slug fences, using recorded owner verification evidence and current

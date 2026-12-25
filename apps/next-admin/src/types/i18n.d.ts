@@ -1512,6 +1512,64 @@ export type AppMessageKey =
   | 'media.preview.loading'
   | 'media-preview-unavailable'
   | 'media.preview.unavailable'
+  | 'modules-admission-admitted'
+  | 'modules.admission.admitted'
+  | 'modules-admission-confirm'
+  | 'modules.admission.confirm'
+  | 'modules-admission-confirmation'
+  | 'modules.admission.confirmation'
+  | 'modules-admission-confirming'
+  | 'modules.admission.confirming'
+  | 'modules-admission-dependencies'
+  | 'modules.admission.dependencies'
+  | 'modules-admission-description'
+  | 'modules.admission.description'
+  | 'modules-admission-discard'
+  | 'modules.admission.discard'
+  | 'modules-admission-empty'
+  | 'modules.admission.empty'
+  | 'modules-admission-grants'
+  | 'modules.admission.grants'
+  | 'modules-admission-idempotency'
+  | 'modules.admission.idempotency'
+  | 'modules-admission-invalid'
+  | 'modules.admission.invalid'
+  | 'modules-admission-manifest'
+  | 'modules.admission.manifest'
+  | 'modules-admission-none'
+  | 'modules.admission.none'
+  | 'modules-admission-not_activation'
+  | 'modules.admission.not_activation'
+  | 'modules-admission-payload'
+  | 'modules.admission.payload'
+  | 'modules-admission-pending'
+  | 'modules.admission.pending'
+  | 'modules-admission-platform_install'
+  | 'modules.admission.platform_install'
+  | 'modules-admission-policy'
+  | 'modules.admission.policy'
+  | 'modules-admission-registration'
+  | 'modules.admission.registration'
+  | 'modules-admission-release'
+  | 'modules.admission.release'
+  | 'modules-admission-replayed'
+  | 'modules.admission.replayed'
+  | 'modules-admission-reset'
+  | 'modules.admission.reset'
+  | 'modules-admission-retry'
+  | 'modules.admission.retry'
+  | 'modules-admission-review'
+  | 'modules.admission.review'
+  | 'modules-admission-reviewing'
+  | 'modules.admission.reviewing'
+  | 'modules-admission-scope_unavailable'
+  | 'modules.admission.scope_unavailable'
+  | 'modules-admission-select'
+  | 'modules.admission.select'
+  | 'modules-admission-title'
+  | 'modules.admission.title'
+  | 'modules-admission-uncertain'
+  | 'modules.admission.uncertain'
   | 'modules-always_active'
   | 'modules.always_active'
   | 'modules-always_on'
@@ -1718,6 +1776,8 @@ export type AppMessageKey =
   | 'pages.homepages.forum'
   | 'pages-homepages-forumCategory'
   | 'pages.homepages.forumCategory'
+  | 'pages-homepages-forumLayoutInvalid'
+  | 'pages.homepages.forumLayoutInvalid'
   | 'pages-homepages-forumTopic'
   | 'pages.homepages.forumTopic'
   | 'pages-homepages-inheriting'
@@ -5486,6 +5546,64 @@ export interface AppMessageArgs {
   'media.preview.loading'?: Record<string, never>;
   'media-preview-unavailable'?: Record<string, never>;
   'media.preview.unavailable'?: Record<string, never>;
+  'modules-admission-admitted'?: Record<string, never>;
+  'modules.admission.admitted'?: Record<string, never>;
+  'modules-admission-confirm'?: Record<string, never>;
+  'modules.admission.confirm'?: Record<string, never>;
+  'modules-admission-confirmation'?: Record<string, never>;
+  'modules.admission.confirmation'?: Record<string, never>;
+  'modules-admission-confirming'?: Record<string, never>;
+  'modules.admission.confirming'?: Record<string, never>;
+  'modules-admission-dependencies'?: Record<string, never>;
+  'modules.admission.dependencies'?: Record<string, never>;
+  'modules-admission-description'?: Record<string, never>;
+  'modules.admission.description'?: Record<string, never>;
+  'modules-admission-discard'?: Record<string, never>;
+  'modules.admission.discard'?: Record<string, never>;
+  'modules-admission-empty'?: Record<string, never>;
+  'modules.admission.empty'?: Record<string, never>;
+  'modules-admission-grants'?: Record<string, never>;
+  'modules.admission.grants'?: Record<string, never>;
+  'modules-admission-idempotency'?: Record<string, never>;
+  'modules.admission.idempotency'?: Record<string, never>;
+  'modules-admission-invalid'?: Record<string, never>;
+  'modules.admission.invalid'?: Record<string, never>;
+  'modules-admission-manifest'?: Record<string, never>;
+  'modules.admission.manifest'?: Record<string, never>;
+  'modules-admission-none'?: Record<string, never>;
+  'modules.admission.none'?: Record<string, never>;
+  'modules-admission-not_activation'?: Record<string, never>;
+  'modules.admission.not_activation'?: Record<string, never>;
+  'modules-admission-payload'?: Record<string, never>;
+  'modules.admission.payload'?: Record<string, never>;
+  'modules-admission-pending'?: Record<string, never>;
+  'modules.admission.pending'?: Record<string, never>;
+  'modules-admission-platform_install'?: Record<string, never>;
+  'modules.admission.platform_install'?: Record<string, never>;
+  'modules-admission-policy'?: Record<string, never>;
+  'modules.admission.policy'?: Record<string, never>;
+  'modules-admission-registration'?: Record<string, never>;
+  'modules.admission.registration'?: Record<string, never>;
+  'modules-admission-release'?: Record<string, never>;
+  'modules.admission.release'?: Record<string, never>;
+  'modules-admission-replayed'?: Record<string, never>;
+  'modules.admission.replayed'?: Record<string, never>;
+  'modules-admission-reset'?: Record<string, never>;
+  'modules.admission.reset'?: Record<string, never>;
+  'modules-admission-retry'?: Record<string, never>;
+  'modules.admission.retry'?: Record<string, never>;
+  'modules-admission-review'?: Record<string, never>;
+  'modules.admission.review'?: Record<string, never>;
+  'modules-admission-reviewing'?: Record<string, never>;
+  'modules.admission.reviewing'?: Record<string, never>;
+  'modules-admission-scope_unavailable'?: Record<string, never>;
+  'modules.admission.scope_unavailable'?: Record<string, never>;
+  'modules-admission-select'?: Record<string, never>;
+  'modules.admission.select'?: Record<string, never>;
+  'modules-admission-title'?: Record<string, never>;
+  'modules.admission.title'?: Record<string, never>;
+  'modules-admission-uncertain'?: Record<string, never>;
+  'modules.admission.uncertain'?: Record<string, never>;
   'modules-always_active'?: Record<string, never>;
   'modules.always_active'?: Record<string, never>;
   'modules-always_on'?: Record<string, never>;
@@ -5692,6 +5810,8 @@ export interface AppMessageArgs {
   'pages.homepages.forum'?: Record<string, never>;
   'pages-homepages-forumCategory'?: Record<string, never>;
   'pages.homepages.forumCategory'?: Record<string, never>;
+  'pages-homepages-forumLayoutInvalid'?: Record<string, never>;
+  'pages.homepages.forumLayoutInvalid'?: Record<string, never>;
   'pages-homepages-forumTopic'?: Record<string, never>;
   'pages.homepages.forumTopic'?: Record<string, never>;
   'pages-homepages-inheriting'?: Record<string, never>;
@@ -9461,6 +9581,64 @@ export interface AppMessages {
   'media.preview.loading': Record<string, never>;
   'media-preview-unavailable': Record<string, never>;
   'media.preview.unavailable': Record<string, never>;
+  'modules-admission-admitted': Record<string, never>;
+  'modules.admission.admitted': Record<string, never>;
+  'modules-admission-confirm': Record<string, never>;
+  'modules.admission.confirm': Record<string, never>;
+  'modules-admission-confirmation': Record<string, never>;
+  'modules.admission.confirmation': Record<string, never>;
+  'modules-admission-confirming': Record<string, never>;
+  'modules.admission.confirming': Record<string, never>;
+  'modules-admission-dependencies': Record<string, never>;
+  'modules.admission.dependencies': Record<string, never>;
+  'modules-admission-description': Record<string, never>;
+  'modules.admission.description': Record<string, never>;
+  'modules-admission-discard': Record<string, never>;
+  'modules.admission.discard': Record<string, never>;
+  'modules-admission-empty': Record<string, never>;
+  'modules.admission.empty': Record<string, never>;
+  'modules-admission-grants': Record<string, never>;
+  'modules.admission.grants': Record<string, never>;
+  'modules-admission-idempotency': Record<string, never>;
+  'modules.admission.idempotency': Record<string, never>;
+  'modules-admission-invalid': Record<string, never>;
+  'modules.admission.invalid': Record<string, never>;
+  'modules-admission-manifest': Record<string, never>;
+  'modules.admission.manifest': Record<string, never>;
+  'modules-admission-none': Record<string, never>;
+  'modules.admission.none': Record<string, never>;
+  'modules-admission-not_activation': Record<string, never>;
+  'modules.admission.not_activation': Record<string, never>;
+  'modules-admission-payload': Record<string, never>;
+  'modules.admission.payload': Record<string, never>;
+  'modules-admission-pending': Record<string, never>;
+  'modules.admission.pending': Record<string, never>;
+  'modules-admission-platform_install': Record<string, never>;
+  'modules.admission.platform_install': Record<string, never>;
+  'modules-admission-policy': Record<string, never>;
+  'modules.admission.policy': Record<string, never>;
+  'modules-admission-registration': Record<string, never>;
+  'modules.admission.registration': Record<string, never>;
+  'modules-admission-release': Record<string, never>;
+  'modules.admission.release': Record<string, never>;
+  'modules-admission-replayed': Record<string, never>;
+  'modules.admission.replayed': Record<string, never>;
+  'modules-admission-reset': Record<string, never>;
+  'modules.admission.reset': Record<string, never>;
+  'modules-admission-retry': Record<string, never>;
+  'modules.admission.retry': Record<string, never>;
+  'modules-admission-review': Record<string, never>;
+  'modules.admission.review': Record<string, never>;
+  'modules-admission-reviewing': Record<string, never>;
+  'modules.admission.reviewing': Record<string, never>;
+  'modules-admission-scope_unavailable': Record<string, never>;
+  'modules.admission.scope_unavailable': Record<string, never>;
+  'modules-admission-select': Record<string, never>;
+  'modules.admission.select': Record<string, never>;
+  'modules-admission-title': Record<string, never>;
+  'modules.admission.title': Record<string, never>;
+  'modules-admission-uncertain': Record<string, never>;
+  'modules.admission.uncertain': Record<string, never>;
   'modules-always_active': Record<string, never>;
   'modules.always_active': Record<string, never>;
   'modules-always_on': Record<string, never>;
@@ -9667,6 +9845,8 @@ export interface AppMessages {
   'pages.homepages.forum': Record<string, never>;
   'pages-homepages-forumCategory': Record<string, never>;
   'pages.homepages.forumCategory': Record<string, never>;
+  'pages-homepages-forumLayoutInvalid': Record<string, never>;
+  'pages.homepages.forumLayoutInvalid': Record<string, never>;
   'pages-homepages-forumTopic': Record<string, never>;
   'pages.homepages.forumTopic': Record<string, never>;
   'pages-homepages-inheriting': Record<string, never>;

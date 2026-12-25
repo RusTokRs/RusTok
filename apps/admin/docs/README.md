@@ -274,6 +274,18 @@ not implement a separate environment or URL normalization policy.
   The checkbox belongs to build/module selection, stays independent of presets,
   and resets to off on entering Production. A changed checkbox invalidates
   preflight; applying a stale plan is refused.
+- The Marketplace tab contains a separate tenant artifact admission workspace:
+  select a non-yanked Optional registry release, review exact manifest/payload
+  and dependency identities, approved capability names and trust/capability/grant
+  revisions, then explicitly confirm. Shared `rustok-api` REST DTOs flow through
+  native SSR/hydrate server functions (fixed backend routes, bearer/tenant
+  context, no redirect) or standalone CSR bearer REST (no cookies, cache or
+  redirects). The mounted scope invalidates previous-auth results. Confirmation
+  shares the workspace write lock and triggers owner reconciliation. Unknown
+  outcomes and pending permission registration retain the exact digest/UUID for
+  manual retry during the same scope; navigating tabs preserves the review.
+  No persistent retry journal or automatic retry is introduced. A receipt
+  does not change platform composition, activate a module or grant a role.
 - For `module-system` purposes, `/modules` exposes native install, removal and upgrade candidate preparation with progress feedback. Queueing or successful compilation does not prove deployment; verified release admission and observed rollout are separate owner operations.
 - Host-owned `/modules` governance UI does not hold local policy heuristics: `registryLifecycle` remains a summary/read-model, but actor-agnostic `governanceActions` there are now limited to release-management hints (`owner-transfer`, `yank`), and the authoritative request-level contract for interactive governance is read by a separate bearer-auth fetch to `GET /v2/catalog/publish/{request_id}`; `reason` / `reason_code` and request-level availability are taken only from this status. Reject, request-changes, hold and resume require a matching positive reviewed status revision and send it unchanged with an explicit idempotency key; same-scope, same-command retries retain the key, and rejection confirmation is bound to the exact revision and input. Mismatched/uncertain review receipts trigger an owner refresh, and stale auth/tenant replies are not published. Validation uses the same exact scoped status and receipt checks, submits the reviewed revision and explicit retry intent with its retained UUID, and exposes retry only when the owner permits it. Approval also forwards the exact owner-reviewed revision, displayed effective publisher identity and retained UUID with required override fields only, and checks scoped receipt identity. Only an independent platform reviewer is offered approval. Release yank/unyank and owner transfer likewise submit the reviewed lifecycle revision with their exact retained UUID, bind destructive confirmation to revision and payload, and verify outcome identity under the original credential scope.
 - `/modules` reads the typed registry audit payload only: `stage_key`, nested `owner_transition`, structured principal objects, and the current lifecycle/event read-side fields.

@@ -1069,9 +1069,11 @@ and authorized installer factory are wired into the tenant server REST
 preview/confirm. That host requires an exact deployment-approved release
 policy and OCI host allowlist, denies reserved native roots and dependencies,
 and binds current direct-session/RBAC authority into the owner transaction
-and receipt recovery. Platform-wide initial admission, private registry
-credential-broker composition, live rollout/PG proof and both Admin initial
-admission surfaces remain pending.
+and receipt recovery. Both host Admin Marketplace tabs consume the shared
+browser-safe REST contract, freeze the exact reviewed confirmation and retry
+the same UUID for uncertain outcomes or pending permission registration.
+Platform-wide initial admission, private registry credential-broker
+composition, real authenticated mounted OCI/PG/rollout proof remain pending.
 Every required artifact must match the policy's installation/graph/capability
 facts and active observed assignment on the same node and reconciliation
 revision. The owner checks the observed-head revision before and after the

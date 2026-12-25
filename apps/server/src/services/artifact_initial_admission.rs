@@ -2,7 +2,13 @@
 //! No caller supplies OCI egress, verifier policy, or sandbox grants.
 use std::{collections::BTreeSet, sync::Arc};
 
-use rustok_api::{AuthContext, AuthPrincipalContext};
+use rustok_api::{
+    AuthContext, AuthPrincipalContext,
+    module_marketplace::{
+        ArtifactAdmissionConfirmation, ArtifactAdmissionDependencyView,
+        ArtifactAdmissionPreviewView, ArtifactAdmissionReceiptView,
+    },
+};
 use rustok_modules::{
     ArtifactAdmissionCommand, ArtifactAdmissionReceiptRequest, ArtifactAdmissionResult,
     ArtifactInitialAdmissionAuthorizer, ControlPlaneInfrastructure, ModuleCommandContext,
@@ -13,8 +19,7 @@ use rustok_rbac::RbacArtifactPermissionCatalog;
 use rustok_sandbox::{CapabilityGrant, SandboxLimits, SandboxPolicy};
 use rustok_verification_transport::GrpcTrustVerifier;
 use rustok_worker_transport::MutualTlsClientConfig;
-use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
+use serde::Deserialize;
 use uuid::Uuid;
 
 use crate::{
@@ -407,30 +412,6 @@ async fn prepare(
     Ok((command, payload_digest, trust))
 }
 
-#[derive(Debug, Serialize, ToSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct ArtifactAdmissionPreviewView {
-    pub slug: String,
-    pub version: String,
-    pub manifest_digest: String,
-    pub payload_digest: String,
-    pub confirmation_digest: String,
-    pub dependencies: Vec<ArtifactAdmissionDependencyView>,
-    pub granted_capabilities: Vec<String>,
-    pub trust_policy_revision: String,
-    pub capability_policy_revision: String,
-    pub capability_grant_revision: String,
-}
-
-#[derive(Debug, Serialize, ToSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct ArtifactAdmissionDependencyView {
-    pub slug: String,
-    pub version: String,
-    pub manifest_digest: String,
-    pub payload_digest: String,
-}
-
 pub async fn preview(
     ctx: &ServerRuntimeContext,
     tenant_id: Uuid,
@@ -485,30 +466,11 @@ pub async fn preview(
     })
 }
 
-#[derive(Debug, Deserialize, ToSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ArtifactAdmissionConfirmation {
-    pub slug: String,
-    pub version: String,
-    pub confirmation_digest: String,
-    pub idempotency_key: Uuid,
-}
-
-#[derive(Debug, Serialize, ToSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct ArtifactAdmissionReceiptView {
-    pub installation_id: Uuid,
-    pub created: bool,
-    pub permission_registration: String,
-}
-
-impl From<ArtifactAdmissionResult> for ArtifactAdmissionReceiptView {
-    fn from(result: ArtifactAdmissionResult) -> Self {
-        Self {
-            installation_id: result.installation_id,
-            created: result.created,
-            permission_registration: result.permission_registration.as_str().into(),
-        }
+fn receipt_view(result: ArtifactAdmissionResult) -> ArtifactAdmissionReceiptView {
+    ArtifactAdmissionReceiptView {
+        installation_id: result.installation_id,
+        created: result.created,
+        permission_registration: result.permission_registration.as_str().into(),
     }
 }
 
@@ -548,7 +510,7 @@ pub async fn confirm(
         .await
         .map_err(map_owner_error)?
     {
-        return Ok(receipt.into());
+        return Ok(receipt_view(receipt));
     }
     let config = configured(ctx)?;
     let (command, _, trust) = prepare(
@@ -588,11 +550,9 @@ pub async fn confirm(
         registrar,
         authorizer,
     );
-    Ok(installer
-        .admit(command)
-        .await
-        .map_err(map_owner_error)?
-        .into())
+    Ok(receipt_view(
+        installer.admit(command).await.map_err(map_owner_error)?,
+    ))
 }
 
 #[cfg(test)]

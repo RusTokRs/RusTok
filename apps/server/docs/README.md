@@ -3698,8 +3698,10 @@ under the no-default-feature server profile. The server explicitly enables
 the Modules OCI adapter; no workspace-wide tests were run.
 
 This is a tenant-scoped REST operator entry, not a platform-composition
-mutation. Platform-wide admission, private registry credential-broker
-composition, both marketplace Admin entry surfaces, current-policy
+mutation. Both Admin Marketplace tabs consume its shared
+`rustok_api::module_marketplace` browser DTOs and explicit reviewed
+confirmation. Platform-wide admission, private registry credential-broker
+composition, current-policy
 activation/recovery authorization and fleet PostgreSQL/real mounted OCI
 verification remain open. Timeout/transport loss does not prove that a
 commit failed; retry the original confirmation/key. No production rollout

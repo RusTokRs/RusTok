@@ -1689,10 +1689,17 @@ rollback without relying on workspace source composition.
   binds the semantic admission command; the direct credential and role
   authorization is retained and rechecked through the owner commit. Scoped
   exact receipt recovery precedes mutable catalog/OCI/verifier configuration.
+- [x] Mount the tenant artifact admission workspace in the Marketplace tab
+  of both host Admins. Consume the same typed preview/confirm REST contract;
+  display the exact release, manifest/payload and dependency identities,
+  grant names and policy revisions before explicit confirmation. Preserve
+  the reviewed command and UUID across same-scope manual retries, including
+  pending permission registration. Clear previous-scope results and distinguish
+  admission receipts from native candidate builds and activation.
 - [ ] Deliver platform-wide and private authenticated registry initial
-  admission, both marketplace Admin operator entry surfaces, live mounted
-  OCI/verifier/RBAC/CAS and PostgreSQL lock/race evidence. Prove observed
-  activation before claiming production readiness.
+  admission, live mounted OCI/verifier/RBAC/CAS and PostgreSQL lock/race
+  evidence. Prove observed activation before claiming production readiness.
+  Real authenticated browser/worker/storage end-to-end proof remains pending.
 - [x] Revalidate the exact admitted graph before plain/governed activation and
   both direct and operation-selected rollback. Acquire the active composition
   fence and the root/closure slug fences in canonical order; re-read target

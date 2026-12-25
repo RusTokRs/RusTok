@@ -1,3 +1,4 @@
+use super::artifact_admission_panel::ArtifactAdmissionPanel;
 use super::composition_dependency_dialog::{
     CompositionChange, CompositionDependencyDialog, PendingCompositionChange,
 };
@@ -950,8 +951,10 @@ pub fn ModulesList(
     let orchestration_pending = RwSignal::new(false);
     // These callbacks share both the workspace projection and the form feedback.
     // Serialize their admission synchronously, not via the rendered disabled state.
+    let admission_busy = RwSignal::new(false);
     let mutation_busy = Signal::derive(move || {
-        loading_slug.get().is_some()
+        admission_busy.get()
+            || loading_slug.get().is_some()
             || platform_loading_slug.get().is_some()
             || settings_loading_slug.get().is_some()
             || recovery_action_operation_id.get().is_some()
@@ -1129,6 +1132,21 @@ pub fn ModulesList(
                 orchestration_pending.set(false);
             });
         };
+
+    let on_admission_settled = Callback::new(move |()| {
+        let token_value = token.get_untracked();
+        let tenant_value = tenant.get_untracked();
+        if refresh_scope_current(&token_value, &tenant_value) {
+            tenant_reconciliation_required.set(true);
+            refresh_orchestration_state(
+                token_value,
+                tenant_value,
+                applied_catalog_filters.get_untracked(),
+                true,
+            );
+            refresh_transition_state();
+        }
+    });
 
     let transition_action_blocked = Signal::derive(move || {
         mutation_blocked.get()
@@ -3121,6 +3139,7 @@ pub fn ModulesList(
                         </div>
                     </div>
                 </Show>
+                <ArtifactAdmissionPanel catalog=Signal::derive(marketplace_modules) visible=Signal::derive(move || selected_tab.get() == ModulesTab::Marketplace) blocked=mutation_busy confirm_busy=admission_busy on_settled=on_admission_settled />
                 <Show when=move || selected_tab.get() == ModulesTab::Marketplace>
                     <div class="space-y-6">
                         <div class="rounded-xl border border-border bg-card p-6 shadow-sm"><div class="space-y-2"><h3 class="text-base font-semibold text-card-foreground">"Catalog workspace"</h3><p class="text-sm text-muted-foreground">"Modules here are known to the platform registry but not yet present in modules.toml."</p></div></div>

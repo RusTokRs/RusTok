@@ -10,6 +10,59 @@
 
 use serde::{Deserialize, Serialize};
 
+/// The operator selects only an exact catalog release; all authority is supplied
+/// by the host, not this request.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ArtifactAdmissionPreviewRequest {
+    pub slug: String,
+    pub version: String,
+}
+
+/// Browser-safe reviewed admission. Successful review does not authorize serving.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ArtifactAdmissionPreviewView {
+    pub slug: String,
+    pub version: String,
+    pub manifest_digest: String,
+    pub payload_digest: String,
+    pub confirmation_digest: String,
+    pub dependencies: Vec<ArtifactAdmissionDependencyView>,
+    pub granted_capabilities: Vec<String>,
+    pub trust_policy_revision: String,
+    pub capability_policy_revision: String,
+    pub capability_grant_revision: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ArtifactAdmissionDependencyView {
+    pub slug: String,
+    pub version: String,
+    pub manifest_digest: String,
+    pub payload_digest: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ArtifactAdmissionConfirmation {
+    pub slug: String,
+    pub version: String,
+    pub confirmation_digest: String,
+    #[schema(value_type = String, format = "uuid")]
+    pub idempotency_key: uuid::Uuid,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ArtifactAdmissionReceiptView {
+    #[schema(value_type = String, format = "uuid")]
+    pub installation_id: uuid::Uuid,
+    pub created: bool,
+    pub permission_registration: String,
+}
+
 /// Current operator-visible state for one configured federated module registry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -445,6 +498,50 @@ mod tests {
             "Artifact contract validation passed."
         );
         assert!(encoded.get("automated_checks").is_none());
+    }
+
+    #[test]
+    fn artifact_admission_requests_and_receipts_keep_exact_browser_wire_contract() {
+        let selection = ArtifactAdmissionPreviewRequest {
+            slug: "external".into(),
+            version: "1.0.0".into(),
+        };
+        let key = uuid::Uuid::new_v4();
+        let command = ArtifactAdmissionConfirmation {
+            slug: selection.slug.clone(),
+            version: selection.version.clone(),
+            confirmation_digest: format!("sha256:{}", "a".repeat(64)),
+            idempotency_key: key,
+        };
+        let mut encoded = serde_json::to_value(&command).unwrap();
+        assert_eq!(encoded["idempotencyKey"], key.to_string());
+        assert_eq!(encoded["confirmationDigest"], command.confirmation_digest);
+        assert_eq!(
+            serde_json::from_value::<ArtifactAdmissionConfirmation>(encoded.clone()).unwrap(),
+            command
+        );
+        for field in ["tenantId", "registry", "grants", "scope"] {
+            encoded[field] = serde_json::json!("untrusted");
+            assert!(
+                serde_json::from_value::<ArtifactAdmissionConfirmation>(encoded.clone()).is_err()
+            );
+            let mut preview = serde_json::to_value(&selection).unwrap();
+            preview[field] = serde_json::json!("untrusted");
+            assert!(serde_json::from_value::<ArtifactAdmissionPreviewRequest>(preview).is_err());
+            encoded.as_object_mut().unwrap().remove(field);
+        }
+        let receipt = ArtifactAdmissionReceiptView {
+            installation_id: key,
+            created: false,
+            permission_registration: "pending".into(),
+        };
+        let encoded = serde_json::to_value(&receipt).unwrap();
+        assert_eq!(encoded["installationId"], key.to_string());
+        assert_eq!(encoded["permissionRegistration"], "pending");
+        assert_eq!(
+            serde_json::from_value::<ArtifactAdmissionReceiptView>(encoded).unwrap(),
+            receipt
+        );
     }
 
     #[test]
