@@ -1207,41 +1207,40 @@ fn resolve_package<'a>(
     name: &str,
 ) -> Result<&'a PathBuf, String> {
     const MAX_EXAMPLES: usize = 10;
-    let prefixed = format!("rustok-{name}");
     for exact in [true, false] {
         let mut count = 0;
-        let mut examples = Vec::new();
+        let mut examples = [None; MAX_EXAMPLES];
         for (path, package) in packages {
             let matched = if exact {
-                package == name || package == &prefixed
+                package == name || package.strip_prefix("rustok-") == Some(name)
             } else {
                 package.contains(name)
             };
             if matched {
-                count += 1;
-                if examples.len() < MAX_EXAMPLES {
-                    examples.push(path);
+                if count < MAX_EXAMPLES {
+                    examples[count] = Some(path);
                 }
+                count += 1;
             }
         }
-        match count {
-            0 => continue,
-            1 => return Ok(examples[0]),
-            _ => {
-                let paths = examples
-                    .iter()
-                    .map(|path| path.display().to_string())
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                let more = count - examples.len();
-                let suffix = if more > 0 {
-                    format!(", ... ({more} more)")
-                } else {
-                    String::new()
-                };
-                return Err(format!("Ambiguous crate '{name}': {paths}{suffix}"));
-            }
+        let Some(first) = examples[0] else {
+            continue;
+        };
+        if count == 1 {
+            return Ok(first);
         }
+        let mut message = format!("Ambiguous crate '{name}': ");
+        for (index, path) in examples.into_iter().flatten().enumerate() {
+            if index != 0 {
+                message.push_str(", ");
+            }
+            message.push_str(&path.to_string_lossy());
+        }
+        if count > MAX_EXAMPLES {
+            let more = count - MAX_EXAMPLES;
+            message.push_str(&format!(", ... ({more} more)"));
+        }
+        return Err(message);
     }
     Err(format!("Could not find crate '{name}'"))
 }
@@ -2228,6 +2227,32 @@ mod tests {
         assert_eq!(
             resolve_package(&packages, "missing").unwrap_err(),
             "Could not find crate 'missing'"
+        );
+        assert_eq!(
+            resolve_package(&packages, "rustok-example").unwrap(),
+            Path::new("candidate-11")
+        );
+        let exactly_ten: BTreeMap<_, _> = (0..10)
+            .map(|index| {
+                (
+                    PathBuf::from(format!("p{index}")),
+                    format!("rustok-unique-{index}"),
+                )
+            })
+            .collect();
+        assert_eq!(
+            resolve_package(&exactly_ten, "unique").unwrap_err(),
+            "Ambiguous crate 'unique': p0, p1, p2, p3, p4, p5, p6, p7, p8, p9"
+        );
+        let prefixed = BTreeMap::from([
+            (PathBuf::from("a"), "rustok-é".to_owned()),
+            (PathBuf::from("b"), "rustok-rustok-é".to_owned()),
+            (PathBuf::from("c"), "other-é".to_owned()),
+        ]);
+        assert_eq!(resolve_package(&prefixed, "é").unwrap(), Path::new("a"));
+        assert_eq!(
+            resolve_package(&prefixed, "rustok-é").unwrap_err(),
+            "Ambiguous crate 'rustok-é': a, b"
         );
     }
 
