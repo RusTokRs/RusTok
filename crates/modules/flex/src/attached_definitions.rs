@@ -221,15 +221,17 @@ impl FieldDefinitionService for GenericAttachedFieldDefinitionService {
         db: &DatabaseConnection,
         tenant_id: Uuid,
     ) -> Result<Vec<FieldDefinitionView>, FlexError> {
-        Entity::find()
+        let rows = Entity::find()
             .filter(Column::TenantId.eq(tenant_id))
             .filter(Column::EntityType.eq(self.entity_type))
             .order_by_asc(Column::Position)
             .order_by_asc(Column::FieldKey)
+            .limit((crate::registry::MAX_TOTAL_ATTACHED_FIELDS + 1) as u64)
             .all(db)
             .await
-            .map_err(database_error)
-            .map(|rows| rows.iter().map(FieldDefinitionView::from_source).collect())
+            .map_err(database_error)?;
+        crate::registry::validate_field_definition_total_read(self.entity_type, rows.len())?;
+        Ok(rows.iter().map(FieldDefinitionView::from_source).collect())
     }
 
     async fn list_active(
@@ -269,7 +271,8 @@ impl FieldDefinitionService for GenericAttachedFieldDefinitionService {
         let query = Entity::find()
             .filter(Column::TenantId.eq(tenant_id))
             .filter(Column::EntityType.eq(self.entity_type))
-            .order_by_asc(Column::Id);
+            .order_by_asc(Column::Id)
+            .limit((crate::registry::MAX_TOTAL_ATTACHED_FIELDS + 1) as u64);
         let definitions = match db.get_database_backend() {
             sea_orm::DatabaseBackend::Postgres | sea_orm::DatabaseBackend::MySql => {
                 query.lock_exclusive().all(&txn).await
@@ -277,6 +280,7 @@ impl FieldDefinitionService for GenericAttachedFieldDefinitionService {
             _ => query.all(&txn).await,
         }
         .map_err(database_error)?;
+        crate::registry::validate_field_definition_total_read(self.entity_type, definitions.len())?;
         let existing_ids = definitions
             .iter()
             .map(|definition| definition.id)
@@ -310,7 +314,7 @@ impl FieldDefinitionService for GenericAttachedFieldDefinitionService {
         actor_id: Option<Uuid>,
         input: CreateFieldDefinitionCommand,
     ) -> Result<(FieldDefinitionView, EventEnvelope), FlexError> {
-        crate::registry::validate_field_definition_key(&input.field_key)?;
+        crate::registry::validate_attached_definition_create(&input)?;
         let txn = self
             .write_admission
             .begin(db, tenant_id, self.entity_type)
@@ -339,6 +343,17 @@ impl FieldDefinitionService for GenericAttachedFieldDefinitionService {
             MAX_GENERIC_ATTACHED_FIELDS_PER_TENANT,
         )?;
 
+        let total_count = Entity::find()
+            .filter(Column::TenantId.eq(tenant_id))
+            .filter(Column::EntityType.eq(self.entity_type))
+            .count(&txn)
+            .await
+            .map_err(database_error)?;
+        crate::registry::validate_field_definition_capacity(
+            self.entity_type,
+            total_count,
+            crate::registry::MAX_TOTAL_ATTACHED_FIELDS,
+        )?;
         let field_type = field_definition_type_name(input.field_type);
         let now = Utc::now().fixed_offset();
         let field_key = input.field_key.clone();
@@ -408,6 +423,7 @@ impl FieldDefinitionService for GenericAttachedFieldDefinitionService {
             .find_scoped_for_update(&txn, tenant_id, id)
             .await?
             .ok_or(FlexError::NotFound(id))?;
+        crate::registry::validate_attached_definition_update(&row, &input)?;
         if input.is_active == Some(true) && !row.is_active {
             let count = Entity::find()
                 .filter(Column::TenantId.eq(tenant_id))

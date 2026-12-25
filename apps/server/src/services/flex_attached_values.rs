@@ -173,6 +173,12 @@ impl FlexAttachedValuesService {
                 let schema = UserFieldService::get_schema(&txn, tenant_id)
                     .await
                     .map_err(map_flex_host_error)?;
+                if let Some(payload) = &payload {
+                    rustok_core::field_schema::attached_values::validate_explicit_field_patch(
+                        &schema, payload,
+                    )
+                    .map_err(map_flex_host_error)?;
+                }
                 let prepared = rustok_auth::user_flex::prepare_update_in_tx(
                     &txn,
                     donor_values,

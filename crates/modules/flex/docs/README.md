@@ -370,12 +370,15 @@ pub fn json_field_contains(column, key: &str, value: serde_json::Value) -> Condi
 
 | Guardrail | Value | Status | Where checked |
 |-----------|-------|--------|---------------|
+| Max active attached fields / total definitions (including archived) | **50 / 500** per tenant and donor | ✅ implemented | same generation-fenced admission for generic and historical definitions; bounded list/reorder, overflow is an error |
 | Max standalone fields per schema | **50** | ✅ implemented for standalone | `validate_create_schema_command()` / `validate_update_schema_command()` before adapter/service layer |
 | Standalone schema slug length | **64** chars | ✅ implemented for standalone | `validate_create_schema_command()` before writing to `flex_schemas.slug VARCHAR(64)` |
 | Standalone schema name length | **255** chars | ✅ implemented for standalone | create/update validators before writing to `flex_schema_translations.name VARCHAR(255)` |
 | Standalone entry relation type length | **64** chars | ✅ implemented for standalone | `validate_create_entry_command()` before writing to `flex_entries.entity_type VARCHAR(64)` |
 | Standalone entry status format and length | `^[a-z][a-z0-9_]*$`, **32** chars | ✅ implemented for standalone | create/update entry validators before writing to `flex_entries.status VARCHAR(32)` |
-| Max nesting depth (`FieldType::Json`) | **2** | ✅ implemented | `validate_field_value()` |
+| Max nesting depth (`FieldType::Json`) | **2 object levels** | ✅ implemented | `validate_field_value()` |
+| Decoded Flex data budget | **1 MiB per payload, 256 KiB per field, 4,096 JSON nodes, depth 16** | ✅ implemented | shared `validate_value_payload()` / field budget, before merge and after defaults |
+| Definition budgets | **1,024 bytes regex, 256 KiB regex compiled/DFA budget; 256 select options; 128 locales/map, 4 KiB/string, 256 KiB localized definition text** | ✅ implemented | shared `validate_definition_shape()` |
 | Validation on write | **Strict** | ✅ implemented | `CustomFieldsSchema::validate()` |
 | `field_key` format | `^[a-z][a-z0-9_]{0,127}$` | ✅ implemented | `is_valid_field_key()` |
 | Locale key format | BCP 47 short | ✅ implemented | `is_valid_locale_key()` |
@@ -399,7 +402,66 @@ For `FieldType::Json`, only JSON object levels `{…}` are counted. Arrays `[…
 **Why Variant A:** the pattern `{"items": [{"id":1}]}` appears constantly in any CMS. When counting arrays it would give depth=3 and be blocked without benefit. Variant A with limit 2 specifically prohibits triple object nesting.
 
 **Implementation:** `json_object_depth()` + `MAX_JSON_NESTING_DEPTH = 2` in `rustok-core/src/field_schema.rs`.
+The independent resource budget counts **both arrays and objects** for total depth
+(and all keys/values for size/node limits); transparent arrays cannot circumvent it.
+Budget bytes are decoded UTF-8 key/string lengths plus a fixed 16-byte charge per
+JSON value, not the wire body length. Transport/body limits remain separate.
+Mixed donor metadata is split before Flex validation; unrelated owner metadata is
+still governed by its owner.
 **Error:** `FieldErrorCode::NestingTooDeep` with current depth and limit in message.
+
+### 5.2 Common definition and value admission
+
+All create/update paths (generic attached, historical attached and standalone)
+use the same pure `rustok-core::field_schema::validate_definition_shape`.
+Validation includes normalized localized labels/descriptions/error messages,
+finite ordered and type-compatible constraints, bounded valid regex, unique
+machine-readable select option values, nonnegative position, and a valid default
+even on an archived definition. The merged candidate is checked under the schema
+generation/row lock, before persistence or event emission. Active definitions from
+storage/selected providers undergo the same semantic validation; malformed legacy
+rows fail closed rather than silently losing constraints. Historical definitions can
+be deactivated or repaired under the normal mutation guard; migration is required
+for changes that reinterpret persisted values.
+
+Value payloads are objects, including when no Flex fields are active. Explicit
+scalar/array/null payloads fail; absence of a patch remains distinct from null.
+Non-null fields must match their declared type. Multi-select is a set; duplicate
+values cannot satisfy a minimum count. URLs are absolute HTTP(S) links with a host
+and no embedded credentials (not permission to fetch arbitrary URLs). Dates use
+canonical YYYY-MM-DD. DateTime retains both documented local naive ISO datetime
+and offset-bearing RFC 3339 forms; callers requiring an instant must use the
+offset-bearing form. Integer JSON tokens support i64; floating tokens must be
+integral and within the exact interoperable integer range ±(2^53−1). Decimal
+remains f64 for general numeric extension data, not an exact monetary amount.
+
+### 5.3 Non-destructive schema evolution
+
+The normal attached edit path cannot change field key, type or localized/shared
+storage identity, remove/rename select values, add/change a regex, or narrow an
+existing min/max constraint without explicit owner migration proof. Labels,
+descriptions, position, widening/removal of restrictions and new select options
+remain editable. Making an existing field required (or reactivating a required
+field) needs a valid non-null default; it is applied on subsequent exact-locale
+writes, never copied from a different locale. A newly defined attached required
+field deliberately requires a value on subsequent writes; introduce it as optional
+first if existing donors have not been prepared. A standalone schema can be
+redesigned freely while it is proven empty under its schema lock; once entries
+exist, retain definitions, deactivate instead of removing them, and add required
+fields only with a valid default. Inactive standalone schemas reject entry writes.
+
+Ordinary attached and standalone patches use the same bounded exact-locale
+merge and preserve archived shared and localized values in their original
+storage scope, including while all definitions are temporarily inactive. An
+explicit Flex patch cannot write an unknown or inactive field on any registered
+owner's Flex update path. Historical mixed metadata preserves unrelated owner content and
+continues to use its existing owner admission law. Deactivation is not deletion;
+hard-deletion and explicit cleanup remain separate authorized lifecycle operations.
+The compatibility adapter can still read/migrate previously stored legacy inline
+localized values; normal definition edits no longer trigger an implicit scope move.
+No automatic cross-owner data rewrite is attempted. A controlled migration/backfill
+contract for deliberately incompatible evolution is a follow-up, not an implicit
+relaxation of the validation policy.
 
 ---
 

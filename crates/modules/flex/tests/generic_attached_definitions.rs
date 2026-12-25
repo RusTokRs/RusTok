@@ -243,6 +243,7 @@ async fn generic_definition_mutations_persist_the_returned_envelope_identity() {
             created.id,
             UpdateFieldDefinitionCommand {
                 is_required: Some(true),
+                default_value: Some(serde_json::json!("default")),
                 ..Default::default()
             },
         )
@@ -301,6 +302,7 @@ async fn generic_definition_mutations_roll_back_when_outbox_is_unavailable() {
                 created.id,
                 UpdateFieldDefinitionCommand {
                     is_required: Some(true),
+                    default_value: Some(serde_json::json!("default")),
                     ..Default::default()
                 },
             )
@@ -419,3 +421,88 @@ async fn generic_reactivation_obeys_same_capacity_and_scope_as_creation() {
 }
 
 const TAXONOMY_CATEGORY_ENTITY_TYPE: &str = "taxonomy.category";
+
+#[tokio::test]
+async fn generic_definition_rejects_bad_create_and_incompatible_update_atomically() {
+    use rustok_core::field_schema::ValidationRule;
+    use serde_json::json;
+    let db = setup().await;
+    let tenant = Uuid::new_v4();
+    let service = GenericAttachedFieldDefinitionService::new(
+        TAXONOMY_CATEGORY_ENTITY_TYPE,
+        Arc::new(OutboxTransport::new(db.clone())),
+    );
+    let mut invalid = create_command("invalid", false);
+    invalid.field_type = FieldType::Select;
+    assert!(service.create(&db, tenant, None, invalid).await.is_err());
+    let mut input = create_command("safe", true);
+    input.default_value = Some(json!("original"));
+    input.validation = Some(ValidationRule {
+        min: Some(2.0),
+        ..Default::default()
+    });
+    let (created, _) = service.create(&db, tenant, None, input).await.unwrap();
+    for patch in [
+        UpdateFieldDefinitionCommand {
+            is_localized: Some(false),
+            ..Default::default()
+        },
+        UpdateFieldDefinitionCommand {
+            default_value: Some(json!(42)),
+            ..Default::default()
+        },
+        UpdateFieldDefinitionCommand {
+            validation: Some(ValidationRule {
+                min: Some(9.0),
+                ..Default::default()
+            }),
+            ..Default::default()
+        },
+    ] {
+        assert!(
+            service
+                .update(&db, tenant, None, created.id, patch)
+                .await
+                .is_err()
+        );
+    }
+    let rows = service.list_all(&db, tenant).await.unwrap();
+    assert_eq!(rows.len(), 1);
+    assert!(rows[0].is_localized);
+    assert_eq!(rows[0].default_value, Some(json!("original")));
+    assert_eq!(
+        rustok_outbox::entity::Entity::find()
+            .count(&db)
+            .await
+            .unwrap(),
+        1
+    );
+    let (updated, _) = service
+        .update(
+            &db,
+            tenant,
+            None,
+            created.id,
+            UpdateFieldDefinitionCommand {
+                label: Some(HashMap::from([
+                    ("en".into(), "Label".into()),
+                    ("fr".into(), "Libellé".into()),
+                ])),
+                validation: Some(ValidationRule {
+                    min: Some(1.0),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(updated.label, json!({"en":"Label","fr":"Libellé"}));
+    assert_eq!(
+        rustok_outbox::entity::Entity::find()
+            .count(&db)
+            .await
+            .unwrap(),
+        2
+    );
+}

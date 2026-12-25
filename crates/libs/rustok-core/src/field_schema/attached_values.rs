@@ -7,7 +7,7 @@ use rustok_api::{
 };
 use serde_json::{Map, Value};
 
-use super::{CustomFieldsSchema, FieldDefinition, FlexError};
+use super::{CustomFieldsSchema, FieldDefinition, FlexError, validate_value_payload};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct PreparedAttachedValuesWrite {
@@ -117,6 +117,7 @@ pub fn prepare_donor_attached_values_create(
     donor_payload: &Value,
     locale: &str,
 ) -> Result<PreparedAttachedValuesWrite, FlexError> {
+    require_object(donor_payload)?;
     let (reserved, flex_payload) = split_donor_metadata(&schema, donor_payload);
     let mut prepared =
         prepare_attached_values_create(schema, Some(Value::Object(flex_payload)), locale)?;
@@ -132,6 +133,10 @@ pub fn prepare_donor_attached_values_update_from_values(
     existing_localized: Value,
     donor_patch: Option<&Value>,
 ) -> Result<PreparedAttachedValuesWrite, FlexError> {
+    require_object(existing_donor_metadata)?;
+    if let Some(patch) = donor_patch {
+        require_object(patch)?;
+    }
     let (existing_reserved, existing_flex) = split_donor_metadata(&schema, existing_donor_metadata);
     let (reserved_patch, flex_patch) = match donor_patch {
         Some(patch) => {
@@ -265,6 +270,26 @@ fn resolve_localized_values(
     )
 }
 
+/// Explicit Flex patches accept only currently active keys. Mixed donor metadata
+/// must be split first, so owner-owned operational keys are not rejected.
+pub fn validate_explicit_field_patch(
+    schema: &CustomFieldsSchema,
+    payload: &Value,
+) -> Result<(), FlexError> {
+    validate_payload(payload)?;
+    let active = schema.active_definitions();
+    if payload.as_object().is_some_and(|values| {
+        values
+            .keys()
+            .any(|key| !active.iter().any(|field| field.field_key == *key))
+    }) {
+        return Err(FlexError::InvalidFieldKey(
+            "custom field is not in the active schema".into(),
+        ));
+    }
+    Ok(())
+}
+
 fn prepare_write(
     schema: CustomFieldsSchema,
     payload: Option<Value>,
@@ -272,9 +297,25 @@ fn prepare_write(
     existing_localized: Value,
     locale: &str,
 ) -> Result<PreparedAttachedValuesWrite, FlexError> {
-    if schema.active_definitions().is_empty() {
+    let locale = canonical_locale(locale)?;
+    let has_active_fields = !schema.active_definitions().is_empty();
+    if let Some(payload) = &payload {
+        if has_active_fields {
+            validate_explicit_field_patch(&schema, payload)?;
+        } else {
+            validate_payload(payload)?;
+        }
+    }
+    // Persisted non-objects must never be silently converted to empty objects.
+    require_object(&existing_metadata)?;
+    require_object(&existing_localized)?;
+    if !has_active_fields {
+        let mut shared = object_map(Some(&existing_metadata));
+        let has_patch = payload.is_some();
+        merge_patch(&mut shared, object_map(payload.as_ref()));
+        let metadata = (has_patch || !shared.is_empty()).then_some(Value::Object(shared));
         return Ok(PreparedAttachedValuesWrite {
-            metadata: payload,
+            metadata,
             localized_values: None,
             locale: None,
         });
@@ -290,11 +331,29 @@ fn prepare_write(
     let (mut shared_values, legacy_localized) =
         split_by_locale(object_map(Some(&existing_metadata)), &localized_keys);
     let mut localized_values = object_map(Some(&existing_localized));
+    let active_keys: HashSet<_> = shared_definitions
+        .iter()
+        .chain(localized_definitions.iter())
+        .map(|field| field.field_key.clone())
+        .collect();
+    // Unknown/inactive persisted keys retain their original storage scope. They
+    // are not revalidated or accepted as Flex patches; only an explicit cleanup
+    // can remove them. This also protects temporary schema deactivation.
+    let retained_shared: Map<_, _> = shared_values
+        .iter()
+        .filter(|(key, _)| !active_keys.contains(key.as_str()))
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect();
+    let retained_localized: Map<_, _> = localized_values
+        .iter()
+        .filter(|(key, _)| !active_keys.contains(key.as_str()))
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect();
 
-    // A definition can change storage scope. Keep its previous value when
+    // A legacy definition may have changed storage scope before this guard. Keep its previous value when
     // writing the exact locale, giving the existing target value precedence.
     for (key, value) in &localized_values {
-        if !localized_keys.contains(key) {
+        if active_keys.contains(key.as_str()) && !localized_keys.contains(key) {
             shared_values
                 .entry(key.clone())
                 .or_insert_with(|| value.clone());
@@ -308,31 +367,54 @@ fn prepare_write(
     merge_patch(&mut localized_values, localized_patch);
 
     let metadata = if shared_definitions.is_empty() {
-        None
+        (!retained_shared.is_empty()).then_some(Value::Object(retained_shared))
     } else {
         let shared_schema = CustomFieldsSchema::new(shared_definitions);
         let mut shared_value = Value::Object(shared_values);
         shared_schema.apply_defaults(&mut shared_value);
         shared_schema.strip_unknown(&mut shared_value);
         validate_schema(&shared_schema, &shared_value)?;
-        Some(shared_value)
+        let mut values = retained_shared;
+        values.extend(object_map(Some(&shared_value)));
+        Some(Value::Object(values))
     };
 
     let localized_values = if localized_definitions.is_empty() {
-        None
+        (!retained_localized.is_empty()).then_some(Value::Object(retained_localized))
     } else {
         let localized_schema = CustomFieldsSchema::new(localized_definitions);
         let mut localized_value = Value::Object(localized_values);
         localized_schema.apply_defaults(&mut localized_value);
         localized_schema.strip_unknown(&mut localized_value);
         validate_schema(&localized_schema, &localized_value)?;
-        Some(localized_value)
+        let mut values = retained_localized;
+        values.extend(object_map(Some(&localized_value)));
+        Some(Value::Object(values))
     };
 
+    // The envelope budget applies to the *combined* active fields, not only
+    // each half independently. Retained legacy/owner values are not copied
+    // into this validation envelope.
+    let mut active_payload = Map::new();
+    for values in [metadata.as_ref(), localized_values.as_ref()]
+        .into_iter()
+        .flatten()
+    {
+        if let Some(values) = values.as_object() {
+            active_payload.extend(
+                values
+                    .iter()
+                    .filter(|(key, _)| active_keys.contains(key.as_str()))
+                    .map(|(key, value)| (key.clone(), value.clone())),
+            );
+        }
+    }
+    validate_value_payload(&Value::Object(active_payload))
+        .map_err(|error| FlexError::ValidationFailed(vec![error]))?;
     Ok(PreparedAttachedValuesWrite {
         metadata,
         localized_values,
-        locale: Some(canonical_locale(locale)?),
+        locale: Some(locale),
     })
 }
 
@@ -375,6 +457,25 @@ fn object_map(value: Option<&Value>) -> Map<String, Value> {
     value
         .and_then(|value| value.as_object().cloned())
         .unwrap_or_default()
+}
+
+fn require_object(value: &Value) -> Result<(), FlexError> {
+    if value.is_object() {
+        Ok(())
+    } else {
+        Err(FlexError::ValidationFailed(vec![
+            super::FieldValidationError {
+                field_key: "$".into(),
+                message: "Custom field payload must be a JSON object".into(),
+                error_code: super::FieldErrorCode::InvalidType,
+            },
+        ]))
+    }
+}
+
+fn validate_payload(value: &Value) -> Result<(), FlexError> {
+    require_object(value)?;
+    validate_value_payload(value).map_err(|error| FlexError::ValidationFailed(vec![error]))
 }
 
 fn validate_schema(schema: &CustomFieldsSchema, payload: &Value) -> Result<(), FlexError> {
@@ -480,5 +581,80 @@ mod tests {
                 .expect("resolve"),
             Some(json!({"source": "order"}))
         );
+    }
+}
+
+#[cfg(test)]
+mod hardening_tests {
+    use super::super::FieldType;
+    use super::*;
+    use serde_json::json;
+    fn definition(key: &str, localized: bool) -> FieldDefinition {
+        FieldDefinition {
+            field_key: key.into(),
+            field_type: FieldType::Text,
+            label: [("en".into(), key.into())].into_iter().collect(),
+            description: None,
+            is_localized: localized,
+            is_required: false,
+            default_value: None,
+            validation: None,
+            position: 0,
+            is_active: true,
+        }
+    }
+
+    #[test]
+    fn malformed_patch_is_rejected_even_for_empty_schema_and_donor_metadata() {
+        let schema = CustomFieldsSchema::new(vec![]);
+        assert!(prepare_attached_values_create(schema.clone(), Some(json!([1])), "en").is_err());
+        assert!(
+            prepare_attached_values_create(schema.clone(), Some(json!({})), "not a locale")
+                .is_err()
+        );
+        assert!(validate_explicit_field_patch(&schema, &json!({"unknown":"value"})).is_err());
+        assert!(prepare_donor_attached_values_create(schema.clone(), &json!(false), "en").is_err());
+        assert!(
+            prepare_donor_attached_values_update_from_values(
+                schema,
+                "en",
+                &json!({}),
+                json!({}),
+                Some(&json!(1))
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn archived_values_keep_original_storage_scope_during_unrelated_update() {
+        let schema =
+            CustomFieldsSchema::new(vec![definition("title", false), definition("bio", true)]);
+        let prepared = prepare_attached_values_update_from_values(
+            schema,
+            "fr",
+            &json!({"archived_shared":"keep", "title":"old"}),
+            json!({"archived_local":"garder", "bio":"ancien"}),
+            Some(json!({"title":"new", "bio":"nouveau"})),
+        )
+        .unwrap();
+        assert_eq!(
+            prepared.metadata,
+            Some(json!({"archived_shared":"keep", "title":"new"}))
+        );
+        assert_eq!(
+            prepared.localized_values,
+            Some(json!({"archived_local":"garder", "bio":"nouveau"}))
+        );
+        let empty = prepare_attached_values_update_from_values(
+            CustomFieldsSchema::new(vec![]),
+            "fr",
+            &json!({"archived_shared":"keep"}),
+            json!({"archived_local":"garder"}),
+            None,
+        )
+        .unwrap();
+        assert_eq!(empty.metadata, Some(json!({"archived_shared":"keep"})));
+        assert!(empty.localized_values.is_none());
     }
 }

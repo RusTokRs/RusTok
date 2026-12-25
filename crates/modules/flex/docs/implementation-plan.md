@@ -493,6 +493,26 @@ cache workflow passes its compiled and PostgreSQL jobs on one revision.
    copies another locale into its target, all live donors retain their data and integration evidence
    is stable.
 
+   **Core hardening checkpoint (2026-12-25):** common definition validation for
+   all persistence adapters and selected active reads, merged candidate admission,
+   finite/type-compatible rules, bounded patterns/data/options/text maps, strict
+   object inputs, unique multi-select, safe link schemes, canonical dates and exact
+   integer token policy. Under normal schema edits, incompatible scope/type/rule
+   changes require explicit migration; archived values must survive ordinary
+   updates in their original scope. The accepted bounds and evolution rules are
+   in [Guardrails](README.md#5-guardrails). Evidence: 442 core/Flex library tests,
+   10 SQLite integration tests and four isolated PostgreSQL 16.13 scenarios
+   passed, including schema-generation/outbox rollback and archive/reactivation.
+   FBA dependency table and documentation/contract guards passed.
+   The server library and standalone policy PostgreSQL test target compile with
+   Flex/Product/Order/Forum/Accounting enabled; the full host PostgreSQL scenario
+   was not executed in this batch.
+   Follow-up: strict rejection of unknown raw validation-rule JSON members,
+   deliberate owner migration
+   and repair/backfill proof for incompatible rule/scope changes, plus mounted
+   runtime validation and UI parity for all existing donor clients. No central
+   Flex UI or new per-donor validation engine is implied.
+
 9. **Evolve advanced Flex capability only for demonstrated product needs.** Add future types such as
    Media/reference/rich-text only through the common Flex contract and only with explicit ownership,
    governance, permissions, indexing and documentation decisions.

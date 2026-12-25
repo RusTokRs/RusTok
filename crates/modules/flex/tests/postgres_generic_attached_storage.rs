@@ -10,7 +10,7 @@ use rustok_core::{
     field_schema::{CustomFieldsSchema, FieldDefinition, FieldType},
 };
 use rustok_outbox::OutboxTransport;
-use sea_orm::{ConnectionTrait, Database, DatabaseBackend, Statement};
+use sea_orm::{ConnectionTrait, Database, DatabaseBackend, EntityTrait, PaginatorTrait, Statement};
 use sea_orm_migration::{MigrationTrait, prelude::SchemaManager};
 use serde_json::json;
 use uuid::Uuid;
@@ -138,7 +138,7 @@ async fn postgres_generic_category_donor_roundtrips_and_advances_definition_gene
         Arc::new(OutboxTransport::new(db.clone())),
     );
     let generation_before = generation(&db).await;
-    service
+    let (created, _) = service
         .create(&db, tenant_id, Some(Uuid::new_v4()), create_command())
         .await
         .expect("generic Category definition should create on PostgreSQL");
@@ -165,11 +165,90 @@ async fn postgres_generic_category_donor_roundtrips_and_advances_definition_gene
         .await
         .expect("PostgreSQL Category values should persist");
 
-    let resolved = resolve_generic_attached_values(&db, entity, schema(), "ar", "en")
+    let resolved = resolve_generic_attached_values(&db, entity.clone(), schema(), "ar", "en")
         .await
         .expect("PostgreSQL Category values should resolve")
         .expect("resolved Category values should exist");
     assert_eq!(resolved, json!({"badge": "gold", "tagline": "مرحبا"}));
+
+    // Rejected edits do not advance generation or create outbox events.
+    let generation_before_invalid = generation(&db).await;
+    let event_count = rustok_outbox::entity::Entity::find()
+        .count(&db)
+        .await
+        .unwrap();
+    for patch in [
+        flex::UpdateFieldDefinitionCommand {
+            is_localized: Some(false),
+            ..Default::default()
+        },
+        flex::UpdateFieldDefinitionCommand {
+            default_value: Some(json!(false)),
+            ..Default::default()
+        },
+    ] {
+        assert!(
+            service
+                .update(&db, tenant_id, None, created.id, patch)
+                .await
+                .is_err()
+        );
+    }
+    assert_eq!(generation(&db).await, generation_before_invalid);
+    assert_eq!(
+        rustok_outbox::entity::Entity::find()
+            .count(&db)
+            .await
+            .unwrap(),
+        event_count
+    );
+
+    // Archive a localized definition, edit another field, reactivate: the
+    // previous exact locale value must remain intact in PostgreSQL.
+    let mut badge = create_command();
+    badge.field_key = "badge".into();
+    badge.is_localized = false;
+    service.create(&db, tenant_id, None, badge).await.unwrap();
+    service
+        .deactivate(&db, tenant_id, None, created.id)
+        .await
+        .unwrap();
+    let prepared = prepare_generic_attached_values_update(
+        &db,
+        entity.clone(),
+        service.get_schema(&db, tenant_id).await.unwrap(),
+        "ar",
+        Some(json!({"badge":"silver"})),
+    )
+    .await
+    .unwrap();
+    persist_prepared_generic_attached_values(&db, entity.clone(), &prepared)
+        .await
+        .unwrap();
+    service
+        .update(
+            &db,
+            tenant_id,
+            None,
+            created.id,
+            flex::UpdateFieldDefinitionCommand {
+                is_active: Some(true),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    let resolved = resolve_generic_attached_values(
+        &db,
+        entity.clone(),
+        service.get_schema(&db, tenant_id).await.unwrap(),
+        "ar",
+        "en",
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(resolved, json!({"badge":"silver", "tagline":"مرحبا"}));
 
     let foreign = resolve_generic_attached_values(
         &db,

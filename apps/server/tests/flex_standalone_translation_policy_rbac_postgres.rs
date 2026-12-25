@@ -336,7 +336,8 @@ async fn run_contract(database: PostgresDatabase) -> TestResult<()> {
         .into());
     }
 
-    standalone
+    // An incompatible type transition is no longer a normal schema edit.
+    let rejected = standalone
         .update_schema(
             tenant_id,
             Some(actor_id),
@@ -349,7 +350,52 @@ async fn run_contract(database: PostgresDatabase) -> TestResult<()> {
                 ..Default::default()
             },
         )
+        .await;
+    assert!(
+        rejected.is_err(),
+        "persisted text must not be silently reinterpreted as JSON"
+    );
+    let before_archive = standalone
+        .find_entry(tenant_id, schema.id, entry.id)
+        .await?
+        .unwrap();
+    assert_eq!(
+        before_archive.data[FIELD_KEY],
+        json!("Governed standalone entry")
+    );
+
+    let mut archived = eligible_definition();
+    archived.is_active = false;
+    standalone
+        .update_schema(
+            tenant_id,
+            Some(actor_id),
+            schema.id,
+            UpdateFlexSchemaCommand {
+                fields_config: Some(vec![archived, ineligible_definition()]),
+                ..Default::default()
+            },
+        )
         .await?;
+    standalone
+        .update_entry(
+            tenant_id,
+            Some(actor_id),
+            schema.id,
+            entry.id,
+            flex::UpdateFlexEntryCommand {
+                data: Some(json!({INELIGIBLE_FIELD_KEY: {"owner": "updated"}})),
+                ..Default::default()
+            },
+        )
+        .await?;
+    let retained = db.query_one_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "SELECT data FROM flex_entry_localized_values WHERE tenant_id = $1 AND entry_id = $2 AND locale = 'en'",
+        [tenant_id.into(), entry.id.into()],
+    )).await?.ok_or_else(|| test_error("archived exact locale row was lost"))?;
+    let retained_data: Value = retained.try_get("", "data")?;
+    assert_eq!(retained_data[FIELD_KEY], json!("Governed standalone entry"));
 
     let pruned = resolve_standalone_field_policy_resolutions(
         &db,
@@ -363,7 +409,7 @@ async fn run_contract(database: PostgresDatabase) -> TestResult<()> {
         .ok_or_else(|| test_error("standalone policy resolver omitted requested field"))?;
     if resolution.explicit {
         return Err(test_error(
-            "schema field-type transition did not prune the explicit standalone policy row",
+            "schema field deactivation did not prune the explicit standalone policy row",
         )
         .into());
     }
@@ -381,7 +427,7 @@ async fn run_contract(database: PostgresDatabase) -> TestResult<()> {
             ],
         ))
         .await
-        .expect_err("policy reinsert after field-type transition must fail");
+        .expect_err("policy reinsert after field deactivation must fail");
     if !stale_reinsert
         .to_string()
         .contains("is not an active localized text field")

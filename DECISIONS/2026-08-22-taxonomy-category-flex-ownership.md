@@ -93,6 +93,16 @@ share the same semantics and must not justify duplicated runtime logic. The
 schema generation fence precedes definition row locks; the active-field
 capacity applies equally to creation and reactivation.
 
+**Stable runtime schema and value admission (2026-12-25).** Generic, historical
+and standalone Flex definitions MUST enforce the same portable shape and
+bounded resource policy in the common core before persistence. Schema replacement
+or edit MUST validate the merged definition under its mutation fence and MUST NOT
+reinterpret existing shared or localized values, narrow their admissible domain,
+or silently delete archived values. Incompatible remapping requires an explicit
+owner migration with evidence, not an ordinary definition update. Standalone
+draft schemas with no entries may be redesigned under the schema lock. The
+concrete admission bounds, compatibility policy and supported value semantics
+are owned by the [Flex guardrails](../crates/modules/flex/docs/README.md#5-guardrails).
 
 ### 3. Taxonomy Category opts in to Flex
 

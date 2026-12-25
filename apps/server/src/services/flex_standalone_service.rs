@@ -348,6 +348,26 @@ impl flex::FlexStandaloneService for FlexStandaloneSeaOrmService {
             .ok_or(FlexError::NotFound(schema_id))?;
         let translations_before = load_schema_translations_on(&txn, schema_id).await?;
         let before_revision = resource_revision(&row, &translations_before);
+        if let Some(fields_config) = &input.fields_config {
+            let before = flex::parse_standalone_fields_config(row.fields_config.clone())?;
+            // Schema row is locked before any entry writer can lock its entry;
+            // a genuinely empty schema can be redesigned without data migration.
+            let has_entries = flex_entries::Entity::find()
+                .filter(flex_entries::Column::TenantId.eq(tenant_id))
+                .filter(flex_entries::Column::SchemaId.eq(schema_id))
+                .select_only()
+                .column(flex_entries::Column::Id)
+                .into_tuple::<Uuid>()
+                .one(&txn)
+                .await
+                .map_err(|error| FlexError::Database(error.to_string()))?
+                .is_some();
+            flex::standalone::validate_standalone_schema_evolution(
+                &before,
+                fields_config,
+                has_entries,
+            )?;
+        }
         let mut model: flex_schemas::ActiveModel = row.into();
 
         if let Some(fields_config) = input.fields_config {
@@ -548,6 +568,15 @@ impl flex::FlexStandaloneService for FlexStandaloneSeaOrmService {
             .await
             .map_err(|error| FlexError::Database(error.to_string()))?
             .ok_or(FlexError::NotFound(input.schema_id))?;
+        if !schema.is_active {
+            return Err(FlexError::InvalidFieldKey(
+                "cannot write an inactive Flex schema".into(),
+            ));
+        }
+        flex::standalone::validate_standalone_entry_patch(
+            &schema.build_custom_fields_schema()?,
+            &input.data,
+        )?;
         let PreparedStandaloneEntryWrite {
             shared_data,
             localized_data,
@@ -617,6 +646,11 @@ impl flex::FlexStandaloneService for FlexStandaloneSeaOrmService {
             .await
             .map_err(|error| FlexError::Database(error.to_string()))?
             .ok_or(FlexError::NotFound(schema_id))?;
+        if !schema.is_active {
+            return Err(FlexError::InvalidFieldKey(
+                "cannot write an inactive Flex schema".into(),
+            ));
+        }
         let row = flex_entries::Entity::find_by_id(entry_id)
             .filter(flex_entries::Column::TenantId.eq(tenant_id))
             .filter(flex_entries::Column::SchemaId.eq(schema_id))
@@ -628,32 +662,37 @@ impl flex::FlexStandaloneService for FlexStandaloneSeaOrmService {
 
         let existing_row = row.clone();
         let mut model: flex_entries::ActiveModel = row.into();
-        let localized_keys =
-            flex::standalone_localized_field_keys(&schema.build_custom_fields_schema()?);
+        let custom_fields_schema = schema.build_custom_fields_schema()?;
+        let localized_keys = flex::standalone_localized_field_keys(&custom_fields_schema);
         let mut resolved_localized_data: Option<JsonValue> = None;
 
         if let Some(data) = input.data {
+            flex::standalone::validate_standalone_entry_patch(&custom_fields_schema, &data)?;
             let existing_localized =
                 Self::load_entry_localization_map(&txn, tenant_id, &[entry_id]).await?;
             let existing_localized_data = existing_localized
                 .get(&entry_id)
                 .and_then(|items| Self::select_exact_entry_localization(items, &locale))
-                .map(|item| &item.data);
-            let merged_data = flex::merge_standalone_entry_patch(
-                &existing_row.data,
-                existing_localized_data,
-                &localized_keys,
-                data,
-            );
-            let PreparedStandaloneEntryWrite {
-                shared_data,
-                localized_data,
-                ..
-            } = prepare_entry_write(&schema, merged_data)?;
-            model.data = Set(shared_data);
-            resolved_localized_data =
-                upsert_entry_localization_on(&txn, entry_id, tenant_id, &locale, localized_data)
-                    .await?;
+                .map(|item| item.data.clone())
+                .unwrap_or_else(|| serde_json::json!({}));
+            // Standalone patches use the same bounded exact-locale merge as
+            // attached donors. Historical orphan/archived values stay in their
+            // original storage bucket rather than being stripped on an edit.
+            let prepared = rustok_core::field_schema::attached_values::prepare_attached_values_update_from_values(
+                custom_fields_schema, &locale, &existing_row.data, existing_localized_data,
+                Some(data),
+            )?;
+            model.data = Set(prepared.metadata.unwrap_or_else(|| serde_json::json!({})));
+            if let Some(localized_data) = prepared.localized_values {
+                resolved_localized_data = upsert_entry_localization_on(
+                    &txn,
+                    entry_id,
+                    tenant_id,
+                    &locale,
+                    Some(localized_data),
+                )
+                .await?;
+            }
         }
 
         if let Some(status) = input.status {

@@ -706,6 +706,11 @@ impl TopicService {
         let schema = load_topic_custom_fields_schema(txn, tenant_id)
             .await
             .map_err(|error| FlexError::Database(error.to_string()))?;
+        if let Some(payload) = &payload {
+            rustok_core::field_schema::attached_values::validate_explicit_field_patch(
+                &schema, payload,
+            )?;
+        }
         let scope = FlexAttachedValueScope {
             tenant_id,
             donor: FlexDonorId("topic".into()),

@@ -312,8 +312,8 @@ mod tests {
         insert_row(&db, existing).await;
 
         let input = crate::models::product_field_definitions::UpdateFieldDefinitionInput {
-            is_localized: Some(true),
             is_required: Some(true),
+            default_value: Some(json!("default")),
             ..Default::default()
         };
 
@@ -329,7 +329,7 @@ mod tests {
         .expect("update should succeed");
 
         assert!(model.is_required);
-        assert!(model.is_localized);
+        assert!(!model.is_localized);
         assert_eq!(envelope.tenant_id, tenant_id);
         assert_eq!(envelope.actor_id, Some(actor_id));
         match envelope.event {

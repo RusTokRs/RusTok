@@ -66,23 +66,23 @@ expectContains(
   "field-definition shape validation before adapter writes",
 );
 expectContains(
-  "crates/modules/flex/src/standalone.rs",
-  "regex::Regex::new(pattern)",
+  "crates/libs/rustok-core/src/field_schema/validation.rs",
+  "compile_field_pattern(pattern)",
   "regex validation for pattern rules",
 );
 expectContains(
-  "crates/modules/flex/src/standalone.rs",
+  "crates/libs/rustok-core/src/field_schema/validation.rs",
   "definition.field_type.requires_options()",
   "select option presence validation",
 );
 expectContains(
-  "crates/modules/flex/src/standalone.rs",
-  "CustomFieldsSchema::new(vec![definition.clone()])",
+  "crates/libs/rustok-core/src/field_schema/validation.rs",
+  "CustomFieldsSchema::new(vec![candidate])",
   "default value validation through core schema rules",
 );
 expectContains(
-  "crates/modules/flex/src/standalone.rs",
-  "if !is_valid_locale_key(locale) || value.trim().is_empty()",
+  "crates/libs/rustok-core/src/field_schema/validation.rs",
+  "!is_valid_locale_key(locale)",
   "localized map locale/value normalization validation",
 );
 expectContains(
@@ -200,7 +200,7 @@ expectContains(
 );
 expectContains(
   "apps/server/src/services/flex_standalone_service.rs",
-  "let merged_data = flex::merge_standalone_entry_patch(",
+  "prepare_attached_values_update_from_values(",
   "SeaORM adapter delegates PATCH-style entry update merge to owner helper",
 );
 expectContains(
@@ -417,7 +417,8 @@ for (const service of ["apps/server/src/services/historical_field_service.rs"]) 
     "flex::validate_field_definition_create",
     "flex::registry::validate_field_definition_capacity",
     "flex::lock_field_definition_generation_in_tx",
-    "flex::validate_field_definition_key",
+    "flex::registry::validate_attached_definition_create",
+    "flex::registry::validate_attached_definition_update",
     "flex::validate_field_definition_reorder_request",
     "flex::validate_field_definition_reorder_coverage",
     "flex::field_definition_position_or_next",

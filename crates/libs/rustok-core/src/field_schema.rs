@@ -64,8 +64,17 @@ use std::collections::HashMap;
 
 pub mod attached_values;
 mod definitions;
+mod validation;
 
-pub use definitions::{FieldDefinitionError, FieldDefinitionSource, field_definition_from_source};
+use validation::compile_field_pattern;
+pub use validation::{
+    validate_definition_evolution, validate_definition_shape, validate_value_payload,
+};
+
+pub use definitions::{
+    FieldDefinitionError, FieldDefinitionSource, decode_field_definition_for_repair,
+    field_definition_from_source,
+};
 
 // ---------------------------------------------------------------------------
 // Guardrail regexes (compiled once)
@@ -400,9 +409,12 @@ impl CustomFieldsSchema {
     pub fn validate(&self, metadata: &serde_json::Value) -> Vec<FieldValidationError> {
         let obj = match metadata.as_object() {
             Some(o) => o,
-            None => return vec![],
+            None => return vec![make_invalid_type("$", "JSON object")],
         };
 
+        if let Err(error) = validate_value_payload(metadata) {
+            return vec![error];
+        }
         let mut errors = Vec::new();
 
         for def in self.active_definitions() {
@@ -469,6 +481,11 @@ impl CustomFieldsSchema {
         obj.retain(|k, _| known.contains(k.as_str()));
     }
 
+    /// All definitions, including archived ones, for storage partitioning.
+    pub fn definitions(&self) -> &[FieldDefinition] {
+        &self.definitions
+    }
+
     /// Returns references to all active definitions in position order.
     pub fn active_definitions(&self) -> Vec<&FieldDefinition> {
         self.definitions.iter().filter(|d| d.is_active).collect()
@@ -488,6 +505,9 @@ fn validate_field_value(
     let mut errors = Vec::new();
     let key = &def.field_key;
     let rule = def.validation.as_ref();
+    if let Err(error) = validation::validate_field_budget(key, value) {
+        return vec![error];
+    }
 
     match def.field_type {
         // ── Text / Textarea / Phone ──────────────────────────────────────────
@@ -530,7 +550,7 @@ fn validate_field_value(
                 }
 
                 if let Some(pattern) = &r.pattern {
-                    match Regex::new(pattern) {
+                    match compile_field_pattern(pattern) {
                         Ok(re) => {
                             if !re.is_match(s) {
                                 errors.push(FieldValidationError {
@@ -568,7 +588,12 @@ fn validate_field_value(
                 }
             };
 
-            if url::Url::parse(s).is_err() {
+            if !url::Url::parse(s).is_ok_and(|url| {
+                matches!(url.scheme(), "http" | "https")
+                    && url.host().is_some()
+                    && url.username().is_empty()
+                    && url.password().is_none()
+            }) {
                 errors.push(FieldValidationError {
                     field_key: key.clone(),
                     message: format!("Field '{}' is not a valid URL", key),
@@ -644,17 +669,12 @@ fn validate_field_value(
         FieldType::Integer => {
             const I64_MAX_PLUS_ONE_F64: f64 = (1_u64 << 63) as f64;
 
-            // Accept i64 directly, or f64 with no fractional part
+            // JSON integer tokens preserve all i64 bits. A floating token may
+            // already have lost integral precision, so accept only JS-safe integers.
             let n: i64 = match value.as_i64() {
                 Some(n) => n,
                 None => match value.as_f64() {
-                    Some(f)
-                        if f.fract() == 0.0
-                            && f >= (i64::MIN as f64)
-                            && f < I64_MAX_PLUS_ONE_F64 =>
-                    {
-                        f as i64
-                    }
+                    Some(f) if f.fract() == 0.0 && f.abs() <= 9_007_199_254_740_991.0 => f as i64,
                     _ => {
                         errors.push(make_invalid_type(key, "integer"));
                         return errors;
@@ -751,7 +771,9 @@ fn validate_field_value(
                 }
             };
 
-            if chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").is_err() {
+            if !chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d")
+                .is_ok_and(|date| s.len() == 10 && date.format("%Y-%m-%d").to_string() == s)
+            {
                 errors.push(FieldValidationError {
                     field_key: key.clone(),
                     message: format!(
@@ -796,9 +818,9 @@ fn validate_field_value(
                 }
             };
 
-            if let Some(r) = rule
-                && let Some(options) = &r.options
-                && !options.iter().any(|o| o.value == s)
+            if !rule
+                .and_then(|r| r.options.as_ref())
+                .is_some_and(|options| options.iter().any(|o| o.value == s))
             {
                 errors.push(FieldValidationError {
                     field_key: key.clone(),
@@ -818,9 +840,19 @@ fn validate_field_value(
                 }
             };
 
-            // Each element must be a string
+            // Selections are a set: duplicates cannot satisfy a minimum count.
+            let mut selected = std::collections::HashSet::new();
             for (i, item) in arr.iter().enumerate() {
-                if !item.is_string() {
+                if let Some(value) = item.as_str() {
+                    if !selected.insert(value) {
+                        errors.push(FieldValidationError {
+                            field_key: key.clone(),
+                            message: format!("Field '{}' contains duplicate selections", key),
+                            error_code: FieldErrorCode::InvalidOption,
+                        });
+                        return errors;
+                    }
+                } else {
                     errors.push(FieldValidationError {
                         field_key: key.clone(),
                         message: format!("Field '{}' item at index {} must be a string", key, i),
@@ -829,6 +861,17 @@ fn validate_field_value(
                 }
             }
 
+            if !rule
+                .and_then(|r| r.options.as_ref())
+                .is_some_and(|options| !options.is_empty())
+            {
+                errors.push(FieldValidationError {
+                    field_key: key.clone(),
+                    message: format!("Field '{}' has no configured options", key),
+                    error_code: FieldErrorCode::InvalidOption,
+                });
+                return errors;
+            }
             if let Some(r) = rule {
                 let count = arr.len() as f64;
 
