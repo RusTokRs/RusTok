@@ -4231,6 +4231,45 @@ fn crate_selection_uses_package_names_and_rejects_non_packages() {
 }
 
 #[test]
+fn ambiguous_crate_selection_reports_only_ten_examples() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    for index in 0..12 {
+        let package = root.join(format!("crates/modules/candidate-{index:02}"));
+        fs::create_dir_all(package.join("src")).unwrap();
+        let name = if index == 11 {
+            "rustok-example".to_owned()
+        } else {
+            format!("rustok-example-{index:02}")
+        };
+        fs::write(
+            package.join("Cargo.toml"),
+            format!("[package]\nname = '{name}'\nversion = '0.1.0'\n"),
+        )
+        .unwrap();
+        fs::write(package.join("src/lib.rs"), "fn run() {}\n").unwrap();
+    }
+    let output = doctor(root, &["hotspots", "--crate", "example", "--json"]);
+    assert!(output.status.success(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["selected_files"], 1);
+    assert_eq!(
+        report["files"][0]["file"],
+        "crates/modules/candidate-11/src/lib.rs"
+    );
+    let output = doctor(root, &["--crate", "exampl", "--json"]);
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(output.stdout.is_empty());
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(error.contains("Ambiguous crate 'exampl'"));
+    assert!(error.contains("candidate-00"));
+    assert!(error.contains("candidate-09"));
+    assert!(!error.contains("candidate-10"));
+    assert!(!error.contains("candidate-11"));
+    assert!(error.contains("(2 more)"));
+}
+
+#[test]
 fn crate_resolution_and_reports_use_the_same_findings() {
     let dir = TempDir::new().unwrap();
     let root = dir.path();

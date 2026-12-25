@@ -1055,36 +1055,57 @@ pub(crate) fn crates(root: &Path, names: &str) -> Result<Vec<PathBuf>, String> {
         if name.is_empty() {
             return Err("--crate requires a comma-separated list of crate names".to_owned());
         }
-        let prefixed = format!("rustok-{name}");
-        let mut matches: Vec<_> = packages
-            .iter()
-            .filter(|(_, package)| package.as_str() == name || package.as_str() == prefixed)
-            .map(|(path, _)| path)
-            .collect();
-        if matches.is_empty() {
-            matches.extend(
-                packages
-                    .iter()
-                    .filter(|(_, package)| package.contains(name))
-                    .map(|(path, _)| path),
-            );
-        }
-        match matches.as_slice() {
-            [] => return Err(format!("Could not find crate '{name}'")),
-            [path] => {
-                selected.insert((*path).clone());
+        selected.insert(resolve_package(&packages, name)?);
+    }
+    Ok(selected.into_iter().cloned().collect())
+}
+
+// Ambiguity remains an error, but an inventory-sized match list is not
+// needed to establish it. Preserve the first ten paths in sorted order
+// and the exact count, with exact/prefixed matches preferred to substring
+// matches regardless of their relative path order.
+fn resolve_package<'a>(
+    packages: &'a BTreeMap<PathBuf, String>,
+    name: &str,
+) -> Result<&'a PathBuf, String> {
+    const MAX_EXAMPLES: usize = 10;
+    let prefixed = format!("rustok-{name}");
+    for exact in [true, false] {
+        let mut count = 0;
+        let mut examples = Vec::new();
+        for (path, package) in packages {
+            let matched = if exact {
+                package == name || package == &prefixed
+            } else {
+                package.contains(name)
+            };
+            if matched {
+                count += 1;
+                if examples.len() < MAX_EXAMPLES {
+                    examples.push(path);
+                }
             }
+        }
+        match count {
+            0 => continue,
+            1 => return Ok(examples[0]),
             _ => {
-                let paths = matches
+                let paths = examples
                     .iter()
                     .map(|path| path.display().to_string())
                     .collect::<Vec<_>>()
                     .join(", ");
-                return Err(format!("Ambiguous crate '{name}': {paths}"));
+                let more = count - examples.len();
+                let suffix = if more > 0 {
+                    format!(", ... ({more} more)")
+                } else {
+                    String::new()
+                };
+                return Err(format!("Ambiguous crate '{name}': {paths}{suffix}"));
             }
         }
     }
-    Ok(selected.into_iter().collect())
+    Err(format!("Could not find crate '{name}'"))
 }
 
 // Relevant Cargo manifests are required metadata. An over-limit current
@@ -1705,6 +1726,38 @@ mod tests {
             let pid = std::fs::read_to_string(pid_file).unwrap();
             assert!(!Path::new("/proc").join(pid).exists());
         }
+    }
+
+    #[test]
+    fn crate_resolution_limits_ambiguity_examples_and_preserves_exact_priority() {
+        let mut packages: BTreeMap<_, _> = (0..12)
+            .map(|index| {
+                (
+                    PathBuf::from(format!("candidate-{index:02}")),
+                    format!("rustok-example-{index:02}"),
+                )
+            })
+            .collect();
+        packages.insert(PathBuf::from("candidate-11"), "rustok-example".to_owned());
+        assert_eq!(
+            resolve_package(&packages, "example").unwrap(),
+            Path::new("candidate-11")
+        );
+        let error = resolve_package(&packages, "exampl").unwrap_err();
+        assert!(error.contains("candidate-00"));
+        assert!(error.contains("candidate-09"));
+        assert!(!error.contains("candidate-10"));
+        assert!(!error.contains("candidate-11"));
+        assert!(error.ends_with("(2 more)"));
+        packages.insert(PathBuf::from("exact"), "example".to_owned());
+        assert_eq!(
+            resolve_package(&packages, "example").unwrap_err(),
+            "Ambiguous crate 'example': candidate-11, exact"
+        );
+        assert_eq!(
+            resolve_package(&packages, "missing").unwrap_err(),
+            "Could not find crate 'missing'"
+        );
     }
 
     #[test]
