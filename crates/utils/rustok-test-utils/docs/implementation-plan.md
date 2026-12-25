@@ -2088,8 +2088,21 @@ failed and zero ignored, confirmed from job logs. This closes Slice C.
   using fresh registries for separate lifecycles.
 - [x] Verify the exact child registry, public SQLite and existing disposable
   PostgreSQL fixture tests through scoped Actions.
-- [ ] Review remaining partial acquisition and caller cancellation at each
-  await, resource/overflow failures and operator recovery.
+- [x] Review remaining CREATE and cancellation boundaries, bounded cleanup,
+  resource/overflow and operator recovery. Caller cancellation never abandons
+  a submitted CREATE prematurely, but an independently bounded 30-second
+  supervisor wait prevents indefinitely blocked acquisition. Report typed
+  `CreateTimedOut` with uncertain outcome and exclude the failed name from
+  confirmed ownership/automatic DROP; stop later group admission.
+- [x] Author two serial disposable PostgreSQL superuser cases that obtain
+  a real catalog SHARE lock and observe the exact blocked CREATE via its
+  blocker PID: timeout must not claim or drop the uncertain name; cancelling
+  while blocked and then releasing the lock must settle the acknowledged
+  creation, close supervisor sessions, and never acquire a later group member
+  or invoke the work callback. Keep all prior fixture and child tests intact.
+- [ ] Verify the blocked-acquisition cases, existing 11 PostgreSQL fixture
+  cases and public boundary through scoped Actions; document remaining
+  whole-runtime/external-administrator limitations.
 
 Base `654dff75f6b276acd0d194e4ce59feea72138d5c`, refreshed
 `3ae9080d2b7a0bc92fd6aa0987aae6638708135f` with no overlapping paths.
@@ -2167,6 +2180,26 @@ on `413a36be679e9680e0d01fa2495da841843ae79c` subsequently completed
 four jobs and all eleven exact cases (one each Pages, Order and Taxonomy;
 eight Outbox), zero failed or ignored. This closes the second Slice D
 verification, leaving only its final bounded-acquisition and recovery review.
+
+Third Slice D source review: connect/acquire, identity and close/drop
+already had bounded waits, but exclusive CREATE had no independent deadline
+and an indefinitely blocked server command could strand the supervisor after
+the caller was cancelled. Keep caller cancellation and the supervisor budget
+separate, add a typed uncertain-create timeout, and emit the existing
+redacted operator recovery diagnostic if the waiting caller is gone. No
+automatic retry or deletion of the ambiguous name. The timeout cases hold a
+real catalog lock only in a dedicated serial job-local PostgreSQL service;
+if server-side CREATE finishes after transport timeout, the whole service
+is disposable and the test never claims authority to delete that name.
+Existing child bounds, overflow, one-use capture, registry seal and explicit
+retention checks remain independently verified. This is lifecycle evidence,
+not a guarantee against whole-process death, server/network uncertainty or
+uncoordinated external administrators reusing names while a fixture is live.
+Base `622d90e334a929245dcbacd51d42ad8d905dbc04`, refreshed
+`00fd7a156c36410e195ac1ab67db74f6025ebc85` with no overlapping paths.
+Pinned scoped rustfmt, locked no-deps metadata, seven Python architecture
+regressions, staged dependency/remediation gate, workflow YAML/Bash syntax
+and diff checks passed. No local Rust tests executed.
 
 ### Further slices (not yet claimed)
 - [ ] Optional adapters: Translation cursor/identity/progress and typed

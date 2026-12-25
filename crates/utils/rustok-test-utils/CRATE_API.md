@@ -88,7 +88,14 @@
   dumping driver or work payloads; typed primary and cleanup fields remain
   available for deliberate inspection.
   Cancellation aborts the worker and leaves the supervisor responsible for
-  cleanup while the Tokio runtime remains alive. Whole-process/runtime failure
+  cleanup while the Tokio runtime remains alive. Caller cancellation does
+  not interrupt an already submitted CREATE: the supervisor waits for
+  acknowledgement, up to its independent 30-second budget. A
+  `FixtureFailure::CreateTimedOut` means the outcome is uncertain, not
+  successful acquisition or proof of absence. Such a name is excluded from
+  confirmed ownership and automatic DROP; inspect it on the disposable
+  server before any operator recovery. A successful CREATE is confirmed
+  before caller cancellation can trigger cleanup. Whole-process/runtime failure
   can leave resources for operator recovery; the error identifies the fixture
   by name. Never drop a database to make room for creation.
 - `postgres_fixture::with_postgres_databases(admin_url, [name_a, name_b, ...], work)`: one

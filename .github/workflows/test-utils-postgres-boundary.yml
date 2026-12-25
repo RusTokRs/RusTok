@@ -8,6 +8,7 @@ on:
       - "crates/utils/rustok-test-utils/src/postgres_fixture.rs"
       - "crates/utils/rustok-test-utils/src/postgres_fixture/**"
       - "crates/utils/rustok-test-utils/tests/postgres_fixture.rs"
+      - "crates/utils/rustok-test-utils/tests/postgres_acquisition.rs"
       - "crates/utils/rustok-test-utils/Cargo.toml"
       - ".github/workflows/test-utils-postgres-boundary.yml"
   workflow_dispatch:
@@ -70,4 +71,14 @@ jobs:
           grep -Eq '^test result: ok\. 11 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/test-utils-postgres.log"
           for scenario in database_path_override_cannot_redirect_fixture_connections escaped_database_handle_cannot_attach_to_a_recreated_name absence_requires_exact_catalog_identity_even_for_restricted_observer; do
             grep -F "test $scenario ... ok" "$RUNNER_TEMP/test-utils-postgres.log"
+          done
+      - name: Verify blocked acquisition and cancellation serially
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked -p rustok-test-utils --no-default-features --test postgres_acquisition -- --ignored --test-threads=1 | tee "$RUNNER_TEMP/test-utils-postgres-acquisition.log"
+          grep -Eq '^running 2 tests$' "$RUNNER_TEMP/test-utils-postgres-acquisition.log"
+          grep -Eq '^test result: ok\. 2 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/test-utils-postgres-acquisition.log"
+          for scenario in blocked_create_timeout_never_claims_the_uncertain_name cancellation_while_create_is_blocked_stops_later_group_admission; do
+            grep -F "test $scenario ... ok" "$RUNNER_TEMP/test-utils-postgres-acquisition.log"
           done
