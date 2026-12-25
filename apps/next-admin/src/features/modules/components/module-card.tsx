@@ -287,7 +287,9 @@ export function ModuleCard({
                   disabled={platformBusy || platformLoading}
                   onClick={() => onInstall?.(module.moduleSlug, module.version)}
                 >
-                  {platformLoading ? 'Queueing...' : 'Install'}
+                  {platformLoading
+                    ? 'Queueing...'
+                    : t('admission.platform_install')}
                 </Button>
               )}
             </div>

@@ -5,7 +5,7 @@ mod index_query {
         IndexValue, LocaleKey, LocalizedEntityQuery, Pagination, SharedIndexQueryRuntime,
     };
     use rustok_modules::ModulesModule;
-    use sea_orm::{ConnectionTrait, DatabaseConnection, Statement};
+    use sea_orm::{ConnectionTrait, DatabaseConnection, Statement, TransactionTrait};
     use sea_orm_migration::SchemaManager;
     use serde_json::{Value, json};
     use uuid::Uuid;
@@ -14,15 +14,22 @@ mod index_query {
 
     const MODULE: &str = "scaffold_matrix_localized";
 
-    pub(super) async fn migrate_settings(manager: &SchemaManager<'_>) {
-        ModulesModule
-            .migrations()
-            .into_iter()
-            .find(|migration| migration.name() == "m20250101_000060_create_tenant_modules")
-            .expect("the module control plane owns tenant settings")
-            .up(manager)
-            .await
-            .unwrap();
+    pub(super) async fn migrate_settings(db: &DatabaseConnection) {
+        let transaction = db.begin().await.unwrap();
+        let manager = SchemaManager::new(&transaction);
+        let mut migrations = ModulesModule.migrations();
+        for name in [
+            "m20250101_000060_create_tenant_modules",
+            "m20261127_000105_static_intent_authority_generation",
+            "m20261225_000354_native_module_grants",
+        ] {
+            let at = migrations
+                .iter()
+                .position(|migration| migration.name() == name)
+                .expect("canonical tenant module migration");
+            migrations.remove(at).up(&manager).await.unwrap();
+        }
+        transaction.commit().await.unwrap();
     }
 
     pub(super) struct PublicQueries<'a> {

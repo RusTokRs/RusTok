@@ -91,13 +91,13 @@ async fn fixture() -> (DatabaseConnection, ActivityRegistry, AuthContext, Log) {
         scopes: Vec::new(),
     };
     db.execute_unprepared(
-        "CREATE TABLE tenant_modules (tenant_id text, module_slug text, enabled integer)",
+        "CREATE TABLE tenant_modules (allowed BOOLEAN NOT NULL DEFAULT TRUE, tenant_id text, module_slug text, enabled integer)",
     )
     .await
     .unwrap();
     db.execute_raw(Statement::from_sql_and_values(
         db.get_database_backend(),
-        "INSERT INTO tenant_modules VALUES (?1, 'workflow', 1), (?1, 'order', 1)",
+        "INSERT INTO tenant_modules (tenant_id, module_slug, enabled) VALUES (?1, 'workflow', 1), (?1, 'order', 1)",
         [auth.tenant_id.to_string().into()],
     ))
     .await

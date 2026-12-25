@@ -768,10 +768,10 @@ counting and paging. Include a missing eligible row in the comparison.
 | [`modules`](../../crates/modules/rustok-modules/docs/implementation-plan.md) | [`lock_enabled_static_module_in_transaction`](../../crates/modules/rustok-modules/src/policy_revision_consumer.rs) | — | **R** events | No package | Queued | Race scheduled publication with Blog disable in the write transaction. |
 | [`auth`](../../crates/modules/rustok-auth/docs/implementation-plan.md) [ports](../../crates/modules/rustok-auth/ports/Cargo.toml) | [`lock_active_auth_tenant`](../../crates/modules/rustok-auth/src/tenant_admission.rs) | — | **P** flex / **R** flex | Pass | Partial | Flex is the MP-05 historical migration-only schema prerequisite; Auth publishes clean selected OAuth directory, identity and transaction reference ports. Race scheduled Blog publication with tenant deactivation. Verify refusal commits no post. [Flex CodeGraph inventory](../../crates/modules/flex/docs/implementation-plan.md#cross-owner-flex-inventory--2026-12-24-codegraph-investigation): User localized reads, writes and explicit cleanup now use the selected Auth/Flex native participant. Ordinary Auth writes prepare fields in the admitted transaction; GraphQL reads a consistent owner snapshot. Selected schema-definition authority and broader lifecycle verification remain open. |
 | [`cache`](../../crates/modules/rustok-cache/docs/implementation-plan.md) [ports](../../crates/modules/rustok-cache/ports/Cargo.toml) | [`CacheBackend`](../../crates/modules/rustok-cache/ports/src/lib.rs) | — | — | Pass | Review | Verify tenant isolation and refusal of unsupported atomic operations. |
-| [`channel`](../../crates/modules/rustok-channel/docs/implementation-plan.md) [ports](../../crates/modules/rustok-channel/ports/Cargo.toml) | [`SALES_CHANNEL_ROW_SELECT`](../../crates/modules/rustok-channel/ports/src/postgres_projection.rs) | — | **P** auth, tenant / **R** events | Blocked | Queued | Channel now selects the clean Auth read/reference contracts; Events remains its first strict blocker; the owner-selected active identity implementation is shared by native host and standalone Pricing, including the existing guarded native relation. Compare Index scan and exact reload under the same tenant and channel revision. Selected revisioned Channel locale policy consumes Tenant public locale authority; host publication and Tenant authoring projections separate. [ADR](../../DECISIONS/2026-12-25-channel-language-policy.md) and [owner evidence](../../crates/modules/rustok-channel/docs/implementation-plan.md#channel-language-policy-gap). |
+| [`channel`](../../crates/modules/rustok-channel/docs/implementation-plan.md) [ports](../../crates/modules/rustok-channel/ports/Cargo.toml) | [`SALES_CHANNEL_ROW_SELECT`](../../crates/modules/rustok-channel/ports/src/postgres_projection.rs) | — | **P** auth, tenant | Pass | Partial | Channel now selects the clean Auth read/reference contracts; the cutover removes the Events runtime import in favor of the accepted shared receipt primitive; [receipt fence and replay regression](../../crates/modules/rustok-channel/docs/implementation-plan.md#public-translation-receipt-boundary-pass-1) passed SQLite, source guard and refreshed CodeGraph; default/service direct dependency trees verify the cutover; the [generic native contract cutover](../../crates/modules/rustok-channel/docs/implementation-plan.md#portable-native-channel-contracts-pass-1) removes ORM from the ports package and strict layout now passes; 5 portable, 108 owner, 20 SQLite and 42 reference guard cases passed; refreshed CodeGraph callers and source re-trace confirmed nine concrete generic implementations despite the graph implementation-query blind spot; selected server host `mod-blog,mod-pricing` check passed (fourteen pre-existing Flex warnings); isolated PostgreSQL 16.13 translation replay and native identity pin 2/2 passed; the owner-selected active identity implementation is shared by native host and standalone Pricing, including the existing guarded native relation. Compare Index scan and exact reload under the same tenant and channel revision. Selected revisioned Channel locale policy consumes Tenant public locale authority; host publication and Tenant authoring projections separate. [ADR](../../DECISIONS/2026-12-25-channel-language-policy.md) and [owner evidence](../../crates/modules/rustok-channel/docs/implementation-plan.md#channel-language-policy-gap). |
 | [`email`](../../crates/modules/rustok-email/docs/implementation-plan.md) [ports](../../crates/modules/rustok-email/ports/Cargo.toml) | [`EmailDeliveryPort`](../../crates/modules/rustok-email/ports/src/lib.rs) | — | — | Pass | Review | Trace a Forms delivery and reconcile an uncertain send before retry. |
 | [`index`](../../crates/modules/rustok-index/docs/implementation-plan.md) [ports](../../crates/modules/rustok-index/ports/Cargo.toml) | [`IndexSource`](../../crates/modules/rustok-index/ports/src/source.rs) | — | — | Pass | [Native tests](../../crates/modules/rustok-index/docs/implementation-plan.md#public-index-and-query-graph-contracts) | Verify Query Graph admission and live visibility with an independent supplier under M9.6. |
-| [`search`](../../crates/modules/rustok-search/docs/implementation-plan.md) [ports](../../crates/modules/rustok-search/ports/Cargo.toml) | [`SearchProjectionSource`](../../crates/modules/rustok-search/ports/src/embedded.rs) | — | **P** channel | Blocked | Review | Trace Events to reindexing. Verify storefront audience before results, counts and suggestions. |
+| [`search`](../../crates/modules/rustok-search/docs/implementation-plan.md) [ports](../../crates/modules/rustok-search/ports/Cargo.toml) | [`SearchProjectionSource`](../../crates/modules/rustok-search/ports/src/embedded.rs) | — | **P** channel | Blocked | Partial | [Projection page admission](../../crates/modules/rustok-search/docs/implementation-plan.md#projection-page-admission-pass-1): trace ingestion and reconciliation; portable 3/3, driver 2/2 and real isolated PostgreSQL 16.13 cycle-rejection/scope-preservation 1/1 passed; strict scoped gates and CodeGraph actual driver validators verified. Embedded storage dependency, legacy snapshot fallback and whole-rebuild deadline remain open. Verify storefront audience before results, counts and suggestions. |
 | [`outbox`](../../crates/modules/rustok-outbox/docs/implementation-plan.md) | [`OutboxRelayPort`](../../crates/modules/rustok-outbox/src/ports.rs) | — | — | No package | Review | Reconcile an interrupted relay and duplicate delivery by event identity. |
 | [`events`](../../crates/modules/rustok-events-module/docs/implementation-plan.md) | [`DatabaseEventWriter`](../../crates/modules/rustok-events-module/src/publisher.rs) | — | **R** iggy_connector, outbox | No package | Review | Test committed delivery in outbox and iggy separately, including restart. |
 | [`iggy_connector`](../../crates/modules/rustok-iggy-connector/docs/implementation-plan.md) | [`MessageSubscriber`](../../crates/modules/rustok-iggy-connector/src/lib.rs) | — | — | No package | Review | Reject an acknowledgement outside its stream, topic or partition. |
@@ -786,7 +786,7 @@ counting and paging. Include a missing eligible row in the comparison.
 | [`accounting`](../../crates/modules/rustok-accounting/docs/implementation-plan.md) [ports](../../crates/modules/rustok-accounting/ports/Cargo.toml) | [`AccountingDocumentPostingPort`](../../crates/modules/rustok-accounting/ports/src/lib.rs), [`AccountingDocumentAnnotationsPort`](../../crates/modules/rustok-accounting/ports/src/annotations.rs) | — | **P** flex | Pass | [Pilot](#first-command-through-the-selected-provider) | Pilot covers posting and repeat delivery. Check journal disclosure separately.  Published raw journal/read/storno and exact evidence validation alongside the existing document-posting contract; Balance consumes the selected portable pair. [Flex CodeGraph inventory](../../crates/modules/flex/docs/implementation-plan.md#cross-owner-flex-inventory--2026-12-24-codegraph-investigation): document annotations and editor attribution now use one selected Accounting owner port, which consumes the selected generic Flex schema port in the same transaction; no journal-owned storage moved. Exact tenant/locale/actor evidence and rollback preserve the posted facts. |
 | [`ai`](../../crates/modules/rustok-ai/docs/implementation-plan.md) | [`AiOrderStatusReader`](../../crates/modules/rustok-ai/src/ports/order_status_reader.rs) | — | **R** alloy | No package | Queued | Check effective order_status intent and current grants before enrichment. |
 | [`alloy`](../../crates/modules/alloy/docs/implementation-plan.md) | [`AlloyPublishedRhaiSourceProvider`](../../crates/modules/alloy/src/runner/import.rs) | — | **R** modules | No package | Review | Verify only approved revisions run under current grants. |
-| [`automation`](../../crates/modules/rustok-automation/docs/implementation-plan.md) | [Webhook admission](../../crates/modules/rustok-automation/src/webhook.rs) | workflow | **P** workflow / **R** tenant | No package | Review | Check host selection of Tenant lookup, scenario submission, denial and retry after withdrawal. |
+| [`automation`](../../crates/modules/rustok-automation/docs/implementation-plan.md) | [Webhook admission](../../crates/modules/rustok-automation/src/webhook.rs) | workflow | **P** workflow, tenant | No package | Partial | [Portable selected Tenant read factory](../../crates/modules/rustok-automation/docs/implementation-plan.md#tenant-read-factory-contract-cutover-pass-1) removes Automation’s direct Tenant runtime import; graph and locked dependency tree confirm declaration, consumer deadline and provider response tests pending. Check scenario submission, denial and retry after withdrawal. |
 | [`billing`](../../crates/modules/rustok-billing/docs/implementation-plan.md) | [`BillingSearchProjectionSource`](../../crates/modules/rustok-billing/src/integrations/mod.rs) | — | **P** search | No package | Empty source | Decide whether billing documents may enter public Search. Verify the approved scope or exclusion. |
 | [`blog`](../../crates/modules/rustok-blog/docs/implementation-plan.md) [ports](../../crates/modules/rustok-blog/ports/Cargo.toml) | [`BlogEditorialDraftPort`](../../crates/modules/rustok-blog/ports/src/editorial_draft.rs) | channel, content, events, taxonomy | **P** channel, comments, newsletter, profiles, reactions, search | Pass | Native tests | Zero direct foreign runtime imports; Channel/Comments/Content/Profiles/Reactions selected contracts and Blog CLI/SSR verified. See owner plan; independent deployment remains open. [Flex CodeGraph inventory](../../crates/modules/flex/docs/implementation-plan.md#cross-owner-flex-inventory--2026-12-24-codegraph-investigation): Category delete indirectly invokes selected capability cleanup through Taxonomy; no new Blog→Flex runtime import. |
 | [`brand`](../../crates/modules/rustok-brand/docs/implementation-plan.md) [ports](../../crates/modules/rustok-brand/ports/Cargo.toml) | [`BrandReferenceReadPort`](../../crates/modules/rustok-brand/ports/src/lib.rs) | product | **P** media | Pass | Partial | Native Product assignment uses a selected transaction-bound active Brand owner proof; no Brand runtime dependency in Product production. Native sealed lifecycle publication/required BrandDeleted delivery and Product cleanup are implemented; Selected seven catalog reads and three receipt-bound commands are now published in Brand ports, including canonical DTO and logo validation. Native owner receipt and outbox transaction verified on SQLite and PostgreSQL; legacy invalid link remediation and remote lifecycle verification remain separate. |
@@ -810,7 +810,7 @@ counting and paging. Include a missing eligible row in the comparison.
 | [`messenger`](../../crates/modules/rustok-messenger/docs/implementation-plan.md) | [`MessengerPort`](../../crates/modules/rustok-messenger/src/ports/messenger_port.rs) | — | **R** notifications | No package | Review | Check channel membership before message reads and notification delivery. |
 | [`moderation`](../../crates/modules/rustok-moderation/docs/implementation-plan.md) | [`ModerationCommandPort`](../../crates/modules/rustok-moderation/src/ports.rs) | — | — | No package | Review | Replay a case decision and verify exactly one authorized owner effect. |
 | [`navigation`](../../crates/modules/rustok-navigation/docs/implementation-plan.md) | [Localized menu lookup](../../crates/modules/rustok-navigation/docs/README.md) | channel | **P** channel | No package | Review | Test slot resolution across tenants, channels and missing locales. |
-| [`newsletter`](../../crates/modules/rustok-newsletter/docs/implementation-plan.md) [ports](../../crates/modules/rustok-newsletter/ports/Cargo.toml) | [`NewsletterCampaignPort`](../../crates/modules/rustok-newsletter/ports/src/lib.rs) | email | — | Blocked | Review | Check subscription withdrawal and prevent duplicate campaign delivery. |
+| [`newsletter`](../../crates/modules/rustok-newsletter/docs/implementation-plan.md) [ports](../../crates/modules/rustok-newsletter/ports/Cargo.toml) | [`NewsletterCampaignPort`](../../crates/modules/rustok-newsletter/ports/src/lib.rs) | email | — | Blocked | Partial | [Pass 1 response contract](../../crates/modules/rustok-newsletter/docs/implementation-plan.md#public-contract-response-validation-pass-1): validated slug construction/wire, exact source/unique non-nil identities, canonical effective locale and budget. 8 portable tests, selected SQLite host and independent native source passed, CodeGraph refreshed and both directions re-traced for this operation. Embedded runtime/API feature, other operations, subscription withdrawal and delivery replay remain open. |
 | [`notifications`](../../crates/modules/rustok-notifications/docs/implementation-plan.md) | [`NotificationInboxStorefrontPort`](../../crates/modules/rustok-notifications/src/inbox_storefront_port.rs) | — | — | No package | Review | Verify recipient filtering before inbox counts and pagination. |
 | [`order`](../../crates/modules/rustok-order/docs/implementation-plan.md) [ports](../../crates/modules/rustok-order/ports/Cargo.toml) | [`TenantOrderStatusReadPort`](../../crates/modules/rustok-order/ports/src/tenant_status.rs) | — | **P** flex | Pass | Partial | Selected native Flex storage port covers admitted admin read, update and clear, ordinary Order creation and locale-aware projections. Order removes the normal/build Flex owner dependency. Commerce host composition binds the selected native Order authority through read/admin/post-order, checkout creation/recovery and compensation; residual concrete Commerce → Order compatibility calls remain under review. Hidden Order → Tenant default-locale SQL remains for the second CodeGraph/SQL pass. Disable AI enrichment and recheck tenant-wide Order read authority. Order Storefront completion now selects the public Product read port through Commerce orchestration; the UI package direct Product runtime edge is removed. [Flex CodeGraph inventory](../../crates/modules/flex/docs/implementation-plan.md#cross-owner-flex-inventory--2026-12-24-codegraph-investigation): ordinary value storage cutover is complete; historical definition control plane and Tenant locale remain separate. |
 | [`page_builder`](../../crates/modules/rustok-page-builder/docs/implementation-plan.md) | [`PageBuilderPreviewRenderingPort`](../../crates/modules/rustok-page-builder/src/preview_port.rs) | — | — | No package | Review | Keep preview authorization separate from public rendering. |
@@ -858,19 +858,26 @@ counting and paging. Include a missing eligible row in the comparison.
 
 #### Contract package layout checks
 
-After Order localized storage cutover, the profile-aware FBA layout lint
-passes for 33 of 38 reviewed owners with ports packages. Five reviewed
-failures report only their first blocker; Automation/Workflow remain
-separately maintained, not rerun in this slice. No deployment profile was
-selected or changed by the lint. Recheck after each repair.
+After Order localized storage cutover the historical layout baseline was 33/38.
+A new targeted structural inventory at `1b630db65b` plus the Channel native
+contract worktree checked all 39 linked nested ports packages among 70 rows
+using the existing `xtask module lint <slug> --fba` binary: 34 passed, five
+reported first blockers, and 31 rows have no linked/nested ports package.
+Includes Workflow, previously separately maintained. Product's newly observed
+first failure is a Flex dev-fixture reference checked by the historical DDL
+source guard; its standalone Events runtime dependency remains a separate
+known blocker. No deployment profile was selected or changed by the lint.
+This is a structural inventory, not verified operation or second-round coverage.
+Recheck after each repair.
 
 | Current result | Owners | Next action |
 | --- | --- | --- |
-| Pass (33) | accounting, auth, blog, brand, cache, cart, comments, customer, email, flex, fulfillment, index, inventory, marketplace, marketplace_allocation, marketplace_balance, marketplace_commission, marketplace_listing, marketplace_payout, marketplace_seller, media, order, payment, pricing, product_bundles, product_relations, profiles, rbac, reactions, region, tax, taxonomy, tenant | Retain actual selected-provider tests and classify remaining incoming/outgoing operations; layout alone is not deployment evidence. |
-| Foreign runtime (3) | Channel → Events; Product → Events (standalone service); Social Graph → Events | Preserve transaction participants and move native provider selection to explicit composition. |
+| Pass (34) | accounting, auth, blog, brand, cache, cart, channel, comments, customer, email, flex, fulfillment, index, inventory, marketplace, marketplace_allocation, marketplace_balance, marketplace_commission, marketplace_listing, marketplace_payout, marketplace_seller, media, order, payment, pricing, product_bundles, product_relations, profiles, rbac, reactions, region, tax, taxonomy, tenant | Retain actual selected-provider tests and classify remaining incoming/outgoing operations; layout alone is not deployment evidence. |
+| Foreign runtime (1 reported first) | Social Graph → Events | Preserve transaction participants and move native provider selection to explicit composition. Product's standalone Events edge is independently known. |
+| Historical DDL source guard (1) | Product → Flex dev fixture | Distinguish the `cfg(test)` selected real owner fixture from serving sources without weakening the production boundary. Then recheck the standalone Events edge. |
 | Storage in ports manifest (1) | Search | Separate embedded storage adapters from portable contract packages. |
-| Runtime API feature in ports (1) | Newsletter | Separate embedded registration and factory dependencies from portable contracts. Workflow remains outside the reviewed slice. |
-| No package (30 reviewed) | See module rows | Check actual consumers before publishing; no empty contract packages. |
+| Runtime API feature in ports (2) | Newsletter, Workflow | Separate embedded registration and factory dependencies from portable contracts. |
+| No linked/nested package (31) | See module rows | Check actual consumers before publishing; no empty contract packages. |
 
 
 At `d122cbaf6b`, a fresh `xtask module lint <slug> --fba` run passed for
@@ -961,6 +968,71 @@ dependency while the manifest still declares it. For example, the
 admits SeaORM through `embedded-write`. The base and `grpc-client`
 checks below do not enable that feature. Rerun both checks after each
 repair and record the next finding, if any, in the owner plan.
+
+#### Public trait discovery and CodeGraph blind spots (2026-12-25)
+
+On base `1b630db65b` with the Channel generic-contract worktree, after
+CodeGraph's interrupted reference resolution completed (11,578 files,
+1,067,230 edges), enumerate the 157 distinct `pub trait` declarations under
+the 39 linked `ports/src` packages. Exact defining-file `codegraph callers`
+(`--limit 500`) and `implementations` queries resolved all 157 definitions;
+119 had reported caller/reference files outside their owner, 364 direct
+implementor edges were reported, and 38 had zero reported implementors.
+A second implementation-query pass reproduced the counts. Independent source
+search across 1,048 Rust files referencing the trait names found 526
+candidate `impl` occurrences, at least one for every trait, and 102 traits
+whose implementation counts differed from the graph. These are lexical source
+candidates (including tests and generic implementations), not a compiler
+or operation census. Do not interpret zero graph edges as absence of an
+implementation; confirm the actual definition, profile, binding, caller,
+authority and behavior in each owner record. The four generic Channel
+contracts explicitly demonstrate the parser limitation.
+
+The 38 zero-edge traits are immediate manual trace priorities (numbers are
+source implementation candidates; 21 have external references in the graph):
+
+| Owner | Trait(s) and candidate counts |
+| --- | --- |
+| Flex | `FlexAttachedValuesTransactionPort` (4), `FlexGenericAttachedValuesTransactionPort` (1), `FlexGenericDonorAdmissionPort` (1), `FlexGenericSchemaTransactionPort` (2) |
+| Accounting | `AccountingDocumentAnnotationsPort` (1) |
+| Blog | `BlogPublishedPostReadPort` (1) |
+| Brand | `BrandReferenceReadPort` (2), `BrandCatalogReadPort` (1), `BrandCatalogWritePort` (1) |
+| Cache | `PublicRecordCachePort` (1) |
+| Channel | `ChannelWriteReferencePort` (4), `ChannelLocalePrefixReadPort` (1), `ChannelReferenceReadPort` (2), `ChannelActiveIdentityTransactionReadPort` (2), `ChannelIndexIdentityTransactionReadPort` (1) |
+| Marketplace Allocation | `MarketplaceAllocationCommandPort` (1) |
+| Marketplace Listing | `MarketplaceListingPorts` (1), `MarketplaceBuyerOfferSourcePort` (2) |
+| Marketplace Payout | `MarketplacePayoutCommandPort` (1) |
+| Marketplace Seller | `MarketplaceSellerOperationalReadPort` (1), `MarketplaceSellerBuyerRevisionPort` (2), `MarketplaceSellerCommandPort` (1) |
+| Media | `LocalizedMediaImportPort` (1), `MediaAdminPort` (1), `MediaOwnReadyImageReadPort` (1) |
+| Pricing | `PriceListOwnerPort` (1) |
+| Product | `ProductTaxonomyPort` (5), `ProductNamedSearchReadPort` (1), `ProductMediaMaintenancePort` (1), `ProductCatalogSchemaReadPort` (1), `ProductCatalogSchemaWritePort` (1), `StorefrontProductListQueryInputExt` (1), `AdminProductListQueryInputExt` (1) |
+| Region | `RegionTaxPolicyReadPort` (1) |
+| Taxonomy | `TaxonomyCategoryDeleteCleanupPort` (6), `TaxonomyCategoryRevisionPort` (1) |
+| Tenant | `TenantLocalePolicyTransactionPort` (1) |
+| Workflow | `ProcessPort` (1) |
+
+A concrete-type follow-up on the 38 zero-edge traits queried `callers`
+for all 59 source implementation candidates. All 59 symbol queries resolved
+at least one definition, 46 returned nonempty reverse references, 22 required
+an unqualified fallback because the type definition was in a different file,
+and three remained ambiguous. These are candidate reverse links, not proof
+of a particular runtime binding. The next operation review must correlate
+all ambiguous references with the host registration and actual selected type.
+
+A separate locked offline `cargo metadata --no-deps --format-version 1`
+pass resolved all 70 owner manifests: 89 distinct declared portable-owner
+port pairs and 33 foreign runtime pairs from 16 owners (Modules, Auth,
+Events, Translation, AI, Alloy, Automation, Commerce, Forum, Groups,
+Messenger, Pages, Product, SEO, Social Graph and Security). Counts exclude
+dev dependencies and include optional normal/build declarations; they are
+not evidence that a feature is active or a declaration is an illicit bypass.
+The actual operations, migration-only exceptions and composition roots must
+be classified separately with selected features.
+
+This is preliminary discovery, not completion of the first-pass guarantees
+or mandatory second-round owner review. Source registry/host dynamic
+bindings, SQL, foreign lifecycle and asynchronous paths still require
+operation-specific traces, including the 31 owners without nested ports.
 
 #### How to measure progress
 

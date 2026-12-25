@@ -134,8 +134,17 @@ fn canonicalize_initial_price_channel_scope(
 /// Adapter providing ProductPricingPort backed by the native Pricing database.
 pub struct PricingProductPricingPortAdapter {
     product_reference: Option<Arc<NativeProductVariantPricingReferencePort>>,
-    channel_reference_read: Option<Arc<dyn ChannelReferenceReadPort>>,
-    channel_write_reference: Option<Arc<dyn ChannelWriteReferencePort>>,
+    channel_reference_read: Option<
+        Arc<
+            dyn ChannelReferenceReadPort<
+                    sea_orm::DatabaseConnection,
+                    sea_orm::DatabaseTransaction,
+                    sea_orm::DbErr,
+                >,
+        >,
+    >,
+    channel_write_reference:
+        Option<Arc<dyn ChannelWriteReferencePort<sea_orm::DatabaseTransaction, sea_orm::DbErr>>>,
     event_bus: TransactionalEventBus,
 }
 
@@ -152,7 +161,16 @@ impl PricingProductPricingPortAdapter {
         }
     }
 
-    pub fn with_channel_reference_read(mut self, owner: Arc<dyn ChannelReferenceReadPort>) -> Self {
+    pub fn with_channel_reference_read(
+        mut self,
+        owner: Arc<
+            dyn ChannelReferenceReadPort<
+                    sea_orm::DatabaseConnection,
+                    sea_orm::DatabaseTransaction,
+                    sea_orm::DbErr,
+                >,
+        >,
+    ) -> Self {
         self.channel_reference_read = Some(owner);
         self
     }

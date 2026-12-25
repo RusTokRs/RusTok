@@ -573,6 +573,7 @@ mod tests {
             id: Set(Uuid::new_v4()),
             tenant_id: Set(tenant_id),
             module_slug: Set("flex".to_string()),
+            allowed: sea_orm::NotSet,
             enabled: Set(Some(true)),
             settings: Set(json!({})),
             created_at: Set(chrono::Utc::now().into()),

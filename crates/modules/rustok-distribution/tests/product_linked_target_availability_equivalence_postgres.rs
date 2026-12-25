@@ -2198,8 +2198,15 @@ async fn run_product_search_catalog_evidence(
     );
     // Explicit native withdrawal must win even over a legacy bare Channel provider.
     host_pilot.insert(module_read.clone());
-    host_pilot
-        .insert(None::<Arc<dyn rustok_channel_ports::ChannelActiveIdentityTransactionReadPort>>);
+    host_pilot.insert(
+        None::<
+            Arc<
+                dyn rustok_channel_ports::ChannelActiveIdentityTransactionReadPort<
+                        sea_orm::DatabaseTransaction,
+                    >,
+            >,
+        >,
+    );
     assert!(
         configure_product_catalog_pilot(&mut host_pilot, &database.work, pilot_scope.clone())
             .is_err()
@@ -5205,7 +5212,11 @@ async fn seed_dense_search_load_fields(
 async fn measure_named_search_load(
     database: &TestDatabase,
     catalog: std::sync::Arc<rustok_product::CatalogService>,
-    channel: std::sync::Arc<dyn rustok_channel_ports::ChannelActiveIdentityTransactionReadPort>,
+    channel: std::sync::Arc<
+        dyn rustok_channel_ports::ChannelActiveIdentityTransactionReadPort<
+                sea_orm::DatabaseTransaction,
+            >,
+    >,
     context: rustok_api::PortContext,
     query: rustok_search::SearchQuery,
     (color, red): (Uuid, Uuid),
@@ -5400,12 +5411,12 @@ async fn measure_named_search_load(
     }
 
     struct CountChannel {
-        owner: Arc<dyn ChannelActiveIdentityTransactionReadPort>,
+        owner: Arc<dyn ChannelActiveIdentityTransactionReadPort<sea_orm::DatabaseTransaction>>,
         reads: AtomicUsize,
     }
 
     #[async_trait::async_trait]
-    impl ChannelActiveIdentityTransactionReadPort for CountChannel {
+    impl ChannelActiveIdentityTransactionReadPort<sea_orm::DatabaseTransaction> for CountChannel {
         async fn is_active_identity_in(
             &self,
             tx: &sea_orm::DatabaseTransaction,

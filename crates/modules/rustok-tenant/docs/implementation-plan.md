@@ -104,19 +104,22 @@ do not change the Tenant-owner count.
 ## Root Tenant administration
 
 Planned under the [settings rollout](../../../../docs/architecture/settings.md#settings-implementation-plan)
-and the [proposed ownership decision](../../../../DECISIONS/2026-12-25-tenant-module-settings.md).
-These are delivery tasks. The current [operator API](../../../../apps/server/src/controllers/tenant_operator.rs)
-requires host authority and the active multi-tenant profile. It creates a
-company with an initial Admin. The existing Tenant overview is native-only.
+and the [accepted Root Tenant decision](../../../../DECISIONS/2026-12-25-root-tenant-module-grants.md).
+The [server adapter](../../../../docs/operations/tenant-runtime-profiles.md#root-tenant-administration)
+composes Installer evidence, Tenant writes and current Auth/RBAC membership.
+The Root API and the existing host operator retain separate authority.
+The existing Tenant overview is native-only.
 
 ### Identity and access
 
-- [ ] Bind the installation to exactly one ordinary, permanent Root Tenant
+- [x] Bind the installation to exactly one ordinary, permanent Root Tenant
   UUID through Installer and Tenant. Reuse verified installation evidence.
   For upgrades, refuse ambiguous or absent identity until reconciled. Never
   infer Root from ordering, a slug or a user-supplied selector. Protect the
   binding against races, reassignment, deletion and suspension.
-- [ ] Use the existing SuperAdmin role. For tenant management, verify the
+  The SQLite and PostgreSQL migration smoke checks rejected reassignment,
+  suspension and deletion of the bound identity.
+- [x] Use the existing SuperAdmin role. For tenant management, verify the
   active Root session, current [RBAC membership](../../../../DECISIONS/2026-11-27-rbac-membership-revision.md)
   and grants at execution. Bind actor, acting tenant and explicit target to
   the audit record. Deny a customer SuperAdmin, ordinary Root user, stale
@@ -164,6 +167,15 @@ with a Root session and two customer sessions. Exercise mode changes, stale
 permissions, equal module slugs with different grants, disabled tenants,
 direct URLs, requests and jobs. Record both Admin results and the existing
 host-operator denial checks separately from the new Root commands.
+
+On the SQLite server fixture,
+`root_tenant_survives_single_to_multi_profile_transition` commits the Installer
+binding, resolves sign-in and requests in the fixed profile, rebuilds the router
+in the active multi-tenant profile, resolves each tenant by ID, and rejects a
+return to fixed routing after adding a second tenant. The Tenant integration
+tests verify that the owner can pause the other tenant. The server authority
+test admits the direct Root SuperAdmin and denies a customer SuperAdmin, a
+service credential, and the Root actor after membership removal.
 
 ## Open results
 

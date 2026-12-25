@@ -19,6 +19,18 @@ without a host-maintained module list. Gated owners must register publication
 policies instead; unknown sources remain denied. This embedded declaration is
 not a grant for untrusted portable or dynamic modules.
 
+## Projection page admission
+
+A source page may contain no visible documents and still advance its opaque
+cursor over filtered owner candidates. `SearchProjectionPage::validate_bounds`
+checks the requested page size and nonempty cursor of at most 8 KiB.
+The owner driver checks every cursor seen in a rebuild, not only the immediate
+predecessor, and rolls back before it can replace the live source scope on
+malformed or repeated cursors. `validate_projection_child_page` verifies a
+complete bounded page of strictly increasing non-nil IDs after the previous
+ID before any child replacement; a short page terminates the scan. These
+checks do not decide owner visibility or claim a deadline for an entire rebuild.
+
 ## Embedded public ranked queries
 
 Enable `public-query` to use `public_query::PublicRankedSearchPort`.

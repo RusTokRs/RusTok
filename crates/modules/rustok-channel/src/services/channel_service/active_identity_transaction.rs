@@ -16,7 +16,7 @@ use crate::entities::channel;
 use crate::ports::{map_channel_error, parse_tenant_id};
 
 pub fn in_process_active_identity_transaction_read_port()
--> Arc<dyn ChannelActiveIdentityTransactionReadPort> {
+-> Arc<dyn ChannelActiveIdentityTransactionReadPort<sea_orm::DatabaseTransaction>> {
     Arc::new(PostgresActiveChannelIdentity)
 }
 
@@ -60,7 +60,9 @@ fn timeout() -> PortError {
 }
 
 #[async_trait]
-impl ChannelActiveIdentityTransactionReadPort for PostgresActiveChannelIdentity {
+impl ChannelActiveIdentityTransactionReadPort<sea_orm::DatabaseTransaction>
+    for PostgresActiveChannelIdentity
+{
     async fn is_active_identity_in(
         &self,
         transaction: &DatabaseTransaction,

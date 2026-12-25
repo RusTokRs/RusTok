@@ -21,7 +21,7 @@ async fn stats_and_vote_commands_reject_foreign_tenants_before_read_or_write() {
         .sqlx_logging(false);
     let db = Database::connect(options).await.expect("sqlite");
     db.execute_unprepared(
-        "CREATE TABLE tenant_modules (tenant_id TEXT, module_slug TEXT, enabled INTEGER)",
+        "CREATE TABLE tenant_modules (allowed BOOLEAN NOT NULL DEFAULT TRUE, tenant_id TEXT, module_slug TEXT, enabled INTEGER)",
     )
     .await
     .expect("module table");
@@ -36,7 +36,7 @@ async fn stats_and_vote_commands_reject_foreign_tenants_before_read_or_write() {
     let foreign_id = Uuid::new_v4();
     let user_id = Uuid::new_v4();
     db.execute_unprepared(&format!(
-        "INSERT INTO tenant_modules VALUES ('{tenant_id}', 'forum', 1)"
+        "INSERT INTO tenant_modules (tenant_id, module_slug, enabled) VALUES ('{tenant_id}', 'forum', 1)"
     ))
     .await
     .expect("enabled request tenant");

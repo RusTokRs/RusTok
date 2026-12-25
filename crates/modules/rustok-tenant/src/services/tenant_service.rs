@@ -64,6 +64,88 @@ impl TenantService {
         }
     }
 
+    /// The installation identity is independent of the runtime routing profile.
+    pub async fn root_tenant_id(db: &impl ConnectionTrait) -> TenantResult<Option<Uuid>> {
+        let backend = db.get_database_backend();
+        let projection = match backend {
+            DbBackend::Postgres => "tenant_id::text",
+            DbBackend::Sqlite => {
+                "CASE typeof(tenant_id) WHEN 'blob' THEN hex(tenant_id) ELSE tenant_id END"
+            }
+            _ => return Err(DbErr::Custom("unsupported Root Tenant backend".into()).into()),
+        };
+        let row = db
+            .query_one_raw(Statement::from_string(
+                backend,
+                format!("SELECT {projection} AS tenant_uuid FROM root_tenant WHERE singleton = 1"),
+            ))
+            .await?;
+        row.map(|row| {
+            let value: String = row.try_get("", "tenant_uuid")?;
+            Uuid::parse_str(&value)
+                .ok()
+                .filter(|id| !id.is_nil())
+                .ok_or_else(|| DbErr::Type("invalid persisted Root Tenant UUID".into()).into())
+        })
+        .transpose()
+    }
+
+    /// Installer calls this on the completion transaction or on reconciliation
+    /// of completed installation evidence. The binding can only be repeated.
+    pub async fn bind_root_tenant_in_transaction(
+        tx: &DatabaseTransaction,
+        tenant_id: Uuid,
+    ) -> TenantResult<()> {
+        if tenant_id.is_nil() {
+            return Err(TenantError::Validation(
+                "Root Tenant UUID cannot be nil".into(),
+            ));
+        }
+        let locked = lock_tenant_for_owner_write(tx, tenant_id).await?;
+        if !locked.model.is_active {
+            return Err(TenantError::Validation("Root Tenant must be active".into()));
+        }
+        match Self::root_tenant_id(tx).await? {
+            Some(id) if id == tenant_id => return Ok(()),
+            Some(_) => {
+                return Err(TenantError::Validation(
+                    "Root Tenant is already bound".into(),
+                ));
+            }
+            None => {}
+        }
+        let backend = tx.get_database_backend();
+        tx.execute_raw(Statement::from_sql_and_values(
+            backend,
+            "INSERT INTO root_tenant (singleton, tenant_id) VALUES (1, $1)",
+            [locked.key],
+        ))
+        .await?;
+        Ok(())
+    }
+
+    /// Returning to fixed routing must not hide another provisioned identity.
+    pub async fn has_other_tenants(&self, tenant_id: Uuid) -> TenantResult<bool> {
+        let backend = self.db.get_database_backend();
+        let (predicate, values) = match backend {
+            DbBackend::Postgres => ("id <> $1", vec![tenant_id.into()]),
+            DbBackend::Sqlite => (
+                "id COLLATE NOCASE NOT IN (?1, ?2, ?3)",
+                sqlite_tenant_uuid_values(tenant_id).to_vec(),
+            ),
+            _ => return Err(DbErr::Custom("unsupported tenant routing backend".into()).into()),
+        };
+        let row = self
+            .db
+            .query_one_raw(Statement::from_sql_and_values(
+                backend,
+                format!("SELECT id FROM tenants WHERE {predicate} LIMIT 1"),
+                values,
+            ))
+            .await?;
+        Ok(row.is_some())
+    }
+
     #[instrument(skip(self, input), fields(slug = %input.slug))]
     pub async fn create_tenant(&self, input: CreateTenantInput) -> TenantResult<TenantResponse> {
         let txn = self.db.begin().await?;
@@ -132,7 +214,10 @@ impl TenantService {
                 // SQLite's natural-key BEFORE INSERT guard uses RAISE(IGNORE)
                 // to stop OR REPLACE before its implicit DELETE. SeaORM reports
                 // that no row was returned rather than a unique violation.
-                if !is_unique_violation(&error) && !matches!(&error, DbErr::RecordNotInserted) {
+                let insert_skipped = matches!(&error, DbErr::RecordNotInserted)
+                    || (txn.get_database_backend() == DbBackend::Sqlite
+                        && matches!(&error, DbErr::RecordNotFound(_)));
+                if !is_unique_violation(&error) && !insert_skipped {
                     return Err(error.into());
                 }
                 // Roll back the failed transaction or savepoint before
@@ -346,18 +431,40 @@ impl TenantService {
         tenant_id: Uuid,
         input: UpdateTenantInput,
     ) -> TenantResult<TenantResponse> {
+        let tx = self.db.begin().await?;
+        match self
+            .update_tenant_in_transaction(&tx, tenant_id, input)
+            .await
+        {
+            Ok(tenant) => {
+                tx.commit().await?;
+                Ok(tenant)
+            }
+            Err(error) => {
+                tx.rollback().await?;
+                Err(error)
+            }
+        }
+    }
+
+    /// Apply the tenant-owned patch inside a composed authority transaction.
+    pub async fn update_tenant_in_transaction(
+        &self,
+        txn: &DatabaseTransaction,
+        tenant_id: Uuid,
+        input: UpdateTenantInput,
+    ) -> TenantResult<TenantResponse> {
         if tenant_id.is_nil() {
             return Err(TenantError::Validation(
                 "tenant id cannot be nil UUID".to_string(),
             ));
         }
         tracing::debug!(tenant_id = %tenant_id, "updating tenant");
-        let txn = self.db.begin().await?;
 
         let LockedTenant {
             model: existing,
             key,
-        } = lock_tenant_for_owner_write(&txn, tenant_id).await?;
+        } = lock_tenant_for_owner_write(txn, tenant_id).await?;
 
         let name = if let Some(name) = input.name {
             let name = name.trim().to_string();
@@ -385,9 +492,14 @@ impl TenantService {
         let requested_domain = domain.as_ref().and_then(|value| value.as_deref());
         if let Some(domain) = requested_domain {
             // Keep an existing claim on this row, but reject a claim owned by another tenant.
-            ensure_domain_available(&txn, domain, Some(&key)).await?;
+            ensure_domain_available(txn, domain, Some(&key)).await?;
         }
         let is_active = input.is_active.filter(|value| *value != existing.is_active);
+        if is_active == Some(false) && Self::root_tenant_id(txn).await? == Some(tenant_id) {
+            return Err(TenantError::Validation(
+                "Root Tenant must remain active".into(),
+            ));
+        }
         let settings = if let Some(settings) = input.settings {
             validate_tenant_settings(&settings)?;
             (settings != existing.settings).then_some(settings)
@@ -397,7 +509,6 @@ impl TenantService {
 
         if name.is_none() && domain.is_none() && is_active.is_none() && settings.is_none() {
             // Release the fence without writing a timestamp or event.
-            txn.rollback().await?;
             return Ok(to_tenant_response(existing));
         }
 
@@ -416,34 +527,33 @@ impl TenantService {
         }
         active.updated_at = Set(chrono::Utc::now().into());
 
-        match update_locked_tenant(&txn, &key, active).await {
-            Ok(()) => {}
-            Err(error) => {
-                if !is_unique_violation(&error) {
+        if let Some(domain) = requested_domain {
+            // Recover from a PostgreSQL unique violation without aborting the
+            // enclosing authorization transaction. A fresh owner read can
+            // identify the concurrent claimant after restoring the savepoint.
+            let savepoint = txn.begin().await?;
+            match update_locked_tenant(&savepoint, &key, active).await {
+                Ok(()) => savepoint.commit().await?,
+                Err(error) => {
+                    savepoint.rollback().await?;
+                    if is_unique_violation(&error) {
+                        ensure_domain_available(txn, domain, Some(&key)).await?;
+                    }
                     return Err(error.into());
                 }
-                // Same race as creation: a concurrent writer can claim the
-                // domain between the probe above and this update. Name the
-                // conflict via a fresh probe instead of leaking the raw
-                // constraint violation.
-                txn.rollback().await?;
-                if let Some(domain) = requested_domain {
-                    ensure_domain_available(&self.db, domain, Some(&key)).await?;
-                }
-                return Err(error.into());
             }
+        } else {
+            update_locked_tenant(txn, &key, active).await?;
         }
 
         let model = tenant_metadata_query(txn.get_database_backend())
             .filter(tenant::Column::Id.eq(key))
-            .one(&txn)
+            .one(txn)
             .await?
             .ok_or(DbErr::RecordNotUpdated)?;
 
-        self.publish_event_in_tx(&txn, tenant_id, DomainEvent::TenantUpdated { tenant_id })
+        self.publish_event_in_tx(txn, tenant_id, DomainEvent::TenantUpdated { tenant_id })
             .await?;
-
-        txn.commit().await?;
 
         Ok(to_tenant_response(model))
     }
@@ -1547,6 +1657,7 @@ fn to_module_response(m: tenant_module::Model) -> TenantModuleResponse {
         id: m.id,
         tenant_id: m.tenant_id,
         module_slug: m.module_slug,
+        allowed: m.allowed,
         enabled: m.enabled,
         settings: m.settings,
     }

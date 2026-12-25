@@ -17,18 +17,28 @@ For full public interface and operational contract definitions, see [CRATE_API.m
 
 ## Entry points
 
-- `setup_test_db`
-- `db::setup_test_db_with_migrations`
-- `db::connect_postgres`
-- `postgres_fixture::with_postgres_database` and `with_postgres_databases` for supervised single/group ownership and cleanup
-  (including direct subprocesses through `PostgresDatabase::spawn_child`)
-- `db::create_postgres_database` / `db::drop_postgres_database_if_exists` for explicit ownership-managed operations
-- `db::postgres_database_url` / `db::unique_postgres_database_name`
-- `db::assert_postgres_table_missing`
-- `db::assert_postgres_column_missing` / `db::assert_postgres_column_contract`
-- `MockEventBus`
-- `fixtures::*`
-- `helpers::*`
+- `db`: fresh SQLite databases, caller-owned migrations and rollback helpers
+  (`setup_test_db`, `setup_test_db_with_migrations`, `with_rollback` and
+  their fallible `try_*` variants with typed redacted errors). Plain fixtures
+  start without owner schema objects.
+- `postgres_fixture`: `with_postgres_database`, `with_postgres_databases`,
+  and `with_postgres_databases_from_template0` supervise exclusive database
+  acquisition, registered sessions, subprocesses and cleanup on a disposable
+  server. Raw URL/name/create/drop and catalog checks also live in `db`.
+- `events`: `MockEventTransport`, `MockEventBus`, strict transactional-bus
+  construction and explicitly opt-in non-durable fallback.
+- `calls`: `ExpectedCalls` / `CallRecorder` for fixture-local typed port
+  expectations.
+- `response`: bounded HTTP and GraphQL assertions
+  (`ResponseCheck`, `GraphqlCheck`); mounted Axum collection is opt-in.
+- `fixtures` and `helpers`: platform identity values and authenticated test
+  contexts, result macros, bounded polling and unique fixture identities.
+- `jwt` and `translation`: opt-in RSA test material and owner-provided
+  Translation conformance assertions respectively.
+
+See [CRATE_API.md](CRATE_API.md) for exact method contracts, failure limits
+and feature boundaries, and [the implementation plan](docs/implementation-plan.md)
+for verified CI revisions and remaining limitations.
 
 ## Interactions
 
@@ -38,9 +48,27 @@ For full public interface and operational contract definitions, see [CRATE_API.m
 
 ## Independent module usage
 
-Check out the pinned RusToK SDK revision next to an independent Cargo project.
-Use a dev-only path dependency and repeat its two foundational locale patches:
-Cargo does not inherit `[patch.crates-io]` from a dependency's workspace.
+An independent Cargo project can use a pinned Git dependency without
+checking out RusToK alongside its source. Replace `<full-sdk-commit>` with
+one exact SDK revision, including in every direct RusToK contract dependency
+and both foundational locale patches:
+
+```toml
+[dev-dependencies]
+rustok-test-utils = { git = "https://github.com/RusTokRs/RusTok.git", rev = "<full-sdk-commit>" }
+
+[patch.crates-io]
+fluent-bundle = { git = "https://github.com/RusTokRs/RusTok.git", rev = "<full-sdk-commit>" }
+fluent-syntax = { git = "https://github.com/RusTokRs/RusTok.git", rev = "<full-sdk-commit>" }
+```
+
+Keep the consumer's own Cargo.lock after resolving its dependency graph.
+Do not mix Git and path identities of the same SDK contract: Rust treats
+types from different package sources as different types. Cargo does not
+inherit `[patch.crates-io]` from a dependency's workspace; the patches
+belong at the consumer workspace root, even if the utility is dev-only.
+For local SDK development, check out the same revision beside the consumer
+and use the equivalent path recipe:
 
 ```toml
 [dev-dependencies]
@@ -64,8 +92,10 @@ the same package.
 Enable `translation` only for a fixture testing the public
 `TranslationTargetProvider` contract. Neither default nor strict fixture
 profiles activate the Translation target contract. The caller provides
-its own resource identities, journal and patch-validation responses.
-The caller defines its own key purposes and document format. Defaults reject
+its own resource identities, expected ordered journal, progress facts and
+patch-validation responses. The exact replay assertion checks caller-supplied
+facts rather than merely agreeing page walks; provider calls respect the
+supplied deadline. The caller defines its own key purposes and document format. Defaults reject
 unsupported transaction writes. The mock transport additionally validates
 both envelope kinds through the registered schema and any active dispatch
 fence before recording; malformed, rejected or cancelled admission is not
@@ -85,10 +115,19 @@ an explicit non-durable recorder uses the feature-gated
 `TransactionalEventBus::new_with_test_fallback`. Keep actual commit/rollback proofs on a real transactional
 writer. The existing Core `new` constructor remains feature-dependent
 while historical non-durable callers migrate.
-This external-project SDK checkout recipe is distinct from publishing separate
-registry packages. The two locale patches are foundation dependencies, not
-stock module implementations; registry packaging/standalone distribution
-must account for them separately.
+The Git and path recipes are distinct from publishing separate registry
+packages. The two locale patches are foundation dependencies, not stock module
+implementations. Registry publication is not supported yet: the workspace
+dependencies on `rustok-api`, `rustok-core`, `rustok-events`, and optional
+`rustok-translation-targets` are path-only, so Cargo rejects the utility's
+registry package manifest. Versioned foundation packages and a locale
+distribution decision must precede registry publication. This does not
+prevent the Git dependency from resolving at a pinned repository revision.
+The independent Git-source check uses the SDK lock as a seed to constrain
+registry versions, then tests with the consumer's resolved lock; it is not
+an unrestricted latest-version compatibility promise. The supervised database guarantees
+assume a live runtime and explicitly disposable server, not whole-process
+failure recovery or arbitrary external administrator actions.
 
 ## Docs
 

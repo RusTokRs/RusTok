@@ -365,6 +365,7 @@ pub(crate) async fn retry_failed_post_hook_operation(
         definition,
         request.expected_revision,
         request.context.idempotency_key,
+        plan.requested_enabled,
     )
     .await
     {
@@ -387,6 +388,14 @@ pub(crate) async fn retry_failed_post_hook_operation(
                     ModuleOperationRecoveryError::NotRetryable(
                         "artifact_definition_changed".to_string(),
                     ),
+                )
+                .await);
+            }
+            LifecycleAdmissionError::GrantDenied => {
+                return Err(mark_recovery_operation_failed(
+                    db,
+                    operation.id,
+                    ModuleOperationRecoveryError::NotRetryable("tenant_grant_denied".into()),
                 )
                 .await);
             }

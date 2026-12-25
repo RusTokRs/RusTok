@@ -86,11 +86,12 @@ When switching, remove any conflicting `tenant.enabled`, development
 fallback and placeholder UUID. The old `features.multi_tenant` field had
 no routing effect and can be removed.
 
-On first use the host asks Installer for the one distinct, non-nil tenant
-UUID across completed sessions. Missing or ambiguous evidence blocks
-tenant-bound requests. The host retries after setup completes. For an
-externally provisioned database, set `tenant.default_id` to the actual UUID.
-Restart the host to rebind. A request header or hostname cannot override it.
+The host uses the permanent Root Tenant binding. Installer can reconcile it
+from one distinct, non-nil tenant UUID across completed sessions. Without
+a binding or an explicit default, the host retries after setup completes.
+An externally provisioned database can set `tenant.default_id` to its
+actual UUID. Restart the host to apply configuration changes. A request
+header or hostname cannot override the fixed identity.
 
 The identity stays fixed. The active Tenant record can change. All profiles
 use the [same CacheService](../../apps/server/docs/CACHE_STAMPEDE_PROTECTION.md).
@@ -120,6 +121,41 @@ settings:
       default_id: 00000000-0000-0000-0000-000000000001
       fallback_mode: default_tenant
 ```
+
+## Root Tenant administration
+
+Installer commits the Root Tenant binding with the verified installation.
+The UUID survives both runtime profiles. An installation without verified
+identity has no Root administration authority. A Root Tenant remains
+active and cannot be deleted or reassigned.
+
+To transition a fixed installation, configure request-derived routing for
+the existing Root Tenant, then roll out `multi_tenant` to every tenant-aware
+replica. Verify that login discovery returns `select` and that the Root
+workspace resolves through the new selector before provisioning a customer.
+A bound installation rejects `single_tenant` at startup if another tenant
+exists, including an inactive one, or if the configured default differs
+from the Root UUID.
+
+The tenant-scoped API accepts a current direct session with built-in
+SuperAdmin membership in the routed Root Tenant. The write transaction
+revalidates the active tenant, actor, session and membership before changing
+state or returning a grant receipt.
+
+| Request | Effect |
+| --- | --- |
+| `GET /api/root/tenants` | Read tenant identity and activity with the same pagination as the host operator list. |
+| `POST /api/root/tenants` | In multi-tenant mode, provision a tenant with an initial Admin who verifies their own email. |
+| `PUT /api/root/tenants/{id}/active` | Pause or resume an explicit tenant. Root must stay active. |
+| `GET /api/root/tenants/{id}/modules/{slug}` | Read assignment and current lifecycle revision for an optional native module. |
+| `PUT /api/root/tenants/{id}/modules/{slug}` | Set `allowed` using `expected_revision` and a UUID `idempotency_key`. |
+
+Allowance defaults to true. Denial takes effect in authoritative module
+admission and preserves enablement intent and settings. A command changes
+the target tenant's lifecycle revision and emits the scoped Modules
+policy transition. A replay with the same actor and request returns the
+original receipt after current authorization. Core modules and artifact
+installation grants follow their respective owner contracts.
 
 ## Company lifecycle
 

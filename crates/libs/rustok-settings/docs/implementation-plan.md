@@ -80,13 +80,28 @@ decision covering ingress and all native writers. Next Admin's raw editor
 retains the token for an out-of-range integer until owner validation. The
 Leptos scalar control rejects it before submission.
 
-The numeric probe found two existing incompatibilities. The owner accepts
+The initial numeric probe found two incompatibilities. The owner accepted
 `-9223372036854775809` after JSON parsing rounds it to a float with the value
-of `i64::MIN`. It also accepts and retains `1.0` for an integer field. The
-Leptos generated form rejects that saved representation. Specify exact
-numeric admission and recovery for existing rows together. Compare persisted
-values and request fingerprints before applying the new representation to a
-live writer.
+of `i64::MIN`. It also accepted and retained `1.0` for an integer field while
+the Leptos generated form rejected that saved representation.
+
+The [numeric contract](README.md) now checks original tokens in the GraphQL
+module update and CAS inputs and the Leptos editor. The owner still normalizes
+the same JSON values, so an integral float such as `1.0` keeps its identity.
+For an unstable integral float the parser emits the exact integer. The
+Modules fixture checks readback and receipt replay for both representations.
+An overflowing original token cannot prove a prior command's
+identity. It fails validation before receipt admission. A previously rounded
+value cannot be recovered from the stored JSON alone.
+
+The numeric checks passed 24 library tests and 56 selected Modules tests
+including the PostgreSQL 16.16 fixtures. The SQLite replay fixture covered
+both text and binary tenant keys, confirmed the stored values and revisions,
+and counted one event per committed change. The original Blog request hash
+still matches the pinned fixture. A separate probe checked 10,245 integers
+and their decimal forms around zero, ±2^53, `i64::MIN` and `u64::MAX` with
+and without `serde_json/float_roundtrip`. Five extracted Leptos form tests
+ran against the real API types in a focused Rust harness.
 
 The [inventory and cutover decisions](../../../../docs/architecture/settings.md#inventory-and-baseline-evidence)
 track installed data, ownership, transport and performance evidence.
@@ -150,6 +165,18 @@ manifest adapter independently of the server application. The server package
 test was stopped while waiting for the Cargo build lock.
 `xtask scaffold` passed 105 tests with two ignored. Its embedded record fixture
 checks that the generated Settings tests import the library as a dev dependency.
+
+The follow-up review adds shared fixtures for nested default errors and
+options outside declared bounds. The library passed 22 tests. Distribution
+passed six Settings tests, including the existing Blog, Forum and SEO digest
+checks. Both TOML input paths reject non-finite defaults and options.
+Modules passed 59 selected tests covering Settings, native grants and
+post-hook recovery on SQLite and disposable PostgreSQL 16.16. The grant
+fixture verifies rollback after a settlement failure, exact retry, and
+isolation from a second tenant.
+The reduced server build passed nine selected tests covering manifest input,
+Settings reads and writes, effective policy continuity, and Root authority
+after direct-session revocation or expiry.
 
 ### 3. Prove reuse in a native owner
 

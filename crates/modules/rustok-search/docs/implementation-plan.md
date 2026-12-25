@@ -1,5 +1,52 @@
 # rustok-search implementation plan
 
+## Projection page admission (pass 1)
+
+At base `3dc6146621`, CodeGraph `explore SearchProjectionDriver rebuild_tenant
+refresh_entity_and_children SearchProjectionPage` and exact `callers
+rebuild_tenant` traced 11 links through ingestion/reindex, toggle owner scope,
+Forum owner checkpoints and reconciliation, Product reconciliation, and owner
+fixture; 52 graph callers refer to the portable projection page DTO.
+`refresh_entity_and_children` has the ingestion caller. The accepted
+[projection ownership ADR](../../../../DECISIONS/2026-10-25-search-projection-driver-ownership.md)
+requires bounded advancing source pages and atomic scope replacement. The old
+check caught only a repeated immediately preceding cursor, so a source could
+cycle `a, b, a` indefinitely in the Search scope transaction. It also checked
+child order one ID at a time, allowing earlier child replacements before a
+malformed late ID or oversized page was detected.
+
+The portable page validates requested limit, response count and nonempty
+opaque continuation of at most 8 KiB. Empty/sparse pages may still advance.
+The driver rejects any repeated cursor in the rebuild and explicitly rolls
+back before reporting a failed replacement; the live scope is never deleted
+before every page succeeds. The entire child page is checked for size,
+non-nil unique strictly increasing IDs before any child mutation on that page.
+Parent/child refresh remains repeatable, not an atomic multi-owner write.
+No visibility or transport behavior is changed. A legacy source's pool-based
+fallback and whole-rebuild deadline remain separate contract questions; the
+`embedded` feature's SeaORM dependency remains the strict layout blocker.
+
+Portable regression tests passed 3/3 (bounded document and sparse cursor
+pages, malformed child pages), and Search driver unit tests passed 2/2.
+The existing `postgres_content_projector_and_product_driver_preserve_module_local_rows`
+fixture passed 1/1 in a freshly initialized isolated PostgreSQL 16.13 cluster:
+a cyclic source returned a typed rejection before replacement, retained the
+former Product/source rows and released its connection/transaction. The
+cluster was stopped and its own temporary directory removed. The driver
+also now uses its existing staging table constant for creation, insertion
+and final read, preserving identical SQL and avoiding a drifted identifier.
+Refreshed CodeGraph (11,578 files; 1,067,320 edges with no reference warnings
+before the final constant-only edit) traced `callers SearchProjectionPage::validate_bounds`,
+`callers validate_projection_child_page`, `callers advance_projection_cursor`
+and `callees SearchProjectionDriver::rebuild_tenant` / `refresh_entity_and_children`:
+new validators are on the actual selected driver paths. Scoped Forum guard
+Search markers now match; historical missing Forum files/other markers still
+fail outside this change and are kept visible. Both strict scoped remediation
+gates passed, including a pre-existing Clippy test-placement issue fixed by
+moving its test module without suppressions. The final owner tests and isolated
+PostgreSQL fixture passed again after that move; CodeGraph status remains
+current. No production or full Search layout claim.
+
 ## Catalog search without retired Index tables
 
 **Query rewrite source-only, 2026-12-16; runtime gate open.** A clean

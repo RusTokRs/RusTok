@@ -22,7 +22,9 @@ mod tenant_runtime;
 
 /// Public tenant middleware surface backed by durable cache generations.
 pub mod tenant {
-    pub use super::tenant_runtime::{TenantCacheInfrastructure, TenantCacheStats, resolve};
+    pub use super::tenant_runtime::{
+        TenantCacheInfrastructure, TenantCacheStats, resolve, validate_persisted_tenant_profile,
+    };
     pub(crate) use super::tenant_runtime::{login_options, resolve_tenant_context_by_slug};
     pub use crate::services::tenant_cache_generation_status::{
         TenantCacheGenerationListenerSnapshot as TenantInvalidationListenerSnapshot,
@@ -37,8 +39,7 @@ pub mod tenant {
     use std::time::{SystemTime, UNIX_EPOCH};
     use uuid::Uuid;
 
-    /// Initialize tenant resolver caches. Cross-instance invalidation is handled by the
-    /// durable generation listener initialized with the application runtime.
+    /// Initialize tenant resolver caches and durable cross-instance invalidation.
     pub async fn init_tenant_cache_infrastructure(
         ctx: &ServerRuntimeContext,
         cache_service: &CacheService,

@@ -30,10 +30,23 @@ pub use types::*;
 pub struct PricingService {
     pub(crate) db: DatabaseConnection,
     pub(crate) event_bus: TransactionalEventBus,
-    pub(crate) channel_reference_read:
-        Option<Arc<dyn rustok_channel_ports::ChannelReferenceReadPort>>,
-    pub(crate) channel_write_reference:
-        Option<Arc<dyn rustok_channel_ports::ChannelWriteReferencePort>>,
+    pub(crate) channel_reference_read: Option<
+        Arc<
+            dyn rustok_channel_ports::ChannelReferenceReadPort<
+                    sea_orm::DatabaseConnection,
+                    sea_orm::DatabaseTransaction,
+                    sea_orm::DbErr,
+                >,
+        >,
+    >,
+    pub(crate) channel_write_reference: Option<
+        Arc<
+            dyn rustok_channel_ports::ChannelWriteReferencePort<
+                    sea_orm::DatabaseTransaction,
+                    sea_orm::DbErr,
+                >,
+        >,
+    >,
     pub(crate) channel_selection: Option<Arc<dyn rustok_channel_ports::ActiveChannelSelectionPort>>,
     pub(crate) region_read: Option<crate::PricingRegionReadPort>,
     pub(crate) product_catalog_read_runtime: crate::PricingProductReadBindings,
@@ -78,7 +91,13 @@ impl PricingService {
     /// Select the co-located reader for existing Channel references.
     pub fn with_channel_reference_read(
         mut self,
-        owner: Arc<dyn rustok_channel_ports::ChannelReferenceReadPort>,
+        owner: Arc<
+            dyn rustok_channel_ports::ChannelReferenceReadPort<
+                    sea_orm::DatabaseConnection,
+                    sea_orm::DatabaseTransaction,
+                    sea_orm::DbErr,
+                >,
+        >,
     ) -> Self {
         self.channel_reference_read = Some(owner);
         self
@@ -87,7 +106,12 @@ impl PricingService {
     /// Select a co-located Channel participant for this service's writes.
     pub fn with_channel_write_reference(
         mut self,
-        owner: Arc<dyn rustok_channel_ports::ChannelWriteReferencePort>,
+        owner: Arc<
+            dyn rustok_channel_ports::ChannelWriteReferencePort<
+                    sea_orm::DatabaseTransaction,
+                    sea_orm::DbErr,
+                >,
+        >,
     ) -> Self {
         self.channel_write_reference = Some(owner);
         self

@@ -7,6 +7,13 @@ behavior, depend on a concrete module implementation, or assume its schema.
 Consumers own their domain fixtures and migrations. The generic helper
 accepts those through public interfaces.
 
+See the [independent Cargo setup](../README.md#independent-module-usage)
+for pinned Git and local path recipes. Use one Git revision for the utility,
+any direct SDK contract dependencies, and both consumer-root locale patches.
+The independent test graph must not depend on a stock module implementation
+or on the platform checkout being adjacent to the consumer. Registry
+publication requires separate foundation packaging work.
+
 Use it from test/dev dependencies for database, event/outbox, tenancy/RBAC, and
 common fixture setup. The active migration and contract work is recorded in the
 [implementation plan](./implementation-plan.md). The [HTTP and GraphQL test interface](./implementation-plan.md#mounted-consumer-tests)
@@ -18,8 +25,10 @@ For existing consumers, the transport-neutral `response::ResponseCheck`
 validates supplied status, content type and bounded collected bytes before
 decoding; it does not execute routes or authenticate requests. Status mismatch
 diagnostics include the expected and actual numeric status, not payloads.
-`response::GraphqlCheck` checks a supplied serialized GraphQL envelope,
-separating errors from data and null from absence.
+`response::GraphqlCheck` checks a supplied parsed JSON GraphQL response
+value, separating errors from data and null from absence. If starting from
+raw JSON bytes, first use `ResponseCheck::json::<serde_json::Value>()` to
+reject duplicate members before parsing can erase their evidence.
 
 ### Mounted consumer recipe
 
@@ -49,26 +58,44 @@ headers, and rejects duplicate headers/content types, wrong status and body
 overflow. This is a public adapter proof, not platform authentication or
 host admission.
 
+SQLite fixtures start empty: schema and data belong to the consuming
+test. Use `db::try_setup_test_db`, `try_setup_test_db_with_migrations`
+and `try_with_rollback` for typed redacted errors and deliberate
+`driver_error()` inspection. The convenience wrappers fail the test on
+fixture errors. Explicit rollback must complete before returning the
+callback output; after cancellation or unwind, transaction Drop belongs
+to the driver and no explicit success result exists.
+
 `db` also owns bounded PostgreSQL connections plus validated isolated-database
-name, URL, create, force-drop, and information-schema assertion helpers for
-module migration tests. Prefer `postgres_fixture::with_postgres_database` for
+names, URL replacement without `dbname` overrides, raw create/force-drop,
+exact relation/column absence via catalogs, and column type/nullability
+assertions via information-schema. Prefer `postgres_fixture::with_postgres_database` for
 an explicit disposable server: it reaps registered direct children, closes
 registered replica pools and drops only an exclusively created database,
 including on failure or cancellation. For lock observations needing
 a single physical session, use `PostgresDatabase::connect_single_session().await`
-so even a retained pool clone is closed during supervised cleanup. Spawn subprocesses with
+so even a retained pool clone is closed during supervised cleanup. The
+supervisor verifies the connected database identity and seals replica pool
+and child/runtime admission at teardown. Caller cancellation does not
+interrupt an outstanding CREATE; a separate 30-second supervisor limit
+reports typed uncertain creation and never force-drops an unconfirmed
+name. Inspect uncertain outcomes on the disposable server before operator
+recovery. Spawn subprocesses with
 `PostgresDatabase::spawn_child`; use `PostgresChild::try_wait().await` for a
 readiness-loop exit probe without relinquishing ownership. A failed reap retains the database and
 reports a typed cleanup error. A trusted nested process may use the explicit
 completion contract; missing successful exit and verified descendant
 completion retains the owned database group even after direct-child reap.
 The supervisor never promises to enumerate or kill unknown grandchildren.
-Use `require_external_completion` before opaque owner-managed runtime work;
-only verified owner drain/shutdown permits confirmation, otherwise databases
-are retained with a typed cleanup failure.
+Use `require_external_completion` before opaque owner-managed runtime work
+(or `try_require_external_completion` for explicit closed-admission
+rejection); only verified owner drain/shutdown permits confirmation,
+otherwise databases are retained with a typed cleanup failure.
 Bound captured streams using `wait_with_output_bounded`. Collection is
 single-use; after an unsuccessful or cancelled collection, use status probes
-or explicit termination rather than collecting again. Interactive tests
+or explicit termination rather than collecting again. Pending exit and
+output observers release the process lock while waiting; cleanup retains
+termination authority. Interactive tests
 can take the configured stdin/stdout with `take_piped_io` without taking
 ownership of the process. EOF-controlled hosts that retain bounded output
 capture use `take_stdin`; `id` observes the registered direct process ID
@@ -108,8 +135,10 @@ The Auth owner's four-purpose configuration has moved to its own private
 test support, not a public utility API.
 The [independent JWT fixture](../tests/external/jwt_consumer.rs) selects its own
 claims and JOSE library as dev dependencies; its signature must verify with
-the matching generated public key and be rejected with another key. This
-does not prescribe token policy or prove production key management.
+the matching generated public key and reject another key, public-only
+signing, malformed key material, changed signatures and disallowed
+algorithms. Tests check RSA-2048 PKCS#8/SPKI correspondence. This does not
+prescribe token policy or prove production key management or memory erasure.
 
 ## Optional public Translation target assertions
 
@@ -120,19 +149,30 @@ loads that dependency. The owner supplies real or scripted provider values,
 resource identities, cursor tokens, and text limits. The conformance assertion
 does not assume a stock module or token encoding. It drains wide and one-row
 pages (including advancing empty pages and terminal checkpoints), rejects
-cycles, stalls, identity drift and page oversize, and compares ordered facts
-without displaying resource data. The text check validates consistent
-typed validation evidence, required/optional Unicode boundaries, and refused
-apply. These assertions do not prove owner transaction persistence or
-concurrent late commits; those require owner integration tests.
+cycles, nonempty stalls, identity drift and page oversize, and compares
+ordered facts without displaying resource data. Use
+`assert_change_cursor_replay_exact` with the caller's independently seeded
+facts so both walks cannot hide the same omission. `assert_progress_facts`
+checks canonical counters and exact expected facts/checkpoint. Each provider
+call is bounded by the supplied nonzero deadline; a late synchronous result
+does not count as success (blocking code itself cannot be preempted). The
+text check validates descriptor/context/patch admission, exact identity,
+consistent validation evidence, required/optional Unicode boundaries and
+refused apply with an exact issue-code token. Probe strings are limited to
+2 MiB as a fixture resource bound. These assertions do not prove owner
+transaction persistence or concurrent late commits; those require owner
+integration tests.
 
 ## Recipe for fixture-local port expectations
 
 At a demonstrated owner port, create an `ExpectedCalls` owner and give its
 recorder to a test-only adapter. Match the complete typed request and stable
 operation identity; inject timeout or success as required. Reject unsupported
-calls and call `finish()` after all test tasks complete. This only intercepts
-calls to that explicit adapter and does not prove an external commit. See the
+calls and call `finish()` after all test tasks complete. Escaped handles
+close; a same-thread comparison cycle is rejected with typed `CallError`
+rather than deadlocking. Equality must not wait on another thread that
+needs the same recorder. This only intercepts calls to that explicit
+adapter and does not prove an external commit. See the
 Digital Keys Accounting capture example in
 [controller tests](../../../modules/rustok-digital-key/src/controllers/tests.rs).
 The Digital Keys bridge and the shared port expectation checks passed on

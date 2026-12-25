@@ -5581,6 +5581,141 @@ budget and parallel report-order controls pass. Test commands took about
 Ruleset Contract passed. No full package/workspace tests, Clippy,
 local build or external analyzer was manually initiated.
 
+### D09: reuse bounded Git blob batch header storage — 2026-12-25
+
+Input main `8dd13907bd7df9e94d17f56c688c067175e40385`.
+Each Git blob batch request formerly allocated a fresh String for its
+response header. Keep one 128-byte-capacity header buffer per lazy
+reader and clear it before every bounded read. Preserve the existing
+128-byte read limit, UTF-8 and object identity checks, size admission,
+complete payload and separator validation, and child cleanup.
+No measured RSS or throughput improvement is claimed.
+
+**Verification:** [Doctor Focused Tests run 51802704763](https://github.com/RusTokRs/RusTok/actions/runs/51802704763)
+(job 160149370589) on `9a6f80fbae72315ae8f9381ec6551388d2dc73ec`
+passed Doctor formatting and exactly three tests with zero failures:
+`discovery::tests::git_batch_reuses_bounded_header_storage_across_blob_frames`,
+`discovery::tests::git_batch_consumer_error_aborts_unread_frame`,
+and `staged_scan_uses_index_blobs_and_patches_them`.
+The new real-Git control verifies unchanged buffer storage and correct
+header identity across empty, normal and Unicode/CRLF blob frames.
+Existing unread-frame cleanup and staged patch controls pass. Test
+commands took about 18 seconds including compilation. Automatic Rust
+Formatting and Repository Ruleset Contract passed. No full
+package/workspace tests, Clippy, local build or external analyzer
+was manually initiated.
+
+### D09: reserve admitted Git blob payload size — 2026-12-25
+
+Input main `2b4f691a8f57c3036d98f8e049f80d9731e78297`.
+Bounded Git source reads previously grew an initially empty byte
+vector despite knowing the declared blob size. Pass the admitted
+size to the bounded consumer and use fallible exact reservation before
+reading the complete frame. Streaming consumers still ignore the size
+and retain their streaming behavior. Preserve the header and source
+limits, incomplete-frame and separator checks, and cleanup/restart for
+skipped oversized blobs. No measured RSS or throughput improvement is
+claimed.
+
+**Verification:** [Doctor Focused Tests run 51803327636](https://github.com/RusTokRs/RusTok/actions/runs/51803327636)
+(job 160151368592) on `f0a53716fa8227395ddc4a327cf3cb9d74986633`
+passed Doctor formatting and exactly three tests with zero failures:
+`discovery::tests::git_batch_reuses_bounded_header_storage_across_blob_frames`,
+`discovery::tests::bounded_git_blob_reads_reserve_declared_payload_and_recover_after_skip`,
+and `oversized_git_blob_does_not_poison_following_index_or_baseline_reads`.
+The real-Git control compares returned buffer capacity with a single
+size-based reservation for empty, small and larger admitted payloads,
+and checks that over-limit frames are skipped and later reads recover.
+Existing header reuse and oversized snapshot controls pass. Initial
+run 51803174184 stopped at formatting before compiling; a formatting-only
+correction repeated the exact set. Test commands took about 22 seconds
+including compilation. Repository Ruleset Contract passed; automatic
+workspace Rust Formatting was cancelled. No full package/workspace
+tests, Clippy, local build or external analyzer was manually initiated.
+
+### D09: cap working-file buffer reservation during growth — 2026-12-25
+
+Input main `c547ddf035d98b7b44339a00d4c838031f13d30a`.
+Working-file admission previously bounded the bytes read, but generic
+vector growth could request capacity beyond the payload limit. Reserve
+the admitted metadata length as a hint, then grow with fallible exact
+reservations capped at the input limit. Reject an over-limit metadata
+length before consuming and read no more than the remaining limit plus
+one byte if the file grows. Preserve regular-file admission, interrupted
+read handling, exact-limit acceptance, and existing skip/error reporting.
+This bounds requested capacity, not process RSS or independently measured
+throughput.
+
+**Verification:** [Doctor Focused Tests run 51803959109](https://github.com/RusTokRs/RusTok/actions/runs/51803959109)
+(job 160153355615) on `335ff68a275a23a5d7f54d5477642db225c205c2`
+passed Doctor formatting and exactly three tests with zero failures:
+`discovery::tests::working_payload_bounds_growth_beyond_metadata_hint`,
+`discovery::tests::working_readers_require_regular_files_before_consuming`,
+and `oversized_inputs_preserve_other_findings_and_mark_lexical_skip`.
+The new control checks complete payload and bounded capacity across
+zero, smaller and exact size hints; over-limit growth consumes only
+the permitted extra byte, oversized metadata consumes nothing, and
+empty input requires no allocation. Existing regular-file and oversized
+input/report-status controls pass. Test commands took about 24 seconds
+including compilation. Automatic Rust Formatting and Repository Ruleset
+Contract passed. No full package/workspace tests, Clippy, local build
+or external analyzer was manually initiated.
+
+### D09: bound Cargo physical-record buffer capacity — 2026-12-25
+
+Input main `6bfbf550d36dcdf21e5e5d9b4eec353f75e6d93e`.
+Cargo JSONL capture already limited physical records and total input,
+but generic vector growth could request excess capacity and retained the
+additional overflow probe byte. Read buffered chunks into the reusable
+record vector with fallible exact reservations capped at the active
+limit. Consume at most one extra byte for overflow detection without
+retaining it. Preserve newline framing, exact-size unterminated final
+records, ignored/blank record accounting, error priority, complete
+capture validation and all retained evidence limits. This bounds
+requested capacity, not measured RSS or throughput.
+
+**Verification:** [Doctor Focused Tests run 51805760357](https://github.com/RusTokRs/RusTok/actions/runs/51805760357)
+(job 160159063995) on `c527a975808833cde87b7e82c378e6b051ca0cb2`
+passed Doctor formatting and exactly three tests with zero failures:
+`compiler::tests::cargo_record_buffer_caps_growth_and_does_not_retain_probe_byte`,
+`compiler::tests::cargo_import_caps_total_bytes_and_physical_records`,
+and `cargo_diagnostics_reject_oversized_records_before_writing_reports`.
+The new chunked-input control checks exact-limit, blank, overflow,
+unterminated, empty and zero-limit records, reuse and bounded buffer
+capacity, and consumption of only the extra probe byte. Existing total
+capture and physical-record budget controls and no-partial-report
+integration pass. Test commands took about 23 seconds including
+compilation. Automatic Rust Formatting and Repository Ruleset Contract
+passed. No full package/workspace tests, Clippy, local build or external
+analyzer was manually initiated.
+
+### D09: share bounded physical-line admission with hotspots — 2026-12-25
+
+Input main `d02a4238b60f0a6c6621ddfb268952aeb474cc8a`.
+Move bounded physical-line reading to discovery and reuse it for both
+Cargo records (cleared individually) and the accumulated hotspots
+header. Cap requested buffer capacity at the existing 2 MiB header
+limit without retaining the overflow probe byte. An exact-size header
+ending at the twentieth newline still permits streaming the body.
+Preserve UTF-8 validation, complete header admission, generated-file
+classification, line counts, Cargo record limits and error reporting.
+No measured RSS or throughput improvement is claimed.
+
+**Verification:** [Doctor Focused Tests run 51806605263](https://github.com/RusTokRs/RusTok/actions/runs/51806605263)
+(job 160161753874) on `7cacf535c4dab8a9dc77e31851e9d6ed4fe76023`
+passed Doctor formatting and exactly three tests with zero failures:
+`hotspots::tests::complete_generated_header_is_required_within_byte_limit`,
+`compiler::tests::cargo_record_buffer_caps_growth_and_does_not_retain_probe_byte`,
+and `hotspots_stream_long_body_lines_and_fail_closed_on_large_headers`.
+The header control checks bounded capacity and consumption of the probe,
+an exact-size twenty-line header followed by a streamed body, and
+rejection of an oversized header. Existing Cargo framing and hotspots
+long-body controls pass. Test commands took about 18 seconds including
+compilation, excluding runner queue time. Automatic Rust Formatting
+passed; Repository Ruleset Contract was still pending at verification.
+Concurrent owner changes were retained. No full package/workspace tests,
+Clippy, local build or external analyzer was manually initiated.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.

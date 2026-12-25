@@ -1,0 +1,362 @@
+// Actual FBA Remote composition: two separate DBs and generated service.
+include!("support/projection.rs");
+
+#[tokio::test]
+#[ignore = "explicit disposable PostgreSQL and a loopback generated owner process"]
+async fn postgres_generated_selected_fba_public_projection_contract() {
+    let url = std::env::var("RUSTOK_SCAFFOLD_TEST_POSTGRES_URL").unwrap();
+    let owner_name = unique_postgres_database_name("scaffold_fba_owner");
+    let host_name = unique_postgres_database_name("scaffold_fba_host");
+    with_postgres_databases(
+        &url,
+        [&owner_name, &host_name],
+        |[owner, host]| async move {
+            assert_contract(owner, host).await;
+            Ok::<_, sea_orm::DbErr>(())
+        },
+    )
+    .await
+    .unwrap();
+}
+
+async fn assert_contract(owner: PostgresDatabase, host_db: PostgresDatabase) {
+    let _ = any_spawner::Executor::init_tokio();
+    let owner_db = owner.connection();
+    let db = host_db.connection();
+    migrate_owner(&owner_db).await;
+    migrate_host(&db).await;
+    assert!(
+        !SchemaManager::new(&owner_db)
+            .has_table("search_documents")
+            .await
+            .unwrap()
+    );
+    let tenant = Uuid::new_v4();
+    let foreign = Uuid::new_v4();
+    for id in [tenant, foreign] {
+        seed_tenant(&owner_db, id).await;
+    }
+    let channel = seed_scope(&db, tenant).await;
+    let other_channel = seed_channel(&db, tenant).await;
+    let foreign_channel = seed_scope(&db, foreign).await;
+    let remote = Remote::selected();
+    let child = remote.start(&owner, [tenant, foreign]);
+    let writer = remote.ready(&child, tenant).await;
+    let (host, index, search) = compose(&db).await;
+    let public = schema(host.clone(), None);
+    let quota = schema(
+        host.clone(),
+        Some(PublicSearchGuard(|_| {
+            Box::pin(async { Err(FieldError::new("Projection fixture quota refused")) })
+        })),
+    );
+    let a = remote.create(&writer, tenant, "Magnolia Alpha").await;
+    let b = remote.create(&writer, tenant, "Magnolia Beta").await;
+    let c = remote.create(&writer, tenant, "Orchid").await;
+    let draft = remote.create(&writer, tenant, "Magnolia draft").await;
+    let other = remote.create(&writer, foreign, "Magnolia foreign").await;
+    let a = remote.publish(&writer, tenant, &a, true).await;
+    let b = remote.publish(&writer, tenant, &b, true).await;
+    remote.publish(&writer, tenant, &c, true).await;
+    remote.publish(&writer, foreign, &other, true).await;
+    let browse = |first: u32, after: Option<&str>| {
+        list_request(
+            tenant,
+            Some(channel),
+            json!({"first":first,"after":after,"locale":"fr"}),
+        )
+    };
+    let ranked = |first: u32, page: u32| {
+        list_request(
+            tenant,
+            Some(channel),
+            json!({"first":first,"search":"Magnolia","page":page,"locale":"fr"}),
+        )
+    };
+    empty(success(public.execute(browse(25, None)).await, RECORDS));
+    empty(success(public.execute(ranked(25, 1)).await, RECORDS));
+    let row: WireRecord = success(
+        public.execute(detail_request(tenant, channel, a.id)).await,
+        DETAIL,
+    );
+    assert_eq!(
+        row.title, "Magnolia Alpha",
+        "remote detail precedes projection delivery"
+    );
+    let before = SysEvents::find().count(&owner_db).await.unwrap();
+    assert_eq!(
+        before, 4,
+        "one sealed fact per publication, delivered to both engines"
+    );
+    let mut seen = HashSet::new();
+    replay(&owner_db, &index, &search, &mut seen).await;
+    assert_eq!(seen.len(), 4);
+    let expected: BTreeMap<Uuid, String> = BTreeMap::from([
+        (a.id, "Magnolia Alpha".into()),
+        (b.id, "Magnolia Beta".into()),
+        (c.id, "Orchid".into()),
+    ]);
+    let matched: BTreeMap<Uuid, String> = BTreeMap::from([
+        (a.id, "Magnolia Alpha".into()),
+        (b.id, "Magnolia Beta".into()),
+    ]);
+    let page: WirePage = success(public.execute(browse(1, None)).await, RECORDS);
+    assert_eq!(page.items.len(), 1);
+    assert!(page.has_more);
+    let first_id = page.items[0].id;
+    assert_eq!(page.items[0].title, expected[&first_id]);
+    let cursor = page
+        .next_cursor
+        .expect("real encrypted remote Index continuation");
+    let mut combined = title_map(success(
+        public.execute(browse(25, Some(&cursor))).await,
+        RECORDS,
+    ));
+    assert!(
+        combined
+            .insert(first_id, expected[&first_id].clone())
+            .is_none()
+    );
+    assert_eq!(combined, expected);
+    assert_eq!(
+        title_map(
+            mounted_page(
+                host.clone(),
+                tenant,
+                Some(channel),
+                json!({"Browse":{"after":null}})
+            )
+            .await
+        ),
+        expected,
+        "generated actual FBA mounted Index title"
+    );
+    let mut tail = expected.clone();
+    tail.remove(&first_id);
+    assert_eq!(
+        title_map(
+            mounted_page(
+                host.clone(),
+                tenant,
+                Some(channel),
+                json!({"Browse":{"after":cursor}})
+            )
+            .await
+        ),
+        tail
+    );
+
+    // Authenticated continuation is bound to tenant, locale and actual Channel,
+    // not just a syntactically valid last ID. Corrupt the encoded token too.
+    let mut tampered = cursor.clone();
+    tampered.replace_range(..1, if cursor.starts_with('A') { "B" } else { "A" });
+    for (scope_tenant, scope_channel, locale, token) in [
+        (tenant, channel, "fr", tampered.as_str()),
+        (tenant, other_channel, "fr", cursor.as_str()),
+        (foreign, foreign_channel, "fr", cursor.as_str()),
+        (tenant, channel, "en", cursor.as_str()),
+    ] {
+        let rejected = public
+            .execute(list_request(
+                scope_tenant,
+                Some(scope_channel),
+                json!({"first":1,"locale":locale,"after":token}),
+            ))
+            .await;
+        assert_eq!(rejected.errors.len(), 1);
+        assert_eq!(rejected.errors[0].message, "Invalid continuation cursor");
+    }
+
+    let first: WirePage = success(public.execute(ranked(1, 1)).await, RECORDS);
+    let second: WirePage = success(public.execute(ranked(1, 2)).await, RECORDS);
+    assert!(first.has_more);
+    assert_eq!(first.next_cursor, None);
+    assert!(!second.has_more);
+    let mut ranked_all = title_map(first);
+    for (id, title) in title_map(second) {
+        assert!(ranked_all.insert(id, title).is_none());
+    }
+    assert_eq!(ranked_all, matched, "real remote Search ranking");
+    assert_eq!(
+        title_map(
+            mounted_page(
+                host.clone(),
+                tenant,
+                Some(channel),
+                json!({"Search":{"term":"Magnolia","page":1}})
+            )
+            .await
+        ),
+        matched
+    );
+    empty(
+        mounted_page(
+            host.clone(),
+            tenant,
+            Some(channel),
+            json!({"Search":{"term":"Magnolia","page":2}}),
+        )
+        .await,
+    );
+    for id in [draft.id, other.id] {
+        null_detail(public.execute(detail_request(tenant, channel, id)).await);
+    }
+    for denied in [None, Some(Uuid::new_v4()), Some(foreign_channel)] {
+        empty(success(
+            public
+                .execute(list_request(
+                    tenant,
+                    denied,
+                    json!({"first":25,"locale":"fr"}),
+                ))
+                .await,
+            RECORDS,
+        ));
+        empty(
+            mounted_page(
+                host.clone(),
+                tenant,
+                denied,
+                json!({"Search":{"term":"Magnolia","page":1}}),
+            )
+            .await,
+        );
+    }
+    let refused = quota.execute(ranked(25, 1)).await;
+    assert_eq!(
+        refused.errors[0].message,
+        "Projection fixture quota refused"
+    );
+    assert_eq!(
+        SysEvents::find().count(&owner_db).await.unwrap(),
+        before,
+        "public reads do not emit owner facts"
+    );
+
+    // Edit while both projections lag; the actual remote exact-copy checks
+    // must not surface stale revision/title, nor a withdrawn copy.
+    let edited = writer
+        .execute(
+            remote.context(tenant),
+            RecordOperation::SaveTitle {
+                id: a.id,
+                revision: a.revision,
+                input: SaveTitle {
+                    locale: "fr".into(),
+                    title: "Magnolia Updated".into(),
+                },
+            },
+        )
+        .await
+        .unwrap();
+    remote.publish(&writer, tenant, &b, false).await;
+    assert_eq!(
+        title_map(success(public.execute(browse(25, None)).await, RECORDS)),
+        BTreeMap::from([(c.id, "Orchid".into())])
+    );
+    empty(success(public.execute(ranked(25, 1)).await, RECORDS));
+    let row: WireRecord = success(
+        public.execute(detail_request(tenant, channel, a.id)).await,
+        DETAIL,
+    );
+    assert_eq!(row.title, "Magnolia Updated");
+    replay(&owner_db, &index, &search, &mut seen).await;
+    assert_eq!(seen.len(), 6);
+    assert_eq!(edited.id, a.id);
+    let refreshed = BTreeMap::from([(a.id, "Magnolia Updated".into()), (c.id, "Orchid".into())]);
+    assert_eq!(
+        title_map(success(public.execute(browse(25, None)).await, RECORDS)),
+        refreshed
+    );
+    let refreshed_search = BTreeMap::from([(a.id, "Magnolia Updated".into())]);
+    assert_eq!(
+        title_map(
+            mounted_page(
+                host.clone(),
+                tenant,
+                Some(channel),
+                json!({"Search":{"term":"Magnolia","page":1}})
+            )
+            .await
+        ),
+        refreshed_search
+    );
+
+    // The host owner table does not exist. Stop the service: a stale
+    // projection cannot become a substitute for live publication authority.
+    child.terminate().await.unwrap();
+    let detail = public.execute(detail_request(tenant, channel, a.id)).await;
+    if detail.errors.is_empty() {
+        null_detail(detail);
+    }
+    for response in [
+        public.execute(browse(25, None)).await,
+        public.execute(ranked(25, 1)).await,
+    ] {
+        if response.errors.is_empty() {
+            empty(success(response, RECORDS));
+        }
+    }
+    let failure = http(
+        host.clone(),
+        tenant,
+        Some(channel),
+        json!({"Detail":a.id}),
+        StatusCode::INTERNAL_SERVER_ERROR,
+    )
+    .await;
+    failure
+        .header(
+            axum::http::HeaderName::from_static("serverfnerror"),
+            ENDPOINT,
+        )
+        .unwrap();
+    let restarted = remote.start(&owner, [tenant, foreign]);
+    remote.ready(&restarted, tenant).await;
+    // Recreate the selected client composition after process restart, without
+    // rebuilding either projection. Persistent projection + current owner
+    // evidence must provide the same public result.
+    let (new_host, _, _) = compose(&db).await;
+    let public = schema(new_host.clone(), None);
+    assert_eq!(
+        title_map(success(public.execute(browse(25, None)).await, RECORDS)),
+        refreshed
+    );
+    assert_eq!(
+        title_map(success(public.execute(ranked(25, 1)).await, RECORDS)),
+        refreshed_search
+    );
+    // A separate allowance grant may be revoked without rewriting intent or
+    // projection rows. Use the actual database-backed settings reader.
+    db.execute_raw(Statement::from_sql_and_values(
+        db.get_database_backend(),
+        "UPDATE tenant_modules SET allowed=false WHERE tenant_id=$1 AND module_slug=$2",
+        [tenant.into(), MODULE.into()],
+    ))
+    .await
+    .unwrap();
+    empty(success(public.execute(browse(25, None)).await, RECORDS));
+    empty(
+        mounted_page(
+            new_host.clone(),
+            tenant,
+            Some(channel),
+            json!({"Search":{"term":"Magnolia","page":1}}),
+        )
+        .await,
+    );
+    db.execute_raw(Statement::from_sql_and_values(
+        db.get_database_backend(),
+        "UPDATE tenant_modules SET allowed=true WHERE tenant_id=$1 AND module_slug=$2",
+        [tenant.into(), MODULE.into()],
+    ))
+    .await
+    .unwrap();
+    assert_eq!(
+        title_map(success(public.execute(ranked(25, 1)).await, RECORDS)),
+        refreshed_search
+    );
+    discovery(&db, tenant, false).await;
+    empty(success(public.execute(browse(25, None)).await, RECORDS));
+    restarted.terminate().await.unwrap();
+}

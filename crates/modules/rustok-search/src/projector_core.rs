@@ -644,6 +644,45 @@ mod tests {
         }
     }
 
+    struct CyclicProductSource;
+
+    #[async_trait::async_trait]
+    impl SearchProjectionSource for CyclicProductSource {
+        fn source_module(&self) -> &'static str {
+            "commerce"
+        }
+        fn reindex_entity_type(&self) -> Option<&'static str> {
+            Some("product")
+        }
+        fn replaces_legacy_document_keys(&self) -> bool {
+            true
+        }
+        async fn list_public_documents(
+            &self,
+            _: Uuid,
+            after: Option<String>,
+            _: usize,
+        ) -> Result<SearchProjectionPage> {
+            let next = if after.as_deref() == Some("a") {
+                "b"
+            } else {
+                "a"
+            };
+            Ok(SearchProjectionPage {
+                documents: vec![],
+                next_cursor: Some(next.into()),
+            })
+        }
+        async fn load_public_entity(
+            &self,
+            _: Uuid,
+            _: &str,
+            _: Uuid,
+        ) -> Result<Vec<SearchProjectionDocument>> {
+            Ok(vec![])
+        }
+    }
+
     #[tokio::test]
     #[ignore = "requires an isolated RUSTOK_SEARCH_TEST_DATABASE_URL"]
     async fn postgres_content_projector_and_product_driver_preserve_module_local_rows() {
@@ -795,6 +834,14 @@ mod tests {
             }]));
         let driver = SearchProjectionDriver::new(db.clone(), product_source.clone());
         driver.rebuild_tenant(tenant_id).await.unwrap();
+        let cyclic =
+            SearchProjectionDriver::new(db.clone(), std::sync::Arc::new(CyclicProductSource));
+        let error = tokio::time::timeout(Duration::from_secs(5), cyclic.rebuild_tenant(tenant_id))
+            .await
+            .expect("cyclic cursor must terminate without holding the scope transaction")
+            .expect_err("cyclic projection must not replace current documents");
+        assert!(matches!(error, Error::Validation(_)));
+        // The failed rebuild rolled back; the former source's live rows remain.
         let current = SearchDiagnosticsService::snapshot(&db, tenant_id, &extensions)
             .await
             .unwrap();

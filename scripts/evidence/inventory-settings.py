@@ -59,7 +59,17 @@ def field_paths(fields, prefix=""):
     for key, spec in fields.items():
         path = prefix + key
         yield path
-        yield from field_paths(spec.get("properties", {}), path + ".")
+        yield from nested_field_paths(spec, path)
+
+
+def object_fields(spec):
+    return spec.get("properties") or dict.fromkeys(spec.get("object_keys", ()), {})
+
+
+def nested_field_paths(spec, path):
+    yield from field_paths(object_fields(spec), path + ".")
+    if (items := spec.get("items")) is not None:
+        yield from nested_field_paths(items, path + "[]")
 
 
 def inspect_fields(value, fields, counts, prefix=""):
@@ -69,12 +79,21 @@ def inspect_fields(value, fields, counts, prefix=""):
             continue
         path = prefix + key
         counts["fields"][path] += 1
-        properties = fields[key].get("properties")
-        if properties is not None:
-            if isinstance(item, dict):
-                inspect_fields(item, properties, counts, path + ".")
-            else:
-                counts["invalid_nested_shape"] += 1
+        inspect_nested_fields(item, fields[key], counts, path)
+
+
+def inspect_nested_fields(value, spec, counts, path):
+    if properties := object_fields(spec):
+        if isinstance(value, dict):
+            inspect_fields(value, properties, counts, path + ".")
+        else:
+            counts["invalid_nested_shape"] += 1
+    if (items := spec.get("items")) is not None:
+        if isinstance(value, list):
+            for child in value:
+                inspect_nested_fields(child, items, counts, path + "[]")
+        else:
+            counts["invalid_nested_shape"] += 1
 
 
 def secret_candidate(value):

@@ -264,6 +264,7 @@ pub(crate) async fn execute_module_toggle(
         definition,
         expected_revision,
         idempotency_key,
+        request.enabled,
     )
     .await
     {
@@ -297,6 +298,17 @@ pub(crate) async fn execute_module_toggle(
                         "{mapped}; additionally, recording the definition failure failed: {journal_error}"
                     )),
                 });
+            }
+            LifecycleAdmissionError::GrantDenied => {
+                let mapped = ModuleLifecycleExecutionError::Validation(
+                    crate::ModuleToggleValidationError::TenantGrantDenied,
+                );
+                ModuleOperationJournal::mark_failed(db, operation.id, "tenant-grant-denied")
+                    .await
+                    .map_err(|error| {
+                        ModuleLifecycleExecutionError::Persistence(error.to_string())
+                    })?;
+                return Err(mapped);
             }
             LifecycleAdmissionError::Database(message) => {
                 // Commit or rollback may have been acknowledged ambiguously.
@@ -1143,7 +1155,11 @@ async fn replay_lifecycle_operation(
             let message = operation
                 .error_message
                 .unwrap_or_else(|| "unknown failure".to_string());
-            if let Some(reason) = message.strip_prefix("settings-preflight: ") {
+            if message == "tenant-grant-denied" {
+                Err(ModuleLifecycleExecutionError::Validation(
+                    crate::ModuleToggleValidationError::TenantGrantDenied,
+                ))
+            } else if let Some(reason) = message.strip_prefix("settings-preflight: ") {
                 Err(ModuleLifecycleExecutionError::SettingsMigrationRequired {
                     module_slug: request.module_slug.clone(),
                     reason: reason.to_string(),
@@ -1320,7 +1336,7 @@ mod tests {
         database
             .execute_raw(Statement::from_string(
                 DbBackend::Sqlite,
-                "CREATE TABLE tenant_modules (\
+                "CREATE TABLE tenant_modules (allowed BOOLEAN NOT NULL DEFAULT TRUE, \
                     id TEXT PRIMARY KEY NOT NULL, \
                     tenant_id TEXT NOT NULL, \
                     module_slug TEXT NOT NULL, \
@@ -2088,9 +2104,17 @@ mod tests {
         seed_tenant(&db, other).await;
         let key = uuid::Uuid::new_v4();
         let definition = ModuleDefinition::from_static_registry_module(&OptionalModule);
-        crate::lifecycle_transition_fence::claim(&db, tenant, "optional_test", &definition, 0, key)
-            .await
-            .unwrap();
+        crate::lifecycle_transition_fence::claim(
+            &db,
+            tenant,
+            "optional_test",
+            &definition,
+            0,
+            key,
+            false,
+        )
+        .await
+        .unwrap();
         let tx = crate::backend::begin_fenced_transaction(&db).await.unwrap();
         crate::installation::acquire_artifact_activation_lock(
             &tx,
@@ -2149,6 +2173,7 @@ mod tests {
                 &definition,
                 0,
                 uuid::Uuid::new_v4(),
+                false,
             )
             .await,
             Err(crate::lifecycle_transition_fence::LifecycleAdmissionError::TransitionInProgress)
@@ -2527,7 +2552,7 @@ mod tests {
             "CREATE TEMP TABLE module_operations (id UUID PRIMARY KEY, tenant_id UUID NOT NULL, module_slug TEXT NOT NULL, requested_enabled BOOLEAN NOT NULL, previous_effective_enabled BOOLEAN NOT NULL, status TEXT NOT NULL, requested_by TEXT, trace_id TEXT, correlation_id TEXT, idempotency_key UUID, expected_revision BIGINT, error_message TEXT, result_snapshot TEXT, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW())",
             "CREATE UNIQUE INDEX ON module_operations (tenant_id, idempotency_key) WHERE idempotency_key IS NOT NULL",
             "CREATE TEMP TABLE module_operation_override_states (operation_id UUID PRIMARY KEY, previous_override_enabled BOOLEAN, requested_override_enabled BOOLEAN)",
-            "CREATE TEMP TABLE tenant_modules (id UUID PRIMARY KEY, tenant_id UUID NOT NULL, module_slug TEXT NOT NULL, enabled BOOLEAN, settings JSONB NOT NULL DEFAULT '{}'::jsonb, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), UNIQUE (tenant_id, module_slug))",
+            "CREATE TEMP TABLE tenant_modules (id UUID PRIMARY KEY, tenant_id UUID NOT NULL, module_slug TEXT NOT NULL, enabled BOOLEAN, allowed BOOLEAN NOT NULL DEFAULT TRUE, settings JSONB NOT NULL DEFAULT '{}'::jsonb, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), UNIQUE (tenant_id, module_slug))",
             "CREATE TEMP TABLE module_static_tenant_lifecycle (tenant_id UUID NOT NULL, module_slug TEXT NOT NULL, revision BIGINT NOT NULL, active_idempotency_key UUID, active_claimed_at TIMESTAMPTZ, claim_owner TEXT NOT NULL DEFAULT 'journal', created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), PRIMARY KEY (tenant_id, module_slug))",
             "CREATE TEMP TABLE module_transition_checkpoints (operation_id UUID PRIMARY KEY, revision BIGINT NOT NULL, module_slug TEXT NOT NULL, tenant_id UUID, predecessor_digest TEXT, candidate_digest TEXT NOT NULL, state JSONB NOT NULL, security_epoch BIGINT NOT NULL, fences JSONB NOT NULL, recovery_attempt_count INTEGER NOT NULL, created_at TIMESTAMPTZ NOT NULL, updated_at TIMESTAMPTZ NOT NULL)",
             "CREATE TEMP TABLE module_artifact_activation_locks (scope_kind TEXT NOT NULL, scope_tenant_key TEXT NOT NULL, slug TEXT NOT NULL, PRIMARY KEY (scope_kind, scope_tenant_key, slug))",

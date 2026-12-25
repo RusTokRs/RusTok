@@ -430,9 +430,9 @@ async fn private_tagged_handle_is_hidden_without_taxonomy_provider() {
     // Exercise the mounted GraphQL resolver itself, not just the facade. This
     // detached schema uses explicit tenant intent and intentionally no Taxonomy.
     use sea_orm::ConnectionTrait;
-    db.execute_unprepared("CREATE TABLE IF NOT EXISTS tenant_modules (tenant_id TEXT, module_slug TEXT, enabled INTEGER)").await.unwrap();
+    db.execute_unprepared("CREATE TABLE IF NOT EXISTS tenant_modules (allowed BOOLEAN NOT NULL DEFAULT TRUE, tenant_id TEXT, module_slug TEXT, enabled INTEGER)").await.unwrap();
     db.execute_unprepared(&format!(
-        "INSERT INTO tenant_modules VALUES ('{tenant}', 'profiles', 1)"
+        "INSERT INTO tenant_modules (tenant_id, module_slug, enabled) VALUES ('{tenant}', 'profiles', 1)"
     ))
     .await
     .unwrap();

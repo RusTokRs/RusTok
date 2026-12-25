@@ -91,6 +91,22 @@ fn settings_baseline_preserves_manifest_wire_omissions() {
 }
 
 #[test]
+fn settings_baseline_rejects_nonfinite_toml_defaults_and_options() {
+    for (value_type, entry) in [
+        ("json", "default = { entries = [nan] }"),
+        ("number", "options = [+inf]"),
+    ] {
+        let raw = format!("[settings.limit]\ntype = \"{value_type}\"\n{entry}\n");
+        let error = toml::from_str::<super::ModulePackageManifest>(&raw).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("defaults and options require finite numbers")
+        );
+    }
+}
+
+#[test]
 fn settings_baseline_compares_real_packages_with_compiled_schemas() {
     let compiled = rustok_distribution::compiled_module_settings_schemas();
     for (slug, raw) in [
@@ -112,7 +128,8 @@ fn settings_baseline_compares_real_packages_with_compiled_schemas() {
         let schema = package.settings;
         let source = rustok_manifest::parse_module_package_manifest(raw).unwrap();
         let owner: HashMap<String, rustok_settings::ModuleSettingSpec> =
-            serde_json::from_value(serde_json::to_value(source.settings.unwrap()).unwrap())
+            toml::Value::Table(source.settings.unwrap().into_iter().collect())
+                .try_into()
                 .unwrap();
         assert_eq!(
             serde_json::to_value(&schema).unwrap(),

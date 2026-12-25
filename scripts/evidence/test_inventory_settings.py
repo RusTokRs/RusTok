@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+import runpy
 import sqlite3
 import subprocess
 import sys
@@ -8,6 +9,27 @@ import unittest
 
 
 class SettingsInventoryTest(unittest.TestCase):
+    def test_nested_inventory_covers_array_items_and_key_only_objects(self):
+        inventory = runpy.run_path(str(Path(__file__).with_name("inventory-settings.py")))
+        fields = {
+            "rules": {"type": "array", "items": {"type": "object", "properties": {
+                "allowed": {"type": "object", "object_keys": ["flag"]},
+                "freeform": {"type": "object"},
+            }}},
+        }
+        declared = ["rules", "rules[].allowed", "rules[].allowed.flag", "rules[].freeform"]
+        self.assertEqual(list(inventory["field_paths"](fields)), declared)
+        raw = ('{"rules":[{"allowed":{"flag":true,"private_name":false},'
+               '"freeform":{"private_name":false}}, "bad_shape"]}')
+        report = inventory["summarize"]([("native", "fixture", raw)], {"fixture": fields})
+        self.assertEqual(report["native"]["fixture"], {
+            "rows": 1,
+            "fields": dict.fromkeys(declared, 1),
+            "unknown_keys": 1,
+            "invalid_nested_shape": 1,
+        })
+        self.assertNotIn("private_name", json.dumps(report))
+
     def test_sqlite_inventory_reports_shapes_without_values_or_unknown_names(self):
         with TemporaryDirectory() as directory:
             path = Path(directory) / "settings.sqlite"

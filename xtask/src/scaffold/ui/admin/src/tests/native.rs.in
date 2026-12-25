@@ -15,7 +15,7 @@ use rustok_core::{MigrationSource, ModuleRegistry};
 use rustok_modules::{DatabaseStaticModuleSettingsReader, ModuleLifecycleDbWriter, ModulesModule};
 use rustok_outbox_storage::SysEventsMigration;
 use sea_orm::{
-    ConnectionTrait, DatabaseConnection,
+    ConnectionTrait, DatabaseConnection, TransactionTrait,
     sea_query::{Alias, Expr, Query},
 };
 use sea_orm_migration::{MigrationTrait, SchemaManager};
@@ -448,12 +448,18 @@ impl Fixture {
         {
             migration.up(&schema).await.unwrap();
         }
-        let migration = ModulesModule
-            .migrations()
-            .into_iter()
-            .find(|migration| migration.name() == "m20250101_000060_create_tenant_modules")
-            .expect("canonical tenant module migration");
-        migration.up(&schema).await.unwrap();
+        let transaction = db.begin().await.unwrap();
+        let manager = SchemaManager::new(&transaction);
+        let mut migrations = ModulesModule.migrations();
+        for name in [
+        "m20250101_000060_create_tenant_modules",
+        "m20261127_000105_static_intent_authority_generation",
+        "m20261225_000354_native_module_grants",
+    ] {
+            let at = migrations.iter().position(|migration| migration.name() == name).expect("canonical tenant module migration");
+            migrations.remove(at).up(&manager).await.unwrap();
+        }
+        transaction.commit().await.unwrap();
         if db.get_database_backend() == sea_orm::DbBackend::Sqlite {
             db.execute_unprepared("CREATE VIEW tenant_identity_keys AS SELECT id FROM tenants")
                 .await

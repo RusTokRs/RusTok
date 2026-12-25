@@ -480,6 +480,29 @@ impl ServerAuthAdminMutationProvider {
         self.prepare_admin_authority(true).await
     }
 
+    /// Revalidate a direct administrator while retaining the Auth tenant,
+    /// user and session fences for the caller's owner transaction.
+    pub(crate) async fn lock_direct_admin_credential(
+        &self,
+        tx: &sea_orm::DatabaseTransaction,
+        context: &AuthAdminMutationContext,
+    ) -> Result<chrono::DateTime<chrono::Utc>, AuthAdminMutationError> {
+        self.lock_oauth_admin_authority(tx, context, None, None)
+            .await?
+            .deadline
+            .ok_or(AuthAdminMutationError::Unauthorized)
+    }
+
+    pub(crate) async fn settle_direct_admin_credential(
+        &self,
+        tx: &sea_orm::DatabaseTransaction,
+        context: &AuthAdminMutationContext,
+        deadline: chrono::DateTime<chrono::Utc>,
+    ) -> Result<(), AuthAdminMutationError> {
+        self.ensure_admin_settlement(tx, context, Some(deadline))
+            .await
+    }
+
     /// The same credential/tenant/app/session/policy/role lock chain used by
     /// OAuth administration also supports a single static operator permission.
     pub(crate) async fn lock_operator_authority(

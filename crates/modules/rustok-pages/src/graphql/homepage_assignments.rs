@@ -526,7 +526,7 @@ async fn web_workspace_scope(
         .map_err(|_| {
             <FieldError as GraphQLError>::internal_error("Channel URL defaults are unavailable")
         })?
-        .filter(|record| record.enabled != Some(false))
+        .filter(|record| record.allowed && record.enabled != Some(false))
         .is_some_and(|record| rustok_api::request::hide_storefront_locale_prefix(&record.settings));
     Ok(WebWorkspaceScope {
         profile: ChannelHomepages::from_channel_settings(&channel.settings)

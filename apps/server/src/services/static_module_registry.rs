@@ -245,7 +245,7 @@ mod tests {
                 updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
              CREATE TABLE tenants (id BLOB PRIMARY KEY NOT NULL);
              CREATE VIEW tenant_identity_keys AS SELECT id FROM tenants;
-             CREATE TABLE tenant_modules (tenant_id BLOB NOT NULL, module_slug TEXT NOT NULL,
+             CREATE TABLE tenant_modules (allowed BOOLEAN NOT NULL DEFAULT TRUE, tenant_id BLOB NOT NULL, module_slug TEXT NOT NULL,
                  enabled BOOLEAN, settings TEXT NOT NULL, PRIMARY KEY (tenant_id, module_slug));
              CREATE TABLE module_static_tenant_lifecycle (
                  tenant_id BLOB NOT NULL, module_slug TEXT NOT NULL, revision INTEGER NOT NULL,
@@ -257,7 +257,7 @@ mod tests {
         let tenant_id = Uuid::new_v4();
         for sql in [
             "INSERT INTO tenants (id) VALUES (?1)",
-            "INSERT INTO tenant_modules VALUES (?1, 'forum', TRUE, '{}')",
+            "INSERT INTO tenant_modules (tenant_id, module_slug, enabled, settings) VALUES (?1, 'forum', TRUE, '{}')",
             "INSERT INTO module_static_tenant_lifecycle (tenant_id, module_slug, revision) VALUES (?1, 'forum', 7)",
         ] {
             db.execute_raw(Statement::from_sql_and_values(

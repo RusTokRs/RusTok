@@ -128,7 +128,7 @@ async fn blog_translation_uses_owner_permissions_limits_and_atomic_effects() {
     let db = setup().await;
     let tenant_id = Uuid::new_v4();
     db.execute_unprepared(
-        "CREATE TABLE tenant_modules (tenant_id TEXT NOT NULL, module_slug TEXT NOT NULL, enabled BOOLEAN NOT NULL)",
+        "CREATE TABLE tenant_modules (allowed BOOLEAN NOT NULL DEFAULT TRUE, tenant_id TEXT NOT NULL, module_slug TEXT NOT NULL, enabled BOOLEAN NOT NULL)",
     ).await.unwrap();
     db.execute_raw(Statement::from_sql_and_values(
         DbBackend::Sqlite,

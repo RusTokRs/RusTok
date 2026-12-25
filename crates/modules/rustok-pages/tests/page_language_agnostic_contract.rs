@@ -22,7 +22,7 @@ async fn setup() -> (DatabaseConnection, PageService, Uuid) {
         .expect("outbox migration should apply");
     db.execute_raw(Statement::from_string(
         DbBackend::Sqlite,
-        "CREATE TABLE IF NOT EXISTS tenant_modules (\
+        "CREATE TABLE IF NOT EXISTS tenant_modules (allowed BOOLEAN NOT NULL DEFAULT TRUE, \
             id TEXT PRIMARY KEY NOT NULL, \
             tenant_id TEXT NOT NULL, \
             module_slug TEXT NOT NULL, \

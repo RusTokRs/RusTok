@@ -151,13 +151,16 @@ impl BlogChannelAvailability {
 #[derive(Clone, Default)]
 pub struct BlogChannelRuntime {
     availability: BlogChannelAvailability,
-    write_reference: Option<Arc<dyn ChannelWriteReferencePort>>,
+    write_reference:
+        Option<Arc<dyn ChannelWriteReferencePort<sea_orm::DatabaseTransaction, sea_orm::DbErr>>>,
 }
 
 impl BlogChannelRuntime {
     pub fn new(
         availability: BlogChannelAvailability,
-        write_reference: Option<Arc<dyn ChannelWriteReferencePort>>,
+        write_reference: Option<
+            Arc<dyn ChannelWriteReferencePort<sea_orm::DatabaseTransaction, sea_orm::DbErr>>,
+        >,
     ) -> Self {
         Self {
             availability,
@@ -168,7 +171,7 @@ impl BlogChannelRuntime {
     pub fn from_runtime(runtime: &HostRuntimeContext) -> Self {
         Self::new(
             BlogChannelAvailability::from_runtime(runtime),
-            runtime.shared_get::<Arc<dyn ChannelWriteReferencePort>>(),
+            runtime.shared_get::<Arc<dyn ChannelWriteReferencePort<sea_orm::DatabaseTransaction, sea_orm::DbErr>>>(),
         )
     }
 
@@ -180,7 +183,10 @@ impl BlogChannelRuntime {
         &self.availability
     }
 
-    pub(crate) fn write_reference(&self) -> Option<Arc<dyn ChannelWriteReferencePort>> {
+    pub(crate) fn write_reference(
+        &self,
+    ) -> Option<Arc<dyn ChannelWriteReferencePort<sea_orm::DatabaseTransaction, sea_orm::DbErr>>>
+    {
         self.write_reference.clone()
     }
 }

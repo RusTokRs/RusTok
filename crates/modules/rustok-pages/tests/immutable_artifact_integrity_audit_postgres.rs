@@ -408,7 +408,7 @@ fn reviewed_input(reviewed: &PageBuilderReviewedPublishRuntime) -> ReviewedPageP
 
 async fn enable_pages_module(db: &DatabaseConnection, tenant_id: Uuid) -> TestResult<()> {
     db.execute_unprepared(
-        "CREATE TABLE tenant_modules (\
+        "CREATE TABLE tenant_modules (allowed BOOLEAN NOT NULL DEFAULT TRUE, \
             id UUID PRIMARY KEY NOT NULL, \
             tenant_id UUID NOT NULL, \
             module_slug TEXT NOT NULL, \

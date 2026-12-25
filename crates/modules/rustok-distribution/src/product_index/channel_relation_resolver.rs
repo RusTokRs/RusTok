@@ -29,7 +29,7 @@ pub(super) fn embedded_relation_resolver(
 
 struct EmbeddedProductChannelObservation {
     db: DatabaseConnection,
-    channel: Arc<dyn ChannelIndexIdentityTransactionReadPort>,
+    channel: Arc<dyn ChannelIndexIdentityTransactionReadPort<sea_orm::DatabaseTransaction>>,
 }
 
 #[async_trait]

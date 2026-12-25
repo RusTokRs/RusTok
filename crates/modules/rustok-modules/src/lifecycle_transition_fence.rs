@@ -20,6 +20,8 @@ pub(crate) enum LifecycleAdmissionError {
     TransitionInProgress,
     #[error("the selected artifact definition no longer matches the active installation")]
     StaleDefinition,
+    #[error("the tenant has no grant for this native module")]
+    GrantDenied,
     #[error(transparent)]
     Claim(#[from] StaticTenantLifecycleStoreError),
     #[error("lifecycle admission failed: {0}")]
@@ -36,6 +38,7 @@ pub(crate) async fn claim(
     definition: &ModuleDefinition,
     revision: u64,
     key: Uuid,
+    enabling: bool,
 ) -> Result<(), LifecycleAdmissionError> {
     if definition.slug != slug {
         return Err(LifecycleAdmissionError::StaleDefinition);
@@ -63,6 +66,14 @@ pub(crate) async fn claim(
             return Err(LifecycleAdmissionError::TransitionInProgress);
         }
         StaticTenantLifecycleStore::claim(&tx, tenant, slug, revision, key).await?;
+        if enabling && definition.kind == crate::ModuleDefinitionKind::Optional
+            && !matches!(definition.source, ModuleDefinitionSource::Artifact { .. })
+            && crate::policy_revision_consumer::load_tenant_policy_inputs(&tx, tenant)
+                .await.map_err(|error| LifecycleAdmissionError::Database(error.to_string()))?
+                .denied_native.contains(slug)
+        {
+            return Err(LifecycleAdmissionError::GrantDenied);
+        }
         // The catalog may have been constructed before a serving mutation.
         // Re-resolve the exact target inside this transaction after taking the
         // same slug lock and before committing the durable journal claim.

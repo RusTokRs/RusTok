@@ -581,7 +581,7 @@ fn page_service(db: &DatabaseConnection) -> PageService {
 
 async fn enable_pages_module(db: &DatabaseConnection, tenant_id: Uuid) -> TestResult<()> {
     db.execute_unprepared(
-        "CREATE TABLE IF NOT EXISTS tenant_modules (\
+        "CREATE TABLE IF NOT EXISTS tenant_modules (allowed BOOLEAN NOT NULL DEFAULT TRUE, \
             id UUID PRIMARY KEY NOT NULL, \
             tenant_id UUID NOT NULL, \
             module_slug TEXT NOT NULL, \

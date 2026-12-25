@@ -103,6 +103,7 @@ import {
 } from '@/shared/api/modules';
 import { ModuleDetailPanel } from './module-detail-panel';
 import { ModuleCard } from './module-card';
+import { ArtifactAdmissionPanel } from './artifact-admission-panel';
 import { ModuleUpdateCard } from './module-update-card';
 import {
   TransitionControlCard,
@@ -945,6 +946,13 @@ export function ModulesList({
       releaseCommand
     ]
   );
+
+  // Admission does not require a static composition or an idle build. It
+  // still holds the workspace's exclusive write lease through reconciliation.
+  const beginAdmissionWrite = useCallback(() => {
+    const lease = beginCommand(apiOpts);
+    return lease ? () => reconcileCommand(lease) : null;
+  }, [apiOpts, beginCommand, reconcileCommand]);
 
   const beginChildWrite = useCallback(
     (governanceModule?: MarketplaceModule): WorkspaceWriteLease | null => {
@@ -2296,7 +2304,17 @@ export function ModulesList({
           )}
         </TabsContent>
 
-        <TabsContent value='marketplace' className='space-y-6'>
+        <TabsContent
+          value='marketplace'
+          forceMount
+          className='space-y-6 data-[state=inactive]:hidden'
+        >
+          <ArtifactAdmissionPanel
+            catalog={marketplaceModules}
+            apiOpts={apiOpts}
+            writeBlocked={workspaceBusy}
+            beginWrite={beginAdmissionWrite}
+          />
           <Card>
             <CardHeader>
               <CardTitle className='flex items-center gap-2 text-base'>

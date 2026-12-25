@@ -81,17 +81,6 @@ pub async fn wait_for_postgres_blocked_statement(
     }).await.expect("expected PostgreSQL statement lock wait must be witnessed");
 }
 
-/// Minimal native prerequisite for a detached SQLite test harness without a
-/// Flex migration dependency. Use the real Flex migrations when available.
-pub async fn seed_sqlite_field_generation_fixture(db: &DatabaseConnection) {
-    assert_eq!(db.get_database_backend(), DbBackend::Sqlite);
-    let table = rustok_core::field_schema::generation::FIELD_DEFINITION_CACHE_GENERATION_TABLE;
-    db.execute_unprepared(&format!(
-        "CREATE TABLE IF NOT EXISTS {table} (id INTEGER PRIMARY KEY, generation BIGINT NOT NULL, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
-         INSERT INTO {table} (id, generation) VALUES (1, 0) ON CONFLICT(id) DO NOTHING"
-    )).await.expect("seed detached native Flex generation fixture");
-}
-
 /// Sets up an in-memory SQLite database for testing.
 ///
 /// This creates a fresh SQLite database in memory.

@@ -42,7 +42,7 @@ async fn setup_db_with_connections(
 
     db.execute_unprepared(
         "CREATE TABLE tenant_modules (
-            id TEXT PRIMARY KEY NOT NULL,
+            allowed BOOLEAN NOT NULL DEFAULT TRUE, id TEXT PRIMARY KEY NOT NULL,
             tenant_id TEXT NOT NULL,
             module_slug TEXT NOT NULL,
             enabled INTEGER NOT NULL,

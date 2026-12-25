@@ -282,10 +282,10 @@ pub mod module_event_dispatcher {
         {
             use rustok_channel_ports::ChannelWriteReferencePort;
             let selected = runtime_ctx
-                .shared_get::<Arc<dyn ChannelWriteReferencePort>>()
+                .shared_get::<Arc<dyn ChannelWriteReferencePort<sea_orm::DatabaseTransaction, sea_orm::DbErr>>>()
                 .or_else(|| {
                     extensions
-                        .get::<Arc<dyn ChannelWriteReferencePort>>()
+                        .get::<Arc<dyn ChannelWriteReferencePort<sea_orm::DatabaseTransaction, sea_orm::DbErr>>>()
                         .cloned()
                 });
             if registry.contains("blog") && registry.contains("channel") {
@@ -1050,7 +1050,9 @@ pub mod module_event_dispatcher {
                 let host = extensions
                     .apply_to_host_runtime(rustok_api::HostRuntimeContext::new(db.clone()));
                 let reader = host.shared_get::<Arc<dyn ActiveChannelSelectionPort>>();
-                let writer = host.shared_get::<Arc<dyn ChannelWriteReferencePort>>();
+                let writer = host.shared_get::<Arc<
+                    dyn ChannelWriteReferencePort<sea_orm::DatabaseTransaction, sea_orm::DbErr>,
+                >>();
                 assert_eq!(reader.is_some(), channel);
                 assert_eq!(writer.is_some(), blog && channel);
                 if explicit {

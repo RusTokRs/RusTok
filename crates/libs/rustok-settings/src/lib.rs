@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::fmt;
 use thiserror::Error;
 
 const MAX_LOCALIZED_FIELD_ID_BYTES: usize = 128;
@@ -14,7 +15,7 @@ pub struct ModuleSettingSpec {
     pub value_type: String,
     #[serde(default)]
     pub required: bool,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_default")]
     pub default: Option<serde_json::Value>,
     #[serde(default)]
     pub description: Option<String>,
@@ -22,7 +23,7 @@ pub struct ModuleSettingSpec {
     pub min: Option<f64>,
     #[serde(default)]
     pub max: Option<f64>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_options")]
     pub options: Vec<serde_json::Value>,
     #[serde(default)]
     pub object_keys: Vec<String>,
@@ -32,6 +33,110 @@ pub struct ModuleSettingSpec {
     pub properties: HashMap<String, ModuleSettingSpec>,
     #[serde(default)]
     pub items: Option<Box<ModuleSettingSpec>>,
+}
+
+// TOML permits non-finite floats. The standard JSON value visitor turns them
+// into null, which can silently change defaults inside open JSON documents.
+struct SchemaValue(serde_json::Value);
+
+impl<'de> Deserialize<'de> for SchemaValue {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        use serde::de::value::{I128Deserializer, U128Deserializer};
+        use serde::de::{Error, MapAccess, SeqAccess, Visitor};
+        use serde_json::{Number, Value};
+
+        struct SchemaValueVisitor;
+
+        impl<'de> Visitor<'de> for SchemaValueVisitor {
+            type Value = SchemaValue;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("a JSON value with finite numbers")
+            }
+
+            fn visit_bool<E: Error>(self, value: bool) -> Result<Self::Value, E> {
+                Ok(SchemaValue(Value::Bool(value)))
+            }
+
+            fn visit_i64<E: Error>(self, value: i64) -> Result<Self::Value, E> {
+                Ok(SchemaValue(Value::Number(value.into())))
+            }
+
+            fn visit_i128<E: Error>(self, value: i128) -> Result<Self::Value, E> {
+                Value::deserialize(I128Deserializer::new(value)).map(SchemaValue)
+            }
+
+            fn visit_u64<E: Error>(self, value: u64) -> Result<Self::Value, E> {
+                Ok(SchemaValue(Value::Number(value.into())))
+            }
+
+            fn visit_u128<E: Error>(self, value: u128) -> Result<Self::Value, E> {
+                Value::deserialize(U128Deserializer::new(value)).map(SchemaValue)
+            }
+
+            fn visit_f64<E: Error>(self, value: f64) -> Result<Self::Value, E> {
+                Number::from_f64(value)
+                    .map(|number| SchemaValue(Value::Number(number)))
+                    .ok_or_else(|| {
+                        E::custom("settings defaults and options require finite numbers")
+                    })
+            }
+
+            fn visit_str<E: Error>(self, value: &str) -> Result<Self::Value, E> {
+                Ok(SchemaValue(Value::String(value.to_owned())))
+            }
+
+            fn visit_string<E: Error>(self, value: String) -> Result<Self::Value, E> {
+                Ok(SchemaValue(Value::String(value)))
+            }
+
+            fn visit_unit<E: Error>(self) -> Result<Self::Value, E> {
+                Ok(SchemaValue(Value::Null))
+            }
+
+            fn visit_none<E: Error>(self) -> Result<Self::Value, E> {
+                self.visit_unit()
+            }
+
+            fn visit_some<D: serde::Deserializer<'de>>(
+                self,
+                deserializer: D,
+            ) -> Result<Self::Value, D::Error> {
+                SchemaValue::deserialize(deserializer)
+            }
+
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                let mut values = Vec::new();
+                while let Some(SchemaValue(value)) = seq.next_element()? {
+                    values.push(value);
+                }
+                Ok(SchemaValue(Value::Array(values)))
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut values = serde_json::Map::new();
+                while let Some((key, SchemaValue(value))) = map.next_entry()? {
+                    values.insert(key, value);
+                }
+                Ok(SchemaValue(Value::Object(values)))
+            }
+        }
+
+        deserializer.deserialize_any(SchemaValueVisitor)
+    }
+}
+
+fn deserialize_default<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<serde_json::Value>, D::Error> {
+    Option::<SchemaValue>::deserialize(deserializer).map(|value| value.map(|value| value.0))
+}
+
+fn deserialize_options<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<serde_json::Value>, D::Error> {
+    Vec::<SchemaValue>::deserialize(deserializer)
+        .map(|values| values.into_iter().map(|SchemaValue(value)| value).collect())
 }
 
 impl ModuleSettingSpec {
@@ -141,7 +246,7 @@ impl ModuleSettingSpec {
             localized_fields,
             sensitive_paths,
         )?;
-        let normalized = normalize_module_settings(module_slug, schema, settings)?;
+        let normalized = normalize_with_validated_schema(module_slug, schema, settings)?;
         let mut snapshot = BTreeMap::new();
 
         for (field_id, path) in localized_fields {
@@ -179,22 +284,162 @@ pub fn validate_module_settings_schema(
     module_slug: &str,
     schema: &HashMap<String, ModuleSettingSpec>,
 ) -> Result<(), ModuleSettingsValidationError> {
-    let mut keys = schema.keys().cloned().collect::<Vec<_>>();
-    keys.sort();
-    for key in keys {
-        if !is_valid_setting_key(&key) {
+    let mut entries = schema.iter().collect::<Vec<_>>();
+    entries.sort_unstable_by(|(left, _), (right, _)| left.cmp(right));
+    for (key, spec) in entries {
+        if !is_valid_setting_key(key) {
             return Err(ModuleSettingsValidationError::InvalidKey {
                 module_slug: module_slug.to_string(),
-                key,
+                key: key.clone(),
             });
         }
-        // INVARIANT: key originates directly from schema.keys()
-        let spec = schema
-            .get(&key)
-            .expect("sorted settings key must exist in schema");
-        validate_setting_spec(module_slug, &key, spec)?;
+        validate_setting_spec(module_slug, key, spec)?;
     }
     Ok(())
+}
+
+/// Decode a settings document or a single editor field before schema validation.
+/// Keep the existing JSON representation (including integral floats) for CAS
+/// and receipt identity, but check number tokens before serde_json can round them.
+pub fn parse_settings_json(raw: &str) -> Result<serde_json::Value, serde_json::Error> {
+    // Only locate numeric tokens here. serde_json owns syntax, Unicode escapes,
+    // nesting limits and construction of the document.
+    let bytes = raw.as_bytes();
+    let mut index = 0;
+    let mut corrected = String::new();
+    let mut copied = 0;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'"' => {
+                index += 1;
+                while index < bytes.len() {
+                    match bytes[index] {
+                        b'"' => {
+                            index += 1;
+                            break;
+                        }
+                        b'\\' => index += 2,
+                        _ => index += 1,
+                    }
+                }
+            }
+            b'-' | b'0'..=b'9' => {
+                let start = index;
+                index += 1;
+                while index < bytes.len()
+                    && matches!(bytes[index], b'0'..=b'9' | b'.' | b'e' | b'E' | b'+' | b'-')
+                {
+                    index += 1;
+                }
+                let token = &raw[start..index];
+                if let Some(replacement) = checked_number_token(token)? {
+                    corrected.push_str(&raw[copied..start]);
+                    corrected.push_str(&replacement);
+                    copied = index;
+                }
+            }
+            _ => index += 1,
+        }
+    }
+    if copied == 0 {
+        return serde_json::from_str(raw);
+    }
+    corrected.push_str(&raw[copied..]);
+    serde_json::from_str(&corrected)
+}
+
+// Keep a float only if its serialized form survives the owner's JSON readback.
+// In particular, a receipt must survive decoding by the storage driver's parser.
+fn checked_number_token(token: &str) -> Result<Option<String>, serde_json::Error> {
+    use serde::de::Error as _;
+    let invalid =
+        || serde_json::Error::custom("settings integer is out of range or would lose precision");
+    if !token.contains(['.', 'e', 'E']) {
+        // At most 18 digits always fit in both integer domains.
+        if token.len() <= 18 || token.parse::<i64>().is_ok() || token.parse::<u64>().is_ok() {
+            return Ok(None);
+        }
+        return Err(invalid());
+    }
+    let decoded = token
+        .parse::<serde_json::Number>()?
+        .as_f64()
+        .ok_or_else(invalid)?;
+    let value = token.parse::<f64>().map_err(|_| invalid())?;
+    if !value.is_finite() {
+        return Err(invalid());
+    }
+    if value.fract() != 0.0 || value.abs() > 18_446_744_073_709_551_616.0 {
+        if decoded.fract() == 0.0 && decoded.abs() <= 18_446_744_073_709_551_616.0 {
+            return Err(invalid());
+        }
+        return Ok(None);
+    }
+    if !exact_integral_decimal(token, value) {
+        return Err(invalid());
+    }
+    // Below this limit the canonical decimal spelling with a trailing .0
+    // has a significand strictly inside the exact binary integer range.
+    if decoded == value && value.abs() < 900_719_925_474_099.0 {
+        return Ok(None);
+    }
+    let canonical = serde_json::json!(value).to_string();
+    if canonical.parse::<serde_json::Number>()?.as_f64() == Some(value) {
+        return Ok((decoded != value).then_some(canonical));
+    }
+    // Neither a trailing .0 nor a shortened exponent is safe in this build.
+    // Use an integer token so storage and replay read back the exact same value.
+    let integer = value as i128;
+    if !(i128::from(i64::MIN)..=i128::from(u64::MAX)).contains(&integer) {
+        return Err(invalid());
+    }
+    Ok(Some(integer.to_string()))
+}
+
+fn exact_integral_decimal(token: &str, value: f64) -> bool {
+    // An integral float can also be the rounded result of a fraction or an
+    // overflowing decimal. Compare the decimal significand before accepting it.
+    let unsigned = token.trim_start_matches('-');
+    let (mantissa, exponent) = unsigned.split_once(['e', 'E']).unwrap_or((unsigned, "0"));
+    let (whole, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+    let digits = whole.bytes().chain(fraction.bytes());
+    if value == 0.0 {
+        return digits.into_iter().all(|digit| digit == b'0');
+    }
+    // Large integral floats previously stored as JSON can have a shortest
+    // scientific spelling that round-trips to the original binary value.
+    if value.abs() >= 9_007_199_254_740_992.0
+        && token.contains(['e', 'E'])
+        && token == serde_json::json!(value).to_string()
+    {
+        return true;
+    }
+    let Ok(exponent) = exponent.parse::<i64>() else {
+        return false;
+    };
+    let mut expected = (value as i128).unsigned_abs();
+    let mut scale = exponent.saturating_sub(fraction.len() as i64);
+    let mut digits = digits.rev();
+    while scale < 0 {
+        if digits.next() != Some(b'0') {
+            return false;
+        }
+        scale += 1;
+    }
+    while scale > 0 {
+        if expected == 0 || expected % 10 != 0 {
+            return false;
+        }
+        expected /= 10;
+        scale -= 1;
+    }
+    for digit in digits {
+        if expected % 10 != u128::from(digit - b'0') {
+            return false;
+        }
+        expected /= 10;
+    }
+    expected == 0
 }
 
 pub fn normalize_module_settings(
@@ -203,7 +448,14 @@ pub fn normalize_module_settings(
     settings: serde_json::Value,
 ) -> Result<serde_json::Value, ModuleSettingsValidationError> {
     validate_module_settings_schema(module_slug, schema)?;
+    normalize_with_validated_schema(module_slug, schema, settings)
+}
 
+fn normalize_with_validated_schema(
+    module_slug: &str,
+    schema: &HashMap<String, ModuleSettingSpec>,
+    settings: serde_json::Value,
+) -> Result<serde_json::Value, ModuleSettingsValidationError> {
     let serde_json::Value::Object(mut settings_object) = settings else {
         return Err(invalid_value(
             module_slug,
@@ -226,15 +478,17 @@ pub fn normalize_module_settings(
         ));
     }
 
-    let mut allowed_keys = schema.keys().cloned().collect::<Vec<_>>();
-    allowed_keys.sort();
-    let mut unknown_keys = settings_object
+    let mut allowed = schema.iter().collect::<Vec<_>>();
+    allowed.sort_unstable_by(|(left, _), (right, _)| left.cmp(right));
+    let unknown_key = settings_object
         .keys()
         .filter(|key| !schema.contains_key(*key))
-        .cloned()
-        .collect::<Vec<_>>();
-    unknown_keys.sort();
-    if let Some(key) = unknown_keys.first() {
+        .min();
+    if let Some(key) = unknown_key {
+        let allowed_keys = allowed
+            .iter()
+            .map(|(key, _)| key.as_str())
+            .collect::<Vec<_>>();
         return Err(invalid_value(
             module_slug,
             key,
@@ -243,15 +497,11 @@ pub fn normalize_module_settings(
     }
 
     let mut normalized = serde_json::Map::new();
-    for key in allowed_keys {
-        // INVARIANT: key originates directly from schema.keys()
-        let spec = schema
-            .get(&key)
-            .expect("allowed settings key must exist in schema");
-        match settings_object.remove(&key) {
+    for (key, spec) in allowed {
+        match settings_object.remove(key) {
             Some(value) => {
-                let value = normalize_setting_value(module_slug, &key, spec, value)?;
-                normalized.insert(key, value);
+                let value = normalize_setting_value(module_slug, key, spec, value)?;
+                normalized.insert(key.clone(), value);
             }
             None if spec.required && spec.default.is_none() => {
                 return Err(invalid_value(
@@ -264,8 +514,8 @@ pub fn normalize_module_settings(
                 if let Some(default) = spec.default.clone() {
                     // Defaults pass through the same validation and nested
                     // default materialization as user-supplied values.
-                    let default = normalize_setting_value(module_slug, &key, spec, default)?;
-                    normalized.insert(key, default);
+                    let default = normalize_setting_value(module_slug, key, spec, default)?;
+                    normalized.insert(key.clone(), default);
                 }
             }
         }
@@ -354,6 +604,14 @@ fn validate_setting_spec(
                 "all options must match the declared type",
             ));
         }
+        for option in &spec.options {
+            validate_value_bounds(module_slug, key, spec, option).map_err(|error| match error {
+                ModuleSettingsValidationError::InvalidValue { key, reason, .. } => {
+                    invalid_schema(module_slug, &key, format!("invalid option: {reason}"))
+                }
+                error => error,
+            })?;
+        }
         if let Some(default) = &spec.default
             && !spec.options.iter().any(|option| option == default)
         {
@@ -439,18 +697,6 @@ fn validate_setting_spec(
                 .expect("sorted property key must exist in schema");
             validate_setting_spec(module_slug, &format!("{key}.{property_key}"), property_spec)?;
         }
-        if let Some(default) = spec.default.as_ref().and_then(serde_json::Value::as_object) {
-            for (property_key, property_value) in default {
-                if let Some(property_spec) = spec.properties.get(property_key) {
-                    validate_setting_value(
-                        module_slug,
-                        &format!("{key}.{property_key}"),
-                        property_spec,
-                        property_value,
-                    )?;
-                }
-            }
-        }
     }
     if let Some(item_type) = spec.item_type.as_deref() {
         let item_type = item_type.trim();
@@ -502,11 +748,6 @@ fn validate_setting_spec(
                 key,
                 "item_type must match items.type when both are provided",
             ));
-        }
-        if let Some(default) = spec.default.as_ref().and_then(serde_json::Value::as_array) {
-            for (index, item) in default.iter().enumerate() {
-                validate_setting_value(module_slug, &format!("{key}[{index}]"), items, item)?;
-            }
         }
     }
     // The declared default must itself be a valid value under the full
@@ -566,6 +807,29 @@ fn normalize_setting_value(
             format!("must be one of: {allowed}"),
         ));
     }
+    validate_value_bounds(module_slug, key, spec, &value)?;
+
+    match (value_type, value) {
+        ("object", serde_json::Value::Object(object)) => {
+            normalize_setting_object(module_slug, key, spec, object)
+        }
+        ("array", serde_json::Value::Array(array)) => {
+            normalize_setting_array(module_slug, key, spec, array)
+        }
+        (_, value) => Ok(value),
+    }
+}
+
+fn validate_value_bounds(
+    module_slug: &str,
+    key: &str,
+    spec: &ModuleSettingSpec,
+    value: &serde_json::Value,
+) -> Result<(), ModuleSettingsValidationError> {
+    if spec.min.is_none() && spec.max.is_none() {
+        return Ok(());
+    }
+    let value_type = spec.value_type.trim();
     match value_type {
         "integer" | "number" => {
             // Compare JSON integers exactly against the represented f64 bound;
@@ -606,111 +870,107 @@ fn normalize_setting_value(
         _ => {}
     }
 
-    if value_type == "object" {
-        // INVARIANT: value was confirmed as JSON object by value_type match above
-        let mut object = value
-            .as_object()
-            .expect("object type was checked above")
-            .clone();
-        let allowed_keys = declared_object_keys(spec);
-        if !allowed_keys.is_empty() {
-            let mut unknown_keys = object
-                .keys()
-                .filter(|candidate| !allowed_keys.iter().any(|allowed| allowed == *candidate))
-                .cloned()
-                .collect::<Vec<_>>();
-            unknown_keys.sort();
-            if let Some(unknown_key) = unknown_keys.first() {
-                return Err(invalid_value(
-                    module_slug,
-                    key,
-                    format!(
-                        "unknown object key '{unknown_key}'; allowed keys: {}",
-                        allowed_keys.join(", ")
-                    ),
-                ));
-            }
-        }
-        if !spec.properties.is_empty() {
-            let mut property_keys = spec.properties.keys().cloned().collect::<Vec<_>>();
-            property_keys.sort();
-            let mut normalized = serde_json::Map::new();
-            for property_key in property_keys {
-                // INVARIANT: property_key originates directly from spec.properties.keys()
-                let property_spec = spec
-                    .properties
-                    .get(&property_key)
-                    .expect("sorted property key must exist in schema");
-                let property_path = format!("{key}.{property_key}");
-                match object.remove(&property_key) {
-                    Some(property_value) => {
-                        let property_value = normalize_setting_value(
-                            module_slug,
-                            &property_path,
-                            property_spec,
-                            property_value,
-                        )?;
-                        normalized.insert(property_key, property_value);
-                    }
-                    None if property_spec.required && property_spec.default.is_none() => {
-                        return Err(invalid_value(
-                            module_slug,
-                            property_path,
-                            "required setting is missing",
-                        ));
-                    }
-                    None => {
-                        if let Some(default) = property_spec.default.clone() {
-                            let default = normalize_setting_value(
-                                module_slug,
-                                &property_path,
-                                property_spec,
-                                default,
-                            )?;
-                            normalized.insert(property_key, default);
-                        }
-                    }
-                }
-            }
-            return Ok(serde_json::Value::Object(normalized));
-        }
-        return Ok(serde_json::Value::Object(object));
-    }
+    Ok(())
+}
 
-    if value_type == "array" {
-        // INVARIANT: value was confirmed as JSON array by value_type match above
-        let array = value
-            .as_array()
-            .expect("array type was checked above")
-            .clone();
-        if let Some(item_type) = declared_item_type(spec)
-            && let Some((index, _)) = array
-                .iter()
-                .enumerate()
-                .find(|(_, item)| !setting_value_matches_type(item_type, item))
-        {
+fn normalize_setting_object(
+    module_slug: &str,
+    key: &str,
+    spec: &ModuleSettingSpec,
+    mut object: serde_json::Map<String, serde_json::Value>,
+) -> Result<serde_json::Value, ModuleSettingsValidationError> {
+    let allowed_keys = declared_object_keys(spec);
+    if !allowed_keys.is_empty() {
+        let unknown_key = object
+            .keys()
+            .filter(|candidate| !allowed_keys.iter().any(|allowed| allowed == *candidate))
+            .min();
+        if let Some(unknown_key) = unknown_key {
             return Err(invalid_value(
                 module_slug,
                 key,
-                format!("array item at index {index} must be {item_type}"),
+                format!(
+                    "unknown object key '{unknown_key}'; allowed keys: {}",
+                    allowed_keys.join(", ")
+                ),
             ));
         }
-        if let Some(items) = &spec.items {
-            let mut normalized = Vec::with_capacity(array.len());
-            for (index, item) in array.into_iter().enumerate() {
-                normalized.push(normalize_setting_value(
-                    module_slug,
-                    &format!("{key}[{index}]"),
-                    items,
-                    item,
-                )?);
-            }
-            return Ok(serde_json::Value::Array(normalized));
-        }
-        return Ok(serde_json::Value::Array(array));
     }
+    if !spec.properties.is_empty() {
+        let mut property_keys = spec.properties.keys().cloned().collect::<Vec<_>>();
+        property_keys.sort();
+        let mut normalized = serde_json::Map::new();
+        for property_key in property_keys {
+            // INVARIANT: property_key originates directly from spec.properties.keys()
+            let property_spec = spec
+                .properties
+                .get(&property_key)
+                .expect("sorted property key must exist in schema");
+            let property_path = format!("{key}.{property_key}");
+            match object.remove(&property_key) {
+                Some(property_value) => {
+                    let property_value = normalize_setting_value(
+                        module_slug,
+                        &property_path,
+                        property_spec,
+                        property_value,
+                    )?;
+                    normalized.insert(property_key, property_value);
+                }
+                None if property_spec.required && property_spec.default.is_none() => {
+                    return Err(invalid_value(
+                        module_slug,
+                        property_path,
+                        "required setting is missing",
+                    ));
+                }
+                None => {
+                    if let Some(default) = property_spec.default.clone() {
+                        let default = normalize_setting_value(
+                            module_slug,
+                            &property_path,
+                            property_spec,
+                            default,
+                        )?;
+                        normalized.insert(property_key, default);
+                    }
+                }
+            }
+        }
+        return Ok(serde_json::Value::Object(normalized));
+    }
+    Ok(serde_json::Value::Object(object))
+}
 
-    Ok(value)
+fn normalize_setting_array(
+    module_slug: &str,
+    key: &str,
+    spec: &ModuleSettingSpec,
+    mut array: Vec<serde_json::Value>,
+) -> Result<serde_json::Value, ModuleSettingsValidationError> {
+    if let Some(item_type) = declared_item_type(spec)
+        && let Some((index, _)) = array
+            .iter()
+            .enumerate()
+            .find(|(_, item)| !setting_value_matches_type(item_type, item))
+    {
+        return Err(invalid_value(
+            module_slug,
+            key,
+            format!("array item at index {index} must be {item_type}"),
+        ));
+    }
+    if let Some(items) = &spec.items {
+        for (index, item) in array.iter_mut().enumerate() {
+            *item = normalize_setting_value(
+                module_slug,
+                &format!("{key}[{index}]"),
+                items,
+                std::mem::take(item),
+            )?;
+        }
+    }
+    Ok(serde_json::Value::Array(array))
 }
 
 fn resolve_setting_spec<'a>(
@@ -895,7 +1155,7 @@ fn is_supported_setting_type(value_type: &str) -> bool {
     )
 }
 
-fn setting_value_matches_type(value_type: &str, value: &serde_json::Value) -> bool {
+pub fn setting_value_matches_type(value_type: &str, value: &serde_json::Value) -> bool {
     match value_type {
         "string" => value.is_string(),
         "integer" => {
@@ -949,6 +1209,115 @@ fn invalid_value(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn settings_json_checks_original_numbers_at_every_depth() {
+        for raw in [
+            "-9223372036854775809",
+            "18446744073709551616",
+            "-9223372036854775809.0",
+            "9007199254740993.0",
+            "1.00000000000000001",
+            "1e-9999",
+            "1e9999",
+            "-92233720368547758090e-1",
+            "1e-9223372036854775808",
+        ] {
+            assert!(parse_settings_json(raw).is_err(), "{raw}");
+            assert!(
+                parse_settings_json(&format!(r#"{{"items":[{{"limit":{raw}}}]}}"#)).is_err(),
+                "{raw}"
+            );
+        }
+        for raw in [
+            "-9223372036854775808",
+            "18446744073709551615",
+            "9007199254740993",
+            "-0",
+            "1.0",
+            "1e0",
+            "0.001e3",
+            "1200e-2",
+            "-1.500",
+            "0.00e-100",
+            "-9223372036854775808.0",
+            "1.23e+30",
+        ] {
+            let parsed = parse_settings_json(raw).unwrap();
+            assert_eq!(
+                parsed,
+                serde_json::from_str::<serde_json::Value>(raw).unwrap(),
+                "{raw}"
+            );
+            assert_eq!(parse_settings_json(&parsed.to_string()).unwrap(), parsed);
+        }
+        let text = r#"{"-9223372036854775809":"Пример \"18446744073709551616\" \\", "nested":[true,null,1.0]}"#;
+        assert_eq!(
+            parse_settings_json(text).unwrap(),
+            serde_json::from_str::<serde_json::Value>(text).unwrap()
+        );
+        for invalid in ["1-2", "1e+", "01", "\"\\", "[1,]", "0xFF"] {
+            assert!(parse_settings_json(invalid).is_err(), "{invalid}");
+        }
+    }
+
+    #[test]
+    fn settings_json_preserves_existing_integral_float_identity() {
+        let schema = HashMap::from([(
+            "limit".into(),
+            ModuleSettingSpec {
+                value_type: "integer".into(),
+                ..Default::default()
+            },
+        )]);
+        for raw in [r#"{"limit":1.0}"#, r#"{"limit":-9.223372036854776e+18}"#] {
+            let old = serde_json::from_str::<serde_json::Value>(raw).unwrap();
+            let decoded = parse_settings_json(raw).unwrap();
+            let normalized = normalize_module_settings("fixture", &schema, decoded).unwrap();
+            assert_eq!(normalized, old);
+            assert!(normalized["limit"].is_f64());
+            assert_eq!(normalized.to_string(), old.to_string());
+        }
+        assert!(parse_settings_json(r#"{"limit":-9223372036854775809}"#).is_err());
+        let retained = serde_json::json!({
+            "limit": -9223372036854774784.0_f64,
+            "values": [9223372036854774784.0_f64, 1.0, 18446744073709551615_u64,
+                       9007199254740991.0_f64, -9007199254740991.0_f64],
+            "text": "-9.223372036854775e+18"
+        });
+        let parsed = parse_settings_json(&retained.to_string()).unwrap();
+        assert_eq!(parsed["limit"].as_f64(), retained["limit"].as_f64());
+        assert_eq!(parsed["text"], retained["text"]);
+        for (actual, expected) in parsed["values"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .zip(retained["values"].as_array().unwrap())
+        {
+            assert_eq!(actual.as_f64(), expected.as_f64());
+        }
+        assert_eq!(parsed["values"][2].as_u64(), Some(u64::MAX));
+        assert!(parsed["values"][1].is_f64());
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&parsed.to_string()).unwrap(),
+            parsed
+        );
+    }
+
+    #[test]
+    fn schema_json_values_reject_nonfinite_floats_and_preserve_valid_documents() {
+        use serde::de::value::{Error, F64Deserializer};
+
+        for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert!(SchemaValue::deserialize(F64Deserializer::<Error>::new(value)).is_err());
+        }
+        let default = serde_json::json!({"items": [null, false, "text", -3, u64::MAX, 1.5]});
+        let spec: ModuleSettingSpec = serde_json::from_value(serde_json::json!({
+            "type": "json", "default": default
+        }))
+        .unwrap();
+        assert_eq!(spec.default, Some(default));
+    }
 
     #[test]
     fn settings_normalization_and_field_ids_are_independent_of_insertion_order() {

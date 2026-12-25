@@ -190,6 +190,17 @@ async fn sqlite_aggregate_writes_follow_parent_uuid_and_fence_claims() {
                 .await
                 .unwrap()
         );
+        assert!(matches!(
+            StaticTenantLifecycleStore::claim_for_test(
+                &db,
+                tenant,
+                "notifications",
+                1,
+                replacement
+            )
+            .await,
+            Err(StaticTenantLifecycleStoreError::OperationInProgress { .. })
+        ));
         let transaction = db.begin().await.unwrap();
         transaction
             .execute_unprepared("INSERT INTO claim_rollback_probe VALUES ('uncommitted')")
@@ -231,6 +242,21 @@ async fn sqlite_aggregate_writes_follow_parent_uuid_and_fence_claims() {
                 .await
                 .unwrap()
         );
+        assert!(matches!(
+            StaticTenantLifecycleStore::claim_for_test(
+                &db,
+                tenant,
+                "notifications",
+                1,
+                replacement
+            )
+            .await,
+            Err(StaticTenantLifecycleStoreError::OperationInProgress { .. })
+        ));
+        // The fixture runs no hook, so the original claim can be released explicitly.
+        StaticTenantLifecycleStore::release_for_test(&db, tenant, "notifications", old)
+            .await
+            .unwrap();
         assert!(matches!(
             StaticTenantLifecycleStore::claim_for_test(
                 &db,
@@ -865,7 +891,7 @@ async fn sqlite_real_foreign_keys_preserve_native_and_text_tenant_isolation() {
     for sql in [
         "PRAGMA foreign_keys = ON",
         "CREATE TABLE tenants (id BLOB PRIMARY KEY NOT NULL); CREATE VIEW tenant_identity_keys AS SELECT id FROM tenants",
-        "CREATE TABLE tenant_modules (tenant_id BLOB NOT NULL, module_slug TEXT NOT NULL, enabled BOOLEAN, settings JSON NOT NULL, \
+        "CREATE TABLE tenant_modules (allowed BOOLEAN NOT NULL DEFAULT TRUE, tenant_id BLOB NOT NULL, module_slug TEXT NOT NULL, enabled BOOLEAN, settings JSON NOT NULL, \
          PRIMARY KEY (tenant_id, module_slug), FOREIGN KEY (tenant_id) REFERENCES tenants(id))",
         "CREATE TABLE module_static_tenant_lifecycle (tenant_id BLOB NOT NULL, module_slug TEXT NOT NULL, revision INTEGER NOT NULL, \
          active_idempotency_key TEXT, PRIMARY KEY (tenant_id, module_slug), FOREIGN KEY (tenant_id) REFERENCES tenants(id))",
@@ -1031,7 +1057,7 @@ async fn postgres_policy_and_operator_reads_preserve_uuid_contract() {
     let db = Database::connect(options).await.unwrap();
     for sql in [
         "CREATE TEMP TABLE tenant_modules (id UUID NOT NULL, tenant_id UUID NOT NULL, module_slug TEXT NOT NULL, \
-         enabled BOOLEAN, settings JSONB NOT NULL, PRIMARY KEY (tenant_id, module_slug))",
+         enabled BOOLEAN, allowed BOOLEAN NOT NULL DEFAULT TRUE, settings JSONB NOT NULL, PRIMARY KEY (tenant_id, module_slug))",
         "CREATE TEMP TABLE module_static_tenant_lifecycle (tenant_id UUID NOT NULL, module_slug TEXT NOT NULL, \
          revision BIGINT NOT NULL, active_idempotency_key UUID, PRIMARY KEY (tenant_id, module_slug))",
         "CREATE TEMP TABLE module_operations (id UUID PRIMARY KEY, tenant_id UUID NOT NULL, module_slug TEXT NOT NULL, \
@@ -1369,7 +1395,7 @@ async fn setup() -> DatabaseConnection {
         r#"
         CREATE TABLE tenants (id BLOB PRIMARY KEY NOT NULL); CREATE VIEW tenant_identity_keys AS SELECT id FROM tenants;
         CREATE TABLE tenant_modules (
-            tenant_id TEXT NOT NULL,
+            allowed BOOLEAN NOT NULL DEFAULT TRUE, tenant_id TEXT NOT NULL,
             module_slug TEXT NOT NULL,
             enabled BOOLEAN NOT NULL,
             PRIMARY KEY (tenant_id, module_slug)

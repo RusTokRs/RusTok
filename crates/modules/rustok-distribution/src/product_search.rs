@@ -48,7 +48,7 @@ pub use storefront::{
     search_storefront_product_pilot, storefront_product_catalog_provider,
 };
 
-type ChannelPort = Arc<dyn ChannelActiveIdentityTransactionReadPort>;
+type ChannelPort = Arc<dyn ChannelActiveIdentityTransactionReadPort<sea_orm::DatabaseTransaction>>;
 
 fn scope_from(context: &PortContext, channel_id: Uuid) -> Result<ProductChannelProjectionScope> {
     let invalid_scope = || Error::Validation("Invalid named Product Search scope".into());

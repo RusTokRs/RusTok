@@ -42,6 +42,24 @@ tracks the shared manifest check and outstanding deployment evidence.
   bindings, exact tenant resolution and duplicate signature headers.
   Runtime execution and webhook deployment evidence still require maintainer tests.
 
+### Tenant read factory contract cutover (pass 1)
+
+On base `c7b2ebc34d`, CodeGraph `callers TenantReadFactory` and `impact
+TenantReadFactory` traced the owner registration, Automation webhook and
+its selected-provider regression. Source cross-check found no other native
+consumer of the former Tenant runtime factory. Publish the same factory
+in `rustok-tenant-ports` as `TenantReadFactory<C>`: the Tenant owner registers
+its concrete connection type, the Automation consumer resolves that exact
+type and does not link the Tenant runtime. Normal/build dependency tree
+confirms the absence of the Tenant owner package. The existing signed byte
+and no-default-tenant invariants are unchanged. The consumer independently
+bounds the selected provider call to the same five-second deadline; rejects
+wrong or inactive identities before Workflow dispatch; and maps a provider
+invariant violation to unavailable, not caller validation failure.
+Focused provider/stall/mismatch and owner registration verification pending.
+The Workflow ports runtime dependency, installation and actual webhook
+publication/deployment remain separate open operations.
+
 ## Build selection
 
 - [x] The [Automation preset](../../../../docs/modules/module-presets-plan.md#native-selector-recheck)

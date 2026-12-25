@@ -145,7 +145,7 @@ async fn setup_test_db() -> DatabaseConnection {
     .expect("users table fixture should apply");
     db.execute_unprepared(
         "CREATE TABLE IF NOT EXISTS tenant_modules (
-            tenant_id BLOB NOT NULL,
+            allowed BOOLEAN NOT NULL DEFAULT TRUE, tenant_id BLOB NOT NULL,
             module_slug TEXT NOT NULL,
             enabled INTEGER NOT NULL,
             PRIMARY KEY (tenant_id, module_slug)

@@ -64,6 +64,18 @@ Local documentation for `apps/next-admin`.
   saturated owner scan instead of treating absent rows as missing. This is
   separate from the enabled-slug navigation feed.
 - The module workspace uses one catalog publisher for filters, reconciliation and polling. Only the latest request in the same mounted API scope can publish; periodic polling does not overlap an active orchestration refresh or catalog read, and explicit reconciliation supersedes older reads.
+- The Marketplace tab has a separate tenant artifact admission workspace,
+  consuming the browser-safe preview/confirm REST contract through the fixed
+  `/api/rustok/artifact-admission` gateway. Both operations require
+  same-origin bounded JSON, the current expected session lineage and
+  gateway-derived direct tenant credential; backend redirects and cookies
+  are not forwarded. The operator selects an exact non-yanked Optional
+  registry release, reviews root/dependency digests, grant names and policy
+  revisions, and explicitly confirms with one immutable digest/UUID. Unknown
+  outcomes and pending permission registration retain the exact command for
+  manual retry within the mounted session/tenant scope. The write shares the
+  workspace lease through reconciliation; previous-scope replies cannot
+  publish. This is admission, never a platform candidate or activation.
 - the host module operator page reads `marketplaceRegistryFreshness` through
   `src/shared/api/modules.ts` and renders the same minimized operator evidence
   as Leptos; it does not read aggregate readiness or registry endpoints;

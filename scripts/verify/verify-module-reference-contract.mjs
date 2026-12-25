@@ -631,7 +631,9 @@ for (const path of rustFiles("crates/modules/rustok-blog/src/graphql")) {
   ]);
 }
 for (const path of rustFiles("crates/modules/rustok-blog/src/integrations")) {
-  forbid(path, ["crate::entities", "crate::{entities", "crate::entities::"]);
+  // Fixtures may seed the owner's entities; every production item, including
+  // items after an inline test module, must still use the owner service.
+  forbidSource(path, blogProductionCode(read(path)), ["crate::entities", "crate::{entities", "crate::entities::"]);
 }
 
 requireAll("crates/modules/rustok-blog/src/module.rs", [
@@ -979,7 +981,22 @@ requireAll("crates/modules/rustok-taxonomy/src/services.rs", [
 const channelServicePath = "crates/modules/rustok-channel/src/services/channel_service.rs";
 const channelServiceCode = maskRustNonCode(read(channelServicePath));
 forbid(channelServicePath, ["pub async fn is_module_enabled(", "pub async fn is_module_enabled_for_tenant(", "channel_module_binding::Entity"]);
-requireAll("crates/modules/rustok-channel/src/ports.rs", ["impl ActiveChannelSelectionPort for crate::ChannelService", "channel::Column::TenantId.eq(tenant_id)", "channel::Column::IsActive.eq(true)"]);
+requireAll("crates/modules/rustok-channel/src/ports.rs", [
+  "impl ActiveChannelSelectionPort for crate::ChannelService",
+  "rustok_channel_embedded::resolve_active_selection(&self.db, context, selector)",
+]);
+requireAll("crates/modules/rustok-channel/embedded/src/lib.rs", [
+  "POSTGRES_ACTIVE_CHANNEL_SELECTORS",
+  "WHERE tenant_id = $1 AND {predicate} = $2 LIMIT 2",
+  "FROM channels WHERE is_active = TRUE",
+  "WHERE tenant_id = ? AND {predicate} = ? LIMIT 2",
+  "Statement::from_sql_and_values(backend, sql, [tenant_id.into(), value])",
+]);
+requireAll("crates/modules/rustok-channel/ports/src/postgres_projection.rs", [
+  "pub const POSTGRES_ACTIVE_CHANNEL_SELECTORS",
+  "WHERE is_active",
+  "pg_catalog.current_schema()",
+]);
 requireAll("crates/modules/rustok-blog/src/graphql/query.rs", [
   ".for_request(tenant_id, request_context)",
 ]);

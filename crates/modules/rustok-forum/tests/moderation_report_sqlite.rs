@@ -114,7 +114,7 @@ async fn setup() -> (DatabaseConnection, TransactionalEventBus, Uuid) {
     .expect("users table fixture should apply");
     db.execute_unprepared(
         "CREATE TABLE IF NOT EXISTS tenant_modules (
-            id TEXT NOT NULL PRIMARY KEY,
+            allowed BOOLEAN NOT NULL DEFAULT TRUE, id TEXT NOT NULL PRIMARY KEY,
             tenant_id TEXT NOT NULL,
             module_slug TEXT NOT NULL,
             enabled BOOLEAN NOT NULL DEFAULT 1,

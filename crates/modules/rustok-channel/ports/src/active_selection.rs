@@ -47,10 +47,10 @@ pub trait ActiveChannelSelectionPort: Send + Sync {
 /// policy is requested or returned and the provider never finishes the transaction.
 #[cfg(feature = "embedded-read")]
 #[async_trait]
-pub trait ChannelActiveIdentityTransactionReadPort: Send + Sync {
+pub trait ChannelActiveIdentityTransactionReadPort<T: Sync>: Send + Sync {
     async fn is_active_identity_in(
         &self,
-        transaction: &sea_orm::DatabaseTransaction,
+        transaction: &T,
         context: PortContext,
         selector: ChannelSelection,
     ) -> Result<bool, PortError>;
@@ -59,7 +59,7 @@ pub trait ChannelActiveIdentityTransactionReadPort: Send + Sync {
     /// absent or behind revision is unavailable and must be retried.
     async fn current_active_channel_slug_in(
         &self,
-        _transaction: &sea_orm::DatabaseTransaction,
+        _transaction: &T,
         _context: PortContext,
         _channel_id: Uuid,
         _minimum_revision: u64,

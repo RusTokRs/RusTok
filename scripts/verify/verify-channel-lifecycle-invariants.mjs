@@ -497,15 +497,15 @@ for (const source of [service.split("#[cfg(test)]")[0], nativeAdmin]) {
 requirePattern(nativeAdmin, /oauth_reader\s*\.read_active_oauth_application_options\(/, "Native admin uses Auth directory");
 requirePattern(nativeAdmin, /directory\s*\.verify_scope\(tenant\.id\)/, "Native admin verifies the selected OAuth directory scope");
 const channelManifest = read("crates/modules/rustok-channel/Cargo.toml");
-const eventsManifest = read("crates/modules/rustok-events-module/Cargo.toml");
 const channelTranslation = read("crates/modules/rustok-channel/src/translation_target.rs");
-if (/^rustok-(?:tenant|outbox(?:-storage)?)\s*[.=]/m.test(channelManifest))
-  problems.push("Channel must not require the Tenant engine or a concrete Events backend");
-requireText(channelManifest, 'features = ["owner-operation-receipts"]', "Channel uses the minimal Events receipt contract");
-requireText(eventsManifest, 'owner-operation-receipts = ["dep:rustok-outbox-storage"]', "The Events receipt contract does not install a worker");
-requireText(channelTranslation, "rustok_events_module::owner_operation_receipts", "Channel receipts use the Events contract");
-if (channelTranslation.includes("rustok_outbox_storage"))
-  problems.push("Channel translations must not call concrete Outbox storage");
+if (/^rustok-(?:tenant|outbox|events-module)\s*[.=]/m.test(channelManifest))
+  problems.push("Channel must not require the Tenant engine, Events owner runtime, or Outbox runtime");
+requireText(channelManifest, "rustok-outbox-storage.workspace = true", "Channel selects the shared receipt primitive (2026-08-03 ADR)");
+requireText(channelTranslation, "rustok_outbox_storage::idempotency", "Channel receipts use the canonical storage contract without Events runtime");
+if (/rustok_outbox_storage::(?!idempotency\b)|rustok_events_module/.test(channelTranslation))
+  problems.push("Channel translations may use the receipt primitive, not a concrete event transport");
+requireOrder(channelTranslation, "idempotency::lock_current(&txn, lease)", "ChannelService::load_channel_for_write", "Channel fences receipts before aggregate locks");
+requireOrder(channelTranslation, "txn.rollback().await.map_err(database)?", "idempotency::release_retryable", "Channel releases a receipt only after known rollback");
 requirePattern(read(CONTROLLER), /oauth_reader\s*\.read_active_oauth_application_options\(/, "REST admin uses Auth directory");
 requirePattern(read(CONTROLLER), /directory\s*\.verify_scope\(tenant\.id\)/, "REST admin verifies the selected OAuth directory scope");
 for (const name of ["revoke_oauth_app_binding"]) {

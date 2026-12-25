@@ -98,7 +98,7 @@ async fn localized_refresh_rechecks_exact_copies_before_acknowledgement() -> Tes
         CREATE TABLE fixture_copies (
             tenant_id UUID, id UUID, locale TEXT, revision BIGINT, title TEXT,
             PRIMARY KEY (tenant_id, id, locale));
-        CREATE TABLE tenant_modules (tenant_id UUID, module_slug TEXT, enabled BOOLEAN, settings JSONB);
+        CREATE TABLE tenant_modules (allowed BOOLEAN NOT NULL DEFAULT TRUE, tenant_id UUID, module_slug TEXT, enabled BOOLEAN, settings JSONB);
     ").await?;
     let manager = SchemaManager::new(&db);
     for migration in IndexModule
@@ -125,7 +125,7 @@ async fn localized_refresh_rechecks_exact_copies_before_acknowledgement() -> Tes
     )).await?;
     db.execute_raw(Statement::from_sql_and_values(
         DbBackend::Postgres,
-        "INSERT INTO tenant_modules VALUES ($1, 'fixture', TRUE, '{\"public\":true}')",
+        "INSERT INTO tenant_modules (tenant_id, module_slug, enabled, settings) VALUES ($1, 'fixture', TRUE, '{\"public\":true}')",
         [tenant.into()],
     ))
     .await?;

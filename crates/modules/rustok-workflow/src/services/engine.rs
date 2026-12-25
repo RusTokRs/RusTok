@@ -1134,7 +1134,7 @@ mod durable_external_step_tests {
         }
         db.execute_unprepared(
             "CREATE TABLE test_signals (id text PRIMARY KEY, envelope text NOT NULL);
-             CREATE TABLE tenant_modules (tenant_id text, module_slug text, enabled integer)",
+             CREATE TABLE tenant_modules (allowed BOOLEAN NOT NULL DEFAULT TRUE, tenant_id text, module_slug text, enabled integer)",
         )
         .await
         .unwrap();

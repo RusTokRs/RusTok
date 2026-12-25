@@ -152,7 +152,7 @@ async fn setup() -> (DatabaseConnection, TransactionalEventBus, Uuid) {
 
     db.execute_unprepared(
         "CREATE TABLE IF NOT EXISTS tenant_modules (
-            id TEXT NOT NULL PRIMARY KEY,
+            allowed BOOLEAN NOT NULL DEFAULT TRUE, id TEXT NOT NULL PRIMARY KEY,
             tenant_id TEXT NOT NULL,
             module_slug TEXT NOT NULL,
             enabled BOOLEAN NOT NULL DEFAULT 1,
@@ -513,6 +513,7 @@ async fn internal_votes_switch_by_forum_setting_independently_of_reactions_modul
         id: Set(Uuid::new_v4()),
         tenant_id: Set(tenant_id),
         module_slug: Set("reactions".to_string()),
+        allowed: sea_orm::NotSet,
         enabled: Set(Some(true)),
         settings: Set(serde_json::json!({})),
         created_at: Set(now.into()),
@@ -526,6 +527,7 @@ async fn internal_votes_switch_by_forum_setting_independently_of_reactions_modul
         id: Set(Uuid::new_v4()),
         tenant_id: Set(tenant_id),
         module_slug: Set("forum".to_string()),
+        allowed: sea_orm::NotSet,
         enabled: Set(Some(true)),
         settings: Set(serde_json::json!({"useReactions": false})),
         created_at: Set(now.into()),
@@ -1138,6 +1140,7 @@ async fn set_forum_module_settings(
                 id: Set(Uuid::new_v4()),
                 tenant_id: Set(tenant_id),
                 module_slug: Set("forum".to_string()),
+                allowed: sea_orm::NotSet,
                 enabled: Set(Some(true)),
                 settings: Set(settings),
                 created_at: Set(now.into()),

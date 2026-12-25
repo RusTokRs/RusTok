@@ -293,7 +293,32 @@ async fn installed_tenant_requires_unique_completed_evidence() {
 #[tokio::test]
 async fn completed_session_releases_admission_gate() {
     let db = setup_contract_test_db().await;
-    let service = InstallerPersistenceService::new(db);
+    use sea_orm_migration::SchemaManager;
+    db.execute_unprepared(
+        "CREATE TABLE tenants (
+            id BLOB PRIMARY KEY, slug TEXT NOT NULL, name TEXT NOT NULL,
+            domain TEXT, settings JSON NOT NULL DEFAULT '{}',
+            default_locale TEXT NOT NULL DEFAULT 'en', is_active BOOLEAN NOT NULL DEFAULT TRUE,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )",
+    )
+    .await
+    .unwrap();
+    let migration = rustok_tenant::migrations::migrations()
+        .into_iter()
+        .find(|migration| migration.name() == "m20261225_000010_root_tenant")
+        .unwrap();
+    migration.up(&SchemaManager::new(&db)).await.unwrap();
+    let tenant_id = Uuid::new_v4();
+    db.execute_raw(sea_orm::Statement::from_sql_and_values(
+        sea_orm::DbBackend::Sqlite,
+        "INSERT INTO tenants (id, slug, name) VALUES (?1, 'site', 'Site')",
+        [tenant_id.into()],
+    ))
+    .await
+    .unwrap();
+    let service = InstallerPersistenceService::new(db.clone());
     let plan = sample_plan();
     let session = service
         .create_session(&plan, None, None)
@@ -323,6 +348,16 @@ async fn completed_session_releases_admission_gate() {
         )
         .await
         .expect("schema");
+    let schema_applied = service
+        .set_tenant_id(&session_record(&schema_applied), tenant_id)
+        .await
+        .unwrap();
+    assert_eq!(
+        rustok_tenant::TenantService::root_tenant_id(&db)
+            .await
+            .unwrap(),
+        None
+    );
     let seed_applied = service
         .set_state(&session_record(&schema_applied), InstallState::SeedApplied)
         .await
@@ -348,6 +383,16 @@ async fn completed_session_releases_admission_gate() {
         .expect("completed");
     assert_eq!(completed.status, "completed");
     assert!(completed.completed_at.is_some());
+    assert_eq!(
+        service.reconcile_root_tenant().await.unwrap(),
+        Some(tenant_id)
+    );
+    assert_eq!(
+        rustok_tenant::TenantService::root_tenant_id(&db)
+            .await
+            .unwrap(),
+        Some(tenant_id)
+    );
     assert!(service.has_completed_session().await.expect("query"));
 
     let next_session = service

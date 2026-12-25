@@ -34,6 +34,8 @@ pub struct TenantModuleResponse {
     pub id: Uuid,
     pub tenant_id: Uuid,
     pub module_slug: String,
+    /// Modules-owned tenant assignment in the same snapshot as the settings.
+    pub allowed: bool,
     /// Recorded tenant enablement intent, or `None` when the platform
     /// default applies (tri-state `tenant_modules.enabled`).
     pub enabled: Option<bool>,

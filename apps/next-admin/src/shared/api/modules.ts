@@ -1627,6 +1627,95 @@ export async function compensateFailedModuleOperation(
   return data.compensateFailedModuleOperation;
 }
 
+// Browser projection of rustok_api::module_marketplace admission DTOs.
+export interface ArtifactAdmissionSelection {
+  slug: string;
+  version: string;
+}
+export interface ArtifactAdmissionDependency extends ArtifactAdmissionSelection {
+  manifestDigest: string;
+  payloadDigest: string;
+}
+export interface ArtifactAdmissionPreview extends ArtifactAdmissionDependency {
+  confirmationDigest: string;
+  dependencies: ArtifactAdmissionDependency[];
+  grantedCapabilities: string[];
+  trustPolicyRevision: string;
+  capabilityPolicyRevision: string;
+  capabilityGrantRevision: string;
+}
+export interface ArtifactAdmissionConfirmation extends ArtifactAdmissionSelection {
+  confirmationDigest: string;
+  idempotencyKey: string;
+}
+export interface ArtifactAdmissionReceipt {
+  installationId: string;
+  created: boolean;
+  permissionRegistration: 'not_required' | 'pending' | 'registered';
+}
+
+async function artifactAdmissionRequest<T>(
+  path: '' | '/preview',
+  body: ArtifactAdmissionSelection | ArtifactAdmissionConfirmation,
+  opts: GqlOpts
+): Promise<T> {
+  const { expectedSessionId, tenantSlug, tenantId } = opts;
+  if (!expectedSessionId || !tenantSlug || !tenantId) {
+    throw new Error('Sign in to review artifact admission.');
+  }
+  const response = await fetch('/api/rustok/artifact-admission' + path, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Tenant-Slug': tenantSlug,
+      'X-Tenant-ID': tenantId,
+      [RUSTOK_EXPECTED_SESSION_ID_HEADER]: expectedSessionId
+    },
+    body: JSON.stringify(body),
+    cache: 'no-store',
+    credentials: 'same-origin',
+    redirect: 'error'
+  });
+  if (!response.ok) {
+    notifyAdminSessionState(response, expectedSessionId);
+    throw await readHttpError(
+      response,
+      `Artifact admission request failed with status ${response.status}`
+    );
+  }
+  return response.json() as Promise<T>;
+}
+
+export async function previewArtifactAdmission(
+  selection: ArtifactAdmissionSelection,
+  opts: GqlOpts
+): Promise<ArtifactAdmissionPreview> {
+  return artifactAdmissionRequest(
+    '/preview',
+    {
+      slug: selection.slug,
+      version: selection.version
+    },
+    opts
+  );
+}
+
+export async function confirmArtifactAdmission(
+  confirmation: ArtifactAdmissionConfirmation,
+  opts: GqlOpts
+): Promise<ArtifactAdmissionReceipt> {
+  return artifactAdmissionRequest(
+    '',
+    {
+      slug: confirmation.slug,
+      version: confirmation.version,
+      confirmationDigest: confirmation.confirmationDigest,
+      idempotencyKey: confirmation.idempotencyKey
+    },
+    opts
+  );
+}
+
 // ---------------------------------------------------------------------------
 // Marketplace Registry Governance REST Transport Client
 // ---------------------------------------------------------------------------

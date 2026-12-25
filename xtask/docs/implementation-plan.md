@@ -328,6 +328,22 @@ control. Fixture effective policy and direct delivery of durable envelopes
 are explicit boundaries: broker acknowledgement/retry, full host middleware,
 remote projection readers and FBA actual-provider composition remain separate.
 
+**Selected remote FBA projection transport increment.** Generate an
+external selected Distribution profile with the actual gRPC owner
+entrypoint and two separately provisioned PostgreSQL databases. The
+production Remote localized Index binding registers the public reader and
+Search source; the same genuine owner publication envelope is delivered to
+both real consumers. Exercise the emitted GraphQL and mounted JSON
+contracts, encrypted continuation scope and tamper rejection, ranking,
+owner revision freshness, withdrawal, remote outage and recovery, and
+tenant allowance revocation without rewriting publication intent.
+`--generated-selected-fba-public-projection-api-tests-only --postgres`
+is dedicated to this case and a mounted response regression. It deliberately
+uses direct delivery, explicit effective-policy and cursor-key fixtures,
+not full host middleware or broker delivery. Native selected projection and
+existing database settings fixtures use the current control-plane grants
+and intent-generation migrations instead of an outdated tenant_modules shape.
+
 After [two consumers](../../crates/utils/rustok-test-utils/docs/implementation-plan.md#mounted-consumer-tests)
 verify the shared helpers, extend the current scaffold and integration profile.
 

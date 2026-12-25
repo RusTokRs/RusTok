@@ -30,6 +30,18 @@ Leptos, Axum, or Async-GraphQL dependencies. Its standalone Cargo profile uses
 the neutral `rustok-api/runtime` feature only; host transports provide adapters
 around the owner contracts.
 
+## Tenant grants for optional native modules
+
+`ModuleLifecycleDbWriter` reads and changes a native grant for an explicit
+tenant and slug. The grant is independent of persisted enablement intent.
+The writer coordinates durable receipts, lifecycle revision and a scoped
+policy transition in the owner transaction. Revocation blocks new enabling
+and settings edits while preserving the existing intent and document.
+Serving reads evaluate the grant before dependency and co-requisite checks.
+The [Root Tenant adapter](../../../docs/operations/tenant-runtime-profiles.md#root-tenant-administration)
+supplies current authentication and membership. Core and artifact authority
+follow their existing owner contracts.
+
 ## Functional presets (source only)
 
 The owner exposes `module_preset_catalog` as a read-only selection policy with ten composable root sets, default AI and independent opt-in Iggy Connector/Alloy. All functional presets select Media and Marketplace includes the Online Store root selection. Validation consumes trusted selectable-catalog membership. `ModulePresetSelection` records explicit preset/addition/exclusion intent, `initial_selection` provides editable first-run defaults, and `select_roots` preserves mandatory membership and all root reasons without reapplying defaults. `validate_resolved_selection` rejects excluded dependencies and implicit advanced infrastructure in the actual graph. Additive selection rejects installed exclusions and checks advanced opt-in only for new membership. Exact optional version pins constrain the already resolved versions; they never add a root or relabel an available package. These pure policy operations do not resolve dependency versions or activate modules. The server first-party discovery inventory now includes the preset roots independently of installed composition; verification, native candidate coverage, current AI/Iggy lifecycle and AI domain dependency wiring remain open. Installation, transport/client integration and verification remain pending in the [separate presets plan](../../../docs/modules/module-presets-plan.md).
@@ -229,9 +241,11 @@ digests and cannot change the active composition or an existing intake record.
   owner authorizer holds identity before composition/slug fences, current
   role authority afterward and the credential deadline through commit.
   Exact scoped receipt recovery does not require current registry/verifier
-  availability. Platform-wide initial admission, private registry access,
-  Admin entry surfaces, PostgreSQL concurrency proof and observed activation
-  remain open (see consolidation plan §3.2).
+  availability. Both host Admin Marketplace tabs now expose this tenant-only
+  operator review, with exact confirmation and same-scope retry receipts;
+  neither infers activation from admission. Platform-wide initial admission,
+  private registry access, live authenticated mounted verification, PostgreSQL
+  concurrency proof and observed activation remain open (see consolidation plan §3.2).
 - Activation (including governed activation) and both rollback entrypoints
   now revalidate the exact frozen transitive lock under composition and sorted
   slug fences, using recorded owner verification evidence and current

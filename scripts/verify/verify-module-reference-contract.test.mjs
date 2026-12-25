@@ -22,6 +22,9 @@ const sources = [
   `${blog}/rustok-module.toml`,
   "crates/modules/rustok-taxonomy/src",
   "crates/modules/rustok-channel/src/services/channel_service.rs",
+  "crates/modules/rustok-channel/src/ports.rs",
+  "crates/modules/rustok-channel/embedded/src/lib.rs",
+  "crates/modules/rustok-channel/ports/src/postgres_projection.rs",
   "crates/modules/rustok-comments/src/services.rs",
   "crates/modules/rustok-comments/src/entities/comment_thread.rs",
   "crates/libs/rustok-core/src/error/mod.rs",
@@ -68,6 +71,20 @@ test("reference source guard accepts the unchanged owner snapshot", (t) => {
 });
 
 const regressions = [
+  {
+    name: "Blog reaction integration accesses persistence from production code",
+    path: `${blog}/src/integrations/reaction_subject.rs`,
+    before: "fn blog_reaction_source() -> ReactionSourceSlug {",
+    after: "use crate::entities::blog_post;\nfn blog_reaction_source() -> ReactionSourceSlug {",
+    diagnostic: /reaction_subject\.rs: forbidden reference-module pattern crate::entities/,
+  },
+  {
+    name: "Channel embedded selection drops the strict tenant filter",
+    path: "crates/modules/rustok-channel/embedded/src/lib.rs",
+    before: "WHERE tenant_id = $1 AND {predicate} = $2 LIMIT 2",
+    after: "WHERE {predicate} = $2 LIMIT 2",
+    diagnostic: /embedded\/src\/lib\.rs: missing reference invariant marker WHERE tenant_id/,
+  },
   {
     name: "Blog reconstructs a Channel runtime instead of using the selected provider",
     path: `${blog}/src/services/post/mod.rs`,
@@ -126,10 +143,10 @@ const regressions = [
   },
   {
     name: "channel availability accepts inactive channels",
-    path: "crates/modules/rustok-channel/src/services/channel_service.rs",
-    before: "state.map(|(active, enabled)| active && enabled)",
-    after: "state.map(|(_, enabled)| enabled)",
-    diagnostic: /missing reference invariant marker state\.map\(\|\(active, enabled\)/,
+    path: "crates/modules/rustok-channel/ports/src/postgres_projection.rs",
+    before: "WHERE is_active\n  AND pg_catalog.to_regclass",
+    after: "WHERE TRUE\n  AND pg_catalog.to_regclass",
+    diagnostic: /postgres_projection\.rs: missing reference invariant marker WHERE is_active/,
   },
   {
     name: "taxonomy deletion loses the hierarchy lock but keeps the term lock",

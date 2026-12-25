@@ -480,13 +480,23 @@ async fn selected_channel_reference_reader_preserves_projection_and_preview_stor
     }
 
     #[async_trait]
-    impl ChannelReferenceReadPort for Reader {
+    impl
+        ChannelReferenceReadPort<
+            sea_orm::DatabaseConnection,
+            sea_orm::DatabaseTransaction,
+            sea_orm::DbErr,
+        > for Reader
+    {
         async fn read_channel_reference(
             &self,
-            view: ChannelReferenceConnection<'_>,
+            view: ChannelReferenceConnection<
+                '_,
+                sea_orm::DatabaseConnection,
+                sea_orm::DatabaseTransaction,
+            >,
             tenant_id: Uuid,
             selector: ChannelSelection,
-        ) -> Result<ChannelIdentity, ChannelReferenceReadError> {
+        ) -> Result<ChannelIdentity, ChannelReferenceReadError<sea_orm::DbErr>> {
             assert_eq!(tenant_id, self.tenant);
             assert_eq!(selector, ChannelSelection::Slug("web".into()));
             let marker = match view {

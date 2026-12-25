@@ -456,26 +456,9 @@ pub fn parse_scalar_input_value(raw: &str, value_type: &str) -> Option<serde_jso
     match value_type {
         "string" => Some(serde_json::Value::String(raw.to_string())),
         "boolean" => raw.parse::<bool>().ok().map(serde_json::Value::Bool),
-        "integer" => raw
-            .parse::<i64>()
+        "integer" | "number" => rustok_settings::parse_settings_json(raw)
             .ok()
-            .map(|number| serde_json::Value::Number(number.into()))
-            .or_else(|| {
-                raw.parse::<u64>()
-                    .ok()
-                    .map(|number| serde_json::Value::Number(number.into()))
-            }),
-        "number" => {
-            // serde_json otherwise falls back to f64 for integer literals
-            // outside i64/u64, silently rounding them before validation.
-            let integer_literal = !raw.contains(['.', 'e', 'E']);
-            if integer_literal && raw.parse::<i64>().is_err() && raw.parse::<u64>().is_err() {
-                return None;
-            }
-            serde_json::from_str::<serde_json::Value>(raw)
-                .ok()
-                .filter(serde_json::Value::is_number)
-        }
+            .filter(|value| rustok_settings::setting_value_matches_type(value_type, value)),
         _ => None,
     }
 }
@@ -483,12 +466,7 @@ pub fn parse_scalar_input_value(raw: &str, value_type: &str) -> Option<serde_jso
 pub fn setting_option_draft_value(value_type: &str, value: &serde_json::Value) -> String {
     match value_type {
         "string" => value.as_str().unwrap_or_default().to_string(),
-        "integer" => value
-            .as_i64()
-            .map(|number| number.to_string())
-            .or_else(|| value.as_u64().map(|number| number.to_string()))
-            .unwrap_or_else(|| value.to_string()),
-        "number" => value.to_string(),
+        "integer" | "number" => value.to_string(),
         "boolean" => value
             .as_bool()
             .map(|flag| flag.to_string())
@@ -551,7 +529,7 @@ pub fn parse_json_editor_value(
         return Ok(None);
     }
 
-    let value = serde_json::from_str::<serde_json::Value>(trimmed)
+    let value = rustok_settings::parse_settings_json(trimmed)
         .map_err(|err| format!("{}: {err}", tr(locale, "Invalid JSON", "Некорректный JSON")))?;
 
     match expected_type {

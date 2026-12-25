@@ -820,10 +820,8 @@ impl PageService {
     ) -> PagesResult<()> {
         let module =
             TenantService::find_tenant_module_locked_in_tx(txn, tenant_id, "pages").await?;
-        let enabled = module
-            .as_ref()
-            .map(|module| is_builder_enabled(&module.settings))
-            .unwrap_or(true);
+        let enabled =
+            module.is_none_or(|module| module.allowed && is_builder_enabled(&module.settings));
         if !enabled {
             return Err(PagesError::feature_disabled(FEATURE_BUILDER_ENABLED));
         }
@@ -843,11 +841,13 @@ impl PageService {
         &self,
         tenant_id: Uuid,
     ) -> PagesResult<Option<serde_json::Value>> {
-        TenantService::new(self.db.clone())
+        let module = TenantService::new(self.db.clone())
             .find_tenant_module(tenant_id, "pages")
-            .await
-            .map(|module| module.map(|module| module.settings))
-            .map_err(Into::into)
+            .await?;
+        if module.as_ref().is_some_and(|module| !module.allowed) {
+            return Err(PagesError::feature_disabled(FEATURE_BUILDER_ENABLED));
+        }
+        Ok(module.map(|module| module.settings))
     }
 }
 

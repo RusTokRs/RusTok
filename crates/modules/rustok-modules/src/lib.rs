@@ -616,8 +616,9 @@ pub use lifecycle::{ModuleOperationIssue, ModuleOperationRecoveryAction, ModuleO
 pub use lifecycle_writer::{
     ModuleLifecycleDbWriter, ModuleLifecycleDbWriterError, ModuleLifecycleRecoveryCommand,
     ModuleLifecycleSettingsCommand, ModuleLifecycleSettingsResult, ModuleLifecycleToggleCommand,
-    SharedStaticModuleLifecycleReader, StaticModuleLifecycleReader,
-    StaticModuleLifecycleReaderError, StaticSettingRequirement, TenantModuleOverrideSnapshot,
+    NativeModuleGrant, NativeModuleGrantCommand, SharedStaticModuleLifecycleReader,
+    StaticModuleLifecycleReader, StaticModuleLifecycleReaderError, StaticSettingRequirement,
+    TenantModuleOverrideSnapshot,
 };
 pub use marketplace::{
     MODULE_MARKETPLACE_DEFAULT_LIMIT, MODULE_MARKETPLACE_MAX_LIMIT,

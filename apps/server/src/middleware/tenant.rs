@@ -642,6 +642,42 @@ impl TenantCacheInfrastructure {
     }
 }
 
+/// Reconcile Installer evidence before admitting a tenant-aware host.
+pub async fn validate_persisted_tenant_profile(
+    ctx: &ServerRuntimeContext,
+) -> crate::error::Result<()> {
+    use crate::{common::settings::TenantRuntimeProfile, error::Error};
+
+    let root = rustok_installer_persistence::InstallerPersistenceService::new(ctx.db_clone())
+        .reconcile_root_tenant()
+        .await?;
+    if ctx.settings().tenant.profile == TenantRuntimeProfile::SingleTenant
+        && let Some(root) = root
+    {
+        if ctx
+            .settings()
+            .tenant
+            .default_id
+            .is_some_and(|configured| configured != root)
+        {
+            return Err(Error::Message(
+                "single-tenant default must match the Root Tenant".into(),
+            ));
+        }
+        let tenant = rustok_tenant::TenantService::new(ctx.db_clone());
+        if tenant
+            .has_other_tenants(root)
+            .await
+            .map_err(|error| Error::Message(error.to_string()))?
+        {
+            return Err(Error::Message(
+                "single-tenant routing would hide other tenants".into(),
+            ));
+        }
+    }
+    Ok(())
+}
+
 pub async fn init_tenant_cache_infrastructure(
     ctx: &ServerRuntimeContext,
     cache_service: &CacheService,
@@ -676,15 +712,18 @@ impl TenantCacheInfrastructure {
             .get_or_try_init(|| async {
                 let installer =
                     rustok_installer_persistence::InstallerPersistenceService::new(ctx.db_clone());
-                tokio::time::timeout(TENANT_CACHE_LOADER_TIMEOUT, installer.installed_tenant_id())
-                    .await
-                    .map_err(|_| {
-                        TenantContextLoadError::BackendUnavailable(
-                            "installation lookup timed out".into(),
-                        )
-                    })?
-                    .map_err(|error| TenantContextLoadError::BackendUnavailable(error.to_string()))?
-                    .ok_or(TenantContextLoadError::InfrastructureUnavailable)
+                tokio::time::timeout(
+                    TENANT_CACHE_LOADER_TIMEOUT,
+                    installer.reconcile_root_tenant(),
+                )
+                .await
+                .map_err(|_| {
+                    TenantContextLoadError::BackendUnavailable(
+                        "installation lookup timed out".into(),
+                    )
+                })?
+                .map_err(|error| TenantContextLoadError::BackendUnavailable(error.to_string()))?
+                .ok_or(TenantContextLoadError::InfrastructureUnavailable)
             })
             .await
             .copied()

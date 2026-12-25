@@ -9,6 +9,7 @@ pub struct Model {
     pub id: Uuid,
     pub tenant_id: Uuid,
     pub module_slug: String,
+    pub allowed: bool,
     /// Tri-state enablement intent: `None` records "no tenant intent"
     /// (the module inherits the platform default); only an explicit
     /// toggle stores `Some(true)`/`Some(false)`.
@@ -52,6 +53,7 @@ impl Entity {
         let result = Self::find()
             .filter(Column::TenantId.eq(tenant_id))
             .filter(Column::ModuleSlug.eq(module_slug))
+            .filter(Column::Allowed.eq(true))
             .filter(Column::Enabled.eq(true))
             .one(db)
             .await?;

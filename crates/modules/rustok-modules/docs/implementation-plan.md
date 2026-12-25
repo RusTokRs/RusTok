@@ -15,12 +15,15 @@ requires acceptance before splitting the current [lifecycle aggregate](../../../
   a second registration or a pre-created assignment per tenant. Preserve
   pagination and consistent revisions. Return only permitted entries to
   customer administration.
-- [ ] Extend the existing tenant/module association through a Modules command
-  for the [Tenant workspace](../../rustok-tenant/docs/implementation-plan.md#tenant-workspace).
-  Define `allowed` independently of nullable `enabled`. Preserve the unique
-  tenant/slug key and inherited intent. Protect mandatory Core membership.
-  Inventory existing installations before choosing grant defaults. Require
-  explicit policy for new customer grants. Deny an unauthorized self-grant.
+- [x] Add the optional native-module assignment command on the existing
+  tenant/slug association. `allowed` is independent of nullable `enabled`.
+  The [accepted decision](../../../../DECISIONS/2026-12-25-root-tenant-module-grants.md)
+  establishes inherited allowance, current Root authority and immutable Core.
+  The command uses the same lifecycle CAS as tenant toggles and durable receipts.
+  The shared SQLite and PostgreSQL owner scenario verified grant withdrawal,
+  CAS, exact replay, preserved intent and independent policy for the second
+  tenant. It also exercised the transaction-held static policy reader and
+  rejected new enable and settings commands after withdrawal.
 - [ ] Include grant changes in [effective policy](../../../../DECISIONS/2026-07-22-effective-module-policy-decision.md)
   decisions, reasons, revisions and transactional invalidations. Test grant
   removal during a toggle, pending job and warm read. Reject stale work across
@@ -487,10 +490,11 @@ reject `f64` bounds with absolute value at least 2^53, where the declared value
 may already have rounded before owner validation. This is deliberately
 conservative and also rejects exactly representable large bounds. Schema bounds
 remain `f64`, so an exact schema-boundary contract and migration across manifest
-and UI projections remain open. The [Settings baseline](../../../libs/rustok-settings/docs/implementation-plan.md#baseline-evidence)
-records the signed overflow at JSON admission and the difference between the
-owner and the Leptos editor for an integral float. The scoped owner tests
-passed on SQLite and retained the existing receipt fingerprint.
+and UI projections remain open. The [Settings library](../../../libs/rustok-settings/docs/README.md)
+checks integer literals before decoding and preserves integral floats in
+the existing receipt representation. The SQLite replay fixture writes the
+original representation and resubmits through the shared parser using the
+same key, actor and expected revision.
 
 ## Current verification evidence
 
@@ -2929,8 +2933,8 @@ were intentionally not run.
   Exact scoped receipt lookup and permission repair can proceed without a
   live catalog, storage or verifier; no fresh admission can use receipt
   recovery to bypass review. Platform-wide and private registry credential
-  admission, Admin UI entry surfaces, PostgreSQL lock/race and physically
-  observed activation remain separate production milestones. See the
+  admission, PostgreSQL lock/race and physically observed activation remain
+  separate production milestones. See the
   [server README](../../../../apps/server/docs/README.md#tenant-initial-artifact-admission-2026-12-25)
   and [consolidation plan §3.2](../../../../docs/modules/module-control-plane-consolidation-plan.md#32-dependency-resolution-and-lock-graph).
   Tenant admission follow-up (2026-12-25, owner base `18cf560b`):
@@ -2948,7 +2952,32 @@ were intentionally not run.
   behavior. Three focused source guards and the mandatory AGENTS remediation
   gate (strict all-target Clippy for Modules and Server) passed on
   `495d7b8c` and refreshed base `cc4c9b78`. No full workspace test suite was run.
-  Live OCI, verifier, storage and multi-replica PostgreSQL proof remain open.
+  The host Admin Marketplace workspaces now use the same browser-safe
+  admission DTOs from `rustok-api`. Both display exact root/dependency
+  identities and policy revisions, explicit grant names and the owner
+  confirmation digest. A scope-bound confirmation UUID survives manual
+  retries within a mounted workspace; a lost response or pending permission
+  registration does not prove rollback or activation. Native platform candidate
+  controls remain separate. The Next gateway allows only the two fixed REST
+  operations with bounded JSON and current direct session/tenant authority;
+  Leptos uses the native SSR/hydrate adapter and explicit bearer CSR REST
+  transport. No persistent browser replay journal or automatic retry is added.
+  Focused Admin verification (base `c36f47bf`, refreshed `ca1738ce`):
+  18 Next tests passed (gateway and existing module API, mounted JSDOM
+  review/retry/session fence), Next typecheck and changed-file lint using the
+  existing Next rules applied to host source, three source guards, i18n
+  parity/contract and host FFA guard passed. Leptos no-default SSR, CSR and
+  hydrate (the latter two on wasm32) compile checks passed. One
+  `rustok-api` admission wire test and the three exact Leptos
+  framework-neutral model unit tests passed (model tests executed directly
+  against the repository-built API and dependency libraries to avoid
+  code-generating the full Admin test binary). The mandatory AGENTS gate
+  passed for `rustok-admin`, `rustok-api`, `rustok-modules` and
+  `rustok-server` on refreshed base `2b4f691a`, using one Cargo job to
+  avoid the runner's memory limit. Full workspace tests were not run. No
+  live authenticated OCI admission was performed.
+  Live OCI, verifier, storage, authenticated mounted operation and multi-replica
+  PostgreSQL proof remain open.
   Do not mark M4 complete on the owner-only adapter. Activation and both
   rollback entrypoints now hold the active composition and the target's
   complete sorted slug fence set, then revalidate the immutable dependency

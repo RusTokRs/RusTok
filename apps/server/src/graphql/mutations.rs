@@ -515,6 +515,9 @@ fn map_platform_composition_build_error(error: PlatformCompositionBuildError) ->
 
 fn map_toggle_module_error(error: ToggleModuleError) -> FieldError {
     match error {
+        ToggleModuleError::TenantGrantDenied => <FieldError as GraphQLError>::permission_denied(
+            "The tenant has no grant for this native module",
+        ),
         ToggleModuleError::InvalidCommandIdentity => <FieldError as GraphQLError>::bad_user_input(
             "Module lifecycle command identity is invalid",
         ),
@@ -1831,7 +1834,7 @@ impl RootMutation {
         let db = ctx.data::<DatabaseConnection>()?;
         let registry = ctx.data::<ModuleRegistry>()?;
 
-        let settings_json: serde_json::Value = serde_json::from_str(&settings).map_err(|_| {
+        let settings_json = rustok_settings::parse_settings_json(&settings).map_err(|_| {
             <FieldError as GraphQLError>::bad_user_input("Invalid JSON in settings")
         })?;
 

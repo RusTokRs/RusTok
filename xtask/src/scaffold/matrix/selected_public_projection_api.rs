@@ -18,6 +18,8 @@ const FIXTURE: &[&str] = &[
 ];
 const SOURCE: &str = include_str!("selected_public_projection_fixture.rs.in");
 const SUPPORT: &str = include_str!("selected_public_projection_support.rs.in");
+pub(super) const WIRE: &str = include_str!("selected_public_projection_wire.rs.in");
+pub(super) const CONTROL: &str = include_str!("selected_public_projection_control.rs.in");
 const EXPECTED_FAILURE: &str = "generated actual mounted Index title";
 
 fn test_args(manifest: &str) -> Vec<&str> {
@@ -34,7 +36,7 @@ fn test_args(manifest: &str) -> Vec<&str> {
     ]
 }
 
-fn features_args(manifest: &str) -> Vec<&str> {
+pub(super) fn features_args(manifest: &str) -> Vec<&str> {
     vec![
         "--locked",
         "--manifest-path",
@@ -102,16 +104,19 @@ fn dependency(workspace: &Value, name: &str, features: &[&str]) -> Result<Value>
     Ok(value)
 }
 
-fn harness_manifest(workspace: &Value) -> Result<String> {
+pub(super) fn harness_manifest(
+    workspace: &Value,
+    owner: &str,
+    slug: &str,
+    fba: bool,
+) -> Result<String> {
+    let distribution_feature = format!("mod-{slug}");
     let mut manifest: Table = toml::from_str(
         "[workspace]\n[package]\nname = \"scaffold-selected-public-projection\"\nversion = \"0.0.0\"\nedition = \"2024\"\n",
     )?;
     let mut deps = Table::new();
     for (name, features) in [
-        (
-            "rustok-distribution",
-            &["mod-scaffold_matrix_projection_api"][..],
-        ),
+        ("rustok-distribution", &[distribution_feature.as_str()][..]),
         ("rustok-api", &["server"][..]),
         ("rustok-core", &[][..]),
         ("rustok-events", &[][..]),
@@ -137,20 +142,41 @@ fn harness_manifest(workspace: &Value) -> Result<String> {
     ] {
         deps.insert(name.into(), dependency(workspace, name, features)?);
     }
-    for (name, suffix, feature) in [(OWNER, "", "graphql"), (STOREFRONT, "/storefront", "ssr")] {
+    let storefront = format!("{owner}-storefront");
+    let ports = format!("{owner}-ports");
+    let owner_features: &[&str] = if fba {
+        &["graphql", "service", "grpc-client"]
+    } else {
+        &["graphql"]
+    };
+    for (name, suffix, features) in [
+        (owner, "", owner_features),
+        (storefront.as_str(), "/storefront", &["ssr"][..]),
+    ] {
+        deps.insert(name.into(), path_dependency(owner, suffix, features));
+    }
+    if fba {
         deps.insert(
-            name.into(),
-            Value::Table(Table::from_iter([
+            ports,
+            path_dependency(owner, "/ports", &["grpc-client", "grpc-server"]),
+        );
+        deps.insert(
+            "tonic".into(),
+            dependency(workspace, "tonic", &["tls-ring", "tls-webpki-roots"])?,
+        );
+        // Compile the actual generated owner entrypoint as an independent executable.
+        manifest.insert(
+            "bin".into(),
+            Value::Array(vec![Value::Table(Table::from_iter([
+                (
+                    "name".into(),
+                    Value::String("generated-fba-owner-service".into()),
+                ),
                 (
                     "path".into(),
-                    Value::String(format!("../ws/crates/modules/{OWNER}{suffix}")),
+                    Value::String(format!("../ws/crates/modules/{owner}/src/bin/service.rs")),
                 ),
-                ("default-features".into(), Value::Boolean(false)),
-                (
-                    "features".into(),
-                    Value::Array(vec![Value::String(feature.into())]),
-                ),
-            ])),
+            ]))]),
         );
     }
     manifest.insert("dependencies".into(), Value::Table(deps));
@@ -171,6 +197,25 @@ fn harness_manifest(workspace: &Value) -> Result<String> {
     Ok(toml::to_string_pretty(&manifest)?)
 }
 
+fn path_dependency(owner: &str, suffix: &str, features: &[&str]) -> Value {
+    Value::Table(Table::from_iter([
+        (
+            "path".into(),
+            Value::String(format!("../ws/crates/modules/{owner}{suffix}")),
+        ),
+        ("default-features".into(), Value::Boolean(false)),
+        (
+            "features".into(),
+            Value::Array(
+                features
+                    .iter()
+                    .map(|f| Value::String((*f).into()))
+                    .collect(),
+            ),
+        ),
+    ]))
+}
+
 impl Matrix {
     pub(super) fn generated_selected_public_projection_api_tests(
         &self,
@@ -184,9 +229,14 @@ impl Matrix {
         fs::write(harness.join("src/lib.rs"), "")?;
         fs::write(harness.join("tests/public_transport.rs"), SOURCE)?;
         fs::write(harness.join("tests/support/projection.rs"), SUPPORT)?;
+        fs::write(harness.join("tests/support/wire.rs"), WIRE)?;
+        fs::write(harness.join("tests/support/control.rs"), CONTROL)?;
         let workspace: Value =
             toml::from_str(&fs::read_to_string(self.source.join("Cargo.toml"))?)?;
-        fs::write(harness.join("Cargo.toml"), harness_manifest(&workspace)?)?;
+        fs::write(
+            harness.join("Cargo.toml"),
+            harness_manifest(&workspace, OWNER, "scaffold_matrix_projection_api", false)?,
+        )?;
         fs::copy(self.source.join("Cargo.lock"), harness.join("Cargo.lock"))?;
         let manifest = harness.join("Cargo.toml");
         let manifest = manifest
@@ -322,7 +372,10 @@ mod tests {
             Some("1.0")
         );
         let workspace: Value = toml::from_str(include_str!("../../../../Cargo.toml")).unwrap();
-        let rendered: Value = toml::from_str(&harness_manifest(&workspace).unwrap()).unwrap();
+        let rendered: Value = toml::from_str(
+            &harness_manifest(&workspace, OWNER, "scaffold_matrix_projection_api", false).unwrap(),
+        )
+        .unwrap();
         let distribution = &rendered["dependencies"]["rustok-distribution"];
         assert_eq!(distribution["default-features"].as_bool(), Some(false));
         assert_eq!(
@@ -335,5 +388,7 @@ mod tests {
         );
         syn::parse_file(SOURCE).expect("selected projection fixture must be valid Rust");
         syn::parse_file(SUPPORT).expect("selected projection support must be valid Rust");
+        syn::parse_file(WIRE).expect("wire support must be valid Rust");
+        syn::parse_file(CONTROL).expect("control support must be valid Rust");
     }
 }

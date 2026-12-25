@@ -2348,6 +2348,45 @@ impl TenantModuleStateStore {
         }))
     }
 
+    pub(crate) async fn persist_allowed(
+        db: &impl ConnectionTrait,
+        tenant_id: Uuid,
+        slug: &str,
+        allowed: bool,
+    ) -> Result<(), ModuleOperationStoreError> {
+        let backend = SupportedBackend::new(db.get_database_backend()).map_err(database_error)?;
+        let mut values = vec![
+            rustok_core::generate_id().into(),
+            backend.uuid_value(tenant_id),
+            slug.into(),
+            allowed.into(),
+            json_value(serde_json::json!({})),
+        ];
+        let tenant = static_tenant_key_sql(
+            backend,
+            2,
+            tenant_id,
+            &mut values,
+            StaticTenantRows::Overrides,
+        );
+        let insert = match backend {
+            SupportedBackend::Postgres => "VALUES ({1}, {2}, {3}, {4}, {5})".to_string(),
+            SupportedBackend::Sqlite => {
+                format!("SELECT {{1}}, {tenant}, {{3}}, {{4}}, {{5}} WHERE {tenant} IS NOT NULL")
+            }
+        };
+        execute_one(
+            db,
+            &format!(
+                "INSERT INTO tenant_modules (id, tenant_id, module_slug, allowed, settings) {insert}
+                 ON CONFLICT (tenant_id, module_slug) DO UPDATE
+                 SET allowed = excluded.allowed, updated_at = {{now}}"
+            ),
+            values,
+        )
+        .await
+    }
+
     // Mutations are reserved for the lifecycle owner, which acquires the
     // journal/transition fences and commits the associated operation evidence.
     pub(crate) async fn persist<C: ConnectionTrait>(
@@ -2749,7 +2788,7 @@ mod tests {
         database
             .execute_raw(Statement::from_string(
                 DbBackend::Sqlite,
-                "CREATE TABLE tenant_modules (\
+                "CREATE TABLE tenant_modules (allowed BOOLEAN NOT NULL DEFAULT TRUE, \
                     id TEXT PRIMARY KEY NOT NULL, \
                     tenant_id TEXT NOT NULL, \
                     module_slug TEXT NOT NULL, \
@@ -2782,7 +2821,7 @@ mod tests {
         for sql in [
             "PRAGMA foreign_keys = ON",
             "CREATE TABLE tenants (id BLOB PRIMARY KEY NOT NULL); CREATE VIEW tenant_identity_keys AS SELECT id FROM tenants",
-            "CREATE TABLE tenant_modules (id BLOB PRIMARY KEY NOT NULL, tenant_id BLOB NOT NULL, module_slug TEXT NOT NULL, \
+            "CREATE TABLE tenant_modules (allowed BOOLEAN NOT NULL DEFAULT TRUE, id BLOB PRIMARY KEY NOT NULL, tenant_id BLOB NOT NULL, module_slug TEXT NOT NULL, \
              enabled BOOLEAN, settings TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, \
              updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, UNIQUE (tenant_id, module_slug), FOREIGN KEY (tenant_id) REFERENCES tenants(id))",
         ] {

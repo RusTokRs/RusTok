@@ -1160,7 +1160,7 @@ mod tests {
                 migration.up(&manager).await.unwrap();
             }
         }
-        db.execute_unprepared("CREATE TABLE tenant_modules (tenant_id TEXT NOT NULL, module_slug TEXT NOT NULL, enabled INTEGER, settings TEXT NOT NULL)")
+        db.execute_unprepared("CREATE TABLE tenant_modules (allowed BOOLEAN NOT NULL DEFAULT TRUE, tenant_id TEXT NOT NULL, module_slug TEXT NOT NULL, enabled INTEGER, settings TEXT NOT NULL)")
             .await.unwrap();
         let tenant_id = Uuid::new_v4();
         db.execute_raw(Statement::from_sql_and_values(

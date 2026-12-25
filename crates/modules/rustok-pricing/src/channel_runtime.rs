@@ -8,15 +8,32 @@ use std::sync::Arc;
 
 #[derive(Clone, Default)]
 pub struct PricingChannelRuntime {
-    reference_read: Option<Arc<dyn ChannelReferenceReadPort>>,
-    write_reference: Option<Arc<dyn ChannelWriteReferencePort>>,
+    reference_read: Option<
+        Arc<
+            dyn ChannelReferenceReadPort<
+                    sea_orm::DatabaseConnection,
+                    sea_orm::DatabaseTransaction,
+                    sea_orm::DbErr,
+                >,
+        >,
+    >,
+    write_reference:
+        Option<Arc<dyn ChannelWriteReferencePort<sea_orm::DatabaseTransaction, sea_orm::DbErr>>>,
     active_selection: Option<Arc<dyn ActiveChannelSelectionPort>>,
 }
 
 impl PricingChannelRuntime {
     pub fn new(
-        reference_read: Arc<dyn ChannelReferenceReadPort>,
-        write_reference: Arc<dyn ChannelWriteReferencePort>,
+        reference_read: Arc<
+            dyn ChannelReferenceReadPort<
+                    sea_orm::DatabaseConnection,
+                    sea_orm::DatabaseTransaction,
+                    sea_orm::DbErr,
+                >,
+        >,
+        write_reference: Arc<
+            dyn ChannelWriteReferencePort<sea_orm::DatabaseTransaction, sea_orm::DbErr>,
+        >,
         active_selection: Arc<dyn ActiveChannelSelectionPort>,
     ) -> Self {
         Self {
@@ -32,10 +49,23 @@ impl PricingChannelRuntime {
         self.active_selection = selection;
         self
     }
-    pub fn reference_read(&self) -> Option<Arc<dyn ChannelReferenceReadPort>> {
+    pub fn reference_read(
+        &self,
+    ) -> Option<
+        Arc<
+            dyn ChannelReferenceReadPort<
+                    sea_orm::DatabaseConnection,
+                    sea_orm::DatabaseTransaction,
+                    sea_orm::DbErr,
+                >,
+        >,
+    > {
         self.reference_read.clone()
     }
-    pub fn write_reference(&self) -> Option<Arc<dyn ChannelWriteReferencePort>> {
+    pub fn write_reference(
+        &self,
+    ) -> Option<Arc<dyn ChannelWriteReferencePort<sea_orm::DatabaseTransaction, sea_orm::DbErr>>>
+    {
         self.write_reference.clone()
     }
     pub fn active_selection(&self) -> Option<Arc<dyn ActiveChannelSelectionPort>> {
@@ -45,15 +75,27 @@ impl PricingChannelRuntime {
 
 impl
     From<(
-        Arc<dyn ChannelReferenceReadPort>,
-        Arc<dyn ChannelWriteReferencePort>,
+        Arc<
+            dyn ChannelReferenceReadPort<
+                    sea_orm::DatabaseConnection,
+                    sea_orm::DatabaseTransaction,
+                    sea_orm::DbErr,
+                >,
+        >,
+        Arc<dyn ChannelWriteReferencePort<sea_orm::DatabaseTransaction, sea_orm::DbErr>>,
         Arc<dyn ActiveChannelSelectionPort>,
     )> for PricingChannelRuntime
 {
     fn from(
         (read, write, selection): (
-            Arc<dyn ChannelReferenceReadPort>,
-            Arc<dyn ChannelWriteReferencePort>,
+            Arc<
+                dyn ChannelReferenceReadPort<
+                        sea_orm::DatabaseConnection,
+                        sea_orm::DatabaseTransaction,
+                        sea_orm::DbErr,
+                    >,
+            >,
+            Arc<dyn ChannelWriteReferencePort<sea_orm::DatabaseTransaction, sea_orm::DbErr>>,
             Arc<dyn ActiveChannelSelectionPort>,
         ),
     ) -> Self {

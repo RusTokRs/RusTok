@@ -284,6 +284,7 @@ pub(super) async fn bootstrap_app_runtime_inner(
         ),
     )));
     if !settings.runtime.is_registry_only() {
+        middleware::tenant::validate_persisted_tenant_profile(&runtime_ctx).await?;
         spawn_module_event_dispatcher(&runtime_ctx, &registry, runtime_extensions.clone())?;
         runtime_ctx.shared_insert(crate::services::build_control::ServerBuildControl::shared(
             runtime_ctx.clone(),

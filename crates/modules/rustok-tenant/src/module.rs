@@ -64,7 +64,7 @@ impl RusToKModule for TenantModule {
         &self,
         extensions: &mut rustok_core::ModuleRuntimeExtensions,
     ) -> rustok_core::Result<()> {
-        if extensions.contains::<crate::TenantReadFactory>() {
+        if extensions.contains::<crate::TenantReadFactory<sea_orm::DatabaseConnection>>() {
             return Err(rustok_core::Error::Internal(
                 "Duplicate Tenant read factory".into(),
             ));
@@ -102,6 +102,6 @@ mod tenant_read_factory_tests {
             .register(TenantModule)
             .build_runtime_extensions()
             .unwrap();
-        assert!(extensions.contains::<crate::TenantReadFactory>());
+        assert!(extensions.contains::<crate::TenantReadFactory<sea_orm::DatabaseConnection>>());
     }
 }

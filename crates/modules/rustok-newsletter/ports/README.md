@@ -33,7 +33,11 @@ The host derives the owning module from the registration hook. Two contributions
 cannot claim the same slug. Newsletter verifies the owner is enabled for the
 campaign tenant before invoking the factory. The provider must scope its read
 to the request tenant and return only publication-eligible content, using the
-registered slug and respecting the item limit. A source can return a validated
+registered slug, distinct non-nil item identities, canonical effective locale
+(including fallback), and respecting the item limit. `ContentSourceSlug` uses
+the same validation for construction and deserialization; the preview checks
+`ContentFetchRequest::validate_response` before processing any returned items.
+A source can return a validated
 `NewsletterStorefrontRoute` even without a configured public URL. Consumers
 must select a storefront and resolve its route before using it as a link.
 For storefronts that serve canonical module routes, construct

@@ -813,6 +813,7 @@ mod campaign_port_tests {
                         .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     Some(Arc::new(TestContent {
                         tenant: fixture.tenant,
+                        malformed_response: fixture.malformed_response,
                     }))
                 },
             )
@@ -823,6 +824,7 @@ mod campaign_port_tests {
     struct FixtureState {
         tenant: Uuid,
         initializations: Arc<std::sync::atomic::AtomicUsize>,
+        malformed_response: Arc<std::sync::atomic::AtomicBool>,
     }
 
     #[test]
@@ -850,6 +852,7 @@ mod campaign_port_tests {
 
     struct TestContent {
         tenant: Uuid,
+        malformed_response: Arc<std::sync::atomic::AtomicBool>,
     }
 
     #[async_trait]
@@ -881,7 +884,14 @@ mod campaign_port_tests {
                 metadata: None,
             };
             let absolute_only = NewsletterContentItem {
-                source_id: Uuid::new_v4(),
+                source_id: if self
+                    .malformed_response
+                    .load(std::sync::atomic::Ordering::Relaxed)
+                {
+                    item.source_id
+                } else {
+                    Uuid::new_v4()
+                },
                 title: "Provider-hosted article".into(),
                 url: Some("https://provider.example.test/article".into()),
                 storefront_route: None,
@@ -989,9 +999,11 @@ mod campaign_port_tests {
             .unwrap_err();
         assert_eq!(unready.code, "newsletter.content_source_unavailable");
 
+        let malformed_response = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let runtime = runtime.with_shared_value(FixtureState {
             tenant,
             initializations: initializations.clone(),
+            malformed_response: malformed_response.clone(),
         });
         let port = campaign_port_from_host(&runtime).unwrap();
 
@@ -1140,6 +1152,17 @@ mod campaign_port_tests {
             assert_eq!(linked[0].storefront_route, items[0].storefront_route);
             assert_eq!(linked[1].url, items[1].url);
         }
+        malformed_response.store(true, std::sync::atomic::Ordering::Relaxed);
+        let rejected = port
+            .fetch_campaign_content(operator(tenant), id, None)
+            .await
+            .unwrap_err();
+        assert_eq!(rejected.kind, PortErrorKind::InvariantViolation);
+        assert_eq!(
+            rejected.code,
+            "newsletter.content_source_contract_violation"
+        );
+        malformed_response.store(false, std::sync::atomic::Ordering::Relaxed);
         source_enabled.store(false, std::sync::atomic::Ordering::Relaxed);
         let revoked = port
             .fetch_campaign_content(operator(tenant), id, None)
@@ -1154,7 +1177,7 @@ mod campaign_port_tests {
         assert_eq!(foreign_read.kind, PortErrorKind::NotFound);
         assert_eq!(
             initializations.load(std::sync::atomic::Ordering::Relaxed),
-            3
+            4
         );
 
         port.schedule_campaign(

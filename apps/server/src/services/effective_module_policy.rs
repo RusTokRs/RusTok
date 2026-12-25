@@ -556,6 +556,7 @@ async fn product_flex_write_admission_checks_both_live_module_decisions() {
             id: Set(uuid::Uuid::new_v4()),
             tenant_id: Set(tenant.id),
             module_slug: Set(slug.into()),
+            allowed: sea_orm::NotSet,
             enabled: Set(Some(false)),
             settings: Set(serde_json::json!({})),
             created_at: Set(now.into()),
@@ -986,6 +987,7 @@ mod tests {
             id: Set(uuid::Uuid::new_v4()),
             tenant_id: Set(tenant.id),
             module_slug: Set("blog".into()),
+            allowed: sea_orm::NotSet,
             enabled: Set(Some(true)),
             settings: Set(serde_json::json!({})),
             created_at: Set(now.into()),
@@ -1113,6 +1115,7 @@ mod tests {
             id: Set(uuid::Uuid::new_v4()),
             tenant_id: Set(tenant.id),
             module_slug: Set("content".into()),
+            allowed: sea_orm::NotSet,
             enabled: Set(Some(true)),
             settings: Set(serde_json::json!({})),
             created_at: Set(now.into()),
@@ -1224,6 +1227,62 @@ mod tests {
                 .unwrap(),
             other_first
         );
+        let live_reader = ServerEffectiveModulePolicyReader::shared(db.clone(), registry.clone());
+        assert!(
+            search_module_is_enabled(&live_reader, tenant.id, "content")
+                .await
+                .unwrap()
+        );
+        let grant_writer = ModuleControlPlane::new(db.clone())
+            .lifecycle(&registry, vec!["events".into(), "content".into()]);
+        let key = uuid::Uuid::new_v4();
+        grant_writer
+            .set_native_module_grant(
+                rustok_modules::NativeModuleGrantCommand {
+                    acting_tenant_id: other.id,
+                    module_slug: "content".into(),
+                    allowed: false,
+                    expected_revision: 0,
+                    context: rustok_modules::ModuleCommandContext {
+                        actor_id: uuid::Uuid::new_v4(),
+                        tenant_id: Some(tenant.id),
+                        trace_id: "document-policy-grant-fixture".into(),
+                        correlation_id: key,
+                        idempotency_key: key,
+                    },
+                },
+                |_| Box::pin(async { Ok(()) }),
+                |_, ()| Box::pin(async { Ok(()) }),
+            )
+            .await
+            .unwrap();
+        assert!(
+            !search_module_is_enabled(&live_reader, tenant.id, "content")
+                .await
+                .unwrap()
+        );
+        assert!(
+            search_module_is_enabled(&live_reader, other.id, "content")
+                .await
+                .unwrap()
+        );
+        assert_eq!(
+            reader
+                .0
+                .resolve_document_policy(other.id, "nonce")
+                .await
+                .unwrap(),
+            other_first
+        );
+        assert!(
+            !reader
+                .0
+                .resolve_document_policy(tenant.id, "nonce")
+                .await
+                .unwrap()
+                .matches_binding(restored.binding())
+        );
+
         db.execute_unprepared(
             "UPDATE platform_state SET manifest_hash = 'invalid' WHERE id = 'active'",
         )

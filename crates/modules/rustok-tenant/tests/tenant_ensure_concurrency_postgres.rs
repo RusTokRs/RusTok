@@ -288,7 +288,7 @@ async fn postgres_missing_module_settings_are_admitted_under_the_owner_slug_gate
             .db_a
             .execute_unprepared(
                 "CREATE TABLE tenant_modules (
-                id UUID PRIMARY KEY, tenant_id UUID NOT NULL, module_slug TEXT NOT NULL,
+                allowed BOOLEAN NOT NULL DEFAULT TRUE, id UUID PRIMARY KEY, tenant_id UUID NOT NULL, module_slug TEXT NOT NULL,
                 enabled BOOLEAN NULL, settings JSONB NOT NULL,
                 created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
                 updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -438,7 +438,14 @@ async fn create_postgres_test_tables(db: &DatabaseConnection) -> TestResult<()> 
     ] {
         db.execute_unprepared(sql).await?;
     }
-    SysEventsMigration.up(&SchemaManager::new(db)).await?;
+    let manager = SchemaManager::new(db);
+    rustok_tenant::migrations::migrations()
+        .into_iter()
+        .find(|migration| migration.name() == "m20261225_000010_root_tenant")
+        .unwrap()
+        .up(&manager)
+        .await?;
+    SysEventsMigration.up(&manager).await?;
     Ok(())
 }
 

@@ -163,6 +163,7 @@ async fn build_fixture_on_db(
             id: Set(Uuid::new_v4()),
             tenant_id: Set(tenant),
             module_slug: Set("commerce".into()),
+            allowed: sea_orm::NotSet,
             enabled: Set(Some(true)),
             settings: Set(json!({})),
             created_at: Set(now),

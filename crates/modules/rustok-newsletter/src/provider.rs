@@ -56,26 +56,23 @@ pub(crate) async fn fetch_for_sources(
         if provider.source_slug() != *slug {
             return Err(content_contract_violation(slug));
         }
-        let fetched = provider
-            .fetch_content(ContentFetchRequest {
-                tenant_id,
-                source_slug: slug.clone(),
-                locale: Some(locale.as_str().to_owned()),
-                since: None,
-                limit: LIMIT_PER_SOURCE,
-            })
-            .await
-            .map_err(|_| {
-                tracing::warn!(source = %slug, "Newsletter content provider failed");
-                PortError::unavailable(
-                    "newsletter.content_fetch_failed",
-                    format!("Newsletter content source `{slug}` could not provide content"),
-                )
-            })?;
-        if fetched.len() > LIMIT_PER_SOURCE || fetched.iter().any(|item| item.source_slug != *slug)
-        {
-            return Err(content_contract_violation(slug));
-        }
+        let request = ContentFetchRequest {
+            tenant_id,
+            source_slug: slug.clone(),
+            locale: Some(locale.as_str().to_owned()),
+            since: None,
+            limit: LIMIT_PER_SOURCE,
+        };
+        let fetched = provider.fetch_content(request.clone()).await.map_err(|_| {
+            tracing::warn!(source = %slug, "Newsletter content provider failed");
+            PortError::unavailable(
+                "newsletter.content_fetch_failed",
+                format!("Newsletter content source `{slug}` could not provide content"),
+            )
+        })?;
+        request
+            .validate_response(&fetched)
+            .map_err(|_| content_contract_violation(slug))?;
         items.extend(fetched.into_iter().map(|mut item| {
             if let Some((route, base)) = item.storefront_route.as_ref().zip(storefront) {
                 item.url = Some(route.resolve_on(base).into());

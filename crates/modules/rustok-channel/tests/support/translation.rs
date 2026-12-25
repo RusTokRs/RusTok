@@ -7,7 +7,7 @@ use rustok_channel::{
     translation_target::register_channel_translation_target_provider,
 };
 use rustok_core::ModuleRuntimeExtensions;
-use rustok_events_module::owner_operation_receipts::prepare_owner_operation_receipt_schema;
+use rustok_outbox_storage::migration::prepare_owner_operation_receipt_schema;
 use rustok_translation_targets::{
     ListTranslationResourcesRequest, OwnerSlug, ReadTranslationResourceRequest, ResourceKind,
     TranslationFieldPatch, TranslationPatchRequest, TranslationResourceLifecycle,
@@ -221,6 +221,30 @@ pub async fn round_trip(
             .validate_patch(context(tenant, "validate"), applied.clone())
             .await?;
         assert!(validation.accepted);
+        if db.get_database_backend() == sea_orm::DbBackend::Sqlite
+            && read.identity.resource_id.as_str().starts_with("1:")
+        {
+            // A storage failure after receipt admission must roll back the
+            // owner write and let an exact retry immediately reclaim the lease.
+            db.execute_unprepared(
+                "CREATE TRIGGER channel_translation_test_failure BEFORE INSERT ON channel_translations                  WHEN NEW.locale = 'fr' BEGIN SELECT RAISE(ABORT, 'test forced translation failure'); END",
+            )
+            .await?;
+            let failure = provider
+                .apply_patch(context(tenant, &operation), applied.clone())
+                .await;
+            db.execute_unprepared("DROP TRIGGER channel_translation_test_failure")
+                .await?;
+            assert!(failure.is_err_and(|error| error.retryable));
+            let unchanged = provider
+                .read_resource(context(tenant, "read"), read.clone())
+                .await?;
+            assert!(unchanged.fields[0].exact_target_value.is_none());
+            assert_eq!(
+                unchanged.summary.resource_revision,
+                applied.expected_resource_revision
+            );
+        }
         let receipt = provider
             .apply_patch(context(tenant, &operation), applied.clone())
             .await?;
@@ -239,6 +263,22 @@ pub async fn round_trip(
                 .await
                 .is_err_and(|error| error.kind == PortErrorKind::Conflict)
         );
+        let other_actor = PortContext::new(
+            tenant.to_string(),
+            PortActor::user(Uuid::new_v4().to_string()),
+            "en",
+            "another-authorized-actor",
+        )
+        .with_role("admin")
+        .with_claim("settings:manage")
+        .with_deadline(Duration::from_secs(30))
+        .with_idempotency_key(&operation);
+        let rejected = provider
+            .apply_patch(other_actor, applied.clone())
+            .await
+            .unwrap_err();
+        assert_eq!(rejected.kind, PortErrorKind::Conflict);
+        assert_eq!(rejected.code, "channel.translation_receipt_actor_conflict");
         let mut changed_request = applied.clone();
         changed_request.fields[0].value = "Mismatched replay".into();
         assert!(

@@ -57,9 +57,10 @@ configuration. See the [ADR](../../../DECISIONS/2026-12-25-channel-language-poli
   - `ChannelIndexIdentityReadPort` reads generation and UUID membership from
     one tenant snapshot. The typed contract and gRPC adapters live under
     [ports](ports/README.md).
-  - `ChannelIndexIdentityTransactionReadPort` uses the same query with the
-    embedded resolver's existing PostgreSQL transaction.
-  - `ChannelActiveIdentityTransactionReadPort` checks the exact active Channel
+  - `ChannelIndexIdentityTransactionReadPort<T>` uses the same query with the
+    embedded resolver's existing PostgreSQL transaction; its type is supplied
+    by the selected backend, not an ORM dependency in portable ports.
+  - `ChannelActiveIdentityTransactionReadPort<T>` checks the exact active Channel
     in a caller-owned PostgreSQL snapshot and resolves revision-aware identities
     or retained tombstones. It does not replace tenant or Product admission.
   - `admit_frontend_channel` validates the exact active host-request Channel

@@ -41,6 +41,51 @@ impl CommandFailure {
     }
 }
 
+// Append one physical line while bounding the total retained buffer.
+// Consume and report a single extra byte on overflow without retaining
+// it. The returned count is relative to this call, not the whole buffer.
+pub(crate) fn append_bounded_line(
+    input: &mut (impl BufRead + ?Sized),
+    record: &mut Vec<u8>,
+    limit: usize,
+) -> io::Result<usize> {
+    let start = record.len();
+    if start > limit {
+        return Err(io::Error::other("line buffer already exceeds byte limit"));
+    }
+    loop {
+        let available = match input.fill_buf() {
+            Ok([]) => return Ok(record.len() - start),
+            Ok(available) => available,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error),
+        };
+        let remaining = limit - record.len();
+        let available = &available[..available.len().min(remaining.saturating_add(1))];
+        let count = available
+            .iter()
+            .position(|&byte| byte == b'\n')
+            .map_or(available.len(), |index| index + 1);
+        let complete = available[count - 1] == b'\n';
+        let retained = count.min(remaining);
+        let needed = record.len() + retained;
+        if needed > record.capacity() {
+            let capacity = needed.max(record.capacity().saturating_mul(2)).min(limit);
+            record
+                .try_reserve_exact(capacity - record.len())
+                .map_err(io::Error::other)?;
+        }
+        record.extend_from_slice(&available[..retained]);
+        input.consume(count);
+        if count > retained {
+            return Ok(record.len() - start + 1);
+        }
+        if complete {
+            return Ok(record.len() - start);
+        }
+    }
+}
+
 fn bounded_command_stream(
     mut input: impl Read,
     label: &str,
@@ -1217,15 +1262,46 @@ pub(crate) fn open_regular_file(path: &Path, kind: &str) -> io::Result<(fs::File
 // SourceReader's existing operator-report boundary.
 fn read_working_bounded(path: &Path, limit: u64) -> io::Result<Admission<Vec<u8>>> {
     let (file, metadata) = open_regular_file(path, "source")?;
-    if metadata.len() > limit {
+    read_working_payload(file, metadata.len(), limit)
+}
+
+// Metadata is an allocation hint, not proof that the opened file will
+// retain that length. Cap both retained bytes and requested capacity as
+// it grows, and consume only one extra byte to detect overflow.
+fn read_working_payload(
+    input: impl Read,
+    size_hint: u64,
+    limit: u64,
+) -> io::Result<Admission<Vec<u8>>> {
+    if size_hint > limit {
         return Ok(Admission::Skipped(size_limit(limit)));
     }
+    let bound = usize::try_from(limit).map_err(io::Error::other)?;
+    let initial = usize::try_from(size_hint).map_err(io::Error::other)?;
     let mut bytes = Vec::new();
-    file.take(limit + 1).read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > limit {
-        return Ok(Admission::Skipped(size_limit(limit)));
+    let reserved = bytes.try_reserve_exact(initial);
+    reserved.map_err(io::Error::other)?;
+    let mut input = input.take(limit.saturating_add(1));
+    let mut chunk = [0u8; 16 * 1024];
+    loop {
+        let count = match input.read(&mut chunk) {
+            Ok(0) => return Ok(Admission::Admitted(bytes)),
+            Ok(count) => count,
+            Err(error) if error.kind() == ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error),
+        };
+        if count > bound - bytes.len() {
+            return Ok(Admission::Skipped(size_limit(limit)));
+        }
+        let needed = bytes.len() + count;
+        if needed > bytes.capacity() {
+            let capacity = needed.max(bytes.capacity().saturating_mul(2)).min(bound);
+            bytes
+                .try_reserve_exact(capacity - bytes.len())
+                .map_err(io::Error::other)?;
+        }
+        bytes.extend_from_slice(&chunk[..count]);
     }
-    Ok(Admission::Admitted(bytes))
 }
 
 /// One lazy batch per reader. Working-tree reads never start Git.
@@ -1278,11 +1354,7 @@ impl<'a> SourceReader<'a> {
     ) -> Result<Admission<Vec<u8>>, String> {
         let result = (|| {
             if let Some(blob) = &target.blob {
-                let value = self.batch()?.read(blob, Some(limit), |input| {
-                    let mut bytes = Vec::new();
-                    input.read_to_end(&mut bytes)?;
-                    Ok(bytes)
-                })?;
+                let value = self.batch()?.read(blob, Some(limit), read_sized_blob)?;
                 // A rejected Git frame is still pending. Stop/reap the
                 // batch without reading an unbounded payload; a later
                 // accepted object opens a fresh lazy batch.
@@ -1328,7 +1400,7 @@ impl<'a> SourceReader<'a> {
         blob: &str,
         consume: impl FnOnce(&mut dyn BufRead) -> io::Result<T>,
     ) -> Result<T, String> {
-        match self.batch()?.read(blob, None, consume)? {
+        match self.batch()?.read(blob, None, |input, _| consume(input))? {
             Admission::Admitted(value) => Ok(value),
             Admission::Skipped(reason) => Err(reason),
         }
@@ -1348,9 +1420,25 @@ impl<'a> SourceReader<'a> {
     }
 }
 
+// Only used after the batch header has passed the requested size limit.
+// Reserve for the declared payload instead of growing the Vec repeatedly.
+// The batch reader still requires complete frame consumption.
+fn read_sized_blob(input: &mut dyn BufRead, size: u64) -> io::Result<Vec<u8>> {
+    let capacity = usize::try_from(size).map_err(io::Error::other)?;
+    let mut bytes = Vec::new();
+    bytes
+        .try_reserve_exact(capacity)
+        .map_err(io::Error::other)?;
+    input.read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
+
+const MAX_GIT_BATCH_HEADER_BYTES: usize = 128;
+
 struct GitBlobBatch {
     child: Option<Child>,
     output: BufReader<ChildStdout>,
+    header: String,
 }
 
 impl GitBlobBatch {
@@ -1376,6 +1464,7 @@ impl GitBlobBatch {
         Ok(Self {
             child: Some(child),
             output: BufReader::new(output),
+            header: String::with_capacity(MAX_GIT_BATCH_HEADER_BYTES),
         })
     }
 
@@ -1383,7 +1472,7 @@ impl GitBlobBatch {
         &mut self,
         oid: &str,
         limit: Option<u64>,
-        consume: impl FnOnce(&mut dyn BufRead) -> io::Result<T>,
+        consume: impl FnOnce(&mut dyn BufRead, u64) -> io::Result<T>,
     ) -> Result<Admission<T>, String> {
         // Only full object IDs from the index/tree go on the batch request stream.
         if !matches!(oid.len(), 40 | 64) || !oid.bytes().all(|byte| byte.is_ascii_hexdigit()) {
@@ -1396,12 +1485,14 @@ impl GitBlobBatch {
             .and_then(|child| child.stdin.as_mut())
             .ok_or("missing Git batch stdin")?;
         writeln!(input, "{oid}").map_err(io_error)?;
-        let mut header = String::new();
+        // One bounded header buffer per batch, reused across blob frames.
+        self.header.clear();
         (&mut self.output)
-            .take(128)
-            .read_line(&mut header)
+            .take(MAX_GIT_BATCH_HEADER_BYTES as u64)
+            .read_line(&mut self.header)
             .map_err(io_error)?;
-        let mut fields = header
+        let mut fields = self
+            .header
             .strip_suffix('\n')
             .ok_or("incomplete Git batch header")?
             .split_ascii_whitespace();
@@ -1422,7 +1513,7 @@ impl GitBlobBatch {
         // A consumer sees only this blob. Require its entire declared payload
         // before consuming the separator or allowing another request.
         let mut frame = (&mut self.output).take(size);
-        let value = consume(&mut frame).map_err(io_error)?;
+        let value = consume(&mut frame, size).map_err(io_error)?;
         if frame.limit() != 0 {
             return Err(format!("incomplete Git blob {oid}"));
         }
@@ -1508,6 +1599,39 @@ impl Drop for GitBlobBatch {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn working_payload_bounds_growth_beyond_metadata_hint() {
+        let data = vec![b'x'; 65537];
+        let limit = data.len() as u64;
+        for hint in [0, 1, 32768, limit] {
+            let mut input = io::Cursor::new(&data);
+            let admitted = read_working_payload(&mut input, hint, limit).unwrap();
+            let Admission::Admitted(bytes) = admitted else {
+                panic!("expected complete payload");
+            };
+            assert_eq!(bytes, data);
+            assert!(bytes.capacity() <= data.len());
+            assert_eq!(input.position(), limit);
+        }
+
+        let mut input = io::Cursor::new(&data);
+        let rejected = read_working_payload(&mut input, 1, 123).unwrap();
+        assert!(matches!(rejected, Admission::Skipped(_)));
+        assert_eq!(input.position(), 124);
+
+        let mut input = io::Cursor::new(&data);
+        let rejected = read_working_payload(&mut input, limit, 123).unwrap();
+        assert!(matches!(rejected, Admission::Skipped(_)));
+        assert_eq!(input.position(), 0);
+
+        let empty = read_working_payload(io::empty(), 0, 0).unwrap();
+        let Admission::Admitted(bytes) = empty else {
+            panic!("expected empty payload");
+        };
+        assert!(bytes.is_empty());
+        assert_eq!(bytes.capacity(), 0);
+    }
 
     #[test]
     fn working_readers_require_regular_files_before_consuming() {
@@ -2039,6 +2163,68 @@ mod tests {
             stop_git_child(&mut child).unwrap();
             assert!(child.try_wait().unwrap().is_some());
         }
+    }
+
+    #[test]
+    fn bounded_git_blob_reads_reserve_declared_payload_and_recover_after_skip() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        git(root, &["init", "-q"]).unwrap();
+        let mut reader = SourceReader::new(root);
+        for size in [0, 127, 8192, 65537] {
+            let expected = vec![b'x'; size];
+            fs::write(root.join("source.rs"), &expected).unwrap();
+            let oid = git(root, &["hash-object", "-w", "--no-filters", "source.rs"]).unwrap();
+            let target = Target {
+                path: PathBuf::from("source.rs"),
+                blob: Some(std::str::from_utf8(&oid).unwrap().trim().to_owned()),
+            };
+            if size > 0 {
+                let limit = size as u64 - 1;
+                let skipped = reader.read_bounded_bytes(&target, limit).unwrap();
+                assert!(matches!(skipped, Admission::Skipped(_)));
+                assert!(reader.batch.is_none());
+            }
+            let admitted = reader.read_bounded_bytes(&target, size as u64).unwrap();
+            let Admission::Admitted(bytes) = admitted else {
+                panic!("expected exact-size payload");
+            };
+            assert_eq!(bytes, expected);
+            assert_eq!(bytes.capacity(), Vec::<u8>::with_capacity(size).capacity());
+        }
+        reader.finish().unwrap();
+    }
+
+    #[test]
+    fn git_batch_reuses_bounded_header_storage_across_blob_frames() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        git(root, &["init", "-q"]).unwrap();
+        let mut batch = GitBlobBatch::start(root).unwrap();
+        let capacity = batch.header.capacity();
+        assert!(capacity >= MAX_GIT_BATCH_HEADER_BYTES);
+        let pointer = batch.header.as_ptr();
+        for text in ["", "fn example() {}\n", "日本語🦀\r\n", ""] {
+            fs::write(root.join("source.rs"), text).unwrap();
+            let oid = git(root, &["hash-object", "-w", "--no-filters", "source.rs"]).unwrap();
+            let oid = std::str::from_utf8(&oid).unwrap().trim();
+            let result = batch
+                .read(oid, Some(1024), |input, _| {
+                    let mut content = String::new();
+                    input.read_to_string(&mut content)?;
+                    Ok(content)
+                })
+                .unwrap();
+            let Admission::Admitted(content) = result else {
+                panic!("expected admitted blob");
+            };
+            assert_eq!(content, text);
+            assert_eq!(batch.header.capacity(), capacity);
+            assert_eq!(batch.header.as_ptr(), pointer);
+            assert!(batch.header.starts_with(oid));
+            assert!(batch.header.ends_with('\n'));
+        }
+        batch.finish().unwrap();
     }
 
     #[test]

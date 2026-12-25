@@ -139,7 +139,7 @@ async fn registered_reader_requires_policy_and_returns_only_tenant_status() {
          CREATE TABLE role_permissions (role_id UUID, permission_id UUID);
          CREATE TABLE permissions (id UUID, tenant_id UUID, resource TEXT, action TEXT);
          CREATE TABLE tenant_identity_keys (id UUID PRIMARY KEY);
-         CREATE TABLE tenant_modules (tenant_id UUID, module_slug TEXT, enabled BOOLEAN, settings TEXT);
+         CREATE TABLE tenant_modules (allowed BOOLEAN NOT NULL DEFAULT TRUE, tenant_id UUID, module_slug TEXT, enabled BOOLEAN, settings TEXT);
          CREATE TABLE platform_state (id TEXT PRIMARY KEY, revision INTEGER, manifest_json TEXT,
             manifest_hash TEXT, updated_by TEXT, created_at TEXT, updated_at TEXT)",
     )
@@ -249,7 +249,7 @@ async fn registered_reader_requires_policy_and_returns_only_tenant_status() {
     for old_intent in [Some(false), Some(true), None] {
         db.execute_raw(Statement::from_sql_and_values(
             DbBackend::Sqlite,
-            "INSERT INTO tenant_modules VALUES (?, 'ai_order_connector', ?, '{}')",
+            "INSERT INTO tenant_modules (tenant_id, module_slug, enabled, settings) VALUES (?, 'ai_order_connector', ?, '{}')",
             [tenant.into(), old_intent.into()],
         ))
         .await
@@ -297,7 +297,7 @@ async fn registered_reader_requires_policy_and_returns_only_tenant_status() {
             .unwrap();
         db.execute_raw(Statement::from_sql_and_values(
             DbBackend::Sqlite,
-            "INSERT INTO tenant_modules VALUES (?, 'ai', NULL, ?)",
+            "INSERT INTO tenant_modules (tenant_id, module_slug, enabled, settings) VALUES (?, 'ai', NULL, ?)",
             [
                 tenant.into(),
                 serde_json::json!({"order_status": intent})

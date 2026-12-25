@@ -8,6 +8,9 @@
 - Supersedes: None
 - Superseded by: None
 
+Root Tenant and native module grants have been accepted separately in the
+[Root Tenant and native module grants decision](./2026-12-25-root-tenant-module-grants.md).
+
 ## Context
 
 Modules currently commits native settings and enablement under one lifecycle

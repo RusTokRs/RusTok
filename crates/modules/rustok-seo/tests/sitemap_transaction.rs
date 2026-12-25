@@ -112,7 +112,7 @@ async fn create_tables(db: &DatabaseConnection) {
             updated_at TEXT NOT NULL
         )",
         "CREATE TABLE tenant_modules (
-            id TEXT PRIMARY KEY,
+            allowed BOOLEAN NOT NULL DEFAULT TRUE, id TEXT PRIMARY KEY,
             tenant_id TEXT NOT NULL,
             module_slug TEXT NOT NULL,
             enabled INTEGER NOT NULL,
@@ -185,6 +185,7 @@ async fn insert_seo_settings(db: &DatabaseConnection, tenant_id: Uuid) {
         id: Set(Uuid::new_v4()),
         tenant_id: Set(tenant_id),
         module_slug: Set("seo".to_string()),
+        allowed: sea_orm::NotSet,
         enabled: Set(Some(true)),
         settings: Set(json!({
             "sitemap_enabled": true,

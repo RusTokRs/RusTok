@@ -258,8 +258,10 @@ under a competing delete or exclusive lock. The Pricing regression proves
 that Channel participation and the list scope commit or roll back together.
 
 Discount previews and the Product list-price projection resolve existing
-Channel references through the embedded `ChannelReferenceReadPort`. The
-owner uses the supplied connection or transaction, including uncommitted
+Channel references through the embedded `ChannelReferenceReadPort<C, T, E>`.
+Pricing binds its existing SeaORM connection, transaction and storage error
+at the native composition boundary; neither Channel reference trait imports
+an ORM. The owner uses the supplied connection or transaction, including uncommitted
 state visible to the caller. These reads do not lock Channel, and do not
 treat an inactive reference as public admission.
 

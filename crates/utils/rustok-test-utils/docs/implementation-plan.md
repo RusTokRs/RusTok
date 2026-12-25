@@ -2238,7 +2238,7 @@ for their own external completion evidence.
   RSA-2048 modulus size, rejects public SPKI/truncated DER as private input,
   and external JOSE invalid key format, public-only signing, modified
   signature and disallowed algorithm. No crypto/owner dependency added.
-- [ ] Verify exact added Translation and RSA cases in default/opt-in and
+- [x] Verify exact added Translation and RSA cases in default/opt-in and
   independent Cargo profiles plus selected real owner cases through scoped
   Actions. No workspace or full-host suite.
 
@@ -2256,17 +2256,141 @@ No production key storage/zeroization promise. Locked AWS-LC and
 jsonwebtoken crate source checksums verified for test APIs/error kinds.
 No dependency changes or local Rust tests.
 
-### Further slices (not yet claimed)
-- [ ] Reconcile public docs and actual exports, and publish exact CI evidence
-  per checked profile and all remaining limitations. Expand facilities only
-  when an owner-neutral missing capability has a demonstrated consumer need.
+The [Slice E public run 51800881478](https://github.com/RusTokRs/RusTok/actions/runs/51800881478)
+on `96456e94363fa681930d1bf64b44ce6d68100b4c` passed **186 Rust
+invocations**, zero failed or ignored, including thirteen workspace and
+thirteen independent Translation checks, two key-material and two external
+JWT checks, six separately resolved profiles, seven Python cases, and
+all-feature Clippy. The [selected Translation owner run 51800881437](https://github.com/RusTokRs/RusTok/actions/runs/51800881437)
+passed **3/3** exact cases on real job-local PostgreSQL: Taxonomy and Pages
+commit-order evidence and the Region registered-provider multi-replica
+scenario (including text bounds and exact progress after operational
+no-op). Each ran one test, zero failed or ignored. The [RSA/Auth run
+51800881444](https://github.com/RusTokRs/RusTok/actions/runs/51800881444)
+passed **6/6** exact cases (shared generic material, independent document,
+Auth private purpose composition, key reuse and rotation); zero failed or
+ignored. [Formatting](https://github.com/RusTokRs/RusTok/actions/runs/51800881472),
+[workflow quality](https://github.com/RusTokRs/RusTok/actions/runs/51800881433)
+and [ruleset](https://github.com/RusTokRs/RusTok/actions/runs/51800881406)
+passed. Slice E is closed for the tested opt-in contracts.
 
+### Final public boundary reconciliation
+
+- [x] Reconcile README, module documentation and CRATE_API with actual exports,
+  feature selections, typed fallible DB helpers, HTTP/GraphQL representation,
+  bounded lifecycle, in-memory recorder/typed calls, RSA and exact Translation
+  expectations. Keep the historical evidence labeled by actual revisions.
+- [x] Audit concrete schema dependencies in public source. Remove the remaining
+  detached SQLite field-generation schema helper from `db` and move its exact
+  owner-local setup to the only repository consumer's Payment/Order test
+  support, alongside its other schema composition. Add a generic blank-schema
+  regression and a public CI source guard against the retired owner helper.
+  No concrete native schema fixture, module/runtime dependency or owner key
+  purpose remains in the public utility.
+- [x] Verify the final boundary cleanup through exact public, disposable
+  PostgreSQL and selected Payment owner Actions. Record the final revision
+  and precise invocation counts (not distinct test counts).
+
+Final reconciliation base `9a6f80fbae72315ae8f9381ec6551388d2dc73ec`,
+refreshed `16694f696603f21470e24c9016e59cfc141d46af` with no overlapping
+paths. Pinned scoped rustfmt, locked no-deps Cargo metadata, seven Python
+architecture regressions, dependency and staged remediation gates,
+workflow YAML/Bash syntax, documentation-relative link destinations,
+public source scan and diff checks passed. No local Rust tests executed.
+No new dependencies or module production code were added.
+
+The [final public CI 51803436232](https://github.com/RusTokRs/RusTok/actions/runs/51803436232)
+on `a4e209c8ee79637ebc3028ade7f5a36c2b067614` passed **187 Rust
+invocations**, zero failed or ignored; the new generic blank-schema case
+executed and passed, and the retired native fixture source guard, all six
+independent Cargo profiles, seven Python architecture checks, formatting
+and all-feature Clippy passed. The [final job-local PostgreSQL run
+51803436323](https://github.com/RusTokRs/RusTok/actions/runs/51803436323)
+passed **13/13** (eleven fixture tests plus two serial blocked-acquisition
+tests). The [exact detached Payment owner run 51803436376](https://github.com/RusTokRs/RusTok/actions/runs/51803436376)
+passed the one previously selected real refund-list scenario with the
+relocated schema setup (one passed, zero failed or ignored).
+[Formatting](https://github.com/RusTokRs/RusTok/actions/runs/51803436326),
+[workflow quality](https://github.com/RusTokRs/RusTok/actions/runs/51803436269)
+and [ruleset](https://github.com/RusTokRs/RusTok/actions/runs/51803436294)
+passed on the same code revision. All 105 plan checklist items are closed
+for this scoped implementation and adversarial review. This final plan
+update is documentation only; runtime results refer to the tested code
+revisions below, not to the documentation commit.
+
+#### Scoped verification and deliberate limits
+
+| Scope | Verified code revision | Evidence |
+| --- | --- | --- |
+| Public SDK and independent consumer profiles, direct/default/strict/optional feature graph, redaction, error and concurrency contracts | `a4e209c8ee79637ebc3028ade7f5a36c2b067614` | [187 pass, 0 failed/ignored](https://github.com/RusTokRs/RusTok/actions/runs/51803436232) |
+| Child subprocess supervision, cancellation, output, EOF, sealed admission | `ca1738ce06a282fc1419d2908efcfb6389e7609a` | [14 pass](https://github.com/RusTokRs/RusTok/actions/runs/51797227349) |
+| Real PostgreSQL fixture ownership, cleanup, blocked CREATE and cancellation | `a4e209c8ee79637ebc3028ade7f5a36c2b067614` | [13 pass](https://github.com/RusTokRs/RusTok/actions/runs/51803436323) |
+| Detached Payment/Order owner schema compatibility | `a4e209c8ee79637ebc3028ade7f5a36c2b067614` | [1 exact pass](https://github.com/RusTokRs/RusTok/actions/runs/51803436376) |
+| Translation owner compatibility | `96456e94363fa681930d1bf64b44ce6d68100b4c` | [3 exact cases](https://github.com/RusTokRs/RusTok/actions/runs/51800881437) |
+| RSA/Auth fixture composition | `96456e94363fa681930d1bf64b44ce6d68100b4c` | [6 exact cases](https://github.com/RusTokRs/RusTok/actions/runs/51800881444) |
+| Event owner profile, actual commit/rollback, strict vs explicit fallback | `413a36be679e9680e0d01fa2495da841843ae79c` | [11 exact cases](https://github.com/RusTokRs/RusTok/actions/runs/51795803372) |
+| Explicit non-durable consumers | `091ab61fba8505c1db10d5b10466e72eb189250f` | [8 exact cases](https://github.com/RusTokRs/RusTok/actions/runs/51791533726) |
+| Strict production writer profile and composed Events publisher | `34a4fd20fbad8d8b835774eb3f84b229ac6f354c` | [4 exact cases and Flex/Taxonomy host compile](https://github.com/RusTokRs/RusTok/actions/runs/51780830841) |
+
+All these are successful invocations on the stated revisions (overlapping
+cases are not unique tests). The final boundary cleanup is verified above.
+No full workspace, all-host feature graph, external
+Iggy/Redis, production load or browser E2E verification is claimed.
+The SDK checkout recipe works for independently resolved Cargo projects;
+separate registry publication and foundational locale patch packaging are
+not part of this implementation. Historical feature-dependent direct Core
+`TransactionalEventBus::new` consumers are a separate cutover.
+Fixtures cannot create arbitrary owner schemas or new event-family runtime
+registration, replace host authentication, prove durability from in-memory
+recordings, guarantee cleanup after whole-process/runtime failure or
+uncoordinated external administrator interference, or preempt synchronous
+user callbacks that block the thread. External owner runtime completion,
+private-key copy handling and owner-specific validation and persistence
+remain caller responsibilities.
+
+
+## Follow-up: pinned Git-source consumer (2026-12-25)
+
+The original 105-item implementation and behavioral review remains complete.
+The separate distribution follow-up verifies use without an adjacent checkout
+or a consumer path dependency. Publication to a package registry is deliberately
+out of scope.
+
+- [x] Resolve an independent manifest from the public Git repository at one full
+  revision, using the same source for the two foundation locale patches; preserve
+  locked registry versions and reject local package substitutions.
+- [x] Document one-revision Git and path usage, the consumer-root patch
+  requirement, and concrete registry packaging blockers.
+- [ ] Execute the Git-only external consumer profile through the targeted public
+  boundary GitHub Actions workflow, confirm the resolved source identities,
+  owner-neutral package graph and all six exact runtime test invocations, and
+  record the tested revision and result.
+
+Local metadata resolved at `6bfbf550d36dcdf21e5e5d9b4eec353f75e6d93e` from a
+fresh Git dependency checkout outside the SDK workspace, including patched
+`fluent-bundle` and `fluent-syntax` and the SDK foundation. After refreshing
+main, the final workflow's manifest generator and graph checks also passed
+against `c5bc21e86f4056da229c8b696c2f178c350ce8c2`, followed by locked
+metadata resolution. The copied SDK lock
+is only a reproducible version seed: its path identities are translated to
+the one Git source and the independently resolved consumer lock is checked
+before tests. The new CI profile repeats the existing private-schema,
+typed request, response and strict event evidence with direct Core and Events
+contracts from the same Git revision. No Rust test execution is inferred
+from metadata. Local `cargo package --offline --no-verify -p rustok-test-utils`
+rejected the manifest because `rustok-api` has no version requirement. The
+other three direct foundation paths likewise omit versions. Enabling registry
+publication requires a coordinated foundation release and compatible locale
+distribution; neither version-only manifest edits nor a publish command are
+part of this follow-up.
 
 ## Verification
 
-Run in the agent's checkout. Record revision, features, command, executed
-count, skips and failures per step. A filter matching zero tests or an
-unavailable service leaves the corresponding check open.
+Run focused Rust checks through GitHub Actions at the exact tested checkout;
+local static metadata, formatting and boundary gates are separate evidence.
+Record revision, features, command, executed count, skips and failures per
+step. A filter matching zero tests or an unavailable service leaves the
+corresponding check open.
 
 | When | Scoped checks |
 | --- | --- |
@@ -2275,7 +2399,9 @@ unavailable service leaves the corresponding check open.
 | SQLite baseline | `cargo test --locked -p rustok-test-utils --lib test_setup_test_db -- --include-ignored`. After resolving the skip, require it in the ordinary run. |
 | Blog | `cargo test --locked -p rustok-blog --test post_edit_transport` |
 | Digital Keys | `cargo test --locked -p rustok-digital-key --lib bridge_router_bounds_receipt_and_delivery_to_the_authenticated_oauth_client` plus the new replay cases |
-| PostgreSQL fixture | `cargo test --locked -p rustok-test-utils --test postgres_fixture -- --ignored` on an explicitly disposable server only |
+| PostgreSQL fixture | `cargo test --locked -p rustok-test-utils --test postgres_fixture -- --ignored` and the serial `--test postgres_acquisition -- --ignored --test-threads=1` on an explicitly disposable job-local server only. |
+| Child process fixture | `cargo test --locked -p rustok-test-utils --lib postgres_fixture::child::tests::` in the targeted child-output workflow. |
+| Public adapter profile | Use `test-utils-public-boundary.yml` for separately resolved path and pinned Git consumers and exact default/opt-in Translation, RSA and Axum targets. |
 | Transaction evidence | `cargo test --locked -p rustok-outbox --test transactional_events_integration_test` in a separate invocation. Confirm the rejection case actually runs: `cargo test --locked -p rustok-outbox --no-default-features --test transactional_events_integration_test test_transactional_publish_rejects_non_transactional_transport -- --exact`. |
 
 Use `cargo metadata --locked --no-deps --format-version 1` to check every

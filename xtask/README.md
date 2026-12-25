@@ -454,6 +454,21 @@ Use `--dry-run` to inspect the exact test, dependency graph and disposable
 PostgreSQL requirements (`pg_trgm`). This does not test broker
 delivery, host middleware or remote projection providers.
 
+Use `cargo xtask module verify-scaffold --generated-selected-fba-public-projection-api-tests-only --postgres`
+for the actual selected **remote FBA** public projection composition. A
+supervised generated service on loopback owns one PostgreSQL database and
+the host Index/Search projections and Channel/settings own a second, with
+no generated owner table in the host. Record writes and exact owner reads
+use their distinct gRPC credentials. The real registered Index and Search
+listeners consume the same sealed persisted publication facts directly.
+The generated GraphQL and mounted JSON consumers check encrypted cursor
+continuations (tenant, Channel, locale and tamper boundaries), ranking,
+stale revisions and withdrawal, remote failure/restart and independent
+module allowance revocation. A disposable mounted title mutation must
+fail at its exact assertion. External PostgreSQL, selected gRPC service
+and explicit fixture policy/key material are visible in the dry run; this
+does not certify broker delivery or production host middleware.
+
 Use `cargo xtask module verify-scaffold --generated-remote-port-api-tests-only --postgres`
 for the portable generated RecordPort consumer bound through its real
 published gRPC client, using an independently acquired disposable PostgreSQL

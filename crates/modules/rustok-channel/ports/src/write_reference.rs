@@ -9,14 +9,14 @@ pub struct ChannelIdentity {
 
 #[cfg(feature = "embedded-write")]
 #[derive(Debug, thiserror::Error)]
-pub enum ChannelWriteReferenceError {
+pub enum ChannelWriteReferenceError<E> {
     #[error("{0}")]
     InvalidReference(String),
     /// The caller must roll back and retry its entire transaction.
     #[error("{0}")]
     RetryTransaction(String),
     #[error("Channel write reference storage failed")]
-    Storage(#[source] sea_orm::DbErr),
+    Storage(#[source] E),
 }
 
 /// Co-located Channel participation in another owner's write transaction.
@@ -29,11 +29,11 @@ pub enum ChannelWriteReferenceError {
 /// An unscoped write does not call this port.
 #[cfg(feature = "embedded-write")]
 #[async_trait::async_trait]
-pub trait ChannelWriteReferencePort: Send + Sync {
+pub trait ChannelWriteReferencePort<T: Sync, E: Send>: Send + Sync {
     async fn lock_channel_reference(
         &self,
-        transaction: &sea_orm::DatabaseTransaction,
+        transaction: &T,
         tenant_id: Uuid,
         selector: crate::ChannelSelection,
-    ) -> Result<ChannelIdentity, ChannelWriteReferenceError>;
+    ) -> Result<ChannelIdentity, ChannelWriteReferenceError<E>>;
 }

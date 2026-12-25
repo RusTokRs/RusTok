@@ -452,7 +452,7 @@ impl CatalogService {
     pub async fn project_channel_search_copy_in(
         &self,
         transaction: &DatabaseTransaction,
-        channel_owner: &dyn ChannelActiveIdentityTransactionReadPort,
+        channel_owner: &dyn ChannelActiveIdentityTransactionReadPort<sea_orm::DatabaseTransaction>,
         context: PortContext,
         product_id: Uuid,
         channel_id: Uuid,
@@ -473,7 +473,7 @@ impl CatalogService {
     /// This does not prove Product visibility or publication.
     pub async fn admit_channel_search_in<'tx>(
         transaction: &'tx DatabaseTransaction,
-        channel_owner: &dyn ChannelActiveIdentityTransactionReadPort,
+        channel_owner: &dyn ChannelActiveIdentityTransactionReadPort<sea_orm::DatabaseTransaction>,
         context: PortContext,
         channel_id: Uuid,
     ) -> Result<Option<ProductChannelSearchAdmission<'tx>>> {
@@ -593,7 +593,7 @@ impl CatalogService {
 /// Native specialization of the portable Product named-search contract.
 pub type NativeProductNamedSearchReadPort = dyn rustok_product_ports::ProductNamedSearchReadPort<
         Transaction = DatabaseTransaction,
-        ChannelOwner = dyn ChannelActiveIdentityTransactionReadPort,
+        ChannelOwner = dyn ChannelActiveIdentityTransactionReadPort<sea_orm::DatabaseTransaction>,
         StorageError = Error,
     >;
 
@@ -644,7 +644,7 @@ impl rustok_product_ports::ProductNamedSearchAdmissionPort
 #[async_trait]
 impl rustok_product_ports::ProductNamedSearchReadPort for CatalogService {
     type Transaction = DatabaseTransaction;
-    type ChannelOwner = dyn ChannelActiveIdentityTransactionReadPort;
+    type ChannelOwner = dyn ChannelActiveIdentityTransactionReadPort<sea_orm::DatabaseTransaction>;
     type StorageError = Error;
 
     async fn page_named_search_candidates_in(

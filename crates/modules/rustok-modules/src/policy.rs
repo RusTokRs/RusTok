@@ -124,6 +124,7 @@ pub enum ModuleEffectivePolicyDenialReason {
     UnknownModule,
     NotSelected,
     TenantDisabled,
+    TenantGrantDenied,
     ArtifactInstallationUnavailable,
     CapabilityPolicyUnavailable,
     ExecutorUnavailable,
@@ -148,6 +149,7 @@ impl From<ModuleEffectivePolicyDenialReason> for ModuleEffectivePolicyDenialReas
             ModuleEffectivePolicyDenialReason::UnknownModule => Self::UnknownModule,
             ModuleEffectivePolicyDenialReason::NotSelected => Self::NotSelected,
             ModuleEffectivePolicyDenialReason::TenantDisabled => Self::TenantDisabled,
+            ModuleEffectivePolicyDenialReason::TenantGrantDenied => Self::TenantGrantDenied,
             ModuleEffectivePolicyDenialReason::ArtifactInstallationUnavailable => {
                 Self::ArtifactInstallationUnavailable
             }
@@ -462,6 +464,8 @@ pub(crate) struct ModuleEffectivePolicyInstallationFact {
 
 #[derive(Clone, Debug, Error, PartialEq, Eq)]
 pub enum ModuleToggleValidationError {
+    #[error("the tenant has no grant for this native module")]
+    TenantGrantDenied,
     #[error("invalid module slug `{0}`")]
     InvalidModuleSlug(String),
     #[error("unknown module")]
@@ -557,6 +561,7 @@ pub(crate) struct ModuleEffectivePolicyQuery<'a> {
     catalog: &'a ModuleDefinitionCatalog,
     default_enabled: Vec<String>,
     tenant_overrides: Vec<TenantModuleOverride>,
+    denied_native: BTreeSet<String>,
     runtime_inputs: Vec<ModuleEffectivePolicyRuntimeInput>,
     co_requisites: Vec<ModuleEffectivePolicyCoRequisite>,
     maintenance: Option<ModuleEffectivePolicyMaintenanceInput>,
@@ -631,10 +636,16 @@ impl<'a> ModuleEffectivePolicyQuery<'a> {
             catalog,
             default_enabled: default_enabled.into_iter().collect(),
             tenant_overrides: tenant_overrides.into_iter().collect(),
+            denied_native: BTreeSet::new(),
             runtime_inputs: runtime_inputs.into_iter().collect(),
             co_requisites: Vec::new(),
             maintenance,
         }
+    }
+
+    pub(crate) fn with_grant_denials(mut self, denied_native: BTreeSet<String>) -> Self {
+        self.denied_native = denied_native;
+        self
     }
 
     pub(crate) fn with_corequisites(
@@ -693,11 +704,19 @@ impl<'a> ModuleEffectivePolicyQuery<'a> {
                 projection
             })
             .collect::<Vec<_>>();
+        let mut denied_native = self.denied_native;
+        denied_native.retain(|slug| {
+            self.catalog.get(slug).is_some_and(|definition| {
+                definition.kind == ModuleDefinitionKind::Optional
+                    && !matches!(definition.source, ModuleDefinitionSource::Artifact { .. })
+            })
+        });
         let policy_revision = effective_policy_revision(&EffectivePolicyRevisionInput {
             contract: "rustok.module_effective_policy.v3",
             catalog: self.catalog,
             default_enabled: &default_enabled,
             tenant_overrides: &tenant_overrides,
+            denied_native: &denied_native,
             runtime_inputs: &hashed_runtime_inputs,
             co_requisites: &co_requisites,
             // Preserve the canonical tenant-only v3 revision bytes (channel=null).
@@ -744,6 +763,13 @@ impl<'a> ModuleEffectivePolicyQuery<'a> {
         }
 
         let mut denial_reasons = BTreeMap::<String, Vec<ModuleEffectivePolicyDenialReason>>::new();
+        for slug in denied_native {
+            enabled.remove(&slug);
+            denial_reasons.insert(
+                slug,
+                vec![ModuleEffectivePolicyDenialReason::TenantGrantDenied],
+            );
+        }
         if let Some(maintenance) = maintenance.as_ref().filter(|input| input.active) {
             for definition in self.catalog.definitions() {
                 let affected = maintenance
@@ -1314,6 +1340,8 @@ struct EffectivePolicyRevisionInput<'a> {
     catalog: &'a ModuleDefinitionCatalog,
     default_enabled: &'a [String],
     tenant_overrides: &'a [TenantModuleOverride],
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    denied_native: &'a BTreeSet<String>,
     runtime_inputs: &'a [ModuleEffectivePolicyRuntimeInput],
     co_requisites: &'a [ModuleEffectivePolicyCoRequisite],
     // Reserved historical digest slot; always null.
@@ -1361,6 +1389,11 @@ fn effective_policy_revision(
     canonical.push(b'{');
     for (index, (key, segment)) in segments.iter().enumerate() {
         if index > 0 {
+            canonical.push(b',');
+        }
+        if *key == "maintenance" && !input.denied_native.is_empty() {
+            canonical.extend_from_slice(b"\"denied_native\":");
+            canonical.extend(canonical_json_bytes(input.denied_native).map_err(encode)?);
             canonical.push(b',');
         }
         canonical.extend(serde_json::to_vec(key).map_err(encode)?);

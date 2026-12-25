@@ -14,6 +14,7 @@ use crate::policy::{
     ModuleEffectivePolicyMaintenanceInput, ModuleEffectivePolicyQuery,
     ModuleEffectivePolicyRuntimeInput,
 };
+use crate::policy_revision_consumer::{TenantModulePolicyInputs, load_tenant_policy_inputs};
 use crate::recovery::{
     ModulePostHookRetryRequest, module_operation_recovery_plan, retry_failed_post_hook_operation,
 };
@@ -35,6 +36,7 @@ use crate::{
     artifact_settings::{self, ArtifactSettingsStoreError},
     execute_module_toggle,
 };
+use futures_util::future::BoxFuture;
 use rustok_api::{
     PortError, StaticModuleSettingsReader, StaticTenantModuleView, is_valid_module_slug,
 };
@@ -183,6 +185,24 @@ pub struct ModuleLifecycleSettingsResult {
     pub module_slug: String,
     pub enabled: bool,
     pub settings: serde_json::Value,
+    pub revision: u64,
+}
+
+/// Assignment is owned by Modules. Acting tenant identifies the Root principal,
+/// while context.tenant_id identifies the target of the module operation.
+#[derive(Clone, Debug)]
+pub struct NativeModuleGrantCommand {
+    pub acting_tenant_id: Uuid,
+    pub module_slug: String,
+    pub allowed: bool,
+    pub expected_revision: u64,
+    pub context: ModuleCommandContext,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NativeModuleGrant {
+    pub module_slug: String,
+    pub allowed: bool,
     pub revision: u64,
 }
 
@@ -663,6 +683,252 @@ impl<'a> ModuleLifecycleDbWriter<'a> {
         .await
     }
 
+    fn require_grantable_native(
+        &self,
+        slug: &str,
+    ) -> Result<Arc<ModuleDefinitionCatalog>, PortError> {
+        let catalog = self.definition_catalog().map_err(grant_unavailable)?;
+        let definition = catalog.get(slug).ok_or_else(|| {
+            PortError::not_found("modules.native_grant_module_not_found", "Unknown module")
+        })?;
+        if definition.kind != ModuleDefinitionKind::Optional
+            || matches!(definition.source, ModuleDefinitionSource::Artifact { .. })
+        {
+            return Err(PortError::validation(
+                "modules.native_grant_fixed",
+                "Only optional native modules support tenant assignment",
+            ));
+        }
+        Ok(catalog)
+    }
+
+    pub async fn native_module_grant(
+        &self,
+        tenant_id: Uuid,
+        slug: &str,
+    ) -> Result<NativeModuleGrant, PortError> {
+        self.require_grantable_native(slug)?;
+        let tx = crate::backend::begin_snapshot_transaction(&self.db)
+            .await
+            .map_err(grant_unavailable)?;
+        crate::backend::set_tenant_scope(&tx, tenant_id)
+            .await
+            .map_err(grant_unavailable)?;
+        let inputs = load_tenant_policy_inputs(&tx, tenant_id)
+            .await
+            .map_err(grant_unavailable)?;
+        let snapshot = StaticTenantLifecycleStore::snapshot(&tx, tenant_id, slug)
+            .await
+            .map_err(grant_unavailable)?;
+        tx.commit().await.map_err(grant_unavailable)?;
+        Ok(NativeModuleGrant {
+            module_slug: slug.to_string(),
+            allowed: !inputs.denied_native.contains(slug),
+            revision: snapshot.revision,
+        })
+    }
+
+    /// The supplied authority check fences the acting credential and membership.
+    /// The settlement check observes its deadline before committing or returning
+    /// a stored result. A retryable denial keeps the key bound to the same request.
+    pub async fn set_native_module_grant<A, F, S>(
+        &self,
+        command: NativeModuleGrantCommand,
+        authorize: F,
+        settle_authority: S,
+    ) -> Result<NativeModuleGrant, PortError>
+    where
+        F: for<'tx> FnOnce(
+            &'tx sea_orm::DatabaseTransaction,
+        ) -> BoxFuture<'tx, Result<A, PortError>>,
+        S: for<'tx> FnOnce(
+            &'tx sea_orm::DatabaseTransaction,
+            A,
+        ) -> BoxFuture<'tx, Result<(), PortError>>,
+    {
+        let tenant_id = command
+            .context
+            .tenant_id
+            .filter(|id| !id.is_nil())
+            .ok_or_else(|| {
+                PortError::validation(
+                    "modules.native_grant_tenant_invalid",
+                    "Target tenant is required",
+                )
+            })?;
+        if command.acting_tenant_id.is_nil() {
+            return Err(PortError::validation(
+                "modules.native_grant_actor_invalid",
+                "Acting tenant is required",
+            ));
+        }
+        command.context.validate().map_err(|error| {
+            PortError::validation("modules.native_grant_context_invalid", error.to_string())
+        })?;
+        let slug = &command.module_slug;
+        let admission = idempotency::admit(
+            &self.db,
+            idempotency::OwnerOperationScope::Tenant(tenant_id),
+            STATIC_LIFECYCLE_OWNER_SLUG,
+            &command.context.idempotency_key.to_string(),
+            "native_grant",
+            &(
+                command.acting_tenant_id,
+                command.context.actor_id,
+                slug,
+                command.allowed,
+                command.expected_revision,
+            ),
+        )
+        .await?;
+        let lease = match admission {
+            Admission::Run(lease) => lease,
+            replay => {
+                let tx = crate::backend::begin_fenced_transaction(&self.db)
+                    .await
+                    .map_err(grant_unavailable)?;
+                let authority = authorize(&tx).await?;
+                settle_authority(&tx, authority).await?;
+                tx.commit().await.map_err(grant_unavailable)?;
+                return match replay {
+                    Admission::Replay(value) => {
+                        serde_json::from_value(value).map_err(grant_unavailable)
+                    }
+                    Admission::ReplayError(error) => Err(error),
+                    Admission::Run(_) => unreachable!("new commands are handled above"),
+                };
+            }
+        };
+
+        let result = async {
+            let catalog = self.require_grantable_native(slug)?;
+            let runtime = self
+                .runtime_policy_inputs(&catalog, tenant_id)
+                .await
+                .map_err(grant_unavailable)?;
+            let tx = crate::backend::begin_fenced_transaction(&self.db)
+                .await
+                .map_err(grant_unavailable)?;
+            let result = async {
+                let authority = authorize(&tx).await?;
+                idempotency::lock_current(&tx, lease).await?;
+                crate::backend::set_tenant_scope(&tx, tenant_id)
+                    .await
+                    .map_err(grant_unavailable)?;
+                crate::settings_transition_fence::lock_and_check(&tx, tenant_id, slug)
+                    .await
+                    .map_err(grant_unavailable)?;
+                StaticTenantLifecycleStore::claim_without_reclaim(
+                    &tx,
+                    tenant_id,
+                    slug,
+                    command.expected_revision,
+                    lease.token,
+                )
+                .await
+                .map_err(|error| match error {
+                    StaticTenantLifecycleStoreError::RevisionConflict { .. } => {
+                        PortError::conflict(
+                            "modules.native_grant_revision_conflict",
+                            error.to_string(),
+                        )
+                    }
+                    _ => grant_unavailable(error),
+                })?;
+
+                let consumer = SeaOrmModulePolicyRevisionConsumer::new(self.db.clone());
+                let cursor_key = "module.lifecycle";
+                let cursor = consumer
+                    .lock_cursor_state_in_transaction(&tx, tenant_id, cursor_key)
+                    .await
+                    .map_err(grant_unavailable)?;
+                let mut inputs = load_tenant_policy_inputs(&tx, tenant_id)
+                    .await
+                    .map_err(grant_unavailable)?;
+                let mut revision = command.expected_revision;
+                if command.allowed == inputs.denied_native.contains(slug) {
+                    let previous = self
+                        .effective_policy_from_overrides(&catalog, inputs.clone(), &runtime)
+                        .await
+                        .map_err(grant_unavailable)?;
+                    if command.allowed {
+                        inputs.denied_native.remove(slug);
+                    } else {
+                        inputs.denied_native.insert(slug.clone());
+                    }
+                    let next = self
+                        .effective_policy_from_overrides(&catalog, inputs, &runtime)
+                        .await
+                        .map_err(grant_unavailable)?;
+                    let cursor = consumer
+                        .resync_if_current_in_transaction(
+                            &tx,
+                            tenant_id,
+                            cursor_key,
+                            &cursor,
+                            previous.policy_revision(),
+                        )
+                        .await
+                        .map_err(grant_unavailable)?;
+                    TenantModuleStateStore::persist_allowed(&tx, tenant_id, slug, command.allowed)
+                        .await
+                        .map_err(grant_unavailable)?;
+                    revision = StaticTenantLifecycleStore::advance_settings(
+                        &tx,
+                        tenant_id,
+                        slug,
+                        command.expected_revision,
+                        lease.token,
+                    )
+                    .await
+                    .map_err(grant_unavailable)?;
+                    let transition = ModulePolicyRevisionTransition {
+                        previous_revision: cursor.current_revision,
+                        next_revision: next.policy_revision().to_string(),
+                    };
+                    ModuleEffectivePolicyTransitionCoordinator::new(
+                        self.infrastructure.clone(),
+                        consumer,
+                    )
+                    .publish_and_advance(&tx, &command.context, cursor_key, &transition)
+                    .await
+                    .map_err(grant_unavailable)?;
+                }
+                StaticTenantLifecycleStore::release_settings(&tx, tenant_id, slug, lease.token)
+                    .await
+                    .map_err(grant_unavailable)?;
+                let result = NativeModuleGrant {
+                    module_slug: slug.clone(),
+                    allowed: command.allowed,
+                    revision,
+                };
+                idempotency::complete(&tx, lease, &result).await?;
+                settle_authority(&tx, authority).await?;
+                Ok::<_, PortError>(result)
+            }
+            .await;
+            match result {
+                Ok(result) => {
+                    tx.commit().await.map_err(grant_unavailable)?;
+                    Ok(result)
+                }
+                Err(error) => {
+                    tx.rollback().await.map_err(grant_unavailable)?;
+                    Err(error)
+                }
+            }
+        }
+        .await;
+        if let Err(error) = &result {
+            if error.retryable {
+                idempotency::release_retryable(&self.db, lease, error).await?;
+            } else {
+                idempotency::fail(&self.db, lease, error).await?;
+            }
+        }
+        result
+    }
+
     /// Applies trusted, normalized static-module settings through the same
     /// tenant/module aggregate used by enablement and recovery. This owner
     /// admits the request before claiming the aggregate, advances the revision
@@ -786,10 +1052,23 @@ impl<'a> ModuleLifecycleDbWriter<'a> {
             return Err(error);
         }
 
-        let current_override = match self.overrides(command.tenant_id).await {
-            Ok(overrides) => overrides
-                .into_iter()
-                .find(|override_state| override_state.module_slug == command.module_slug),
+        // The durable settings claim is still held. A grant command must
+        // acquire that same tenant/module aggregate before changing allowance.
+        let intent = load_tenant_policy_inputs(&self.db, command.tenant_id)
+            .await
+            .and_then(|state| {
+                if definition.kind == ModuleDefinitionKind::Optional
+                    && state.denied_native.contains(&command.module_slug)
+                {
+                    return Err(ModuleOperationStoreError::ModuleNotEnabled(
+                        command.module_slug.clone(),
+                    )
+                    .into());
+                }
+                Ok(override_enabled(&state.overrides, &command.module_slug))
+            });
+        let current_enabled = match intent {
+            Ok(enabled) => enabled,
             Err(error) => {
                 self.abandon_static_settings_operation(
                     lease,
@@ -801,7 +1080,6 @@ impl<'a> ModuleLifecycleDbWriter<'a> {
                 return Err(error);
             }
         };
-        let current_enabled = current_override.as_ref().map(|state| state.enabled);
         let current_settings = match self.settings(command.tenant_id, &command.module_slug).await {
             Ok(settings) => settings,
             Err(error) => {
@@ -1175,8 +1453,7 @@ impl<'a> ModuleLifecycleDbWriter<'a> {
         let transaction = crate::backend::begin_snapshot_transaction(&self.db)
             .await
             .map_err(database_error)?;
-        let overrides =
-            crate::policy_revision_consumer::load_tenant_overrides(&transaction, tenant_id).await?;
+        let overrides = load_tenant_policy_inputs(&transaction, tenant_id).await?;
         let revisions = self
             .static_lifecycle_snapshots_on(&transaction, tenant_id, module_slugs)
             .await?;
@@ -1494,13 +1771,15 @@ impl<'a> ModuleLifecycleDbWriter<'a> {
                     .await?,
             );
         }
+        let tenant = load_tenant_policy_inputs(&self.db, tenant_id).await?;
         ModuleEffectivePolicyQuery::new_with_context(
             &catalog,
             defaults,
-            self.overrides(tenant_id).await?,
+            tenant.overrides,
             inputs,
             maintenance,
         )
+        .with_grant_denials(tenant.denied_native)
         .with_corequisites(self.co_requisites.iter().cloned())
         .execute()
         .map_err(ModuleLifecycleDbWriterError::Policy)
@@ -1534,13 +1813,15 @@ impl<'a> ModuleLifecycleDbWriter<'a> {
     ) -> Result<ModuleEffectivePolicy, ModuleLifecycleDbWriterError> {
         let catalog = self.definition_catalog()?;
         let runtime_inputs = self.runtime_policy_inputs(&catalog, tenant_id).await?;
+        let tenant = load_tenant_policy_inputs(&self.db, tenant_id).await?;
         ModuleEffectivePolicyQuery::new_with_context(
             &catalog,
             self.default_enabled_modules.iter().cloned(),
-            self.overrides(tenant_id).await?,
+            tenant.overrides,
             runtime_inputs,
             maintenance,
         )
+        .with_grant_denials(tenant.denied_native)
         .with_corequisites(self.co_requisites.iter().cloned())
         .execute()
         .map_err(ModuleLifecycleDbWriterError::Policy)
@@ -1549,16 +1830,17 @@ impl<'a> ModuleLifecycleDbWriter<'a> {
     async fn effective_policy_from_overrides(
         &self,
         catalog: &ModuleDefinitionCatalog,
-        overrides: Vec<TenantModuleOverride>,
+        tenant: TenantModulePolicyInputs,
         runtime_inputs: &[ModuleEffectivePolicyRuntimeInput],
     ) -> Result<ModuleEffectivePolicy, ModuleLifecycleDbWriterError> {
         ModuleEffectivePolicyQuery::new_with_context(
             catalog,
             self.default_enabled_modules.iter().cloned(),
-            overrides,
+            tenant.overrides,
             runtime_inputs.iter().cloned(),
             None,
         )
+        .with_grant_denials(tenant.denied_native)
         .with_corequisites(self.co_requisites.iter().cloned())
         .execute()
         .map_err(ModuleLifecycleDbWriterError::Policy)
@@ -1567,16 +1849,17 @@ impl<'a> ModuleLifecycleDbWriter<'a> {
     async fn ordering_policy_from_overrides(
         &self,
         catalog: &ModuleDefinitionCatalog,
-        overrides: Vec<TenantModuleOverride>,
+        tenant: TenantModulePolicyInputs,
         runtime_inputs: &[ModuleEffectivePolicyRuntimeInput],
     ) -> Result<ModuleEffectivePolicy, ModuleLifecycleDbWriterError> {
         ModuleEffectivePolicyQuery::new_with_context(
             catalog,
             self.default_enabled_modules.iter().cloned(),
-            overrides,
+            tenant.overrides,
             runtime_inputs.iter().cloned(),
             None,
         )
+        .with_grant_denials(tenant.denied_native)
         .execute()
         .map_err(ModuleLifecycleDbWriterError::Policy)
     }
@@ -1705,8 +1988,8 @@ impl<'a> ModuleLifecycleDbWriter<'a> {
         ModuleLifecycleDbWriterError,
     > {
         let catalog = self.definition_catalog()?;
-        let overrides = self.overrides(tenant_id).await?;
-        let current_override_enabled = override_enabled(&overrides, module_slug);
+        let overrides = load_tenant_policy_inputs(&self.db, tenant_id).await?;
+        let current_override_enabled = override_enabled(&overrides.overrides, module_slug);
         let runtime_inputs = self.runtime_policy_inputs(&catalog, tenant_id).await?;
         let current_policy = self
             .effective_policy_from_overrides(&catalog, overrides, &runtime_inputs)
@@ -1752,8 +2035,8 @@ impl<'a> ModuleLifecycleDbWriter<'a> {
                 .cursor_state(tenant_id, "module.lifecycle")
                 .await;
             let catalog = self.definition_catalog()?;
-            let overrides = self.overrides(tenant_id).await?;
-            let previous_override_enabled = override_enabled(&overrides, module_slug);
+            let overrides = load_tenant_policy_inputs(&self.db, tenant_id).await?;
+            let previous_override_enabled = override_enabled(&overrides.overrides, module_slug);
             // Runtime evidence is resolved once and shared by every policy
             // projection in this context; resolving per projection would repeat
             // the installation/sandbox/security queries and could observe
@@ -1769,18 +2052,21 @@ impl<'a> ModuleLifecycleDbWriter<'a> {
             match requested_override_enabled {
                 Some(enabled) => {
                     if let Some(override_value) = next_overrides
+                        .overrides
                         .iter_mut()
                         .find(|value| value.module_slug == module_slug)
                     {
                         override_value.enabled = enabled;
                     } else {
-                        next_overrides.push(TenantModuleOverride {
+                        next_overrides.overrides.push(TenantModuleOverride {
                             module_slug: module_slug.to_string(),
                             enabled,
                         });
                     }
                 }
-                None => next_overrides.retain(|value| value.module_slug != module_slug),
+                None => next_overrides
+                    .overrides
+                    .retain(|value| value.module_slug != module_slug),
             }
             let next_policy = self
                 .effective_policy_from_overrides(&catalog, next_overrides, &runtime_inputs)
@@ -1864,6 +2150,7 @@ impl<'a> ModuleLifecycleDbWriter<'a> {
         Ok(Arc::clone(self.registry_catalog.get_or_init(|| catalog)))
     }
 
+    #[cfg(test)]
     async fn overrides(
         &self,
         tenant_id: Uuid,
@@ -1963,6 +2250,14 @@ fn validate_recovery_command(
         ))
     })?;
     Ok(())
+}
+
+fn grant_unavailable(error: impl std::fmt::Display) -> PortError {
+    tracing::warn!(%error, "Native module grant operation unavailable");
+    PortError::unavailable(
+        "modules.native_grant_unavailable",
+        "Native module grant operation unavailable",
+    )
 }
 
 fn override_enabled(overrides: &[TenantModuleOverride], module_slug: &str) -> Option<bool> {
@@ -2294,13 +2589,309 @@ mod tests {
         }
     }
 
+    fn allow_native_grant(
+        _: &sea_orm::DatabaseTransaction,
+    ) -> BoxFuture<'_, Result<(), PortError>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn settle_native_grant(
+        tx: &sea_orm::DatabaseTransaction,
+        (): (),
+    ) -> BoxFuture<'_, Result<(), PortError>> {
+        allow_native_grant(tx)
+    }
+
+    async fn verify_native_grant_revocation(db: DatabaseConnection, root: Uuid, customer: Uuid) {
+        use sea_orm_migration::SchemaManager;
+
+        let manager = SchemaManager::new(&db);
+        db.execute_unprepared(
+            "CREATE TABLE module_artifact_activation_locks (
+                scope_kind TEXT NOT NULL, scope_tenant_key TEXT NOT NULL, slug TEXT NOT NULL,
+                PRIMARY KEY (scope_kind, scope_tenant_key, slug)
+            )",
+        )
+        .await
+        .unwrap();
+        for migration in crate::migrations::migrations() {
+            if matches!(
+                migration.name(),
+                "m20250101_000060_create_tenant_modules"
+                    | "m20260722_000037_policy_revision_cursors"
+                    | "m20260902_000046_module_transition_and_retention_tables"
+                    | "m20261021_000054_static_lifecycle_claim_lease"
+                    | "m20261027_000080_policy_revision_cursor_sequences"
+                    | "m20261117_000093_settings_claim_fences"
+                    | "m20261127_000104_lifecycle_cursor_integrity"
+                    | "m20261127_000105_static_intent_authority_generation"
+            ) {
+                let tx = db.begin().await.unwrap();
+                migration.up(&SchemaManager::new(&tx)).await.unwrap();
+                tx.commit().await.unwrap();
+            }
+        }
+        let backend = SupportedBackend::new(db.get_database_backend()).unwrap();
+        for tenant_id in [root, customer] {
+            crate::recovery::apply_tenant_override_enabled(&db, tenant_id, "forum", Some(true))
+                .await
+                .unwrap();
+        }
+        let migration = crate::migrations::migrations()
+            .into_iter()
+            .find(|migration| migration.name() == "m20261225_000354_native_module_grants")
+            .unwrap();
+        migration.up(&manager).await.unwrap();
+
+        let registry = ModuleRegistry::new().register(SettingsTestModule);
+        let writer = ModuleLifecycleDbWriter::new(db.clone(), &registry, vec![]);
+        let observer = SeaOrmModulePolicyRevisionConsumer::new(db.clone());
+        let baseline = writer.effective_policy(root).await.unwrap();
+        let unaffected = writer.effective_policy(customer).await.unwrap();
+        assert!(baseline.contains("forum") && unaffected.contains("forum"));
+        let initial_generation = observer
+            .observe_static_intent_generation(root)
+            .await
+            .unwrap();
+        let customer_generation = observer
+            .observe_static_intent_generation(customer)
+            .await
+            .unwrap();
+
+        let command = NativeModuleGrantCommand {
+            acting_tenant_id: root,
+            module_slug: "forum".into(),
+            allowed: false,
+            expected_revision: 0,
+            context: ModuleCommandContext {
+                actor_id: Uuid::new_v4(),
+                tenant_id: Some(root),
+                trace_id: "native-grant-fixture".into(),
+                idempotency_key: Uuid::new_v4(),
+                correlation_id: Uuid::new_v4(),
+            },
+        };
+        let expired = writer
+            .set_native_module_grant(command.clone(), allow_native_grant, |_, ()| {
+                Box::pin(async {
+                    Err(PortError::forbidden(
+                        "tenant.root_authority_required",
+                        "Root session expired",
+                    )
+                    .with_retryable(true))
+                })
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(expired.kind, rustok_api::PortErrorKind::Forbidden);
+        let rolled_back = writer.native_module_grant(root, "forum").await.unwrap();
+        assert!(rolled_back.allowed);
+        assert_eq!(rolled_back.revision, 0);
+
+        let revoked = writer
+            .set_native_module_grant(command.clone(), allow_native_grant, settle_native_grant)
+            .await
+            .unwrap();
+        assert_eq!(revoked.revision, 1);
+        assert!(!revoked.allowed);
+        assert_eq!(
+            writer.native_module_grant(root, "forum").await.unwrap(),
+            revoked
+        );
+        let denied = writer.effective_policy(root).await.unwrap();
+        assert!(!denied.contains("forum"));
+        assert_ne!(denied.policy_revision(), baseline.policy_revision());
+        assert_eq!(writer.effective_policy(customer).await.unwrap(), unaffected);
+        assert!(
+            !rustok_api::is_tenant_module_enabled(&db, root, "forum")
+                .await
+                .unwrap()
+        );
+        assert!(
+            rustok_api::is_tenant_module_enabled(&db, customer, "forum")
+                .await
+                .unwrap()
+        );
+        assert_eq!(
+            writer.tenant_override_snapshots(root, 10).await.unwrap()[0].enabled,
+            Some(true),
+        );
+        assert_eq!(
+            observer
+                .observe_static_intent_generation(root)
+                .await
+                .unwrap(),
+            initial_generation + 1
+        );
+        assert_eq!(
+            observer
+                .observe_static_intent_generation(customer)
+                .await
+                .unwrap(),
+            customer_generation
+        );
+        let tx = db.begin().await.unwrap();
+        let checked = observer
+            .lock_and_resolve_static_policy_in_transaction(
+                &tx,
+                root,
+                "native_grant_fixture",
+                &registry,
+                vec![],
+            )
+            .await
+            .unwrap();
+        tx.rollback().await.unwrap();
+        assert_eq!(checked, denied);
+
+        let definition = writer.definition_catalog().unwrap();
+        assert!(matches!(
+            crate::lifecycle_transition_fence::claim(
+                &db,
+                root,
+                "forum",
+                definition.get("forum").unwrap(),
+                revoked.revision,
+                Uuid::new_v4(),
+                true,
+            )
+            .await,
+            Err(crate::lifecycle_transition_fence::LifecycleAdmissionError::GrantDenied)
+        ));
+        assert!(matches!(
+            writer
+                .update_static_normalized_settings(ModuleLifecycleSettingsCommand {
+                    tenant_id: root,
+                    module_slug: "forum".into(),
+                    settings: serde_json::json!({"value":1}),
+                    expected_revision: revoked.revision,
+                    expected_enabled: None,
+                    expected_settings: None,
+                    context: ModuleCommandContext {
+                        idempotency_key: Uuid::new_v4(),
+                        ..command.context.clone()
+                    },
+                })
+                .await,
+            Err(ModuleLifecycleDbWriterError::Settings(
+                ModuleOperationStoreError::ModuleNotEnabled(_)
+            ))
+        ));
+
+        let mut restore = command.clone();
+        restore.allowed = true;
+        assert!(
+            writer
+                .set_native_module_grant(restore.clone(), allow_native_grant, settle_native_grant)
+                .await
+                .is_err()
+        );
+        restore.context.idempotency_key = Uuid::new_v4();
+        assert!(
+            writer
+                .set_native_module_grant(restore.clone(), allow_native_grant, settle_native_grant)
+                .await
+                .is_err(),
+            "stale revision must conflict"
+        );
+        restore.context.idempotency_key = Uuid::new_v4();
+        restore.expected_revision = revoked.revision;
+        let restored = writer
+            .set_native_module_grant(restore, allow_native_grant, settle_native_grant)
+            .await
+            .unwrap();
+        assert_eq!(restored.revision, 2);
+        assert_eq!(writer.effective_policy(root).await.unwrap(), baseline);
+        assert_eq!(writer.effective_policy(customer).await.unwrap(), unaffected);
+        let denied = writer
+            .set_native_module_grant(
+                command.clone(),
+                |_| {
+                    Box::pin(async {
+                        Err(PortError::forbidden(
+                            "tenant.root_authority_required",
+                            "Root access revoked",
+                        ))
+                    })
+                },
+                settle_native_grant,
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(denied.kind, rustok_api::PortErrorKind::Forbidden);
+        assert_eq!(
+            writer
+                .set_native_module_grant(command, allow_native_grant, settle_native_grant)
+                .await
+                .unwrap(),
+            revoked
+        );
+        let count: i64 = db
+            .query_one_raw(Statement::from_string(
+                backend.db_backend(),
+                "SELECT COUNT(*) AS count FROM sys_events",
+            ))
+            .await
+            .unwrap()
+            .unwrap()
+            .try_get("", "count")
+            .unwrap();
+        assert_eq!(count, 2);
+    }
+
+    #[tokio::test]
+    async fn sqlite_native_grant_revocation_preserves_other_tenant_and_replays() {
+        let root = Uuid::new_v4();
+        let customer = Uuid::new_v4();
+        let db = crate::settings_claim::sqlite_settings_receipt_fixture(&[root, customer]).await;
+        verify_native_grant_revocation(db, root, customer).await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires RUSTOK_MODULES_TEST_DATABASE_URL and PostgreSQL schema creation privileges"]
+    async fn postgres_native_grant_revocation_preserves_other_tenant_and_replays() {
+        use sea_orm_migration::{MigrationTrait, SchemaManager};
+
+        let url = std::env::var("RUSTOK_MODULES_TEST_DATABASE_URL").unwrap();
+        let admin = sea_orm::Database::connect(&url).await.unwrap();
+        let schema = format!("native_grant_{}", Uuid::new_v4().simple());
+        admin
+            .execute_unprepared(&format!("CREATE SCHEMA {schema}"))
+            .await
+            .unwrap();
+        let mut options = sea_orm::ConnectOptions::new(url);
+        options.set_schema_search_path(&schema).max_connections(4);
+        let db = sea_orm::Database::connect(options).await.unwrap();
+        let root = Uuid::new_v4();
+        let customer = Uuid::new_v4();
+        db.execute_unprepared("CREATE TABLE tenants (id UUID PRIMARY KEY)")
+            .await
+            .unwrap();
+        db.execute_raw(Statement::from_sql_and_values(
+            sea_orm::DbBackend::Postgres,
+            "INSERT INTO tenants VALUES ($1), ($2)",
+            [root.into(), customer.into()],
+        ))
+        .await
+        .unwrap();
+        rustok_outbox::SysEventsMigration
+            .up(&SchemaManager::new(&db))
+            .await
+            .unwrap();
+        verify_native_grant_revocation(db, root, customer).await;
+        admin
+            .execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE"))
+            .await
+            .unwrap();
+    }
+
     #[tokio::test]
     async fn static_projection_skips_dormant_settings_before_limit_and_restores_them() {
         let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
         db.execute_unprepared(
             "CREATE TABLE tenants (id BLOB PRIMARY KEY NOT NULL);
              CREATE VIEW tenant_identity_keys AS SELECT id FROM tenants;
-             CREATE TABLE tenant_modules (tenant_id BLOB NOT NULL, module_slug TEXT NOT NULL,
+             CREATE TABLE tenant_modules (allowed BOOLEAN NOT NULL DEFAULT TRUE, tenant_id BLOB NOT NULL, module_slug TEXT NOT NULL,
                 enabled BOOLEAN, settings TEXT NOT NULL, PRIMARY KEY (tenant_id, module_slug));
              CREATE TABLE module_static_tenant_lifecycle (
                 tenant_id BLOB NOT NULL, module_slug TEXT NOT NULL, revision INTEGER NOT NULL,
@@ -2451,7 +3042,7 @@ mod tests {
             .await
             .unwrap();
         db.execute_unprepared(
-            "CREATE TABLE tenant_modules (tenant_id TEXT NOT NULL, module_slug TEXT NOT NULL, \
+            "CREATE TABLE tenant_modules (allowed BOOLEAN NOT NULL DEFAULT TRUE, tenant_id TEXT NOT NULL, module_slug TEXT NOT NULL, \
              enabled BOOLEAN NULL, settings TEXT NOT NULL, PRIMARY KEY (tenant_id, module_slug))",
         )
         .await
@@ -2600,7 +3191,7 @@ mod tests {
             .await
             .unwrap();
         db.execute_unprepared(
-            "CREATE TABLE tenant_modules (tenant_id TEXT NOT NULL, module_slug TEXT NOT NULL, \
+            "CREATE TABLE tenant_modules (allowed BOOLEAN NOT NULL DEFAULT TRUE, tenant_id TEXT NOT NULL, module_slug TEXT NOT NULL, \
              enabled BOOLEAN NULL, settings TEXT NOT NULL, PRIMARY KEY (tenant_id, module_slug))",
         )
         .await
@@ -2722,7 +3313,7 @@ mod tests {
         for sql in [
             "PRAGMA foreign_keys = ON",
             "CREATE TABLE tenants (id BLOB PRIMARY KEY NOT NULL); CREATE VIEW tenant_identity_keys AS SELECT id FROM tenants",
-            "CREATE TABLE tenant_modules (id BLOB PRIMARY KEY NOT NULL, tenant_id BLOB NOT NULL, module_slug TEXT NOT NULL, \
+            "CREATE TABLE tenant_modules (allowed BOOLEAN NOT NULL DEFAULT TRUE, id BLOB PRIMARY KEY NOT NULL, tenant_id BLOB NOT NULL, module_slug TEXT NOT NULL, \
              enabled BOOLEAN, settings TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, \
              UNIQUE (tenant_id, module_slug), FOREIGN KEY (tenant_id) REFERENCES tenants(id))",
             "CREATE TABLE module_static_tenant_lifecycle (tenant_id BLOB NOT NULL, module_slug TEXT NOT NULL, revision INTEGER NOT NULL, \
@@ -2759,10 +3350,12 @@ mod tests {
         let registry = ModuleRegistry::new().register(SettingsTestModule);
         let writer = ModuleLifecycleDbWriter::new(db.clone(), &registry, vec![]);
         for tenant_id in [native, text] {
+            let raw = r#"{"value":1.0,"nested":[-9223372036854775808,18446744073709551615]}"#;
+            let legacy: serde_json::Value = serde_json::from_str(raw).unwrap();
             let command = ModuleLifecycleSettingsCommand {
                 tenant_id,
                 module_slug: "forum".into(),
-                settings: serde_json::json!({"value": 1}),
+                settings: legacy.clone(),
                 context: ModuleCommandContext {
                     actor_id: Uuid::new_v4(),
                     tenant_id: Some(tenant_id),
@@ -2778,23 +3371,50 @@ mod tests {
                 .update_static_normalized_settings(command.clone())
                 .await
                 .unwrap();
+            let mut retry = command.clone();
+            retry.settings = rustok_settings::parse_settings_json(raw).unwrap();
             let replay = writer
-                .update_static_normalized_settings(command.clone())
+                .update_static_normalized_settings(retry)
                 .await
                 .unwrap();
             assert_eq!(saved, replay);
             assert_eq!(saved.revision, 1);
-            assert_eq!(saved.settings, serde_json::json!({"value": 1}));
+            assert_eq!(saved.settings, legacy);
+            assert_eq!(writer.settings(tenant_id, "forum").await.unwrap(), legacy);
+            assert!(
+                rustok_settings::parse_settings_json(r#"{"value":-9223372036854775809}"#).is_err()
+            );
             let mut next = command;
             next.expected_revision = 1;
             next.context.idempotency_key = Uuid::new_v4();
-            next.settings = serde_json::json!({"value": 2});
+            next.settings = rustok_settings::parse_settings_json(
+                r#"{"value":2,"limits":[9007199254740991.0,-9.223372036854775e+18]}"#,
+            )
+            .unwrap();
             let updated = writer
-                .update_static_normalized_settings(next)
+                .update_static_normalized_settings(next.clone())
                 .await
                 .unwrap();
             assert_eq!(updated.revision, 2);
-            assert_eq!(updated.settings, serde_json::json!({"value": 2}));
+            assert_eq!(
+                updated.settings["limits"][0].as_f64(),
+                Some(9007199254740991.0)
+            );
+            assert_eq!(
+                updated.settings["limits"][1].as_f64(),
+                Some(-9223372036854774784.0)
+            );
+            assert_eq!(
+                writer.settings(tenant_id, "forum").await.unwrap(),
+                updated.settings
+            );
+            assert_eq!(
+                writer
+                    .update_static_normalized_settings(next)
+                    .await
+                    .unwrap(),
+                updated
+            );
             let snapshot = writer
                 .static_lifecycle_snapshot(tenant_id, "forum")
                 .await

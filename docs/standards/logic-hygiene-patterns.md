@@ -610,6 +610,7 @@ without evidence of a failure is recorded separately below.
 | `P-OUTBOX-CAUSAL-EVIDENCE` | Product Index loaded the exact root event and actor from `sys_events`. Retention or selecting Iggy could leave its owner refresh ledger without causal proof. Persist the scope and actor with `record_refresh_cause_in_tx` in the transaction that publishes the root and captures the refresh targets. The refresh writer validates that record and calls `publish_contract_once_in_tx`. Detect source-store lookups with `rg -n 'SysEvents::find_by_id\|FROM sys_events' crates/modules/*/src/services`. Category: source of truth. Dimensions: side-effect completeness and recovery. | [Capture](../../crates/modules/rustok-product/src/services/write_transaction.rs), [Publication](../../crates/modules/rustok-product/src/services/index_refresh_publication.rs) |
 | `P-EVENT-PUBLISHER-CAPTURE` | Host extension providers could capture the bootstrap Outbox writer before Events resolved the deployment profile. Select the runtime with `build_event_runtime(&runtime_ctx).await?` before constructing providers or provisioning the initial tenant and SuperAdmin, and resolve publishers from its transport. Bootstrap uses the Tenant owner to commit the first tenant, locale, and `tenant.created` together. Blog tag commands, translation and conversion bridges take that publisher explicitly; listener registration uses the host runtime extension. A transaction-only helper must take the publisher beside the transaction when it records events. Forum mention and moderation writers also receive the selected publisher at composition. The Blog Comments audit worker receives it before claiming rows, and independent build and installer writers resolve it with `database_publisher(&db).await?`. Marketplace Seller command receipts and translation apply receive the publisher at composition. Both admin transports call the composed ports. Detect a write-path bypass with `rg -n -e OutboxEventWriter -e OutboxTransport::new crates/modules/rustok-forum/src`. Detect `rg -n 'build_event_runtime\|build_shared_runtime_extensions_with_host_providers' apps/server/src/services/app_runtime.rs`. Category: ownership; dimensions: initialization order and persistence consistency. | [Host bootstrap](../../apps/server/src/services/app_runtime.rs) |
 | `P-NATIVE-MODULE-ENABLEMENT` | Marketplace Seller native reads and commands checked tenant identity and permissions but skipped the module enablement gate enforced by GraphQL. Enforce the same policy before accessing the composed owner port. In the native adapter call `is_tenant_module_enabled(host.db(), tenant.id, slug).await?` and refuse a disabled module. Detect native routes that lack the shared gate with `rg -n 'is_tenant_module_enabled\|seller_runtime' crates/modules/rustok-marketplace-seller/admin/src/transport`. Category: authorization. Dimensions: admission and transport parity. | [Seller native admission](../../crates/modules/rustok-marketplace-seller/admin/src/transport/native_server_adapter.rs), [Shared policy](../../crates/libs/rustok-api/src/runtime.rs) |
+| `P-MODULE-GRANT-ADMISSION` | Several native adapters used a shared explicit-enable check, and the host GraphQL and REST guards consumed a local TTL policy. An explicit enabled row or a warm cache could otherwise authorize a request after a tenant's grant was revoked. Include `allowed` in the exact-tenant SQL fallback, use the live Modules policy at request admission, and fence commit-time consumers with the tenant policy cursor. Detect older authorization readers with `rg -n 'is_enabled_cached|is_tenant_module_enabled' apps/server/src/guards crates/libs/rustok-api/src/runtime.rs`. Category: authorization. Dimensions: tenant scope and freshness. | [Runtime check](../../crates/libs/rustok-api/src/runtime.rs), [REST gate](../../apps/server/src/guards/module.rs), [Lifecycle policy owner](../../crates/modules/rustok-modules/src/policy_revision_consumer.rs) |
 | `P-NATIVE-REQUEST-OWNER-SCOPE` | A Leptos Profiles server function used the ambient cookie-backed AuthContext for a delayed follow, avatar, locale or private-profile request without binding the request to the user and tenant captured by the initiating UI. A request dispatched after an account or tenant switch could execute under the new ambient identity. Include the expected actor ID and tenant slug in the server-function envelope and compare both with the current AuthContext and TenantContext before reading private state or writing; client auth-generation checks are supplemental, never authorization. Bind mutation receipts to the requested target, desired state and positive revision. Detect with `rg -n 'profiles_storefront_follow_native\|avatar_owner\|profiles_storefront_locale_native' crates/modules/rustok-profiles/storefront/src/transport/native_server_adapter.rs`. Category: native authorization and identity. Dimensions: TOCTOU, tenant isolation, and transport receipt integrity. | [Native owner checks](../../crates/modules/rustok-profiles/storefront/src/transport/native_server_adapter.rs), [Transport facade](../../crates/modules/rustok-profiles/storefront/src/transport.rs) |
 | `P-OUTBOX-OWNER-TRANSACTION-ISOLATION` | The Forum moderation transaction used Serializable and the PostgreSQL Outbox clock rejected its event insert. Publish in a Read Committed owner transaction. Protect the decision with `SELECT ... FOR UPDATE` on the verified parent, subject and revision, then compare the reviewed revision before applying the effect. Detect with `rg -n -e 'IsolationLevel::Serializable' -e 'requires READ COMMITTED' crates/modules/rustok-forum crates/libs/rustok-outbox-storage`. Category: persistence. Dimensions: atomicity and concurrency. | [Forum moderation](../../crates/modules/rustok-forum/src/moderation_subject.rs), [Outbox SQL guards](../../crates/libs/rustok-outbox-storage/src/migration.rs) |
 | `P-OUTBOX-REPORT-SOURCE` | Order dashboard SQL counted `order.placed` in `sys_events`. Retaining deliveries changed business totals, and the standalone Iggy profile could place orders with no corresponding Outbox row. Read the owner snapshot with `FROM orders WHERE tenant_id = $1` and derive period buckets from `created_at`. Detect `rg -n 'FROM sys_events' crates/modules/*/src/analytics.rs`. Category: source of truth; dimensions: retention and calculation integrity. | [Order analytics](../../crates/modules/rustok-order/src/analytics.rs) |
@@ -4381,6 +4382,10 @@ and [regional fallback regression](../../crates/ui/rustok-ui-i18n/tests/structur
   `i64::MIN`, after which the integer schema accepted it. Preserve and check
   the original number token before width validation. Reconcile any stored
   float-form integers and the original receipt identity before cutover.
+  Distribution also converted TOML to JSON before admitting Settings schemas.
+  TOML `nan` and infinite bounds became JSON null and were read as absent
+  bounds. The generic JSON value visitor also replaced non-finite numbers
+  inside TOML defaults with null.
 - **Remediation:** Preserve the owner's numeric domain throughout the write path.
   Compare integer values without casting them to floating point; if a bound is
   represented as a finite float, compare against its mathematical ceiling or
@@ -4388,10 +4393,18 @@ and [regional fallback regression](../../crates/ui/rustok-ui-i18n/tests/structur
   exact representation of every integer. For browser JSON editing, use a
   lossless parser/serializer, including every structured-field editor that
   rewrites the document. Use an exact bound type when the contract requires it.
+  Deserialize schema bounds directly from the source format so the owner can
+  check finiteness. When reading defaults and options into JSON values, reject
+  non-finite input at every depth before constructing a JSON number.
+  Use the shared parser for raw module settings, including the expected CAS
+  snapshot and nested UI fields. Keep the owner's decoded number identity for
+  persisted values and exact replay.
 
 ```rust
 // An integer upper bound check against an already represented finite f64.
 let exceeds = integer_value > max_bound.floor() as i128;
+// At document ingress, before schema validation and receipt admission.
+let settings = rustok_settings::parse_settings_json(raw)?;
 ```
 
 ```ts
@@ -4405,6 +4418,8 @@ own document contract.
 
 Detection: `rg -n 'as_f64\(\)|JSON\.parse\(|JSON\.stringify\(' crates/libs/rustok-settings/src/lib.rs apps/next-admin/src/features/modules/components`;
 inspect numeric values and whether the parsed document is ever written back.
+For manifest admission, run `rg -n 'serde_json::to_value|try_into' crates/modules/rustok-distribution/src/static_settings.rs`
+and check that decoding preserves TOML numbers until schema validation.
 
 ## P-THISERROR-SOURCE-FIELD-COLLISION — Avoid String fields named source in thiserror types
 

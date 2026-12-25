@@ -363,7 +363,7 @@ impl PageService {
         else {
             return Ok(None);
         };
-        if module.enabled == Some(false) {
+        if !module.allowed || module.enabled == Some(false) {
             return Ok(None);
         }
         configured_storefront_page_id(&module.settings, legacy_setting)

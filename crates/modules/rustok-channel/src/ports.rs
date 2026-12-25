@@ -400,8 +400,14 @@ impl ActiveChannelSelectionPort for crate::ChannelService {
 pub fn in_process_channel_reference_runtime(
     db: sea_orm::DatabaseConnection,
 ) -> (
-    std::sync::Arc<dyn ChannelReferenceReadPort>,
-    std::sync::Arc<dyn ChannelWriteReferencePort>,
+    std::sync::Arc<
+        dyn ChannelReferenceReadPort<
+                sea_orm::DatabaseConnection,
+                sea_orm::DatabaseTransaction,
+                sea_orm::DbErr,
+            >,
+    >,
+    std::sync::Arc<dyn ChannelWriteReferencePort<sea_orm::DatabaseTransaction, sea_orm::DbErr>>,
     std::sync::Arc<dyn ActiveChannelSelectionPort>,
 ) {
     (
@@ -411,20 +417,36 @@ pub fn in_process_channel_reference_runtime(
     )
 }
 
-pub fn in_process_channel_reference_read_port() -> std::sync::Arc<dyn ChannelReferenceReadPort> {
+pub fn in_process_channel_reference_read_port() -> std::sync::Arc<
+    dyn ChannelReferenceReadPort<
+            sea_orm::DatabaseConnection,
+            sea_orm::DatabaseTransaction,
+            sea_orm::DbErr,
+        >,
+> {
     std::sync::Arc::new(EmbeddedChannelReferenceRead)
 }
 
 struct EmbeddedChannelReferenceRead;
 
 #[async_trait]
-impl ChannelReferenceReadPort for EmbeddedChannelReferenceRead {
+impl
+    ChannelReferenceReadPort<
+        sea_orm::DatabaseConnection,
+        sea_orm::DatabaseTransaction,
+        sea_orm::DbErr,
+    > for EmbeddedChannelReferenceRead
+{
     async fn read_channel_reference(
         &self,
-        connection: ChannelReferenceConnection<'_>,
+        connection: ChannelReferenceConnection<
+            '_,
+            sea_orm::DatabaseConnection,
+            sea_orm::DatabaseTransaction,
+        >,
         tenant_id: Uuid,
         selector: ChannelSelection,
-    ) -> Result<ChannelIdentity, ChannelReferenceReadError> {
+    ) -> Result<ChannelIdentity, ChannelReferenceReadError<sea_orm::DbErr>> {
         use crate::{ChannelError, ChannelService};
 
         let (id, slug) = match &selector {
@@ -460,20 +482,23 @@ impl ChannelReferenceReadPort for EmbeddedChannelReferenceRead {
 }
 
 /// Embedded Channel participant in a caller-owned database transaction.
-pub fn in_process_channel_write_reference_port() -> std::sync::Arc<dyn ChannelWriteReferencePort> {
+pub fn in_process_channel_write_reference_port()
+-> std::sync::Arc<dyn ChannelWriteReferencePort<sea_orm::DatabaseTransaction, sea_orm::DbErr>> {
     std::sync::Arc::new(EmbeddedChannelWriteReference)
 }
 
 struct EmbeddedChannelWriteReference;
 
 #[async_trait]
-impl ChannelWriteReferencePort for EmbeddedChannelWriteReference {
+impl ChannelWriteReferencePort<sea_orm::DatabaseTransaction, sea_orm::DbErr>
+    for EmbeddedChannelWriteReference
+{
     async fn lock_channel_reference(
         &self,
         transaction: &sea_orm::DatabaseTransaction,
         tenant_id: Uuid,
         selector: ChannelSelection,
-    ) -> Result<ChannelIdentity, ChannelWriteReferenceError> {
+    ) -> Result<ChannelIdentity, ChannelWriteReferenceError<sea_orm::DbErr>> {
         use crate::ChannelError;
 
         let (id, slug) = match &selector {

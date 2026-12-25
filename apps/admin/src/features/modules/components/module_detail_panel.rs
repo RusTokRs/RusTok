@@ -56,7 +56,10 @@ fn LocalizedShopUrlsEditor(
         if value.trim().is_empty() {
             return Some(Map::new());
         }
-        serde_json::from_str(value).ok()
+        match rustok_settings::parse_settings_json(value).ok()? {
+            Value::Object(object) => Some(object),
+            _ => None,
+        }
     }
 
     let auth = use_auth();

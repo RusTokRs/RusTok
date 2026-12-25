@@ -6,31 +6,22 @@ use axum::{
     response::Response,
     routing::post,
 };
-use rustok_api::{AuthContext, AuthPrincipalContext};
+use rustok_api::{
+    AuthContext, AuthPrincipalContext,
+    module_marketplace::{
+        ArtifactAdmissionConfirmation, ArtifactAdmissionPreviewRequest,
+        ArtifactAdmissionPreviewView, ArtifactAdmissionReceiptView,
+    },
+};
 use rustok_web::json_response;
-use serde::Deserialize;
-use utoipa::ToSchema;
 
 use crate::{
     error::{Error, Result},
     extractors::tenant::CurrentTenant,
-    services::{
-        artifact_initial_admission::{
-            self, ArtifactAdmissionConfirmation, ArtifactAdmissionPreviewView,
-            ArtifactAdmissionReceiptView,
-        },
-        server_runtime_context::ServerRuntimeContext,
-    },
+    services::{artifact_initial_admission, server_runtime_context::ServerRuntimeContext},
 };
 
 const MAX_BODY_BYTES: usize = 8 * 1024;
-
-#[derive(Debug, Deserialize, ToSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ArtifactAdmissionPreviewRequest {
-    pub slug: String,
-    pub version: String,
-}
 
 #[utoipa::path(
     post,
