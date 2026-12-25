@@ -277,8 +277,15 @@ manual input for the independent Next production home/Blog/Forum fixture smoke;
 main pushes limited to the workflow or that smoke harness run only the demo job.
 Neither runs the broad matrix or admits deployed runtime evidence.
 [Tenant Isolation Smoke](../../.github/workflows/tenant-isolation-smoke.yml)
-uses the existing Rust-host reusable suite manually or at 06:07 UTC. Required
-repository ruleset and migration-approval evaluators are unchanged.
+uses the existing Rust-host reusable suite manually or at 06:07 UTC.
+[Xtask Browser Profile](../../.github/workflows/xtask-browser-profile.yml)
+uses the same reusable fixture lifecycle with a separate explicit Core
+embedded Admin authentication case. It first verifies its exact CLI plan,
+then builds only the selected Core host and Leptos Admin, starts the
+job-local PostgreSQL/host and runs one named real-login browser case. The
+broad Rust-host suite remains a separate scheduled/manual workflow;
+no installed production release is implied. Required repository ruleset and
+migration-approval evaluators are unchanged.
 Dependency-specific checks on manifest/lockfile changes, release workflows,
 and required repository approval evaluators retain their own triggers.
 

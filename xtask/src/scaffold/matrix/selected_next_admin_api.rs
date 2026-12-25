@@ -10,11 +10,12 @@ const CASE: &str = "postgres_selected_next_admin_graphql_client";
 const SCRIPT: &str = include_str!("selected_next_admin_client.mjs.in");
 const SOURCE: &str = include_str!("selected_next_admin_fixture.rs.in");
 const BRIDGE: &str = include_str!("selected_next_admin_bridge.rs.in");
+pub(super) const SERVER: &str = include_str!("selected_next_http_server.rs.in");
 const NEXT: &str = "apps/next-admin";
 const TRANSPORT: &str = "packages/scaffold-matrix-fba-projection-api/src/transport.ts";
 const FAILURE: &str = "generated Next actual owner title";
 const WRONG: &str = "wrong generated Next title";
-const ROOT_DEPS: &[&str] = &["@apollo/client", "graphql", "rxjs"];
+pub(super) const ROOT_DEPS: &[&str] = &["@apollo/client", "graphql", "rxjs"];
 
 fn args(manifest: &str) -> Vec<&str> {
     vec![
@@ -62,7 +63,7 @@ pub(super) fn preview(offline: bool, postgres: bool) -> Value {
 // The real host lock is the dependency authority. Include only top-level
 // mandatory npm edges and required peers; reject a nested/optional shape
 // instead of approximating a newer dependency resolution.
-fn focused_lock(lock: &Value) -> Result<(Value, Value)> {
+pub(super) fn focused_lock(lock: &Value) -> Result<(Value, Value)> {
     let original = lock["packages"]
         .as_object()
         .context("Missing Next npm lock packages")?;
@@ -126,8 +127,13 @@ fn focused_lock(lock: &Value) -> Result<(Value, Value)> {
 }
 
 impl Matrix {
-    fn install_next_client_deps(&self, scratch: &Path) -> Result<()> {
-        let host = self.source.join(NEXT);
+    pub(super) fn install_next_client_deps(
+        &self,
+        scratch: &Path,
+        host_path: &str,
+        script: &str,
+    ) -> Result<()> {
+        let host = self.source.join(host_path);
         let install = scratch.join("node-client");
         fs::create_dir(&install)?;
         let lock: Value = serde_json::from_slice(&fs::read(host.join("package-lock.json"))?)?;
@@ -161,14 +167,14 @@ impl Matrix {
             String::from_utf8_lossy(&out.stderr)
         );
         fs::rename(install.join("node_modules"), host.join("node_modules"))?;
-        fs::write(host.join("scaffold-next-api-client.mjs"), SCRIPT)?;
-        println!("Installed only locked Next Admin Apollo transport dependency closure.");
+        fs::write(host.join("scaffold-next-api-client.mjs"), script)?;
+        println!("Installed only locked Next Apollo transport dependency closure.");
         Ok(())
     }
 
     pub(super) fn generated_selected_next_admin_api_tests(&self, scratch: &Path) -> Result<()> {
         self.generate_with_matching_previews(admin::FIXTURE)?;
-        self.install_next_client_deps(scratch)?;
+        self.install_next_client_deps(scratch, NEXT, SCRIPT)?;
         let harness = scratch.join("selected-next-admin");
         fs::create_dir_all(harness.join("tests/support"))?;
         fs::create_dir(harness.join("src"))?;
@@ -177,6 +183,7 @@ impl Matrix {
         fs::write(harness.join("tests/support/admin.rs"), admin::SUPPORT)?;
         fs::write(harness.join("tests/support/wire.rs"), admin::WIRE)?;
         fs::write(harness.join("tests/support/bridge.rs"), BRIDGE)?;
+        fs::write(harness.join("tests/support/server.rs"), SERVER)?;
         let workspace: Toml = toml::from_str(&fs::read_to_string(self.source.join("Cargo.toml"))?)?;
         fs::write(harness.join("Cargo.toml"), admin::manifest(&workspace)?)?;
         fs::copy(self.source.join("Cargo.lock"), harness.join("Cargo.lock"))?;
@@ -257,5 +264,6 @@ mod tests {
         assert_eq!(plan["positive"], plan["negative"]["command"]);
         syn::parse_file(SOURCE).unwrap();
         syn::parse_file(BRIDGE).unwrap();
+        syn::parse_file(SERVER).unwrap();
     }
 }

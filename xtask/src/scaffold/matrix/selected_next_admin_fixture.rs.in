@@ -30,7 +30,7 @@ async fn contract(owner: PostgresDatabase, host_db: PostgresDatabase) {
     ready(&service, &actor).await;
     let host = composition(&host_db);
     let bridge = Bridge::new(schema(host.clone()), actor.clone(), foreign);
-    let (server, url) = Server::start(bridge.clone()).await;
+    let (server, url) = Server::start(routes(bridge.clone())).await;
     let mut command = Command::new("node");
     command
         .current_dir(concat!(
