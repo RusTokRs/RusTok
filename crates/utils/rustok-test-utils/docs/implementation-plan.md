@@ -1642,7 +1642,7 @@ separate cutover work.
   consumer in the public boundary workflow; test both strict constructors
   in a feature-unified graph and the non-durable constructor positive
   witness. Retain the six external Cargo profile checks.
-- [ ] Record exact public/owner CI evidence, including targeted representative
+- [x] Record exact public/owner CI evidence, including targeted representative
   cases for the migrated Commerce, Commerce Admin, Distribution, Payment,
   Pricing, Pricing Admin, Product and Migrations consumers. Order and Pages
   are included in the existing owner profile. Host source paths and all
@@ -1668,8 +1668,8 @@ the two Pricing Admin fixture dependencies, and select the Ecommerce
 owner runtime features solely through Migrations dev dependencies.
 The fixture also explicitly composes the current Order native Flex
 runtime instead of a bare service. No shared test-utility dependency
-or normal runtime graph is widened. The final checkbox remains open
-pending the focused retry.
+or normal runtime graph is widened. That initial run left the final checkbox
+open pending the focused retry.
 Initial workflow quality and ruleset checks passed; repository-wide
 [formatting](https://github.com/RusTokRs/RusTok/actions/runs/51767256395)
 failed only on unrelated concurrent `rustok-modules/src/settings.rs`
@@ -1690,11 +1690,35 @@ inventory now explicitly excludes that published PostgreSQL-only step.
 The selected Order lifecycle case instead uses the production checkout
 composition in a uniquely owned PostgreSQL database, with actual tenant
 and customer rows and the step runner; no migration DDL is changed.
-The final verification remains pending the retry; the other SQLite service
-smokes are not claimed. Base `9a738486497267f9f71ed68f99ccec5b19b70849`:
+At that revision, final verification remained pending the retry; the other
+SQLite service smokes are not claimed. Base `9a738486497267f9f71ed68f99ccec5b19b70849`:
 pinned scoped rustfmt, locked no-deps metadata, the architecture guard,
 seven Python guard regressions, remediation gates and workflow YAML/shell
 syntax passed. No local Rust tests were run.
+
+The [final exact retry 51771612276](https://github.com/RusTokRs/RusTok/actions/runs/51771612276)
+on `6e4ce4b0cd955755230b5df6b9b5839fc38551c3` passed all eight
+representative cases (Commerce, Commerce Admin SSR, Distribution, Payment,
+Pricing, Pricing Admin SSR, Product, and Migrations), each with exactly
+one passed, zero failed, and zero ignored. All eight passed the runtime
+graph rejection and explicit dev feature checks before executing the selected
+test. The Migrations [PostgreSQL job](https://github.com/RusTokRs/RusTok/actions/runs/51771612276/job/160050059406)
+applied the real checkout composition on its isolated database and executed
+the complete Order lifecycle with `--exact --ignored` (one passed, zero
+failed, zero ignored, nine filtered out). The active Commerce Admin SSR
+job executed one actual lifecycle test. Workflow Quality
+[passed](https://github.com/RusTokRs/RusTok/actions/runs/51771612020);
+the separate repository-wide [formatting](https://github.com/RusTokRs/RusTok/actions/runs/51771612155)
+and [ruleset](https://github.com/RusTokRs/RusTok/actions/runs/51771612067)
+runs were cancelled (not success evidence). Scoped pinned formatting and
+the earlier exact public checks remain verified.
+
+Final scoped evidence: 126 public Rust cases + 11 owner event invocations
++ 8 representative cases = 145 successful test invocations across the
+three identified revisions/runs, with no failures or ignored tests in those
+successful runs. Earlier partial consumer runs are historical evidence and
+are not counted again. All eight representative runtime graph guards passed.
+No full host, nonselected owner/SQLite, or local Rust suites are claimed.
 
 This removes hidden fallback from the public utility while preserving the
 behavior of explicitly migrated older tests. It does not claim global
