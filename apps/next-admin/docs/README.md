@@ -379,8 +379,10 @@ projection, rejects incomplete or ambiguous chunks, and forwards the original
 directives only after owner confirmation. The
 [focused logout workflow](../../../.github/workflows/next-admin-logout-cookie.yml)
 checks the staging boundary against the locked Next classes and repeats the
-single real browser case. Runtime confirmation remains pending; the rest of
-the suite remains authored but unverified here.
+single real browser case. [Run 51847889524](https://github.com/RusTokRs/RusTok/actions/runs/51847889524)
+on `720cc903f4584cc383515c38ded80a48f8b9bf3c` passed both targeted cookie
+staging tests and the scoped lint. The real Next browser rerun remains
+pending; the rest of the suite remains authored but unverified here.
 These scenarios use one owner instance and do not cover cross-replica timing,
 a refresh response arriving after logout, or failure during local cookie cleanup.
 

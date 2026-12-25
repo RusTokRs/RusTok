@@ -265,8 +265,13 @@ passed all three planner tests and CLI refusals on
 logout after both recovered reads but did not confirm the exit. The
 [Next Admin owner notes](../../apps/next-admin/docs/README.md#two-tab-session-regression)
 and [focused logout workflow](../../.github/workflows/next-admin-logout-cookie.yml)
-track the raw cookie staging correction and exact rerun. Mounted Next runtime
-acceptance remains open. This is one
+track the raw cookie staging correction and exact rerun. [Run 51847889524](https://github.com/RusTokRs/RusTok/actions/runs/51847889524)
+passed two targeted cookie staging cases against locked Next classes and
+scoped lint on `720cc903f4584cc383515c38ded80a48f8b9bf3c`; mounted Next
+runtime acceptance remains open. The independent Leptos job in
+[run 51843452665](https://github.com/RusTokRs/RusTok/actions/runs/51843452665)
+completed one passing Chromium case with zero failures/skips on
+`77ac965fbf536cf285c274aa5ae4dc6e58fadf0d`. This is one
 live development-server fixture, not a release-built Next artifact, generalized
 browser matrix, cross-replica Auth, or proof of omitted frontend packages.
 [Module Plan 51834828152](https://github.com/RusTokRs/RusTok/actions/runs/51834828152),
