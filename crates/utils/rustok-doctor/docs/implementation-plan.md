@@ -5661,6 +5661,34 @@ including compilation. Automatic Rust Formatting and Repository Ruleset
 Contract passed. No full package/workspace tests, Clippy, local build
 or external analyzer was manually initiated.
 
+### D09: bound Cargo physical-record buffer capacity — 2026-12-25
+
+Input main `6bfbf550d36dcdf21e5e5d9b4eec353f75e6d93e`.
+Cargo JSONL capture already limited physical records and total input,
+but generic vector growth could request excess capacity and retained the
+additional overflow probe byte. Read buffered chunks into the reusable
+record vector with fallible exact reservations capped at the active
+limit. Consume at most one extra byte for overflow detection without
+retaining it. Preserve newline framing, exact-size unterminated final
+records, ignored/blank record accounting, error priority, complete
+capture validation and all retained evidence limits. This bounds
+requested capacity, not measured RSS or throughput.
+
+**Verification:** [Doctor Focused Tests run 51805760357](https://github.com/RusTokRs/RusTok/actions/runs/51805760357)
+(job 160159063995) on `c527a975808833cde87b7e82c378e6b051ca0cb2`
+passed Doctor formatting and exactly three tests with zero failures:
+`compiler::tests::cargo_record_buffer_caps_growth_and_does_not_retain_probe_byte`,
+`compiler::tests::cargo_import_caps_total_bytes_and_physical_records`,
+and `cargo_diagnostics_reject_oversized_records_before_writing_reports`.
+The new chunked-input control checks exact-limit, blank, overflow,
+unterminated, empty and zero-limit records, reuse and bounded buffer
+capacity, and consumption of only the extra probe byte. Existing total
+capture and physical-record budget controls and no-partial-report
+integration pass. Test commands took about 23 seconds including
+compilation. Automatic Rust Formatting and Repository Ruleset Contract
+passed. No full package/workspace tests, Clippy, local build or external
+analyzer was manually initiated.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.
