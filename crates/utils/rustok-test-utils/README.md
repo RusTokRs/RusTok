@@ -67,7 +67,10 @@ profiles activate the Translation target contract. The caller provides
 its own resource identities, journal and patch-validation responses.
 The caller defines its own key purposes and document format. Defaults reject
 unsupported transaction writes. The mock reports `InMemory`, never Outbox or
-a transactional writer. Only a test deliberately exercising non-durable
+a transactional writer.
+Recorder `Debug` reports counts only, without
+payloads, tenant/actor/event IDs or blocking on the recorder lock; use
+explicit envelope accessors to inspect the full evidence. Only a test deliberately exercising non-durable
 publication should add `features = ["test-transport-fallback"]`. A fallback
 record can survive rollback; it is not evidence of committed delivery. Cargo
 features unify across a test graph, so keep real commit/rejection proofs in

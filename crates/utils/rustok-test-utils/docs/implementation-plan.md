@@ -1495,6 +1495,31 @@ Core fallback state, and absence of any concrete owner runtime matched the
 selected profiles. No Rust runtime tests were run locally; count and
 behavioral proof remain pending the scoped CI invocation.
 
+## Redacted event recorder diagnostics (2026-12-25)
+
+- [x] Replace derived `Debug` on both public recorders and their private
+  record containers with count-only allowlists. Compact and pretty
+  diagnostics omit payloads and tenant, actor, aggregate and event
+  identities. Inspect the lock without waiting; a busy or poisoned
+  recorder reports unavailable, not an invented zero count.
+- [x] Correct the canonical Core no-subscriber trace, which formatted the
+  domain payload before returning a rejection, to report the registered
+  event type only. Preserve the real failure, counters, subscriber
+  semantics and explicit full typed envelope APIs.
+- [x] Add public recorder regressions for accepted, rejected, domain and
+  contract data; test the same public redaction case in an independent
+  Cargo consumer. Exercise both busy and poisoned locks and capture the
+  actual rejected publication trace with a test-local subscriber.
+- [ ] Record exact CI counts, trace/lock/public independent fixture proof,
+  format and feature isolation. No production/host audit is implied.
+
+Base `f050c2d80aa8fea463af432838068f21afe5854c`: repository-wide
+recorder reference and Core trace caller inspection, pinned rustfmt, locked
+no-deps metadata, seven architecture regressions, architecture and
+remediation dependency/diff guards, and workflow YAML/shell/Python syntax
+passed. No local Rust runtime tests were run; targeted CI is the runtime
+proof. This changes diagnostics, not runtime admission or delivery.
+
 ## Verification
 
 Run in the agent's checkout. Record revision, features, command, executed

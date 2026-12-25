@@ -125,6 +125,8 @@ The prelude exports foundational types (`AppContext`, `CacheBackend`, `InMemoryC
 ### Events / Outbox Side Effects
 
 - `EventBus` delivers in-process events to registered handlers with configurable backpressure and timeout semantics.
+  Its no-subscriber debug event reports only the canonical event type, not
+  domain payloads. The return error and dropped-event counters are unchanged.
 - `BackpressureController` monitors event queue depth, dropping or queueing per configured `ReliabilityLevel`.
 - Caching side-effects must remain decoupled from durable database state transitions.
 

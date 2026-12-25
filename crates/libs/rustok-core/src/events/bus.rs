@@ -281,7 +281,10 @@ impl EventBus {
             .store(self.sender.receiver_count(), Ordering::Relaxed);
 
         if self.sender.receiver_count() == 0 {
-            tracing::debug!(event = ?envelope.event, "Event published without subscribers");
+            tracing::debug!(
+                event_type = envelope.event.event_type(),
+                "Event publication has no subscribers"
+            );
         }
 
         let published_event_type = envelope.event_type.clone();

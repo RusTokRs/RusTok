@@ -7,6 +7,7 @@ on:
       - "crates/utils/rustok-test-utils/Cargo.toml"
       - "crates/utils/rustok-test-utils/src/**"
       - "crates/utils/rustok-test-utils/tests/**"
+      - "crates/libs/rustok-core/src/events/bus.rs"
       - "scripts/architecture_dependency_guard.py"
       - "scripts/tests/test_fba_contract_inventory.py"
       - ".github/workflows/test-utils-public-boundary.yml"
@@ -129,6 +130,9 @@ jobs:
           cargo test --locked -p rustok-test-utils --no-default-features --lib --test contract_surface --test independent_consumer --test fixtures --test events --test calls --test response | tee "$RUNNER_TEMP/public-contracts.log"
           grep -F 'test independent_consumer_supplies_its_own_schema_requests_and_expectations ... ok' "$RUNNER_TEMP/public-contracts.log"
           grep -F 'test mock_transactional_fallback_matches_requested_feature ... ok' "$RUNNER_TEMP/public-contracts.log"
+          grep -F 'test events::tests::debug_does_not_wait_for_busy_or_poisoned_recorders ... ok' "$RUNNER_TEMP/public-contracts.log"
+          grep -F 'test events::tests::rejected_publication_trace_does_not_format_payload ... ok' "$RUNNER_TEMP/public-contracts.log"
+          grep -F 'test public_event_recorder_debug_redacts_payloads_and_identities ... ok' "$RUNNER_TEMP/public-contracts.log"
       - name: Public opt-in Translation provider conformance
         shell: bash
         run: |
@@ -305,6 +309,8 @@ jobs:
           else
             CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target" cargo test --locked --manifest-path "$fixture/Cargo.toml" --test events mock_transactional_fallback_matches_requested_feature -- --exact | tee "$RUNNER_TEMP/independent-default-events.log"
             grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/independent-default-events.log"
+            CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target" cargo test --locked --manifest-path "$fixture/Cargo.toml" --test events public_event_recorder_debug_redacts_payloads_and_identities -- --exact | tee "$RUNNER_TEMP/independent-event-debug.log"
+            grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/independent-event-debug.log"
             CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target" cargo test --locked --manifest-path "$fixture/Cargo.toml" --test independent_consumer -- --exact independent_consumer_supplies_its_own_schema_requests_and_expectations | tee "$RUNNER_TEMP/independent-consumer.log"
             grep -F 'test independent_consumer_supplies_its_own_schema_requests_and_expectations ... ok' "$RUNNER_TEMP/independent-consumer.log"
             grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/independent-consumer.log"

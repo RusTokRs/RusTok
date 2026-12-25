@@ -91,6 +91,78 @@ async fn domain_and_contract_streams_keep_order_identity_and_tenant_isolation() 
     assert!(transport.recorded_domain_events().is_empty());
 }
 
+#[tokio::test]
+async fn public_event_recorder_debug_redacts_payloads_and_identities() {
+    let tenant = Uuid::new_v4();
+    let actor = Uuid::new_v4();
+    let node = Uuid::new_v4();
+    let secret = "private-observation-fixture";
+    let rejected_secret = "private-rejected-fixture";
+    let event = DomainEvent::NodeCreated {
+        node_id: node,
+        kind: secret.into(),
+        author_id: Some(actor),
+    };
+    let transport = MockEventTransport::new();
+    let root = EventEnvelope::new(tenant, Some(actor), event.clone());
+    let contract = ContractEventEnvelope::new(tenant, Some(actor), event.clone()).unwrap();
+    transport.publish(root.clone()).await.unwrap();
+    transport.publish_contract(contract.clone()).await.unwrap();
+
+    let bus = MockEventBus::new();
+    let rejected = DomainEvent::NodeCreated {
+        node_id: node,
+        kind: rejected_secret.into(),
+        author_id: Some(actor),
+    };
+    assert!(bus.publish(tenant, Some(actor), rejected).is_err());
+    let _receiver = bus.subscribe();
+    bus.publish(tenant, Some(actor), event.clone()).unwrap();
+
+    for diagnostic in [format!("{transport:?}"), format!("{transport:#?}")] {
+        assert!(diagnostic.contains("domain_count: 1"));
+        assert!(diagnostic.contains("contract_count: 1"));
+        for sensitive in [
+            secret.to_owned(),
+            tenant.to_string(),
+            actor.to_string(),
+            node.to_string(),
+            root.id.to_string(),
+            contract.id().to_string(),
+        ] {
+            assert!(
+                !diagnostic.contains(&sensitive),
+                "transport Debug disclosed sensitive data"
+            );
+        }
+    }
+    for diagnostic in [format!("{bus:?}"), format!("{bus:#?}")] {
+        assert!(diagnostic.contains("attempted_count: 2"));
+        assert!(diagnostic.contains("accepted_count: 1"));
+        for sensitive in [
+            secret.to_owned(),
+            rejected_secret.to_owned(),
+            tenant.to_string(),
+            actor.to_string(),
+            node.to_string(),
+            bus.attempted_envelopes()[0].id.to_string(),
+            bus.accepted_envelopes()[0].id.to_string(),
+        ] {
+            assert!(
+                !diagnostic.contains(&sensitive),
+                "bus Debug disclosed sensitive data"
+            );
+        }
+    }
+
+    // Redacting diagnostics does not alter the actual evidence or prevent
+    // deliberate, typed payload inspection.
+    assert_eq!(transport.recorded_domain_events()[0].event, event);
+    assert_eq!(transport.recorded_contract_events()[0], contract);
+    assert_eq!(bus.accepted_envelopes()[0].event, event);
+    assert_eq!(bus.attempted_envelopes().len(), 2);
+}
+
 // The selected Core graph, not the recorder, controls the old non-durable
 // publish-in-transaction profile. Strict append/write-once never fall back.
 #[tokio::test]

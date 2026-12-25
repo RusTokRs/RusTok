@@ -92,6 +92,12 @@
   - `MockEventTransport`: Implements `rustok_core::EventTransport` with
     `ReliabilityLevel::InMemory` and no transactional-write capability.
   - `MockEventBus`: Wraps the canonical in-memory `rustok_core::EventBus`.
+  - Recorder `Debug` (compact and pretty) includes only stream/attempt/
+    acceptance counts. Contended or poisoned recorder locks yield an
+    unavailable marker without waiting or exposing partial records. Explicit
+    envelope accessors still return full typed evidence for owner assertions.
+    Core's no-subscriber trace records the canonical event type, not its
+    payload.
   - `mock_event_bus() -> MockEventBus`
   - `mock_transactional_event_bus() -> TransactionalEventBus`
 - `response::ResponseCheck`: dependency-neutral HTTP response assertions. Supply
