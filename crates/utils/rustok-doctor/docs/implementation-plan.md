@@ -4737,6 +4737,31 @@ reported differences only in the unrelated rustok-modules settings.rs
 file; those changes are outside this slice. No full package/workspace
 tests, Clippy, local build or external analyzer ran.
 
+### D09: exclude nonregular Git links from baseline sources — 2026-12-25
+
+Input main `e7bef34203e0e502ac285de82c71a78e5165109b`.
+A legitimate `160000 commit` tree entry with a Rust-looking name or
+Cargo.toml basename previously failed baseline tree admission instead of
+being excluded as a nonregular entry. Skip that exact mode/type pair,
+like symlinks; keep malformed mode/type combinations operational errors.
+Such links supply neither Rust source bytes nor manifest boundaries.
+An ordinary file replacing one is selected without an old Rust blob.
+No submodule content is fetched, no new scanner rules or owner changes.
+
+**Verification:** [Doctor Focused Tests run 51762058900](https://github.com/RusTokRs/RusTok/actions/runs/51762058900)
+(job 160019342101) on `1a1a7f9ea1cb328336ac7d906f195b61a7ee6d8d`
+passed Doctor formatting and exactly three tests with zero failures:
+`discovery::tests::baseline_tree_skips_nonregular_gitlinks_but_rejects_invalid_types`,
+`baseline_ignores_gitlinks_named_like_rust_sources_or_manifests`, and
+`manifest_only_baseline_stops_at_unchanged_nested_crates`.
+The CLI fixture uses a real local Git tree with two gitlinks, verifies
+manifest-only expansion and replacement with a regular Rust file. The
+existing nested-manifest control still passes. Test commands took about
+25 seconds including compilation. Repository Ruleset Contract passed.
+Automatic workspace formatting did not pass; only Doctor formatting
+is claimed here. No full package/workspace tests, Clippy, local build
+or external analyzer ran.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.
