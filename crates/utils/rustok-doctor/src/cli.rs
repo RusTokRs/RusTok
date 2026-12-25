@@ -565,10 +565,11 @@ impl ScannedFile {
             bytes = bytes.saturating_add(finding.accounted_bytes());
         }
         // These source snapshots are retained only when the advisory patch
-        // needs them. Account the path copied into the later patch map too.
+        // needs them. Transfer their allocated buffer charge from the
+        // read/wait reservation, and account the later patch-map path too.
         if let Some(source) = &self.source {
             bytes = bytes
-                .saturating_add(source.len())
+                .saturating_add(source.capacity())
                 .saturating_add(std::mem::size_of::<PathBuf>())
                 .saturating_add(path.as_os_str().len());
         }
@@ -2086,7 +2087,7 @@ mod scan_worker_tests {
 
     #[test]
     fn retained_report_accounts_compiler_evidence_patch_source_and_failures() {
-        use super::{ScannedFile, report};
+        use super::{ReportRetention, ScannedFile, report};
         use crate::{Confidence, Evidence, Finding, Severity};
         let native = Finding {
             pattern_id: "P-TEST",
@@ -2121,7 +2122,10 @@ mod scan_worker_tests {
         };
         let original = item.accounted_bytes(path);
         let mut with_evidence = item;
-        with_evidence.source = Some("source".to_owned());
+        let mut source = String::with_capacity(256 * 1024);
+        source.push_str("source");
+        let source_capacity = source.capacity();
+        with_evidence.source = Some(source);
         with_evidence.ast_error = Some(report::AstParseFailure {
             file: "file.rs".to_owned(),
             baseline: false,
@@ -2134,16 +2138,24 @@ mod scan_worker_tests {
             lexical_skipped: false,
             message: "baseline failed".to_owned(),
         });
-        assert_eq!(
-            with_evidence.accounted_bytes(path),
-            original
-                + "source".len()
-                + std::mem::size_of::<std::path::PathBuf>()
-                + path.as_os_str().len()
-                + 2 * "file.rs".len()
-                + "parse failed".len()
-                + "baseline failed".len()
-        );
+        let accounted = with_evidence.accounted_bytes(path);
+        let expected = original
+            + source_capacity
+            + std::mem::size_of::<std::path::PathBuf>()
+            + path.as_os_str().len()
+            + 2 * "file.rs".len()
+            + "parse failed".len()
+            + "baseline failed".len();
+        assert_eq!(accounted, expected);
+
+        // A tiny patch source can own a much larger buffer after a short
+        // read. The aggregate admission must not release that charge early.
+        let exact = ReportRetention::new(expected);
+        assert!(exact.admit(accounted));
+        assert!(!exact.exhausted());
+        let insufficient = ReportRetention::new(expected - 1);
+        assert!(!insufficient.admit(accounted));
+        assert!(insufficient.exhausted());
     }
 
     #[test]
