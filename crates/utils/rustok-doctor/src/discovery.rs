@@ -610,19 +610,28 @@ fn baseline_tree_paths<'a>(sources: impl Iterator<Item = &'a Path>) -> Option<BT
     const MAX_ARGUMENT_BYTES: usize = 8 * 1024;
     let mut paths = BTreeSet::new();
     let mut bytes = 0;
+    // Admit each unique path before copying it. Shared manifest ancestors
+    // can occur for every source; reuse one scratch path for those lookups.
+    let mut admit = |path: &Path| -> Option<()> {
+        if paths.contains(path) {
+            return Some(());
+        }
+        let len = path.as_os_str().len().checked_add(1)?;
+        if paths.len() == MAX_PATHS || len > MAX_ARGUMENT_BYTES - bytes {
+            return None;
+        }
+        bytes += len;
+        paths.insert(path.to_path_buf());
+        Some(())
+    };
+    let mut manifest = PathBuf::new();
     for source in sources {
-        let ancestors = source
-            .ancestors()
-            .skip(1)
-            .map(|path| path.join("Cargo.toml"));
-        for path in std::iter::once(source.to_path_buf()).chain(ancestors) {
-            let len = path.as_os_str().len() + 1;
-            if paths.insert(path) {
-                bytes += len;
-                if paths.len() > MAX_PATHS || bytes > MAX_ARGUMENT_BYTES {
-                    return None;
-                }
-            }
+        admit(source)?;
+        for directory in source.ancestors().skip(1) {
+            manifest.clear();
+            manifest.push(directory);
+            manifest.push("Cargo.toml");
+            admit(&manifest)?;
         }
     }
     Some(paths)
@@ -2064,6 +2073,28 @@ mod tests {
             with_cleanup_context(primary.to_owned(), Err("cannot stop child".to_owned())),
             "src/lib.rs: incomplete Git blob; Git cleanup also failed: cannot stop child"
         );
+    }
+
+    #[test]
+    fn targeted_baseline_paths_charge_unique_shared_ancestors_at_exact_limits() {
+        let sources: Vec<_> = (0..127)
+            .map(|index| PathBuf::from(format!("{index}.rs")))
+            .collect();
+        let repeated = sources.iter().chain(&sources).map(PathBuf::as_path);
+        let paths = baseline_tree_paths(repeated).unwrap();
+        assert_eq!(paths.len(), 128);
+        assert!(paths.contains(Path::new("Cargo.toml")));
+        let extra = Path::new("extra.rs");
+        let over = sources.iter().map(PathBuf::as_path).chain([extra]);
+        assert!(baseline_tree_paths(over).is_none());
+
+        let exact = PathBuf::from("x".repeat(8177) + ".rs");
+        let repeated = [exact.as_path(), exact.as_path()].into_iter();
+        let paths = baseline_tree_paths(repeated).unwrap();
+        assert_eq!(paths.len(), 2);
+        assert!(paths.contains(&exact));
+        let too_long = PathBuf::from("x".repeat(8178) + ".rs");
+        assert!(baseline_tree_paths([too_long.as_path()].into_iter()).is_none());
     }
 
     #[test]
