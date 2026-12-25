@@ -1580,7 +1580,7 @@ was run.
 - [x] Exercise real Outbox commit, rollback, rejection and wrapped
   root/caused typed writes with the strict constructor under both graph
   selections. Keep the ordinary owner compatibility cases intact.
-- [ ] Record exact CI counts, independent graph evidence, strict rejection
+- [x] Record exact CI counts, independent graph evidence, strict rejection
   and actual transactional writer evidence for both feature selections.
 
 The historical Core `new` still honors the global test feature for existing
@@ -1600,7 +1600,29 @@ all six generated manifest shapes passed. The actual sixth independent
 manifest was resolved locally with Cargo metadata: Core fallback true,
 utility fallback false, locked foundation/public-port closure and no
 other optional adapter selected. No local Rust test was executed;
-the behavioral and real-writer proof remains with targeted Actions.
+the behavioral and real-writer proof is the exact targeted CI below.
+
+Exact [public run 51765613043](https://github.com/RusTokRs/RusTok/actions/runs/51765613043)
+on `4544d14bfbca4e476f8e0291eac54d335d9a748b` succeeded: 126 Rust
+cases passed, zero failed or ignored. The prior 121 cases repeated plus
+four strict constructor cases (workspace default and opt-in, external
+minimal and fallback), and the independent Core-only mixed graph case
+passed. Six separately resolved profiles verified the exact lock, direct
+optional edges, and dependency closure: Core fallback true and utility
+fallback false only for mixed-core; both true only for explicit fallback;
+both false for minimal, Translation, Axum and JWT. The public default
+refused transaction writes in the Core-only graph; the explicitly strict
+constructor refused in both opt-in graphs. Seven Python regressions,
+scoped formatting, all-feature library Clippy and exact checkout passed.
+Separate [owner run 51765612948](https://github.com/RusTokRs/RusTok/actions/runs/51765612948)
+passed eleven exact tests: Order, Pages and Taxonomy once each, and
+Outbox rejection, commit, rollback, wrapped root/caused contract rollback
+in both fallback-disabled and fallback-enabled graphs. Each invocation
+was 1 passed, 0 failed, 0 ignored. Workflow quality and repository ruleset
+passed; [repository-wide formatting](https://github.com/RusTokRs/RusTok/actions/runs/51765612990)
+reported unrelated concurrent formatting in `rustok-modules/src/settings.rs`.
+No full host or production tests were run. Historical Core `new` remains
+separate cutover work.
 
 ## Verification
 
