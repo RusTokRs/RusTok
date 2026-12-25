@@ -1168,6 +1168,39 @@ mod tests {
     }
 
     #[test]
+    fn installation_rejects_a_lock_graph_that_selects_its_own_root() {
+        let mut root = installed(&package());
+        let root_slug = root.descriptor.slug.clone();
+        root.descriptor
+            .dependencies
+            .push(crate::ModuleDependencyConstraint {
+                slug: "dependency".into(),
+                version_requirement: "*".into(),
+            });
+        root.dependency_lock = ModuleDependencyLockGraph::create(
+            1,
+            vec![
+                crate::ModuleDependencyLockNode {
+                    slug: "dependency".into(),
+                    version: "1.0.0".into(),
+                    payload_digest: root.release.digest.clone(),
+                    manifest_digest: root.reference.digest.clone(),
+                    dependencies: vec![root_slug.clone()],
+                },
+                crate::ModuleDependencyLockNode {
+                    slug: root_slug,
+                    version: root.release.version.clone(),
+                    payload_digest: root.release.digest.clone(),
+                    manifest_digest: root.reference.digest.clone(),
+                    dependencies: vec![],
+                },
+            ],
+        )
+        .expect("the standalone graph is acyclic");
+        assert!(root.validate_dependency_lock().is_err());
+    }
+
+    #[test]
     fn serving_closure_requires_exact_locked_dependency_and_current_policy() {
         use crate::artifact_node_reconciliation::serving_artifact_closure;
         use std::collections::BTreeMap;
