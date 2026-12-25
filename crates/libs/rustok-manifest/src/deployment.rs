@@ -42,14 +42,20 @@ pub fn validate_deployment_selection(
             .ok_or_else(|| invalid(format!("Module '{slug}' package evidence is missing")))?;
         let metadata = &package.manifest.module;
         if metadata.slug != *slug || metadata.runtime != spec.runtime {
-            return Err(invalid(format!("Module '{slug}' package identity mismatch")));
+            return Err(invalid(format!(
+                "Module '{slug}' package identity mismatch"
+            )));
         }
         let version = Version::parse(&metadata.version).map_err(|error| {
-            invalid(format!("Module '{slug}' package version is invalid: {error}"))
+            invalid(format!(
+                "Module '{slug}' package version is invalid: {error}"
+            ))
         })?;
         if let Some(pin) = &spec.version {
             let pinned = Version::parse(pin).map_err(|error| {
-                invalid(format!("Module '{slug}' selected version is invalid: {error}"))
+                invalid(format!(
+                    "Module '{slug}' selected version is invalid: {error}"
+                ))
             })?;
             if pinned != version {
                 return Err(invalid(format!(

@@ -1,0 +1,48 @@
+name: Native Worker Package Admission
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/native-worker-package-admission.yml'
+      - 'crates/workers/rustok-static-distribution-worker/src/job/workspace.rs'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+
+jobs:
+  selection:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: "1.100.1"
+          components: rustfmt
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          key: native-worker-package-admission
+      - name: Verify exact native workspace regressions
+        shell: bash
+        run: |
+          set -euo pipefail
+          for test_name in \
+            job::workspace::native_candidate_tests::native_package_gate_uses_exact_materialized_source \
+            job::native_plan::tests::shipped_source_selects_only_blog_and_forum_on_restore
+          do
+            cargo test --locked -p rustok-static-distribution-worker --lib "$test_name" -- --exact | tee "$RUNNER_TEMP/native-worker.log"
+            grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/native-worker.log"
+          done
+      - name: Check worker formatting
+        if: always()
+        run: cargo fmt -p rustok-static-distribution-worker -- --check

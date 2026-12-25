@@ -748,8 +748,7 @@ mod tests {
     #[test]
     fn reviewed_release_requires_product_corequisites_and_versions() {
         let root = release_source_root();
-        let mut selection =
-            load_modules_manifest(root.join("modules.browser-smoke.toml")).unwrap();
+        let mut selection = load_modules_manifest(root.join("modules.browser-smoke.toml")).unwrap();
         let stock = load_modules_manifest(root.join("modules.toml")).unwrap();
         for slug in ["product", "taxonomy"] {
             selection
@@ -792,7 +791,8 @@ mod tests {
     #[test]
     fn reviewed_release_rejects_unmaterialized_or_wrong_package_evidence() {
         let mut selection =
-            load_modules_manifest(release_source_root().join("modules.browser-smoke.toml")).unwrap();
+            load_modules_manifest(release_source_root().join("modules.browser-smoke.toml"))
+                .unwrap();
         let spec = selection.modules.get_mut("auth").unwrap();
         spec.source = "registry".into();
         let error = validate_release_selection(&selection).unwrap_err();
