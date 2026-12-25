@@ -531,6 +531,12 @@ create another receipt. It also checks edit/publication and mounted Leptos
 read parity. Install only the pinned mandatory Apollo closure from the
 host lock. No full Next browser host, default platform or production
 authentication middleware is exercised.
+It also checks a genuine retryable INTERNAL_ERROR from an unavailable
+gRPC owner and recovery using the same command UUID, terminal refusal
+without resend, and preservation of prior uncertainty after a revoked
+retry. One exact generated Leptos retry unit checks parity; no full UI
+suite.
+
 
 Use `cargo xtask module verify-scaffold --generated-selected-fba-admin-api-tests-only --postgres`
 for actual generated remote FBA administration through GraphQL and mounted

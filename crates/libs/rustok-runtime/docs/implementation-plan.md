@@ -45,6 +45,17 @@ runtime lookup code while server composition stays host-neutral.
    Existing path prefixes are canonicalized before ownership is bound, and
    managed descendants reject symbolic links and Windows reparse-point
    junctions so a selected root cannot redirect writes into another instance.
+   Layout bind, read-only inspection and prepare now validate marker namespace
+   and managed paths before reading/publishing the exact bounded regular
+   marker. They refuse nil identity, mismatched pending filenames, ambiguous
+   committed/pending witnesses, linked paths, and nested roots under either
+   a committed or pending ancestor. Pending promotion rechecks managed paths
+   and refuses changes to the witnessed marker namespace before rename.
+   This is a bounded precondition, not automatic cleanup or a claim of
+   filesystem containment against a noncooperating concurrent writer.
+   [Focused CI](../../../../.github/workflows/runtime-layout-admission.yml)
+   covers both refusals and existing exact resume; Windows junction execution
+   evidence remains separate.
    **Depends on:** deployment-agent and service-runtime composition.
    **Done when:** installer, server, CLI, workers, and recovery code derive all
    instance-owned paths from the same layout and cross-platform tests cover two

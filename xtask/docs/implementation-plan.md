@@ -516,6 +516,27 @@ assertion. This is a real Node/HTTP/client/owner contract with explicit
 fixture request authority, not a mounted Next browser or production RBAC.
 Record exact executable evidence separately.
 
+**Uncertain FBA admin command outcome correction.** The live Next
+Admin case established that a lost committed reply followed by a denied
+retry retains the original receipt. Previously the generated client could
+report only that second denial and let the editor generate a new UUID;
+its retry allowlist also named `INTERNAL_SERVER_ERROR`, while the real
+generated Rust schema emits `INTERNAL_ERROR`. The FBA admin GraphQL
+adapter now annotates ambiguous port failures with the existing
+`outcome: unknown` and actual `retryable` metadata while retaining canonical
+error codes. The Next adapter snapshots identity, intent and session scope,
+retries eligible uncertainty once with that exact UUID, never resends a
+known refusal or explicitly nonretryable failure, and presents unresolved
+prior outcome separately from a retry's denial. The editor therefore
+requires reconciliation before another write. The generated Leptos adapter
+likewise preserves the original transport uncertainty when its one retry
+fails. Extend the same live Next profile with an actual gRPC owner outage:
+the real GraphQL INTERNAL_ERROR is returned after recovery; the existing
+gateway then accepts the same operation UUID. Assert committed-then-revoked
+remains unknown, typed nonretryable/gateway refusal guards do not resend,
+and an exact generated Leptos retry unit. No persistent browser journal or
+production authentication/BFF claim.
+
 **Generated Next Storefront live client increment.** The separate
 `--generated-selected-next-storefront-api-tests-only --postgres` profile
 runs the actual emitted Next storefront route model and GraphQL transport

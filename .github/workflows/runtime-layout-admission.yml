@@ -1,0 +1,62 @@
+name: Runtime Layout Admission
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/runtime-layout-admission.yml'
+      - 'crates/libs/rustok-runtime/src/layout.rs'
+      - 'crates/utils/rustok-installer/src/lib.rs'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+
+jobs:
+  layout-admission:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: "1.100.1"
+          components: rustfmt
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          key: runtime-layout-admission
+      - name: Verify exact marker, link, overlap and restart admission cases
+        shell: bash
+        run: |
+          set -euo pipefail
+          for test_name in \
+            layout::tests::pending_marker_requires_exact_nonnil_identity_and_bounded_regular_file \
+            layout::tests::direct_prepare_refuses_nested_pending_owner_and_ambiguous_markers \
+            layout::tests::pending_recovery_never_promotes_through_a_managed_directory_link \
+            layout::tests::completed_marker_pending_marker_and_replaced_root_links_are_refused \
+            layout::tests::binding_resumes_an_exact_pending_marker_after_process_loss \
+            layout::tests::preparation_is_restart_safe_and_rejects_a_foreign_root \
+            layout::tests::preparation_never_claims_a_nonempty_unmarked_directory \
+            layout::tests::inspection_reuses_a_marker_but_does_not_claim_an_unprepared_root \
+            layout::tests::independent_roots_support_multiple_instances_on_one_host
+          do
+            cargo test --locked -p rustok-runtime --lib "$test_name" -- --exact | tee "$RUNNER_TEMP/layout-admission.log"
+            grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/layout-admission.log"
+          done
+      - name: Verify feature-neutral installer placement rejects a nil ID
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked -p rustok-installer --no-default-features --lib non_host_placement_tests::non_host_placement_rejects_nil_instance_id -- --exact | tee "$RUNNER_TEMP/installer-placement.log"
+          grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/installer-placement.log"
+      - name: Check layout owner formatting
+        if: always()
+        run: cargo fmt -p rustok-runtime -p rustok-installer -- --check

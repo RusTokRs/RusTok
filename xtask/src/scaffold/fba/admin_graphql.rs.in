@@ -1,4 +1,4 @@
-use async_graphql::{Context, FieldError, Object, Result};
+use async_graphql::{Context, ErrorExtensions, FieldError, Object, Result};
 use rustok_api::{
     AuthContext, PortError, PortErrorKind, RequestContext, TenantContext,
     graphql::{GraphQLError, resolve_graphql_locale},
@@ -39,7 +39,12 @@ fn port_error(error: PortError) -> FieldError {
         PortErrorKind::Forbidden => FieldError::permission_denied(&error.message),
         PortErrorKind::NotFound => FieldError::not_found("Record not found"),
         PortErrorKind::Conflict => FieldError::conflict("Record revision or operation conflict"),
-        _ => FieldError::internal_error("Record operation outcome unavailable"),
+        _ => FieldError::internal_error("Record operation outcome unavailable").extend_with(
+            |_, extensions| {
+                extensions.set("outcome", "unknown");
+                extensions.set("retryable", error.retryable);
+            },
+        ),
     }
 }
 

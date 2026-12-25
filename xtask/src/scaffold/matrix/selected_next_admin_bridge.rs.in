@@ -20,10 +20,19 @@ struct Bridge {
     tokens: [String; 4],
     uncertain_discarded: Arc<AtomicBool>,
     revoke_discarded: Arc<AtomicBool>,
+    outage_exercised: Arc<AtomicBool>,
+    owner: PostgresDatabase,
+    service: Arc<tokio::sync::Mutex<PostgresChild>>,
     calls: Arc<Mutex<Vec<Call>>>,
 }
 impl Bridge {
-    fn new(schema: AdminSchema, actor: AuthContext, foreign: AuthContext) -> Self {
+    fn new(
+        schema: AdminSchema,
+        actor: AuthContext,
+        foreign: AuthContext,
+        owner: PostgresDatabase,
+        service: PostgresChild,
+    ) -> Self {
         Self {
             schema,
             actor,
@@ -31,6 +40,9 @@ impl Bridge {
             tokens: std::array::from_fn(|_| Uuid::new_v4().simple().to_string()),
             uncertain_discarded: Arc::new(AtomicBool::new(false)),
             revoke_discarded: Arc::new(AtomicBool::new(false)),
+            outage_exercised: Arc::new(AtomicBool::new(false)),
+            owner,
+            service: Arc::new(tokio::sync::Mutex::new(service)),
             calls: Arc::new(Mutex::new(vec![])),
         }
     }
@@ -77,6 +89,14 @@ async fn bridge(
         return StatusCode::BAD_REQUEST.into_response();
     };
     let variables = body["variables"].clone();
+    let outage = mode == "actor"
+        && variables["input"]["title"] == "Next typed unavailable"
+        && !state.outage_exercised.swap(true, Ordering::SeqCst);
+    if outage {
+        // This failure is from the actual provider, not a fabricated GraphQL
+        // error. Restore the owner before returning that exact failed reply.
+        state.service.lock().await.terminate().await.unwrap();
+    }
     let result = state
         .schema
         .execute(
@@ -93,6 +113,44 @@ async fn bridge(
         .await;
     let succeeded = result.errors.is_empty();
     let reply = serde_json::to_value(result).unwrap();
+    if outage {
+        let restarted = start(
+            &state.owner,
+            [state.actor.tenant_id, state.foreign.tenant_id],
+        );
+        ready(&restarted, &state.actor).await;
+        *state.service.lock().await = restarted;
+        let known_id = state
+            .calls
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|call| call.variables["input"]["title"] == "Next uncertain commit")
+            .unwrap()
+            .reply["data"][CREATE.trim_start_matches('/')]["id"]
+            .clone();
+        // A fresh credential probe does not prove an existing Tonic channel
+        // recovered. Wait for a real harmless read through that same gateway.
+        tokio::time::timeout(Duration::from_secs(15), async {
+            loop {
+                let response = state
+                    .schema
+                    .execute(request(
+                        document!("admin_record"),
+                        json!({"id":known_id,"locale":"en"}),
+                        state.actor.tenant_id,
+                        Some(&state.actor),
+                    ))
+                    .await;
+                if response.errors.is_empty() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        })
+        .await
+        .expect("existing remote admin gateway recovers");
+    }
     let title = variables["input"]["title"].as_str();
     let discard = succeeded
         && match (mode, title) {

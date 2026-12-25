@@ -29,7 +29,13 @@ async fn contract(owner: PostgresDatabase, host_db: PostgresDatabase) {
     let service = start(&owner, tenants);
     ready(&service, &actor).await;
     let host = composition(&host_db);
-    let bridge = Bridge::new(schema(host.clone()), actor.clone(), foreign);
+    let bridge = Bridge::new(
+        schema(host.clone()),
+        actor.clone(),
+        foreign,
+        owner.clone(),
+        service,
+    );
     let (server, url) = Server::start(routes(bridge.clone())).await;
     let mut command = Command::new("node");
     command
@@ -165,6 +171,7 @@ async fn contract(owner: PostgresDatabase, host_db: PostgresDatabase) {
         revoked[1].reply["errors"][0]["extensions"]["code"],
         "PERMISSION_DENIED"
     );
+    assert_eq!(result["unknownKey"], key(revoked[0]).to_string());
     let uncertain: Record =
         next_record(revoked[0].reply["data"][CREATE.trim_start_matches('/')].clone());
     assert_ne!(uncertain.id, created.id);
@@ -185,10 +192,37 @@ async fn contract(owner: PostgresDatabase, host_db: PostgresDatabase) {
         &uncertain,
     )
     .await;
+    let recovered: Record = next_record(result["recovered"].clone());
+    let outage = matching("Next typed unavailable");
+    assert_eq!(outage.len(), 2);
+    assert_eq!(
+        outage[0].variables, outage[1].variables,
+        "typed INTERNAL_ERROR retry must preserve operation identity"
+    );
+    assert_eq!(
+        outage[0].reply["errors"][0]["extensions"],
+        json!({
+            "code":"INTERNAL_ERROR","retryable":true,"outcome":"unknown"
+        })
+    );
+    assert!(!outage[0].discarded && !outage[1].discarded);
+    receipt(
+        &db,
+        &actor,
+        key(outage[0]),
+        "create",
+        None,
+        &RecordOperation::Create(SaveTitle {
+            locale: "en".into(),
+            title: "Next typed unavailable".into(),
+        }),
+        &recovered,
+    )
+    .await;
     assert_eq!(
         receipt_count(&db).await,
-        4,
-        "two creates, one edit, one publication only"
+        5,
+        "three creates, one edit, one publication only"
     );
     let facts = SysEvents::find().all(&db).await.unwrap();
     assert_eq!(facts.len(), 1);
@@ -213,7 +247,7 @@ async fn contract(owner: PostgresDatabase, host_db: PostgresDatabase) {
     )
     .await;
     assert_eq!(mounted, published);
-    service.terminate().await.unwrap();
+    bridge.service.lock().await.terminate().await.unwrap();
 }
 
 // Apollo legitimately requests __typename in addition to the exact emitted

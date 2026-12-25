@@ -303,6 +303,8 @@ impl AdminClient {
     }
 }
 
+__ADMIN_RETRY_HELPER__
+
 // Owner refusals are known responses. Network, decoding and unknown failures
 // keep the shared transport evidence and may have an uncertain write outcome.
 fn owner_reply<T, E>(

@@ -18,7 +18,7 @@ registerHooks({
 });
 
 const client = await import(transport.href);
-const { GraphqlError } = await import(graphql.href);
+const { GraphqlError, AdminGraphqlGatewayError } = await import(graphql.href);
 const primary = process.env.RUSTOK_NEXT_PRIMARY;
 const secondary = process.env.RUSTOK_NEXT_FOREIGN;
 const opts = (token, tenantId = primary, locale = 'fr') => ({
@@ -51,10 +51,47 @@ assert.equal(published.published, true);
 assert.equal(published.revision, '3');
 assert.deepEqual(await client.getRecord(created.id, 'fr', admitted), published);
 
+// The actual owner is stopped during the first request and restored before
+// the response returns. The real Rust INTERNAL_ERROR is retryable, not a
+// terminal application rejection; the second attempt must retain the UUID.
+const recovered = await client.createDraft({ locale: 'en', title: 'Next typed unavailable' }, admitted);
+assert.equal(recovered.title, 'Next typed unavailable');
+assert.equal(recovered.revision, '1');
+
+let unknownKey;
 await assert.rejects(
   client.createDraft({ locale: 'en', title: 'Next commit then revoked' }, revokeAfterCommit),
-  code('PERMISSION_DENIED')
+  error => {
+    assert.ok(error instanceof client.RecordWriteOutcomeUnknown);
+    assert.equal(error.outcome, 'unknown');
+    assert.equal(client.errorCode(error), 'RECORD_WRITE_OUTCOME_UNKNOWN');
+    assert.equal(error.retryFailure.code, 'PERMISSION_DENIED');
+    unknownKey = error.idempotencyKey;
+    return true;
+  }
 );
+
+// Pure decision guards (not owner runtime evidence): a non-retryable
+// unknown outcome stays unknown; an explicit gateway refusal never resends.
+let attempts = 0;
+const invariant = new GraphqlError('Invariant', 'INTERNAL_ERROR', false, 'unknown');
+await assert.rejects(client.createDraft({locale:'en',title:'guard'}, {
+  ...admitted, graphql: async () => { attempts++; throw invariant; }
+}), error => error instanceof client.RecordWriteOutcomeUnknown && error.firstFailure === invariant);
+assert.equal(attempts, 1);
+attempts = 0;
+const gateway = new AdminGraphqlGatewayError('Session replaced', 'SESSION_REPLACED', 409, 'not-forwarded', false);
+await assert.rejects(client.createDraft({locale:'en',title:'guard'}, {
+  ...admitted, graphql: async () => { attempts++; throw gateway; }
+}), error => error === gateway);
+assert.equal(attempts, 1);
+attempts = 0;
+const unknownGateway = new AdminGraphqlGatewayError('Unknown dispatch', 'SESSION_REPLACED', 502, 'unknown', false);
+await assert.rejects(client.createDraft({locale:'en',title:'guard'}, {
+  ...admitted, graphql: async () => { attempts++; throw unknownGateway; }
+}), error => error instanceof client.RecordWriteOutcomeUnknown && error.firstFailure === unknownGateway);
+assert.equal(attempts, 1);
+
 // That first call committed. A denial of the retry is not evidence it did
 // not execute; the Rust fixture independently observes the durable receipt.
-console.log(JSON.stringify({ created, edited, published }));
+console.log(JSON.stringify({ created, edited, published, recovered, unknownKey }));

@@ -21,7 +21,56 @@ mod tests {
         let provider = command_provider(&runtime);
         let commands = provider.commands();
 
-        assert_eq!(commands.len(), 6);
+        let expected_install = [
+            "plan",
+            "preflight",
+            "apply",
+            "status",
+            "update-stage",
+            "update-drain-plan",
+            "update-maintenance",
+            "recovery-drain-plan",
+            "recovery-maintenance",
+            "update-launch-plan",
+            "update-launch",
+            "recovery-launch-plan",
+            "recovery-launch",
+            "update-worker-plan",
+            "update-workers",
+            "recovery-worker-plan",
+            "recovery-workers",
+            "update-traffic-plan",
+            "update-traffic",
+            "recovery-traffic-plan",
+            "recovery-traffic",
+            "update-ingress-plan",
+            "update-ingress",
+            "recovery-ingress-plan",
+            "recovery-ingress",
+            "recovery-cutover-plan",
+            "recovery-cutover-check",
+            "update-serving-plan",
+            "update-serving",
+            "update-activate-plan",
+            "update-activate",
+        ];
+        let mut expected =
+            std::collections::BTreeSet::from([("seed", "apply"), ("starter", "import")]);
+        expected.extend(expected_install.into_iter().map(|name| ("install", name)));
+        let observed = commands
+            .iter()
+            .map(|command| (command.namespace.as_str(), command.name.as_str()))
+            .collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(observed, expected);
+        assert_eq!(
+            commands.len(),
+            expected.len(),
+            "duplicate command descriptor"
+        );
+        for command in &commands {
+            let explicit = command.namespace == "install" && command.name != "status";
+            assert_eq!(command.uses_explicit_target, explicit, "{}", command.name);
+        }
 
         let seed_apply = commands
             .iter()

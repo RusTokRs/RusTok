@@ -1,6 +1,6 @@
 import {
   GraphqlError,
-  graphqlRequest,
+__ADMIN_GATEWAY_ERROR_IMPORT__  graphqlRequest,
   type GqlOpts
 } from '@/shared/api/graphql';
 import type {

@@ -7,6 +7,7 @@ use serde_json::{Map, Value, json};
 use std::{collections::BTreeSet, fs, path::Path, process::Command};
 use toml::Value as Toml;
 const CASE: &str = "postgres_selected_next_admin_graphql_client";
+const LEPTOS_CASE: &str = "transport::same_uuid_retry_preserves_prior_uncertainty";
 const SCRIPT: &str = include_str!("selected_next_admin_client.mjs.in");
 const SOURCE: &str = include_str!("selected_next_admin_fixture.rs.in");
 const BRIDGE: &str = include_str!("selected_next_admin_bridge.rs.in");
@@ -56,7 +57,8 @@ pub(super) fn preview(offline: bool, postgres: bool) -> Value {
         "replay":"first commit response discarded by bridge; verify exact UUID on actual retry, revoked authorization denies retry after commit",
         "lock_resolution_graph":preview_cargo(offline,"tree",&port_api::external_graph(manifest)[1..]),
         "feature_graph":preview_cargo(offline,"tree",&shared::features_args(manifest)),
-        "positive":command,"negative":{"command":command,"mutation":"alter only generated Next decoded response title","expected_failure":FAILURE}
+        "positive":command,
+        "affected_leptos_unit":preview_cargo(offline,"test",&super::mounted_api::test_args(admin::ADMIN, LEPTOS_CASE)),"negative":{"command":command,"mutation":"alter only generated Next decoded response title","expected_failure":FAILURE}
     })
 }
 
@@ -211,6 +213,46 @@ impl Matrix {
             "Generated Next actual owner contract failed:\n{log}"
         );
         println!("Generated API contract {CASE}: 1 passed, 0 failed.");
+        // One actual generated Leptos unit exercises uncertainty preservation
+        // in the selected client; no full admin/UI library suite.
+        let tree = self
+            .cargo_process("tree")
+            .args(super::mounted_api::tree_args(admin::ADMIN))
+            .output()?;
+        ensure!(
+            tree.status.success(),
+            "Scoped Leptos graph: {}",
+            String::from_utf8_lossy(&tree.stderr)
+        );
+        port_api::assert_absent(
+            &String::from_utf8(tree.stdout)?,
+            &[
+                "rustok-server",
+                "rustok-distribution",
+                "rustok-admin",
+                "rustok-storefront",
+                "rustok-blog",
+                "rustok-forum",
+                "rustok-product",
+            ],
+        )?;
+        let unit = self
+            .cargo_process("test")
+            .args(super::mounted_api::test_args(admin::ADMIN, LEPTOS_CASE))
+            .output()?;
+        let log = format!(
+            "{}\n{}",
+            String::from_utf8_lossy(&unit.stdout),
+            String::from_utf8_lossy(&unit.stderr)
+        );
+        ensure!(
+            unit.status.success()
+                && log.contains(&format!("test {LEPTOS_CASE} ... ok"))
+                && log.contains("test result: ok. 1 passed; 0 failed"),
+            "Expected exact generated Leptos retry guard:\n{log}"
+        );
+        println!("Generated Leptos uncertainty retry unit: 1 passed, 0 failed.");
+
         let path = self.source.join(NEXT).join(TRANSPORT);
         let original = fs::read_to_string(&path)?;
         let marker = "return result;";

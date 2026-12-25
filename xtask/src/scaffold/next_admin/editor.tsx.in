@@ -111,6 +111,8 @@ export function RecordEditor({
     } catch (error) {
       switch (errorCode(error)) {
         case 'UNAUTHENTICATED':
+        case 'UNAUTHORIZED':
+        case 'SESSION_REPLACED':
         case 'PERMISSION_DENIED':
           setIssue('record-access');
           break;

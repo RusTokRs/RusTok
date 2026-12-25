@@ -1,0 +1,70 @@
+// An error on a second attempt cannot determine whether the first
+// uncertain write committed. Preserve the original operation identity and
+// actual failure evidence; the editor must reconcile before another write.
+export class RecordWriteOutcomeUnknown extends GraphqlError {
+  readonly idempotencyKey: string;
+  readonly firstFailure: unknown;
+  readonly retryFailure: unknown;
+
+  constructor(idempotencyKey: string, firstFailure: unknown, retryFailure?: unknown) {
+    super('Record operation outcome unavailable', 'RECORD_WRITE_OUTCOME_UNKNOWN', false, 'unknown');
+    this.name = 'RecordWriteOutcomeUnknown';
+    this.idempotencyKey = idempotencyKey;
+    this.firstFailure = firstFailure;
+    this.retryFailure = retryFailure;
+  }
+}
+
+function refusalCode(code?: string) {
+  return [
+    'UNAUTHENTICATED', 'UNAUTHORIZED', 'PERMISSION_DENIED', 'MODULE_NOT_ENABLED',
+    'SESSION_REPLACED', 'BAD_USER_INPUT', 'NOT_FOUND', 'CONFLICT',
+    'REVISION_CONFLICT'
+  ].includes(code ?? '');
+}
+
+function definitiveCurrentRefusal(error: unknown) {
+  if (!(error instanceof GraphqlError)) return false;
+  if (error instanceof AdminGraphqlGatewayError) return error.dispatch !== 'unknown';
+  // An explicit unknown outcome is never a definitive refusal, even if
+  // a contradictory code is present.
+  if (error.outcome === 'unknown') return false;
+  return refusalCode(error.code) || (error.outcome === 'rejected' && error.retryable === false);
+}
+
+function mayRetryUnknown(error: unknown) {
+  if (!(error instanceof GraphqlError)) return true;
+  if (refusalCode(error.code) || error.retryable === false || error.outcome === 'rejected') return false;
+  if (error.retryable === true || error.outcome === 'unknown' || !error.code) return true;
+  // The Rust GraphQLError contract emits INTERNAL_ERROR. Retain the older
+  // spelling for compatible GraphQL gateways, not as a blanket code allowlist.
+  return error.code === 'INTERNAL_ERROR' || error.code === 'INTERNAL_SERVER_ERROR';
+}
+
+async function write<T>(
+  operation: string,
+  field: string,
+  variables: Record<string, unknown>,
+  opts: GqlOpts
+): Promise<T> {
+  const intent = structuredClone(variables);
+  const scope = { ...opts };
+  const key = intent.idempotencyKey;
+  if (typeof key !== 'string' || !key) {
+    throw new GraphqlError('Missing record operation identity', 'BAD_USER_INPUT', false, 'rejected');
+  }
+  const attempt = () => request<T>(operation, field, structuredClone(intent), scope);
+  try {
+    return await attempt();
+  } catch (first) {
+    if (definitiveCurrentRefusal(first)) throw first;
+    if (!mayRetryUnknown(first)) throw new RecordWriteOutcomeUnknown(key, first);
+    try {
+      return await attempt();
+    } catch (second) {
+      // Do not label a second authorization denial as a rejection of the
+      // first uncertain write, or unlock the editor to generate a new UUID.
+      throw new RecordWriteOutcomeUnknown(key, first, second);
+    }
+  }
+}

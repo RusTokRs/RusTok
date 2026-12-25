@@ -11,6 +11,22 @@ composition. Fresh-bootstrap hosts can pass it to
 `InstallerCommandProvider::with_deployment` without opening a database. The
 provider owns preparation and rollout through the shared installer port.
 
+## Installer input and refusal diagnostics
+
+`install plan`, `install preflight` and `install apply --dry-run` share
+strict normalized option validation. Unknown, missing-value and positional
+arguments are rejected rather than silently converted to defaults. Supply
+exactly one plaintext or secret-reference input for each credential.
+Module enable/disable lists must contain distinct admitted owners and may
+not disable Core; even plan refuses contradictory or unavailable selections.
+The plan checks that the requested topology can use its signed receipt.
+Preflight returns the shared redacted policy report with exit 1 on a
+rejection; apply dry-run checks its execution options and preserves its
+nonmutating preview exit code with an explicit `passed` boolean. A live apply
+with a composed adapter retains the same report if its policy gate refuses
+before opening the target. Unconfigured apply still fails closed before
+target resolution. None of these previews attest to actual deployment.
+
 ## Core build
 
 Build the normal platform CLI for the minimal Core composition with
