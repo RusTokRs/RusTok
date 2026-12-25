@@ -4362,6 +4362,25 @@ inventories. The three exact test commands took approximately 23 seconds
 including compilation. Repository Ruleset Contract passed. No full test
 suite, Clippy, local build or external analyzer was run.
 
+### D09: bound complete Cargo diagnostic captures — 2026-12-25
+
+Input main `71823686e57e719aaa030fd2ed658f0a824990d7`.
+The optional Cargo importer bounded individual records and retained
+unique witnesses, but did not bound the total number or bytes of
+records it consumed. Even ignored or duplicate build-target records
+still required input work. Admit at most 512 MiB and 1,000,000 physical
+records to a capture, independently of existing per-record and
+retention limits. Use regular-file metadata for early rejection and
+enforce the remaining byte budget during reads. Blank and ignored
+records count; a complete capture at the exact boundary is valid.
+This is a bounded-input correctness change, not a new diagnostic or
+external analyzer integration.
+
+Small-limit regression fixtures exercise exact admission, ignored and
+blank record accounting, and rejection of both total limits; existing
+deduplication and CLI provider integration are checked on the same
+revision. Exact-revision CI evidence is pending.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.

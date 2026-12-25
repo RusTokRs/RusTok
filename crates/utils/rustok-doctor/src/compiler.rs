@@ -13,6 +13,8 @@ use crate::{Confidence, Evidence, Finding, Severity, discovery::Target};
 // Bound each record before allocating or deserializing it; retain only
 // unique verification witnesses, under independent memory/work limits.
 const MAX_CARGO_RECORD_BYTES: usize = 4 * 1024 * 1024;
+const MAX_CARGO_CAPTURE_BYTES: usize = 512 * 1024 * 1024;
+const MAX_CARGO_RECORDS: usize = 1_000_000;
 const MAX_IMPORT_OBSERVATIONS: usize = 100_000;
 const MAX_IMPORT_EVIDENCE_BYTES: usize = 32 * 1024 * 1024;
 // Observation keys do not contain the full selected path or rendered lint
@@ -24,6 +26,8 @@ const MAX_CACHED_ALIAS_BYTES: usize = 1024 * 1024;
 #[derive(Clone, Copy)]
 struct ImportLimits {
     record_bytes: usize,
+    capture_bytes: usize,
+    records: usize,
     observations: usize,
     evidence_bytes: usize,
     aliases: usize,
@@ -32,6 +36,8 @@ struct ImportLimits {
 
 const IMPORT_LIMITS: ImportLimits = ImportLimits {
     record_bytes: MAX_CARGO_RECORD_BYTES,
+    capture_bytes: MAX_CARGO_CAPTURE_BYTES,
+    records: MAX_CARGO_RECORDS,
     observations: MAX_IMPORT_OBSERVATIONS,
     evidence_bytes: MAX_IMPORT_EVIDENCE_BYTES,
     aliases: MAX_CACHED_ALIASES,
@@ -381,6 +387,26 @@ impl CargoDiagnostics {
         limits: ImportLimits,
     ) -> Result<Self, String> {
         let input = File::open(path).map_err(|error| format!("{}: {error}", path.display()))?;
+        let metadata = input
+            .metadata()
+            .map_err(|error| format!("{}: {error}", path.display()))?;
+        if metadata.is_file() && metadata.len() > limits.capture_bytes as u64 {
+            return Err(format!(
+                "{}: Cargo capture exceeds {} byte limit",
+                path.display(),
+                limits.capture_bytes
+            ));
+        }
+        Self::read_capture(root, path, targets, limits, input)
+    }
+
+    fn read_capture(
+        root: &Path,
+        path: &Path,
+        targets: &[Target],
+        limits: ImportLimits,
+        input: impl Read,
+    ) -> Result<Self, String> {
         let mut selected = BTreeMap::new();
         for target in targets {
             let path = root.join(&target.path);
@@ -396,9 +422,10 @@ impl CargoDiagnostics {
         let mut retained_observations = 0;
         let mut retained_evidence_bytes = 0;
         let mut cached_alias_bytes = 0;
-        let mut input = BufReader::new(input);
+        let mut input = BufReader::new(input.take(limits.capture_bytes as u64 + 1));
         let mut record = Vec::new();
         let mut line_number = 0;
+        let mut remaining_capture_bytes = limits.capture_bytes;
 
         loop {
             line_number += 1;
@@ -406,13 +433,29 @@ impl CargoDiagnostics {
                 format!("{}:{line_number}: {error}", path.display())
             };
             record.clear();
+            // Consume at most the tighter remaining budget plus one
+            // byte, including ignored and blank records. Metadata alone
+            // cannot account for a capture that grows while being read.
             let bytes = (&mut input)
-                .take(limits.record_bytes as u64 + 1)
+                .take(limits.record_bytes.min(remaining_capture_bytes) as u64 + 1)
                 .read_until(b'\n', &mut record)
                 .map_err(|error| invalid(&error))?;
             if bytes == 0 {
                 break;
             }
+            if bytes > remaining_capture_bytes {
+                return Err(invalid(&format!(
+                    "Cargo capture exceeds {} byte limit",
+                    limits.capture_bytes
+                )));
+            }
+            if line_number > limits.records {
+                return Err(invalid(&format!(
+                    "Cargo capture exceeds {} physical record limit",
+                    limits.records
+                )));
+            }
+            remaining_capture_bytes -= bytes;
             if bytes > limits.record_bytes {
                 return Err(invalid(&format!(
                     "Cargo record exceeds {} byte limit",
@@ -600,6 +643,65 @@ mod tests {
 
     fn unused_option_call_span(span: &Span) -> bool {
         checked_unused_option_call_span(span).unwrap_or_else(|error| panic!("{error}"))
+    }
+
+    #[test]
+    fn cargo_import_caps_total_bytes_and_physical_records() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let path = root.join("capture.jsonl");
+        let capture = concat!(
+            "\n",
+            "{\"reason\":\"compiler-artifact\"}\n",
+            "{\"reason\":\"build-finished\",\"success\":true}\n",
+            "\n",
+        );
+        std::fs::write(&path, capture).unwrap();
+        let limits = ImportLimits {
+            capture_bytes: capture.len(),
+            records: 4,
+            ..IMPORT_LIMITS
+        };
+        assert!(
+            CargoDiagnostics::read_with_limits(root, &path, &[], limits)
+                .unwrap()
+                .build_succeeded
+        );
+
+        let too_many_records = ImportLimits {
+            records: 3,
+            ..limits
+        };
+        assert!(
+            CargoDiagnostics::read_with_limits(root, &path, &[], too_many_records)
+                .err()
+                .unwrap()
+                .contains("Cargo capture exceeds 3 physical record limit")
+        );
+        let too_many_bytes = ImportLimits {
+            capture_bytes: capture.len() - 1,
+            ..limits
+        };
+        assert!(
+            CargoDiagnostics::read_with_limits(root, &path, &[], too_many_bytes)
+                .err()
+                .unwrap()
+                .contains("Cargo capture exceeds")
+        );
+        // Exercise the streaming limit independently of the regular-file
+        // size preflight, including the blank line after build-finished.
+        assert!(
+            CargoDiagnostics::read_capture(
+                root,
+                &path,
+                &[],
+                too_many_bytes,
+                std::io::Cursor::new(capture.as_bytes()),
+            )
+            .err()
+            .unwrap()
+            .contains("capture.jsonl:4: Cargo capture exceeds")
+        );
     }
 
     #[test]

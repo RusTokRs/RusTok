@@ -933,7 +933,13 @@ against the current selection, resolving existing filesystem path aliases when
 an exact path does not match. It checks reported lines against current source and
 deduplicates the same lint at the same file, line, and column across build targets.
 Individual JSON records are admitted up to 4 MiB (including line ending);
-oversized records are rejected without deserializing a prefix. Exact
+oversized records are rejected without deserializing a prefix. The complete
+capture also admits at most 512 MiB and 1,000,000 physical records, including
+blank, ignored and duplicate records. Exceeding either limit fails the import
+before any report output. Regular files larger than the byte budget are
+rejected before streaming, and reads enforce the remaining budget even if a
+file grows. These are input processing limits, not a hard runtime or RSS cap.
+Exact
 selected-source verification witnesses (normalized path, lint, span range,
 column and text) are deduplicated before retention, so repeated build-target
 messages do not multiply memory. Conflicting text/ranges are still retained
