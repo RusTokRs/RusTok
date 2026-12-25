@@ -1089,8 +1089,20 @@ These results do not certify a full workspace or production deployment.
   successful allocation.
 - [x] Wire focused ignored cases into the explicit PostgreSQL baseline and
   owner GitHub Actions job without running the full workspace.
-- [ ] Record exact GitHub Actions results for the three cases and shared
+- [x] Record exact GitHub Actions results for the three cases and shared
   rejection helper regression contracts.
+
+Exact [run 51737604469](https://github.com/RusTokRs/RusTok/actions/runs/51737604469)
+on `4ac635a02c4cf351aa9e1b552c7626dff6c99085` passed all eight exact
+invocations (each 1 passed, 0 failed, 0 ignored). Forum tenant-child (0.72 s),
+relation (0.64 s), core (0.59 s), Taxonomy SQLite (0.00 s, 1 filtered) and
+PostgreSQL (0.08 s, 1 filtered) passed. Concurrent reply counters (1.24 s,
+1 filtered), topic counters (0.94 s, 1 filtered), and reply positions
+(0.87 s, 0 filtered) passed with actual PostgreSQL blocker witnesses, exact
+constraint rejection and allocation continuity. Eight unrelated jobs skipped;
+checkout identity, rustfmt and disposable service cleanup succeeded. The
+independent formatting, workflow quality, repository ruleset and Taxonomy
+ownership boundary jobs also passed. Full workspace execution not claimed.
 
 Base `03defa84e8e26dcffa1123e3b71ef07b2ae4d307`: pinned rustfmt,
 locked Cargo metadata, 22 owner routing regressions, Forum baseline source
