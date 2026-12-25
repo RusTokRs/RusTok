@@ -1839,7 +1839,7 @@ ownership, false-success controls, redaction and independent consumer usage.
   failed macros, malformed versus valid partial/error-only envelopes, closure
   on unwind, typed poison refusal, non-poisoning teardown, and exactly one
   response consumed by eight simultaneous callers.
-- [ ] Verify the exact new shared/public cases, six independent profiles and
+- [x] Verify the exact new shared/public cases, six independent profiles and
   selected existing GraphQL (Blog), typed-port (Digital Keys) and slug
   (Commerce) owner cases through scoped GitHub Actions. No workspace suite.
 
@@ -1851,7 +1851,22 @@ dependency and remediation guards, diff, YAML and Bash syntax passed.
 The GraphQL structural contract follows the
 [September 2025 specification](https://spec.graphql.org/September2025/#sec-Response).
 No local Rust test is claimed; the seven new public regressions and real
-consumer compatibility require exact CI evidence.
+consumer compatibility required exact CI evidence.
+
+Exact [public run 51785861120](https://github.com/RusTokRs/RusTok/actions/runs/51785861120)
+on `8a597c6e3a684a2c4dd94077e480297511887c96` passed **134** Rust
+invocations, zero failed or ignored, including all seven new regressions
+and the repeated GraphQL case in the Axum profile, six independent
+Cargo profiles, seven Python architecture cases, feature/isolation
+checks, formatting and all-feature Clippy. The [selected owner run
+51785861084](https://github.com/RusTokRs/RusTok/actions/runs/51785861084)
+passed each exact Blog, Digital Keys and Commerce representative case
+(one passed, zero failed, zero ignored each), including the actual
+GraphQL consumer, typed-call retry, and longer UUID slug consumer.
+Repository-wide [formatting](https://github.com/RusTokRs/RusTok/actions/runs/51785861093)
+and [workflow quality](https://github.com/RusTokRs/RusTok/actions/runs/51785861161)
+passed; [ruleset](https://github.com/RusTokRs/RusTok/actions/runs/51785861098)
+was cancelled (not success evidence). This closes Slice A only.
 
 ### Further slices (not yet claimed)
 
