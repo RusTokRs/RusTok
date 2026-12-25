@@ -320,6 +320,13 @@ are not linked binaries, WASM or mounted client evidence. The separate
 [mounted native Content storefront fixture](https://github.com/RusTokRs/RusTok/actions/runs/51851355758)
 passed with demo off/on at that revision.
 
+[Digital Case Query Budget](../../.github/workflows/digital-case-query-budget.yml)
+runs one exact SQLite read-budget regression in each of Digital Keys and
+Accounting. It compares a one-row inventory with a full 100-row page and
+the corresponding two or 200 distinct journal references. Real SeaORM
+callbacks record only bounded query counts, errors and timings. This is
+owner-service evidence, not mounted or installed PostgreSQL performance.
+
 Dependency-specific checks on manifest/lockfile changes, release workflows,
 and required repository approval evaluators retain their own triggers.
 

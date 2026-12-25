@@ -146,6 +146,42 @@ duration, one delivered offset, a local cursor counter or Redis state.
   Never publish raw SQL, values, user or tenant identifiers in metrics.
   Test concurrent requests for attribution leaks and disabled telemetry.
 
+### First Digital Case owner-query fixture
+
+Source review: the public inventory request uses the Digital Keys controller
+and `Vault::units`, which performs one bounded joined read of unit, batch and
+invoice rows (100 visible rows plus a cursor sentinel). Both Admin inventories
+deduplicate their page's receipt and issue references before sending a separate
+`accountingDigitalKeyLinks` GraphQL request. The Accounting resolver admits
+the reader and both enabled modules, then invokes the journal service. Its
+nonempty `digital_key_journal_links` request uses one CTE/window query, with a
+maximum of 200 references and per-reference link caps. These are source facts,
+not executed query counts. The existing `record_db_query_duration` and
+`record_db_query_error` are explicit recording helpers (no automatic owner SQL
+hook); the read-path helper records only the steps its caller supplies.
+Neither measures these owner reads on its own.
+
+The [Digital Case Query Budget](../../../../.github/workflows/digital-case-query-budget.yml)
+CI runs one exact real SQLite owner case per package. The stock fixture receives
+100 distinct one-unit batches and approves 100 receipts before observing reads;
+the Accounting fixture posts 100 receive and 100 issue journals before
+observing links. Each case measures one row (two journal references) and a
+100-row page (200 journal references), then repeats the same reads. The
+SeaORM 2.0.4 callback records executed query count, elapsed query time and
+failure only; the test also records owner-call wall time. Each result must
+contain one observed successful query and the exact returned stock or journal
+identities, never a mock or an inferred query count. SQL statements, values,
+key material, tenant identities and correlation IDs are not retained; only
+eight bounded numeric evidence rows and the revision are uploaded.
+
+This is an isolated SQLite owner-service baseline, with setup outside the
+timings and first/repeat reads on an already initialized fixture. It does not
+measure cold PostgreSQL connections, authorization, network, mounted UI,
+cross-request attribution, pool pressure or lock waits. No production
+instrumentation or latency threshold is added from this evidence. CI
+verification is pending; installed/repeated workload measurements and
+telemetry-disabled/concurrent attribution remain open.
+
 ## Verification
 
 - Contract tests cover every public use case.

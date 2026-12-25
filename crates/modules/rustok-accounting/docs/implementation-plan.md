@@ -54,6 +54,17 @@ find and inspect a journal, reverse a posting and request trial balance.
   establish a customer payment.
 - Establish operator UI parity if a module-owned UI is introduced.
 
+## Stock journal query-budget fixture
+
+The [Digital Case Query Budget workflow](../../../../.github/workflows/digital-case-query-budget.yml)
+runs one exact SQLite owner-service regression with 100 receipt and 100 issue
+journals created through the posting service. It observes the real query for
+one stock row's two references and a complete page's 200 distinct references,
+twice each. It requires exactly one successful query and the correct journal
+identity per requested reference. The fixture records numeric query and wall
+time without SQL or values. See the [measurement boundary](../../../libs/rustok-telemetry/docs/implementation-plan.md#first-digital-case-owner-query-fixture).
+CI is pending; installed PostgreSQL and mounted client evidence are separate.
+
 ## Flexible document annotations
 
 The optional Flex integration exposes `accounting.document` through the

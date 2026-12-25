@@ -1053,3 +1053,116 @@ async fn verify_stock_links(
         PortErrorKind::Validation
     );
 }
+
+#[tokio::test]
+async fn stock_journal_query_budget_is_constant_for_one_and_full_page() {
+    use std::{
+        sync::{Arc, Mutex},
+        time::Instant,
+    };
+
+    const PAGE: usize = 100;
+    let mut options = ConnectOptions::new("sqlite::memory:");
+    options.max_connections(1).sqlx_logging(false);
+    let db = Database::connect(options).await.unwrap();
+    db.execute_unprepared("PRAGMA foreign_keys=ON")
+        .await
+        .unwrap();
+    let (mut db, tenant, _, service) = setup_on(db).await;
+    provision_chart(&service, tenant).await;
+    for operation in ["receive", "issue"] {
+        service
+            .create_posting_rule(
+                context(tenant, operation),
+                PostingRule {
+                    document_type: "digital_key".into(),
+                    operation_type: operation.into(),
+                    debit_account_code: "inventory".into(),
+                    credit_account_code: "clearing".into(),
+                    description_template: None,
+                },
+            )
+            .await
+            .unwrap();
+    }
+
+    let mut receives = Vec::new();
+    let mut issues = Vec::new();
+    for index in 0..PAGE {
+        for (operation, targets) in [("receive", &mut receives), ("issue", &mut issues)] {
+            let source = Uuid::new_v4();
+            let receipt = service
+                .post_document(
+                    context(tenant, &format!("budget-{operation}-{index}")),
+                    PostingRuleRequest {
+                        document_type: "digital_key".into(),
+                        operation_type: operation.into(),
+                        document_id: source,
+                        amounts: vec![PostingRuleAmount {
+                            amount_minor: 250,
+                            currency_code: "USD".into(),
+                            party_id: None,
+                            contract_id: None,
+                            item_id: Some(Uuid::new_v4()),
+                            warehouse_id: None,
+                        }],
+                    },
+                    None,
+                )
+                .await
+                .unwrap();
+            targets.push((source, receipt.id));
+        }
+    }
+
+    // Each case is a complete owner read of the distinct page references.
+    // Observe the actual query callback and never retain its statement or values.
+    let samples = Arc::new(Mutex::new(Vec::<(Duration, bool)>::new()));
+    let observed = samples.clone();
+    db.set_metric_callback(move |info| {
+        observed.lock().unwrap().push((info.elapsed, info.failed));
+    });
+    let reader = AccountingJournalService::new(db);
+    for (scope, size) in [("one", 1), ("full", PAGE)] {
+        for round in ["first", "repeat"] {
+            let start = Instant::now();
+            let batch = reader
+                .digital_key_journal_links(
+                    context(tenant, "budget-read"),
+                    receives[..size].iter().map(|(source, _)| *source).collect(),
+                    issues[..size].iter().map(|(source, _)| *source).collect(),
+                )
+                .await
+                .unwrap();
+            let wall = start.elapsed();
+            let measurements = std::mem::take(&mut *samples.lock().unwrap());
+            assert_eq!(batch.receives.len(), size);
+            assert_eq!(batch.issues.len(), size);
+            for (links, targets) in [
+                (&batch.receives, &receives[..size]),
+                (&batch.issues, &issues[..size]),
+            ] {
+                for (source, journal) in targets {
+                    let row = &links[source];
+                    assert_eq!(row.entries.len(), 1);
+                    assert!(row.entries[0].id == *journal, "journal identity differs");
+                    assert!(!row.incomplete);
+                }
+            }
+            assert_eq!(
+                measurements.len(),
+                1,
+                "journal links must not query per reference"
+            );
+            assert!(!measurements[0].1);
+            println!(
+                "query-budget: owner=accounting scope={scope} round={round} references={} links={} queries={} sql_us={} wall_us={} errors=0",
+                size * 2,
+                size * 2,
+                measurements.len(),
+                measurements[0].0.as_micros(),
+                wall.as_micros()
+            );
+        }
+    }
+}

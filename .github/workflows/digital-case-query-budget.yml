@@ -1,0 +1,99 @@
+name: Digital Case Query Budget
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/digital-case-query-budget.yml'
+      - 'crates/modules/rustok-digital-key/src/services/stock.rs'
+      - 'crates/modules/rustok-digital-key/src/tests/vault.rs'
+      - 'crates/modules/rustok-accounting/src/services/stock_links.rs'
+      - 'crates/modules/rustok-accounting/src/tests/journal.rs'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+
+jobs:
+  owner-query-budget:
+    name: Read query budget (${{ matrix.owner }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - owner: digital_key
+            package: rustok-digital-key
+            case: tests::vault::inventory_query_budget_is_constant_for_one_and_full_page
+          - owner: accounting
+            package: rustok-accounting
+            case: services::journal::tests::stock_journal_query_budget_is_constant_for_one_and_full_page
+    env:
+      OWNER: ${{ matrix.owner }}
+      PACKAGE: ${{ matrix.package }}
+      CASE: ${{ matrix.case }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: "1.100.1"
+          components: rustfmt
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          key: digital-case-query-budget-${{ matrix.owner }}
+      - name: Observe exact real SQLite owner read
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked -p "$PACKAGE" --lib "$CASE" -- --exact --nocapture | tee "$RUNNER_TEMP/query-budget-test.log"
+          grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/query-budget-test.log"
+          python3 - <<'PYTHON'
+          import os, re
+          from pathlib import Path
+          root = Path(os.environ["RUNNER_TEMP"])
+          owner = os.environ["OWNER"]
+          rows = []
+          seen = set()
+          for line in (root / "query-budget-test.log").read_text().splitlines():
+              if not line.startswith("query-budget: "):
+                  continue
+              match = re.fullmatch(
+                  r"query-budget: owner=(digital_key|accounting) scope=(one|full) round=(first|repeat) "
+                  r"(?:(?:rows=(\d+))|(?:references=(\d+) links=(\d+))) "
+                  r"queries=(\d+) sql_us=(\d+) wall_us=(\d+) errors=(\d+)", line
+              )
+              assert match, "Malformed bounded query evidence"
+              measured, scope, round_name, inventory, references, links, queries, sql, wall, errors = match.groups()
+              assert measured == owner and (scope, round_name) not in seen
+              seen.add((scope, round_name))
+              size = 1 if scope == "one" else 100
+              assert int(queries) == 1 and int(errors) == 0
+              if owner == "digital_key":
+                  assert inventory is not None and int(inventory) == size
+              else:
+                  assert references is not None and int(references) == int(links) == 2 * size
+              rows.append(line)
+          assert len(rows) == 4
+          (root / "query-budget-evidence.txt").write_text(
+              f"revision={os.environ['GITHUB_SHA']}\n" + "\n".join(rows) + "\n"
+          )
+          PYTHON
+      - name: Check affected owner formatting
+        if: always()
+        run: cargo fmt -p "$PACKAGE" -- --check
+      - name: Upload bounded query evidence
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: digital-case-query-budget-${{ matrix.owner }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/query-budget-evidence.txt
+          if-no-files-found: error
+          retention-days: 7

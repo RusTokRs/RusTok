@@ -1670,3 +1670,97 @@ async fn check_chargeback_recoveries(
     assert_eq!(row.try_get_by::<i64, _>("recovered_minor").unwrap(), 40);
     assert_eq!(row.try_get_by::<i64, _>("records").unwrap(), 2);
 }
+
+#[tokio::test]
+async fn inventory_query_budget_is_constant_for_one_and_full_page() {
+    use std::{
+        collections::BTreeSet,
+        sync::{Arc, Mutex},
+        time::{Duration, Instant},
+    };
+
+    const PAGE: usize = 100;
+    let mut options = ConnectOptions::new("sqlite::memory:");
+    options.max_connections(1).sqlx_logging(false);
+    let db = Database::connect(options).await.unwrap();
+    db.execute_unprepared("PRAGMA foreign_keys = ON")
+        .await
+        .unwrap();
+    let (mut db, vault, tenant, _) = setup_on(db).await;
+    let actor = Uuid::new_v4();
+    let client = Uuid::new_v4();
+    let mut expected_units = Vec::new();
+    for index in 0..PAGE {
+        let id = Uuid::new_v4();
+        vault
+            .import(
+                tenant,
+                actor,
+                batch(id, ImportFormat::Csv),
+                format!("product_key\nQUERY-BUDGET-{index:03}\n").into_bytes(),
+            )
+            .await
+            .unwrap();
+        let receipt = vault
+            .submit(
+                tenant,
+                client,
+                invoice(&format!("budget-{index}"), 1),
+                Some("budget"),
+            )
+            .await
+            .unwrap();
+        vault.approve(tenant, actor, receipt.id).await.unwrap();
+        expected_units.push((id, receipt.id));
+    }
+
+    // Measure only the read boundary, after all fixture mutations. SeaORM's
+    // callback observes executed statements; never inspect its SQL or values.
+    let samples = Arc::new(Mutex::new(Vec::<(Duration, bool)>::new()));
+    let observed = samples.clone();
+    db.set_metric_callback(move |info| {
+        observed.lock().unwrap().push((info.elapsed, info.failed));
+    });
+    let reader = Vault::new(db, None);
+    for (scope, batch_id, expected) in [("one", Some(expected_units[0].0), 1), ("full", None, PAGE)]
+    {
+        for round in ["first", "repeat"] {
+            let start = Instant::now();
+            let page = reader
+                .units(
+                    tenant,
+                    crate::dto::UnitsQuery {
+                        batch_id,
+                        ..Default::default()
+                    },
+                )
+                .await
+                .unwrap();
+            let wall = start.elapsed();
+            let measurements = std::mem::take(&mut *samples.lock().unwrap());
+            assert_eq!(page.units.len(), expected);
+            assert!(page.next_before_id.is_none());
+            let returned = page
+                .units
+                .iter()
+                .map(|unit| (unit.batch_id, unit.sale.as_ref().unwrap().receipt_id))
+                .collect::<BTreeSet<_>>();
+            assert!(
+                returned
+                    == expected_units[..expected]
+                        .iter()
+                        .copied()
+                        .collect::<BTreeSet<_>>(),
+                "inventory batch/receipt identities differ"
+            );
+            assert_eq!(measurements.len(), 1, "inventory must not query per row");
+            assert!(!measurements[0].1);
+            println!(
+                "query-budget: owner=digital_key scope={scope} round={round} rows={expected} queries={} sql_us={} wall_us={} errors=0",
+                measurements.len(),
+                measurements[0].0.as_micros(),
+                wall.as_micros()
+            );
+        }
+    }
+}

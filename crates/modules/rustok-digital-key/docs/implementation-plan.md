@@ -103,6 +103,18 @@ variation, receipt and delivery replay. The fixture injects principal
 context; installed authentication and durable Accounting posting with
 a real configured provider remain separate acceptance requirements.
 
+## Inventory query-budget fixture
+
+The [Digital Case Query Budget workflow](../../../../.github/workflows/digital-case-query-budget.yml)
+executes a named owner-service SQLite case over 100 distinct received batches
+and approved invoice receipts. It observes the real bounded inventory query
+for one row and a full 100-row page, twice each, with fixture mutations
+excluded. The query callback must report exactly one successful query per
+read and returned batch/receipt identities must match the occupied page.
+See the [measurement boundary](../../../libs/rustok-telemetry/docs/implementation-plan.md#first-digital-case-owner-query-fixture).
+CI is pending; HTTP admission, mounted client requests and installed
+PostgreSQL performance are not inferred.
+
 ## Installed operator scenario
 
 After [public contracts and build verification](../../../../docs/roadmaps/platform-delivery.md#start-here),
