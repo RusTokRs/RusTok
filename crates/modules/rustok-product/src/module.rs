@@ -140,14 +140,14 @@ impl RusToKModule for ProductModule {
                 ))
             },
         )?;
-        extensions.insert(rustok_search_ports::embedded::ProductSearchConsistencyPort(
+        extensions.insert(rustok_search_embedded::ProductSearchConsistencyPort(
             std::sync::Arc::new(crate::search_consistency::SearchConsistencyReader),
         ));
-        rustok_search_ports::embedded::register_public_search_sources(
+        rustok_search_embedded::register_public_search_sources(
             extensions,
             [crate::search_projection::COMMERCE_SEARCH_SOURCE_MODULE],
         )?;
-        rustok_search_ports::embedded::register_search_projection_source(
+        rustok_search_embedded::register_search_projection_source(
             extensions,
             crate::search_projection::ProductSearchProjectionSourceFactory,
         )?;

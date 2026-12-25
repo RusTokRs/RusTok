@@ -5,6 +5,7 @@ const sources=readSources();
 test("actual Product named Search contract",()=>assert.deepEqual(verifyProductNamedSearchBoundary(sources),[]));
 for(const [key,marker,wrong] of [
  ["manifest","rustok-search-ports.workspace = true",'rustok-search-ports = { workspace = true, features = ["embedded"] }'],
+ ["manifest","rustok-search-ports.workspace = true",'rustok-search-ports.workspace = true\nrustok-search-embedded.workspace = true'],
  ["pureSearch","pub struct ProductAxisReadScope","pub struct HiddenAxisScope"],
  ["port","transaction: &'tx Self::Transaction","transaction: &Self::Transaction"],
  ["port","pub trait ProductNamedSearchAdmissionPort: Send + Sync","trait HiddenAdmission"],

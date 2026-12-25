@@ -2,7 +2,7 @@ use rustok_api::Action;
 use rustok_core::SecurityContext;
 // @embedded-projections
 use rustok_core::events::{TransactionalEventBus, TransactionalEventWriter};
-use rustok_search_ports::embedded::SOURCE_REINDEX_TARGET_PREFIX;
+use rustok_search_embedded::SOURCE_REINDEX_TARGET_PREFIX;
 // @end-embedded-projections
 // @standalone-publication
 use rustok_outbox_storage::OutboxEventWriter;

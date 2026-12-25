@@ -10,7 +10,7 @@ use rustok_modules::{
     StaticModuleTopologyModule, StaticModuleTopologyValidationError, validate_module_toggle,
     validate_static_module_topology_contract,
 };
-use rustok_search_ports::embedded::search_projection_source_registry_from_extensions;
+use rustok_search_embedded::search_projection_source_registry_from_extensions;
 
 const SLUG: &str = "scaffold_matrix_localized";
 const SELECTED: bool = cfg!(feature = "mod-scaffold_matrix_localized");

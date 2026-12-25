@@ -13,7 +13,7 @@ use rustok_forum::{
     ForumTopicAudienceListService, ForumTopicAudienceReadService, ListTopicsFilter,
 };
 use rustok_outbox::{OutboxTransport, TransactionalEventBus};
-use rustok_search_ports::embedded::SearchProjectionSourceFactory;
+use rustok_search_embedded::SearchProjectionSourceFactory;
 use sea_orm::Database;
 use uuid::Uuid;
 

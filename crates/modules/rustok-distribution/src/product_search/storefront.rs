@@ -12,7 +12,7 @@ use rustok_search::storefront_product_catalog::{
 use rustok_search::{
     SearchAudienceClass, SearchAudienceRegistry, SearchResult, canonical_search_result_url,
 };
-use rustok_search_ports::embedded::MAX_PRODUCT_AXIS_FACETS;
+use rustok_search_embedded::MAX_PRODUCT_AXIS_FACETS;
 
 use super::{
     ChannelPort, NativeProductNamedSearchReadPort, PgSearchEngine, ProductChannelProjectionScope,

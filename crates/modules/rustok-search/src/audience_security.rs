@@ -185,7 +185,7 @@ impl SearchAudienceRegistry {
         extensions: &rustok_core::ModuleRuntimeExtensions,
     ) -> Result<(), PortError> {
         let Some(declarations) =
-            extensions.get::<rustok_search_ports::embedded::PublicSearchSourceDeclarations>()
+            extensions.get::<rustok_search_embedded::PublicSearchSourceDeclarations>()
         else {
             return Ok(());
         };
@@ -1002,7 +1002,7 @@ mod tests {
 
     #[test]
     fn public_source_declarations_are_explicit_and_atomic() {
-        use rustok_search_ports::embedded::register_public_search_sources;
+        use rustok_search_embedded::register_public_search_sources;
         let mut extensions = rustok_core::ModuleRuntimeExtensions::default();
         let mut registry = SearchAudienceRegistry::new();
         registry

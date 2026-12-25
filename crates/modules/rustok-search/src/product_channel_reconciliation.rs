@@ -2,7 +2,7 @@ use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement};
 use uuid::Uuid;
 
 use rustok_core::{Error, Result};
-use rustok_search_ports::embedded::SearchProjectionSource;
+use rustok_search_embedded::SearchProjectionSource;
 
 use crate::{
     projection_driver::SearchProjectionDriver,

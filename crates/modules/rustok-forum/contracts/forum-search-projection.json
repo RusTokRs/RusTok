@@ -3,7 +3,7 @@
   "task": "FORUM-20BJ",
   "upstream_task": "FORUM-20BI",
   "scope": "Wire a Search-owned Forum projection consumer through a Forum-published exact public projection source without copying audience policy into Search persistence or query SQL",
-  "neutral_projection_capability": "crates/modules/rustok-search/ports/src/embedded.rs",
+  "neutral_projection_capability": "crates/modules/rustok-search/embedded/src/lib.rs",
   "search_projection_facade": "crates/modules/rustok-search/src/projection_source.rs",
   "forum_source_provider": "crates/modules/rustok-forum/src/search_projection.rs",
   "forum_source_registration": "crates/modules/rustok-forum/src/lib.rs",

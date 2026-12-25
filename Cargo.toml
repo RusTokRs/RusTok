@@ -104,6 +104,7 @@ members = [
     "crates/modules/rustok-page-builder/admin",
     "crates/modules/rustok-page-builder/storefront",
     "crates/modules/rustok-search/ports",
+    "crates/modules/rustok-search/embedded",
     "crates/modules/rustok-search/admin",
     "crates/modules/rustok-search/storefront",
     "crates/modules/rustok-tenant/admin",
@@ -487,6 +488,7 @@ rustok-index = { path = "crates/modules/rustok-index" }
 rustok-index-ports = { path = "crates/modules/rustok-index/ports" }
 rustok-search = { path = "crates/modules/rustok-search" }
 rustok-search-ports = { path = "crates/modules/rustok-search/ports" }
+rustok-search-embedded = { path = "crates/modules/rustok-search/embedded" }
 rustok-seo = { path = "crates/modules/rustok-seo", default-features = false }
 rustok-seo-targets = { path = "crates/libs/rustok-seo-targets", default-features = false }
 rustok-translation-targets = { path = "crates/libs/rustok-translation-targets" }

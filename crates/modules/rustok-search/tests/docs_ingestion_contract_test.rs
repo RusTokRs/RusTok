@@ -18,7 +18,7 @@ use rustok_core::events::EventHandler;
 use rustok_events::DomainEvent;
 use rustok_search::engine::{SearchResultItem, canonical_search_result_url};
 use rustok_search::ingestion::SearchIngestionHandler;
-use rustok_search_ports::embedded::{
+use rustok_search_embedded::{
     SearchProjectionDocument, SearchProjectionPage, SearchProjectionSource,
 };
 

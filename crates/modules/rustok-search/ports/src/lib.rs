@@ -1,9 +1,6 @@
 //! Search-owned projection data shared by producers and the Search runtime.
 //! This crate does not register modules, grant public visibility, or open a database.
 
-#[cfg(feature = "embedded")]
-pub mod embedded;
-
 #[cfg(feature = "public-query")]
 pub mod public_query;
 

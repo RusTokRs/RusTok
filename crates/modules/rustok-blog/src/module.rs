@@ -85,7 +85,7 @@ impl RusToKModule for BlogModule {
         })?;
         // Search reads current Blog-owned visibility and localized content
         // through this factory. The selected runtime supplies the source.
-        rustok_search_ports::embedded::register_search_projection_source(
+        rustok_search_embedded::register_search_projection_source(
             extensions,
             crate::search_projection::BlogSearchProjectionSourceFactory,
         )

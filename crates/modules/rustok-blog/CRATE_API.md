@@ -84,7 +84,7 @@ result. SEO resolution and editorial reads use the same underlying service.
   - Registers `BlogSeoTargetProvider` via `rustok-seo-targets`.
   - Registers `BlogReactionSubjectProviderFactory` via `rustok-reactions-embedded` and implements `rustok-reactions-ports`.
   - Registers `BlogTaxonomyTranslationOwner` via `rustok-taxonomy`.
-  - Registers `BlogSearchProjectionSourceFactory` via `rustok-search-ports` with the `embedded` feature.
+  - Registers `BlogSearchProjectionSourceFactory` via `rustok-search-embedded`.
   - Registers event listeners for comment projection and target deletion route retirement.
   - Registers scheduled publish, preview token cleanup, and route reconciliation work handlers.
 

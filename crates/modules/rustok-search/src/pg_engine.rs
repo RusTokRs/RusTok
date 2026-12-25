@@ -12,7 +12,7 @@ use sea_orm::{
 
 use rustok_api::search_publication::SearchPublicationCopy;
 use rustok_core::{Error, Result, table_search::postgres_web_query};
-use rustok_search_ports::embedded::{
+use rustok_search_embedded::{
     MAX_PRODUCT_AXIS_FACET_BUCKETS, MAX_PRODUCT_AXIS_FACET_OPTIONS, MAX_PRODUCT_AXIS_FACETS,
     MAX_PRODUCT_AXIS_READ_PRODUCTS, MAX_PRODUCT_AXIS_READ_VARIANTS, ProductAxisReadAdmission,
     ProductAxisReadScope, ProductAxisWitness,
@@ -1713,7 +1713,7 @@ mod tests {
 
     #[test]
     fn axis_facet_admission_must_cover_exact_requested_groups() {
-        use rustok_search_ports::embedded::{ProductAxisFacetAdmission, ProductAxisReadAdmission};
+        use rustok_search_embedded::{ProductAxisFacetAdmission, ProductAxisReadAdmission};
         use std::collections::{BTreeMap, BTreeSet};
 
         let axis = Uuid::from_u128(1);

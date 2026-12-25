@@ -1,0 +1,20 @@
+[package]
+name = "rustok-search-embedded"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+description = "Native source registration and transaction-aware projection contracts for Search"
+
+[dependencies]
+async-trait.workspace = true
+chrono.workspace = true
+rustok-core.workspace = true
+rustok-search-ports.workspace = true
+sea-orm.workspace = true
+uuid.workspace = true
+
+[lints]
+workspace = true

@@ -15,7 +15,7 @@ use rustok_pages::entities::{
     page_translation,
 };
 use rustok_pages::{PageSearchProjectionSource, PagesModule};
-use rustok_search_ports::embedded::{SearchProjectionDocument, SearchProjectionSource};
+use rustok_search_embedded::{SearchProjectionDocument, SearchProjectionSource};
 use sea_orm::{ActiveModelTrait, ConnectOptions, Database, DatabaseConnection, Set};
 use sea_orm_migration::SchemaManager;
 use serde_json::{Value, json};

@@ -40,7 +40,8 @@ utoipa = { workspace = true, optional = true, features = ["uuid"] }
 uuid = { workspace = true, optional = true }
 rustok-content-richtext = { workspace = true, optional = true }
 rustok-core = { workspace = true, optional = true }
-rustok-search-ports = { workspace = true, features = ["embedded"], optional = true }
+rustok-search-ports = { workspace = true, optional = true }
+rustok-search-embedded = { workspace = true, optional = true }
 rustok-events = { workspace = true, optional = true }
 rustok-moderation = { workspace = true, optional = true }
 rustok-notifications = { workspace = true, optional = true }
@@ -78,6 +79,7 @@ server = [
     "dep:flex-ports",
     "dep:tokio",
     "dep:rustok-search-ports",
+    "dep:rustok-search-embedded",
     "migrations",
     "dep:anyhow",
     "dep:async-graphql",

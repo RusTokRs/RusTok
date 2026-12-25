@@ -345,13 +345,15 @@ owns the native source factory and registry previously in Core. The host still
 passes its existing database transaction to embedded providers; deployment and
 live audience admission are unchanged. This implements the
 [contract-first ownership decision](2026-12-13-contract-first-fluid-architecture.md)
-without making a provider depend on the Search engine.
+without making a provider depend on the Search engine. The later native/portable
+package separation retains this ownership but moves the factory and registry
+into `rustok-search-embedded`; the all-feature ports graph is storage-free.
 
 ## References
 
 - `crates/modules/rustok-search/ports/src/lib.rs`
 
-- `crates/modules/rustok-search/ports/src/embedded.rs`
+- `crates/modules/rustok-search/embedded/src/lib.rs`
 - `crates/modules/rustok-search/src/projection_driver.rs`
 - `crates/modules/rustok-forum/src/search_projection.rs`
 - `crates/modules/rustok-search/tests/search_scope_preservation_contract.rs`

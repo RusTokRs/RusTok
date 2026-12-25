@@ -22,7 +22,7 @@ use uuid::Uuid;
 use rustok_api::PortContext;
 use rustok_channel_ports::{ChannelActiveIdentityTransactionReadPort, ChannelSelection};
 use rustok_core::{Error, ModuleRuntimeExtensions, Result};
-use rustok_search_ports::embedded::{
+use rustok_search_embedded::{
     MAX_PRODUCT_AXIS_READ_PRODUCTS, MAX_SEARCH_PROJECTION_DOCUMENTS_PER_ENTITY,
     SearchConsistencyKey, SearchConsistencyReadPort, SearchProjectionDocument,
     SearchProjectionPage, SearchProjectionSource, SearchProjectionSourceFactory,

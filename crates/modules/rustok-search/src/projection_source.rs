@@ -1,6 +1,6 @@
 //! Embedded source adapter and the Search-owned projection data it consumes.
 
-pub use rustok_search_ports::embedded::{
+pub use rustok_search_embedded::{
     SOURCE_REINDEX_TARGET_PREFIX, SearchProjectionSource, SearchProjectionSourceFactory,
     SearchProjectionSourceRegistry, register_search_projection_source,
     search_projection_source_registry_from_extensions,

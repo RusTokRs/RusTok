@@ -1,5 +1,5 @@
 //! Register an embedded Search source and retain the host's database transaction.
-//! Requires the `embedded` feature; portable data producers do not need it.
+//! Native-only support package; portable data producers do not need it.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -11,14 +11,14 @@ use uuid::Uuid;
 
 use rustok_core::{Error, ModuleRuntimeExtensions, Result};
 
-pub use super::{
+pub use rustok_search_ports::{
     MAX_SEARCH_PROJECTION_DOCUMENTS_PER_ENTITY, MAX_SEARCH_PROJECTION_PAGE_SIZE,
     SearchProjectionDocument, SearchProjectionPage, SearchProjectionRefreshScope,
 };
 
 pub const SOURCE_REINDEX_TARGET_PREFIX: &str = "source:";
 
-pub use super::{
+pub use rustok_search_ports::{
     MAX_PRODUCT_AXIS_FACET_BUCKETS, MAX_PRODUCT_AXIS_FACET_OPTIONS, MAX_PRODUCT_AXIS_FACETS,
     MAX_PRODUCT_AXIS_READ_PRODUCTS, MAX_PRODUCT_AXIS_READ_VARIANTS, ProductAxisFacetAdmission,
     ProductAxisReadAdmission, ProductAxisReadScope, ProductAxisWitness,
@@ -251,6 +251,9 @@ impl SearchProjectionSourceRegistry {
         Ok(())
     }
 
+    /// Only materialize a provider for its exact registered canonical source.
+    /// A mismatched factory must not authorize projection or deletion of a
+    /// different owner scope.
     pub fn build(
         &self,
         source_module: &str,
@@ -260,6 +263,7 @@ impl SearchProjectionSourceRegistry {
         self.factories
             .get(&source_module)
             .map(|factory| factory.build(db))
+            .filter(|source| source.source_module() == source_module)
     }
 
     pub fn build_with_extensions(
@@ -272,6 +276,7 @@ impl SearchProjectionSourceRegistry {
         self.factories
             .get(&source_module)
             .map(|factory| factory.build_with_extensions(db, extensions))
+            .filter(|source| source.source_module() == source_module)
     }
 
     pub fn source_modules(&self) -> Vec<String> {
@@ -347,4 +352,122 @@ fn normalize_source_module(value: &str) -> Result<String> {
         )));
     }
     Ok(normalized)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Source(&'static str);
+
+    #[async_trait]
+    impl SearchProjectionSource for Source {
+        fn source_module(&self) -> &'static str {
+            self.0
+        }
+        async fn list_public_documents(
+            &self,
+            _: Uuid,
+            _: Option<String>,
+            _: usize,
+        ) -> Result<SearchProjectionPage> {
+            Ok(SearchProjectionPage::default())
+        }
+        async fn load_public_entity(
+            &self,
+            _: Uuid,
+            _: &str,
+            _: Uuid,
+        ) -> Result<Vec<SearchProjectionDocument>> {
+            Ok(Vec::new())
+        }
+    }
+
+    struct Factory {
+        declared: &'static str,
+        built: &'static str,
+        hosted: &'static str,
+    }
+
+    impl SearchProjectionSourceFactory for Factory {
+        fn source_module(&self) -> &'static str {
+            self.declared
+        }
+        fn build(&self, _: DatabaseConnection) -> Arc<dyn SearchProjectionSource> {
+            Arc::new(Source(self.built))
+        }
+        fn build_with_extensions(
+            &self,
+            _: DatabaseConnection,
+            _: &ModuleRuntimeExtensions,
+        ) -> Arc<dyn SearchProjectionSource> {
+            Arc::new(Source(self.hosted))
+        }
+    }
+
+    #[test]
+    fn registry_materializes_only_the_exact_registered_source() {
+        let mut registry = SearchProjectionSourceRegistry::default();
+        registry
+            .register(Factory {
+                declared: "Example",
+                built: "example",
+                hosted: "foreign",
+            })
+            .unwrap();
+        assert!(
+            registry
+                .register(Factory {
+                    declared: "example",
+                    built: "example",
+                    hosted: "example"
+                })
+                .is_err()
+        );
+        let db = DatabaseConnection::default();
+        let extensions = ModuleRuntimeExtensions::default();
+        assert_eq!(registry.source_modules(), ["example"]);
+        assert_eq!(
+            registry
+                .build("EXAMPLE", db.clone())
+                .unwrap()
+                .source_module(),
+            "example"
+        );
+        assert!(
+            registry
+                .build_with_extensions("example", db.clone(), &extensions)
+                .is_none()
+        );
+        assert!(registry.build("foreign", db.clone()).is_none());
+        let mut hostile = SearchProjectionSourceRegistry::default();
+        hostile
+            .register(Factory {
+                declared: "example",
+                built: "foreign",
+                hosted: "Example",
+            })
+            .unwrap();
+        assert!(hostile.build("example", db.clone()).is_none());
+        assert!(
+            hostile
+                .build_with_extensions("example", db.clone(), &extensions)
+                .is_none()
+        );
+        let mut selected = SearchProjectionSourceRegistry::default();
+        selected
+            .register(Factory {
+                declared: "example",
+                built: "example",
+                hosted: "example",
+            })
+            .unwrap();
+        assert_eq!(
+            selected
+                .build_with_extensions("example", db, &extensions)
+                .unwrap()
+                .source_module(),
+            "example"
+        );
+    }
 }

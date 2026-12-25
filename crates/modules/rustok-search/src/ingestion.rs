@@ -12,7 +12,7 @@ use rustok_events::{
     ContractEventEnvelope, ContractEventPayload, DomainEvent, EventEnvelope,
     InventoryReservationEvent,
 };
-use rustok_search_ports::embedded::SOURCE_REINDEX_TARGET_PREFIX;
+use rustok_search_embedded::SOURCE_REINDEX_TARGET_PREFIX;
 use rustok_telemetry::metrics;
 use tracing::Instrument;
 
@@ -851,8 +851,8 @@ mod tests {
             _tenant_id: Uuid,
             _after: Option<String>,
             _limit: usize,
-        ) -> rustok_core::Result<rustok_search_ports::embedded::SearchProjectionPage> {
-            Ok(rustok_search_ports::embedded::SearchProjectionPage {
+        ) -> rustok_core::Result<rustok_search_embedded::SearchProjectionPage> {
+            Ok(rustok_search_embedded::SearchProjectionPage {
                 documents: Vec::new(),
                 next_cursor: None,
             })
@@ -863,7 +863,7 @@ mod tests {
             _tenant_id: Uuid,
             _entity_type: &str,
             _entity_id: Uuid,
-        ) -> rustok_core::Result<Vec<rustok_search_ports::embedded::SearchProjectionDocument>>
+        ) -> rustok_core::Result<Vec<rustok_search_embedded::SearchProjectionDocument>>
         {
             Ok(Vec::new())
         }

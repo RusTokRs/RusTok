@@ -11,7 +11,7 @@ use rustok_api::{
     },
 };
 use rustok_core::{Error, ModuleRuntimeExtensions, Result};
-use rustok_search_ports::embedded::{
+use rustok_search_embedded::{
     SearchProjectionSource, SearchProjectionSourceFactory, register_search_projection_source,
 };
 use rustok_search_ports::{

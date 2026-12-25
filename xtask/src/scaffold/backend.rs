@@ -76,7 +76,7 @@ pub(crate) fn render_backend(
             "chrono.workspace = true\n{api}\nsea-orm.workspace = true\nthiserror.workspace = true\nuuid.workspace = true\n\n[dev-dependencies]\nrustok-migrations.workspace = true\ntokio.workspace = true\n{relay_test}{admin_api_test}"
         )
     } else if entity.is_some() {
-        "chrono.workspace = true\nrustok-api = { workspace = true, features = [\"runtime\"] }\nrustok-cache-ports.workspace = true\nrustok-events.workspace = true\nrustok-search-ports = { workspace = true, features = [\"embedded\", \"public-query\"] }\nsea-orm.workspace = true\nserde.workspace = true\nserde_json.workspace = true\nthiserror.workspace = true\ntracing.workspace = true\nuuid.workspace = true\n\n[dev-dependencies]\nrustok-cache.workspace = true\nrustok-channel-ports.workspace = true\nrustok-migrations.workspace = true\nrustok-modules.workspace = true\nrustok-outbox-storage.workspace = true\nrustok-search.workspace = true\nrustok-settings.workspace = true\nrustok-test-utils.workspace = true\ntokio.workspace = true\ntoml.workspace = true\n".to_owned()
+        "chrono.workspace = true\nrustok-api = { workspace = true, features = [\"runtime\"] }\nrustok-cache-ports.workspace = true\nrustok-events.workspace = true\nrustok-search-ports = { workspace = true, features = [\"public-query\"] }\nrustok-search-embedded.workspace = true\nsea-orm.workspace = true\nserde.workspace = true\nserde_json.workspace = true\nthiserror.workspace = true\ntracing.workspace = true\nuuid.workspace = true\n\n[dev-dependencies]\nrustok-cache.workspace = true\nrustok-channel-ports.workspace = true\nrustok-migrations.workspace = true\nrustok-modules.workspace = true\nrustok-outbox-storage.workspace = true\nrustok-search.workspace = true\nrustok-settings.workspace = true\nrustok-test-utils.workspace = true\ntokio.workspace = true\ntoml.workspace = true\n".to_owned()
     } else {
         String::new()
     };
@@ -981,15 +981,14 @@ mod tests {
         let search_ports = &cargo["dependencies"]["rustok-search-ports"];
         assert_eq!(search_ports["workspace"].as_bool(), Some(true));
         assert_eq!(
+            cargo["dependencies"]["rustok-search-embedded"]["workspace"].as_bool(),
+            Some(true)
+        );
+        assert_eq!(
             search_ports["features"].as_array().unwrap(),
-            &[
-                toml::Value::String("embedded".into()),
-                toml::Value::String("public-query".into()),
-            ]
+            &[toml::Value::String("public-query".into())]
         );
-        assert!(
-            file("src/integrations/search.rs").contains("use rustok_search_ports::embedded::{")
-        );
+        assert!(file("src/integrations/search.rs").contains("use rustok_search_embedded::{"));
         assert!(
             file("src/domain/mod.rs")
                 .contains("rustok_search_ports::MAX_SEARCH_PROJECTION_DOCUMENTS_PER_ENTITY")

@@ -107,7 +107,8 @@ rustok-events-module.workspace = true
 rustok-iggy-connector.workspace = true
 rustok-rbac.workspace = true
 rustok-search.workspace = true
-rustok-search-ports = { workspace = true, features = ["embedded"] }
+rustok-search-ports.workspace = true
+rustok-search-embedded.workspace = true
 rustok-tenant.workspace = true
 rustok-tax = { workspace = true, optional = true }
 rustok-cart = { workspace = true, optional = true }

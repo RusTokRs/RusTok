@@ -14,7 +14,7 @@
 - **Ingestion & Projection**:
   - `SearchIngestionHandler` for domain projection events
   - `SearchProjector` consumes the [Search-owned projection contracts](./ports/README.md).
-    Native owners use `rustok-search-ports` with `embedded` for source registration.
+    Native owners use `rustok-search-embedded` for source registration.
   - Cross-module projectors (`blog`, `forum`, `pages`, `docs`) and registered
     embedded owner sources that opt in to the `source:<module-slug>` reindex target
   - Registered sources provide their own document keys. The legacy direct

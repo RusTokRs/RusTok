@@ -25,7 +25,7 @@ function rejectMarker(source, marker, label) {
   if (source.includes(marker)) failures.push(`${label}: forbidden ${marker}`);
 }
 
-const capabilityPath = "crates/modules/rustok-search/ports/src/embedded.rs";
+const capabilityPath = "crates/modules/rustok-search/embedded/src/lib.rs";
 const dataPath = "crates/modules/rustok-search/ports/src/lib.rs";
 const searchFacadePath = "crates/modules/rustok-search/src/projection_source.rs";
 const projectorPath = "crates/modules/rustok-search/src/projection_driver.rs";
@@ -94,7 +94,7 @@ for (const forbidden of ["search_documents", "ForumPublicDiscoveryService", "Sea
   rejectMarker(capability, forbidden, capabilityPath);
 }
 requireMarker(projectionData, "pub struct SearchProjectionDocument", dataPath);
-requireMarker(searchFacade, "pub use rustok_search_ports::embedded::{", searchFacadePath);
+requireMarker(searchFacade, "pub use rustok_search_embedded::{", searchFacadePath);
 
 for (const marker of [
   "pub async fn get_public_storefront_visible_with_locale_fallback",
@@ -128,7 +128,7 @@ for (const marker of [
   'const FORUM_REPLY_ENTITY_TYPE: &str = "forum_reply"',
   'document_key: format!("forum_reply:{reply_id}:{locale}")',
   '"kind": "forum_reply"',
-  "rustok_search_ports::embedded",
+  "rustok_search_embedded",
 ]) {
   requireMarker(provider, marker, providerPath);
 }

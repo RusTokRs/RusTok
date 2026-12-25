@@ -45,11 +45,11 @@ impl RusToKModule for ContentModule {
         &self,
         extensions: &mut rustok_core::ModuleRuntimeExtensions,
     ) -> rustok_core::Result<()> {
-        rustok_search_ports::embedded::register_public_search_sources(
+        rustok_search_embedded::register_public_search_sources(
             extensions,
             std::iter::once("content").chain(crate::CONTENT_NODE_KINDS.iter().copied()),
         )?;
-        extensions.insert(rustok_search_ports::embedded::ContentSearchConsistencyPort(
+        extensions.insert(rustok_search_embedded::ContentSearchConsistencyPort(
             std::sync::Arc::new(crate::search_consistency::SearchConsistencyReader),
         ));
         Ok(())

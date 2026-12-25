@@ -1634,7 +1634,7 @@ async fn run_product_search_catalog_evidence(
         .await?;
     handler.handle(&withdrawal).await?;
     assert_eq!(engine.search(scoped).await?.total, 1);
-    let channel_scope = rustok_search_ports::embedded::ProductAxisReadScope {
+    let channel_scope = rustok_search_embedded::ProductAxisReadScope {
         tenant_id: TENANT_ID,
         locale: "en".into(),
         products: vec![PRODUCT_A_ID],
@@ -5448,7 +5448,7 @@ async fn measure_named_search_load(
     let fillers = fixture.filler_count();
     let candidates = 19 + fillers;
     let owner_batches = (candidates as usize)
-        .div_ceil(rustok_search_ports::embedded::MAX_PRODUCT_AXIS_READ_PRODUCTS);
+        .div_ceil(rustok_search_embedded::MAX_PRODUCT_AXIS_READ_PRODUCTS);
     let expected_total = if dense {
         u64::from(fillers.div_ceil(2) + 1)
     } else {

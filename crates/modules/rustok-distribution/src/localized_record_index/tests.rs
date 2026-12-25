@@ -220,7 +220,7 @@ async fn localized_refresh_rechecks_exact_copies_before_acknowledgement() -> Tes
         route: None,
         reader: Arc::new(Owner(db.clone())),
     };
-    let documents = rustok_search_ports::embedded::SearchProjectionSource::load_localized_refresh(
+    let documents = rustok_search_embedded::SearchProjectionSource::load_localized_refresh(
         &search_source,
         tenant,
         "record",

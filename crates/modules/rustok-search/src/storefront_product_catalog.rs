@@ -9,7 +9,7 @@ use rustok_api::{
     HostRuntimeContext, RequestContext, TenantContext,
     module_policy::SharedModuleEffectivePolicyReader,
 };
-use rustok_search_ports::embedded::MAX_PRODUCT_AXIS_FACETS;
+use rustok_search_embedded::MAX_PRODUCT_AXIS_FACETS;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 

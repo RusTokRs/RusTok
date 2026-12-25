@@ -22,7 +22,7 @@ use rustok_search::{
     SearchRankingProfile, SearchResult, StorefrontSearchAudienceContext, StorefrontSearchTransport,
     execute_audience_eligible_search, resolve_trusted_storefront_channel,
 };
-use rustok_search_ports::embedded::SOURCE_REINDEX_TARGET_PREFIX;
+use rustok_search_embedded::SOURCE_REINDEX_TARGET_PREFIX;
 use sea_orm::{DatabaseConnection, EntityTrait};
 use sea_orm_migration::SchemaManager;
 use uuid::Uuid;

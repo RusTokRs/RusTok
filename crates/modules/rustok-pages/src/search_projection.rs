@@ -21,7 +21,7 @@ use uuid::Uuid;
 
 use rustok_content::entities::node::ContentStatus;
 use rustok_core::{Error, Result};
-use rustok_search_ports::embedded::{
+use rustok_search_embedded::{
     MAX_SEARCH_PROJECTION_PAGE_SIZE, SearchProjectionDocument, SearchProjectionPage,
     SearchProjectionSource, SearchProjectionSourceFactory,
 };
