@@ -411,6 +411,28 @@ commands. The existing named public GraphQL admission case also runs to verify t
 named assertion. FBA storefront, real browse/search provider and production
 host middleware evidence are separate gates.
 
+For the FBA storefront use
+`cargo xtask module verify-scaffold --generated-fba-public-mounted-api-tests-only`.
+The real HTTP detail request exercises the owner’s registered exact localized
+Index reader through an explicit fixture-local public reader and real
+RecordPort publication/withdrawal commands; wrong tenant, Channel or policy,
+unavailable reader, exact locale and no read-side Outbox writes are checked.
+Add `--postgres` for the same ignored case on supervised PostgreSQL.
+The profile excludes the Distribution, real browse/Search and remote service
+runtime and must reject a disposable FBA storefront title regression.
+
+Use `cargo xtask module verify-scaffold --generated-remote-port-api-tests-only --postgres`
+for the portable generated RecordPort consumer bound through its real
+published gRPC client, using an independently acquired disposable PostgreSQL
+database and a supervised generated service on loopback only. Set
+`RUSTOK_SCAFFOLD_TEST_POSTGRES_URL` with CREATE DATABASE permission.
+The owner receipt survives service termination and restart, and wrong credentials,
+actor and tenant, including an admitted foreign tenant, cannot access or mutate
+the record. The independent client builds without owner, storage or host
+dependencies and with client, not server, features. A deliberate gRPC decoded
+title mutation must fail at the portable consumer assertion.
+`--dry-run` shows commands and external requirements without reading secrets.
+
 Use `cargo xtask module verify-scaffold --generated-port-api-tests-only`
 for an embedded **port-only** profile without an HTTP or GraphQL surface.
 The portable generated `tests/record/port_consumer.rs` is compiled unchanged

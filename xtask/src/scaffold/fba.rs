@@ -42,6 +42,14 @@ pub(super) fn render(options: &ScaffoldOptions, module: &str) -> Vec<(PathBuf, S
         ),
         ("src/bin/service.rs", include_str!("fba/service.rs.in")),
         ("tests/fba.rs", include_str!("fba/scenario.rs.in")),
+        (
+            "tests/remote_record_port.rs",
+            include_str!("fba/remote_scenario.rs.in"),
+        ),
+        (
+            "tests/record/remote_consumer.rs",
+            include_str!("fba/remote_consumer.rs.in"),
+        ),
     ];
     common
         .into_iter()
@@ -77,6 +85,7 @@ pub(super) fn render(options: &ScaffoldOptions, module: &str) -> Vec<(PathBuf, S
                 .has_fba_public_graphql()
                 .then_some([
                     ("src/graphql/mod.rs", include_str!("fba/storefront.rs.in")),
+                    ("tests/record/public_policy.rs", include_str!("persistence/tests/public_policy.rs.in")),
                     (
                         "src/services/record/public_list.rs",
                         include_str!("fba/storefront_reader.rs.in"),

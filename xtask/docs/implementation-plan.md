@@ -266,6 +266,30 @@ title-response regression. It is detail-only, not FBA storefront,
 remote Index/Search or production host policy/middleware evidence. Record
 actual acceptance separately.
 
+**Generated FBA public mounted and independent remote increments.** The
+generated FBA storefront SSR detail case invokes the real Leptos server
+function and verifies exact localized response, publication/withdrawal,
+missing trusted scope/provider, independent tenant and Channel admission,
+effective policy and read-side Outbox invariance. It resolves the owner’s
+actual registered embedded localized Index reader through a deliberately
+detail-only fixture-local public reader. This does not certify production
+Distribution, Index/Search runtime or public FBA remote binding. A dedicated
+`--generated-fba-public-mounted-api-tests-only` profile selects only the
+named SQLite and explicit PostgreSQL cases plus a disposable title regression.
+
+The remote RecordPort profile
+`--generated-remote-port-api-tests-only --postgres` uses the published
+gRPC client binding and unchanged portable scenario, independently compiles
+both consumer sources with client-only features, provisions an exclusively
+created PostgreSQL database and runs the actual generated service as a
+supervised child on loopback. It checks separate-process authority and
+tenant isolation, revision conflicts, transport errors, restart recovery,
+durable owner receipt and no duplicate record; the deliberately wrong
+decoded gRPC title must fail at the portable consumer. This does not claim
+TLS deployment or remote publication projection evidence. Preview and
+execution explicitly distinguish this profile’s required disposable PostgreSQL
+and service from the default embedded profiles.
+
 After [two consumers](../../crates/utils/rustok-test-utils/docs/implementation-plan.md#mounted-consumer-tests)
 verify the shared helpers, extend the current scaffold and integration profile.
 

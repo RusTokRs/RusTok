@@ -521,7 +521,7 @@ mod tests {
     }
 
     #[test]
-    fn public_mounted_detail_is_generated_only_for_native_storefront() {
+    fn public_mounted_detail_selects_native_or_fba_storefront() {
         let mut request = options(ScaffoldUi::Storefront);
         request.with_db = true;
         request.entity = Some("product".into());
@@ -549,7 +549,23 @@ mod tests {
         );
         let manifest: toml::Table =
             toml::from_str(content(&files, "storefront/Cargo.toml")).unwrap();
-        assert!(manifest.get("dev-dependencies").is_none());
+        assert!(
+            manifest["dev-dependencies"]
+                .get("rustok-test-utils")
+                .is_some()
+        );
+        let port = format!("{}-ports", request.crate_name());
+        assert_eq!(
+            manifest["dev-dependencies"][&port]["default-features"].as_bool(),
+            Some(false)
+        );
+        assert!(manifest["dependencies"].get(&port).is_none());
+        let fba = content(&files, "storefront/src/tests/fba.rs");
+        assert!(syn::parse_file(fba).is_ok());
+        assert!(fba.contains("postgres_generated_fba_public_mounted_detail_contract"));
+        assert!(fba.contains("LocalizedIndexSources"));
+        assert!(fba.contains("FixtureDetailReader"));
+        assert!(fba.contains("EmbeddedRecords"));
     }
 
     #[test]

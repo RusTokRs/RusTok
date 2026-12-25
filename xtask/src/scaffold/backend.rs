@@ -47,7 +47,7 @@ pub(crate) fn render_backend(
     };
     let fba_service = if opts.has_fba_service() {
         format!(
-            "\nservice = [\"dep:tonic\", \"{crate_name}-ports/grpc-server\"]\ngrpc-client = [\"{crate_name}-ports/grpc-client\"]\n\n[[bin]]\nname = \"{crate_name}-service\"\npath = \"src/bin/service.rs\"\nrequired-features = [\"service\"]\n\n[[test]]\nname = \"fba\"\npath = \"tests/fba.rs\"\nrequired-features = [\"service\", \"grpc-client\"]\n{fba_api_target}"
+            "\nservice = [\"dep:tonic\", \"{crate_name}-ports/grpc-server\"]\ngrpc-client = [\"{crate_name}-ports/grpc-client\"]\n\n[[bin]]\nname = \"{crate_name}-service\"\npath = \"src/bin/service.rs\"\nrequired-features = [\"service\"]\n\n[[test]]\nname = \"fba\"\npath = \"tests/fba.rs\"\nrequired-features = [\"service\", \"grpc-client\"]\n\n[[test]]\nname = \"remote_record_port\"\npath = \"tests/remote_record_port.rs\"\nrequired-features = [\"service\", \"grpc-client\"]\n{fba_api_target}"
         )
     } else {
         String::new()
@@ -68,7 +68,7 @@ pub(crate) fn render_backend(
         let relay_test = if opts.flex_resource.is_some() {
             "flex = { workspace = true, features = [\"attached\"] }\nrustok-outbox-storage.workspace = true\n"
         } else if opts.local_records {
-            if opts.fba_embedded {
+            if opts.fba_embedded || opts.has_fba_service() {
                 "rustok-test-utils.workspace = true\n"
             } else {
                 ""
@@ -1219,6 +1219,57 @@ mod tests {
                 .iter()
                 .all(|(path, _)| !path.starts_with("src/graphql")
                     && !path.starts_with("contracts/graphql"))
+        );
+    }
+
+    #[test]
+    fn generated_remote_record_port_keeps_supervision_test_only() {
+        let mut opts = options();
+        opts.with_db = true;
+        opts.entity = Some("record".into());
+        opts.local_records = true;
+        opts.fba_resource = Some("Posts".into());
+        let backend = render_backend(&opts, "Example", Some("m20261126_000001"));
+        let manifest = backend
+            .iter()
+            .find(|(path, _)| path == std::path::Path::new("Cargo.toml"))
+            .unwrap();
+        let cargo: toml::Table = toml::from_str(&manifest.1).unwrap();
+        assert!(cargo["dependencies"].get("rustok-test-utils").is_none());
+        assert_eq!(
+            cargo["dev-dependencies"]["rustok-test-utils"]["workspace"].as_bool(),
+            Some(true)
+        );
+        assert!(
+            cargo["test"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|test| test["name"].as_str() == Some("remote_record_port")
+                    && test["required-features"].as_array().unwrap().len() == 2)
+        );
+        let files = super::super::fba::render(&opts, "Example");
+        let adapter = files
+            .iter()
+            .find(|(p, _)| p.ends_with("tests/record/remote_consumer.rs"))
+            .unwrap();
+        assert!(syn::parse_file(&adapter.1).is_ok());
+        assert!(adapter.1.contains("GrpcRecords"));
+        assert!(!adapter.1.contains("use rustok_example::"));
+        let runtime = files
+            .iter()
+            .find(|(p, _)| p.ends_with("tests/remote_record_port.rs"))
+            .unwrap();
+        assert!(syn::parse_file(&runtime.1).is_ok());
+        assert!(runtime.1.contains("fixture.spawn_child"));
+        assert!(runtime.1.contains("observe_receipt"));
+        assert!(runtime.1.contains("restarted.terminate"));
+        opts.fba_embedded = true;
+        let files = super::super::fba::render(&opts, "Example");
+        assert!(
+            !files
+                .iter()
+                .any(|(path, _)| path.ends_with("tests/remote_record_port.rs"))
         );
     }
 

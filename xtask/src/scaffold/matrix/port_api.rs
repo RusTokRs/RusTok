@@ -48,7 +48,7 @@ fn postgres_test_args() -> Vec<&'static str> {
     args
 }
 
-fn external_graph(manifest: &str) -> Vec<&str> {
+pub(super) fn external_graph(manifest: &str) -> Vec<&str> {
     vec![
         "--locked",
         "--manifest-path",
@@ -88,7 +88,7 @@ pub(super) fn preview(offline: bool, postgres: bool) -> serde_json::Value {
     })
 }
 
-fn assert_absent(graph: &str, forbidden: &[&str]) -> Result<()> {
+pub(super) fn assert_absent(graph: &str, forbidden: &[&str]) -> Result<()> {
     for package in forbidden {
         ensure!(
             !graph
@@ -110,7 +110,30 @@ impl Matrix {
         owner: &str,
         ports: &str,
     ) -> Result<()> {
-        let consumer = scratch.join("portable-consumer");
+        self.check_port_consumer(scratch, owner, ports, false)
+    }
+
+    pub(super) fn check_generated_remote_port_consumer(
+        &self,
+        scratch: &Path,
+        owner: &str,
+        ports: &str,
+    ) -> Result<()> {
+        self.check_port_consumer(scratch, owner, ports, true)
+    }
+
+    fn check_port_consumer(
+        &self,
+        scratch: &Path,
+        owner: &str,
+        ports: &str,
+        remote: bool,
+    ) -> Result<()> {
+        let consumer = scratch.join(if remote {
+            "remote-consumer"
+        } else {
+            "portable-consumer"
+        });
         fs::create_dir(&consumer)?;
         fs::create_dir(consumer.join("src"))?;
         fs::copy(self.source.join("Cargo.lock"), consumer.join("Cargo.lock"))?;
@@ -119,8 +142,13 @@ impl Matrix {
         let uuid = workspace["workspace"]["dependencies"]["uuid"]["version"]
             .as_str()
             .context("Workspace uuid version is missing")?;
+        let features = if remote {
+            ", features = [\"grpc-client\"]"
+        } else {
+            ""
+        };
         let mut manifest = format!(
-            "[workspace]\n[package]\nname = \"scaffold-port-consumer\"\nversion = \"0.0.0\"\nedition = \"2024\"\n[dependencies]\n{ports} = {{ path = \"../ws/crates/modules/{owner}/ports\", default-features = false }}\nrustok-api = {{ path = \"../ws/crates/libs/rustok-api\", default-features = false }}\nuuid = {{ version = \"{uuid}\", features = [\"v4\"] }}\n"
+            "[workspace]\n[package]\nname = \"scaffold-port-consumer\"\nversion = \"0.0.0\"\nedition = \"2024\"\n[dependencies]\n{ports} = {{ path = \"../ws/crates/modules/{owner}/ports\", default-features = false{features} }}\nrustok-api = {{ path = \"../ws/crates/libs/rustok-api\", default-features = false }}\nuuid = {{ version = \"{uuid}\", features = [\"v4\"] }}\n"
         );
         // A path dependency does not inherit workspace patches from its own workspace.
         if let Some(patches) = workspace
@@ -147,7 +175,18 @@ impl Matrix {
             .join("crates/modules")
             .join(owner)
             .join("tests/record/port_consumer.rs");
-        fs::copy(source, consumer.join("src/lib.rs"))?;
+        fs::copy(&source, consumer.join("src/lib.rs"))?;
+        if remote {
+            fs::copy(
+                source.with_file_name("remote_consumer.rs"),
+                consumer.join("src/remote_consumer.rs"),
+            )?;
+            use std::io::Write as _;
+            fs::OpenOptions::new()
+                .append(true)
+                .open(consumer.join("src/lib.rs"))?
+                .write_all(b"\npub mod remote_consumer;\n")?;
+        }
         let manifest = consumer.join("Cargo.toml");
         let manifest = manifest
             .to_str()
@@ -176,20 +215,59 @@ impl Matrix {
                 "sea-orm",
                 "sqlx",
                 "sqlx-core",
-                "tonic",
-                "prost",
                 "rustok-core",
                 "rustok-runtime",
                 "rustok-outbox-storage",
                 "async-graphql",
-                "axum",
                 "leptos",
                 "rustok-server",
             ],
         )?;
-        println!(
-            "Independent generated RecordPort consumer compiles without owner, storage, host or network adapters."
-        );
+        if remote {
+            ensure!(
+                graph
+                    .lines()
+                    .any(|line| line.split_whitespace().next() == Some("tonic")),
+                "Remote consumer omitted gRPC transport"
+            );
+            let features = self
+                .cargo_process("tree")
+                .args([
+                    "--locked",
+                    "--manifest-path",
+                    manifest,
+                    "--edges",
+                    "features",
+                    "--prefix",
+                    "none",
+                ])
+                .output()?;
+            ensure!(
+                features.status.success(),
+                "Remote consumer feature graph failed"
+            );
+            let features = String::from_utf8(features.stdout)?;
+            ensure!(
+                features
+                    .lines()
+                    .any(|line| line.contains(&format!("{ports} feature \"grpc-client\""))),
+                "Independent consumer omitted gRPC client feature"
+            );
+            ensure!(
+                !features
+                    .lines()
+                    .any(|line| line.contains(&format!("{ports} feature \"grpc-server\""))),
+                "Independent remote consumer selected owner-side gRPC server"
+            );
+            println!(
+                "Independent generated gRPC RecordPort consumer compiles without owner, storage or host packages."
+            );
+        } else {
+            assert_absent(&graph, &["tonic", "prost", "axum"])?;
+            println!(
+                "Independent generated RecordPort consumer compiles without owner, storage, host or network adapters."
+            );
+        }
         Ok(())
     }
 
