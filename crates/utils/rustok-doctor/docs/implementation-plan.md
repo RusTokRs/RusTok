@@ -5424,6 +5424,33 @@ Ruleset Contract passed. Concurrent owner changes were retained.
 No full package/workspace tests, Clippy, local build or external analyzer
 was manually initiated.
 
+### D09: admit Cargo inventory during package sequence decoding — 2026-12-25
+
+Input main `298cfb81f59e14804c7f80e9c9f81bd1628527ae`.
+Cargo metadata decoding previously materialized a full vector of package
+records before building the bounded inventory. Deserialize the captured
+package sequence one record at a time directly into the retained
+directory/name map. Charge existing unique-record accounting before
+insertion and carry the remaining 32 MiB budget into standalone package
+discovery. Preserve duplicate/conflict handling, complete JSON and
+capture validation, selection ordering and existing capture byte limits.
+This removes the intermediate decoded array, not a measured RSS ceiling
+or throughput improvement.
+
+**Verification:** [Doctor Focused Tests run 51795533233](https://github.com/RusTokRs/RusTok/actions/runs/51795533233)
+(job 160126559309) on `3ae9080d2b7a0bc92fd6aa0987aae6638708135f`
+passed Doctor formatting and exactly three tests with zero failures:
+`discovery::tests::cargo_metadata_admits_packages_during_sequence_decoding`,
+`discovery::tests::cargo_metadata_requires_complete_bounded_capture`,
+and `crate_selection_uses_package_names_and_rejects_non_packages`.
+The new unit control verifies exact and below-budget sequence admission,
+duplicate entries, conflicting names, malformed trailing data and
+duplicate package fields. The existing capture control and crate
+selection integration fixture pass. Test commands took about 20 seconds
+including compilation. Automatic Rust Formatting and Repository Ruleset
+Contract passed. No full package/workspace tests, Clippy, local build
+or external analyzer was manually initiated.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.
