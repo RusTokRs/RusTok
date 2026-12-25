@@ -5397,6 +5397,33 @@ Repository Ruleset Contract passed; automatic Rust Formatting was
 still running at last inspection. No full package/workspace tests,
 Clippy, local build or external analyzer was manually initiated.
 
+### D09: limit imported diagnostic source-line indexing — 2026-12-25
+
+Input main `654dff75f6b276acd0d194e4ce59feea72138d5c`.
+Compiler evidence verification formerly indexed every line in a selected
+source even when all retained observations ended near its beginning.
+Index only through the maximum selected span end (not the end of the
+last key in location order), or actual EOF if shorter. Preserve BOM and
+CRLF normalization, complete source admission, overlapping multiline
+verification, stale evidence rejection and finding-accounting behavior.
+No measured RSS or throughput improvement is claimed.
+
+**Verification:** [Doctor Focused Tests run 51794968161](https://github.com/RusTokRs/RusTok/actions/runs/51794968161)
+(job 160124752778) on `c36f47bf89a0593d61d489c64efd09eeb7be278c`
+passed Doctor formatting and exactly three tests with zero failures:
+`compiler::tests::cargo_source_line_index_stops_at_furthest_observation_end`,
+`compiler::tests::imported_finding_budget_charges_rendered_path_and_deduplicates_verified_spans`,
+and `cargo_diagnostics_join_selected_sources_and_existing_reports`.
+The new unit control indexes only three lines of a source with 10,000
+unused trailing lines, verifies overlapping spans with BOM, CRLF and
+Unicode, and rejects an end beyond EOF without allocating to that end.
+Existing evidence budget/deduplication and integration controls pass.
+Test commands took about 44 seconds including compilation, excluding
+queue and cache cleanup. Automatic Rust Formatting and Repository
+Ruleset Contract passed. Concurrent owner changes were retained.
+No full package/workspace tests, Clippy, local build or external analyzer
+was manually initiated.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.
