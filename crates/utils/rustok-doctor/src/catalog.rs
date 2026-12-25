@@ -574,9 +574,14 @@ fn fence_marker(line: &str) -> Option<(u8, usize, &str)> {
 }
 
 fn documented_ids(markdown: &str) -> BTreeSet<&str> {
-    static IDS: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"^(?:#{1,6}[ \t]+[^\r\n]*?\b(P-[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+)\b|\|[ \t]*`?(P-[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+)`?[ \t]*\|)")
-            .expect("valid catalog entry regex")
+    static HEADING: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^#{1,6}[ \t]+").expect("valid catalog heading regex"));
+    static HEADING_ID: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?:^|[^\w-])(P-[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+)(?:[^\w-]|$)")
+            .expect("valid catalog heading ID regex")
+    });
+    static EXACT_ID: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^P-[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+$").expect("valid catalog ID regex")
     });
     let mut documented = BTreeSet::new();
     let mut fence = None;
@@ -598,10 +603,23 @@ fn documented_ids(markdown: &str) -> BTreeSet<&str> {
             fence = Some((marker, width));
             continue;
         }
-        if let Some(entry) = IDS.captures(line)
-            && let Some(id) = entry.get(1).or_else(|| entry.get(2))
-        {
-            documented.insert(id.as_str());
+        if let Some(heading) = HEADING.find(line) {
+            if let Some(entry) = HEADING_ID.captures(&line[heading.end()..])
+                && let Some(id) = entry.get(1)
+            {
+                documented.insert(id.as_str());
+            }
+        } else if let Some((cell, _)) = line.strip_prefix('|').and_then(|row| row.split_once('|')) {
+            let cell = cell.trim_matches([' ', '\t']);
+            // Permit bare IDs or one balanced pair of inline-code
+            // delimiters, not an unmatched backtick or a partial ID.
+            let id = cell
+                .strip_prefix('`')
+                .and_then(|code| code.strip_suffix('`'))
+                .unwrap_or(cell);
+            if EXACT_ID.is_match(id) {
+                documented.insert(id);
+            }
         }
     }
     documented
@@ -839,6 +857,31 @@ pub(crate) fn run_security(
 mod tests {
     use super::documented_ids;
     use std::collections::BTreeSet;
+
+    #[test]
+    fn catalog_entries_require_complete_pattern_ids() {
+        let markdown = r#"### P-ACTUAL-HEADING — Description
+#### Description (`P-ACTUAL-TOKEN`)
+### P-NOT-A-DECLARATION-invalid
+### prefix-P-NOT-AN-ID
+### P-NOT-TRAILING-DASH-
+| `P-ACTUAL-TABLE` | Rule |
+| P-ACTUAL-BARE | Rule |
+| `P-UNMATCHED-OPEN | Not a rule |
+| P-UNMATCHED-CLOSE` | Not a rule |
+| P-PARTIAL-ID-invalid | Not a rule |
+| prose P-PROSE-REFERENCE | Not a rule |
+"#;
+        assert_eq!(
+            documented_ids(markdown),
+            BTreeSet::from([
+                "P-ACTUAL-BARE",
+                "P-ACTUAL-HEADING",
+                "P-ACTUAL-TABLE",
+                "P-ACTUAL-TOKEN"
+            ])
+        );
+    }
 
     #[test]
     fn catalog_entries_ignore_fenced_examples() {
