@@ -7,14 +7,20 @@ use crate::db::{
     connect_postgres, create_postgres_database_with_template, drop_postgres_database_if_exists,
     postgres_connect_options, postgres_database_url,
 };
-use sea_orm::{Database, DatabaseConnection, DbErr};
+use sea_orm::{
+    ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbBackend, DbErr, Statement,
+};
 use std::{
     fmt,
     future::Future,
     sync::{Arc, Mutex},
     time::Duration,
 };
-use tokio::{process::Command, sync::oneshot, task::JoinError};
+use tokio::{
+    process::Command,
+    sync::{RwLock, oneshot},
+    task::JoinError,
+};
 
 mod child;
 use child::ChildRegistry;
@@ -221,13 +227,80 @@ async fn close_connection(db: DatabaseConnection) -> Result<(), DbErr> {
         .map_err(|_| DbErr::Custom("timed out closing fixture connection".into()))?
 }
 
+// Keep pool admission live through opening, registering and checking
+// identity. Cleanup takes the exclusive side before draining pools, so an
+// escaped clone cannot connect to a later database with the same name.
+struct PoolRegistry {
+    open: RwLock<bool>,
+    pools: Mutex<Vec<DatabaseConnection>>,
+}
+
+impl PoolRegistry {
+    fn new(primary: DatabaseConnection) -> Self {
+        Self {
+            open: RwLock::new(true),
+            pools: Mutex::new(vec![primary]),
+        }
+    }
+
+    async fn connect(
+        &self,
+        options: ConnectOptions,
+        expected_name: &str,
+    ) -> Result<DatabaseConnection, DbErr> {
+        let open = self.open.read().await;
+        if !*open {
+            return Err(DbErr::Custom(
+                "PostgreSQL fixture pool admission is closed".into(),
+            ));
+        }
+        let db = Database::connect(options).await?;
+        // Register before another cancellable operation. The supervisor owns
+        // the pool even if identity verification fails or is cancelled.
+        self.pools.lock().unwrap().push(db.clone());
+        verify_database_identity(&db, expected_name).await?;
+        drop(open);
+        Ok(db)
+    }
+
+    async fn seal(&self) -> Vec<DatabaseConnection> {
+        let mut open = self.open.write().await;
+        *open = false;
+        std::mem::take(&mut *self.pools.lock().unwrap())
+    }
+}
+
+async fn verify_database_identity(
+    db: &DatabaseConnection,
+    expected_name: &str,
+) -> Result<(), DbErr> {
+    let row = tokio::time::timeout(
+        Duration::from_secs(5),
+        db.query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT pg_catalog.current_database()::text = $1 AS matches",
+            [expected_name.to_owned().into()],
+        )),
+    )
+    .await
+    .map_err(|_| DbErr::Custom("PostgreSQL fixture identity query timed out".into()))??
+    .ok_or_else(|| DbErr::Custom("PostgreSQL fixture identity query returned no row".into()))?;
+    if !row.try_get::<bool>("", "matches")? {
+        return Err(DbErr::Custom(
+            "connected PostgreSQL database does not match the owned fixture".into(),
+        ));
+    }
+    Ok(())
+}
+
 /// Connections owned by one fixture database. Clones share its acquired pools;
 /// all handles in a database group share the direct-child registry.
 #[derive(Clone)]
 pub struct PostgresDatabase {
     url: String,
+    name: String,
     primary: DatabaseConnection,
-    pools: Arc<Mutex<Vec<DatabaseConnection>>>,
+    pools: Arc<PoolRegistry>,
     children: ChildRegistry,
 }
 
@@ -239,9 +312,9 @@ impl PostgresDatabase {
 
     /// Opens and registers a separate pool for multi-replica tests.
     pub async fn connect(&self) -> Result<DatabaseConnection, DbErr> {
-        let db = connect_postgres(&self.url).await?;
-        self.pools.lock().unwrap().push(db.clone());
-        Ok(db)
+        self.pools
+            .connect(postgres_connect_options(&self.url), &self.name)
+            .await
     }
 
     /// Opens a registered one-session pool for PostgreSQL lock witnesses.
@@ -250,9 +323,7 @@ impl PostgresDatabase {
     pub async fn connect_single_session(&self) -> Result<DatabaseConnection, DbErr> {
         let mut options = postgres_connect_options(&self.url);
         options.max_connections(1).min_connections(1);
-        let db = Database::connect(options).await?;
-        self.pools.lock().unwrap().push(db.clone());
-        Ok(db)
+        self.pools.connect(options, &self.name).await
     }
 
     /// For tests that need independent client processes; keep this URL private.
@@ -430,10 +501,15 @@ where
                         }
                     };
                     // Register the pool even if cancellation occurred during connect.
-                    let pools = Arc::new(Mutex::new(vec![db.clone()]));
-                    pool_registries.push((name, Arc::clone(&pools)));
+                    let pools = Arc::new(PoolRegistry::new(db.clone()));
+                    pool_registries.push((name.clone(), Arc::clone(&pools)));
+                    if let Err(error) = verify_database_identity(&db, &name).await {
+                        failed_database = Some(name);
+                        return Err(FixtureFailure::ConnectDatabase(error));
+                    }
                     databases.push(PostgresDatabase {
                         url: target_url,
+                        name,
                         primary: db,
                         pools,
                         children: children.clone(),
@@ -472,10 +548,13 @@ where
 
             // No child from any database may race with pool close or deletion
             // of any other database in the group.
+            let mut sealed_pools = Vec::with_capacity(pool_registries.len());
+            for (name, registry) in pool_registries {
+                sealed_pools.push((name, registry.seal().await));
+            }
             let mut cleanup = Vec::new();
             cleanup.extend(children.reap_all().await);
-            for (name, pools) in pool_registries {
-                let pools = std::mem::take(&mut *pools.lock().unwrap());
+            for (name, pools) in sealed_pools {
                 for pool in pools {
                     if let Err(error) = close_connection(pool).await {
                         named_cleanup.push(GroupCleanupFailure {

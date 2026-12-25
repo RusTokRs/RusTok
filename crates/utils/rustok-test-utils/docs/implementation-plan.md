@@ -2023,11 +2023,65 @@ feature profiles. All eleven passed, zero failed or ignored. The
 [explicit consumer matrix 51791533726](https://github.com/RusTokRs/RusTok/actions/runs/51791533726)
 still has pending jobs; do not close the full owner verification yet.
 
+The [final atomic-API public retry 51794911213](https://github.com/RusTokRs/RusTok/actions/runs/51794911213)
+on `654dff75f6b276acd0d194e4ce59feea72138d5c` passed **165** Rust
+invocations, zero failed or ignored, including all five new regressions,
+six independent profiles, three trace-process witnesses, seven Python
+architecture regressions, formatting within the public job, and all-feature
+Clippy. The [original selected owner cases 51791533787](https://github.com/RusTokRs/RusTok/actions/runs/51791533787)
+are all green (Blog, Commerce, Digital Keys). The corrected revision's
+[owner retry 51794911185](https://github.com/RusTokRs/RusTok/actions/runs/51794911185)
+has two successful jobs (Digital Keys and Blog); Commerce is still pending.
+[Ruleset](https://github.com/RusTokRs/RusTok/actions/runs/51794911202)
+passed; the separate [formatting run](https://github.com/RusTokRs/RusTok/actions/runs/51794911180)
+was cancelled (not success evidence). Both owner verification checkboxes
+remain open until all exact required jobs settle.
+
+### Slice D: PostgreSQL identity and pool admission
+
+- [x] Inspect the database URL builder and canonical SQLx parsing, primary
+  and replica acquisition, escaped handles, catalog absence, lock-witness
+  preconditions. Remove all decoded `dbname` query overrides from the
+  replaced database URL, preserve other options, and check actual current
+  database identity before use. Seal replica admission before cleanup so
+  late clones cannot connect to a subsequently recreated name, and register
+  pools before any cancellable identity query. Use exact raw catalog names
+  rather than identifier parsing or privilege-filtered column visibility;
+  reject blank lock fragments and non-positive blocker PIDs.
+- [x] Add independent URL parsing regression and three disposable PostgreSQL
+  regressions: actual primary/replica name despite query override, stale
+  retained handle against a newly created same-name sentinel, and exact
+  mixed-case/dotted relation names, non-visible columns under a restricted
+  observer, dropped columns and schema isolation. Negative lock-witness
+  preconditions fail immediately. Preserve all eight prior fixture tests.
+- [ ] Verify exact public and 11 supervised fixture tests on job-local
+  PostgreSQL 16 through the dedicated scoped Actions workflow.
+- [ ] Continue reviewing cancellation at each await, partial acquisition,
+  late child work, resource/timeout/overflow failures and operator recovery.
+- [ ] Review SQLite migration/rollback failure and cancellation diagnostics
+  with independent schemas and negative controls.
+
+Base `654dff75f6b276acd0d194e4ce59feea72138d5c`, refreshed
+`3ae9080d2b7a0bc92fd6aa0987aae6638708135f` with no overlapping paths.
+Pinned scoped rustfmt, locked no-deps Cargo metadata, seven Python architecture
+regressions, staged dependency/remediation gates, workflow YAML/Bash syntax
+and diff checks passed. SQLx 0.9.1
+(locked registry source checksum verified) applies `dbname` query values
+after the URL path, so previous manual path replacement could connect to
+the admin database despite confirmed creation of a different fixture.
+Use the existing workspace `url` library (already present in the SDK
+foundation graph) and actual `pg_catalog.current_database()` witness.
+Compare decoded query keys while preserving the raw retained URI query
+encoding (including percent-encoded spaces for libpq clients).
+The pool admission gate is shared per database, supports concurrent
+replica opens, and seals/extracts registered pools before child reap and
+pool close; no arbitrary external process cleanup is added. Raw URL use
+outside supervised acquisition remains caller-owned. The catalog
+assertions use exact server relation/attribute identity instead of SQL
+identifier folding or permission-filtered information_schema absence.
+No local Rust tests are claimed.
+
 ### Further slices (not yet claimed)
-- [ ] SQLite and PostgreSQL/child supervision: exclusive acquisition,
-  partial creation, caller cancellation at each await, late pool/child work,
-  timeout/overflow, cleanup failure, registered sessions, operator recovery;
-  use disposable real PostgreSQL and process negative controls.
 - [ ] Optional adapters: Translation cursor/identity/progress and typed
   validation integrity; RSA generation/negative key admission and diagnostics;
   external projects with their own schema and request/response types.

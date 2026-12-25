@@ -17,8 +17,17 @@
   - `setup_test_db() -> DatabaseConnection`
   - `connect_postgres(...) -> DatabaseConnection`
   - `create_postgres_database(...)` / `drop_postgres_database_if_exists(...)`
-  - `unique_postgres_database_name(...)` / `postgres_database_url(...)`
-  - `assert_postgres_table_missing(...)` / `assert_postgres_column_missing(...)` / `assert_postgres_column_contract(...)`
+  - `unique_postgres_database_name(...)` / `postgres_database_url(...)`.
+    URL replacement uses the parsed path and strips all decoded `dbname`
+    overrides while preserving other connection settings; malformed URLs
+    and fragments are rejected without including credentials.
+  - `assert_postgres_table_missing(...)` / `assert_postgres_column_missing(...)`:
+    exact raw names in the public catalog, independent of SQL identifier
+    folding and observer grants. Dropped column slots are not live columns.
+  - `assert_postgres_column_contract(...)` validates information-schema
+    type/nullability; an inaccessible or missing row is a failed assertion.
+  - `wait_for_postgres_blocked_statement(...)` requires a positive blocker
+    PID and a nonblank statement fragment.
 - `postgres_fixture::with_postgres_database(admin_url, name, work)`: supervised
   fixture lifecycle for explicitly disposable PostgreSQL servers. Only successful
   exclusive creation grants ownership. The callback receives `PostgresDatabase`,
@@ -27,7 +36,12 @@
   Use `PostgresDatabase::connect_single_session().await` for a registered
   one-connection pool with bounded connect/acquire timeouts when a lock
   witness needs connection-local identity; `connect().await` remains the
-  general independent replica-pool API.
+  general independent replica-pool API. Each primary/replica connection
+  checks the actual current database against its exclusively owned name
+  before it is exposed. Pool admissions seal before cleanup; in-flight
+  openings settle or cancel while registered pools remain supervised,
+  and escaped handles reject new connections even if the name is reused.
+  The raw URL is not an ownership token and must not be reused after teardown.
   Use `PostgresDatabase::spawn_child(&mut tokio::process::Command)` rather than
   spawning detached children. The returned `PostgresChild` supports cancellable
   `wait`, non-exit-blocking `try_wait` status probes, explicit bounded
@@ -65,7 +79,8 @@
   disposable PostgreSQL server. The worker receives a fixed-size array of
   `PostgresDatabase` handles in requested order. Exclusive successful CREATEs are recorded
   separately; partial acquisition rolls back only confirmed names. All handles share a
-  direct-child registry. Reap every child, close all pools, then drop confirmed databases
+  direct-child registry. Seal pool admission, reap every child, close all
+  registered pools, then drop confirmed databases
   in reverse acquisition order. Unconfirmed child reaping retains every confirmed database.
   `PostgresFixtureGroupError` reports requested/confirmed names, failing acquisition name,
   typed primary and named cleanup errors with redacted default diagnostics. Do not nest

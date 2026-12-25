@@ -453,3 +453,29 @@ async fn later_predicate_cannot_return_success_after_deadline() {
     // A missed scheduler wake alone cannot satisfy this negative control.
     assert_eq!(calls.load(Ordering::SeqCst), 2);
 }
+
+#[test]
+fn postgres_url_removes_decoded_database_overrides_without_erasing_other_options() {
+    let result = postgres_database_url(
+        "postgresql://user:p%40ss@[::1]:5432/admin?%64bname=foreign&sslmode=require&dbname=other&application_name=fixture%20client&hostaddr=127.0.0.1",
+        "owned_fixture",
+    );
+    let parsed = url::Url::parse(&result).unwrap();
+    assert_eq!(parsed.path(), "/owned_fixture");
+    assert_eq!(parsed.username(), "user");
+    assert_eq!(parsed.password(), Some("p%40ss"));
+    assert_eq!(parsed.port(), Some(5432));
+    assert_eq!(
+        parsed.query(),
+        Some("sslmode=require&application_name=fixture%20client&hostaddr=127.0.0.1")
+    );
+    let pairs = parsed.query_pairs().into_owned().collect::<Vec<_>>();
+    assert_eq!(
+        pairs,
+        [
+            ("sslmode".to_owned(), "require".to_owned()),
+            ("application_name".to_owned(), "fixture client".to_owned()),
+            ("hostaddr".to_owned(), "127.0.0.1".to_owned()),
+        ]
+    );
+}

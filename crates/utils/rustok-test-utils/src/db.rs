@@ -16,6 +16,11 @@ pub async fn wait_for_postgres_blocked_statement(
     statement_fragment: &str,
 ) {
     assert_eq!(observer.get_database_backend(), DbBackend::Postgres);
+    assert!(blocker > 0, "PostgreSQL blocker PID must be positive");
+    assert!(
+        !statement_fragment.trim().is_empty(),
+        "PostgreSQL lock witness requires a statement fragment"
+    );
     tokio::time::timeout(Duration::from_secs(8), async {
         loop {
             let row = observer.query_one_raw(Statement::from_sql_and_values(
@@ -223,28 +228,34 @@ pub async fn drop_postgres_database_if_exists(
 }
 
 /// Replaces the database path in an admin PostgreSQL URL.
+/// Removes every decoded `dbname` query override (both SQLx and libpq
+/// can give it precedence over the path); preserves other connection options.
 pub fn postgres_database_url(admin_url: &str, database_name: &str) -> String {
     assert_postgres_url(admin_url);
     assert_valid_postgres_database_name(database_name);
-    let (base, suffix) = admin_url
-        .split_once('?')
-        .map(|(base, query)| (base, format!("?{query}")))
-        .unwrap_or((admin_url, String::new()));
-    let scheme_end = base
-        .find("://")
-        .expect("PostgreSQL URL must include a scheme separator")
-        + 3;
-    let authority_end = base[scheme_end..]
-        .find('/')
-        .map(|offset| scheme_end + offset)
-        .unwrap_or(base.len());
-    format!(
-        "{}{}/{}{}",
-        &base[..authority_end],
-        "",
-        database_name,
-        suffix
-    )
+    let mut url =
+        url::Url::parse(admin_url).unwrap_or_else(|_| panic!("invalid PostgreSQL fixture URL"));
+    assert!(
+        url.fragment().is_none(),
+        "PostgreSQL fixture URL must not have a fragment"
+    );
+    url.set_path(&format!("/{database_name}"));
+    if let Some(query) = url.query() {
+        // Decode the key for comparison, not the retained values. SQLx
+        // understands form encoding while libpq expects URI percent escapes;
+        // rewriting a retained space as '+' can alter a connection option.
+        let retained = query
+            .split('&')
+            .filter(|pair| {
+                !url::form_urlencoded::parse(pair.as_bytes()).any(|(key, _)| key == "dbname")
+            })
+            .collect::<Vec<_>>()
+            .join("&");
+        if retained != query {
+            url.set_query((!retained.is_empty()).then_some(retained.as_str()));
+        }
+    }
+    url.into()
 }
 
 /// Generates a fresh UUID-suffixed PostgreSQL test database name.
@@ -291,7 +302,9 @@ pub fn assert_valid_postgres_database_name(database_name: &str) {
     );
 }
 
-/// Verifies that a table is absent from the PostgreSQL `public` schema.
+/// Verifies exact relation-name absence from the PostgreSQL `public` schema.
+/// Pass the raw identifier, not a pre-quoted SQL identifier. Catalog identity
+/// does not fold case or depend on the caller's table privileges.
 pub async fn assert_postgres_table_missing(
     db: &DatabaseConnection,
     table: &str,
@@ -299,8 +312,14 @@ pub async fn assert_postgres_table_missing(
     let row = db
         .query_one_raw(Statement::from_sql_and_values(
             DbBackend::Postgres,
-            "SELECT to_regclass($1) IS NULL AS missing",
-            [format!("public.{table}").into()],
+            r#"
+SELECT NOT EXISTS (
+    SELECT 1 FROM pg_catalog.pg_class AS relation
+    JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid = relation.relnamespace
+    WHERE namespace.nspname = 'public' AND relation.relname::text = $1
+) AS missing
+"#,
+            [table.to_owned().into()],
         ))
         .await?
         .ok_or_else(|| {
@@ -315,7 +334,9 @@ pub async fn assert_postgres_table_missing(
     Ok(())
 }
 
-/// Verifies that a column is absent from a PostgreSQL `public` schema table.
+/// Verifies exact user-column absence from a PostgreSQL `public` relation.
+/// Unlike information_schema.columns, the catalog is not filtered by the
+/// observer's table/column privileges. Dropped column slots are not live.
 pub async fn assert_postgres_column_missing(
     db: &DatabaseConnection,
     table: &str,
@@ -326,11 +347,14 @@ pub async fn assert_postgres_column_missing(
             DbBackend::Postgres,
             r#"
 SELECT NOT EXISTS (
-    SELECT 1
-    FROM information_schema.columns
-    WHERE table_schema = 'public'
-      AND table_name = $1
-      AND column_name = $2
+    SELECT 1 FROM pg_catalog.pg_attribute AS attribute
+    JOIN pg_catalog.pg_class AS relation ON relation.oid = attribute.attrelid
+    JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid = relation.relnamespace
+    WHERE namespace.nspname = 'public'
+      AND relation.relname::text = $1
+      AND attribute.attname::text = $2
+      AND attribute.attnum > 0
+      AND NOT attribute.attisdropped
 ) AS missing
 "#,
             [table.to_owned().into(), column.to_owned().into()],

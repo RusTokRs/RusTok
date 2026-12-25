@@ -460,3 +460,144 @@ async fn missing_descendant_completion_retains_every_owned_database() {
     admin.close().await.unwrap();
     assert!(error.primary.is_none());
 }
+
+#[tokio::test]
+#[ignore = "requires explicitly disposable PostgreSQL admin target"]
+async fn database_path_override_cannot_redirect_fixture_connections() {
+    let url = disposable_admin_url();
+    let admin = connect_postgres(&url).await.unwrap();
+    let admin_name = admin
+        .query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT pg_catalog.current_database()::text AS name",
+        ))
+        .await
+        .unwrap()
+        .unwrap()
+        .try_get::<String>("", "name")
+        .unwrap();
+    let mut ambiguous = url::Url::parse(&url).unwrap();
+    ambiguous
+        .query_pairs_mut()
+        .append_pair("dbname", &admin_name);
+    let name = unique_postgres_database_name("rustok_url_override");
+    let expected = name.clone();
+    with_postgres_database(ambiguous.as_str(), &name, move |database| async move {
+        for db in [
+            database.connection(),
+            database.connect().await?,
+            database.connect_single_session().await?,
+        ] {
+            let row = db
+                .query_one_raw(Statement::from_string(
+                    DbBackend::Postgres,
+                    "SELECT pg_catalog.current_database()::text AS name",
+                ))
+                .await?
+                .unwrap();
+            assert_eq!(row.try_get::<String>("", "name")?, expected);
+        }
+        Ok::<_, DbErr>(())
+    })
+    .await
+    .unwrap();
+    assert!(!exists(&admin, &name).await);
+    assert!(exists(&admin, &admin_name).await);
+    admin.close().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires explicitly disposable PostgreSQL admin target"]
+async fn escaped_database_handle_cannot_attach_to_a_recreated_name() {
+    let url = disposable_admin_url();
+    let name = unique_postgres_database_name("rustok_stale_pool");
+    let stale = with_postgres_database(
+        &url,
+        &name,
+        |database| async move { Ok::<_, DbErr>(database) },
+    )
+    .await
+    .unwrap();
+    assert!(stale.connection().ping().await.is_err());
+    with_postgres_database(&url, &name, move |fresh| async move {
+        let db = fresh.connection();
+        db.execute_unprepared("CREATE TABLE sentinel (id INTEGER PRIMARY KEY)").await?;
+        db.execute_unprepared("INSERT INTO sentinel VALUES (42)").await?;
+        for result in [stale.connect().await, stale.connect_single_session().await] {
+            assert!(matches!(result, Err(DbErr::Custom(message)) if message == "PostgreSQL fixture pool admission is closed"));
+        }
+        let row = fresh.connect_single_session().await?.query_one_raw(
+            Statement::from_string(DbBackend::Postgres, "SELECT id FROM sentinel")
+        ).await?.unwrap();
+        assert_eq!(row.try_get::<i32>("", "id")?, 42);
+        Ok::<_, DbErr>(())
+    }).await.unwrap();
+    let admin = connect_postgres(&url).await.unwrap();
+    assert!(!exists(&admin, &name).await);
+    admin.close().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires explicitly disposable PostgreSQL superuser target"]
+async fn absence_requires_exact_catalog_identity_even_for_restricted_observer() {
+    use rustok_test_utils::{assert_postgres_column_missing, assert_postgres_table_missing};
+    let url = disposable_admin_url();
+    let name = unique_postgres_database_name("rustok_catalog_identity");
+    with_postgres_database(&url, &name, |database| async move {
+        let owner = database.connection();
+        // Reject empty fragments and invalid blockers before observing SQL.
+        // Catch the panic inside the supervised test so no false-success result
+        // and no unbounded poll can masquerade as a valid lock witness.
+        use futures_util::FutureExt;
+        use std::panic::AssertUnwindSafe;
+        for (blocker, fragment) in [(1, " "), (0, "SELECT")] {
+            let result = tokio::time::timeout(Duration::from_secs(1), AssertUnwindSafe(
+                rustok_test_utils::db::wait_for_postgres_blocked_statement(&owner, blocker, fragment)
+            ).catch_unwind()).await.expect("invalid witness must reject immediately");
+            assert!(result.is_err());
+        }
+        owner.execute_unprepared(r#"
+            CREATE TABLE public."MixedCase" ("PrivateValue" INTEGER, retained INTEGER);
+            CREATE TABLE public."with.dot" (id INTEGER);
+            CREATE SCHEMA elsewhere;
+            CREATE TABLE elsewhere."MixedCase" ("PrivateValue" INTEGER)
+        "#).await?;
+
+        for table in ["MixedCase", "with.dot"] {
+            let result = assert_postgres_table_missing(&owner, table).await;
+            assert!(matches!(result, Err(DbErr::Custom(message)) if message == format!("expected table {table} to be removed")));
+        }
+        assert_postgres_table_missing(&owner, "mixedcase").await?;
+        assert_postgres_column_missing(&owner, "MixedCase", "privatevalue").await?;
+
+        // A built-in monitoring role has no SELECT on the private fixture
+        // table, so information_schema.columns omits an existing column.
+        // SET ROLE is restricted to this registered one-session pool.
+        let observer = database.connect_single_session().await?;
+        observer.execute_unprepared("SET ROLE pg_read_all_settings").await?;
+        let witness = observer.query_one_raw(Statement::from_string(
+            DbBackend::Postgres, r#"SELECT EXISTS (
+                SELECT 1 FROM information_schema.columns
+                WHERE table_schema = 'public' AND table_name = 'MixedCase'
+                  AND column_name = 'PrivateValue') AS visible"#
+        )).await?.unwrap();
+        assert!(!witness.try_get::<bool>("", "visible")?);
+        assert!(matches!(assert_postgres_column_missing(&observer, "MixedCase", "PrivateValue").await,
+            Err(DbErr::Custom(message)) if message == "expected column MixedCase.PrivateValue to be removed"));
+        assert!(matches!(assert_postgres_table_missing(&observer, "MixedCase").await,
+            Err(DbErr::Custom(message)) if message == "expected table MixedCase to be removed"));
+
+        owner.execute_unprepared(r#"ALTER TABLE public."MixedCase" DROP COLUMN "PrivateValue""#).await?;
+        assert_postgres_column_missing(&observer, "MixedCase", "PrivateValue").await?;
+        assert!(matches!(assert_postgres_column_missing(&observer, "MixedCase", "retained").await,
+            Err(DbErr::Custom(message)) if message == "expected column MixedCase.retained to be removed"));
+        owner.execute_unprepared(r#"DROP TABLE public."MixedCase", public."with.dot""#).await?;
+        assert_postgres_table_missing(&observer, "MixedCase").await?;
+        assert_postgres_table_missing(&observer, "with.dot").await?;
+        observer.execute_unprepared("RESET ROLE").await?;
+        Ok::<_, DbErr>(())
+    }).await.unwrap();
+    let admin = connect_postgres(&url).await.unwrap();
+    assert!(!exists(&admin, &name).await);
+    admin.close().await.unwrap();
+}

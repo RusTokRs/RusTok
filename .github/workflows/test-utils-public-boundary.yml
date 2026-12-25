@@ -163,6 +163,7 @@ jobs:
           grep -F 'test comparison_guard_distinguishes_independent_and_cyclic_recorders ... ok' "$RUNNER_TEMP/public-contracts.log"
           grep -F 'test recorder_history_does_not_hide_subscriber_capacity_loss ... ok' "$RUNNER_TEMP/public-contracts.log"
           grep -F 'test failed_batch_records_only_its_admitted_prefix ... ok' "$RUNNER_TEMP/public-contracts.log"
+          grep -F 'test postgres_url_removes_decoded_database_overrides_without_erasing_other_options ... ok' "$RUNNER_TEMP/public-contracts.log"
           grep -F 'test duplicate_json_members_cannot_be_collapsed_into_a_successful_assertion ... ok' "$RUNNER_TEMP/public-contracts.log"
           grep -F 'test absence_does_not_hide_malformed_array_indices_or_wrong_container_types ... ok' "$RUNNER_TEMP/public-contracts.log"
           grep -F 'test media_type_rejects_ambiguous_and_malformed_headers ... ok' "$RUNNER_TEMP/public-contracts.log"
