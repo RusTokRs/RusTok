@@ -198,6 +198,19 @@ impl ObservationKey {
     }
 }
 
+// Span verification only needs the source prefix ending at the furthest
+// selected observation. A later-starting span may end earlier, so use
+// the maximum end, not the last key in location order.
+fn source_line_index<'a>(
+    source: &'a str,
+    observations: &BTreeMap<ObservationKey, Lint>,
+) -> Vec<&'a str> {
+    let ends = observations.keys().map(|span| span.line_end);
+    let end = ends.max().unwrap_or(0);
+    let source = source.trim_start_matches('\u{feff}');
+    source.lines().take(end).collect()
+}
+
 // A file group owns its path and map slot independently of its span keys.
 fn file_evidence_bytes(path: &Path) -> usize {
     std::mem::size_of::<PathBuf>()
@@ -663,7 +676,7 @@ impl CargoDiagnostics {
         let Some(observations) = self.by_file.get(path) else {
             return Ok(Vec::new());
         };
-        let lines: Vec<_> = source.trim_start_matches('\u{feff}').lines().collect();
+        let lines = source_line_index(source, observations);
         let file = crate::source::report_path(path);
         // ObservationKey's ordering begins with line, column and lint
         // code, so all spans for one report location are consecutive.
@@ -1141,6 +1154,52 @@ mod tests {
                 .unwrap()
                 .contains("record exceeds 8 byte limit")
         );
+    }
+
+    #[test]
+    fn cargo_source_line_index_stops_at_furthest_observation_end() {
+        let path = PathBuf::from("selected.rs");
+        let code = "clippy::cast_possible_truncation";
+        let diagnostic = Diagnostic {
+            code: None,
+            level: "warning".to_owned(),
+            message: String::new(),
+            spans: Vec::new(),
+            children: Vec::new(),
+        };
+        let lint = lint(code, &diagnostic).unwrap();
+        let key = |line_start, line_end, text: &[&str]| ObservationKey {
+            code: code.to_owned(),
+            line_start,
+            line_end,
+            column_start: 1,
+            text: text.iter().map(|line| (*line).to_owned()).collect(),
+        };
+        let prefix = "\u{feff}// 日本語\r\n// two\r\n// three\n";
+        let source = format!("{prefix}{}", "// trailing text\n".repeat(10_000));
+        let observations = BTreeMap::from([
+            (key(1, 3, &["// 日本語", "// two", "// three"]), lint),
+            (key(2, 2, &["// two"]), lint),
+        ]);
+        let index = source_line_index(&source, &observations);
+        assert_eq!(index, ["// 日本語", "// two", "// three"]);
+        assert!(source_line_index(&source, &BTreeMap::new()).is_empty());
+
+        let mut diagnostics = CargoDiagnostics {
+            build_succeeded: true,
+            by_file: BTreeMap::from([(path.clone(), observations)]),
+        };
+        let findings = diagnostics.findings(&path, &source).unwrap();
+        assert_eq!(findings.len(), 2);
+        assert_eq!(findings[0].line, 1);
+        assert_eq!(findings[1].line, 2);
+
+        let observations = diagnostics.by_file.get_mut(&path).unwrap();
+        observations.insert(key(3, usize::MAX, &["// three"]), lint);
+        let index = source_line_index(prefix, observations);
+        assert_eq!(index, ["// 日本語", "// two", "// three"]);
+        let error = diagnostics.findings(&path, prefix).unwrap_err();
+        assert!(error.contains("diagnostic span does not match selected source"));
     }
 
     #[test]
