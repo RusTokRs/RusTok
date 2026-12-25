@@ -1212,8 +1212,20 @@ evidence is confined to the scoped CI invocation.
   that same test in a separate Cargo project outside the workspace, with the
   utility solely as a dev dependency and exact SDK lock versions. Document a
   pinned SDK checkout dev-dependency recipe for external module authors.
-- [ ] Prove the strict/default/opt-in profiles, owner-neutral dependency
+- [x] Prove the strict/default/opt-in profiles, owner-neutral dependency
   closure, independent consumer test and guard in focused GitHub Actions.
+
+Corrected exact [run 51744923876](https://github.com/RusTokRs/RusTok/actions/runs/51744923876)
+on `e54094c534687d0bd9cc90531142b6febe3233ff` succeeded: 61 strict Rust
+cases (33 library, 3 calls, 1 contract surface, 3 events, 14 fixtures,
+1 independent consumer, 6 response); separate out-of-workspace Cargo
+consumer 1/1 with the pinned SDK locale patches, exact lock subset and
+foundation/public-ports-only resolved graph; default and explicit fallback
+1/1 each; 24 doctests. All executed Rust cases passed (88 total, 0 failed,
+0 ignored). Six guard Python cases, strict/opt-in feature graph, formatting,
+all-feature library Clippy and checkout identity passed. This proves the
+pinned SDK checkout path without stock runtime dependencies, not registry
+publication.
 
 Initial [run 51742796157](https://github.com/RusTokRs/RusTok/actions/runs/51742796157)
 on `16829cbe4f7c723ea1d2fc7fc6f83cc2092b34c4` passed 61 strict Rust cases
