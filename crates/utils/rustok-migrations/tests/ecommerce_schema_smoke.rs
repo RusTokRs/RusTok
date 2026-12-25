@@ -30,7 +30,7 @@ use rustok_product::dto::{
 };
 use rustok_region::dto::{CreateRegionInput, RegionTranslationInput};
 use rustok_region::services::RegionService;
-use rustok_test_utils::{db::setup_test_db_with_migrations, mock_transactional_event_bus};
+use rustok_test_utils::{db::setup_test_db_with_migrations, mock_non_durable_event_bus};
 use sea_orm_migration::sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseBackend, DatabaseConnection, EntityTrait, PaginatorTrait,
     QueryFilter, Statement,
@@ -38,6 +38,15 @@ use sea_orm_migration::sea_orm::{
 use std::collections::BTreeSet;
 use std::str::FromStr;
 use uuid::Uuid;
+
+fn selected_order_service(db: DatabaseConnection) -> OrderService {
+    let runtime =
+        rustok_order::OrderServiceRuntime::new(flex::in_process_attached_values_transaction_port(
+            flex_ports::FlexDonorRegistry::owner_values([("order", "order")])
+                .expect("static Order donor definition"),
+        ));
+    runtime.service(db, mock_non_durable_event_bus())
+}
 
 async fn load_sqlite_tables(db: &DatabaseConnection) -> BTreeSet<String> {
     db.query_all_raw(Statement::from_string(
@@ -57,7 +66,7 @@ async fn load_sqlite_tables(db: &DatabaseConnection) -> BTreeSet<String> {
 #[tokio::test]
 async fn pricing_service_supports_decimal_prices_on_migrated_schema() {
     let db = setup_test_db_with_migrations::<SqliteTestMigrator>().await;
-    let event_bus = mock_transactional_event_bus();
+    let event_bus = mock_non_durable_event_bus();
     let catalog = CatalogService::new(db.clone(), event_bus.clone());
     let product =
         rustok_product::ProductCatalogReadRuntime::in_process(db.clone(), event_bus.clone());
@@ -294,7 +303,7 @@ async fn payment_services_support_collection_and_idempotent_refund_on_migrated_s
 async fn fulfillment_service_supports_shipping_and_delivery_on_migrated_schema() {
     let db = setup_test_db_with_migrations::<SqliteTestMigrator>().await;
     let service = FulfillmentService::new(db.clone());
-    let order_service = OrderService::new(db.clone(), mock_transactional_event_bus());
+    let order_service = selected_order_service(db.clone());
     let tenant_id = Uuid::new_v4();
     let actor_id = Uuid::new_v4();
     seed_tenant(&db, tenant_id).await;
@@ -368,7 +377,7 @@ async fn fulfillment_service_supports_shipping_and_delivery_on_migrated_schema()
 #[tokio::test]
 async fn inventory_service_supports_normalized_inventory_on_migrated_schema() {
     let db = setup_test_db_with_migrations::<SqliteTestMigrator>().await;
-    let event_bus = mock_transactional_event_bus();
+    let event_bus = mock_non_durable_event_bus();
     let catalog = CatalogService::new(db.clone(), event_bus.clone());
     let inventory = InventoryService::new(
         rustok_inventory::InventoryProductAvailabilityRuntime::from_native_ports(
@@ -444,7 +453,7 @@ async fn inventory_service_supports_normalized_inventory_on_migrated_schema() {
 #[tokio::test]
 async fn order_service_supports_order_lifecycle_on_migrated_schema() {
     let db = setup_test_db_with_migrations::<SqliteTestMigrator>().await;
-    let service = OrderService::new(db.clone(), mock_transactional_event_bus());
+    let service = selected_order_service(db.clone());
     let tenant_id = Uuid::new_v4();
     let actor_id = Uuid::new_v4();
     seed_tenant(&db, tenant_id).await;
@@ -534,7 +543,7 @@ async fn ecommerce_migrations_create_expected_tables() {
 #[tokio::test]
 async fn catalog_service_supports_multilingual_catalog_data_on_migrated_schema() {
     let db = setup_test_db_with_migrations::<SqliteTestMigrator>().await;
-    let service = CatalogService::new(db.clone(), mock_transactional_event_bus());
+    let service = CatalogService::new(db.clone(), mock_non_durable_event_bus());
     let tenant_id = Uuid::new_v4();
     let actor_id = Uuid::new_v4();
     seed_tenant(&db, tenant_id).await;

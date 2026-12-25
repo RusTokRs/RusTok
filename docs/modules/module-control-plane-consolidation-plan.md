@@ -1661,14 +1661,36 @@ rollback without relying on workspace source composition.
   The solver skips malformed identities before inserting candidates, and
   installation validation rejects the installed root anywhere in its own
   dependency closure, including on persisted installation decoding.
-- [ ] Wire the production owner-backed `ModuleResolutionProvider` and
-  `resolve_module_dependencies` call into artifact admission. The adapter is
-  only called by tests in the current checkout; the existing admission
-  command accepts the precomputed graph. Bind catalog revision, trust and
-  exact selected identities to the reviewed admission and recheck them under
-  the owner fence. Verify the real entry path, stale or revoked selections,
-  transitive resolution and cross-scope denial before declaring this chain
-  production-ready.
+- [x] Wire the owner-backed `ModuleResolutionProvider` and
+  `resolve_module_dependencies` call into dependency review and admission.
+  `ModuleControlPlane` obtains the exact scope's active artifact releases
+  from a consistent owner snapshot; the immutable review digest binds active
+  native composition revision/hash, exact manifests and payloads, frozen
+  transitive locks, current trust and permission registration evidence, and
+  selection/admission/tenant-lifecycle/security/registry revisions. Selected
+  native slugs are never resolved as runtime artifacts. New dependency-bearing
+  admission must present this review, then recompute it under the composition
+  and sorted platform/tenant slug fences before installation/evidence/outbox
+  commit. A missing or stale review cannot create an installation. Exact
+  committed replay remains independent of mutable dependency state.
+- [ ] Compose the authenticated server initial-admission transport around
+  the owner review and installer factory with the authorized registry,
+  isolated verification worker, concrete platform/capability policy and
+  grant selection, reserved static-only slug policy, CAS and RBAC owner. Prove the PostgreSQL lock/race and
+  live entry/activation paths before claiming production readiness.
+- [x] Revalidate the exact admitted graph before plain/governed activation and
+  both direct and operation-selected rollback. Acquire the active composition
+  fence and the root/closure slug fences in canonical order; re-read target
+  identity, existing verification evidence, dependency eligibility, exact
+  manifest/payload, runtime ABI, platform compatibility and frozen transitive
+  locks before selection changes. No fresh version solve or historical
+  review digest can authorize serving. A yanked but already admitted exact
+  release is distinct from revocation or quarantine. Check active dependents
+  before replacement or tenant shadowing, retaining an enabled tenant's
+  separate exact provider on platform replacement. The persisted policy
+  evidence is checked for consistency; the host's currently selected trust
+  and capability policy, traffic/work fences, and PostgreSQL races remain
+  separate production proof.
 - [x] Produce stable human/machine conflict explanations without exposing
   library-specific types as the public API. The owner error returns a canonical
   `DEPENDENCY_CONFLICT` code, stable message, and sorted involved root slugs;

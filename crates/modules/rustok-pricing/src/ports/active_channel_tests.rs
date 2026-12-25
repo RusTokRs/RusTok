@@ -94,7 +94,7 @@ async fn selected_channel_provider_filters_active_price_lists_without_local_chan
     let runtime = |answer: Option<Result<ActiveChannelSelection, PortError>>| {
         crate::tests::embedded_pricing_service(
             db.clone(),
-            rustok_test_utils::mock_transactional_event_bus(),
+            rustok_test_utils::mock_non_durable_event_bus(),
         )
         .with_channel_runtime(Some(crate::PricingChannelRuntime::from(
             rustok_channel::ports::in_process_channel_reference_runtime(db.clone()),

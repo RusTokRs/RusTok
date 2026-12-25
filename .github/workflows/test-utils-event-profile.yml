@@ -7,6 +7,9 @@ on:
       - "crates/utils/rustok-test-utils/Cargo.toml"
       - "crates/utils/rustok-test-utils/src/events.rs"
       - "crates/utils/rustok-test-utils/tests/events.rs"
+      - "crates/libs/rustok-core/src/events/transactional.rs"
+      - "crates/modules/rustok-outbox/tests/transactional_events_integration_test.rs"
+      - "crates/modules/rustok-outbox/tests/sqlite_transport_regression_test.rs"
       - "crates/modules/rustok-order/Cargo.toml"
       - "crates/modules/rustok-pages/Cargo.toml"
       - "crates/modules/rustok-taxonomy/tests/owner_read.rs"
@@ -85,7 +88,37 @@ jobs:
                 exit 1
               fi ;;
           esac
+          if [ "$PACKAGE" = rustok-order ]; then
+            # The owner must declare the runtime API used by its server adapter,
+            # rather than rely on an unrelated workspace crate's feature union.
+            cargo tree --locked -p "$PACKAGE" -e normal,build,features -i rustok-api > "$RUNNER_TEMP/order-server-api-features.txt"
+            grep -F 'rustok-api feature "runtime"' "$RUNNER_TEMP/order-server-api-features.txt"
+            if grep -F 'rustok-api feature "server"' "$RUNNER_TEMP/order-server-api-features.txt"; then
+              echo "::error::Order unnecessarily activated the API web server"
+              exit 1
+            fi
+            cargo tree --locked -p "$PACKAGE" --no-default-features --features migrations -e normal,build,features -i rustok-api > "$RUNNER_TEMP/order-migration-api-features.txt"
+            if grep -F 'rustok-api feature "runtime"' "$RUNNER_TEMP/order-migration-api-features.txt"; then
+              echo "::error::Order migration-only profile activated the runtime adapter"
+              exit 1
+            fi
+          fi
           for test in $TESTS; do
             cargo test --locked -p "$PACKAGE" $FLAGS --test "$TARGET" "$test" -- --exact | tee "$RUNNER_TEMP/$test.log"
             grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/$test.log"
           done
+          if [ "$PACKAGE" = rustok-outbox ]; then
+            wrapped=wrapped_transport_writes_root_and_caused_contract_on_the_owner_transaction
+            cargo test --locked -p "$PACKAGE" --no-default-features --test sqlite_transport_regression_test "$wrapped" -- --exact | tee "$RUNNER_TEMP/strict-wrapped.log"
+            grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/strict-wrapped.log"
+            # Same strict owner entry points in a graph explicitly enabling
+            # the compatibility feature. Never infer commit from a mock.
+            cargo tree --locked -p "$PACKAGE" --no-default-features --features test-transport-fallback -e normal,build,dev,features -i rustok-core > "$RUNNER_TEMP/outbox-mixed-features.txt"
+            grep -F 'rustok-core feature "test-transport-fallback"' "$RUNNER_TEMP/outbox-mixed-features.txt"
+            for test in $TESTS; do
+              cargo test --locked -p "$PACKAGE" --no-default-features --features test-transport-fallback --test "$TARGET" "$test" -- --exact | tee "$RUNNER_TEMP/mixed-$test.log"
+              grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/mixed-$test.log"
+            done
+            cargo test --locked -p "$PACKAGE" --no-default-features --features test-transport-fallback --test sqlite_transport_regression_test "$wrapped" -- --exact | tee "$RUNNER_TEMP/mixed-wrapped.log"
+            grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/mixed-wrapped.log"
+          fi

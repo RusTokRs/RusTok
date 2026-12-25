@@ -720,7 +720,7 @@ mod tests {
     use rustok_fulfillment::dto::CreateShippingOptionInput;
     use rustok_order::dto::{CreateOrderChangeInput, CreateOrderInput, CreateOrderLineItemInput};
     use rustok_test_utils::db::setup_test_db;
-    use rustok_test_utils::mock_transactional_event_bus;
+    use rustok_test_utils::mock_non_durable_event_bus;
     use serde_json::json;
 
     mod support {
@@ -735,7 +735,7 @@ mod tests {
             .with_shared_value(rustok_cart::CartShippingRuntime::new(
                 rustok_fulfillment::in_process_shipping_option_read_port(db),
             ))
-            .with_shared_value(mock_transactional_event_bus())
+            .with_shared_value(mock_non_durable_event_bus())
     }
 
     fn test_tenant() -> TenantContext {
@@ -868,7 +868,7 @@ mod tests {
     ) -> (uuid::Uuid, uuid::Uuid) {
         support::ensure_commerce_schema(db).await;
         let order_service =
-            rustok_order::OrderService::new(db.clone(), mock_transactional_event_bus());
+            rustok_order::OrderService::new(db.clone(), mock_non_durable_event_bus());
         let order = order_service
             .create_order(
                 tenant.id,
@@ -992,36 +992,6 @@ mod tests {
         assert_eq!(change.status, "pending");
         assert!(change.preview.contains("replacement_sku"));
         assert!(change.metadata.contains("order_return_id"));
-    }
-
-    #[tokio::test]
-    async fn apply_order_change_native_with_context_uses_order_service_lifecycle() {
-        let db = setup_test_db().await;
-        let app = test_app_context(db.clone());
-        let tenant = test_tenant();
-        let actor_id = uuid::Uuid::new_v4();
-        let auth = auth_with_permissions(vec![Permission::ORDERS_UPDATE]);
-        let (_, change_id) = seed_order_change(&db, &tenant, actor_id, "claim").await;
-
-        let change = apply_order_change_native_with_context(
-            &app,
-            &auth,
-            &tenant,
-            tenant.id.to_string(),
-            change_id.to_string(),
-            CommerceOrderChangeActionDraft {
-                metadata_json: "{\"operator\":\"returns-desk\"}".to_string(),
-                reason: String::new(),
-            },
-        )
-        .await
-        .expect("apply order change");
-
-        assert_eq!(change.id, change_id.to_string());
-        assert_eq!(change.status, "applied");
-        assert!(change.applied_at.is_some());
-        assert!(change.cancelled_at.is_none());
-        assert!(change.metadata.contains("returns-desk"));
     }
 
     #[tokio::test]

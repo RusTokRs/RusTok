@@ -1416,6 +1416,19 @@ fn git_output_paths(root: &Path) -> Result<Vec<PathBuf>, String> {
     Ok(paths)
 }
 
+// Only a complete empty listing establishes that none of the output
+// candidates are tracked. Use the same framing contract as selection.
+fn validate_tracked_output_records(tracked: &[u8]) -> Result<(), String> {
+    if let Some(record) = discovery::nul_records(tracked)?.next() {
+        let path = discovery::path_from_bytes(record)?;
+        return Err(format!(
+            "output path conflicts with a Git-tracked file: {}",
+            path.display()
+        ));
+    }
+    Ok(())
+}
+
 fn validate_outputs(
     root: &Path,
     targets: &[discovery::Target],
@@ -1560,16 +1573,7 @@ fn validate_outputs(
         ];
         args.extend(tracked_candidates.into_iter().map(PathBuf::into_os_string));
         let tracked = discovery::git(root, &args)?;
-        if let Some(record) = tracked
-            .split(|&byte| byte == 0)
-            .find(|record| !record.is_empty())
-        {
-            let path = discovery::path_from_bytes(record)?;
-            return Err(format!(
-                "output path conflicts with a Git-tracked file: {}",
-                path.display()
-            ));
-        }
+        validate_tracked_output_records(&tracked)?;
     }
     Ok(())
 }
@@ -1867,6 +1871,24 @@ mod scan_worker_tests {
         ACTIVE_SOURCE_BUDGET, BUFFERED_SOURCE_BUDGET, MAX_HYGIENE_WORKERS, MIN_SOURCE_WEIGHT,
         SOURCE_READ_RESERVATION, ScanAdmission, scan_worker_count,
     };
+
+    #[test]
+    fn tracked_output_listing_requires_complete_git_records() {
+        use super::validate_tracked_output_records;
+        assert!(validate_tracked_output_records(b"").is_ok());
+        let error = validate_tracked_output_records(b"report.md\0").unwrap_err();
+        assert!(error.contains("Git-tracked file: report.md"));
+        let error = validate_tracked_output_records(b"report.md\0other.csv\0").unwrap_err();
+        assert!(error.contains("Git-tracked file: report.md"));
+        for input in [&b"report.md"[..], &b"report.md\0other.csv"[..]] {
+            let error = validate_tracked_output_records(input).unwrap_err();
+            assert!(error.contains("unterminated Git NUL-delimited record"));
+        }
+        for input in [&b"\0"[..], &b"report.md\0\0"[..]] {
+            let error = validate_tracked_output_records(input).unwrap_err();
+            assert!(error.contains("empty Git NUL-delimited record"));
+        }
+    }
 
     #[test]
     fn manifest_context_budget_shares_snapshots_and_releases_negative_cache() {

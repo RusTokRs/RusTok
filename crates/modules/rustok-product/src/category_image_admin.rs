@@ -309,7 +309,7 @@ mod tests {
     fn native_category_image_binding_reuses_selected_command_taxonomy_and_refuses_external_catalog()
     {
         let db = sea_orm::DatabaseConnection::default();
-        let events = rustok_test_utils::mock_transactional_event_bus();
+        let events = rustok_test_utils::mock_non_durable_event_bus();
         let taxonomy: SharedProductTaxonomyPort = Arc::new(NoopProductTaxonomyPort);
         let read = ProductCatalogReadRuntime::in_process_with_collaborators(
             db.clone(),

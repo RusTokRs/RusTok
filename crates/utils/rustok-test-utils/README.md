@@ -54,17 +54,34 @@ fluent-syntax = { path = "../RusTok/crates/utils/fluent-syntax-vendored" }
 The consumer provides its own migration, typed requests, port adapter and
 expected results. No stock module needs to be enabled. Add `axum` or `jwt`
 only when the corresponding adapter or RSA fixture material is needed.
+The [external HTTP fixture](tests/external/axum_consumer.rs) supplies its own
+router, request and header/body contracts; the [external key fixture](tests/external/jwt_consumer.rs)
+supplies its own claim format and signing library. Both run from separately
+resolved Cargo projects. Neither profile selects Translation or the
+non-durable event fallback. The dependency check inspects the utility's
+direct optional edges even when a foundation library transitively uses
+the same package.
 Enable `translation` only for a fixture testing the public
 `TranslationTargetProvider` contract. Neither default nor strict fixture
 profiles activate the Translation target contract. The caller provides
 its own resource identities, journal and patch-validation responses.
 The caller defines its own key purposes and document format. Defaults reject
 unsupported transaction writes. The mock reports `InMemory`, never Outbox or
-a transactional writer. Only a test deliberately exercising non-durable
+a transactional writer.
+Recorder `Debug` reports counts only, without
+payloads, tenant/actor/event IDs or blocking on the recorder lock; use
+explicit envelope accessors to inspect the full evidence. Only a test deliberately exercising non-durable
 publication should add `features = ["test-transport-fallback"]`. A fallback
-record can survive rollback; it is not evidence of committed delivery. Cargo
-features unify across a test graph, so keep real commit/rejection proofs in
-separate invocations and check that Core has no fallback feature enabled.
+record can survive rollback; it is not evidence of committed delivery.
+`mock_transactional_event_bus()` and `strict_mock_transactional_event_bus()`
+always reject unsupported transactional writes, even when Cargo unifies
+both compatibility features. Select `mock_non_durable_event_bus()` explicitly
+with the utility dev feature only for a non-durable scenario. A caller-owned
+strict recorder uses `TransactionalEventBus::new_strict(Arc::new(MockEventTransport::new()))`;
+an explicit non-durable recorder uses the feature-gated
+`TransactionalEventBus::new_with_test_fallback`. Keep actual commit/rollback proofs on a real transactional
+writer. The existing Core `new` constructor remains feature-dependent
+while historical non-durable callers migrate.
 This external-project SDK checkout recipe is distinct from publishing separate
 registry packages. The two locale patches are foundation dependencies, not
 stock module implementations; registry packaging/standalone distribution

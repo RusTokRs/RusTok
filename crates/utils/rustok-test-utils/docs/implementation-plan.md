@@ -1400,10 +1400,50 @@ Rust runtime tests are reserved for the scoped GitHub Actions run.
 - [x] Add a regression rejecting any nonempty public default feature set.
   Use independently resolved Cargo default, Translation and explicitly
   fallback-enabled manifests, preserving the SDK lock and public graph.
-- [ ] Record exact public boundary and targeted owner checks: Order create,
+- [x] Record exact public boundary and targeted owner checks: Order create,
   Pages non-durable publication and unpublished edit, Taxonomy remote read
   fixture, real Outbox commit, rollback and nontransactional rejection.
   Full owner/host integration remains separate evidence.
+
+Initial exact [public run 51756510234](https://github.com/RusTokRs/RusTok/actions/runs/51756510234)
+on `cf09b40fe008e73dacb049a238edc613b1a55045` succeeded: 104 Rust
+cases passed (61 strict, seven opt-in Translation, two independent default
+cases, seven independent Translation, one independent explicit fallback,
+one workspace default and one opt-in fallback, 24 doctests); zero failed
+or ignored. Seven Python guard cases, feature closure and the 11 explicit
+owner dev selections, three independent locked profiles, formatting and
+all-feature Clippy passed. The separate
+[owner run 51756510052](https://github.com/RusTokRs/RusTok/actions/runs/51756510052)
+executed five exact passing tests (Pages, Taxonomy and three Outbox cases);
+Order failed at compilation before its selected test because
+`HostRuntimeContext` is gated by `rustok-api/runtime`. Fix the owning
+Order `server` feature rather than adding a dependency to the shared
+utility or enabling an unrelated API web server. The retry checks the
+Order normal/build feature graph and the migration-only profile as well
+as the original exact owner tests.
+
+Corrected exact [owner run 51758562164](https://github.com/RusTokRs/RusTok/actions/runs/51758562164)
+on `9e04e9938965010c2be65d9ef010a2bf35bfc705` succeeded across all
+four jobs: six separately filtered tests, each 1 passed, 0 failed,
+0 ignored (Order create/persist snapshot and total, Pages unpublished
+save/restore, Taxonomy published tenant read, real Outbox rejection,
+commit and rollback). The actual feature trees confirmed the Core mock
+fallback only in Order/Pages test graphs, not Taxonomy/Outbox. Order's
+normal/build server graph selected the API runtime without the API web
+server; its migration-only graph rejected the runtime feature. This
+fixes the owner specification without changing the public utility.
+Workflow Quality ([51758562087](https://github.com/RusTokRs/RusTok/actions/runs/51758562087))
+and ruleset ([51758562070](https://github.com/RusTokRs/RusTok/actions/runs/51758562070))
+passed. The retry's repository-wide formatting
+([51758562067](https://github.com/RusTokRs/RusTok/actions/runs/51758562067))
+failed on formatting-only changes in concurrently edited
+`rustok-modules/src/settings.rs` and `rustok-doctor/src/discovery.rs`,
+outside the affected Order and test-utility files; the original scoped
+public run's formatting passed. Locked metadata, seven architecture guard
+regressions, remediation gates and workflow syntax passed locally for the
+Order fix. No full owner or host suites were run. The evidence for this
+slice is 104 public Rust passes and six exact owner Rust passes, not
+workspace-wide or production admission.
 
 Cargo features are additive within a resolved test graph, so a strict
 rejection/commit proof must not use any fallback-enabled dependency.
@@ -1422,6 +1462,239 @@ dependency-only feature-resolution witness passed. No local Rust runtime
 suites were run; runtime evidence remains in the targeted CI jobs.
 Refreshed main `43e4b8b52488bae37aa12b5fbc7bf2e8e7ffccf3` had no
 overlap with the affected dependency, owner, workflow or contract files.
+
+## Independent HTTP and key-material adapters (2026-12-25)
+
+- [x] Extend the public fixture proof to distinct external Cargo projects
+  selecting only `axum` or `jwt`, pinning the SDK lock and locale patches.
+  Keep consumer-only HTTP/JOSE libraries in the generated dev manifests;
+  add no utility dependency, production wiring or module identity.
+- [x] Inspect the resolved utility feature set and direct optional
+  dependency edges across all five independent profiles (minimal,
+  Translation, explicit event fallback, Axum and JWT). A transitive
+  foundation library using the same package is not adapter activation.
+- [x] Add an independent router with typed JSON, explicit null and absence,
+  exact header checking, duplicate header/media-type refusal, status
+  mismatch, oversize refusal and redacted diagnostics. Add consumer-chosen
+  RS256 claims and prove the generated key pair can sign/verify, while a
+  different generated public key rejects the same signature.
+- [x] Record targeted Actions results for the existing Axum response/RSA
+  cases and both new external profiles, including the prior independent
+  minimal, Translation and fallback regressions and exact feature evidence.
+
+This extends the tested pinned checkout recipe without implying
+crates.io publication, full host authentication, owner module admission
+or production signing policy.
+
+Base `98c9dee950a64fb0b8f84409937302e9b1898509`: pinned rustfmt,
+locked workspace no-deps metadata, architecture guard and seven Python
+regressions, remediation dependency/diff gates, workflow YAML/shell/Python
+syntax passed. All five independently generated manifests were resolved
+locally with Cargo metadata only: their lock subsets, adapter direct edges,
+Core fallback state, and absence of any concrete owner runtime matched the
+selected profiles. No Rust runtime tests were run locally; the behavioral
+proof is the exact scoped CI invocation below.
+
+Exact [run 51761855056](https://github.com/RusTokRs/RusTok/actions/runs/51761855056)
+on `e7bef34203e0e502ac285de82c71a78e5165109b` succeeded: 117 Rust
+cases passed, zero failed or ignored. The prior 104 cases were repeated;
+seven additional Axum response tests, one RSA library test, one public
+key-material test, three external mounted Axum cases and one external
+JWT signature case (including exact wrong-key rejection) passed. All five
+independent resolved Cargo profiles selected only their intended direct
+optional adapter edges (Axum, JWT's AWS-LC and PEM, Translation, or none);
+Core fallback was enabled only for the explicit fallback profile. The
+resolved lock subset and absence of concrete owner runtimes passed.
+Seven Python regressions, dependency guard, scoped formatting including
+external fixtures, all-feature library Clippy, exact checkout,
+[workflow quality](https://github.com/RusTokRs/RusTok/actions/runs/51761855015)
+and [ruleset](https://github.com/RusTokRs/RusTok/actions/runs/51761855047)
+passed. The [repository-wide formatting run](https://github.com/RusTokRs/RusTok/actions/runs/51761855055)
+reported unrelated concurrent formatting in `rustok-modules/src/settings.rs`;
+no test utility files were implicated. Full host/owner authentication,
+registry publication and module admission were not executed.
+
+## Redacted event recorder diagnostics (2026-12-25)
+
+- [x] Replace derived `Debug` on both public recorders and their private
+  record containers with count-only allowlists. Compact and pretty
+  diagnostics omit payloads and tenant, actor, aggregate and event
+  identities. Inspect the lock without waiting; a busy or poisoned
+  recorder reports unavailable, not an invented zero count.
+- [x] Correct the canonical Core no-subscriber trace, which formatted the
+  domain payload before returning a rejection, to report the registered
+  event type only. Preserve the real failure, counters, subscriber
+  semantics and explicit full typed envelope APIs.
+- [x] Add public recorder regressions for accepted, rejected, domain and
+  contract data; test the same public redaction case in an independent
+  Cargo consumer. Exercise both busy and poisoned locks and capture the
+  actual rejected publication trace with a test-local subscriber.
+- [x] Record exact CI counts, trace/lock/public independent fixture proof,
+  format and feature isolation. No production/host audit is implied.
+
+Base `f050c2d80aa8fea463af432838068f21afe5854c`: repository-wide
+recorder reference and Core trace caller inspection, pinned rustfmt, locked
+no-deps metadata, seven architecture regressions, architecture and
+remediation dependency/diff guards, and workflow YAML/shell/Python syntax
+passed. No local Rust runtime tests were run; targeted CI is the runtime
+proof. This changes diagnostics, not runtime admission or delivery.
+
+Exact [public run 51762838367](https://github.com/RusTokRs/RusTok/actions/runs/51762838367)
+on `a9be231d1124cb8f32b767beabce620a4c5148a1` succeeded: 121 Rust
+cases passed, zero failed or ignored. The two new library tests
+`debug_does_not_wait_for_busy_or_poisoned_recorders` and
+`rejected_publication_trace_does_not_format_payload` passed, as did the
+public recorder Debug test in both the workspace and the independent
+minimal Cargo consumer. The previous 117 cases were repeated. Seven
+Python regressions, all five independently resolved dependency profiles,
+scoped formatting, all-feature library Clippy, lock and checkout checks
+passed. The separate [owner run 51762838517](https://github.com/RusTokRs/RusTok/actions/runs/51762838517)
+on the same revision completed all six exact tests (Order creation,
+Pages unpublished save/restore, Taxonomy read, and Outbox nontransactional
+rejection/commit/rollback), each 1 passed, 0 failed, 0 ignored; graph
+guards confirmed the intended strict/opt-in profiles. Workflow Quality
+([51762838507](https://github.com/RusTokRs/RusTok/actions/runs/51762838507))
+and repository ruleset ([51762838380](https://github.com/RusTokRs/RusTok/actions/runs/51762838380))
+passed. Repository-wide [formatting 51762838335](https://github.com/RusTokRs/RusTok/actions/runs/51762838335)
+failed only on unrelated concurrent edits in `rustok-modules/src/settings.rs`
+and `rustok-doctor/src/discovery.rs`. Pinned formatting for the changed
+Core and utility Rust files passed. No full owner/host/production suite
+was run.
+
+## Instance-level strict event profile (2026-12-25)
+
+- [x] Add a canonical per-instance strict Core constructor that cannot
+  use the compatibility fallback through root, typed or caused publication
+  even after Cargo feature unification. Cloning preserves the restriction;
+  real transactional transports and deliberate outside-transaction
+  publication still work.
+- [x] Make the default public helper refuse unsupported writes when only
+  Core's compatibility feature is enabled by another dependency. Expose
+  an unconditional strict fixture and caller-owned strict recorder recipe
+  when the utility feature itself is unified on. Preserve existing
+  explicitly opted-in callers without adding owner-specific dependencies.
+- [x] Prove all transaction entry paths under strict and compatibility
+  graphs, and add a sixth independent Cargo profile that enables Core
+  fallback without the utility feature. The external test requires a
+  positive compatibility witness and verifies both strict helpers refuse.
+- [x] Exercise real Outbox commit, rollback, rejection and wrapped
+  root/caused typed writes with the strict constructor under both graph
+  selections. Keep the ordinary owner compatibility cases intact.
+- [x] Record exact CI counts, independent graph evidence, strict rejection
+  and actual transactional writer evidence for both feature selections.
+
+The historical Core `new` still honors the global test feature for existing
+non-durable test consumers; it is not an unconditional strict constructor.
+Repository inventory found 555 constructor references and 70 files using
+the public mock helper, including explicitly opted-in older owners. A
+complete cutover to an explicit non-durable constructor requires migration
+and verification of those owner-local call sites; this slice establishes
+the safe per-instance path and the default utility's Core-only isolation
+without silently changing existing opted-in owners. Do not treat the
+historical constructor or a compatibility mock as durable proof.
+
+Base `5fc975470216ad84919e8e15a1e0a8ce53475b01`: pinned rustfmt,
+locked no-deps metadata, architecture guard, seven Python regressions,
+remediation diff/dependency gates, workflow YAML/shell/Python syntax and
+all six generated manifest shapes passed. The actual sixth independent
+manifest was resolved locally with Cargo metadata: Core fallback true,
+utility fallback false, locked foundation/public-port closure and no
+other optional adapter selected. No local Rust test was executed;
+the behavioral and real-writer proof is the exact targeted CI below.
+
+Exact [public run 51765613043](https://github.com/RusTokRs/RusTok/actions/runs/51765613043)
+on `4544d14bfbca4e476f8e0291eac54d335d9a748b` succeeded: 126 Rust
+cases passed, zero failed or ignored. The prior 121 cases repeated plus
+four strict constructor cases (workspace default and opt-in, external
+minimal and fallback), and the independent Core-only mixed graph case
+passed. Six separately resolved profiles verified the exact lock, direct
+optional edges, and dependency closure: Core fallback true and utility
+fallback false only for mixed-core; both true only for explicit fallback;
+both false for minimal, Translation, Axum and JWT. The public default
+refused transaction writes in the Core-only graph; the explicitly strict
+constructor refused in both opt-in graphs. Seven Python regressions,
+scoped formatting, all-feature library Clippy and exact checkout passed.
+Separate [owner run 51765612948](https://github.com/RusTokRs/RusTok/actions/runs/51765612948)
+passed eleven exact tests: Order, Pages and Taxonomy once each, and
+Outbox rejection, commit, rollback, wrapped root/caused contract rollback
+in both fallback-disabled and fallback-enabled graphs. Each invocation
+was 1 passed, 0 failed, 0 ignored. Workflow quality and repository ruleset
+passed; [repository-wide formatting](https://github.com/RusTokRs/RusTok/actions/runs/51765612990)
+reported unrelated concurrent formatting in `rustok-modules/src/settings.rs`.
+No full host or production tests were run. Historical Core `new` remains
+separate cutover work.
+
+## Explicit non-durable fixture selection (2026-12-25)
+
+- [x] Make the ordinary public mock transaction bus unconditionally strict
+  in the resolved graph. Keep the explicit strict spelling equivalent.
+  Expose the feature-gated `mock_non_durable_event_bus` and canonical Core
+  `new_with_test_fallback` for tests intentionally selecting non-durable
+  publication with no rollback guarantee. No new runtime or owner dependency.
+- [x] Inventory 67 existing consumer source files using the former
+  feature-dependent helper. Cut over 62 write-capable fixture files to the
+  explicit spelling, preserving assertions and existing feature selections;
+  five verified read-only/composition-only files and the Pages read-side
+  fixture retain the now-strict ordinary helper. The Commerce Admin SSR
+  test source had no direct utility dev dependency; declare it explicitly
+  and update the lock. All existing utility-call imports remain test-only.
+- [x] Enforce explicit dev feature selection at every opting-in Rust
+  consumer in the public boundary workflow; test both strict constructors
+  in a feature-unified graph and the non-durable constructor positive
+  witness. Retain the six external Cargo profile checks.
+- [ ] Record exact public/owner CI evidence, including targeted representative
+  cases for the migrated Commerce, Commerce Admin, Distribution, Payment,
+  Pricing, Pricing Admin, Product and Migrations consumers. Order and Pages
+  are included in the existing owner profile. Host source paths and all
+  nonselected owner tests remain static/unrun by request.
+
+Initial exact [public run 51767256308](https://github.com/RusTokRs/RusTok/actions/runs/51767256308)
+on `259e721ff25877148c377d908928a6549491a711` passed all 126 Rust
+cases, including both strict spellings in the fallback-enabled graph,
+the explicit non-durable constructor, the six independent profiles,
+seven Python guard cases, scoped formatting, checkout and all-feature
+Clippy. The [owner event run 51767256531](https://github.com/RusTokRs/RusTok/actions/runs/51767256531)
+passed all eleven exact Order/Pages/Taxonomy/Outbox invocations.
+The [consumer cutover run 51767256419](https://github.com/RusTokRs/RusTok/actions/runs/51767256419)
+passed five independently selected owner cases (Payment, Distribution,
+Commerce, Product, Pricing) but exposed three owner-local verification
+gaps: Commerce Admin's former SSR test was in the alternative non-SSR
+source file (zero tests, correctly rejected by the count guard);
+Pricing Admin's included Commerce test support had no direct Flex or
+Tax dev dependency; Migrations' Ecommerce smoke imported services from
+migration-only owner profiles. Port the selected lifecycle test to the
+active SSR source using the actual Order test schema/runtime, declare
+the two Pricing Admin fixture dependencies, and select the Ecommerce
+owner runtime features solely through Migrations dev dependencies.
+The fixture also explicitly composes the current Order native Flex
+runtime instead of a bare service. No shared test-utility dependency
+or normal runtime graph is widened. The final checkbox remains open
+pending the focused retry.
+Initial workflow quality and ruleset checks passed; repository-wide
+[formatting](https://github.com/RusTokRs/RusTok/actions/runs/51767256395)
+failed only on unrelated concurrent `rustok-modules/src/settings.rs`
+formatting. Scoped formatting passed. Retry base
+`ebd78285bb81cb0d66d82af1bbc1bd5cac62ce41`: pinned rustfmt, locked
+no-deps metadata, direct dev dependency/feature assertions, seven Python
+architecture regressions, remediation gates and workflow syntax passed.
+The lock adds only six consumer dev edges; no registry version changed.
+Runtime verification is reserved for the exact CI retry.
+
+This removes hidden fallback from the public utility while preserving the
+behavior of explicitly migrated older tests. It does not claim global
+Core cleanup: direct `TransactionalEventBus::new` still retains historical
+feature-dependent semantics. Migrate non-durable direct transport consumers
+to the explicit Core constructor before making that constructor strict
+universally. Real Outbox proofs continue to use strict construction.
+
+Base `4544d14bfbca4e476f8e0291eac54d335d9a748b`: direct caller and
+manifest inventory, pinned rustfmt for all changed Rust files, locked
+workspace no-deps metadata (one owner dev edge added to the lock),
+architecture and seven Python regressions, remediation diff/dependency
+gates, workflow YAML/shell/Python syntax and the executable owner-feature
+inventory passed. The latter identified twelve explicit dev-only feature
+consumers after correcting the Commerce Admin manifest. No local Rust
+test was executed; exact runtime evidence is reserved for GitHub Actions.
 
 ## Verification
 

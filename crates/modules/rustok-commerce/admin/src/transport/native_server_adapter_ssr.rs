@@ -1451,6 +1451,124 @@ mod tests {
     use super::*;
     use rustok_api::Permission;
 
+    mod order_fixture {
+        include!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../rustok-order/tests/support/mod.rs"
+        ));
+    }
+
+    #[tokio::test]
+    async fn apply_order_change_native_with_context_uses_order_service_lifecycle() {
+        use rustok_order::dto::{
+            CreateOrderChangeInput, CreateOrderInput, CreateOrderLineItemInput,
+            OrderLineFulfillmentRequirement,
+        };
+        use rustok_test_utils::{mock_non_durable_event_bus, setup_test_db};
+        use serde_json::json;
+        use uuid::Uuid;
+
+        let db = setup_test_db().await;
+        order_fixture::ensure_order_schema(&db).await;
+        let events = mock_non_durable_event_bus();
+        let runtime = rustok_order::OrderServiceRuntime::new(
+            flex::in_process_attached_values_transaction_port(
+                flex_ports::FlexDonorRegistry::owner_values([("order", "order")])
+                    .expect("static Order donor definition"),
+            ),
+        );
+        let tenant = rustok_api::TenantContext {
+            id: Uuid::new_v4(),
+            slug: "acme".into(),
+            name: "Acme".into(),
+            domain: None,
+            settings: json!({}),
+            default_locale: "en".into(),
+            is_active: true,
+        };
+        let auth = rustok_api::AuthContext {
+            user_id: Uuid::new_v4(),
+            session_id: Uuid::new_v4(),
+            tenant_id: tenant.id,
+            permissions: vec![Permission::ORDERS_UPDATE],
+            client_id: None,
+            scopes: vec![],
+            grant_type: "password".into(),
+        };
+        let order_service = runtime.service(db.clone(), events.clone());
+        let order = order_service
+            .create_order(
+                tenant.id,
+                auth.user_id,
+                CreateOrderInput {
+                    customer_id: Some(Uuid::new_v4()),
+                    currency_code: "usd".into(),
+                    shipping_total: rust_decimal::Decimal::ZERO,
+                    line_items: vec![CreateOrderLineItemInput {
+                        product_id: None,
+                        variant_id: None,
+                        fulfillment_requirement: OrderLineFulfillmentRequirement::Physical,
+                        shipping_profile_slug: Some("default".into()),
+                        seller_id: None,
+                        sku: Some("POST-ORDER-1".into()),
+                        title: "Post-order operator item".into(),
+                        quantity: 1,
+                        unit_price: rust_decimal::Decimal::new(1250, 2),
+                        metadata: json!({}),
+                    }],
+                    adjustments: Vec::new(),
+                    tax_lines: Vec::new(),
+                    metadata: json!({"source": "commerce-admin-native-order-change-test"}),
+                },
+            )
+            .await
+            .expect("create order");
+        let pending = order_service
+            .create_order_change(
+                tenant.id,
+                auth.user_id,
+                order.id,
+                "commerce-admin-order-change-seed",
+                CreateOrderChangeInput {
+                    change_type: "claim".into(),
+                    description: Some("Operator claim".into()),
+                    preview: json!({"replacement_sku": "POST-ORDER-2"}),
+                    metadata: json!({"order_return_id": Uuid::new_v4().to_string()}),
+                },
+            )
+            .await
+            .expect("create pending order change");
+        let app = HostRuntimeContext::new(db)
+            .with_shared_value(events)
+            .with_shared_value(runtime);
+        let change = apply_order_change_native_with_context(
+            &app,
+            &auth,
+            &tenant,
+            None,
+            "commerce-admin-order-change-apply",
+            tenant.id.to_string(),
+            pending.id.to_string(),
+            CommerceOrderChangeActionDraft {
+                metadata_json: r#"{"operator":"returns-desk"}"#.into(),
+                reason: String::new(),
+            },
+        )
+        .await
+        .expect("apply order change through active native SSR adapter");
+
+        assert_eq!(change.id, pending.id.to_string());
+        assert_eq!(change.status, "applied");
+        assert!(change.applied_at.is_some());
+        assert!(change.cancelled_at.is_none());
+        assert!(change.metadata.contains("returns-desk"));
+        let persisted = order_service
+            .get_order_change(tenant.id, pending.id)
+            .await
+            .expect("read persisted order change");
+        assert_eq!(persisted.status, "applied");
+    }
+
     #[test]
     fn ensure_permission_validates_required_permissions() {
         let permissions = vec![Permission::ORDERS_READ];

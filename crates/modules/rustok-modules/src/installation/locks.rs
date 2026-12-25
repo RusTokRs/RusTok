@@ -136,6 +136,15 @@ pub(crate) async fn acquire_artifact_serving_locks(
     if matches!(scope, ModuleInstallationScope::Tenant { .. }) {
         acquire_artifact_activation_lock(transaction, scope, slug).await?;
     }
+    require_no_artifact_serving_journal_claim(transaction, scope, slug).await
+}
+
+/// Checks the journal only after the caller owns the canonical slug fences.
+pub(super) async fn require_no_artifact_serving_journal_claim(
+    transaction: &DatabaseTransaction,
+    scope: &ModuleInstallationScope,
+    slug: &str,
+) -> Result<(), ModuleInstallationError> {
     if crate::lifecycle_transition_fence::has_journal_claim(transaction, scope, slug)
         .await
         .map_err(|error| ModuleInstallationError::Store(error.to_string()))?

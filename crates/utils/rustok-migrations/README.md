@@ -22,6 +22,12 @@ ordering.
 - Validate declared cross-module migration dependencies.
 - Keep schema composition independent from HTTP routing and executable hosts.
 
+The Ecommerce service smoke executes actual Order, Cart, Commerce, Customer,
+Fulfillment, Inventory, Payment and Region services over the SQLite test
+migrator. Those runtime features and the native Order Flex donor binding
+are explicit dev dependencies; normal migration composition still selects
+only owner schema features, not the service runtimes.
+
 ## Interactions
 
 - `rustok-installer-persistence` applies `Migrator` once for the shared

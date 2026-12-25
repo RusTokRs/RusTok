@@ -42,3 +42,15 @@ Leptos admin UI package for the `rustok-commerce` module.
 
 - See [CRATE_API.md](CRATE_API.md) for full contract specification.
 - See [platform docs](../../../../docs/index.md).
+
+
+## Native fixture profile
+
+SSR owner tests use `rustok-test-utils` directly as a dev dependency.
+Their synthetic write scenarios select `mock_non_durable_event_bus` with
+the explicit compatibility feature; the mock cannot prove Outbox commit
+or delivery. No runtime dependency on the test utility is introduced.
+The active SSR adapter's order-change lifecycle test composes the real
+Order owner test schema and native Flex binding through explicit dev
+dependencies; the previous non-SSR source branch was unreachable for SSR
+tests. Other historical tests in that branch are not treated as executed.

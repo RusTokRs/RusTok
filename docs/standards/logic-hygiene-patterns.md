@@ -4942,6 +4942,20 @@ and [RBAC role fences](../../crates/modules/rustok-rbac/src/role_grant_revision.
   }
   ```
 
+- **Event fixture evidence:** Derived `Debug` on shared mock recorders
+  recursively formatted full event envelopes, including tenant/actor/event
+  IDs and owner payloads. The in-memory Core publication path also traced
+  `?envelope.event` when no receiver existed. Use count-only recorder
+  diagnostic allowlists with nonblocking snapshots and canonical event type
+  in the Core no-subscriber event. Preserve typed envelope accessors and
+  error/counter semantics. Detect with
+  `rg -n 'derive.*Debug|event = \?envelope.event' crates/utils/rustok-test-utils/src/events.rs crates/libs/rustok-core/src/events/bus.rs`.
+  Test compact and pretty formatting with synthetic sentinel payloads/IDs;
+  exercise busy and poisoned locks and capture the actual rejection trace.
+  See [public fixture](../../crates/utils/rustok-test-utils/src/events.rs)
+  and [Core bus](../../crates/libs/rustok-core/src/events/bus.rs).
+  Scoped runtime proof is tracked in the fixture implementation plan.
+
 - **Auth transport evidence:** Derived or incomplete custom `Debug` also exposed GraphQL credential inputs (including password-reset email), the installer bootstrap password, and OAuth browser confirmation and token-exchange redirect evidence. The Auth owner now uses explicit redacted implementations for these inputs; both compact and pretty formatting have sentinel regressions. See [GraphQL Auth inputs](../../crates/modules/rustok-auth/src/graphql/auth_types.rs), [bootstrap](../../crates/modules/rustok-auth/src/bootstrap.rs), and [REST OAuth DTOs](../../crates/modules/rustok-auth/src/rest.rs). Wire serialization remains unchanged; regressions are unrun.
 - **Doctor coverage (source, contract-review only):** The executable
   subset recognizes top-level unconditional raw fields only at canonical

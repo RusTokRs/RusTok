@@ -95,7 +95,7 @@ impl CompensationFixture {
     }
 
     async fn assert_order_pending(&self) {
-        let orders = OrderService::new(self.db.clone(), mock_transactional_event_bus());
+        let orders = OrderService::new(self.db.clone(), mock_non_durable_event_bus());
         assert_eq!(
             orders
                 .get_order(self.operation.tenant_id, self.operation.order_id.unwrap())

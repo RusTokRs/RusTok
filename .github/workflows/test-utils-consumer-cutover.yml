@@ -1,0 +1,102 @@
+name: Explicit non-durable event fixture consumers
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/test-utils-consumer-cutover.yml"
+      - "crates/utils/rustok-test-utils/src/events.rs"
+      - "crates/modules/rustok-commerce/admin/Cargo.toml"
+      - "crates/modules/rustok-commerce/admin/src/transport/native_server_adapter_ssr.rs"
+      - "crates/modules/rustok-pricing/admin/Cargo.toml"
+      - "crates/utils/rustok-migrations/Cargo.toml"
+      - "crates/utils/rustok-migrations/tests/ecommerce_schema_smoke.rs"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-utils-consumer-cutover-${{ github.sha }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+  SQLX_OFFLINE: true
+  RUSTFLAGS: "-Dwarnings"
+  RUST_TOOLCHAIN: "1.100.1"
+
+jobs:
+  selected-consumer:
+    name: Exact non-durable consumer (${{ matrix.package }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - package: rustok-commerce
+            target: --test catalog_service_test
+            flags: ""
+            test: test_create_product_success
+          - package: rustok-commerce-admin
+            target: --lib
+            flags: --features ssr
+            test: transport::native_server_adapter::tests::apply_order_change_native_with_context_uses_order_service_lifecycle
+          - package: rustok-distribution
+            target: --test product_taxonomy
+            flags: --features mod-product
+            test: product_category_schema_and_service_use_canonical_same_id_taxonomy
+          - package: rustok-payment
+            target: --test payment_service_test
+            flags: ""
+            test: list_refunds_supports_order_and_collection_filters
+          - package: rustok-pricing
+            target: --lib
+            flags: ""
+            test: services::pricing::scope::write_reference_tests::price_list_scope_uses_selected_write_reference_in_the_same_transaction
+          - package: rustok-pricing-admin
+            target: --lib
+            flags: --features ssr
+            test: tests::native_server_adapter::price_lists::admin_pricing_native_update_price_list_rule_updates_active_option
+          - package: rustok-product
+            target: --test product_brands
+            flags: ""
+            test: catalog_service_handles_product_brands_lifecycle
+          - package: rustok-migrations
+            target: --test ecommerce_schema_smoke
+            flags: ""
+            test: order_service_supports_order_lifecycle_on_migrated_schema
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Assert exact checked-out SHA
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          shared-key: test-utils-explicit-consumer-${{ matrix.package }}
+      - name: Verify direct dev profile and execute exact owner case
+        shell: bash
+        env:
+          PACKAGE: ${{ matrix.package }}
+          TARGET: ${{ matrix.target }}
+          FLAGS: ${{ matrix.flags }}
+          TEST: ${{ matrix.test }}
+        run: |
+          set -euo pipefail
+          cargo tree --locked -p "$PACKAGE" $FLAGS -e normal,build,features --prefix none > "$RUNNER_TEMP/runtime.txt"
+          if grep -E 'rustok-test-utils v|rustok-core feature "test-transport-fallback"' "$RUNNER_TEMP/runtime.txt"; then
+            echo "::error::test-only fallback activated in a runtime graph"
+            exit 1
+          fi
+          cargo tree --locked -p "$PACKAGE" $FLAGS -e normal,build,dev,features -i rustok-test-utils > "$RUNNER_TEMP/test.txt"
+          grep -F 'rustok-test-utils feature "test-transport-fallback"' "$RUNNER_TEMP/test.txt"
+          cargo test --locked -p "$PACKAGE" $FLAGS $TARGET "$TEST" -- --exact | tee "$RUNNER_TEMP/selected.log"
+          grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/selected.log"

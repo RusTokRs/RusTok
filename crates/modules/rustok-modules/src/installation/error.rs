@@ -1,6 +1,6 @@
 use thiserror::Error;
 
-use crate::{ModuleArtifactError, TrustVerificationError};
+use crate::{ModuleArtifactError, ModuleResolutionError, TrustVerificationError};
 
 #[derive(Debug, Error)]
 pub enum ModuleInstallationError {
@@ -52,6 +52,8 @@ pub enum ModuleInstallationError {
     BlobNotFound(String),
     #[error("artifact dependency lock is invalid: {0}")]
     DependencyLock(String),
+    #[error(transparent)]
+    DependencyResolution(#[from] ModuleResolutionError),
     #[error("artifact trust verification failed: {0}")]
     TrustVerification(#[from] TrustVerificationError),
     #[error("artifact trust verification did not admit the artifact: {0}")]

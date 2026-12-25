@@ -17,7 +17,7 @@ use rustok_product::services::{
     CatalogCategoryKind, CategoryTranslationInput, CreateCatalogCategoryInput,
     ProductAttributeValuePatch, ProductAttributeValuePatchValue, ProductCatalogSchemaService,
 };
-use rustok_test_utils::{db::setup_test_db, helpers::unique_slug, mock_transactional_event_bus};
+use rustok_test_utils::{db::setup_test_db, helpers::unique_slug, mock_non_durable_event_bus};
 use sea_orm::DatabaseConnection;
 use sea_orm::{ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, Set};
 use std::str::FromStr;
@@ -64,7 +64,7 @@ mod attached_values_storage {
 async fn setup() -> (DatabaseConnection, CatalogService) {
     let db = setup_test_db().await;
     support::ensure_commerce_schema_with_outbox(&db).await;
-    let event_bus = mock_transactional_event_bus();
+    let event_bus = mock_non_durable_event_bus();
     let owner_events = support::outbox_event_bus(&db);
     let service = CatalogService::new(db.clone(), event_bus)
         .with_inventory_port(rustok_inventory::in_process_product_inventory_port(
@@ -129,7 +129,7 @@ async fn seed_test_variant_axis(
 }
 
 fn test_schema_service(db: &DatabaseConnection) -> ProductCatalogSchemaService {
-    ProductCatalogSchemaService::new(db.clone(), mock_transactional_event_bus()).with_taxonomy_port(
+    ProductCatalogSchemaService::new(db.clone(), mock_non_durable_event_bus()).with_taxonomy_port(
         rustok_distribution::in_process_product_taxonomy_port(db.clone()),
     )
 }

@@ -27,7 +27,7 @@ async fn admin_order_transport_returns_order_with_payment_and_fulfillment() {
         grant_type: "direct".to_string(),
     };
     let shipping_option_id = Uuid::new_v4();
-    let order = OrderService::new(db.clone(), mock_transactional_event_bus())
+    let order = OrderService::new(db.clone(), mock_non_durable_event_bus())
         .create_order(
             tenant_id,
             actor_id,
@@ -210,7 +210,7 @@ async fn admin_order_transport_returns_typed_adjustments_and_totals() {
         scopes: vec![],
         grant_type: "direct".to_string(),
     };
-    let order = OrderService::new(db.clone(), mock_transactional_event_bus())
+    let order = OrderService::new(db.clone(), mock_non_durable_event_bus())
         .create_order(
             tenant_id,
             actor_id,
@@ -324,7 +324,7 @@ async fn admin_order_transport_returns_shipping_total_and_shipping_scoped_adjust
         scopes: vec![],
         grant_type: "direct".to_string(),
     };
-    let order = OrderService::new(db.clone(), mock_transactional_event_bus())
+    let order = OrderService::new(db.clone(), mock_non_durable_event_bus())
         .create_order(
             tenant_id,
             actor_id,
@@ -440,7 +440,7 @@ async fn admin_orders_transport_lists_orders_with_pagination_and_status_filter()
         scopes: vec![],
         grant_type: "direct".to_string(),
     };
-    let service = OrderService::new(db.clone(), mock_transactional_event_bus());
+    let service = OrderService::new(db.clone(), mock_non_durable_event_bus());
     let first_order = service
         .create_order(
             tenant_id,
@@ -623,7 +623,7 @@ async fn admin_order_lifecycle_transport_marks_paid_ships_delivers_and_reads_det
         scopes: vec![],
         grant_type: "direct".to_string(),
     };
-    let service = OrderService::new(db.clone(), mock_transactional_event_bus());
+    let service = OrderService::new(db.clone(), mock_non_durable_event_bus());
     let order = service
         .create_order(
             tenant_id,
@@ -781,7 +781,7 @@ async fn admin_order_lifecycle_transport_cancels_order() {
         scopes: vec![],
         grant_type: "direct".to_string(),
     };
-    let service = OrderService::new(db.clone(), mock_transactional_event_bus());
+    let service = OrderService::new(db.clone(), mock_non_durable_event_bus());
     let order = service
         .create_order(
             tenant_id,

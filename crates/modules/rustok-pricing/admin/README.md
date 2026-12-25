@@ -74,3 +74,11 @@ canonical list projection as GraphQL, retains trusted request correlation/actor 
 and refuses inconsistent tenants or contradictory channels. Selector regression source
 is extended but unrun; the [owner recheck](../docs/implementation-plan.md#targeted-recheck-2026-10-30)
 records static checks separately from required runtime evidence.
+
+
+## Native fixture profile
+
+SSR tests that include Commerce's owner test support declare its Flex
+generation-schema and Tax adapter dependencies explicitly as dev
+dependencies. They do not require production Pricing Admin to link
+the Commerce fixture or its storage owners.

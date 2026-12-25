@@ -70,6 +70,7 @@ pub struct ArtifactRegistryExecutionAuthority {
     release: ArtifactReleaseRef,
     revision: u64,
     status: ModuleArtifactRegistryReleaseStatus,
+    listed_digest_mismatch: bool,
 }
 
 impl ArtifactRegistryExecutionAuthority {
@@ -130,6 +131,8 @@ impl ArtifactRegistryExecutionAuthority {
         };
         let checksum: Option<String> = row.try_get("", "checksum_sha256").map_err(store_error)?;
         let status: Option<String> = row.try_get("", "status").map_err(store_error)?;
+        let listed_digest_mismatch = listed.is_some()
+            && checksum.as_deref() != Some(release.digest.trim_start_matches("sha256:"));
         let status = match (listed, status.as_deref()) {
             (None, None) => ModuleArtifactRegistryReleaseStatus::Unlisted,
             (Some(_), Some(value))
@@ -153,11 +156,29 @@ impl ArtifactRegistryExecutionAuthority {
             release: release.clone(),
             revision,
             status,
+            listed_digest_mismatch,
         })
     }
 
     pub(crate) fn status(&self) -> ModuleArtifactRegistryReleaseStatus {
         self.status
+    }
+
+    pub(crate) fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    /// Unlisted external artifacts may be admitted under explicit trust
+    /// policy. A conflicting listed version is not an unlisted release for
+    /// installation purposes, even though execution preserves its distinct
+    /// existing immutable identity.
+    pub(crate) fn eligible_for_admission(&self) -> bool {
+        !self.listed_digest_mismatch
+            && matches!(
+                self.status,
+                ModuleArtifactRegistryReleaseStatus::Active
+                    | ModuleArtifactRegistryReleaseStatus::Unlisted
+            )
     }
 
     pub async fn is_current(
@@ -1676,6 +1697,70 @@ mod tests {
             "denied replay must not duplicate receipts"
         );
         assert_eq!(event_count, 1, "denied replay must not duplicate events");
+    }
+
+    #[tokio::test]
+    async fn m4_admission_registry_authority_rejects_yank_and_conflicting_listed_digest() {
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        db.execute_unprepared(
+            "CREATE TABLE registry_module_releases (slug TEXT, version TEXT, checksum_sha256 TEXT, status TEXT);
+             CREATE TABLE registry_release_authority_revisions (slug TEXT, version TEXT, revision BIGINT);"
+        ).await.unwrap();
+        let release = command().release;
+        assert!(
+            ArtifactRegistryExecutionAuthority::load_on(&db, &release)
+                .await
+                .unwrap()
+                .eligible_for_admission()
+        );
+        db.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "INSERT INTO registry_release_authority_revisions VALUES (?1,?2,1)",
+            vec![release.slug.clone().into(), release.version.clone().into()],
+        ))
+        .await
+        .unwrap();
+        db.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "INSERT INTO registry_module_releases VALUES (?1,?2,?3,'active')",
+            vec![
+                release.slug.clone().into(),
+                release.version.clone().into(),
+                "f".repeat(64).into(),
+            ],
+        ))
+        .await
+        .unwrap();
+        let conflict = ArtifactRegistryExecutionAuthority::load_on(&db, &release)
+            .await
+            .unwrap();
+        assert_eq!(
+            conflict.status(),
+            ModuleArtifactRegistryReleaseStatus::Unlisted
+        );
+        assert!(!conflict.eligible_for_admission());
+        db.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "UPDATE registry_module_releases SET checksum_sha256 = ?1",
+            vec![release.digest.trim_start_matches("sha256:").into()],
+        ))
+        .await
+        .unwrap();
+        assert!(
+            ArtifactRegistryExecutionAuthority::load_on(&db, &release)
+                .await
+                .unwrap()
+                .eligible_for_admission()
+        );
+        db.execute_unprepared("UPDATE registry_module_releases SET status = 'yanked'")
+            .await
+            .unwrap();
+        assert!(
+            !ArtifactRegistryExecutionAuthority::load_on(&db, &release)
+                .await
+                .unwrap()
+                .eligible_for_admission()
+        );
     }
 
     #[tokio::test]

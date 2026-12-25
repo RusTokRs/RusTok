@@ -293,9 +293,14 @@ pub(crate) fn csv(findings: &[Finding], output: &mut impl Write) -> io::Result<(
 
 // Keep table separators and inline-code delimiters structural, even when
 // paths, compiler diagnostics or source snippets contain those characters.
-fn markdown_cell(value: &str) -> String {
+fn markdown_cell(value: &str) -> Cow<'_, str> {
+    let special = "\\|`";
+    let Some(start) = value.find(|ch| special.contains(ch) || display_control(ch)) else {
+        return Cow::Borrowed(value);
+    };
     let mut escaped = String::with_capacity(value.len());
-    for ch in value.chars() {
+    escaped.push_str(&value[..start]);
+    for ch in value[start..].chars() {
         match ch {
             '\\' | '|' => {
                 escaped.push('\\');
@@ -306,13 +311,18 @@ fn markdown_cell(value: &str) -> String {
             ch => escaped.push(ch),
         }
     }
-    escaped
+    Cow::Owned(escaped)
 }
 
 // Prose cells must also neutralize Markdown links, emphasis and raw HTML.
-fn markdown_prose(value: &str) -> String {
+fn markdown_prose(value: &str) -> Cow<'_, str> {
+    let special = "&<>\\|`*_[]~!";
+    let Some(start) = value.find(|ch| special.contains(ch) || display_control(ch)) else {
+        return Cow::Borrowed(value);
+    };
     let mut escaped = String::with_capacity(value.len());
-    for ch in value.chars() {
+    escaped.push_str(&value[..start]);
+    for ch in value[start..].chars() {
         match ch {
             '&' => escaped.push_str("&amp;"),
             '<' => escaped.push_str("&lt;"),
@@ -327,7 +337,15 @@ fn markdown_prose(value: &str) -> String {
             ch => escaped.push(ch),
         }
     }
-    escaped
+    Cow::Owned(escaped)
+}
+
+fn markdown_snippet(value: &str) -> Cow<'_, str> {
+    let end = value
+        .char_indices()
+        .nth(60)
+        .map_or(value.len(), |(index, _)| index);
+    markdown_cell(value[..end].trim())
 }
 
 pub(crate) fn markdown(
@@ -396,8 +414,7 @@ pub(crate) fn markdown(
         )?;
         writeln!(output, "|---|---|---|---|---|---|---|---|")?;
         for finding in group.examples {
-            let snippet: String = finding.content.chars().take(60).collect();
-            let snippet = markdown_cell(snippet.trim());
+            let snippet = markdown_snippet(&finding.content);
             let message = markdown_prose(&finding.message);
             let fix = markdown_prose(finding.suggested_fix.as_deref().unwrap_or(""));
             writeln!(
@@ -725,6 +742,31 @@ mod tests {
         assert!(matches!(text_value("日本語"), Cow::Borrowed(_)));
         assert_eq!(markdown_cell("a|b"), r"a\|b");
         assert_eq!(markdown_prose("<a>"), "&lt;a&gt;");
+    }
+
+    #[test]
+    fn markdown_borrows_plain_values_and_truncates_snippets_at_character_boundaries() {
+        assert!(matches!(markdown_cell("日本語/plain.rs"), Cow::Borrowed(_)));
+        assert!(matches!(
+            markdown_prose("plain text 日本語"),
+            Cow::Borrowed(_)
+        ));
+        assert!(matches!(markdown_cell("plain|cell"), Cow::Owned(_)));
+        assert!(matches!(markdown_prose("plain & text"), Cow::Owned(_)));
+        assert_eq!(markdown_cell("日本語|a`"), "日本語\\|a'");
+        assert_eq!(markdown_prose("日本語 [a] &"), "日本語 \\[a\\] &amp;");
+        assert_eq!(markdown_prose("prefix\nsuffix"), r"prefix\nsuffix");
+
+        let prefix = "日".repeat(60);
+        let long = format!("{prefix}|not included");
+        assert!(matches!(markdown_snippet(&long), Cow::Borrowed(_)));
+        assert_eq!(markdown_snippet(&long), prefix.as_str());
+
+        let short = "  日本語|a  ";
+        assert_eq!(markdown_snippet(short), "日本語\\|a");
+        let escaped = format!("{}|ignored", "日".repeat(59));
+        let expected = format!("{}\\|", "日".repeat(59));
+        assert_eq!(markdown_snippet(&escaped), expected.as_str());
     }
 
     #[test]

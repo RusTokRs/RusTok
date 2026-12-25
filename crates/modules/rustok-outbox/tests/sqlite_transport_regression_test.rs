@@ -219,9 +219,9 @@ impl EventTransport for ForwardingTransport {
 #[tokio::test]
 async fn wrapped_transport_writes_root_and_caused_contract_on_the_owner_transaction() {
     let db = setup_test_db().await;
-    let bus = TransactionalEventBus::new(Arc::new(ForwardingTransport(OutboxTransport::new(
-        db.clone(),
-    ))));
+    let bus = TransactionalEventBus::new_strict(Arc::new(ForwardingTransport(
+        OutboxTransport::new(db.clone()),
+    )));
     let txn = db.begin().await.expect("start owner transaction");
     let tenant_id = Uuid::new_v4();
     let user_id = Uuid::new_v4();

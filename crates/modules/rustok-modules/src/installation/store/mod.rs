@@ -16,6 +16,7 @@ mod admission;
 mod blob_gc;
 mod blob_generation;
 mod deactivation_uninstall;
+mod dependency_resolution;
 mod migration_checkpoint;
 mod queries;
 mod reverification;
@@ -24,6 +25,8 @@ mod tenant_lifecycle;
 
 pub use blob_generation::LegacyBlobCopyReceipt;
 pub(crate) use blob_generation::{BlobGeneration, LegacyBlobCopyAdmission};
+pub(crate) use dependency_resolution::validate_platform_compatibility;
+pub use dependency_resolution::{ArtifactDependencyReview, ArtifactDependencyReviewRequest};
 #[cfg(test)]
 pub(super) use migration_checkpoint::{
     MAX_ARTIFACT_MIGRATION_CHECKPOINT_BYTES, validate_migration_checkpoint_request,

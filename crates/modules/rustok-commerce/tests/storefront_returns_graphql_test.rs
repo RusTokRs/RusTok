@@ -8,7 +8,7 @@ use rustok_order::OrderService;
 use rustok_order::dto::{
     CreateOrderInput, CreateOrderLineItemInput, OrderLineFulfillmentRequirement,
 };
-use rustok_test_utils::{db::setup_test_db, mock_transactional_event_bus};
+use rustok_test_utils::{db::setup_test_db, mock_non_durable_event_bus};
 use sea_orm::{ConnectionTrait, DatabaseBackend, DatabaseConnection, Statement};
 use serde_json::Value;
 use std::str::FromStr;
@@ -91,7 +91,7 @@ fn build_schema(
     mut request_context: RequestContext,
     auth: Option<AuthContext>,
 ) -> CommerceSchema {
-    let event_bus = mock_transactional_event_bus();
+    let event_bus = mock_non_durable_event_bus();
     // Mirror serving request identity and selected Customer/tenant policy rather than
     // weakening the production identity check or letting a raw schema reconstruct an owner.
     request_context.user_id = auth.as_ref().map(|auth| auth.user_id);
@@ -261,7 +261,7 @@ async fn create_customer_order(
         .await
         .expect("customer should be created");
 
-    let order = OrderService::new(db.clone(), mock_transactional_event_bus())
+    let order = OrderService::new(db.clone(), mock_non_durable_event_bus())
         .create_order(
             tenant_id,
             user_id,

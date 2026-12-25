@@ -4712,6 +4712,218 @@ including compilation. Repository Ruleset Contract and automatic Rust
 Formatting passed. No full package/workspace tests, Clippy, local build
 or external analyzer ran.
 
+### D09: validate Git metadata record framing — 2026-12-25
+
+Input main `cf09b40fe008e73dacb049a238edc613b1a55045`.
+Git metadata consumers previously split NUL-delimited output and dropped
+empty fields, so an incomplete final field or repeated delimiter could
+be interpreted as a valid selection. Validate the complete framing once
+before returning an iterator: empty output is valid; nonempty output
+must end with NUL and must contain no empty records. Propagate errors
+through working, index and tree selection rather than produce a partial
+manifest. Preserve literal native path bytes, tabs and newlines.
+
+**Verification:** [Doctor Focused Tests run 51761231448](https://github.com/RusTokRs/RusTok/actions/runs/51761231448)
+(job 160016692404) on `98c9dee950a64fb0b8f84409937302e9b1898509`
+tested the change from `9a92d5ea491c9b59c09dbe9a9e4b4729de1a5e0c`
+after a formatting-only correction. Doctor formatting and exactly three
+tests passed with zero failures:
+`discovery::tests::git_nul_records_require_complete_nonempty_fields`,
+`git_snapshot_reports_keep_rule_batches_and_baselines_in_sync`, and
+`targeted_baseline_uses_the_old_manifest_for_literal_renamed_paths`.
+The test commands took about 38 seconds including compilation.
+Repository Ruleset Contract passed. Automatic workspace Rust Formatting
+reported differences only in the unrelated rustok-modules settings.rs
+file; those changes are outside this slice. No full package/workspace
+tests, Clippy, local build or external analyzer ran.
+
+### D09: exclude nonregular Git links from baseline sources — 2026-12-25
+
+Input main `e7bef34203e0e502ac285de82c71a78e5165109b`.
+A legitimate `160000 commit` tree entry with a Rust-looking name or
+Cargo.toml basename previously failed baseline tree admission instead of
+being excluded as a nonregular entry. Skip that exact mode/type pair,
+like symlinks; keep malformed mode/type combinations operational errors.
+Such links supply neither Rust source bytes nor manifest boundaries.
+An ordinary file replacing one is selected without an old Rust blob.
+No submodule content is fetched, no new scanner rules or owner changes.
+
+**Verification:** [Doctor Focused Tests run 51762058900](https://github.com/RusTokRs/RusTok/actions/runs/51762058900)
+(job 160019342101) on `1a1a7f9ea1cb328336ac7d906f195b61a7ee6d8d`
+passed Doctor formatting and exactly three tests with zero failures:
+`discovery::tests::baseline_tree_skips_nonregular_gitlinks_but_rejects_invalid_types`,
+`baseline_ignores_gitlinks_named_like_rust_sources_or_manifests`, and
+`manifest_only_baseline_stops_at_unchanged_nested_crates`.
+The CLI fixture uses a real local Git tree with two gitlinks, verifies
+manifest-only expansion and replacement with a regular Rust file. The
+existing nested-manifest control still passes. Test commands took about
+25 seconds including compilation. Repository Ruleset Contract passed.
+Automatic workspace formatting did not pass; only Doctor formatting
+is claimed here. No full package/workspace tests, Clippy, local build
+or external analyzer ran.
+
+### D09: replace pairwise baseline boundary discovery with ancestor lookup — 2026-12-25
+
+Input main `f050c2d80aa8fea463af432838068f21afe5854c`.
+Baseline manifest expansion previously iterated every affected directory
+for each retained manifest directory, even when there was no common
+ancestor. Check exact strict path ancestors against the existing ordered
+set instead; retain the exclusion of a currently affected directory and
+the existing working-file and budget checks. The lookup now scales with
+path depth and ordered-set lookup cost rather than a scan of all affected
+directories for each candidate. No new retained index, source-selection
+semantics, rules or dependencies. This is an algorithmic improvement,
+not a measured end-to-end speedup.
+
+**Verification:** [Doctor Focused Tests run 51762996587](https://github.com/RusTokRs/RusTok/actions/runs/51762996587)
+(job 160022341454) on `66ba127219f88f252730024cfaa371a5c6978511`
+tested code from `6c392c9e455d7a05986bfabd0dcc60ea7acb3a35`
+after a formatting-only correction. Doctor fmt and exactly three tests
+passed with zero failures:
+`discovery::tests::nested_manifest_boundary_lookup_uses_exact_ancestors`,
+`manifest_only_baseline_stops_at_unchanged_nested_crates`, and
+`manifest_only_baseline_skips_removed_directories_replaced_with_files`.
+The unit control covers 1,024 unrelated directories, exact components,
+nested affected roots, self exclusion and the empty root. Both CLI
+controls preserve source selection. Test commands took about 18 seconds
+including compilation. Repository Ruleset Contract passed; automatic
+workspace formatting failed separately, outside the Doctor-only check.
+No full package/workspace tests, Clippy, local build or external analyzer ran.
+
+### D09: bound ambiguous crate selection previews — 2026-12-25
+
+Input main `60ab7eb01ffb3c0ec8c76c8fd5f365f3c94f1b43`.
+Crate resolution previously retained every matching path and formatted
+every example into one ambiguity diagnostic. Count all matches at the
+winning priority, keep at most ten borrowed paths in sorted inventory
+order, and include the exact omitted count when there are more. Keep
+exact and rustok-prefixed names ahead of substring matches, preserve
+missing/ambiguous exit 2 and all-or-nothing selection. Deduplicate
+selected borrowed paths before materializing the returned roots.
+This bounds the number of examples, not the length of each path or
+total process memory; no package inventory budget or rule changes.
+
+**Verification:** [Doctor Focused Tests run 51763560649](https://github.com/RusTokRs/RusTok/actions/runs/51763560649)
+(job 160024131744) on `a9393e3884d2885f4dbe2431f32471e2219678a9`
+passed Doctor formatting and exactly three tests with zero failures:
+`discovery::tests::crate_resolution_limits_ambiguity_examples_and_preserves_exact_priority`,
+`ambiguous_crate_selection_reports_only_ten_examples`, and
+`crate_selection_uses_package_names_and_rejects_non_packages`.
+The fixture with twelve standalone packages checks exact-name selection,
+ten ordered ambiguity examples, two omitted matches and no partial JSON.
+Unit controls also check exact-name ambiguity and missing names; the
+workspace/standalone selector regression remains green. Test commands
+took about 20 seconds including compilation. Repository Ruleset Contract
+passed; automatic workspace formatting failed separately. No full
+package/workspace tests, Clippy, local build or external analyzer ran.
+
+### D09: avoid unchanged Markdown value and snippet allocations — 2026-12-25
+
+Input main `09e0a5bd554e140b79dc05edcc84c6dbc8107d1e`.
+Markdown cells and prose previously allocated strings even when no
+escaping was required; every snippet also allocated an intermediate
+60-character string. Return borrowed values for unescaped inputs,
+allocate only from the first character needing the existing escaping
+policy, and select the snippet by its UTF-8 character boundary before
+trimming. Keep the existing 60-scalar limit, all findings, control and
+Markdown escaping, ordering and output schema. JSON and CSV are unchanged.
+This eliminates specific temporary allocations; no measured throughput
+or peak RSS improvement is claimed.
+
+**Verification:** [Doctor Focused Tests run 51764193265](https://github.com/RusTokRs/RusTok/actions/runs/51764193265)
+(job 160026147004) on `ec6a0fa8cddf555b1252c309fbf0d2cbde6208d1`
+tested the change from `ec7097c1ee15cf7ebc0cad18e96c6db9632f24fc`
+after a test-formatting correction. Doctor formatting and exactly three
+tests passed with zero failures:
+`report::tests::markdown_borrows_plain_values_and_truncates_snippets_at_character_boundaries`,
+`report::tests::text_groups_retain_only_displayed_examples_and_exact_counts`,
+and `markdown_escapes_unusual_source_paths`.
+The new unit control distinguishes borrowed/owned values, preserves
+escape behavior for Unicode, delimiters and controls, and checks both
+sides of the 60-character boundary. The existing controls preserve
+complete Markdown groups and path escaping. Test commands took about
+23 seconds including compilation. Automatic Repository Ruleset Contract
+was canceled and workspace Rust Formatting failed separately; neither
+is claimed as passed. No full package/workspace tests, Clippy, local
+build or external analyzer ran.
+
+### D09: avoid rendering noncompetitive hotspots paths — 2026-12-25
+
+Input main `73f1b39fcc36a78fb6786469cfa5bca355403cd6`.
+After the top-N heap is full, a strictly shorter candidate cannot
+replace its worst entry. Previously every admitted candidate still
+allocated a rendered path and computed the source/test label. Compare
+the line count first after complete source measurement and incrementing
+the ranked-file count. Shorter entries bypass only rendering and label
+classification; equal counts retain the full existing tuple comparison.
+Keep generated/vendor exclusions, full UTF-8 validation, counts, stable
+ordering and JSON schema. No RSS or wall-time improvement is claimed
+without measurement.
+
+**Verification:** [Doctor Focused Tests run 51764637379](https://github.com/RusTokRs/RusTok/actions/runs/51764637379)
+(job 160027591135) on `3f680cc1de6ad6f400207927bd607a5ffc7e34c7`
+passed Doctor formatting and exactly three tests with zero failures:
+`hotspots::tests::top_rank_prefilter_preserves_ties_and_unfilled_heaps`,
+`hotspots_keeps_only_the_requested_prefix_with_stable_ties`, and
+`hotspots_rank_selected_files_and_exclude_generated_and_vendored`.
+The unit control covers empty/unfilled/full heaps and lower/equal/higher
+counts. The extended CLI control preserves all ranking limits and ties,
+and rejects invalid UTF-8 in a later short file even with a much longer
+leader already occupying the sole slot, without partial JSON. The
+exclusion control remains green. Test commands took about 17 seconds
+including compilation. Repository Ruleset Contract passed; automatic
+workspace formatting failed separately. No full package/workspace tests,
+Clippy, local build or external analyzer ran.
+
+### D09: remove lowercase copies from hotspots generated-marker matching — 2026-12-25
+
+Input main `4544d14bfbca4e476f8e0291eac54d335d9a748b`.
+Generated-file classification previously allocated an ASCII-lowercased
+copy of the entire retained header and each examined leading comment.
+Scan original bytes for candidate marker prefixes and compare the
+remaining fixed marker bytes with ASCII-insensitive equality. Preserve
+the three existing substring markers, case semantics, Unicode behavior,
+leading lexical-comment restriction, header limit and complete body
+validation. Avoid those temporary lowercase copies; no end-to-end
+throughput or RSS improvement is claimed without measurement.
+
+**Verification:** [Doctor Focused Tests run 51766023089](https://github.com/RusTokRs/RusTok/actions/runs/51766023089)
+(job 160032050071) on `2e0ff9d56d5d62b50398af5db3aec38ee9eb4484`
+passed Doctor formatting and exactly three tests with zero failures:
+`hotspots::tests::generated_marker_matches_ascii_folded_substrings_without_header_copy`,
+`hotspots::tests::generated_markers_require_leading_lexical_comments`,
+and `hotspots_use_lexical_headers_with_the_selected_snapshot`.
+The unit control compares the former lowercase predicate across mixed
+case, non-ASCII, partial and embedded markers, with a long absent/late
+marker control; the existing lexical and working/index controls retain
+their results. Test commands took about 25 seconds including compilation.
+Repository Ruleset Contract passed; automatic workspace formatting
+failed separately. No full package/workspace tests, Clippy, local build
+or external analyzer ran.
+
+### D09: validate tracked-output Git metadata framing — 2026-12-25
+
+Input main `259e721ff25877148c377d908928a6549491a711`.
+Use the same complete NUL-record framing validator for the bounded
+tracked-file listing in report-output preflight as for source selection.
+A complete empty response remains valid, a valid tracked path produces
+the existing conflict diagnostic, and malformed metadata produces an
+operational error before report output. Preserve literal path handling,
+output identity checks and existing report selection semantics.
+
+**Verification:** [Doctor Focused Tests run 51768158784](https://github.com/RusTokRs/RusTok/actions/runs/51768158784)
+(job 160038940735) on `ebd78285bb81cb0d66d82af1bbc1bd5cac62ce41`
+passed Doctor formatting and exactly three tests with zero failures:
+`cli::scan_worker_tests::tracked_output_listing_requires_complete_git_records`,
+`report_outputs_cannot_replace_tracked_non_rust_files`, and
+`report_outputs_cannot_replace_tracked_files_through_aliases`.
+The unit control covers valid and incomplete metadata, and both
+existing CLI controls preserve report-output behavior. Test commands
+took about 39 seconds including compilation. Repository Ruleset
+Contract passed; automatic workspace formatting failed separately.
+No full package/workspace tests, Clippy, local build or external
+analyzer ran.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.

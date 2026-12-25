@@ -21,7 +21,7 @@ use rustok_pricing_ports::PriceResolutionContext;
 use rustok_region::dto::{CreateRegionInput, RegionResponse, RegionTranslationInput};
 use rustok_region::services::RegionService;
 use rustok_test_utils::db::setup_test_db;
-use rustok_test_utils::mock_transactional_event_bus;
+use rustok_test_utils::mock_non_durable_event_bus;
 pub use sea_orm::ConnectionTrait;
 use sea_orm::{DatabaseBackend, Statement};
 use serde_json::json;
@@ -164,7 +164,7 @@ async fn set_stock_location_channel_visibility(
 }
 
 pub(crate) fn test_catalog_service(db: sea_orm::DatabaseConnection) -> CatalogService {
-    let event_bus = mock_transactional_event_bus();
+    let event_bus = mock_non_durable_event_bus();
     CatalogService::new(db.clone(), event_bus.clone())
         .with_pricing_port(rustok_pricing::in_process_product_pricing_port(
             Some(rustok_product::in_process_product_variant_pricing_reference_port()),

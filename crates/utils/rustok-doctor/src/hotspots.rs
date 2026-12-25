@@ -10,10 +10,26 @@ use crate::{discovery, report};
 const GENERATED_HEADER_LINES: usize = 20;
 
 fn generated_marker(comment: &str) -> bool {
-    let comment = comment.to_ascii_lowercase();
-    ["@generated", "do not edit", "automatically generated"]
-        .iter()
-        .any(|marker| comment.contains(marker))
+    // ASCII case folding does not require allocating another copy of the
+    // bounded header (or of each leading comment). Only candidate first
+    // bytes can begin a marker; the remaining bytes must match exactly
+    // under the existing ASCII-insensitive comparison.
+    let bytes = comment.as_bytes();
+    for (index, &byte) in bytes.iter().enumerate() {
+        let marker: &[u8] = match byte {
+            b'@' => b"@generated",
+            b'd' | b'D' => b"do not edit",
+            b'a' | b'A' => b"automatically generated",
+            _ => continue,
+        };
+        if bytes[index..]
+            .get(..marker.len())
+            .is_some_and(|candidate| candidate.eq_ignore_ascii_case(marker))
+        {
+            return true;
+        }
+    }
+    false
 }
 
 fn generated_header(source: &str) -> bool {
@@ -115,6 +131,17 @@ fn count_body_lines(reader: &mut dyn BufRead) -> io::Result<usize> {
 
 type RankedFile = (Reverse<usize>, String, bool);
 
+// The line count is the primary sort key. A strictly shorter candidate
+// cannot replace the worst entry in a full heap, irrespective of its
+// rendered path or test classification. Equal counts still need the
+// complete tuple comparison.
+fn can_enter_top(best: &BinaryHeap<RankedFile>, top: usize, lines: usize) -> bool {
+    if best.len() < top {
+        return true;
+    }
+    best.peek().is_some_and(|worst| Reverse(lines) <= worst.0)
+}
+
 struct RankedFiles<'a>(&'a [RankedFile]);
 
 impl Serialize for RankedFiles<'_> {
@@ -179,6 +206,12 @@ pub(crate) fn run(
             excluded_generated += 1;
             continue;
         }
+        // Count and validate every nonexcluded source before the cheap
+        // rank check, even when its path will never appear in the report.
+        total += 1;
+        if !keep_all && !can_enter_top(&best, top, lines) {
+            continue;
+        }
         let test = target.path.components().any(|part| {
             matches!(
                 part.as_os_str().to_str(),
@@ -194,7 +227,6 @@ pub(crate) fn run(
                     || name.ends_with("_test.rs")
                     || name.ends_with("_tests.rs")
             });
-        total += 1;
         let file = (
             Reverse(lines),
             crate::source::report_path(&target.path),
@@ -254,8 +286,54 @@ pub(crate) fn run(
 
 #[cfg(test)]
 mod tests {
-    use super::{count_body_lines, generated_header, measure_source};
+    use super::{
+        RankedFile, can_enter_top, count_body_lines, generated_header, generated_marker,
+        measure_source,
+    };
+    use std::cmp::Reverse;
+    use std::collections::BinaryHeap;
     use std::io::{Cursor, ErrorKind};
+
+    #[test]
+    fn top_rank_prefilter_preserves_ties_and_unfilled_heaps() {
+        let mut best = BinaryHeap::<RankedFile>::new();
+        assert!(!can_enter_top(&best, 0, 10));
+        assert!(can_enter_top(&best, 2, 0));
+        best.push((Reverse(20), "long.rs".to_owned(), false));
+        assert!(can_enter_top(&best, 2, 1));
+        best.push((Reverse(10), "z.rs".to_owned(), true));
+        assert!(!can_enter_top(&best, 2, 9));
+        assert!(can_enter_top(&best, 2, 10));
+        assert!(can_enter_top(&best, 2, 11));
+    }
+
+    #[test]
+    fn generated_marker_matches_ascii_folded_substrings_without_header_copy() {
+        for source in [
+            "",
+            "@GENERATED",
+            "prefix Do NoT EdIt",
+            "日本語 AuToMaTiCaLlY GeNeRaTeD🦀",
+            "not@generated_suffix",
+            "@generate",
+            "do not edi",
+            "automatically generate",
+            "do\nnot edit",
+            "dо not edit", // Cyrillic о is not ASCII o.
+            "日本語 @geNERated",
+            "automatically GENERATED followed by text",
+        ] {
+            let lowered = source.to_ascii_lowercase();
+            let expected = ["@generated", "do not edit", "automatically generated"]
+                .iter()
+                .any(|marker| lowered.contains(marker));
+            assert_eq!(generated_marker(source), expected, "{source:?}");
+        }
+
+        let prefix = "x".repeat(128 * 1024);
+        assert!(!generated_marker(&prefix));
+        assert!(generated_marker(&format!("{prefix}Do NOT EDIT")));
+    }
 
     #[test]
     fn generated_markers_require_leading_lexical_comments() {

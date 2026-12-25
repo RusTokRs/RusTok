@@ -1479,7 +1479,7 @@ mod product_port_selection_tests {
     #[tokio::test]
     async fn pure_product_bindings_are_authoritative_over_legacy_runtime() {
         let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
-        let events = rustok_test_utils::mock_transactional_event_bus();
+        let events = rustok_test_utils::mock_non_durable_event_bus();
         let read = ProductCatalogReadRuntime::in_process(db.clone(), events.clone());
         let command = ProductCatalogCommandRuntime::in_process(db.clone(), events.clone());
         let pricing = rustok_pricing::in_process_pricing_read_port(

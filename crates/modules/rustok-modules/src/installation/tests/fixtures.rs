@@ -769,6 +769,17 @@ pub(super) fn navigation_package(
     package
 }
 
+pub(super) async fn install_admission_platform_fixture(
+    db: &sea_orm::DatabaseConnection,
+) -> Result<(), Box<dyn std::error::Error>> {
+    crate::migrations::install_sqlite_platform_state_fixture(db).await?;
+    crate::ModuleControlPlane::new(db.clone())
+        .composition()
+        .ensure_active_snapshot(&json!({"modules": {}}), "admission-fixture")
+        .await?;
+    Ok(())
+}
+
 pub(super) fn empty_dependency_lock() -> ModuleDependencyLockGraph {
     ModuleDependencyLockGraph::create(1, Vec::new()).expect("empty dependency lock")
 }
@@ -785,6 +796,8 @@ pub(super) fn admission_command(
         reference,
         scope,
         dependency_lock: empty_dependency_lock(),
+        platform_version: env!("CARGO_PKG_VERSION").into(),
+        dependency_review_digest: None,
         sandbox_policy: SandboxPolicy::default(),
         context: lifecycle_context(tenant_id),
     }

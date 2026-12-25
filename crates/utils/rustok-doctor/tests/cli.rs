@@ -3438,6 +3438,61 @@ fn baseline_skips_unused_history_without_losing_untracked_predecessors() {
 }
 
 #[test]
+fn baseline_ignores_gitlinks_named_like_rust_sources_or_manifests() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q", "--template="]);
+    git(root, &["config", "user.name", "Doctor Test"]);
+    git(root, &["config", "user.email", "doctor@example.invalid"]);
+    fs::create_dir(root.join("nested")).unwrap();
+    fs::write(root.join("Cargo.toml"), "[dependencies]\nhelper = '1'\n").unwrap();
+    fs::write(root.join("nested/lib.rs"), "use helper::Thing;\n").unwrap();
+    git(root, &["add", "--all"]);
+    git(root, &["commit", "-qm", "seed"]);
+    let revision = command(root, "git", &["rev-parse", "HEAD"]);
+    assert!(revision.status.success(), "{revision:?}");
+    let oid = String::from_utf8(revision.stdout).unwrap();
+    for path in ["vendor.rs", "nested/Cargo.toml"] {
+        let entry = format!("160000,{},{}", oid.trim(), path);
+        git(root, &["update-index", "--add", "--cacheinfo", &entry]);
+    }
+    git(root, &["commit", "-qm", "gitlinks"]);
+
+    // A manifest-only change requires full-tree expansion. A gitlink is
+    // neither a source nor a nested manifest boundary.
+    fs::write(
+        root.join("Cargo.toml"),
+        "[dev-dependencies]\nhelper = '1'\n",
+    )
+    .unwrap();
+    let output = doctor(
+        root,
+        &["--diff", "HEAD", "--only-new", "--strict", "--json"],
+    );
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["scanned_files"], 1);
+    assert_eq!(report["total_findings"], 1);
+    assert_eq!(report["findings"][0]["file"], "nested/lib.rs");
+    assert_eq!(report["findings"][0]["pattern_id"], "P-DEV-DEP-PROD-LEAK");
+
+    // A regular source replacing a gitlink has no old Rust blob.
+    git(root, &["checkout", "--", "Cargo.toml"]);
+    fs::write(root.join("vendor.rs"), "include!(\"new.rs\");\n").unwrap();
+    git(root, &["add", "--", "vendor.rs"]);
+    let output = doctor(
+        root,
+        &["--diff", "HEAD", "--only-new", "--strict", "--json"],
+    );
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["scanned_files"], 1);
+    assert_eq!(report["baseline"]["existing_findings"], 0);
+    assert_eq!(report["total_findings"], 1);
+    assert_eq!(report["findings"][0]["file"], "vendor.rs");
+}
+
+#[test]
 fn targeted_baseline_uses_the_old_manifest_for_literal_renamed_paths() {
     let dir = TempDir::new().unwrap();
     let root = dir.path();
@@ -4173,6 +4228,45 @@ fn crate_selection_uses_package_names_and_rejects_non_packages() {
         let output = doctor(root, &["--crate", name, "--json"]);
         assert_eq!(output.status.code(), Some(2), "{name}");
     }
+}
+
+#[test]
+fn ambiguous_crate_selection_reports_only_ten_examples() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    for index in 0..12 {
+        let package = root.join(format!("crates/modules/candidate-{index:02}"));
+        fs::create_dir_all(package.join("src")).unwrap();
+        let name = if index == 11 {
+            "rustok-example".to_owned()
+        } else {
+            format!("rustok-example-{index:02}")
+        };
+        fs::write(
+            package.join("Cargo.toml"),
+            format!("[package]\nname = '{name}'\nversion = '0.1.0'\n"),
+        )
+        .unwrap();
+        fs::write(package.join("src/lib.rs"), "fn run() {}\n").unwrap();
+    }
+    let output = doctor(root, &["hotspots", "--crate", "example", "--json"]);
+    assert!(output.status.success(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["selected_files"], 1);
+    assert_eq!(
+        report["files"][0]["file"],
+        "crates/modules/candidate-11/src/lib.rs"
+    );
+    let output = doctor(root, &["--crate", "exampl", "--json"]);
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(output.stdout.is_empty());
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(error.contains("Ambiguous crate 'exampl'"));
+    assert!(error.contains("candidate-00"));
+    assert!(error.contains("candidate-09"));
+    assert!(!error.contains("candidate-10"));
+    assert!(!error.contains("candidate-11"));
+    assert!(error.contains("(2 more)"));
 }
 
 #[test]
@@ -5171,6 +5265,17 @@ fn hotspots_keeps_only_the_requested_prefix_with_stable_ties() {
         assert_eq!(report["excluded_generated"], 1);
         assert_eq!(report["files"], json!(expected[..length]));
     }
+
+    // A later source still needs full validation even with a much longer
+    // file already occupying the sole ranking slot.
+    fs::write(root.join("00-leader.rs"), "\n".repeat(100)).unwrap();
+    let mut invalid = b"\n".repeat(20);
+    invalid.push(0xff);
+    fs::write(root.join("zz-invalid.rs"), invalid).unwrap();
+    let output = doctor(root, &["hotspots", "--path", ".", "--top", "1", "--json"]);
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(output.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("zz-invalid.rs"));
 }
 
 #[test]

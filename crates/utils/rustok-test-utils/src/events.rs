@@ -5,22 +5,45 @@
 use rustok_core::events::TransactionalEventBus;
 use rustok_core::{EventBus, EventTransport, ReliabilityLevel};
 use rustok_events::{ContractEventEnvelope, DomainEvent, EventEnvelope};
-use std::any::Any;
 use std::sync::{Arc, Mutex};
+use std::{any::Any, fmt};
 use uuid::Uuid;
 
 /// In-memory event sink. A shared clone sees the same recordings; a new
 /// transport has its own empty recorder. Acceptance is not durable commit or
 /// subscriber delivery, including when used through a test transaction fallback.
-#[derive(Debug, Clone, Default)]
+/// Debug exposes only counts, never recorded envelopes or identities.
+#[derive(Clone, Default)]
 pub struct MockEventTransport {
     records: Arc<Mutex<TransportRecords>>,
 }
 
-#[derive(Debug, Default)]
+#[derive(Default)]
 struct TransportRecords {
     domain: Vec<EventEnvelope>,
     contract: Vec<ContractEventEnvelope>,
+}
+
+impl fmt::Debug for MockEventTransport {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // Diagnostics must not wait on the recorder (including when a
+        // caller formats a fixture during unwinding). Release the guard
+        // before formatting and do not recover potentially poisoned data.
+        let counts = self
+            .records
+            .try_lock()
+            .ok()
+            .map(|records| (records.domain.len(), records.contract.len()));
+        let mut debug = f.debug_struct("MockEventTransport");
+        if let Some((domain, contract)) = counts {
+            debug
+                .field("domain_count", &domain)
+                .field("contract_count", &contract);
+        } else {
+            debug.field("records", &"unavailable");
+        }
+        debug.finish()
+    }
 }
 
 #[async_trait::async_trait]
@@ -138,13 +161,11 @@ impl MockEventTransport {
 ///
 /// This is a convenience function for creating a TransactionalEventBus
 /// that records events without requiring a real database.
-/// Unsupported transactional writes are rejected by default. Explicitly
-/// enabling the `test-transport-fallback` feature on the resolved Core graph
-/// permits non-durable publication via the legacy publish-in-transaction
-/// methods, even if the transaction rolls back. This is never commit proof.
-/// Strict append/write-once methods still reject the in-memory transport.
-/// Cargo features are additive: isolate strict tests from fallback-enabled
-/// dependencies.
+/// Unsupported transactional writes always reject, independent of the
+/// resolved Cargo feature graph. Explicit non-durable tests must select
+/// `mock_non_durable_event_bus` with the test compatibility feature.
+/// This strict default and `strict_mock_transactional_event_bus` share
+/// the same implementation.
 ///
 /// # Example
 ///
@@ -155,8 +176,23 @@ impl MockEventTransport {
 /// let bus: TransactionalEventBus = mock_transactional_event_bus();
 /// ```
 pub fn mock_transactional_event_bus() -> TransactionalEventBus {
-    let transport = Arc::new(MockEventTransport::new());
-    TransactionalEventBus::new(transport)
+    strict_mock_transactional_event_bus()
+}
+
+/// Deliberately non-durable mock publication for a test that selects the
+/// compatibility feature. Records can survive a rollback: never use this
+/// constructor as proof of transactional persistence or delivery.
+#[cfg(feature = "test-transport-fallback")]
+pub fn mock_non_durable_event_bus() -> TransactionalEventBus {
+    TransactionalEventBus::new_with_test_fallback(Arc::new(MockEventTransport::new()))
+}
+
+/// Always rejects unsupported transactional writes, even when Cargo
+/// unifies the public utility's or Core's compatibility feature.
+/// Use `TransactionalEventBus::new_strict` with a caller-owned
+/// `MockEventTransport` when recorded envelopes must remain inspectable.
+pub fn strict_mock_transactional_event_bus() -> TransactionalEventBus {
+    TransactionalEventBus::new_strict(Arc::new(MockEventTransport::new()))
 }
 
 /// A mock event bus that records attempted and accepted publications separately.
@@ -164,6 +200,7 @@ pub fn mock_transactional_event_bus() -> TransactionalEventBus {
 /// Without a subscriber, the inner bus rejects publication. Attempt counts
 /// do not prove acceptance, durable effects or delivery. Clones share both
 /// the bus and recorder; construct a new instance for an independent fixture.
+/// Debug exposes only attempt and acceptance counts, not the inner bus or data.
 ///
 /// # Example
 ///
@@ -192,16 +229,35 @@ pub fn mock_transactional_event_bus() -> TransactionalEventBus {
 ///     assert_eq!(receiver.recv().await.unwrap().tenant_id, tenant_id);
 /// }
 /// ```
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct MockEventBus {
     inner: EventBus,
     records: Arc<Mutex<BusRecords>>,
 }
 
-#[derive(Debug, Default)]
+#[derive(Default)]
 struct BusRecords {
     attempted: Vec<EventEnvelope>,
     accepted: Vec<EventEnvelope>,
+}
+
+impl fmt::Debug for MockEventBus {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let counts = self
+            .records
+            .try_lock()
+            .ok()
+            .map(|records| (records.attempted.len(), records.accepted.len()));
+        let mut debug = f.debug_struct("MockEventBus");
+        if let Some((attempted, accepted)) = counts {
+            debug
+                .field("attempted_count", &attempted)
+                .field("accepted_count", &accepted);
+        } else {
+            debug.field("records", &"unavailable");
+        }
+        debug.finish()
+    }
 }
 
 impl MockEventBus {
@@ -353,6 +409,121 @@ fn event_type_name(event: &DomainEvent) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn debug_does_not_wait_for_busy_or_poisoned_recorders() {
+        use std::{sync::mpsc, thread, time::Duration};
+
+        let bus = MockEventBus::new();
+        let transport = MockEventTransport::new();
+        let bus_guard = bus.records.lock().unwrap();
+        let transport_guard = transport.records.lock().unwrap();
+        let bus_clone = bus.clone();
+        let transport_clone = transport.clone();
+        let (sender, receiver) = mpsc::channel();
+        let worker = thread::spawn(move || {
+            sender
+                .send((format!("{bus_clone:?}"), format!("{transport_clone:#?}")))
+                .unwrap();
+        });
+        let result = receiver.recv_timeout(Duration::from_secs(2));
+        // Always release and join, even if a regression tries to take
+        // a blocking lock.
+        drop(bus_guard);
+        drop(transport_guard);
+        worker.join().unwrap();
+        let (bus_debug, transport_debug) = result.expect("Debug must not wait on a recorder");
+        for debug in [bus_debug, transport_debug] {
+            assert!(debug.contains("unavailable"));
+        }
+
+        let bus_clone = bus.clone();
+        let transport_clone = transport.clone();
+        assert!(
+            thread::spawn(move || {
+                let _bus = bus_clone.records.lock().unwrap();
+                let _transport = transport_clone.records.lock().unwrap();
+                panic!("synthetic poison");
+            })
+            .join()
+            .is_err()
+        );
+        assert!(format!("{bus:?}").contains("unavailable"));
+        assert!(format!("{transport:#?}").contains("unavailable"));
+    }
+
+    #[test]
+    fn rejected_publication_trace_does_not_format_payload() {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        use tracing::{
+            Event, Metadata, Subscriber,
+            field::{Field, Visit},
+            span::{Attributes, Id, Record},
+        };
+
+        #[derive(Default)]
+        struct Fields(Vec<String>);
+
+        impl Visit for Fields {
+            fn record_debug(&mut self, field: &Field, value: &dyn fmt::Debug) {
+                self.0.push(format!("{}={value:?}", field.name()));
+            }
+        }
+
+        struct Capture {
+            events: Arc<Mutex<Vec<String>>>,
+            next_span: AtomicU64,
+        }
+
+        impl Subscriber for Capture {
+            fn enabled(&self, _: &Metadata<'_>) -> bool {
+                true
+            }
+
+            fn new_span(&self, _: &Attributes<'_>) -> Id {
+                Id::from_u64(self.next_span.fetch_add(1, Ordering::Relaxed))
+            }
+
+            fn record(&self, _: &Id, _: &Record<'_>) {}
+            fn record_follows_from(&self, _: &Id, _: &Id) {}
+
+            fn event(&self, event: &Event<'_>) {
+                let mut fields = Fields::default();
+                event.record(&mut fields);
+                self.events.lock().unwrap().extend(fields.0);
+            }
+
+            fn enter(&self, _: &Id) {}
+            fn exit(&self, _: &Id) {}
+        }
+
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let subscriber = Capture {
+            events: Arc::clone(&events),
+            next_span: AtomicU64::new(1),
+        };
+        let secret = "private-observation-fixture";
+        let bus = MockEventBus::new();
+        let failure = tracing::subscriber::with_default(subscriber, || {
+            bus.publish(
+                Uuid::new_v4(),
+                None,
+                DomainEvent::NodeCreated {
+                    node_id: Uuid::new_v4(),
+                    kind: secret.into(),
+                    author_id: None,
+                },
+            )
+            .unwrap_err()
+        });
+        let fields = events.lock().unwrap().join("\n");
+        assert!(fields.contains("Event publication has no subscribers"));
+        assert!(fields.contains("node.created"));
+        assert!(!fields.contains(secret), "trace exposed fixture payload");
+        assert!(!format!("{failure:?} {failure}").contains(secret));
+        assert_eq!(bus.event_count(), 1);
+        assert!(bus.accepted_envelopes().is_empty());
+    }
 
     #[test]
     fn test_mock_event_bus() {

@@ -502,7 +502,7 @@ async fn complete_checkout_rejects_channel_hidden_inventory_on_deny_policy() {
     let inventory = InventoryService::new(
         crate::product_reference::availability(&db.clone()),
         db.clone(),
-        mock_transactional_event_bus(),
+        mock_non_durable_event_bus(),
     );
     inventory
         .set_inventory(tenant_id, actor_id, variant.id, 10)
@@ -845,7 +845,7 @@ async fn complete_checkout_accepts_variant_when_stock_location_visible_for_cart_
     let inventory = InventoryService::new(
         crate::product_reference::availability(&db.clone()),
         db.clone(),
-        mock_transactional_event_bus(),
+        mock_non_durable_event_bus(),
     );
     inventory
         .set_inventory(tenant_id, actor_id, variant.id, 20)

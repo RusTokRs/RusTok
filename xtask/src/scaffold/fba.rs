@@ -92,6 +92,7 @@ pub(super) fn render(options: &ScaffoldOptions, module: &str) -> Vec<(PathBuf, S
         .chain(options.has_fba_admin().then_some([
             ("src/graphql/admin.rs", include_str!("fba/admin_graphql.rs.in")),
             ("src/services/record/admin_gateway.rs", include_str!("fba/admin_gateway.rs.in")),
+            ("tests/fba_graphql.rs", include_str!("fba/admin_api_tests.rs.in")),
         ]).into_iter().flatten())
         .map(|(path, source)| {
             let source = if let Some((portable, transport)) = source.split_once("# @grpc\n") {

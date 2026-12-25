@@ -85,15 +85,32 @@
   by default. The explicit `test-transport-fallback` feature forwards to Core
   only for deliberately non-durable mock publication; a recorded envelope
   can survive transaction rollback. Strict append, root writer and write-once
-  methods always reject a nontransactional transport. Cargo unifies features
-  across a selected graph; verify no Core fallback activation for actual
-  commit/rollback or rejection evidence, in separate invocations.
+  methods always reject a nontransactional transport. The default public
+  helper is strict even when both features are unified. Only the explicit
+  `mock_non_durable_event_bus` constructor permits the selected compatibility
+  path. Real commit/rollback evidence always requires an actual transactional
+  writer.
 - `events`: Event bus mocking and assertion helpers.
   - `MockEventTransport`: Implements `rustok_core::EventTransport` with
     `ReliabilityLevel::InMemory` and no transactional-write capability.
   - `MockEventBus`: Wraps the canonical in-memory `rustok_core::EventBus`.
+  - Recorder `Debug` (compact and pretty) includes only stream/attempt/
+    acceptance counts. Contended or poisoned recorder locks yield an
+    unavailable marker without waiting or exposing partial records. Explicit
+    envelope accessors still return full typed evidence for owner assertions.
+    Core's no-subscriber trace records the canonical event type, not its
+    payload.
   - `mock_event_bus() -> MockEventBus`
-  - `mock_transactional_event_bus() -> TransactionalEventBus`
+  - `mock_transactional_event_bus() -> TransactionalEventBus` is strict
+    independently of Cargo features.
+  - `strict_mock_transactional_event_bus() -> TransactionalEventBus` is the
+    same strict API with explicit call-site intent. For caller-owned records,
+    pass the transport to `TransactionalEventBus::new_strict`.
+  - `mock_non_durable_event_bus() -> TransactionalEventBus` is available only
+    with the utility compatibility feature, and explicitly chooses the
+    Core test fallback. It is never commit evidence. The historical Core
+    `new` constructor remains feature-dependent for other, unmigrated
+    direct transport callers.
 - `response::ResponseCheck`: dependency-neutral HTTP response assertions. Supply
   the expected and actual status, content type, bounded body collection result
   and byte limit. Check scalar/typed JSON, JSON pointers, explicit null or
@@ -103,6 +120,8 @@
 - `response::axum::collect` (opt-in `axum` feature): bounded stream collection
   against the exact HTTP status, explicit media types and header assertions.
   Enable this test dependency only for a consumer that uses Axum.
+  The external mounted-router contract exercises the public API in a
+  separately resolved Axum-only adapter profile.
 - `response::GraphqlCheck`: accepts a serialized GraphQL envelope from the
   consumer's schema or HTTP host; asserts error counts, codes and paths
   independently from typed data, null and absence. This helper does not mount
@@ -116,6 +135,9 @@
   - The consumer chooses purpose identities, key IDs, document encoding and
     rotation expectations. No fixed ring schema, embedded private keys,
     global signer cache, production wiring or external executable.
+  - A separate external JWT-only profile signs and verifies the consumer's
+    own claims using its own JOSE dev dependency; a different generated key
+    must reject the signature. No signing library is added to the utility.
 - `translation` (opt-in feature): Shared change-feed and text-bound conformance
   assertions for seeded, quiescent public Translation target provider fixtures.
   The base profiles do not activate `rustok-translation-targets`.

@@ -453,8 +453,7 @@ fn select_working(
     if !affected.is_empty() {
         for path in baseline_manifests.keys() {
             if let Some(dir) = path.parent()
-                && !affected.contains(dir)
-                && affected.iter().any(|parent| dir.starts_with(parent))
+                && is_nested_unaffected_dir(dir, &affected)
                 && is_working_file(root, path)?
                 && !boundaries.contains(dir)
             {
@@ -520,6 +519,18 @@ fn select_working(
         previous,
         manifests: baseline_manifests,
     })
+}
+
+// A directory can shield its sources only when it is not itself affected,
+// but has an affected strict ancestor. Walk path components and query the
+// ordered set instead of comparing every baseline directory with every
+// affected manifest directory.
+fn is_nested_unaffected_dir(dir: &Path, affected: &BTreeSet<PathBuf>) -> bool {
+    !affected.contains(dir)
+        && dir
+            .ancestors()
+            .skip(1)
+            .any(|parent| affected.contains(parent))
 }
 
 fn changed_manifest_dirs(
@@ -658,7 +669,8 @@ fn regular_tree_entry<'a>(
     let mut fields = metadata.split_ascii_whitespace();
     match (fields.next(), fields.next(), fields.next(), fields.next()) {
         (Some("100644" | "100755"), Some("blob"), Some(blob), None) => Ok(Some((path, blob))),
-        (Some("120000"), Some("blob"), Some(_), None) => Ok(None),
+        (Some("120000"), Some("blob"), Some(_), None)
+        | (Some("160000"), Some("commit"), Some(_), None) => Ok(None),
         _ => Err(format!("unexpected Git tree record for {}", path.display())),
     }
 }
@@ -686,7 +698,7 @@ fn tree_manifests(
     Ok(manifests)
 }
 
-fn nul_records(data: &[u8]) -> Result<impl Iterator<Item = &[u8]>, String> {
+pub(crate) fn nul_records(data: &[u8]) -> Result<impl Iterator<Item = &[u8]>, String> {
     // A successful Git command still has to return complete record
     // framing. Never silently drop empty fields or accept a partial tail.
     let records = if data.is_empty() {
@@ -695,7 +707,10 @@ fn nul_records(data: &[u8]) -> Result<impl Iterator<Item = &[u8]>, String> {
         let body = data
             .strip_suffix(b"\0")
             .ok_or("unterminated Git NUL-delimited record")?;
-        if body.split(|byte| *byte == 0).any(|record| record.is_empty()) {
+        if body
+            .split(|byte| *byte == 0)
+            .any(|record| record.is_empty())
+        {
             return Err("empty Git NUL-delimited record".to_owned());
         }
         body
@@ -1040,36 +1055,57 @@ pub(crate) fn crates(root: &Path, names: &str) -> Result<Vec<PathBuf>, String> {
         if name.is_empty() {
             return Err("--crate requires a comma-separated list of crate names".to_owned());
         }
-        let prefixed = format!("rustok-{name}");
-        let mut matches: Vec<_> = packages
-            .iter()
-            .filter(|(_, package)| package.as_str() == name || package.as_str() == prefixed)
-            .map(|(path, _)| path)
-            .collect();
-        if matches.is_empty() {
-            matches.extend(
-                packages
-                    .iter()
-                    .filter(|(_, package)| package.contains(name))
-                    .map(|(path, _)| path),
-            );
-        }
-        match matches.as_slice() {
-            [] => return Err(format!("Could not find crate '{name}'")),
-            [path] => {
-                selected.insert((*path).clone());
+        selected.insert(resolve_package(&packages, name)?);
+    }
+    Ok(selected.into_iter().cloned().collect())
+}
+
+// Ambiguity remains an error, but an inventory-sized match list is not
+// needed to establish it. Preserve the first ten paths in sorted order
+// and the exact count, with exact/prefixed matches preferred to substring
+// matches regardless of their relative path order.
+fn resolve_package<'a>(
+    packages: &'a BTreeMap<PathBuf, String>,
+    name: &str,
+) -> Result<&'a PathBuf, String> {
+    const MAX_EXAMPLES: usize = 10;
+    let prefixed = format!("rustok-{name}");
+    for exact in [true, false] {
+        let mut count = 0;
+        let mut examples = Vec::new();
+        for (path, package) in packages {
+            let matched = if exact {
+                package == name || package == &prefixed
+            } else {
+                package.contains(name)
+            };
+            if matched {
+                count += 1;
+                if examples.len() < MAX_EXAMPLES {
+                    examples.push(path);
+                }
             }
+        }
+        match count {
+            0 => continue,
+            1 => return Ok(examples[0]),
             _ => {
-                let paths = matches
+                let paths = examples
                     .iter()
                     .map(|path| path.display().to_string())
                     .collect::<Vec<_>>()
                     .join(", ");
-                return Err(format!("Ambiguous crate '{name}': {paths}"));
+                let more = count - examples.len();
+                let suffix = if more > 0 {
+                    format!(", ... ({more} more)")
+                } else {
+                    String::new()
+                };
+                return Err(format!("Ambiguous crate '{name}': {paths}{suffix}"));
             }
         }
     }
-    Ok(selected.into_iter().collect())
+    Err(format!("Could not find crate '{name}'"))
 }
 
 // Relevant Cargo manifests are required metadata. An over-limit current
@@ -1452,6 +1488,57 @@ mod tests {
     }
 
     #[test]
+    fn baseline_tree_skips_nonregular_gitlinks_but_rejects_invalid_types() {
+        for record in [
+            &b"160000 commit deadbeef\tvendor.rs"[..],
+            &b"160000 commit deadbeef\tnested/Cargo.toml"[..],
+            &b"120000 blob deadbeef\tsymlink.rs"[..],
+        ] {
+            assert!(regular_tree_entry(record, None).unwrap().is_none());
+        }
+        for record in [
+            &b"160000 blob deadbeef\tvendor.rs"[..],
+            &b"100644 commit deadbeef\tvendor.rs"[..],
+        ] {
+            assert!(regular_tree_entry(record, None).is_err());
+        }
+        let (path, blob) = regular_tree_entry(b"100644 blob deadbeef\tsource.rs", None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(path, Path::new("source.rs"));
+        assert_eq!(blob, "deadbeef");
+    }
+
+    #[test]
+    fn nested_manifest_boundary_lookup_uses_exact_ancestors() {
+        let mut affected: BTreeSet<_> = (0..1024)
+            .map(|index| PathBuf::from(format!("unrelated/{index}")))
+            .collect();
+        affected.insert(PathBuf::from("owner"));
+        affected.insert(PathBuf::from("owner/changed"));
+        for (dir, expected) in [
+            ("owner", false),
+            ("owner/changed", false),
+            ("owner/nested", true),
+            ("owner/changed/deeper", true),
+            ("owner-other/nested", false),
+            ("unrelated/1024/nested", false),
+            ("unrelated/10/nested", true),
+            ("", false),
+        ] {
+            assert_eq!(
+                is_nested_unaffected_dir(Path::new(dir), &affected),
+                expected,
+                "{dir}"
+            );
+        }
+        affected.insert(PathBuf::new());
+        assert!(is_nested_unaffected_dir(Path::new("another"), &affected));
+        assert!(!is_nested_unaffected_dir(Path::new("owner"), &affected));
+        assert!(!is_nested_unaffected_dir(Path::new(""), &affected));
+    }
+
+    #[test]
     fn baseline_manifest_map_accounts_only_retained_entries_and_supports_release() {
         let manifest = Path::new("nested/Cargo.toml");
         let blob = "0123456789abcdef";
@@ -1639,6 +1726,38 @@ mod tests {
             let pid = std::fs::read_to_string(pid_file).unwrap();
             assert!(!Path::new("/proc").join(pid).exists());
         }
+    }
+
+    #[test]
+    fn crate_resolution_limits_ambiguity_examples_and_preserves_exact_priority() {
+        let mut packages: BTreeMap<_, _> = (0..12)
+            .map(|index| {
+                (
+                    PathBuf::from(format!("candidate-{index:02}")),
+                    format!("rustok-example-{index:02}"),
+                )
+            })
+            .collect();
+        packages.insert(PathBuf::from("candidate-11"), "rustok-example".to_owned());
+        assert_eq!(
+            resolve_package(&packages, "example").unwrap(),
+            Path::new("candidate-11")
+        );
+        let error = resolve_package(&packages, "exampl").unwrap_err();
+        assert!(error.contains("candidate-00"));
+        assert!(error.contains("candidate-09"));
+        assert!(!error.contains("candidate-10"));
+        assert!(!error.contains("candidate-11"));
+        assert!(error.ends_with("(2 more)"));
+        packages.insert(PathBuf::from("exact"), "example".to_owned());
+        assert_eq!(
+            resolve_package(&packages, "example").unwrap_err(),
+            "Ambiguous crate 'example': candidate-11, exact"
+        );
+        assert_eq!(
+            resolve_package(&packages, "missing").unwrap_err(),
+            "Could not find crate 'missing'"
+        );
     }
 
     #[test]

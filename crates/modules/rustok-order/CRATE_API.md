@@ -22,6 +22,9 @@ embedded persistence remain outside the contract crate.
   ceiling and current persisted grants must each permit tenant-wide Order
   reads under the persisted role. Own-row access never qualifies. The
   operation does not accept a role inferred from request grants.
+  The Order `server` profile explicitly enables `rustok-api/runtime` for
+  `tenant_order_status_reader_from_host`; migration-only and transport-neutral
+  ports do not select that host adapter.
 - `services`: Order domain services and checkout identity recording.
 - `status`: Typed order, change, and return status state machines.
 

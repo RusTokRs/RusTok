@@ -359,7 +359,10 @@ Run commands from the repository root. With no target option, Doctor inspects
 Select a single Rust file or directory with `--path`, one
 or more comma-separated crate names with `--crate`, all modules with
 `--all-modules`, or `crates/`, `apps/`, `ops/`, and `xtask/` with `--all`.
-Unknown and ambiguous crate names return exit code 2. Cargo workspace
+Unknown and ambiguous crate names return exit code 2. Ambiguity diagnostics
+list at most ten sorted paths and the exact number of additional matches;
+exact and rustok-prefixed names still take priority over substring matches.
+Cargo workspace
 resolution runs offline metadata without dependencies, admitting at most
 32 MiB of stdout and 1 MiB of stderr. Both streams are drained concurrently;
 a failed or over-limit capture rejects crate selection before reporting.
@@ -428,8 +431,12 @@ Capture both streams concurrently to avoid pipe backpressure deadlocks;
 overflow stops and reaps the command, returning an operational error
 without parsing a partial response. NUL-delimited metadata must contain
 complete nonempty records; a missing terminator or empty field rejects
-the response rather than shifting or silently dropping fields. An empty
-response is valid and literal path bytes are preserved. A root probe can fall back to the
+the response rather than shifting or silently dropping fields. Report-output
+preflight applies the same framing check to the tracked-file listing.
+An empty response is valid and literal path bytes are preserved. Baseline tree selection
+ignores symlinks and Git links to submodule commits, even at Rust source or
+Cargo.toml paths; they cannot supply old source or manifest blobs.
+A root probe can fall back to the
 working directory when Git is unavailable or returns a nonzero status,
 but not when its output capture failed. Each lazy `cat-file --batch`
 child sets `core.deltaBaseCacheLimit=8m` for that command only, including
@@ -456,7 +463,10 @@ the pathspec bound is exceeded; the narrow capture and retained manifest
 records are released before the wider query. Within a listing, retain
 actual baseline manifest records, explicitly requested old source blobs and
 unshielded expanded sources only, rather than building a full duplicate Rust
-path/target map. The same working selection budget charges those records,
+path/target map. Nested baseline manifest boundaries are checked against
+actual path ancestors with set lookups, not by comparing each directory
+against every affected manifest directory. The same working selection budget
+charges those records,
 affected directories, borrowed requested/boundary slots and additional
 baseline pair/map allocations before retention. The per-command raw Git
 capture limit still applies to a necessary broad listing; it is not a
@@ -878,6 +888,8 @@ group but retains references only to its first ten displayed examples.
 Markdown continues to include all findings. Human-readable AST
 incompleteness details are formatted one line at a time without retaining
 a second list of rendered failure messages.
+Markdown borrows values that require no escaping and clips snippets at 60
+Unicode characters before escaping, without materializing a separate snippet.
 Markdown includes the diagnostic message separately from its recommendation,
 with prose escaped for literal display. Text and Markdown use the same control,
 Unicode line/paragraph separator and bidirectional character classification as
@@ -1025,7 +1037,9 @@ Files under `vendor`, `vendored`, `vendored-*`, or `vendored_*` directories
 are counted as vendored exclusions. A leading Rust comment on one of the
 first 20 physical lines marks a file as generated when it contains
 `@generated`, `do not edit`, or `automatically generated`. A UTF-8 BOM does
-not hide the comment. Block-comment continuation lines do not require a
+not hide the comment. Marker matching is ASCII case-insensitive without
+copying the entire header or comment to lowercase. Block-comment continuation
+lines do not require a
 leading asterisk. Only comment text before the first code on that
 physical line counts; a trailing comment after code does not count even
 when an unrelated block comment precedes that code. Text in a string
@@ -1041,7 +1055,9 @@ share one Git batch; a read failure stops the command before it emits a ranking.
 JSON reports include the
 selected and ranked file counts, exclusion
 counts, and each returned file's path, line count, and source or test label.
-The ranking is advisory and exits with 0 on successful inspection.
+For a filled top-N ranking, shorter files are counted and validated but do not
+need rendered paths or source/test labels. Equal line counts still use the full
+stable tie-break. The ranking is advisory and exits with 0 on successful inspection.
 
 ## Verification
 

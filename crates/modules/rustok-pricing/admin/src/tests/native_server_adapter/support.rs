@@ -2,7 +2,7 @@ use crate::core::*;
 use crate::transport::native_server_adapter::*;
 pub use rustok_api::HostRuntimeContext;
 pub use rustok_product::CatalogService;
-pub use rustok_test_utils::mock_transactional_event_bus;
+pub use rustok_test_utils::mock_non_durable_event_bus;
 use sea_orm::ConnectionTrait;
 use serde_json::json;
 use std::str::FromStr;
@@ -29,10 +29,10 @@ pub fn pricing_projection_test_context(tenant_id: Uuid, locale: &str) -> rustok_
 pub fn test_app_context(db: sea_orm::DatabaseConnection) -> HostRuntimeContext {
     let product = rustok_product::ProductCatalogReadRuntime::in_process(
         db.clone(),
-        mock_transactional_event_bus(),
+        mock_non_durable_event_bus(),
     );
     let product = rustok_pricing::PricingProductReadBindings::from(product);
-    let events = mock_transactional_event_bus();
+    let events = mock_non_durable_event_bus();
     let channel = rustok_pricing::PricingChannelRuntime::from(
         rustok_channel::ports::in_process_channel_reference_runtime(db.clone()),
     );
@@ -56,10 +56,10 @@ pub fn test_app_context(db: sea_orm::DatabaseConnection) -> HostRuntimeContext {
 }
 
 pub fn test_catalog(db: sea_orm::DatabaseConnection) -> CatalogService {
-    CatalogService::new(db.clone(), mock_transactional_event_bus()).with_pricing_port(
+    CatalogService::new(db.clone(), mock_non_durable_event_bus()).with_pricing_port(
         rustok_pricing::integrations::in_process_product_pricing_port(
             Some(rustok_product::in_process_product_variant_pricing_reference_port()),
-            mock_transactional_event_bus(),
+            mock_non_durable_event_bus(),
             Some(rustok_pricing::PricingChannelRuntime::from(
                 rustok_channel::ports::in_process_channel_reference_runtime(db.clone()),
             )),

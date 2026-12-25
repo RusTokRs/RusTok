@@ -40,9 +40,14 @@ pub(crate) fn render_backend(
     } else {
         ""
     };
+    let fba_api_target = if opts.has_fba_admin() {
+        "\n[[test]]\nname = \"fba_graphql\"\npath = \"tests/fba_graphql.rs\"\nrequired-features = [\"graphql\"]\n"
+    } else {
+        ""
+    };
     let fba_service = if opts.has_fba_service() {
         format!(
-            "\nservice = [\"dep:tonic\", \"{crate_name}-ports/grpc-server\"]\ngrpc-client = [\"{crate_name}-ports/grpc-client\"]\n\n[[bin]]\nname = \"{crate_name}-service\"\npath = \"src/bin/service.rs\"\nrequired-features = [\"service\"]\n\n[[test]]\nname = \"fba\"\npath = \"tests/fba.rs\"\nrequired-features = [\"service\", \"grpc-client\"]\n"
+            "\nservice = [\"dep:tonic\", \"{crate_name}-ports/grpc-server\"]\ngrpc-client = [\"{crate_name}-ports/grpc-client\"]\n\n[[bin]]\nname = \"{crate_name}-service\"\npath = \"src/bin/service.rs\"\nrequired-features = [\"service\"]\n\n[[test]]\nname = \"fba\"\npath = \"tests/fba.rs\"\nrequired-features = [\"service\", \"grpc-client\"]\n{fba_api_target}"
         )
     } else {
         String::new()
@@ -55,6 +60,11 @@ pub(crate) fn render_backend(
         } else {
             "rustok-api.workspace = true"
         };
+        let admin_api_test = if opts.has_fba_admin() {
+            "rustok-core = { workspace = true, features = [\"server\"] }\nserde.workspace = true\n"
+        } else {
+            ""
+        };
         let relay_test = if opts.flex_resource.is_some() {
             "flex = { workspace = true, features = [\"attached\"] }\nrustok-outbox-storage.workspace = true\n"
         } else if opts.local_records {
@@ -63,7 +73,7 @@ pub(crate) fn render_backend(
             "rustok-outbox.workspace = true\nrustok-test-utils.workspace = true\n"
         };
         format!(
-            "chrono.workspace = true\n{api}\nsea-orm.workspace = true\nthiserror.workspace = true\nuuid.workspace = true\n\n[dev-dependencies]\nrustok-migrations.workspace = true\ntokio.workspace = true\n{relay_test}"
+            "chrono.workspace = true\n{api}\nsea-orm.workspace = true\nthiserror.workspace = true\nuuid.workspace = true\n\n[dev-dependencies]\nrustok-migrations.workspace = true\ntokio.workspace = true\n{relay_test}{admin_api_test}"
         )
     } else if entity.is_some() {
         "chrono.workspace = true\nrustok-api = { workspace = true, features = [\"runtime\"] }\nrustok-cache-ports.workspace = true\nrustok-events.workspace = true\nrustok-search-ports = { workspace = true, features = [\"embedded\", \"public-query\"] }\nsea-orm.workspace = true\nserde.workspace = true\nserde_json.workspace = true\nthiserror.workspace = true\ntracing.workspace = true\nuuid.workspace = true\n\n[dev-dependencies]\nrustok-cache.workspace = true\nrustok-channel-ports.workspace = true\nrustok-migrations.workspace = true\nrustok-modules.workspace = true\nrustok-outbox-storage.workspace = true\nrustok-search.workspace = true\nrustok-settings.workspace = true\nrustok-test-utils.workspace = true\ntokio.workspace = true\ntoml.workspace = true\n".to_owned()
@@ -1079,6 +1089,58 @@ mod tests {
                     .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
             }
         }
+    }
+
+    #[test]
+    fn fba_admin_api_tests_have_explicit_dev_dependencies_and_named_target() {
+        let mut options = options();
+        options.with_db = true;
+        options.entity = Some("article".to_owned());
+        options.fba_resource = Some("Posts".to_owned());
+        options.admin_resource = Some("Posts".to_owned());
+        let files = render_backend(&options, "Example", Some("m20261126_000001"));
+        let manifest = files
+            .iter()
+            .find(|(p, _)| p == std::path::Path::new("Cargo.toml"))
+            .unwrap();
+        let cargo: toml::Table = toml::from_str(&manifest.1).unwrap();
+        assert!(
+            cargo["dev-dependencies"]["rustok-core"]["features"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|v| v.as_str() == Some("server"))
+        );
+        assert!(cargo["dev-dependencies"].get("serde").is_some());
+        assert!(cargo["dev-dependencies"].get("rustok-test-utils").is_some());
+        assert!(cargo["dependencies"].get("rustok-test-utils").is_none());
+        assert!(
+            cargo["test"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|target| target["name"].as_str() == Some("fba_graphql")
+                    && target["required-features"].as_array().unwrap()
+                        == &[toml::Value::String("graphql".to_owned())])
+        );
+        let rendered = super::super::fba::render(&options, "Example");
+        let test = rendered
+            .iter()
+            .find(|(path, _)| path == std::path::Path::new("tests/fba_graphql.rs"))
+            .unwrap();
+        assert!(syn::parse_file(&test.1).is_ok());
+        assert!(test.1.contains("observe_receipt"));
+        assert!(test.1.contains("generated FBA create response title"));
+        assert!(
+            test.1
+                .contains("postgres_generated_fba_admin_graphql_receipts")
+        );
+        options.admin_resource = None;
+        assert!(
+            super::super::fba::render(&options, "Example")
+                .iter()
+                .all(|(path, _)| !path.ends_with("tests/fba_graphql.rs"))
+        );
     }
 
     #[test]

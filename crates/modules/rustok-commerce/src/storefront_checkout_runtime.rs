@@ -1167,7 +1167,7 @@ mod region_tax_selection_tests {
     #[tokio::test]
     async fn native_checkout_reuses_cart_region_and_tax_selection() {
         let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
-        let events = rustok_test_utils::mock_transactional_event_bus();
+        let events = rustok_test_utils::mock_non_durable_event_bus();
         let tenant = Uuid::new_v4();
         let region = Uuid::new_v4();
         let tax: Arc<dyn TaxCalculationPort> = Arc::new(SelectedTax);

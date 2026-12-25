@@ -43,6 +43,11 @@ not host authentication middleware. See the Blog
 [edit tests](../../../modules/rustok-blog/tests/post_edit_transport.rs)
 and Digital Keys [bridge tests](../../../modules/rustok-digital-key/src/controllers/tests.rs)
 for actual fixture composition.
+The [independent HTTP fixture](../tests/external/axum_consumer.rs) executes its
+own router without a listener, verifies typed data, null/absence and exact
+headers, and rejects duplicate headers/content types, wrong status and body
+overflow. This is a public adapter proof, not platform authentication or
+host admission.
 
 `db` also owns bounded PostgreSQL connections plus validated isolated-database
 name, URL, create, force-drop, and information-schema assertion helpers for
@@ -82,9 +87,14 @@ transport reports `InMemory` and no transactional-write capability. Owners
 that deliberately test the non-durable publish-in-transaction fallback must
 opt in on their dev dependency, forwarded to canonical Core (not Outbox).
 The explicit fallback may leave records after rollback; strict append, root
-writer and write-once still refuse the mock. Cargo feature unification can
-enable Core fallback through another dependency; use a separate, inspected
-feature graph for strict rejection and commit/rollback proofs.
+writer and write-once still refuse the mock. The ordinary and explicitly
+strict fixture helpers always reject unsupported transaction writes,
+independent of both feature selections. Tests that intentionally use
+non-durable publication call `mock_non_durable_event_bus()` and select
+its dev-only feature. For caller-owned recorders, use Core's
+`new_strict(transport)` or feature-gated `new_with_test_fallback(transport)`
+explicitly. The historical Core `new` remains feature-dependent. A real owner writer is always needed
+for commit/rollback proof.
 
 The opt-in `jwt` feature provides `jwt::RsaKeyPairFixture::generate()` for
 fresh RSA-2048 PEM pairs. It returns a redacted `KeyGenerationError` rather
@@ -96,6 +106,10 @@ per independent key identity; reuse a pair only for the same fixture identity.
 No MAC-root provisioning, process invocation, implicit signing or key storage.
 The Auth owner's four-purpose configuration has moved to its own private
 test support, not a public utility API.
+The [independent JWT fixture](../tests/external/jwt_consumer.rs) selects its own
+claims and JOSE library as dev dependencies; its signature must verify with
+the matching generated public key and be rejected with another key. This
+does not prescribe token policy or prove production key management.
 
 ## Optional public Translation target assertions
 

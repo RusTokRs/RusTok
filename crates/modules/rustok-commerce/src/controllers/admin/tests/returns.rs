@@ -26,7 +26,7 @@ async fn admin_return_decision_transport_creates_exchange_order_change() {
         grant_type: "direct".to_string(),
     };
 
-    let order = OrderService::new(db.clone(), mock_transactional_event_bus())
+    let order = OrderService::new(db.clone(), mock_non_durable_event_bus())
         .create_order(
             tenant_id,
             actor_id,
@@ -143,7 +143,7 @@ async fn admin_return_decision_transport_creates_claim_order_change() {
         grant_type: "direct".to_string(),
     };
 
-    let order = OrderService::new(db.clone(), mock_transactional_event_bus())
+    let order = OrderService::new(db.clone(), mock_non_durable_event_bus())
         .create_order(
             tenant_id,
             actor_id,
@@ -275,7 +275,7 @@ async fn admin_return_decision_transport_requires_payments_update_for_refund_act
         grant_type: "direct".to_string(),
     };
 
-    let order = OrderService::new(db.clone(), mock_transactional_event_bus())
+    let order = OrderService::new(db.clone(), mock_non_durable_event_bus())
         .create_order(
             tenant_id,
             actor_id,
