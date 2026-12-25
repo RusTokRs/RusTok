@@ -178,6 +178,14 @@ asset against deletion.
 - `node scripts/verify/verify-forum-storefront-cursor-paging.mjs`
 - task-specific owner, transport, UI and runtime commands from the canonical plan
 
+The PostgreSQL tenant-child integrity target requires an explicitly disposable
+`RUSTOK_FORUM_TEST_DATABASE_URL`; run `cargo test --locked -p rustok-forum
+--no-default-features --features server --test tenant_child_integrity_postgres
+-- --ignored --exact postgres_rejects_cross_tenant_forum_child_rows`.
+It owns a physical template0 database, checks the exact composite foreign-key
+SQLSTATE and constraint for translation, reply body and channel access, and
+inserts the same rows with the valid tenant. No production schema changes.
+
 ## Related documents
 
 - [README crate](../README.md)

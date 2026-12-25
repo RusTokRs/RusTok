@@ -970,6 +970,28 @@ independent Outbox owner supervisor; do not change protected migration
 infrastructure or claim they are shared-supervisor adopters. PR #4945 owns
 the concurrent Forum/Moderation migration; do not duplicate those changes.
 
+## Forum tenant-child fixture ownership (2026-12-25)
+
+- [x] Migrate the existing `tenant_child_integrity_postgres` owner test to
+  the shared exclusive template0 supervisor. Admit only an explicit disposable
+  PostgreSQL URL; normal test runs ignore the live case, while the owner
+  baseline explicitly executes it. Preserve all three cross-tenant checks.
+- [x] Strengthen the negative controls: require SQLSTATE `23503` and the
+  named composite FK for each child row (topic translation, reply body,
+  channel access). Require identical rows with only tenant corrected to insert;
+  a missing-column error must not satisfy the assertion. No migration changes.
+- [ ] Run the exact Forum tenant-child job through GitHub Actions, record
+  the executed count and evidence. The remaining core/relation and other
+  legacy Forum schema fixtures remain separate owner work.
+
+This follows the PR #4945 owner migration, now merged into main, without
+replaying or rerunning the entire Forum/Moderation matrix. The existing scoped
+workflow selects only this new exact owner job for relevant main pushes.
+Base `137233977224c1ed502e39130461aea23bd6cc02`: pinned rustfmt, locked
+metadata (31 direct dev-only consumers), architecture dependency and diff
+guards, Forum baseline source validation, all 21 scope selector regressions,
+workflow YAML/shell syntax passed. Rust execution remains CI evidence.
+
 ## Verification
 
 Run in the agent's checkout. Record revision, features, command, executed

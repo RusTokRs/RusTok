@@ -1,6 +1,11 @@
 name: Test utilities contract
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - "crates/modules/rustok-forum/tests/tenant_child_integrity_postgres.rs"
+      - "crates/modules/rustok-forum/tests/support/postgres.rs"
   pull_request:
     paths:
       - ".github/workflows/test-utils-contract.yml"
@@ -37,6 +42,7 @@ on:
       - "crates/modules/rustok-distribution/src/product_index/variant_replay_postgres_tests.rs"
       - "crates/modules/rustok-distribution/src/inventory_index/tests/**"
       - "crates/modules/rustok-forum/Cargo.toml"
+      - "crates/modules/rustok-forum/tests/tenant_child_integrity_postgres.rs"
       - "crates/modules/rustok-forum/tests/moderation_revision_migration_contract.rs"
       - "crates/modules/rustok-forum/tests/moderation_revision_concurrency_postgres.rs"
       - "crates/modules/rustok-forum/tests/moderation_terminal_concurrency_postgres.rs"
@@ -87,8 +93,8 @@ on:
 permissions:
   contents: read
 
-# Keep this verification independent of main push CI. Do not interrupt a
-# running scoped verification just because a newer PR commit is published.
+# Keep scoped verification independent of general push CI. Only the exact
+# tenant-child owner job is selected by this workflow on a main push.
 concurrency:
   group: test-utils-contract-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: false
@@ -104,6 +110,7 @@ env:
 
 jobs:
   scope:
+    if: github.event_name != 'push'
     name: Select Test utilities owner scopes
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -717,3 +724,51 @@ jobs:
           grep -Eq 'test result: ok\. 2 passed; 0 failed; 0 ignored' forum-moderation-owner.log
           grep -F 'test approved_posts_aggregate_uses_partial_author_indexes_on_postgres ... ok' forum-moderation-owner.log
           grep -F 'test create_window_queries_use_author_time_indexes_on_postgres ... ok' forum-moderation-owner.log
+
+  forum-tenant-child-postgres:
+    needs: scope
+    if: ${{ always() && !cancelled() && (github.event_name == 'push' || needs.scope.outputs.forum_moderation_postgres == 'true') }}
+    name: Forum tenant child foreign-key integrity
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      RUSTOK_FORUM_TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
+      TARGET_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Assert exact checked-out SHA
+        run: test "$(git rev-parse HEAD)" = "$TARGET_SHA"
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+          components: rustfmt
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          shared-key: test-utils-forum-moderation-postgres
+      - name: Execute exact disposable PostgreSQL tenant-child contract
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustfmt --edition 2024 --config skip_children=true --check crates/modules/rustok-forum/tests/{tenant_child_integrity_postgres.rs,support/postgres.rs}
+          cargo test --locked -p rustok-forum --no-default-features --features server \
+            --test tenant_child_integrity_postgres postgres_rejects_cross_tenant_forum_child_rows \
+            -- --ignored --exact | tee "$RUNNER_TEMP/forum-tenant-child.log"
+          grep -F 'test postgres_rejects_cross_tenant_forum_child_rows ... ok' "$RUNNER_TEMP/forum-tenant-child.log"
+          grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/forum-tenant-child.log"

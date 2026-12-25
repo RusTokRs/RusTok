@@ -330,7 +330,7 @@ if (postgres) {
       "--test",
       testName,
       "--",
-      ...(testName === "moderation_semantics_postgres" ? ["--ignored"] : []),
+      ...(["moderation_semantics_postgres", "tenant_child_integrity_postgres"].includes(testName) ? ["--ignored"] : []),
       "--nocapture",
       "--test-threads=1",
     ]);

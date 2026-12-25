@@ -256,6 +256,40 @@ pub async fn expect_rejected(
     Ok(())
 }
 
+/// Require the exact PostgreSQL composite foreign-key diagnosis. Generic SQL
+/// failures (including missing tables/columns) are not integrity evidence.
+pub async fn expect_foreign_key_rejected(
+    db: &DatabaseConnection,
+    sql: impl AsRef<str>,
+    constraint: &str,
+) -> TestResult<()> {
+    use sea_orm::{DbErr, RuntimeErr};
+
+    match db.execute_unprepared(sql.as_ref()).await {
+        Err(
+            DbErr::Exec(RuntimeErr::SqlxError(driver))
+            | DbErr::Query(RuntimeErr::SqlxError(driver)),
+        ) => {
+            let error = driver.as_database_error();
+            if error.and_then(|error| error.code()).as_deref() == Some("23503")
+                && error.and_then(|error| error.constraint()) == Some(constraint)
+            {
+                Ok(())
+            } else {
+                Err(test_error(format!(
+                    "expected foreign-key constraint {constraint}; got SQLSTATE {:?}, constraint {:?}",
+                    error.and_then(|error| error.code()),
+                    error.and_then(|error| error.constraint()),
+                )))
+            }
+        }
+        Err(error) => Err(error.into()),
+        Ok(_) => Err(test_error(format!(
+            "expected foreign-key constraint {constraint} to reject the row"
+        ))),
+    }
+}
+
 async fn connect(database_url: &str) -> TestResult<DatabaseConnection> {
     let mut options = ConnectOptions::new(database_url.to_owned());
     options
