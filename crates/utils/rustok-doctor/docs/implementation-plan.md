@@ -4599,6 +4599,37 @@ The three commands took about 19 seconds including compilation.
 Repository Ruleset Contract and automatic Rust Formatting passed.
 No full package/workspace tests, Clippy, local build or external analyzer ran.
 
+### D09: reuse admitted baseline target records — 2026-12-25
+
+Input main `cf2f9cd04fd70d69d6c52bf27fa0838d636acaa2`.
+The accounted baseline selection already owns its current target list
+and historical target map. Execution previously cloned the current
+list, and historical manifest-context loading cloned every previous
+target into a temporary vector. Transfer the current list into execution
+and accept borrowed target iterators in manifest loading, including the
+existing historical map values. Preserve target order, prior source
+identity, manifest admission and shared context budget. No resource
+limit, selection rule, baseline comparison or report contract changes.
+
+**Verification:** Initial [run 51746208793](https://github.com/RusTokRs/RusTok/actions/runs/51746208793)
+on `55f6b1109a6f28232d0125225f976ab1df4b735a` passed Doctor
+formatting and compiled, but the first selector named the wrong test
+module (0 tests matched); subsequent tests did not run. After correcting
+only the selector, [run 51746395430](https://github.com/RusTokRs/RusTok/actions/runs/51746395430)
+(job 159968967875) on `24aaaa6f060da01fe6c2910911e6609424d685ae`
+passed Doctor formatting and exactly three tests with zero failures:
+`cli::scan_worker_tests::manifest_context_budget_shares_snapshots_and_releases_negative_cache`,
+`only_new_follows_renames_and_uses_the_base_manifest`, and
+`parallel_only_new_preserves_baseline_counts_filters_and_patch_bytes`.
+The extended unit test uses the borrowed historical map iterator and
+checks exact shared budget and negative-cache release; the CLI controls
+exercise renamed sources, historical manifest context, and deterministic
+baseline counts, filtering and patch bytes. The three commands took
+about 24 seconds including compilation. Repository Ruleset Contract
+passed on both commits; automatic Rust Formatting passed on the code
+commit. No full package/workspace tests, Clippy, local build or external
+analyzer ran.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.
