@@ -529,9 +529,11 @@ a regular file before opening it and validate the opened handle. This
 preflight preserves explicit paths to regular files and does not lock
 the filesystem against concurrent replacements.
 
+Loaded manifest contexts are keyed by their directory, so nearest-context
+lookups borrow existing ancestor paths without constructing manifest filenames.
 The required manifest context cache admits at most 32 MiB of accounted
 records and owned text across current and baseline loading. Charge each
-manifest path, dependency-set slot and normalized dependency name only once
+manifest directory key, dependency-set slot and normalized dependency name once
 per snapshot; charge borrowed directory-reference slots for missing
 working-tree ancestors while the negative cache is live. The ancestor
 path bytes already belong to the selected targets and are not cloned

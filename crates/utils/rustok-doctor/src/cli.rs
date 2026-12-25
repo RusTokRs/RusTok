@@ -444,9 +444,10 @@ impl ManifestContextBudget {
     }
 }
 
-fn manifest_context_bytes(path: &Path, dependencies: &BTreeSet<String>) -> usize {
+fn manifest_context_bytes(directory: &Path, dependencies: &BTreeSet<String>) -> usize {
+    let entry = std::mem::size_of::<(PathBuf, BTreeSet<String>)>();
     dependencies.iter().fold(
-        std::mem::size_of::<(PathBuf, BTreeSet<String>)>().saturating_add(path.as_os_str().len()),
+        entry.saturating_add(directory.as_os_str().len()),
         |bytes, dependency| {
             bytes
                 .saturating_add(std::mem::size_of::<String>())
@@ -467,6 +468,8 @@ fn load_dev_only_crates_by_manifest<'a>(
         return Ok(BTreeMap::new());
     }
     let mut reader = discovery::SourceReader::new(root);
+    // Retain successful contexts by their directory, so repeated lookups
+    // can use borrowed ancestor paths without constructing Cargo.toml names.
     let mut manifests = BTreeMap::new();
     // Every directory is already a slice of an admitted target path. Keep
     // borrowed keys during loading rather than cloning a Cargo.toml path
@@ -481,10 +484,10 @@ fn load_dev_only_crates_by_manifest<'a>(
                     dir = current.parent();
                     continue;
                 }
-                let path = current.join("Cargo.toml");
-                if manifests.contains_key(&path) {
+                if manifests.contains_key(current) {
                     break;
                 }
+                let path = current.join("Cargo.toml");
                 let content = match manifest_blobs {
                     Some(tree) => tree
                         .get(&path)
@@ -495,8 +498,8 @@ fn load_dev_only_crates_by_manifest<'a>(
                 if let Some(content) = content {
                     let dev_only = parse_dev_only_crates(&content)
                         .map_err(|error| format!("{}: {error}", path.display()))?;
-                    budget.reserve(&path, manifest_context_bytes(&path, &dev_only))?;
-                    manifests.insert(path, dev_only);
+                    budget.reserve(&path, manifest_context_bytes(current, &dev_only))?;
+                    manifests.insert(current.to_path_buf(), dev_only);
                     break;
                 }
                 // Only working-tree absence costs a filesystem lookup.
@@ -536,15 +539,10 @@ fn dev_only_crates_for_target<'a>(
     if manifests.is_empty() {
         return None;
     }
-    let mut dir = target_path.parent();
-    while let Some(current) = dir {
-        let candidate = current.join("Cargo.toml");
-        if let Some(crates) = manifests.get(&candidate) {
-            return Some(crates);
-        }
-        dir = current.parent();
-    }
-    None
+    target_path
+        .ancestors()
+        .skip(1)
+        .find_map(|dir| manifests.get(dir))
 }
 
 struct ScannedFile {
@@ -1905,8 +1903,8 @@ mod scan_worker_tests {
     #[test]
     fn manifest_context_budget_shares_snapshots_and_releases_negative_cache() {
         use super::{
-            ManifestContextBudget, discovery, load_dev_only_crates_by_manifest,
-            manifest_context_bytes,
+            ManifestContextBudget, dev_only_crates_for_target, discovery,
+            load_dev_only_crates_by_manifest, manifest_context_bytes,
         };
         use std::collections::{BTreeMap, BTreeSet};
         use std::path::{Path, PathBuf};
@@ -1924,11 +1922,16 @@ mod scan_worker_tests {
         });
         let manifest = PathBuf::from("Cargo.toml");
         let expected = BTreeSet::from(["foo_bar".to_owned()]);
-        let positive = manifest_context_bytes(&manifest, &expected);
+        let directory = PathBuf::new();
+        let positive = manifest_context_bytes(&directory, &expected);
         let negative = std::mem::size_of::<&Path>();
         let mut budget = ManifestContextBudget::new(positive * 2 + negative);
         let current = load_dev_only_crates_by_manifest(root, &targets, None, &mut budget).unwrap();
-        assert_eq!(current[&manifest], expected);
+        assert_eq!(current[&directory], expected);
+        assert_eq!(
+            dev_only_crates_for_target(Path::new("src/a.rs"), &current),
+            Some(&expected)
+        );
         assert_eq!(budget.remaining, positive + negative);
         let mut exact_working = ManifestContextBudget::new(positive + negative);
         let working =
@@ -1965,6 +1968,19 @@ mod scan_worker_tests {
         .unwrap();
         assert_eq!(snapshot, current);
         assert_eq!(exact.remaining, 0);
+        let nested = BTreeMap::from([
+            (directory, expected.clone()),
+            (PathBuf::from("src"), BTreeSet::new()),
+        ]);
+        assert!(
+            dev_only_crates_for_target(Path::new("src/deep/a.rs"), &nested)
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            dev_only_crates_for_target(Path::new("src-other/a.rs"), &nested),
+            Some(&expected)
+        );
         assert!(
             load_dev_only_crates_by_manifest(root, &targets, Some(&BTreeMap::new()), &mut exact)
                 .unwrap()
