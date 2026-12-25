@@ -695,7 +695,10 @@ fn nul_records(data: &[u8]) -> Result<impl Iterator<Item = &[u8]>, String> {
         let body = data
             .strip_suffix(b"\0")
             .ok_or("unterminated Git NUL-delimited record")?;
-        if body.split(|byte| *byte == 0).any(|record| record.is_empty()) {
+        if body
+            .split(|byte| *byte == 0)
+            .any(|record| record.is_empty())
+        {
             return Err("empty Git NUL-delimited record".to_owned());
         }
         body
