@@ -532,6 +532,11 @@ mod tests {
         assert!(source.contains("with_postgres_database"));
         assert!(source.contains("ProductService"));
         assert!(source.contains("public_policy.rs"));
+        assert!(source.contains("application/json"));
+        assert!(
+            content(&files, "storefront/src/transport/native_server_adapter.rs")
+                .contains("input = leptos::server_fn::codec::Json")
+        );
         let manifest: toml::Table =
             toml::from_str(content(&files, "storefront/Cargo.toml")).unwrap();
         assert!(
@@ -563,9 +568,22 @@ mod tests {
         let fba = content(&files, "storefront/src/tests/fba.rs");
         assert!(syn::parse_file(fba).is_ok());
         assert!(fba.contains("postgres_generated_fba_public_mounted_detail_contract"));
-        assert!(fba.contains("LocalizedIndexSources"));
-        assert!(fba.contains("FixtureDetailReader"));
-        assert!(fba.contains("EmbeddedRecords"));
+        assert!(fba.contains("fba_public_fixture.rs"));
+        assert!(fba.contains("generated_fba_public_mounted_collection_contract"));
+        assert!(
+            content(&files, "storefront/src/transport/native_server_adapter.rs")
+                .contains("input = leptos::server_fn::codec::Json")
+        );
+        let owner = super::super::fba::render(&request, "ModuleExample");
+        let support = content(&owner, "tests/record/fba_public_fixture.rs");
+        assert!(syn::parse_file(support).is_ok());
+        assert!(support.contains("LocalizedIndexSources"));
+        assert!(support.contains("EmbeddedRecords"));
+        assert!(support.contains("ObservedCall"));
+        let graphql = content(&owner, "tests/fba_public_graphql.rs");
+        assert!(syn::parse_file(graphql).is_ok());
+        assert!(graphql.contains("PublicSearchGuard"));
+        assert!(graphql.contains("postgres_generated_fba_public_graphql_contract"));
     }
 
     #[test]

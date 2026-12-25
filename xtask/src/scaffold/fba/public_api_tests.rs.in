@@ -1,0 +1,142 @@
+#![cfg(feature = "graphql")]
+
+#[path = "record/fba_public_fixture.rs"]
+mod fixture;
+
+use __OWNER__::graphql::{__MODULE_STEM__Query, attach_schema_data};
+use async_graphql::{EmptyMutation, EmptySubscription, FieldError, Request, Response, Schema, Variables};
+use fixture::{Fixture, ObservedCall, WirePage, WireRecord, CURSOR, FIRST_TITLE, SECOND_TITLE, TERM};
+use rustok_api::{HostRuntimeContext, RequestContext, TenantContext, graphql::{GraphqlRuntimeInputs, PublicSearchGuard}};
+use rustok_test_utils::{db::{setup_test_db, unique_postgres_database_name}, postgres_fixture::with_postgres_database, response::GraphqlCheck};
+use sea_orm::DatabaseConnection;
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+
+const LIST: &str = "/storefront__MODULE_STEM__Records";
+const DETAIL: &str = "/storefront__MODULE_STEM__Record";
+const LIST_DOCUMENT: &str = include_str!("../contracts/graphql/storefront_records.graphql");
+const DETAIL_DOCUMENT: &str = include_str!("../contracts/graphql/storefront_record.graphql");
+type PublicSchema = Schema<__MODULE_STEM__Query, EmptyMutation, EmptySubscription>;
+
+fn schema(host: HostRuntimeContext, guard: Option<PublicSearchGuard>) -> PublicSchema {
+    let builder = Schema::build(__MODULE_STEM__Query::default(), EmptyMutation, EmptySubscription)
+        .data(attach_schema_data(&GraphqlRuntimeInputs::new(host)).unwrap());
+    match guard { Some(guard) => builder.data(guard).finish(), None => builder.finish() }
+}
+
+fn request(document: &str, values: Value, tenant: &TenantContext, scope: Option<RequestContext>) -> Request {
+    let req = Request::new(document).variables(Variables::from_json(values)).data(tenant.clone());
+    match scope { Some(scope) => req.data(scope), None => req }
+}
+
+fn success<T: DeserializeOwned>(response: Response, path: &'static str) -> T {
+    let envelope = serde_json::to_value(response).unwrap();
+    GraphqlCheck::new(path, &envelope).unwrap().assert_no_errors().unwrap().data_at(path).unwrap()
+}
+
+fn error(response: Response, path: &'static str, code: &str) {
+    let envelope = serde_json::to_value(response).unwrap();
+    let check = GraphqlCheck::new(path, &envelope).unwrap();
+    check.assert_error_count(1).unwrap();
+    check.error_code(0, code).unwrap();
+    check.error_path(0, &[json!(path.strip_prefix('/').unwrap())]).unwrap();
+    check.data_missing(path).unwrap();
+}
+
+fn empty(page: WirePage) {
+    assert!(page.items.is_empty());
+    assert!(!page.has_more);
+    assert_eq!(page.next_cursor, None);
+}
+
+async fn assert_public_contract(db: DatabaseConnection) {
+    let fixture = Fixture::new(db).await;
+    let catalog = fixture.catalog().await;
+    let hosts = fixture.hosts(Some(catalog));
+    let public = schema(hosts.allowed.clone(), None);
+    let denied = schema(hosts.denied, None);
+    let unavailable = schema(hosts.without_reader, None);
+    let throttled = schema(hosts.allowed, Some(PublicSearchGuard(|_| Box::pin(async {
+        Err(FieldError::new("Fixture search quota refused"))
+    }))));
+    let own = || Some(fixture.request(&fixture.own, Some(fixture.own_channel), Some("main")));
+    let browse = |after: Option<&str>| request(LIST_DOCUMENT, json!({"first":1,"locale":"fr","after":after}), &fixture.own, own());
+    let search = |page: u32| request(LIST_DOCUMENT, json!({"first":1,"locale":"fr","search":TERM,"page":page}), &fixture.own, own());
+    let detail = |id: uuid::Uuid| request(DETAIL_DOCUMENT, json!({"id":id,"locale":"fr"}), &fixture.own, own());
+    let before = fixture.outbox_count().await;
+    assert_eq!(before, 3);
+
+    let row: WireRecord = success(public.execute(detail(catalog.first)).await, DETAIL);
+    assert_eq!(row.id, catalog.first);
+    assert_eq!(row.title, FIRST_TITLE, "generated FBA public GraphQL title");
+    for id in [catalog.draft, catalog.foreign, uuid::Uuid::new_v4()] {
+        let hidden: Option<WireRecord> = success(public.execute(detail(id)).await, DETAIL);
+        assert!(hidden.is_none(), "non-public or foreign record must be null");
+    }
+    let page: WirePage = success(public.execute(browse(None)).await, LIST);
+    assert_eq!(page.items, [WireRecord { id: catalog.first, title: FIRST_TITLE.into() }]);
+    assert!(page.has_more);
+    assert_eq!(page.next_cursor.as_deref(), Some(CURSOR));
+    let page: WirePage = success(public.execute(browse(Some(CURSOR))).await, LIST);
+    assert_eq!(page.items, [WireRecord { id: catalog.second, title: SECOND_TITLE.into() }]);
+    assert!(!page.has_more);
+    assert_eq!(page.next_cursor, None);
+
+    let first: WirePage = success(public.execute(search(1)).await, LIST);
+    assert_eq!(first.items, [WireRecord { id: catalog.first, title: FIRST_TITLE.into() }]);
+    assert!(first.has_more);
+    assert_eq!(first.next_cursor, None);
+    let second: WirePage = success(public.execute(search(2)).await, LIST);
+    assert_eq!(second.items, [WireRecord { id: catalog.second, title: SECOND_TITLE.into() }]);
+    assert!(!second.has_more);
+    assert_eq!(second.next_cursor, None);
+    assert_eq!(*hosts.calls.lock().unwrap(), [
+        ObservedCall::Browse { tenant:fixture.own.id, locale:"fr".into(), first:1, after:None },
+        ObservedCall::Browse { tenant:fixture.own.id, locale:"fr".into(), first:1, after:Some(CURSOR.into()) },
+        ObservedCall::Search { tenant:fixture.own.id, locale:"fr".into(), term:TERM.into(), first:1, page:Some(1), transport:"graphql" },
+        ObservedCall::Search { tenant:fixture.own.id, locale:"fr".into(), term:TERM.into(), first:1, page:Some(2), transport:"graphql" },
+    ]);
+
+    let observed = hosts.calls.lock().unwrap().len();
+    let refused = throttled.execute(search(1)).await;
+    assert_eq!(refused.errors.len(), 1);
+    assert_eq!(refused.errors[0].message, "Fixture search quota refused");
+    error(public.execute(request(LIST_DOCUMENT,
+        json!({"first":1,"locale":"fr","search":TERM,"page":1,"after":CURSOR}), &fixture.own, own())).await, LIST, "BAD_USER_INPUT");
+    assert_eq!(hosts.calls.lock().unwrap().len(), observed, "rejected search must not call the public reader");
+
+    for scope in [
+        fixture.request(&fixture.own, None, None),
+        fixture.request(&fixture.own, Some(uuid::Uuid::new_v4()), Some("main")),
+        fixture.request(&fixture.own, Some(fixture.own_channel), Some("wrong")),
+    ] {
+        empty(success(public.execute(request(LIST_DOCUMENT,json!({"first":1,"locale":"fr"}),&fixture.own,Some(scope.clone()))).await, LIST));
+        let hidden: Option<WireRecord> = success(public.execute(request(DETAIL_DOCUMENT,json!({"id":catalog.first,"locale":"fr"}),&fixture.own,Some(scope))).await, DETAIL);
+        assert!(hidden.is_none());
+    }
+    empty(success(public.execute(request(LIST_DOCUMENT,json!({"first":1,"locale":"fr"}),
+        &fixture.foreign,Some(fixture.request(&fixture.foreign,Some(fixture.foreign_channel),Some("main"))))).await, LIST));
+    empty(success(denied.execute(browse(None)).await, LIST));
+    error(public.execute(request(LIST_DOCUMENT,json!({"first":1}),&fixture.own,None)).await, LIST, "PERMISSION_DENIED");
+    error(public.execute(request(LIST_DOCUMENT,json!({"first":1}),&fixture.own,
+        Some(fixture.request(&fixture.foreign,Some(fixture.foreign_channel),Some("main"))))).await, LIST, "PERMISSION_DENIED");
+    error(unavailable.execute(browse(None)).await, LIST, "INTERNAL_ERROR");
+    error(public.execute(browse(Some("invalid"))).await, LIST, "BAD_USER_INPUT");
+    assert_eq!(fixture.outbox_count().await, before, "public GraphQL cannot write owner effects");
+}
+
+#[tokio::test]
+async fn generated_fba_public_graphql_contract() {
+    assert_public_contract(setup_test_db().await).await;
+}
+
+#[tokio::test]
+#[ignore = "requires an explicitly disposable RUSTOK_SCAFFOLD_TEST_POSTGRES_URL with CREATE DATABASE"]
+async fn postgres_generated_fba_public_graphql_contract() {
+    let url = std::env::var("RUSTOK_SCAFFOLD_TEST_POSTGRES_URL").expect("set the dedicated test PostgreSQL URL");
+    let name = unique_postgres_database_name("scaffold_fba_public_graphql");
+    with_postgres_database(&url, &name, |fixture| async move {
+        assert_public_contract(fixture.connection()).await;
+        Ok::<_, sea_orm::DbErr>(())
+    }).await.unwrap();
+}

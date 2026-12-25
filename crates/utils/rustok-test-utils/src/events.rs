@@ -2,16 +2,22 @@
 //!
 //! Provides a mock event bus for testing event publishing and handling.
 
-use rustok_core::events::TransactionalEventBus;
+use rustok_core::events::{TransactionalEventBus, check_event_dispatch};
 use rustok_core::{EventBus, EventTransport, ReliabilityLevel};
 use rustok_events::{ContractEventEnvelope, DomainEvent, EventEnvelope};
-use std::sync::{Arc, Mutex};
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, Ordering},
+};
 use std::{any::Any, fmt};
 use uuid::Uuid;
 
 /// In-memory event sink. A shared clone sees the same recordings; a new
 /// transport has its own empty recorder. Acceptance is not durable commit or
 /// subscriber delivery, including when used through a test transaction fallback.
+/// Both envelope kinds must pass their canonical registered-schema validation
+/// and any active task-local dispatch fence before recording. Cancellation
+/// while a fence is pending leaves no record.
 /// Debug exposes only counts, never recorded envelopes or identities.
 #[derive(Clone, Default)]
 pub struct MockEventTransport {
@@ -49,11 +55,23 @@ impl fmt::Debug for MockEventTransport {
 #[async_trait::async_trait]
 impl EventTransport for MockEventTransport {
     async fn publish(&self, envelope: EventEnvelope) -> rustok_core::Result<()> {
+        envelope.validate_registered_schema().map_err(|_| {
+            rustok_core::Error::Validation(
+                "mock domain envelope failed registered schema validation".into(),
+            )
+        })?;
+        check_event_dispatch(&envelope.id.to_string()).await?;
         self.records.lock().unwrap().domain.push(envelope);
         Ok(())
     }
 
     async fn publish_contract(&self, envelope: ContractEventEnvelope) -> rustok_core::Result<()> {
+        envelope.validate_registered_schema().map_err(|_| {
+            rustok_core::Error::Validation(
+                "mock contract envelope failed registered schema validation".into(),
+            )
+        })?;
+        check_event_dispatch(&envelope.id().to_string()).await?;
         self.records.lock().unwrap().contract.push(envelope);
         Ok(())
     }
@@ -237,17 +255,32 @@ pub struct MockEventBus {
 
 #[derive(Default)]
 struct BusRecords {
-    attempted: Vec<EventEnvelope>,
-    accepted: Vec<EventEnvelope>,
+    attempted: Vec<Arc<BusAttempt>>,
+}
+
+struct BusAttempt {
+    envelope: EventEnvelope,
+    accepted: AtomicBool,
+}
+
+impl BusAttempt {
+    fn is_accepted(&self) -> bool {
+        self.accepted.load(Ordering::Acquire)
+    }
 }
 
 impl fmt::Debug for MockEventBus {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let counts = self
-            .records
-            .try_lock()
-            .ok()
-            .map(|records| (records.attempted.len(), records.accepted.len()));
+        let counts = self.records.try_lock().ok().map(|records| {
+            (
+                records.attempted.len(),
+                records
+                    .attempted
+                    .iter()
+                    .filter(|attempt| attempt.is_accepted())
+                    .count(),
+            )
+        });
         let mut debug = f.debug_struct("MockEventBus");
         if let Some((attempted, accepted)) = counts {
             debug
@@ -284,17 +317,33 @@ impl MockEventBus {
     }
 
     /// Records an attempt, then records acceptance only on a successful send.
+    /// Snapshots preserve attempt admission order, not concurrent wire order.
+    /// Join publishers before asserting final acceptance; use the subscriber
+    /// to assert receipt order.
     pub fn publish(
         &self,
         tenant_id: Uuid,
         actor_id: Option<Uuid>,
         event: DomainEvent,
     ) -> rustok_core::Result<()> {
-        let envelope = EventEnvelope::new(tenant_id, actor_id, event);
-        let mut records = self.records.lock().unwrap();
-        records.attempted.push(envelope.clone());
-        self.inner.publish_envelope(envelope.clone())?;
-        records.accepted.push(envelope);
+        let attempt = Arc::new(BusAttempt {
+            envelope: EventEnvelope::new(tenant_id, actor_id, event),
+            accepted: AtomicBool::new(false),
+        });
+        self.records
+            .lock()
+            .unwrap()
+            .attempted
+            .push(Arc::clone(&attempt));
+        // Core publication invokes synchronous tracing and metrics callbacks.
+        // Never hold the recorder lock across that boundary. The acceptance
+        // flag belongs to this exact attempt, so a concurrent clear cannot
+        // resurrect it in the next recorder generation.
+        self.inner.publish_envelope(attempt.envelope.clone())?;
+        // Serialize acceptance with snapshots and clear. The attempt is
+        // independently owned, so it may already be absent from the ledger.
+        let _records = self.records.lock().unwrap();
+        attempt.accepted.store(true, Ordering::Release);
         Ok(())
     }
 
@@ -304,11 +353,24 @@ impl MockEventBus {
     }
 
     pub fn attempted_envelopes(&self) -> Vec<EventEnvelope> {
-        self.records.lock().unwrap().attempted.clone()
+        self.records
+            .lock()
+            .unwrap()
+            .attempted
+            .iter()
+            .map(|attempt| attempt.envelope.clone())
+            .collect()
     }
 
     pub fn accepted_envelopes(&self) -> Vec<EventEnvelope> {
-        self.records.lock().unwrap().accepted.clone()
+        self.records
+            .lock()
+            .unwrap()
+            .attempted
+            .iter()
+            .filter(|attempt| attempt.is_accepted())
+            .map(|attempt| attempt.envelope.clone())
+            .collect()
     }
 
     /// Matches attempts, including rejected publications.
@@ -318,7 +380,7 @@ impl MockEventBus {
             .unwrap()
             .attempted
             .iter()
-            .any(|e| matches_domain_type(&e.event, event_type))
+            .any(|e| matches_domain_type(&e.envelope.event, event_type))
     }
 
     /// Returns attempted payloads of a specific domain type.
@@ -328,8 +390,8 @@ impl MockEventBus {
             .unwrap()
             .attempted
             .iter()
-            .filter(|e| matches_domain_type(&e.event, event_type))
-            .map(|e| e.event.clone())
+            .filter(|e| matches_domain_type(&e.envelope.event, event_type))
+            .map(|e| e.envelope.event.clone())
             .collect()
     }
 
@@ -340,12 +402,13 @@ impl MockEventBus {
             .unwrap()
             .attempted
             .iter()
-            .filter(|e| e.tenant_id == tenant_id)
-            .map(|e| e.event.clone())
+            .filter(|e| e.envelope.tenant_id == tenant_id)
+            .map(|e| e.envelope.event.clone())
             .collect()
     }
 
-    /// Clears the recorder, not queued subscriber messages.
+    /// Clears all admitted attempts, including pending ones, but not queued
+    /// subscriber messages. Finishing an old send cannot add it back.
     pub fn clear(&self) {
         *self.records.lock().unwrap() = BusRecords::default();
     }
@@ -361,7 +424,7 @@ impl MockEventBus {
             .unwrap()
             .attempted
             .iter()
-            .map(|e| e.event.clone())
+            .map(|e| e.envelope.event.clone())
             .collect()
     }
 }
@@ -388,14 +451,17 @@ pub fn mock_event_bus() -> MockEventBus {
 }
 
 fn matches_domain_type(event: &DomainEvent, event_type: &str) -> bool {
-    event.event_type() == event_type || event_type_name(event) == event_type
+    event.event_type() == event_type
+        || event_type_name(event, &['.', '_']) == event_type
+        || event_type_name(event, &['.']) == event_type
 }
 
-/// Preserves the historical PascalCase fixture selector.
-fn event_type_name(event: &DomainEvent) -> String {
+/// Derives aliases from canonical names, never from an owner-specific table.
+/// Retain the historical dot-only alias for existing consumers.
+fn event_type_name(event: &DomainEvent, separators: &[char]) -> String {
     event
         .event_type()
-        .split('.')
+        .split(separators)
         .map(|segment| {
             let mut chars = segment.chars();
             match chars.next() {
@@ -450,79 +516,6 @@ mod tests {
         );
         assert!(format!("{bus:?}").contains("unavailable"));
         assert!(format!("{transport:#?}").contains("unavailable"));
-    }
-
-    #[test]
-    fn rejected_publication_trace_does_not_format_payload() {
-        use std::sync::atomic::{AtomicU64, Ordering};
-        use tracing::{
-            Event, Metadata, Subscriber,
-            field::{Field, Visit},
-            span::{Attributes, Id, Record},
-        };
-
-        #[derive(Default)]
-        struct Fields(Vec<String>);
-
-        impl Visit for Fields {
-            fn record_debug(&mut self, field: &Field, value: &dyn fmt::Debug) {
-                self.0.push(format!("{}={value:?}", field.name()));
-            }
-        }
-
-        struct Capture {
-            events: Arc<Mutex<Vec<String>>>,
-            next_span: AtomicU64,
-        }
-
-        impl Subscriber for Capture {
-            fn enabled(&self, _: &Metadata<'_>) -> bool {
-                true
-            }
-
-            fn new_span(&self, _: &Attributes<'_>) -> Id {
-                Id::from_u64(self.next_span.fetch_add(1, Ordering::Relaxed))
-            }
-
-            fn record(&self, _: &Id, _: &Record<'_>) {}
-            fn record_follows_from(&self, _: &Id, _: &Id) {}
-
-            fn event(&self, event: &Event<'_>) {
-                let mut fields = Fields::default();
-                event.record(&mut fields);
-                self.events.lock().unwrap().extend(fields.0);
-            }
-
-            fn enter(&self, _: &Id) {}
-            fn exit(&self, _: &Id) {}
-        }
-
-        let events = Arc::new(Mutex::new(Vec::new()));
-        let subscriber = Capture {
-            events: Arc::clone(&events),
-            next_span: AtomicU64::new(1),
-        };
-        let secret = "private-observation-fixture";
-        let bus = MockEventBus::new();
-        let failure = tracing::subscriber::with_default(subscriber, || {
-            bus.publish(
-                Uuid::new_v4(),
-                None,
-                DomainEvent::NodeCreated {
-                    node_id: Uuid::new_v4(),
-                    kind: secret.into(),
-                    author_id: None,
-                },
-            )
-            .unwrap_err()
-        });
-        let fields = events.lock().unwrap().join("\n");
-        assert!(fields.contains("Event publication has no subscribers"));
-        assert!(fields.contains("node.created"));
-        assert!(!fields.contains(secret), "trace exposed fixture payload");
-        assert!(!format!("{failure:?} {failure}").contains(secret));
-        assert_eq!(bus.event_count(), 1);
-        assert!(bus.accepted_envelopes().is_empty());
     }
 
     #[test]

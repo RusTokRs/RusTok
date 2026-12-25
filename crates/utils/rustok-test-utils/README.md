@@ -66,7 +66,10 @@ Enable `translation` only for a fixture testing the public
 profiles activate the Translation target contract. The caller provides
 its own resource identities, journal and patch-validation responses.
 The caller defines its own key purposes and document format. Defaults reject
-unsupported transaction writes. The mock reports `InMemory`, never Outbox or
+unsupported transaction writes. The mock transport additionally validates
+both envelope kinds through the registered schema and any active dispatch
+fence before recording; malformed, rejected or cancelled admission is not
+accepted evidence. The mock reports `InMemory`, never Outbox or
 a transactional writer.
 Recorder `Debug` reports counts only, without
 payloads, tenant/actor/event IDs or blocking on the recorder lock; use

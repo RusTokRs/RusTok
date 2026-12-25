@@ -86,6 +86,8 @@ pub(super) fn render(options: &ScaffoldOptions, module: &str) -> Vec<(PathBuf, S
                 .then_some([
                     ("src/graphql/mod.rs", include_str!("fba/storefront.rs.in")),
                     ("tests/record/public_policy.rs", include_str!("persistence/tests/public_policy.rs.in")),
+                    ("tests/record/fba_public_fixture.rs", include_str!("fba/public_fixture.rs.in")),
+                    ("tests/fba_public_graphql.rs", include_str!("fba/public_api_tests.rs.in")),
                     (
                         "src/services/record/public_list.rs",
                         include_str!("fba/storefront_reader.rs.in"),

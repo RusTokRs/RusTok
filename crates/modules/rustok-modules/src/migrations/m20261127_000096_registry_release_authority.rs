@@ -140,7 +140,8 @@ mod tests {
             id TEXT PRIMARY KEY, slug TEXT NOT NULL, version TEXT NOT NULL,
             status TEXT NOT NULL, checksum_sha256 TEXT, metadata TEXT,
             UNIQUE (slug, version)
-         )";
+         );
+         CREATE TABLE registry_module_release_artifacts (release_id TEXT PRIMARY KEY, artifact JSON NOT NULL)";
 
     fn release() -> ArtifactReleaseRef {
         ArtifactReleaseRef {

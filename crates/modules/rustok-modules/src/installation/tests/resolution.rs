@@ -1752,3 +1752,670 @@ async fn selection_dependency_denies_quarantine_after_admission() {
     ));
     assert_selection_status(&db, root, "admitted", 1).await;
 }
+
+#[tokio::test]
+async fn selection_dependency_tenant_intent_preserves_transitive_graph_and_replay() {
+    let (db, owner, tenant_id) = dependency_review_fixture().await;
+    let scope = ModuleInstallationScope::Platform;
+    let store = owner.installation();
+    let mut ids = Vec::new();
+    for (slug, digest, dependencies) in [
+        ("intent_leaf", 'a', &[][..]),
+        ("intent_middle", 'b', &["intent_leaf"][..]),
+        ("intent_root", 'c', &["intent_middle"][..]),
+    ] {
+        let id = admit_selection_fixture(
+            &owner,
+            dependency_review_package(slug, digest, dependencies),
+            scope.clone(),
+        )
+        .await;
+        activate_reviewed_fixture(&owner, id, scope.clone(), 1).await;
+        ids.push(id);
+    }
+    let [leaf, middle, root] = ids.as_slice() else {
+        panic!("fixture graph")
+    };
+    let disable = |id| ArtifactTenantDisableRequest {
+        installation_id: id,
+        tenant_id,
+        expected_revision: 1,
+        context: lifecycle_context(Some(tenant_id)),
+        reason: "disable fixture".into(),
+    };
+    let leaf_disable = disable(*leaf);
+    assert!(matches!(
+        store
+            .disable_artifact_for_tenant(leaf_disable.clone())
+            .await,
+        Err(ModuleInstallationError::AdmissionRevisionConflict(_))
+    ));
+    assert_eq!(
+        store
+            .artifact_tenant_lifecycle_snapshot(*leaf, tenant_id)
+            .await
+            .unwrap()
+            .revision,
+        0
+    );
+    let rejected = db.query_one_raw(Statement::from_string(
+        DbBackend::Sqlite,
+        "SELECT (SELECT COUNT(*) FROM module_artifact_tenant_lifecycle_operations) AS operations, (SELECT COUNT(*) FROM sys_events WHERE event_type = 'module.artifact.tenant_disabled') AS events",
+    )).await.unwrap().unwrap();
+    assert_eq!(rejected.try_get::<i64>("", "operations").unwrap(), 0);
+    assert_eq!(rejected.try_get::<i64>("", "events").unwrap(), 0);
+    let root_disable = disable(*root);
+    let root_disabled = store
+        .disable_artifact_for_tenant(root_disable.clone())
+        .await
+        .unwrap();
+    // The still-enabled middle independently protects the leaf.
+    assert!(
+        store
+            .disable_artifact_for_tenant(leaf_disable.clone())
+            .await
+            .is_err()
+    );
+    let middle_disabled = store
+        .disable_artifact_for_tenant(disable(*middle))
+        .await
+        .unwrap();
+    let leaf_disabled = store
+        .disable_artifact_for_tenant(leaf_disable.clone())
+        .await
+        .unwrap();
+
+    let enable = |installation_id, expected_revision| ArtifactTenantEnableRequest {
+        installation_id,
+        tenant_id,
+        expected_revision,
+        context: lifecycle_context(Some(tenant_id)),
+        reason: "enable fixture".into(),
+    };
+    let root_enable = enable(*root, root_disabled.revision);
+    assert!(matches!(
+        store.enable_artifact_for_tenant(root_enable.clone()).await,
+        Err(ModuleInstallationError::AdmissionRevisionConflict(_))
+    ));
+    assert!(
+        !store
+            .artifact_tenant_lifecycle_snapshot(*root, tenant_id)
+            .await
+            .unwrap()
+            .enabled
+    );
+    store
+        .enable_artifact_for_tenant(enable(*leaf, leaf_disabled.revision))
+        .await
+        .unwrap();
+    store
+        .enable_artifact_for_tenant(enable(*middle, middle_disabled.revision))
+        .await
+        .unwrap();
+    let restored = store
+        .enable_artifact_for_tenant(root_enable.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        store.enable_artifact_for_tenant(root_enable).await.unwrap(),
+        restored
+    );
+    assert_eq!(
+        store
+            .disable_artifact_for_tenant(root_disable)
+            .await
+            .unwrap(),
+        root_disabled
+    );
+    assert_eq!(
+        store
+            .disable_artifact_for_tenant(leaf_disable)
+            .await
+            .unwrap(),
+        leaf_disabled
+    );
+    assert!(
+        store
+            .artifact_tenant_lifecycle_snapshot(*leaf, tenant_id)
+            .await
+            .unwrap()
+            .enabled
+    );
+    let committed = db.query_one_raw(Statement::from_string(
+        DbBackend::Sqlite,
+        "SELECT (SELECT COUNT(*) FROM module_artifact_tenant_lifecycle_operations) AS operations, (SELECT COUNT(*) FROM sys_events WHERE event_type = 'module.artifact.tenant_disabled') AS disabled, (SELECT COUNT(*) FROM sys_events WHERE event_type = 'module.artifact.tenant_enabled') AS enabled",
+    )).await.unwrap().unwrap();
+    assert_eq!(committed.try_get::<i64>("", "operations").unwrap(), 6);
+    assert_eq!(committed.try_get::<i64>("", "disabled").unwrap(), 3);
+    assert_eq!(committed.try_get::<i64>("", "enabled").unwrap(), 3);
+    assert_selection_status(&db, *leaf, "active", 2).await;
+    assert_selection_status(&db, *root, "active", 2).await;
+}
+
+#[tokio::test]
+async fn selection_dependency_removal_preserves_exact_tenant_fallback() {
+    let (db, owner, tenant_id) = dependency_review_fixture().await;
+    let platform = ModuleInstallationScope::Platform;
+    let tenant = ModuleInstallationScope::Tenant { tenant_id };
+    let store = owner.installation();
+    let package = dependency_review_package("fallback_leaf", 'a', &[]);
+    let global = admit_selection_fixture(&owner, package.clone(), platform.clone()).await;
+    activate_reviewed_fixture(&owner, global, platform.clone(), 1).await;
+    let local = admit_selection_fixture(&owner, package, tenant.clone()).await;
+    activate_reviewed_fixture(&owner, local, tenant.clone(), 1).await;
+    let parent = admit_selection_fixture(
+        &owner,
+        dependency_review_package("fallback_parent", 'b', &["fallback_leaf"]),
+        tenant.clone(),
+    )
+    .await;
+    activate_reviewed_fixture(&owner, parent, tenant.clone(), 1).await;
+
+    // Removing the local provider can expose an existing byte/manifest-identical
+    // platform provider. The subsequent platform removal cannot strand the tenant.
+    let deactivate =
+        |installation_id, scope: ModuleInstallationScope, tenant_id| ArtifactDeactivationRequest {
+            installation_id,
+            scope,
+            expected_revision: 2,
+            context: lifecycle_context(tenant_id),
+            reason: "remove selection".into(),
+        };
+    // A tenant-local exact provider remains selected when the platform copy
+    // is retired. Do not block unrelated consumers of the same release.
+    let retired = store
+        .deactivate_artifact(deactivate(global, platform.clone(), None))
+        .await
+        .unwrap();
+    let restored =
+        activate_reviewed_fixture(&owner, global, platform.clone(), retired.revision).await;
+    let local_request = deactivate(local, tenant.clone(), Some(tenant_id));
+    let local_result = store
+        .deactivate_artifact(local_request.clone())
+        .await
+        .unwrap();
+    let global_request = ArtifactDeactivationRequest {
+        expected_revision: restored.installation_revision,
+        ..deactivate(global, platform.clone(), None)
+    };
+    assert!(matches!(
+        store.deactivate_artifact(global_request.clone()).await,
+        Err(ModuleInstallationError::AdmissionRevisionConflict(_))
+    ));
+    assert_selection_status(&db, global, "active", restored.installation_revision).await;
+    assert_eq!(
+        store.deactivate_artifact(local_request).await.unwrap(),
+        local_result
+    );
+    // Uninstalling the inactive local installation does not remove the exact
+    // active platform fallback. It is not a rollback predecessor.
+    let uninstall = ArtifactUninstallRequest {
+        installation_id: local,
+        scope: tenant.clone(),
+        expected_revision: local_result.revision,
+        context: lifecycle_context(Some(tenant_id)),
+        reason: "remove inactive selection".into(),
+    };
+    let removed = store.uninstall_artifact(uninstall.clone()).await.unwrap();
+    assert_eq!(store.uninstall_artifact(uninstall).await.unwrap(), removed);
+    store
+        .deactivate_artifact(deactivate(parent, tenant, Some(tenant_id)))
+        .await
+        .unwrap();
+    store.deactivate_artifact(global_request).await.unwrap();
+    assert_selection_status(&db, global, "inactive", restored.installation_revision + 1).await;
+}
+
+#[tokio::test]
+async fn selection_dependency_tenant_fallback_must_have_current_outgoing_graph() {
+    let (db, owner, tenant_id) = dependency_review_fixture().await;
+    let platform = ModuleInstallationScope::Platform;
+    let tenant = ModuleInstallationScope::Tenant { tenant_id };
+    let store = owner.installation();
+    let leaf = admit_selection_fixture(
+        &owner,
+        dependency_review_package("reveal_leaf", 'a', &[]),
+        platform.clone(),
+    )
+    .await;
+    activate_reviewed_fixture(&owner, leaf, platform.clone(), 1).await;
+    let fallback = admit_selection_fixture(
+        &owner,
+        dependency_review_package("reveal_root", 'b', &["reveal_leaf"]),
+        platform.clone(),
+    )
+    .await;
+    activate_reviewed_fixture(&owner, fallback, platform, 1).await;
+    let shadow = admit_selection_fixture(
+        &owner,
+        dependency_review_package("reveal_root", 'c', &[]),
+        tenant.clone(),
+    )
+    .await;
+    activate_reviewed_fixture(&owner, shadow, tenant.clone(), 1).await;
+    let disable = |installation_id| ArtifactTenantDisableRequest {
+        installation_id,
+        tenant_id,
+        expected_revision: 1,
+        context: lifecycle_context(Some(tenant_id)),
+        reason: "disable selection".into(),
+    };
+    let disabled = store
+        .disable_artifact_for_tenant(disable(leaf))
+        .await
+        .unwrap();
+    let reveal = disable(shadow);
+    assert!(matches!(
+        store.disable_artifact_for_tenant(reveal.clone()).await,
+        Err(ModuleInstallationError::AdmissionRevisionConflict(_))
+    ));
+    let deactivate = ArtifactDeactivationRequest {
+        installation_id: shadow,
+        scope: tenant,
+        expected_revision: 2,
+        context: lifecycle_context(Some(tenant_id)),
+        reason: "retire shadow".into(),
+    };
+    assert!(matches!(
+        store.deactivate_artifact(deactivate.clone()).await,
+        Err(ModuleInstallationError::AdmissionRevisionConflict(_))
+    ));
+    assert_selection_status(&db, shadow, "active", 2).await;
+    assert_eq!(
+        store
+            .artifact_tenant_lifecycle_snapshot(shadow, tenant_id)
+            .await
+            .unwrap()
+            .revision,
+        0
+    );
+    store
+        .enable_artifact_for_tenant(ArtifactTenantEnableRequest {
+            installation_id: leaf,
+            tenant_id,
+            expected_revision: disabled.revision,
+            context: lifecycle_context(Some(tenant_id)),
+            reason: "restore fallback graph".into(),
+        })
+        .await
+        .unwrap();
+    store.disable_artifact_for_tenant(reveal).await.unwrap();
+    store.deactivate_artifact(deactivate).await.unwrap();
+    assert_selection_status(&db, fallback, "active", 2).await;
+}
+
+#[tokio::test]
+async fn published_admission_binds_exact_oci_and_runtime_payload_before_commit() {
+    let (db, owner, _) = dependency_review_fixture().await;
+    let scope = ModuleInstallationScope::Platform;
+    let package = package(ArtifactPayloadKind::WasmComponent);
+    let descriptor = &package.descriptor;
+    let source_digest = format!("sha256:{}", "f".repeat(64));
+    let evidence = [
+        crate::ModuleMarketplaceEvidenceKind::AuthorSignature,
+        crate::ModuleMarketplaceEvidenceKind::BuildServiceAttestation,
+        crate::ModuleMarketplaceEvidenceKind::Sbom,
+        crate::ModuleMarketplaceEvidenceKind::Provenance,
+        crate::ModuleMarketplaceEvidenceKind::PlatformAdmission,
+        crate::ModuleMarketplaceEvidenceKind::MarketplaceApproval,
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(index, kind)| crate::ModuleMarketplaceEvidenceReference {
+        kind,
+        reference: format!("evidence://published/{index}"),
+        digest: format!(
+            "sha256:{}",
+            char::from(b'a' + index as u8).to_string().repeat(64)
+        ),
+    })
+    .collect();
+    let artifact = crate::ModuleMarketplaceArtifactRelease {
+        registry_id: "local".into(),
+        repository: package.reference.repository.clone(),
+        origin: crate::ModuleMarketplaceArtifactOrigin::PlatformBuilt,
+        runtime_kind: crate::ModuleMarketplaceRuntimeKind::WasmComponent,
+        oci_manifest_digest: package.reference.digest.clone(),
+        payload_digest: descriptor.artifact_digest.clone(),
+        descriptor_digest: crate::canonical_artifact_descriptor_digest(descriptor),
+        source_reference: "source://reviewed".into(),
+        source_digest: source_digest.clone(),
+        evidence,
+    };
+    let lineage = crate::ArtifactSourceLineage {
+        origin: crate::ArtifactOrigin::Marketplace,
+        source_digest: source_digest.clone(),
+        parent_release: None,
+    };
+    // The release publication test exercises the governance writer. Here
+    // isolate its already-published read-side facts, while keeping every
+    // actual installation, dependency, CAS/outbox and lifecycle migration.
+    // SQLite memory fixtures use a single connection.
+    db.execute_unprepared(
+        "CREATE TEMP TABLE registry_module_releases (id TEXT PRIMARY KEY, request_id TEXT, slug TEXT, version TEXT, artifact_origin TEXT, checksum_sha256 TEXT, status TEXT, published_at TEXT);
+         CREATE TEMP TABLE registry_module_release_artifacts (release_id TEXT PRIMARY KEY, request_id TEXT, artifact JSON, descriptor JSON, lineage JSON);
+         CREATE TEMP TABLE registry_publish_platform_admissions (request_id TEXT, registry_id TEXT, registry TEXT, repository TEXT, manifest_digest TEXT, payload_digest TEXT, descriptor_digest TEXT, descriptor JSON, runtime_kind TEXT, media_type TEXT, admission_digest TEXT);
+         CREATE TEMP TABLE registry_release_authority_revisions (slug TEXT, version TEXT, revision INTEGER);"
+    ).await.unwrap();
+    db.execute_raw(Statement::from_sql_and_values(DbBackend::Sqlite,
+        "INSERT INTO registry_module_releases VALUES ('release-1','request-1',?1,?2,'platform_built',?3,'active',CURRENT_TIMESTAMP)",
+        vec![descriptor.slug.clone().into(), descriptor.version.clone().into(), source_digest.trim_start_matches("sha256:").into()],
+    )).await.unwrap();
+    db.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Sqlite,
+        "INSERT INTO registry_module_release_artifacts VALUES ('release-1','request-1',?1,?2,?3)",
+        vec![
+            serde_json::to_string(&artifact).unwrap().into(),
+            serde_json::to_string(descriptor).unwrap().into(),
+            serde_json::to_string(&lineage).unwrap().into(),
+        ],
+    ))
+    .await
+    .unwrap();
+    db.execute_raw(Statement::from_sql_and_values(DbBackend::Sqlite,
+        "INSERT INTO registry_publish_platform_admissions VALUES ('request-1','local',?1,?2,?3,?4,?5,?6,'wasm_component',?7,?8)",
+        vec![package.reference.registry.clone().into(), package.reference.repository.clone().into(),
+             package.reference.digest.clone().into(), artifact.payload_digest.clone().into(),
+             artifact.descriptor_digest.clone().into(), serde_json::to_string(descriptor).unwrap().into(),
+             package.media_type.clone().into(), "e".repeat(64).into()],
+    )).await.unwrap();
+    db.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Sqlite,
+        "INSERT INTO registry_release_authority_revisions VALUES (?1,?2,1)",
+        vec![
+            descriptor.slug.clone().into(),
+            descriptor.version.clone().into(),
+        ],
+    ))
+    .await
+    .unwrap();
+
+    let review = owner
+        .review_published_artifact_dependencies(
+            &descriptor.slug,
+            &descriptor.version,
+            scope.clone(),
+            1,
+            trust_policy(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(review.reference, package.reference);
+    assert_eq!(review.descriptor, *descriptor);
+    assert_eq!(review.payload_media_type, package.media_type);
+    assert_eq!(review.registry_id, "local");
+    assert!(review.dependency_review.dependency_lock.nodes.is_empty());
+    let security = crate::SeaOrmModuleArtifactSecurityResolver::new(db.clone());
+    assert_eq!(
+        security
+            .resolve(&descriptor.release_ref())
+            .await
+            .unwrap()
+            .registry_status,
+        crate::ModuleArtifactRegistryReleaseStatus::Active
+    );
+    let source = crate::ArtifactReleaseRef {
+        digest: source_digest,
+        ..descriptor.release_ref()
+    };
+    assert_eq!(
+        security.resolve(&source).await.unwrap().registry_status,
+        crate::ModuleArtifactRegistryReleaseStatus::Unlisted
+    );
+
+    let command = admission_command(package.reference.clone(), scope.clone());
+    assert!(matches!(
+        admit_reviewed_fixture(&owner, package.clone(), command.clone()).await,
+        Err(ModuleInstallationError::DependencyLock(_))
+    ));
+    let mut reviewed = command;
+    reviewed.dependency_lock = review.dependency_review.dependency_lock;
+    reviewed.dependency_review_digest = Some(review.dependency_review.review_digest);
+    let mut wrong_host = package.clone();
+    wrong_host.reference.registry = "other.example".into();
+    assert!(
+        owner
+            .review_artifact_dependencies(dependency_review_request(&wrong_host, scope.clone()))
+            .await
+            .is_err()
+    );
+    let mut wrong = reviewed.clone();
+    wrong.reference = wrong_host.reference.clone();
+    assert!(matches!(
+        admit_reviewed_fixture(&owner, wrong_host, wrong).await,
+        Err(ModuleInstallationError::DependencyLock(_))
+    ));
+    let mut wrong_manifest = package.clone();
+    wrong_manifest.reference.digest = format!("sha256:{}", "c".repeat(64));
+    assert!(
+        owner
+            .review_artifact_dependencies(dependency_review_request(&wrong_manifest, scope.clone()))
+            .await
+            .is_err()
+    );
+
+    // Yanking and unyanking change the authority revision even if the exact
+    // content is unchanged; an old approved preview is not a new admission.
+    db.execute_unprepared("UPDATE registry_module_releases SET status='yanked'; UPDATE registry_release_authority_revisions SET revision=2").await.unwrap();
+    assert!(
+        owner
+            .review_published_artifact_dependencies(
+                &descriptor.slug,
+                &descriptor.version,
+                scope.clone(),
+                1,
+                trust_policy()
+            )
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        security
+            .resolve(&descriptor.release_ref())
+            .await
+            .unwrap()
+            .registry_status,
+        crate::ModuleArtifactRegistryReleaseStatus::Yanked
+    );
+    assert!(
+        admit_reviewed_fixture(&owner, package.clone(), reviewed.clone())
+            .await
+            .is_err()
+    );
+    db.execute_unprepared("UPDATE registry_module_releases SET status='active'; UPDATE registry_release_authority_revisions SET revision=3").await.unwrap();
+    assert!(matches!(
+        admit_reviewed_fixture(&owner, package.clone(), reviewed.clone()).await,
+        Err(ModuleInstallationError::AdmissionRevisionConflict(_))
+    ));
+    let fresh = owner
+        .review_published_artifact_dependencies(
+            &descriptor.slug,
+            &descriptor.version,
+            scope.clone(),
+            1,
+            trust_policy(),
+        )
+        .await
+        .unwrap();
+    reviewed.dependency_review_digest = Some(fresh.dependency_review.review_digest);
+    let committed = admit_reviewed_fixture(&owner, package.clone(), reviewed.clone())
+        .await
+        .unwrap();
+    assert!(committed.created);
+    db.execute_unprepared("UPDATE registry_module_releases SET status='yanked'; UPDATE registry_release_authority_revisions SET revision=4").await.unwrap();
+    let replay = admit_reviewed_fixture(&owner, package, reviewed)
+        .await
+        .unwrap();
+    assert!(!replay.created);
+    assert_eq!(replay.installation_id, committed.installation_id);
+}
+
+#[derive(Default)]
+struct InitialAdmissionTestAuthorizer {
+    deny_commit: bool,
+    deny_replay: bool,
+    identities: std::sync::atomic::AtomicUsize,
+    authorizations: std::sync::atomic::AtomicUsize,
+}
+
+#[async_trait]
+impl crate::ArtifactInitialAdmissionAuthorizer for InitialAdmissionTestAuthorizer {
+    async fn authorize_identity(
+        &self,
+        _tx: &sea_orm::DatabaseTransaction,
+        scope: &ModuleInstallationScope,
+        context: &crate::ModuleCommandContext,
+    ) -> Result<(), ModuleInstallationError> {
+        assert!(
+            matches!(scope, ModuleInstallationScope::Tenant { tenant_id } if Some(*tenant_id) == context.tenant_id)
+        );
+        self.identities
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(())
+    }
+
+    async fn authorize_admission(
+        &self,
+        _tx: &sea_orm::DatabaseTransaction,
+        _scope: &ModuleInstallationScope,
+        _context: &crate::ModuleCommandContext,
+    ) -> Result<(), ModuleInstallationError> {
+        let n = self
+            .authorizations
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        assert!(self.identities.load(std::sync::atomic::Ordering::SeqCst) > n);
+        if self.deny_replay {
+            return Err(ModuleInstallationError::AdmissionAuthorizationDenied);
+        }
+        Ok(())
+    }
+
+    async fn ensure_authority_at_commit(
+        &self,
+        tx: &sea_orm::DatabaseTransaction,
+        _scope: &ModuleInstallationScope,
+        _context: &crate::ModuleCommandContext,
+    ) -> Result<(), ModuleInstallationError> {
+        let row = tx
+            .query_one_raw(Statement::from_string(
+                DbBackend::Sqlite,
+                "SELECT COUNT(*) AS count FROM module_artifact_admissions",
+            ))
+            .await
+            .unwrap()
+            .unwrap();
+        if self.deny_commit && row.try_get::<i64>("", "count").unwrap() > 0 {
+            return Err(ModuleInstallationError::AdmissionAuthorizationDenied);
+        }
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn artifact_initial_admission_authorizes_commit_and_receipt_without_registry() {
+    let (db, owner, tenant_id) = dependency_review_fixture().await;
+    let scope = ModuleInstallationScope::Tenant { tenant_id };
+    let item = dependency_review_package("authorized_admission", 'a', &[]);
+    let command = reviewed_admission_command(&owner, &item, scope.clone()).await;
+    let receipt_request = crate::ArtifactAdmissionReceiptRequest {
+        scope,
+        context: command.context.clone(),
+        slug: item.descriptor.slug.clone(),
+        version: item.descriptor.version.clone(),
+        request_digest: command.request_digest().unwrap(),
+    };
+    let denied = Arc::new(InitialAdmissionTestAuthorizer {
+        deny_commit: true,
+        ..Default::default()
+    });
+    let result = owner
+        .authorized_artifact_installer(
+            FixtureRegistry(item.clone()),
+            InMemoryArtifactBlobStore::default(),
+            trust_verifier(),
+            trust_policy(),
+            AllowArtifactPermissionRegistrar,
+            denied.clone(),
+        )
+        .admit(command.clone())
+        .await;
+    assert!(matches!(
+        result,
+        Err(ModuleInstallationError::AdmissionAuthorizationDenied)
+    ));
+    assert!(
+        denied
+            .authorizations
+            .load(std::sync::atomic::Ordering::SeqCst)
+            >= 2
+    );
+    let counts = db.query_one_raw(Statement::from_string(DbBackend::Sqlite,
+        "SELECT (SELECT COUNT(*) FROM module_artifact_admissions) AS admitted, (SELECT COUNT(*) FROM module_artifact_admission_commands) AS receipts, (SELECT COUNT(*) FROM sys_events WHERE event_type='module.artifact.admitted') AS events"
+    )).await.unwrap().unwrap();
+    for field in ["admitted", "receipts", "events"] {
+        assert_eq!(counts.try_get::<i64>("", field).unwrap(), 0, "{field}");
+    }
+
+    let allowed = Arc::new(InitialAdmissionTestAuthorizer::default());
+    let committed = owner
+        .authorized_artifact_installer(
+            FixtureRegistry(item),
+            InMemoryArtifactBlobStore::default(),
+            trust_verifier(),
+            trust_policy(),
+            AllowArtifactPermissionRegistrar,
+            allowed.clone(),
+        )
+        .admit(command)
+        .await
+        .unwrap();
+    assert!(committed.created);
+    assert!(matches!(
+        owner
+            .replay_published_artifact_admission(
+                receipt_request.clone(),
+                AllowArtifactPermissionRegistrar,
+                Arc::new(InitialAdmissionTestAuthorizer {
+                    deny_replay: true,
+                    ..Default::default()
+                }),
+            )
+            .await,
+        Err(ModuleInstallationError::AdmissionAuthorizationDenied)
+    ));
+    let mut wrong = receipt_request.clone();
+    wrong.slug = "other_module".into();
+    assert!(matches!(
+        owner
+            .replay_published_artifact_admission(
+                wrong,
+                AllowArtifactPermissionRegistrar,
+                allowed.clone()
+            )
+            .await,
+        Err(ModuleInstallationError::AdmissionRevisionConflict(_))
+    ));
+    let mut wrong = receipt_request.clone();
+    wrong.request_digest = format!("sha256:{}", "e".repeat(64));
+    assert!(matches!(
+        owner
+            .replay_published_artifact_admission(
+                wrong,
+                AllowArtifactPermissionRegistrar,
+                allowed.clone()
+            )
+            .await,
+        Err(ModuleInstallationError::AdmissionRevisionConflict(_))
+    ));
+    let result = owner
+        .replay_published_artifact_admission(
+            receipt_request,
+            AllowArtifactPermissionRegistrar,
+            allowed,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(result.installation_id, committed.installation_id);
+    assert!(!result.created);
+}

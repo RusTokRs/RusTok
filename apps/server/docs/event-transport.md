@@ -1,5 +1,12 @@
 # Event delivery in `apps/server`
 
+Host bootstrap and request/provider publisher resolution explicitly construct
+`TransactionalEventBus::new_strict` from the admitted Events transport.
+Cargo's dev-only fallback feature cannot make those publishers accept a
+nontransactional owner write. The selected transport, registry-only precedence,
+read-only refusal before admission, and explicit outside-transaction
+publication remain unchanged.
+
 ## Purpose
 
 Events is the single required platform delivery capability. Domain publishers

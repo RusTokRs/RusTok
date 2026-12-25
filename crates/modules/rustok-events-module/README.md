@@ -15,6 +15,10 @@ one admitted route, not parallel publication pipelines.
 - Preserve the dependency direction when `rustok-core` consumes event
   contracts.
 - Resolve the admitted transactional publisher and expose route-specific diagnostics.
+  Database publisher resolution constructs a strict Core bus even when the
+  dependency graph includes test fallback. The runtime publisher preserves
+  an already selected host writer; otherwise it uses the same strict database
+  resolver. Outbox and Iggy admission rules remain unchanged.
 - Expose committed SQL intake and durable consumer acknowledgement through the selected delivery backend.
 - Own physical DLQ observer configuration, profile admission and read-only scanning for the historical Iggy route.
 - Own Iggy connector open/close operations. The serving host resolves settings

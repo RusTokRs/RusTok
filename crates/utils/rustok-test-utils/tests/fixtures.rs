@@ -282,3 +282,174 @@ fn actor_permissions_are_request_snapshots_not_ambient_grants() {
             .contains(&permission)
     );
 }
+
+#[test]
+fn result_assertions_do_not_format_payloads_and_preserve_types() {
+    use rustok_test_utils::{assert_err, assert_ok};
+
+    struct Opaque(u32);
+    let value = assert_ok!(Ok::<_, Opaque>(Opaque(17)));
+    assert_eq!(value.0, 17);
+    let error = assert_err!(Err::<Opaque, _>(Opaque(23)));
+    assert_eq!(error.0, 23);
+
+    let failures = [
+        std::panic::catch_unwind(|| {
+            assert_ok!(Err::<(), _>("SYNTHETIC_SECRET"));
+        }),
+        std::panic::catch_unwind(|| {
+            assert_err!(Ok::<_, ()>("SYNTHETIC_SECRET"));
+        }),
+    ];
+    for failure in failures {
+        let payload = failure.unwrap_err();
+        let message = payload
+            .downcast_ref::<&str>()
+            .copied()
+            .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+            .expect("static assertion failure");
+        assert!(message.contains("Expected"));
+        assert!(!message.contains("SYNTHETIC_SECRET"));
+    }
+}
+
+#[test]
+fn generated_identity_suffixes_preserve_full_uuid_randomness() {
+    use rustok_test_utils::{fixtures::TenantFixture, unique_email, unique_slug};
+
+    // A shape check, not a probabilistic collision test: truncation to the
+    // former eight hexadecimal digits must fail deterministically.
+    let email = unique_email();
+    let email_suffix = email
+        .strip_prefix("test-")
+        .unwrap()
+        .strip_suffix("@example.com")
+        .unwrap();
+    let slug = unique_slug("independent");
+    let slug_suffix = slug.strip_prefix("independent-").unwrap();
+    let tenant = TenantFixture::new().build();
+    let tenant_suffix = tenant.slug.strip_prefix("tenant-").unwrap();
+    for suffix in [email_suffix, slug_suffix, tenant_suffix] {
+        assert_eq!(suffix.len(), 32);
+        assert_eq!(Uuid::parse_str(suffix).unwrap().get_version_num(), 4);
+    }
+    assert_eq!(Uuid::parse_str(tenant_suffix).unwrap(), tenant.id);
+}
+
+#[test]
+fn fixture_debug_and_serializer_failure_do_not_disclose_caller_values() {
+    use rustok_test_utils::{
+        fixtures::{TenantFixture, UserFixture},
+        json_payload,
+    };
+    use serde::{Serialize, Serializer};
+
+    let user = UserFixture::new()
+        .with_email("SYNTHETIC_SECRET@example.test")
+        .with_status("SYNTHETIC_SECRET")
+        .build();
+    let tenant = TenantFixture::new()
+        .with_name("SYNTHETIC_SECRET")
+        .with_slug("SYNTHETIC_SECRET")
+        .with_settings(serde_json::json!({"nested":{"key":"SYNTHETIC_SECRET"}}))
+        .build();
+    for diagnostic in [
+        format!("{user:?}"),
+        format!("{user:#?}"),
+        format!("{tenant:?}"),
+        format!("{tenant:#?}"),
+    ] {
+        assert!(!diagnostic.contains("SYNTHETIC_SECRET"));
+        assert!(!diagnostic.contains(&user.id.to_string()));
+        assert!(!diagnostic.contains(&tenant.id.to_string()));
+    }
+    assert_eq!(user.created_at, user.updated_at);
+    assert_eq!(tenant.created_at, tenant.updated_at);
+    assert_eq!(user.email, "SYNTHETIC_SECRET@example.test");
+    assert_eq!(tenant.settings["nested"]["key"], "SYNTHETIC_SECRET");
+
+    struct BadSerializer;
+    impl Serialize for BadSerializer {
+        fn serialize<S: Serializer>(&self, _: S) -> Result<S::Ok, S::Error> {
+            Err(serde::ser::Error::custom("SYNTHETIC_SECRET"))
+        }
+    }
+    let panic = std::panic::catch_unwind(|| json_payload(BadSerializer)).unwrap_err();
+    let message = panic
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| panic.downcast_ref::<String>().map(String::as_str))
+        .unwrap();
+    assert_eq!(message, "Failed to serialize to JSON");
+}
+
+#[tokio::test]
+#[should_panic(expected = "At least one role must be selected")]
+async fn empty_role_matrix_is_not_a_successful_test() {
+    rustok_test_utils::with_roles(&[], |_| std::future::ready(())).await;
+}
+
+#[tokio::test]
+async fn role_matrix_builds_independent_authenticated_actors() {
+    use std::cell::RefCell;
+    let seen = RefCell::new(Vec::new());
+    rustok_test_utils::with_roles(&[UserRole::Admin, UserRole::Customer], |ctx| {
+        seen.borrow_mut()
+            .push((ctx.role, ctx.actor_kind, ctx.user_id.unwrap()));
+        std::future::ready(())
+    })
+    .await;
+    let seen = seen.into_inner();
+    assert_eq!(seen.len(), 2);
+    assert_eq!(seen[0].0, UserRole::Admin);
+    assert_eq!(seen[1].0, UserRole::Customer);
+    assert_eq!(seen[0].1, rustok_core::SecurityActorKind::User);
+    assert_eq!(seen[1].1, rustok_core::SecurityActorKind::User);
+    assert_ne!(seen[0].2, seen[1].2);
+}
+
+#[tokio::test]
+#[should_panic(expected = "Timeout waiting for condition")]
+async fn initial_predicate_cannot_return_success_after_nonzero_deadline() {
+    use std::time::Duration;
+    rustok_test_utils::wait_for(
+        || {
+            // Deliberately exercise a blocking predicate, not normal polling.
+            std::thread::sleep(Duration::from_millis(20));
+            true
+        },
+        Duration::from_millis(1),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn later_predicate_cannot_return_success_after_deadline() {
+    use std::{
+        sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        },
+        time::Duration,
+    };
+    let calls = Arc::new(AtomicUsize::new(0));
+    let worker_calls = Arc::clone(&calls);
+    let task = tokio::spawn(async move {
+        rustok_test_utils::wait_for(
+            || {
+                if worker_calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                    return false;
+                }
+                // Deliberately exceed a generous real deadline inside evaluation.
+                std::thread::sleep(Duration::from_millis(550));
+                true
+            },
+            Duration::from_millis(500),
+        )
+        .await;
+    });
+    let error = task.await.unwrap_err();
+    assert!(error.is_panic());
+    // A missed scheduler wake alone cannot satisfy this negative control.
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+}

@@ -1642,7 +1642,7 @@ separate cutover work.
   consumer in the public boundary workflow; test both strict constructors
   in a feature-unified graph and the non-durable constructor positive
   witness. Retain the six external Cargo profile checks.
-- [ ] Record exact public/owner CI evidence, including targeted representative
+- [x] Record exact public/owner CI evidence, including targeted representative
   cases for the migrated Commerce, Commerce Admin, Distribution, Payment,
   Pricing, Pricing Admin, Product and Migrations consumers. Order and Pages
   are included in the existing owner profile. Host source paths and all
@@ -1668,8 +1668,8 @@ the two Pricing Admin fixture dependencies, and select the Ecommerce
 owner runtime features solely through Migrations dev dependencies.
 The fixture also explicitly composes the current Order native Flex
 runtime instead of a bare service. No shared test-utility dependency
-or normal runtime graph is widened. The final checkbox remains open
-pending the focused retry.
+or normal runtime graph is widened. That initial run left the final checkbox
+open pending the focused retry.
 Initial workflow quality and ruleset checks passed; repository-wide
 [formatting](https://github.com/RusTokRs/RusTok/actions/runs/51767256395)
 failed only on unrelated concurrent `rustok-modules/src/settings.rs`
@@ -1690,11 +1690,35 @@ inventory now explicitly excludes that published PostgreSQL-only step.
 The selected Order lifecycle case instead uses the production checkout
 composition in a uniquely owned PostgreSQL database, with actual tenant
 and customer rows and the step runner; no migration DDL is changed.
-The final verification remains pending the retry; the other SQLite service
-smokes are not claimed. Base `9a738486497267f9f71ed68f99ccec5b19b70849`:
+At that revision, final verification remained pending the retry; the other
+SQLite service smokes are not claimed. Base `9a738486497267f9f71ed68f99ccec5b19b70849`:
 pinned scoped rustfmt, locked no-deps metadata, the architecture guard,
 seven Python guard regressions, remediation gates and workflow YAML/shell
 syntax passed. No local Rust tests were run.
+
+The [final exact retry 51771612276](https://github.com/RusTokRs/RusTok/actions/runs/51771612276)
+on `6e4ce4b0cd955755230b5df6b9b5839fc38551c3` passed all eight
+representative cases (Commerce, Commerce Admin SSR, Distribution, Payment,
+Pricing, Pricing Admin SSR, Product, and Migrations), each with exactly
+one passed, zero failed, and zero ignored. All eight passed the runtime
+graph rejection and explicit dev feature checks before executing the selected
+test. The Migrations [PostgreSQL job](https://github.com/RusTokRs/RusTok/actions/runs/51771612276/job/160050059406)
+applied the real checkout composition on its isolated database and executed
+the complete Order lifecycle with `--exact --ignored` (one passed, zero
+failed, zero ignored, nine filtered out). The active Commerce Admin SSR
+job executed one actual lifecycle test. Workflow Quality
+[passed](https://github.com/RusTokRs/RusTok/actions/runs/51771612020);
+the separate repository-wide [formatting](https://github.com/RusTokRs/RusTok/actions/runs/51771612155)
+and [ruleset](https://github.com/RusTokRs/RusTok/actions/runs/51771612067)
+runs were cancelled (not success evidence). Scoped pinned formatting and
+the earlier exact public checks remain verified.
+
+Final scoped evidence: 126 public Rust cases + 11 owner event invocations
++ 8 representative cases = 145 successful test invocations across the
+three identified revisions/runs, with no failures or ignored tests in those
+successful runs. Earlier partial consumer runs are historical evidence and
+are not counted again. All eight representative runtime graph guards passed.
+No full host, nonselected owner/SQLite, or local Rust suites are claimed.
 
 This removes hidden fallback from the public utility while preserving the
 behavior of explicitly migrated older tests. It does not claim global
@@ -1712,6 +1736,288 @@ inventory passed. The latter identified twelve explicit dev-only feature
 consumers after correcting the Commerce Admin manifest. No local Rust
 test was executed; exact runtime evidence is reserved for GitHub Actions.
 
+### Strict composed runtime event writers (2026-12-25)
+
+The public test utility is already strict. The remaining Core constructor
+migration proceeds in vertical slices, starting at the production host and
+Events database publisher boundary. The user-facing test utility remains
+owner-neutral; no dependency or public utility API is added.
+
+- [x] Inventory direct host and Events publisher construction, including the
+  function-item `map(TransactionalEventBus::new)` in host request/provider
+  resolution. Make bootstrap, registry/full-host accessor and the selected
+  database publisher explicitly strict. Keep the admitted transport, existing
+  read-only behavior, profile checks and outside-transaction publish semantics.
+- [x] Add an actual mixed-feature host accessor regression covering standalone
+  and full graph selection, typed rejection without recording, explicit
+  non-durable positive witness and outside-transaction delivery. Update the
+  bootstrap ordering guard. Exercise the real database publisher and runtime
+  resolver against the owner Outbox schema with commit/rollback evidence.
+- [x] Confirm exact host and Events owner CI in both scoped feature profiles.
+  Core's remaining historical direct test transport consumers are a separate
+  cutover; do not claim global constructor cleanup yet.
+
+Base `dddc212c28433eaf524aa6a944959705a16deff4`, refreshed
+`6a4ab073bab48ccadad23a3885153f6fc6dbbbf6` with no affected paths changed.
+Pinned scoped rustfmt, locked workspace no-deps metadata, seven Python
+architecture regressions, dependency and remediation gates, Events host
+storage/admission boundary, workflow YAML/Bash syntax and diff checks passed.
+No local Rust tests were executed; exact runtime evidence is reserved for CI.
+
+The [first composed writer run 51777145564](https://github.com/RusTokRs/RusTok/actions/runs/51777145564)
+on `18cf560b18af0c1234e73daefd193dc94a82dda0` passed both Events
+database publisher invocations (one passed, zero failed, zero ignored in each
+feature profile), workflow quality, repository ruleset and formatting.
+The minimal server job failed before running either host test: twelve strict
+compiler diagnostics identified Flex write-only definitions and Category
+authority imported/compiled without their owning features. Align those
+imports, write admission functions, Category runtime parameters and GraphQL
+composition with `mod-flex` and `mod-taxonomy`. Core-only User custom-field
+reads remain available, while optional Category read/write/delete composition
+is retained only in its owner graph. No lint suppression, dependency changes,
+or owner selection changes. Retry the original exact host tests and compile
+the selected Flex + Taxonomy host with warnings denied to cover the opposite
+feature boundary. Base `8a62b2ab21e80ee9ee9182c6e170a35ff19ac6f6`:
+pinned scoped formatting, locked no-deps metadata, seven Python architecture
+regressions, dependency and remediation gate, Category Flex donor source
+contract, Events host storage/admission source contract, and workflow YAML
+and Bash syntax passed. No local Rust tests were run.
+
+The [second composed writer run 51779297214](https://github.com/RusTokRs/RusTok/actions/runs/51779297214)
+on `6fede777c64ab30fa29319201bc47a1622cadbc0` passed both Events
+publisher invocations (one passed, zero failed, zero ignored in each profile)
+and the strict `mod-flex,mod-taxonomy` host library build. The minimal host
+now reports only one remaining compiler diagnostic: `TransactionTrait`
+was still imported even though its sole `DatabaseConnection::begin` caller
+was gated with the Flex write adapter. Gate that import alongside
+`ActiveModelTrait` in `34a4fd20fbad8d8b835774eb3f84b229ac6f354c`.
+No lint setting, dependency, tested behavior, or admission contract changes.
+That revision left final verification open pending the exact retry.
+
+The [final composed writer retry 51780830841](https://github.com/RusTokRs/RusTok/actions/runs/51780830841)
+on `34a4fd20fbad8d8b835774eb3f84b229ac6f354c` passed all three exact
+jobs. The [minimal host](https://github.com/RusTokRs/RusTok/actions/runs/51780830841/job/160079655406)
+executed `runtime_writer_is_strict_in_feature_unified_test_graph` and
+`configured_event_runtime_is_published_before_dispatcher_startup` (each
+one passed, zero failed, zero ignored; six filtered out). The normal/build
+graph rejects test fallback and the dev graph admits it explicitly; the
+runtime test proves the positive non-durable witness, both strict selected
+writer routes, no recorded event on rejection and explicit publication
+outside a transaction. The [Events owner job](https://github.com/RusTokRs/RusTok/actions/runs/51780830841/job/160079655854)
+executed the database publisher commit/rollback case once per profile
+(`outbox-publisher` and explicit mixed Core fallback), each one passed,
+zero failed, zero ignored; fourteen filtered out. The normal Events graph
+and mixed feature selection guards passed. The [Flex/Taxonomy host](https://github.com/RusTokRs/RusTok/actions/runs/51780830841/job/160079655755)
+compiled with `--no-default-features --features mod-flex,mod-taxonomy --lib`
+and warnings denied. Repository-wide [formatting](https://github.com/RusTokRs/RusTok/actions/runs/51780830675)
+and [Category Flex source contract](https://github.com/RusTokRs/RusTok/actions/runs/51780830692)
+passed; the separate [ruleset run](https://github.com/RusTokRs/RusTok/actions/runs/51780830679)
+was cancelled, and the Category Rust/PostgreSQL jobs were skipped by their
+own schedule gates. Earlier workflow quality and ruleset success remains
+historical evidence. Four exact Rust invocations and one targeted compilation
+passed in the final retry, with no failure, ignored or zero-match case.
+No full host suite, Iggy integration suite, or unselected owner tests claimed.
+
+## Adversarial public SDK correctness review (2026-12-25)
+
+The user requested deeper behavioral verification, not new stock-module
+fixtures. Reopen the public surface in scoped slices. Prior exact delivery
+evidence is historical; passing existing tests is not a global defect-free
+claim. Check failure/admission, boundaries, resource and concurrency
+ownership, false-success controls, redaction and independent consumer usage.
+
+### Slice A: malformed response, identity and call recorder failures
+
+- [x] Inspect all direct consumers of public result assertions, UUID slug/email
+  helpers, GraphqlCheck and ExpectedCalls. Fix the four source-confirmed
+  defects: raw Debug of failed assertion values, truncated 32-bit random
+  suffix collision risk, malformed GraphQL success (empty error lists,
+  null data without errors and invalid metadata), and escaped/poisoned call
+  recorder behavior following panic or failed teardown.
+- [x] Add deterministic negative controls and real concurrent calls: full UUID
+  shape (not a probabilistic collision run), opaque typed values and redacted
+  failed macros, malformed versus valid partial/error-only envelopes, closure
+  on unwind, typed poison refusal, non-poisoning teardown, and exactly one
+  response consumed by eight simultaneous callers.
+- [x] Verify the exact new shared/public cases, six independent profiles and
+  selected existing GraphQL (Blog), typed-port (Digital Keys) and slug
+  (Commerce) owner cases through scoped GitHub Actions. No workspace suite.
+
+Base `2cc26c5cf30c0eace50e34ff5b98a54e5aa4c7ad`, refreshed
+`83c7ee5341c8e148d38b9e2aca90cb6302541948` with no affected paths changed:
+pinned scoped
+rustfmt, locked no-deps metadata, seven Python architecture regressions,
+dependency and remediation guards, diff, YAML and Bash syntax passed.
+The GraphQL structural contract follows the
+[September 2025 specification](https://spec.graphql.org/September2025/#sec-Response).
+No local Rust test is claimed; the seven new public regressions and real
+consumer compatibility required exact CI evidence.
+
+Exact [public run 51785861120](https://github.com/RusTokRs/RusTok/actions/runs/51785861120)
+on `8a597c6e3a684a2c4dd94077e480297511887c96` passed **134** Rust
+invocations, zero failed or ignored, including all seven new regressions
+and the repeated GraphQL case in the Axum profile, six independent
+Cargo profiles, seven Python architecture cases, feature/isolation
+checks, formatting and all-feature Clippy. The [selected owner run
+51785861084](https://github.com/RusTokRs/RusTok/actions/runs/51785861084)
+passed each exact Blog, Digital Keys and Commerce representative case
+(one passed, zero failed, zero ignored each), including the actual
+GraphQL consumer, typed-call retry, and longer UUID slug consumer.
+Repository-wide [formatting](https://github.com/RusTokRs/RusTok/actions/runs/51785861093)
+and [workflow quality](https://github.com/RusTokRs/RusTok/actions/runs/51785861161)
+passed; [ruleset](https://github.com/RusTokRs/RusTok/actions/runs/51785861098)
+was cancelled (not success evidence). This closes Slice A only.
+
+### Slice B: strict response and identity boundaries
+
+- [x] Inspect HTTP/JSON pointer admission, raw JSON parsing, time polling,
+  actor matrices and built fixture diagnostics. Reject duplicate decoded
+  member names at every object nesting level before serde_json can collapse
+  evidence; reject malformed array indexes and scalar/null traversal instead
+  of treating them as missing. Keep GraphQL error-only/null-root semantics
+  and canonical absent indexes. Validate one concrete media type and
+  parameters without a required HTTP stack, reject invalid/equal statuses
+  outside 100–599 and coalesced/repeated Content-Type values.
+- [x] Check successful predicate completion against nonzero deadline
+  (including predicate execution); zero timeout remains one immediate check.
+  Reject empty role matrices; preserve separate authenticated actors.
+  Redact serialization errors, built fixture Debug, and sample each
+  fixture's timestamps once. Keep explicit values available to consumers.
+- [x] Add ten negative/positive regressions, including recursive decoded-key
+  collisions, array/object path controls, valid and invalid media types,
+  invalid equal status, mounted repeated headers and zero/multi-chunk limit,
+  synthetic secret diagnostics, two deadline overshoots and role matrices.
+- [x] Verify the exact public/default/optional HTTP cases and existing
+  three owner consumers through scoped Actions. Re-evaluate ordinary
+  content/header admission separately from transport/event receipt.
+
+Base `273c31c9af455e70c670718755d837daaf24479c`, refreshed unchanged.
+Pinned scoped formatting, locked no-deps metadata, seven Python regressions,
+architecture and remediation guards, workflow YAML/Bash and diff checks
+passed. No dependency added to default or opt-in graph. No local Rust test
+execution is claimed. The wire contracts reference
+[RFC 8259](https://www.rfc-editor.org/rfc/rfc8259.html#section-4),
+[RFC 6901](https://www.rfc-editor.org/rfc/rfc6901.html#section-4) and
+[RFC 9110](https://www.rfc-editor.org/rfc/rfc9110.html#section-8.3).
+The exact semantic acceptance policies are intentionally strict for test
+assertions; caller-parsed JSON cannot recover erased duplicate-member evidence.
+
+The [first Slice B public run 51788696604](https://github.com/RusTokRs/RusTok/actions/runs/51788696604)
+on `24d35c271eb807f9abc5a2ebbd9c2e510acad412` stopped in the parallel
+library suite (34 passed, one failed) when the older thread-local tracing
+test captured no required rejection message. The unchanged Core trace
+still logs only the canonical event type. The three exact
+[owner cases 51788696596](https://github.com/RusTokRs/RusTok/actions/runs/51788696596)
+all passed (one each, zero failed or ignored). Move the trace regression to a
+dedicated integration-test process owning the global subscriber, eliminating
+parallel suite callsite/dispatcher interference. Require the message and
+canonical type in the same observed event, no captured payload, exact
+rejection and recorder counts; execute it once in the ordinary target set
+and twice more in fresh processes. No logger/runtime semantics or exposure
+policy changes. The final Slice B public acceptance remains open until the
+entire exact retry passes. Base
+`24d35c271eb807f9abc5a2ebbd9c2e510acad412` refreshed unchanged; scoped
+pinned formatting, locked metadata, seven Python architecture regressions,
+relocation-aware staged remediation/dependency gate and YAML/Bash syntax
+passed. No local Rust tests executed.
+
+The [final public retry 51790270021](https://github.com/RusTokRs/RusTok/actions/runs/51790270021)
+on `cc4c9b78533ba6078d168f0b2deaab20ddb624fb` passed **150** Rust
+test invocations (zero failed or ignored), including the ten new regressions,
+13 Axum response tests, three separate trace-process witnesses, six independent
+consumer profiles, seven Python architecture cases, format and all-feature
+Clippy. The earlier three exact owner cases in run 51788696596 passed.
+[Formatting](https://github.com/RusTokRs/RusTok/actions/runs/51790270010),
+[workflow quality](https://github.com/RusTokRs/RusTok/actions/runs/51790270023)
+and [ruleset](https://github.com/RusTokRs/RusTok/actions/runs/51790270139)
+also passed. This closes Slice B, not all repository tests.
+
+### Slice C: call/event admission and callback boundaries
+
+- [x] Inspect typed recorder closure, caller-owned key destructors, the canonical
+  envelope admission path and mock event callback/clear ordering. Reject
+  malformed root and contract envelopes with redacted diagnostics through
+  the existing registered-schema validator; honor task-local dispatch fences
+  before recording. Do not hold the mock bus lock across Core publication
+  (which invokes synchronous tracing/metrics callbacks); bind acceptance
+  to an exact attempt so a clear during send cannot restore old evidence.
+  Preserve historical aliases and support compound canonical names.
+- [x] Add seven exact regressions: malformed root/contract schema and identity,
+  revoked/cancelled/allowed dispatch admission, compound selectors, eight
+  concurrent publishers with actual receipt identity, closure during comparison,
+  stale handles after finish and key destructor reentry. Extend the dedicated
+  trace process to inspect during rejection and clear during successful send;
+  use bounded witnesses so deadlock fails rather than hangs indefinitely.
+- [ ] Verify the new regressions, default/fallback independent consumers and
+  real owner event/transaction scenarios via targeted Actions.
+- [x] Review remaining same-thread comparison reentry and event capacity
+  boundaries. Close and reject reentry into an active recorder before taking
+  its lock, including cycles across independent recorders and owner finish.
+  Count rejected operations and expose a typed redacted reentry diagnostic.
+  Permit unrelated nested recorders and preserve generic keys with no new
+  bounds. Prove actual channel lag (accepted history is not delivery) and
+  sequential batch failure retaining only its admitted prefix.
+- [ ] Verify the five additional call/reentry and event history regressions
+  through exact public Actions and selected typed-port owner cases.
+
+Base `f38fba091558e77168767cf8bb680afa87f26b06`, refreshed
+`c876841dda71bc03d5a630e5555132e22bc8599a` with no affected paths changed.
+Pinned scoped rustfmt, locked no-deps Cargo metadata, seven Python
+architecture regressions, dependency and staged remediation gates, workflow
+YAML/Bash syntax and diff checks passed. Source tracing found
+that mock transport publication previously appended arbitrary envelope
+metadata without the same canonical validation used by Core and durable
+storage, and that the mock bus held its recorder mutex across Core
+synchronous tracing/metrics. The canonical `rustok-events` validators
+and Core's task-local dispatch admission are reused, with no new owner
+dependencies or storage semantics. Existing non-durable acceptance is
+not evidence of owner commit. Actual subscriber delivery remains separately
+observable. The shared recorder is not a bounded streaming sink; its
+history lasts until caller clear/drop. No local Rust tests are claimed.
+
+The [first Slice C public run 51791533668](https://github.com/RusTokRs/RusTok/actions/runs/51791533668)
+on `091ab61fba8505c1db10d5b10466e72eb189250f` passed **160**
+Rust invocations, zero failed or ignored, including all seven new cases,
+three trace-process witnesses, six external profiles, seven Python
+architecture regressions and all-feature Clippy.
+[Formatting](https://github.com/RusTokRs/RusTok/actions/runs/51791533708),
+[workflow quality](https://github.com/RusTokRs/RusTok/actions/runs/51791533765)
+and [ruleset](https://github.com/RusTokRs/RusTok/actions/runs/51791533689)
+passed. The [owner event profiles](https://github.com/RusTokRs/RusTok/actions/runs/51791533656),
+[explicit non-durable consumers](https://github.com/RusTokRs/RusTok/actions/runs/51791533726)
+and [selected public consumers](https://github.com/RusTokRs/RusTok/actions/runs/51791533787)
+are still running/queued; the corresponding verification checkbox stays open.
+
+Follow-up source review found that arbitrary `PartialEq` code can synchronously
+reenter a recorder via a clone, through another recorder, or by consuming its
+owner. The already-held non-reentrant mutex would block indefinitely. A
+fixture-address-local comparison stack detects the cycle before locking,
+closes the affected recorder and counts rejection without exposing keys,
+responses or addresses in diagnostics. Unrelated nested comparisons still
+work; cross-thread equality callbacks must not wait on a caller needing the
+same lock. The event history proofs exercise the actual broadcast channel's
+lag error and the transport trait's sequential, non-atomic batch implementation;
+history is not constrained by subscriber capacity or evidence of receipt.
+No dependency or owner adapter is added. Base
+`e1da3098e943f76c8b1338071bed1f740a9f1491`, refreshed
+`e80d2c48e1e88dcfd83383412b5c2572a0aa9997` with no overlapping paths.
+Pinned scoped rustfmt, locked no-deps metadata, seven Python architecture
+regressions, staged remediation/dependency gates, workflow YAML/Bash syntax,
+and diff checks passed. No local Rust tests executed.
+
+### Further slices (not yet claimed)
+- [ ] SQLite and PostgreSQL/child supervision: exclusive acquisition,
+  partial creation, caller cancellation at each await, late pool/child work,
+  timeout/overflow, cleanup failure, registered sessions, operator recovery;
+  use disposable real PostgreSQL and process negative controls.
+- [ ] Optional adapters: Translation cursor/identity/progress and typed
+  validation integrity; RSA generation/negative key admission and diagnostics;
+  external projects with their own schema and request/response types.
+- [ ] Reconcile public docs and actual exports, and publish exact CI evidence
+  per checked profile and all remaining limitations. Expand facilities only
+  when an owner-neutral missing capability has a demonstrated consumer need.
+
+
 ## Verification
 
 Run in the agent's checkout. Record revision, features, command, executed
@@ -1720,7 +2026,7 @@ unavailable service leaves the corresponding check open.
 
 | When | Scoped checks |
 | --- | --- |
-| Shared crate | `cargo test --locked -p rustok-test-utils --lib --test contract_surface`, then `cargo test --locked -p rustok-test-utils --doc`. Include new integration targets explicitly: `--test response --test fixtures --test events --test calls`. |
+| Shared crate | `cargo test --locked -p rustok-test-utils --lib --test contract_surface`, then `cargo test --locked -p rustok-test-utils --doc`. Include new integration targets explicitly: `--test response --test fixtures --test events --test event_trace --test calls`. |
 | Feature isolation | `cargo test --locked -p rustok-test-utils --lib --features jwt`. Compare the default and opt-in dependency graphs. |
 | SQLite baseline | `cargo test --locked -p rustok-test-utils --lib test_setup_test_db -- --include-ignored`. After resolving the skip, require it in the ordinary run. |
 | Blog | `cargo test --locked -p rustok-blog --test post_edit_transport` |

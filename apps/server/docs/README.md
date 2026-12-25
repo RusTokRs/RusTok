@@ -1985,6 +1985,10 @@ tests for long chains and context-sensitive cycles are present but unrun.
   `rustok-cart::guest_access_http`; the server only composes that owner adapter.
 - Commerce surface is no longer a compile-time baseline for any server build: `controllers::commerce`, commerce-specific error mapping, and the commerce fragment in OpenAPI live only with `mod-commerce`, so a reduced/headless host can build without the ecommerce transport layer.
 - Content REST/OpenAPI surface for `blog`, `forum`, and `pages` is also no longer an unconditional part of the host binary: the corresponding server controllers and OpenAPI fragments are included only with `mod-blog`, `mod-forum`, and `mod-pages`, so a module-sliced build does not have to pull in other content transport dependencies.
+- Core-only host builds retain Auth User custom-field reads without compiling
+  the Flex write-admission adapter or Taxonomy Category authority. The
+  selected Flex and Taxonomy profiles compile their corresponding owner
+  participants and policy fences; no optional owner is synthesized when absent.
 - `flex` attached field-definition and standalone schemas/entries GraphQL are published via `/api/graphql`, while standalone REST remains at `/api/v1/flex/schemas*` when `mod-flex` is composed; disabled builds do not mount this REST surface and do not advertise its paths in the generated OpenAPI document. This is a live tenant-scoped surface with separate `flex_schemas:*` and `flex_entries:*` permission gates. GraphQL query/mutation roots, runtime handle, and DTO belong to `flex::graphql`; roots are included in the schema via `[provides.graphql]` manifest codegen, and the server builder registers only `FlexGraphqlRuntime` on top of concrete `FlexStandaloneSeaOrmService`, `FieldDefRegistry`, DB handle, and cache adapter. REST request/response DTO, command mapping, and view mapping belong to `flex::rest`; attached field-definition row-to-core/view/command mapping, create guardrails, persisted JSON shape helpers, persisted type-name normalization, lifecycle events, and cache invalidation event taxonomy belong to `flex::registry`; the server is the Axum/SeaORM adapter.
 - Health/observability surface is published via `/health*` and `/metrics`.
 - Module/runtime wiring relies on `modules.toml`, `rustok-module.toml`, and generated host integration.
@@ -3650,6 +3654,56 @@ missing extension is returned as a startup error instead of causing a panic in
 the spawned worker. Regression tests cover both missing and registered state.
 
 Formatting, compilation and tests remain unrun at the maintainer's request.
+
+## Tenant initial artifact admission (2026-12-25)
+
+The normal application host mounts an operator-only REST preview/confirm
+boundary using the Modules owner; worker and registry-only hosts do not mount it.
+
+- `POST /api/modules/artifact-admission/preview` with `slug`, `version`.
+  Returns the exact manifest/payload and dependency identities, selected grant
+  names and policy revisions, and a `confirmationDigest`.
+- `POST /api/modules/artifact-admission` with the same `slug`, `version`,
+  `confirmationDigest` and a non-nil `idempotencyKey`. Reuse the exact
+  confirmation and key when retrying an uncertain response.
+
+Both requests require the routed active tenant, a direct authenticated
+session and current `modules:manage` authority. No client-supplied tenant,
+scope, OCI host, graph, grant, descriptor, or verifier policy is accepted.
+The deployment selects an exact tenant/release/digest approval and registry
+ID/host pair. Only Optional runtime artifacts are eligible; reserved
+first-party native slugs (including dependencies) are denied. The server derives a fresh owner review and confirmation digest
+over the exact selected graph and explicit sandbox policy before any OCI
+request, then uses strict HTTPS anonymous reads of the approved registry,
+the isolated mTLS verifier, durable CAS and the real RBAC registrar. At most
+two fresh admissions perform external I/O concurrently per host; exact
+receipt recovery does not consume a download permit. A successful response returns the installation identity and registration
+status; it is not a serving activation or grant to a user role.
+
+The transaction-bound owner authorizer admits the direct credential prefix
+before composition/slug fences, checks current RBAC/policy after those
+fences and checks the credential deadline at both new-write and receipt
+commit. Exact scoped receipt recovery runs before configuration/current
+listing/OCI/verifier lookup, and may repair the immutable permission
+projection. Application router bootstrap validates opted-in deployment
+configuration and requires durable storage. Disabled configuration,
+unavailable verifier/storage or authorization denies a new admission. Responses are
+private and non-cacheable. See the
+[deployment configuration reference](../../../docs/operations/configuration-reference.md#52-initial-artifact-admission)
+for the opt-in policy and mTLS settings.
+
+Focused verification (base `495d7b8c`): seven initial-admission tests, ten
+additional artifact-security tests and one selected-donor regression passed
+under the no-default-feature server profile. The server explicitly enables
+the Modules OCI adapter; no workspace-wide tests were run.
+
+This is a tenant-scoped REST operator entry, not a platform-composition
+mutation. Platform-wide admission, private registry credential-broker
+composition, both marketplace Admin entry surfaces, current-policy
+activation/recovery authorization and fleet PostgreSQL/real mounted OCI
+verification remain open. Timeout/transport loss does not prove that a
+commit failed; retry the original confirmation/key. No production rollout
+or activation is inferred from successful admission.
 
 ## Server follow-up — global artifact release security API (2026-11-27)
 

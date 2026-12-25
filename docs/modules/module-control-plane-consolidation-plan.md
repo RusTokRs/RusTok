@@ -1673,11 +1673,26 @@ rollback without relying on workspace source composition.
   and sorted platform/tenant slug fences before installation/evidence/outbox
   commit. A missing or stale review cannot create an installation. Exact
   committed replay remains independent of mutable dependency state.
-- [ ] Compose the authenticated server initial-admission transport around
-  the owner review and installer factory with the authorized registry,
-  isolated verification worker, concrete platform/capability policy and
-  grant selection, reserved static-only slug policy, CAS and RBAC owner. Prove the PostgreSQL lock/race and
-  live entry/activation paths before claiming production readiness.
+- [x] Derive a published release's exact OCI location and executable identity
+  from the active canonical contract and its pinned platform admission. Bind
+  the published artifact evidence and current authority into the dependency
+  review, including dependency-free listed roots and listed dependencies.
+  Reject changed registry host, manifest, descriptor or media type before a
+  durable installation write. Separate source upload checksum from executable
+  payload digest in registry and security authority. Private explicitly
+  trusted unlisted admission is not a marketplace fallback.
+- [x] Compose the authenticated tenant initial-admission REST preview/confirm
+  around the owner review and authorized installer factory: explicit
+  deployment-selected release/grants/limits, exact registry ID/host allowlist,
+  reserved native root/dependency denial, strict HTTPS OCI reads, isolated
+  mTLS verification, durable CAS and RBAC owner registration. The confirmation
+  binds the semantic admission command; the direct credential and role
+  authorization is retained and rechecked through the owner commit. Scoped
+  exact receipt recovery precedes mutable catalog/OCI/verifier configuration.
+- [ ] Deliver platform-wide and private authenticated registry initial
+  admission, both marketplace Admin operator entry surfaces, live mounted
+  OCI/verifier/RBAC/CAS and PostgreSQL lock/race evidence. Prove observed
+  activation before claiming production readiness.
 - [x] Revalidate the exact admitted graph before plain/governed activation and
   both direct and operation-selected rollback. Acquire the active composition
   fence and the root/closure slug fences in canonical order; re-read target
@@ -1691,6 +1706,18 @@ rollback without relying on workspace source composition.
   evidence is checked for consistency; the host's currently selected trust
   and capability policy, traffic/work fences, and PostgreSQL races remain
   separate production proof.
+- [x] Preserve exact transitive artifact dependencies on deactivation,
+  uninstall and tenant intent changes. Check the prospective selection under
+  the shared slug fence, including platform dependents and tenant-effective
+  fallback. Tenant intent and tenant deactivation lock both candidate graph
+  closures in canonical order and re-read their active identities after
+  receipt replay. A newly exposed candidate must still have its exact
+  effective graph; an enabled dependent cannot lose its locked provider.
+  Existing exact fallback is permitted without authorizing new cross-scope
+  admission. Uninstall retains the direct rollback-predecessor protection.
+  This is the owner artifact-graph boundary, not proof of the wider
+  native/co-requisite policy, current host authorization, physical cutover,
+  or PostgreSQL multi-replica behavior.
 - [x] Produce stable human/machine conflict explanations without exposing
   library-specific types as the public API. The owner error returns a canonical
   `DEPENDENCY_CONFLICT` code, stable message, and sorted involved root slugs;

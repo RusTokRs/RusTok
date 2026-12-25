@@ -221,15 +221,19 @@ pub(crate) fn git_root(cwd: &Path) -> Result<Option<PathBuf>, String> {
 }
 
 #[cfg(unix)]
-pub(crate) fn path_from_bytes(bytes: &[u8]) -> Result<PathBuf, String> {
-    use std::os::unix::ffi::OsStringExt;
-    Ok(PathBuf::from(OsString::from_vec(bytes.to_vec())))
+fn borrowed_git_path(bytes: &[u8]) -> Result<&Path, String> {
+    use std::os::unix::ffi::OsStrExt;
+    Ok(Path::new(OsStr::from_bytes(bytes)))
 }
 
 #[cfg(not(unix))]
-pub(crate) fn path_from_bytes(bytes: &[u8]) -> Result<PathBuf, String> {
+fn borrowed_git_path(bytes: &[u8]) -> Result<&Path, String> {
     let text = std::str::from_utf8(bytes).map_err(|error| format!("invalid Git path: {error}"))?;
-    Ok(PathBuf::from(OsString::from(text)))
+    Ok(Path::new(text))
+}
+
+pub(crate) fn path_from_bytes(bytes: &[u8]) -> Result<PathBuf, String> {
+    borrowed_git_path(bytes).map(Path::to_path_buf)
 }
 
 // A diff against a commit can label an unmerged path as modified, or omit
@@ -242,8 +246,8 @@ fn reject_unmerged(root: &Path) -> Result<(), String> {
             .iter()
             .position(|byte| *byte == b'\t')
             .ok_or("invalid Git unmerged index record")?;
-        let path = path_from_bytes(&record[separator + 1..])?;
-        if is_rust_file(&path) || path.ends_with("Cargo.toml") {
+        let path = borrowed_git_path(&record[separator + 1..])?;
+        if is_rust_file(path) || path.ends_with("Cargo.toml") {
             return Err(format!(
                 "Unmerged Rust source or Cargo manifest in Git index: {}",
                 path.display()
@@ -271,9 +275,9 @@ pub(crate) fn changed(root: &Path, reference: Option<&str>) -> Result<Vec<Target
     // not a cap on concatenated output or retained unique paths.
     let mut admit = |files: Vec<u8>| -> Result<(), String> {
         for bytes in nul_records(&files)? {
-            let path = path_from_bytes(bytes)?;
-            if is_rust_file(&path) && is_working_file(root, &path)? {
-                selected.insert(&path)?;
+            let path = borrowed_git_path(bytes)?;
+            if is_rust_file(path) && is_working_file(root, path)? {
+                selected.insert(path)?;
             }
         }
         Ok(())
@@ -346,30 +350,32 @@ fn select_working(
     {
         let mut records = nul_records(&changes)?;
         while let Some(status) = records.next() {
+            // Both names borrow the complete response; a non-rename
+            // shares the same path until the retained pair is admitted.
             let path = next_git_path(&mut records)?;
             let current = if status.starts_with(b"R") {
                 next_git_path(&mut records)?
             } else {
-                path.clone()
+                path
             };
-            for manifest in [&path, &current] {
+            for manifest in [path, current] {
                 if manifest.ends_with("Cargo.toml") {
                     selected.insert_metadata_path(&mut manifests, manifest)?;
                 }
             }
-            if status == b"D" || !is_rust_file(&current) {
+            if status == b"D" || !is_rust_file(current) {
                 continue;
             }
             if status == b"U" {
                 return Err(format!("Unmerged Rust file: {}", current.display()));
             }
-            if !is_working_file(root, &current)? {
+            if !is_working_file(root, current)? {
                 continue;
             }
-            selected.insert(&current)?;
-            if compare_findings && status != b"A" && is_rust_file(&path) {
-                selected.reserve_pair(&current, &path)?;
-                previous_paths.push((current, path));
+            selected.insert(current)?;
+            if compare_findings && status != b"A" && is_rust_file(path) {
+                selected.reserve_pair(current, path)?;
+                previous_paths.push((current.to_path_buf(), path.to_path_buf()));
             }
         }
     }
@@ -381,18 +387,18 @@ fn select_working(
             &["ls-files", "--others", "--exclude-standard", "-z", "--"],
         )?;
         for path in nul_records(&untracked)? {
-            let path = path_from_bytes(path)?;
+            let path = borrowed_git_path(path)?;
             if path.ends_with("Cargo.toml") {
-                selected.insert_metadata_path(&mut manifests, &path)?;
+                selected.insert_metadata_path(&mut manifests, path)?;
                 continue;
             }
-            if is_rust_file(&path) && is_working_file(root, &path)? {
-                let newly_selected = selected.insert(&path)?;
+            if is_rust_file(path) && is_working_file(root, path)? {
+                let newly_selected = selected.insert(path)?;
                 // A path removed from the index can be untracked again
                 // while still having a source in the comparison commit.
                 if newly_selected && compare_findings {
-                    selected.reserve_pair(&path, &path)?;
-                    previous_paths.push((path.clone(), path));
+                    selected.reserve_pair(path, path)?;
+                    previous_paths.push((path.to_path_buf(), path.to_path_buf()));
                 }
             }
         }
@@ -469,30 +475,30 @@ fn select_working(
         let Some((path, blob)) = regular_tree_entry(record, paths.as_ref())? else {
             continue;
         };
-        if !is_rust_file(&path) {
+        if !is_rust_file(path) {
             continue;
         }
-        if requested.contains(path.as_path()) {
-            selected.budget.reserve_target(&path, blob.len())?;
-            old_sources.insert(path, blob.to_owned());
+        if requested.contains(path) {
+            selected.budget.reserve_target(path, blob.len())?;
+            old_sources.insert(path.to_path_buf(), blob.to_owned());
             continue;
         }
         if !affected.is_empty()
-            && !selected.paths.contains(&path)
+            && !selected.paths.contains(path)
             && path
                 .ancestors()
                 .skip(1)
                 .find(|dir| affected.contains(*dir) || boundaries.contains(dir))
                 .is_some_and(|dir| affected.contains(dir))
-            && is_working_file(root, &path)?
+            && is_working_file(root, path)?
         {
-            selected.insert(&path)?;
+            selected.insert(path)?;
             if compare_findings {
-                selected.budget.reserve_target_entry(&path, blob)?;
+                selected.budget.reserve_target_entry(path, blob)?;
                 previous.insert(
-                    path.clone(),
+                    path.to_path_buf(),
                     Target {
-                        path,
+                        path: path.to_path_buf(),
                         blob: Some(blob.to_owned()),
                     },
                 );
@@ -652,15 +658,17 @@ fn tree_at(
 fn regular_tree_entry<'a>(
     record: &'a [u8],
     paths: Option<&BTreeSet<PathBuf>>,
-) -> Result<Option<(PathBuf, &'a str)>, String> {
+) -> Result<Option<(&'a Path, &'a str)>, String> {
     let Some(separator) = record.iter().position(|byte| *byte == b'\t') else {
         return Err("invalid Git tree record".to_owned());
     };
-    let path = path_from_bytes(&record[separator + 1..])?;
+    // Both path and blob borrow the complete tree capture. Only retained
+    // targets need owned copies, after selection and budget admission.
+    let path = borrowed_git_path(&record[separator + 1..])?;
     // A requested path may have been a directory in the base. Only exact
     // requested paths are relevant to a narrow tree query.
-    if paths.is_some_and(|paths| !paths.contains(&path))
-        || (!is_rust_file(&path) && !path.ends_with("Cargo.toml"))
+    if paths.is_some_and(|paths| !paths.contains(path))
+        || (!is_rust_file(path) && !path.ends_with("Cargo.toml"))
     {
         return Ok(None);
     }
@@ -685,11 +693,11 @@ fn tree_manifests(
         if let Some((path, blob)) = regular_tree_entry(record, paths)?
             && path.ends_with("Cargo.toml")
         {
-            budget.reserve_target_entry(&path, blob)?;
+            budget.reserve_target_entry(path, blob)?;
             manifests.insert(
-                path.clone(),
+                path.to_path_buf(),
                 Target {
-                    path,
+                    path: path.to_path_buf(),
                     blob: Some(blob.to_owned()),
                 },
             );
@@ -720,8 +728,8 @@ pub(crate) fn nul_records(data: &[u8]) -> Result<impl Iterator<Item = &[u8]>, St
         .filter(|record| !record.is_empty()))
 }
 
-fn next_git_path<'a>(records: &mut impl Iterator<Item = &'a [u8]>) -> Result<PathBuf, String> {
-    path_from_bytes(records.next().ok_or("missing path in Git diff record")?)
+fn next_git_path<'a>(records: &mut impl Iterator<Item = &'a [u8]>) -> Result<&'a Path, String> {
+    borrowed_git_path(records.next().ok_or("missing path in Git diff record")?)
 }
 
 fn is_rust_file(path: &Path) -> bool {
@@ -1124,14 +1132,14 @@ fn size_limit(limit: u64) -> String {
 // Reject non-regular inputs before opening them, then validate the opened
 // handle as well. This is a file-type preflight, not a filesystem lock.
 // Following explicit paths to regular files retains existing semantics.
-fn open_working_source(path: &Path) -> io::Result<(fs::File, fs::Metadata)> {
+pub(crate) fn open_regular_file(path: &Path, kind: &str) -> io::Result<(fs::File, fs::Metadata)> {
     let regular = |metadata: fs::Metadata| {
         if metadata.is_file() {
             Ok(metadata)
         } else {
             Err(io::Error::new(
                 ErrorKind::InvalidInput,
-                "expected a regular source file",
+                format!("expected a regular {kind} file"),
             ))
         }
     };
@@ -1144,7 +1152,7 @@ fn open_working_source(path: &Path) -> io::Result<(fs::File, fs::Metadata)> {
 // Keep filesystem errors typed throughout admission and convert once at the
 // SourceReader's existing operator-report boundary.
 fn read_working_bounded(path: &Path, limit: u64) -> io::Result<Admission<Vec<u8>>> {
-    let (file, metadata) = open_working_source(path)?;
+    let (file, metadata) = open_regular_file(path, "source")?;
     if metadata.len() > limit {
         return Ok(Admission::Skipped(size_limit(limit)));
     }
@@ -1236,7 +1244,7 @@ impl<'a> SourceReader<'a> {
         let result = if let Some(blob) = &target.blob {
             self.read_blob(blob, consume)
         } else {
-            open_working_source(&self.root.join(&target.path))
+            open_regular_file(&self.root.join(&target.path), "source")
                 .and_then(|(file, _)| consume(&mut BufReader::new(file)))
                 .map_err(|error| error.to_string())
         };
@@ -1488,6 +1496,31 @@ mod tests {
     }
 
     #[test]
+    fn baseline_tree_entries_borrow_paths_until_retained() {
+        let record = b"100644 blob deadbeef\tnested/file.rs";
+        let (path, blob) = regular_tree_entry(record, None).unwrap().unwrap();
+        assert_eq!(path, Path::new("nested/file.rs"));
+        assert_eq!(blob, "deadbeef");
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStrExt;
+            let start = record.iter().position(|&byte| byte == b'\t').unwrap() + 1;
+            let bytes = path.as_os_str().as_bytes();
+            assert_eq!(bytes.as_ptr(), record[start..].as_ptr());
+            let unusual = b"100644 blob deadbeef\tnested/\xff.rs";
+            let (path, _) = regular_tree_entry(unusual, None).unwrap().unwrap();
+            assert_eq!(path.as_os_str().as_bytes(), b"nested/\xff.rs");
+        }
+        let exact = BTreeSet::from([PathBuf::from("nested/other.rs")]);
+        assert!(regular_tree_entry(record, Some(&exact)).unwrap().is_none());
+        assert!(
+            regular_tree_entry(b"100644 blob deadbeef\tnested/readme.md", None)
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[test]
     fn baseline_tree_skips_nonregular_gitlinks_but_rejects_invalid_types() {
         for record in [
             &b"160000 commit deadbeef\tvendor.rs"[..],
@@ -1629,6 +1662,32 @@ mod tests {
             walk(root, &second, &mut across_roots)
                 .unwrap_err()
                 .contains("filesystem selection exceeds")
+        );
+    }
+
+    #[test]
+    fn working_diff_paths_borrow_rename_fields_and_reject_missing_path() {
+        let data = b"R100\0old name.rs\0new name.rs\0M\0src/lib.rs\0";
+        let mut records = nul_records(data).unwrap();
+        assert_eq!(records.next(), Some(&b"R100"[..]));
+        let old = next_git_path(&mut records).unwrap();
+        let new = next_git_path(&mut records).unwrap();
+        assert_eq!(old, Path::new("old name.rs"));
+        assert_eq!(new, Path::new("new name.rs"));
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStrExt;
+            assert_eq!(old.as_os_str().as_bytes().as_ptr(), data[5..].as_ptr());
+            assert_eq!(new.as_os_str().as_bytes().as_ptr(), data[17..].as_ptr());
+        }
+        assert_eq!(records.next(), Some(&b"M"[..]));
+        assert_eq!(
+            next_git_path(&mut records).unwrap(),
+            Path::new("src/lib.rs")
+        );
+        assert_eq!(
+            next_git_path(&mut records).unwrap_err(),
+            "missing path in Git diff record"
         );
     }
 

@@ -266,7 +266,8 @@ pub(crate) async fn registry_authority_fixture(
         "CREATE TABLE module_artifact_activation_locks (
             scope_kind TEXT NOT NULL, scope_tenant_key TEXT NOT NULL, slug TEXT NOT NULL,
             PRIMARY KEY (scope_kind, scope_tenant_key, slug)
-         )",
+         );
+         CREATE TABLE IF NOT EXISTS registry_module_release_artifacts (release_id TEXT PRIMARY KEY, artifact JSON NOT NULL)",
     )
     .await
     .unwrap();

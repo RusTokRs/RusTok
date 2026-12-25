@@ -8,6 +8,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+mod fba_public_collection_api;
 mod fba_public_mounted_api;
 mod fixtures;
 mod mounted_api;
@@ -15,7 +16,7 @@ mod port_api;
 mod public_mounted_api;
 mod remote_port_api;
 
-pub(crate) const USAGE: &str = "cargo xtask module verify-scaffold [--offline] [--generated-api-tests-only | --generated-fba-api-tests-only | --generated-mounted-api-tests-only | --generated-public-mounted-api-tests-only | --generated-fba-public-mounted-api-tests-only | --generated-port-api-tests-only | --generated-remote-port-api-tests-only | --record-ports-only | --flex-donor-only | --public-index-only | --public-search-only | --public-cache-only | --public-events-only | --standalone-outbox-only | --standalone-projections-only | --composition-only | --admin-clients-only | --storefront-browser-only] [--postgres (generated API tests only)] [--dry-run (generated API tests only)]";
+pub(crate) const USAGE: &str = "cargo xtask module verify-scaffold [--offline] [--generated-api-tests-only | --generated-fba-api-tests-only | --generated-mounted-api-tests-only | --generated-public-mounted-api-tests-only | --generated-fba-public-mounted-api-tests-only | --generated-fba-public-collection-api-tests-only | --generated-port-api-tests-only | --generated-remote-port-api-tests-only | --record-ports-only | --flex-donor-only | --public-index-only | --public-search-only | --public-cache-only | --public-events-only | --standalone-outbox-only | --standalone-projections-only | --composition-only | --admin-clients-only | --storefront-browser-only] [--postgres (generated API tests only)] [--dry-run (generated API tests only)]";
 
 const GENERATED_FBA_API_OWNER: &str = "rustok-scaffold-matrix-fba-api";
 const GENERATED_FBA_API_TEST: &str = "generated_fba_admin_graphql_receipts";
@@ -255,6 +256,7 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
             | "--generated-mounted-api-tests-only"
             | "--generated-public-mounted-api-tests-only"
             | "--generated-fba-public-mounted-api-tests-only"
+            | "--generated-fba-public-collection-api-tests-only"
             | "--generated-port-api-tests-only"
             | "--generated-remote-port-api-tests-only"
             | "--record-ports-only"
@@ -284,12 +286,15 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
     let public_mounted_api = profile == Some("--generated-public-mounted-api-tests-only");
     let remote_port_api = profile == Some("--generated-remote-port-api-tests-only");
     let fba_public_mounted_api = profile == Some("--generated-fba-public-mounted-api-tests-only");
+    let fba_public_collection_api =
+        profile == Some("--generated-fba-public-collection-api-tests-only");
     let explicit_api = generated_api
         || mounted_api
         || public_mounted_api
         || port_api
         || remote_port_api
-        || fba_public_mounted_api;
+        || fba_public_mounted_api
+        || fba_public_collection_api;
     ensure!(
         !remote_port_api || generated_postgres || dry_run,
         "Remote RecordPort requires explicit --postgres and a disposable PostgreSQL fixture"
@@ -301,6 +306,8 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
     let preview = || {
         if mounted_api {
             mounted_api::preview(offline, generated_postgres)
+        } else if fba_public_collection_api {
+            fba_public_collection_api::preview(offline, generated_postgres)
         } else if fba_public_mounted_api {
             fba_public_mounted_api::preview(offline, generated_postgres)
         } else if public_mounted_api {
@@ -412,6 +419,8 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
         );
     } else if mounted_api {
         matrix.generated_mounted_api_tests(generated_postgres)?;
+    } else if fba_public_collection_api {
+        matrix.generated_fba_public_collection_api_tests(generated_postgres)?;
     } else if fba_public_mounted_api {
         matrix.generated_fba_public_mounted_api_tests(generated_postgres)?;
     } else if public_mounted_api {

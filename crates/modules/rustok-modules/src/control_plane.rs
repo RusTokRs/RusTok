@@ -381,6 +381,22 @@ impl ModuleControlPlane {
         self.installation().review_dependencies(request).await
     }
 
+    /// Review an exact active marketplace release without accepting a caller
+    /// supplied OCI host, manifest or descriptor. The host still authorizes
+    /// scope, registry egress and sandbox policy before invoking the installer.
+    pub async fn review_published_artifact_dependencies(
+        &self,
+        slug: &str,
+        version: &str,
+        scope: crate::ModuleInstallationScope,
+        graph_revision: u64,
+        trust_policy: crate::TrustPolicyRevision,
+    ) -> Result<crate::PublishedArtifactDependencyReview, crate::ModuleInstallationError> {
+        self.installation()
+            .review_published_dependencies(slug, version, scope, graph_revision, trust_policy)
+            .await
+    }
+
     /// Composes initial admission with the canonical owner store and the
     /// supplied host registry, CAS, verifier and RBAC owner port.
     pub fn artifact_installer<R, B, P>(
@@ -405,6 +421,62 @@ impl ModuleControlPlane {
             permission_registrar,
         )
         .with_infrastructure(self.infrastructure.clone())
+    }
+
+    /// Production host entry: bind a request-scoped owner transaction
+    /// authorizer rather than trusting a permission checked before OCI I/O.
+    pub fn authorized_artifact_installer<R, B, P>(
+        &self,
+        registry: R,
+        blobs: B,
+        verifier: Arc<dyn TrustVerifier>,
+        trust_policy: crate::TrustPolicyRevision,
+        permission_registrar: P,
+        authorizer: Arc<dyn crate::ArtifactInitialAdmissionAuthorizer>,
+    ) -> crate::ModuleInstaller<R, SeaOrmArtifactInstallationStore, B, P>
+    where
+        R: ArtifactRegistry,
+        B: DurableArtifactBlobStore,
+        P: rustok_api::ArtifactPermissionRegistrationPort,
+    {
+        crate::ModuleInstaller::new(
+            registry,
+            self.installation()
+                .with_initial_admission_authorizer(authorizer),
+            blobs,
+            verifier,
+            trust_policy,
+            permission_registrar,
+        )
+        .with_infrastructure(self.infrastructure.clone())
+    }
+
+    /// Exact scoped receipt replay, including permission repair, before any
+    /// live registry, current catalog, or verification-worker lookup.
+    pub async fn replay_published_artifact_admission<
+        P: rustok_api::ArtifactPermissionRegistrationPort,
+    >(
+        &self,
+        request: crate::ArtifactAdmissionReceiptRequest,
+        permission_registrar: P,
+        authorizer: Arc<dyn crate::ArtifactInitialAdmissionAuthorizer>,
+    ) -> Result<Option<crate::ArtifactAdmissionResult>, crate::ModuleInstallationError> {
+        let store = self
+            .installation()
+            .with_initial_admission_authorizer(authorizer);
+        let Some(replay) = store.find_admission_receipt_for_selection(&request).await? else {
+            return Ok(None);
+        };
+        Ok(Some(
+            crate::installation::complete_admission_permission_registration(
+                &store,
+                &permission_registrar,
+                replay.result,
+                &request.scope,
+                &replay.descriptor,
+            )
+            .await,
+        ))
     }
 
     /// Returns the owner-run reverification boundary bound to the isolated

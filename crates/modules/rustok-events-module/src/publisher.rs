@@ -113,7 +113,7 @@ pub async fn database_publisher(
             Error::Internal(format!("Events Outbox schema is unavailable: {error}"))
         })?;
     }
-    Ok((delivery, TransactionalEventBus::new(transport)))
+    Ok((delivery, TransactionalEventBus::new_strict(transport)))
 }
 
 /// Selects the shared database transport without starting delivery workers.
@@ -296,6 +296,69 @@ mod tests {
                 .await
                 .is_err()
         );
+    }
+
+    #[cfg(feature = "outbox-publisher")]
+    #[tokio::test]
+    async fn selected_database_publishers_preserve_commit_and_rollback() {
+        use rustok_core::{events::DomainEvent, generate_id};
+        use rustok_outbox_storage::SysEventsMigration;
+        use sea_orm::{ConnectOptions, TransactionTrait};
+        use sea_orm_migration::{MigrationTrait, SchemaManager};
+
+        let mut options = ConnectOptions::new("sqlite::memory:");
+        options.max_connections(1).min_connections(1);
+        let db = Database::connect(options).await.unwrap();
+        SysEventsMigration
+            .up(&SchemaManager::new(&db))
+            .await
+            .unwrap();
+        let (delivery, publisher) = database_publisher(&db).await.unwrap();
+        let host = HostRuntimeContext::new(db.clone());
+        let runtime = runtime_publisher(&host).await.unwrap();
+        assert_eq!(delivery, ReliabilityLevel::Outbox);
+        assert_eq!(publisher.reliability_level(), Some(delivery));
+        assert_eq!(runtime.reliability_level(), Some(delivery));
+
+        let tenant_id = generate_id();
+        let txn = db.begin().await.unwrap();
+        let rolled_back = runtime
+            .publish_in_tx_with_envelope_id(
+                &txn,
+                tenant_id,
+                None,
+                DomainEvent::TenantUpdated { tenant_id },
+            )
+            .await
+            .unwrap();
+        txn.rollback().await.unwrap();
+        assert!(
+            SysEvents::find_by_id(rolled_back)
+                .one(&db)
+                .await
+                .unwrap()
+                .is_none()
+        );
+
+        let txn = db.begin().await.unwrap();
+        let committed = publisher
+            .publish_in_tx_with_envelope_id(
+                &txn,
+                tenant_id,
+                None,
+                DomainEvent::TenantUpdated { tenant_id },
+            )
+            .await
+            .unwrap();
+        txn.commit().await.unwrap();
+        let stored = SysEvents::find_by_id(committed)
+            .one(&db)
+            .await
+            .unwrap()
+            .expect("committed event");
+        assert_eq!(stored.event_type, "tenant.updated");
+        assert_eq!(stored.payload["tenant_id"], tenant_id.to_string());
+        assert_eq!(SysEvents::find().all(&db).await.unwrap().len(), 1);
     }
 
     #[tokio::test]

@@ -1,5 +1,6 @@
 use std::borrow::Cow;
 use std::collections::BTreeMap;
+use std::fmt::{self, Write as _};
 use std::fs;
 use std::io::{self, BufWriter, Write};
 use std::path::{Component, Path, PathBuf};
@@ -33,6 +34,19 @@ fn column(finding: &Finding) -> Option<usize> {
     match &finding.evidence {
         Evidence::Rustc { column, .. } | Evidence::Clippy { column, .. } => Some(*column),
         Evidence::Lexical | Evidence::Ast => None,
+    }
+}
+
+// Optional compiler columns render directly, with a format-specific
+// prefix only when present. Source-only findings retain an empty field.
+struct DisplayColumn(Option<usize>, &'static str);
+
+impl fmt::Display for DisplayColumn {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Some(value) = self.0 {
+            write!(f, "{}{value}", self.1)?;
+        }
+        Ok(())
     }
 }
 
@@ -231,7 +245,7 @@ pub(crate) fn print(
             group.count
         )?;
         for finding in &group.examples {
-            let column = column(finding).map_or_else(String::new, |value| format!(":{value}"));
+            let column = DisplayColumn(column(finding), ":");
             writeln!(
                 stdout,
                 "  {}:{}{column} [{}] ({})",
@@ -259,7 +273,10 @@ pub(crate) fn print(
 }
 
 pub(crate) fn csv(findings: &[Finding], output: &mut impl Write) -> io::Result<()> {
-    let mut writer = csv::Writer::from_writer(output);
+    // The explicit header is required even when there are no findings.
+    let mut writer = csv::WriterBuilder::new()
+        .has_headers(false)
+        .from_writer(output);
     writer.write_record([
         "pattern_id",
         "rule_name",
@@ -274,19 +291,21 @@ pub(crate) fn csv(findings: &[Finding], output: &mut impl Write) -> io::Result<(
         "column",
     ])?;
     for finding in findings {
-        writer.write_record([
+        // Let the CSV serializer write numeric fields directly rather
+        // than allocating decimal strings. None remains an empty column.
+        writer.serialize((
             finding.pattern_id,
             finding.rule_name,
             severity(finding.severity),
             &finding.file,
-            &finding.line.to_string(),
+            finding.line,
             finding.content.trim(),
             &finding.message,
             finding.suggested_fix.as_deref().unwrap_or(""),
             confidence(finding.confidence),
             finding.evidence.label(),
-            &column(finding).map_or_else(String::new, |value| value.to_string()),
-        ])?;
+            column(finding),
+        ))?;
     }
     writer.flush()
 }
@@ -423,7 +442,7 @@ pub(crate) fn markdown(
                 markdown_cell(&finding.file),
                 finding.line,
                 finding.line,
-                column(finding).map_or_else(String::new, |value| value.to_string()),
+                DisplayColumn(column(finding), ""),
                 confidence(finding.confidence),
                 markdown_cell(finding.evidence.label()),
                 snippet,
@@ -440,24 +459,33 @@ pub(crate) fn markdown(
     )
 }
 
-fn diff_path(prefix: &str, path: &str) -> String {
-    let name = format!("{prefix}/{path}");
-    if !name
-        .bytes()
-        .any(|byte| byte < 32 || byte == b'"' || byte == b'\\')
-    {
-        return name;
-    }
-    let mut quoted = String::from("\"");
-    for byte in name.bytes() {
-        if (32..127).contains(&byte) && byte != b'"' && byte != b'\\' {
-            quoted.push(char::from(byte));
-        } else {
-            quoted.push_str(&format!("\\{byte:03o}"));
+// Format the Git path directly into its destination, including octal
+// bytes when quoting is required. No prefixed or quoted path buffer is
+// needed, and the existing distinction between plain and quoted paths
+// remains unchanged.
+struct DiffPath<'a>(&'a str, &'a str);
+
+impl fmt::Display for DiffPath<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (prefix, path) = (self.0, self.1);
+        let bytes = prefix.bytes().chain([b'/']).chain(path.bytes());
+        if !bytes
+            .clone()
+            .any(|byte| byte < 32 || byte == b'"' || byte == b'\\')
+        {
+            return write!(f, "{prefix}/{path}");
         }
+
+        f.write_char('"')?;
+        for byte in bytes {
+            if (32..127).contains(&byte) && byte != b'"' && byte != b'\\' {
+                f.write_char(char::from(byte))?;
+            } else {
+                write!(f, "\\{byte:03o}")?;
+            }
+        }
+        f.write_char('"')
     }
-    quoted.push('"');
-    quoted
 }
 
 pub(crate) struct PatchPlan<'a>(Vec<PatchFile<'a>>);
@@ -543,8 +571,8 @@ impl PatchPlan<'_> {
             write!(
                 output,
                 "--- {}\n+++ {}\n@@ -1,{original_count} +1,{new_count} @@\n",
-                diff_path("a", path),
-                diff_path("b", path)
+                DiffPath("a", path),
+                DiffPath("b", path)
             )?;
             for (index, line) in lines.enumerate() {
                 if lacks_newline && index + 1 == original_count {
@@ -582,6 +610,35 @@ impl PatchPlan<'_> {
     }
 }
 
+// Preserve the existing distinct workflow command encodings for message
+// text and file properties, without allocating intermediate replacements.
+fn annotation_escape(value: &str, property: bool) -> Cow<'_, str> {
+    let mut escaped = None;
+    let mut start = 0;
+    for (index, ch) in value.char_indices() {
+        let replacement = match (property, ch) {
+            (_, '%') => "%25",
+            (true, '\r') => "%0D",
+            (true, '\n') => "%0A",
+            (true, ':') => "%3A",
+            (true, ',') => "%2C",
+            (false, '\r') => "",
+            (false, '\n') => " ",
+            _ => continue,
+        };
+        let output = escaped.get_or_insert_with(|| String::with_capacity(value.len()));
+        output.push_str(&value[start..index]);
+        output.push_str(replacement);
+        start = index + ch.len_utf8();
+    }
+    if let Some(mut output) = escaped {
+        output.push_str(&value[start..]);
+        Cow::Owned(output)
+    } else {
+        Cow::Borrowed(value)
+    }
+}
+
 pub(crate) fn annotations(
     findings: &[Finding],
     suggestions: bool,
@@ -596,26 +653,17 @@ pub(crate) fn annotations(
             } else {
                 "notice"
             };
-        let mut message = finding.message.clone();
-        if suggestions && let Some(fix) = &finding.suggested_fix {
-            message.push_str(" Suggested fix. ");
-            message.push_str(fix);
-        }
-        let message = message
-            .replace('%', "%25")
-            .replace('\n', " ")
-            .replace('\r', "");
-        let file = finding
-            .file
-            .replace('%', "%25")
-            .replace('\r', "%0D")
-            .replace('\n', "%0A")
-            .replace(':', "%3A")
-            .replace(',', "%2C");
-        let column = column(finding).map_or_else(String::new, |value| format!(",col={value}"));
+        let message = annotation_escape(&finding.message, false);
+        let (fix_prefix, fix) = if suggestions && let Some(fix) = &finding.suggested_fix {
+            (" Suggested fix. ", annotation_escape(fix, false))
+        } else {
+            ("", Cow::Borrowed(""))
+        };
+        let file = annotation_escape(&finding.file, true);
+        let column = DisplayColumn(column(finding), ",col=");
         writeln!(
             stdout,
-            "::{level} file={},line={}{column},title={}::[{}] {message} ({})",
+            "::{level} file={},line={}{column},title={}::[{}] {message}{fix_prefix}{fix} ({})",
             file,
             finding.line,
             finding.pattern_id,
@@ -646,6 +694,68 @@ pub(crate) fn write_buffered(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn report_columns_preserve_absence_and_format_specific_prefixes() {
+        let finding = |line, evidence| Finding {
+            pattern_id: "P-FIXTURE",
+            rule_name: "Fixture",
+            severity: Severity::High,
+            confidence: Confidence::High,
+            file: "source.rs".to_owned(),
+            line,
+            content: "fixture".to_owned(),
+            message: "review".to_owned(),
+            suggested_fix: None,
+            evidence,
+        };
+        let findings = [
+            finding(1, Evidence::Lexical),
+            finding(
+                2,
+                Evidence::Clippy {
+                    code: "clippy::fixture".to_owned(),
+                    column: usize::MAX,
+                },
+            ),
+        ];
+        let maximum = usize::MAX;
+        let mut output = Vec::new();
+        print(&findings, 1, "fixture", false, false, false, &mut output).unwrap();
+        let text = String::from_utf8(output).unwrap();
+        assert!(text.contains("source.rs:1 [high]"));
+        let present = format!("source.rs:2:{maximum} [high]");
+        assert!(text.contains(&present));
+
+        let mut output = Vec::new();
+        markdown(&findings, 1, "fixture", None, &[], &mut output).unwrap();
+        let markdown = String::from_utf8(output).unwrap();
+        assert!(markdown.contains("| `source.rs:1` | 1 |  | high |"));
+        let present = format!("| `source.rs:2` | 2 | {maximum} | high |");
+        assert!(markdown.contains(&present));
+
+        let mut output = Vec::new();
+        annotations(&findings, false, &mut output).unwrap();
+        let annotations = String::from_utf8(output).unwrap();
+        assert!(annotations.contains("file=source.rs,line=1,title=P-FIXTURE"));
+        let present = format!("file=source.rs,line=2,col={maximum},title=P-FIXTURE");
+        assert!(annotations.contains(&present));
+    }
+
+    #[test]
+    fn patch_path_formatter_preserves_plain_and_octal_quoted_bytes() {
+        for (path, expected) in [
+            ("normal file.rs", "a/normal file.rs"),
+            ("日本語.rs", "a/日本語.rs"),
+            ("é\t\".rs", r#""a/\303\251\011\042.rs""#),
+            ("back\\slash.rs", r#""a/back\134slash.rs""#),
+            ("line\nbreak.rs", r#""a/line\012break.rs""#),
+            ("🦀\r.rs", r#""a/\360\237\246\200\015.rs""#),
+        ] {
+            assert_eq!(DiffPath("a", path).to_string(), expected);
+        }
+        assert_eq!(DiffPath("b", "normal.rs").to_string(), "b/normal.rs");
+    }
 
     #[test]
     fn text_groups_retain_only_displayed_examples_and_exact_counts() {
@@ -767,6 +877,114 @@ mod tests {
         let escaped = format!("{}|ignored", "日".repeat(59));
         let expected = format!("{}\\|", "日".repeat(59));
         assert_eq!(markdown_snippet(&escaped), expected.as_str());
+    }
+
+    #[test]
+    fn annotations_escape_values_in_one_pass_and_preserve_suggestions() {
+        let plain_file = annotation_escape("ordinary.rs", true);
+        let plain_message = annotation_escape("plain text", false);
+        assert!(matches!(plain_file, Cow::Borrowed(_)));
+        assert!(matches!(plain_message, Cow::Borrowed(_)));
+        let file = "日本語:%0A,\r\n.rs";
+        assert_eq!(annotation_escape(file, true), "日本語%3A%250A%2C%0D%0A.rs");
+        assert_eq!(annotation_escape("a%0A\r\nb", false), "a%250A b");
+        let finding = Finding {
+            pattern_id: "P-FIXTURE",
+            rule_name: "Fixture",
+            severity: Severity::High,
+            confidence: Confidence::High,
+            file: file.to_owned(),
+            line: 2,
+            content: "fixture".to_owned(),
+            message: "a%0A\r\nb".to_owned(),
+            suggested_fix: Some("fix\r\nx%".to_owned()),
+            evidence: Evidence::Clippy {
+                code: "clippy::fixture".to_owned(),
+                column: 3,
+            },
+        };
+        let label = finding.evidence.label();
+        for (suggestions, fix) in [(false, ""), (true, " Suggested fix. fix x%25")] {
+            let mut output = Vec::new();
+            annotations(std::slice::from_ref(&finding), suggestions, &mut output).unwrap();
+            let expected = format!(
+                "::warning file=日本語%3A%250A%2C%0D%0A.rs,line=2,col=3,title=P-FIXTURE::[high] a%250A b{fix} ({label})\n"
+            );
+            assert_eq!(String::from_utf8(output).unwrap(), expected);
+        }
+    }
+
+    #[test]
+    fn csv_numeric_fields_preserve_existing_record_bytes() {
+        let findings = [
+            Finding {
+                pattern_id: "P-FIXTURE",
+                rule_name: "Fixture",
+                severity: Severity::High,
+                confidence: Confidence::High,
+                file: "日本語,\"name\".rs".to_owned(),
+                line: 1,
+                content: "  fixture  ".to_owned(),
+                message: "review,\nnext".to_owned(),
+                suggested_fix: None,
+                evidence: Evidence::Lexical,
+            },
+            Finding {
+                pattern_id: "P-FIXTURE",
+                rule_name: "Fixture",
+                severity: Severity::Medium,
+                confidence: Confidence::Heuristic,
+                file: "compiler.rs".to_owned(),
+                line: usize::MAX,
+                content: "fixture".to_owned(),
+                message: "review".to_owned(),
+                suggested_fix: Some("fix \"quoted\"".to_owned()),
+                evidence: Evidence::Clippy {
+                    code: "clippy::fixture".to_owned(),
+                    column: usize::MAX,
+                },
+            },
+        ];
+        let mut actual = Vec::new();
+        csv(&findings, &mut actual).unwrap();
+
+        let mut expected = Vec::new();
+        csv(&[], &mut expected).unwrap();
+        let mut writer = csv::Writer::from_writer(&mut expected);
+        writer
+            .write_record([
+                "P-FIXTURE",
+                "Fixture",
+                "P1-HIGH",
+                "日本語,\"name\".rs",
+                "1",
+                "fixture",
+                "review,\nnext",
+                "",
+                "high",
+                findings[0].evidence.label(),
+                "",
+            ])
+            .unwrap();
+        let maximum = usize::MAX.to_string();
+        writer
+            .write_record([
+                "P-FIXTURE",
+                "Fixture",
+                "P2-MEDIUM",
+                "compiler.rs",
+                &maximum,
+                "fixture",
+                "review",
+                "fix \"quoted\"",
+                "heuristic",
+                findings[1].evidence.label(),
+                &maximum,
+            ])
+            .unwrap();
+        writer.flush().unwrap();
+        drop(writer);
+        assert_eq!(actual, expected);
     }
 
     #[test]

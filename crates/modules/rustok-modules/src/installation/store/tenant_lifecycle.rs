@@ -16,11 +16,12 @@ use super::super::helpers::{
     validate_lifecycle_command,
 };
 use super::super::locks::{
-    acquire_artifact_serving_locks, advance_artifact_selection_generation,
-    assert_no_unresolved_governed_checkpoint,
+    advance_artifact_selection_generation, assert_no_unresolved_governed_checkpoint,
+    require_no_artifact_serving_journal_claim,
 };
 use super::super::types::ModuleInstallationScope;
 use super::SeaOrmArtifactInstallationStore;
+use super::dependency_resolution::TenantSelectionFence;
 
 impl SeaOrmArtifactInstallationStore {
     pub async fn disable_artifact_for_tenant(
@@ -191,7 +192,8 @@ impl SeaOrmArtifactInstallationStore {
         .await?;
         // Platform before tenant: a platform checkpoint can affect this
         // tenant's effective selection even for a tenant-scoped change.
-        acquire_artifact_serving_locks(&transaction, &scope, &slug).await?;
+        let fence =
+            TenantSelectionFence::lock(&transaction, backend, request.tenant_id, &slug).await?;
         // A concurrent exact request may have committed while this one
         // waited for the same fence. Consult its durable receipt before
         // checking mutable eligibility, revision or applying side effects.
@@ -216,8 +218,10 @@ impl SeaOrmArtifactInstallationStore {
             &slug,
         )
         .await?;
+        require_no_artifact_serving_journal_claim(&transaction, &scope, &slug).await?;
         assert_no_unresolved_governed_checkpoint(&transaction, &scope, &slug, "tenant lifecycle")
             .await?;
+        let previous = fence.current(&transaction, backend).await?;
 
         let revision = match upsert_tenant_lifecycle_row(&transaction, backend, &request).await? {
             TenantLifecycleUpsert::Committed(revision) => revision,
@@ -229,6 +233,9 @@ impl SeaOrmArtifactInstallationStore {
                 return Ok(revision);
             }
         };
+        fence
+            .require_changed_selection(&transaction, backend, previous)
+            .await?;
         advance_artifact_selection_generation(&transaction, &scope, &slug).await?;
         record_artifact_tenant_lifecycle_operation(
             &transaction,

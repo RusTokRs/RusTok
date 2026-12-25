@@ -10,6 +10,8 @@ use crate::discovery::{Admission, SourceReader, Target};
 
 const CATALOG: &str = "docs/standards/logic-hygiene-patterns.md";
 const MAX_CATALOG_BYTES: u64 = 8 * 1024 * 1024;
+// Bound retained inventory slots independently of input bytes.
+const MAX_CATALOG_ENTRIES: usize = 100_000;
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -595,7 +597,21 @@ fn catalog_table_delimiter(header: &str, line: &str) -> bool {
         })
 }
 
-fn documented_ids(markdown: &str) -> BTreeSet<&str> {
+fn retain_documented_id<'a>(
+    documented: &mut BTreeSet<&'a str>,
+    id: &'a str,
+    limit: usize,
+) -> Result<(), String> {
+    if documented.len() >= limit && !documented.contains(id) {
+        return Err(format!(
+            "{CATALOG}: catalog exceeds {limit} distinct pattern ID limit"
+        ));
+    }
+    documented.insert(id);
+    Ok(())
+}
+
+fn documented_ids(markdown: &str, limit: usize) -> Result<BTreeSet<&str>, String> {
     static HEADING: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"^#{1,6}[ \t]+").expect("valid catalog heading regex"));
     static HEADING_ID: LazyLock<Regex> = LazyLock::new(|| {
@@ -633,7 +649,7 @@ fn documented_ids(markdown: &str) -> BTreeSet<&str> {
             if let Some(entry) = HEADING_ID.captures(&line[heading.end()..])
                 && let Some(id) = entry.get(1)
             {
-                documented.insert(id.as_str());
+                retain_documented_id(&mut documented, id.as_str(), limit)?;
             }
         } else if let Some(row) = catalog_table_row(line) {
             if !table {
@@ -658,17 +674,41 @@ fn documented_ids(markdown: &str) -> BTreeSet<&str> {
                 .and_then(|code| code.strip_suffix('`'))
                 .unwrap_or(cell);
             if EXACT_ID.is_match(id) {
-                documented.insert(id);
+                retain_documented_id(&mut documented, id, limit)?;
             }
         } else {
             table = false;
         }
     }
-    documented
+    Ok(documented)
 }
 
-fn coverage(markdown: &str) -> Result<CatalogReport<'_>, String> {
-    let documented = documented_ids(markdown);
+struct CatalogInventory<'a> {
+    documented: BTreeSet<&'a str>,
+    active: BTreeMap<&'static str, Coverage>,
+}
+
+impl CatalogInventory<'_> {
+    fn counts(&self) -> (usize, usize, usize) {
+        // Validation guarantees every distinct active ID is documented.
+        // Owner review contains the remaining IDs, including any active
+        // registry entry that is explicitly classified as owner review.
+        let source = self
+            .active
+            .values()
+            .filter(|&&coverage| coverage == Coverage::Source)
+            .count();
+        let compiler = self
+            .active
+            .values()
+            .filter(|&&coverage| coverage == Coverage::Compiler)
+            .count();
+        (source, compiler, self.documented.len() - source - compiler)
+    }
+}
+
+fn validated_inventory(markdown: &str) -> Result<CatalogInventory<'_>, String> {
+    let documented = documented_ids(markdown, MAX_CATALOG_ENTRIES)?;
     let active: BTreeMap<_, _> = rule::ACTIVE
         .iter()
         .map(|rule| (rule.id, rule.coverage))
@@ -685,11 +725,17 @@ fn coverage(markdown: &str) -> Result<CatalogReport<'_>, String> {
         return Err(format!("Missing from {CATALOG}: {}", missing.join(", ")));
     }
 
+    Ok(CatalogInventory { documented, active })
+}
+
+fn coverage(markdown: &str) -> Result<CatalogReport<'_>, String> {
+    let inventory = validated_inventory(markdown)?;
+    let (source_rules, compiler_rules, owner_review) = inventory.counts();
     let mut report = CatalogReport {
         catalog: CATALOG,
-        source_rules: 0,
-        compiler_rules: 0,
-        owner_review: 0,
+        source_rules,
+        compiler_rules,
+        owner_review,
         patterns: BTreeMap::new(),
         contract_review_rules: rule::ACTIVE
             .iter()
@@ -697,13 +743,12 @@ fn coverage(markdown: &str) -> Result<CatalogReport<'_>, String> {
             .map(|rule| rule.id)
             .collect(),
     };
-    for id in documented {
-        let coverage = active.get(id).copied().unwrap_or(Coverage::OwnerReview);
-        match coverage {
-            Coverage::Source => report.source_rules += 1,
-            Coverage::Compiler => report.compiler_rules += 1,
-            Coverage::OwnerReview => report.owner_review += 1,
-        }
+    for id in inventory.documented {
+        let coverage = inventory
+            .active
+            .get(id)
+            .copied()
+            .unwrap_or(Coverage::OwnerReview);
         report.patterns.insert(id, coverage);
     }
     Ok(report)
@@ -789,14 +834,15 @@ pub(crate) fn run_security(
     stdout: &mut impl Write,
 ) -> Result<i32, String> {
     let markdown = read_catalog(root)?;
-    let all = coverage(&markdown)?;
+    let (all_source, all_compiler, all_owner_review) = validated_inventory(&markdown)?.counts();
+    drop(markdown);
     let mut report = SecurityCatalogReport {
         catalog: CATALOG,
         scope: "security_review",
         source_rules: 0,
         compiler_rules: 0,
         contract_review_rules: 0,
-        unclassified_owner_review_patterns: all.owner_review,
+        unclassified_owner_review_patterns: all_owner_review,
         unclassified_source_rules: 0,
         unclassified_compiler_rules: 0,
         families: BTreeMap::new(),
@@ -838,8 +884,8 @@ pub(crate) fn run_security(
             },
         );
     }
-    report.unclassified_source_rules = all.source_rules - report.source_rules;
-    report.unclassified_compiler_rules = all.compiler_rules - report.compiler_rules;
+    report.unclassified_source_rules = all_source - report.source_rules;
+    report.unclassified_compiler_rules = all_compiler - report.compiler_rules;
     if json {
         serde_json::to_writer_pretty(&mut *stdout, &report).map_err(crate::report::output_error)?;
         writeln!(stdout).map_err(crate::report::output_error)?;
@@ -897,8 +943,62 @@ pub(crate) fn run_security(
 
 #[cfg(test)]
 mod tests {
-    use super::documented_ids;
+    use super::{MAX_CATALOG_ENTRIES, documented_ids};
     use std::collections::BTreeSet;
+
+    #[test]
+    fn validated_inventory_counts_match_ordinary_report_and_reject_missing_rules() {
+        use super::{Coverage, coverage, rule, validated_inventory};
+        use std::fmt::Write;
+
+        let mut markdown = String::new();
+        for rule in rule::ACTIVE {
+            writeln!(markdown, "### {}", rule.id).unwrap();
+        }
+        markdown.push_str("### P-FIXTURE-OWNER-ONLY\n### P-FIXTURE-OWNER-ONLY\n");
+        let inventory = validated_inventory(&markdown).unwrap();
+        let report = coverage(&markdown).unwrap();
+        assert_eq!(
+            inventory.counts(),
+            (
+                report.source_rules,
+                report.compiler_rules,
+                report.owner_review
+            )
+        );
+        assert_eq!(report.patterns.len(), inventory.documented.len());
+        assert!(report.patterns["P-FIXTURE-OWNER-ONLY"] == Coverage::OwnerReview);
+        assert_eq!(
+            inventory.counts().2,
+            inventory.documented.len() - report.source_rules - report.compiler_rules
+        );
+        let error = validated_inventory("### P-FIXTURE-OWNER-ONLY")
+            .err()
+            .unwrap();
+        assert!(error.contains("Missing from"));
+    }
+
+    #[test]
+    fn catalog_inventory_limit_counts_only_distinct_accepted_entries() {
+        let markdown = concat!(
+            "### P-FIRST-RULE\n",
+            "### P-FIRST-RULE\n",
+            "| Pattern | Description |\n",
+            "| --- | --- |\n",
+            "| P-SECOND-RULE | Entry |\n",
+            "| P-FIRST-RULE | Duplicate |\n",
+            "```markdown\n### P-FENCED-EXAMPLE\n```\n",
+        );
+        assert_eq!(
+            documented_ids(markdown, 2).unwrap(),
+            BTreeSet::from(["P-FIRST-RULE", "P-SECOND-RULE"])
+        );
+        let extra = format!("{markdown}### P-THIRD-RULE\n");
+        let error = documented_ids(&extra, 2).unwrap_err();
+        assert!(error.contains("2 distinct pattern ID limit"));
+        assert!(documented_ids("", 0).unwrap().is_empty());
+        assert!(documented_ids("### P-FIRST-RULE", 0).is_err());
+    }
 
     #[test]
     fn catalog_entries_require_complete_pattern_ids() {
@@ -917,7 +1017,7 @@ mod tests {
 | prose P-PROSE-REFERENCE | Not a rule |
 "#;
         assert_eq!(
-            documented_ids(markdown),
+            documented_ids(markdown, MAX_CATALOG_ENTRIES).unwrap(),
             BTreeSet::from([
                 "P-ACTUAL-BARE",
                 "P-ACTUAL-HEADING",
@@ -949,7 +1049,7 @@ prose
 | P-ORPHAN-PROSE | Not a table |
 "#;
         assert_eq!(
-            documented_ids(markdown),
+            documented_ids(markdown, MAX_CATALOG_ENTRIES).unwrap(),
             BTreeSet::from([
                 "P-VALID-HEADING",
                 "P-VALID-NEXT",
@@ -981,11 +1081,12 @@ prose
 ### P-UNCLOSED-EXAMPLE
 "#;
         assert_eq!(
-            documented_ids(markdown),
+            documented_ids(markdown, MAX_CATALOG_ENTRIES).unwrap(),
             BTreeSet::from(["P-ACTUAL-HEADING", "P-ACTUAL-TABLE"])
         );
+        let invalid_fence = "```bad`info\n### P-ACTUAL-HEADING\n";
         assert_eq!(
-            documented_ids("```bad`info\n### P-ACTUAL-HEADING\n"),
+            documented_ids(invalid_fence, MAX_CATALOG_ENTRIES).unwrap(),
             BTreeSet::from(["P-ACTUAL-HEADING"])
         );
     }

@@ -102,19 +102,24 @@ struct WireRecord {
 #[derive(Debug, Deserialize, PartialEq, Eq)]
 enum WireView {
     Record(Option<WireRecord>),
+    List(WirePage),
 }
+#[derive(Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct WirePage { items: Vec<WireRecord>, has_more: bool, next_cursor: Option<String> }
 
-async fn detail_response(
+async fn public_response(
     host: HostRuntimeContext,
     tenant: Option<&TenantContext>,
     channel: Option<ChannelContext>,
-    id: Uuid,
+    route: serde_json::Value,
 ) -> axum::response::Response {
-    // This is the actual default Leptos PostUrl codec, not a direct Rust call.
+    // Explicit JSON retains Browse with an absent cursor; default PostUrl lost
+    // that empty enum variant. Exercise the real generated Leptos codec.
     let mut request = Request::post(ENDPOINT)
-        .header("content-type", "application/x-www-form-urlencoded")
+        .header("content-type", "application/json")
         .header("accept", "application/json")
-        .body(Body::from(format!("route[Detail]={id}&locale=fr")))
+        .body(Body::from(json!({"route":route,"locale":"fr"}).to_string()))
         .unwrap();
     if let Some(tenant) = tenant {
         request.extensions_mut().insert(TenantContextExtension(tenant.clone()));
@@ -130,6 +135,10 @@ async fn detail_response(
         move || provide_context(host.clone()),
         request,
     ).await.into_response()
+}
+
+async fn detail_response(host: HostRuntimeContext, tenant: Option<&TenantContext>, channel: Option<ChannelContext>, id: Uuid) -> axum::response::Response {
+    public_response(host, tenant, channel, json!({"Detail":id})).await
 }
 
 async fn detail(
@@ -201,6 +210,15 @@ async fn assert_public_mounted_detail(db: DatabaseConnection) {
         checked.header(axum::http::HeaderName::from_static("serverfnerror"), ENDPOINT).unwrap();
         assert_eq!(checked.check().text("text/plain").unwrap(),
             "ServerError|Public records are temporarily unavailable");
+    }
+    // With no trusted Channel, both collection routes return an empty page
+    // without reaching a projection provider. The first browse has no cursor;
+    // this previously failed before the handler with the default URL codec.
+    for route in [json!({"Browse":{"after":null}}), json!({"Search":{"term":"alpha & beta","page":1}})] {
+        let actual: WireView = collect(ENDPOINT, StatusCode::OK,
+            public_response(allowed.clone(), Some(&own), None, route).await, 64 * 1024)
+            .await.unwrap().check().json().unwrap();
+        assert_eq!(actual, WireView::List(WirePage{items:Vec::new(),has_more:false,next_cursor:None}));
     }
     assert_eq!(SysEvents::find().count(&db).await.unwrap(), before, "public reads cannot write Outbox facts");
     owner.set_publication(own.id, &security, id, published.revision, false, "en").await.unwrap();

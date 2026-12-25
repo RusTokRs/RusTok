@@ -1057,7 +1057,21 @@ Graph revisions must fit the positive signed integer persisted range.
 The installation root may not appear in its own transitive lock graph;
 installation decoding uses the same validator as admission and execution.
 These structural checks do not replace current catalog trust/admission
-evidence. Production resolution-provider composition remains pending.
+evidence. The host-only published review derives the immutable OCI location
+from the canonical active contract and pinned platform admission, not the
+registry ID or a caller-supplied reference. Listed roots require an exact
+review even with no dependencies; reviewed listed dependencies bind the same
+contract. The commit revalidates the host, manifest, descriptor, payload and
+media type under the owner fences. The uploaded source checksum of a
+platform-built release is not its executable payload identity; both security
+and registry authority use the published runtime digest. The owner review
+and authorized installer factory are wired into the tenant server REST
+preview/confirm. That host requires an exact deployment-approved release
+policy and OCI host allowlist, denies reserved native roots and dependencies,
+and binds current direct-session/RBAC authority into the owner transaction
+and receipt recovery. Platform-wide initial admission, private registry
+credential-broker composition, live rollout/PG proof and both Admin initial
+admission surfaces remain pending.
 Every required artifact must match the policy's installation/graph/capability
 facts and active observed assignment on the same node and reconciliation
 revision. The owner checks the observed-head revision before and after the
@@ -1075,7 +1089,17 @@ remain outstanding.
 The active installation resolver chooses the effective tenant/platform scope by
 slug before checking release identity, including when the two scopes have
 selected different versions. Disabled and uninstalled installations do not
-participate; an ambiguous winning scope fails closed. The single and batched
+participate; an ambiguous winning scope fails closed. Artifact tenant intent
+and tenant deactivation now lock the union of both active candidate graphs
+and recheck their active identities before changing selection. An enabled or
+revealed candidate must match the frozen dependency graph in that tenant's
+effective selection. Reverse dependency checks cover exact transitive locks;
+platform deactivation also checks affected tenant dependencies, and inactive
+uninstall retains the rollback-predecessor fence. A compatible existing
+fallback may retain the exact locked identity, but new admission still uses
+the exact requested scope. Owner status/intent, dependency guard, receipt,
+generation and outbox remain transactional. This is not a native/co-requisite
+policy or live node-readiness proof. The single and batched
 resolvers use the same selection. The multi-chunk read is not a repeatable-read
 snapshot and needs further transactional fencing. Lifecycle-hook dispatch also
 uses this resolver, so a hook targeting a shadowed release fails closed; its

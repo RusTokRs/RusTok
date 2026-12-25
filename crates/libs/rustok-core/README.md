@@ -67,7 +67,10 @@ Do not use generic RetryPolicy for authorization transactions or unknown commits
 
 ## Transactional Events publisher for owners
 
-The composed host supplies `events::TransactionalEventBus`. Use
+The composed host and Events database publisher explicitly select
+`events::TransactionalEventBus::new_strict`, including in mixed test graphs.
+Historical direct test consumers of `new` still need to select the explicit
+non-durable constructor before Core can remove its feature-dependent behavior. Use
 `append_contract_in_tx` for a fresh sealed event that must commit with an
 owner mutation, and `TransactionalEventWriter::write_event` for a validated
 root envelope. Neither operation publishes outside the supplied transaction,

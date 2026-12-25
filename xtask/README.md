@@ -399,7 +399,7 @@ ignored cases only when explicitly selected and never reads the URL.
 
 For a native public SSR storefront run
 `cargo xtask module verify-scaffold --generated-public-mounted-api-tests-only`.
-It sends an independent form-encoded detail request through the registered
+It sends an independent JSON detail request through the registered
 Leptos handler and checks the exact wire response, publication visibility,
 locale fallback, tenant isolation, Channel selection and effective policy
 denials, missing authority and the absence of read-side Outbox writes. The
@@ -420,6 +420,21 @@ unavailable reader, exact locale and no read-side Outbox writes are checked.
 Add `--postgres` for the same ignored case on supervised PostgreSQL.
 The profile excludes the Distribution, real browse/Search and remote service
 runtime and must reject a disposable FBA storefront title regression.
+
+Use `cargo xtask module verify-scaffold --generated-fba-public-collection-api-tests-only`
+for generated FBA public GraphQL and mounted HTTP detail/browse/search wire
+contracts. Add `--postgres` for the two new named supervised database cases.
+The fixture uses actual owner publication and exact localized Index reads
+for every selected candidate; its continuation and ranked candidates are
+explicit fixture witnesses, not production Index/Search evidence. Assert
+opaque cursor forwarding, search term/page/limit/transport, quota denial
+before provider dispatch, tenant/Channel/policy denial and no read-side
+Outbox writes. Two disposable title-response regressions must fail at the
+named GraphQL and HTTP consumer assertions.
+Both storefront server functions explicitly select the JSON input codec:
+the default form codec serializes `Browse { after: None }` without a route,
+so a fresh browse could fail before dispatch. The focused matrix also runs
+the two affected detail/codec cases once on SQLite, not the general suite.
 
 Use `cargo xtask module verify-scaffold --generated-remote-port-api-tests-only --postgres`
 for the portable generated RecordPort consumer bound through its real

@@ -40,6 +40,11 @@ pub(crate) fn render_backend(
     } else {
         ""
     };
+    let public_api_target = if opts.has_fba_public_graphql() {
+        "\n[[test]]\nname = \"fba_public_graphql\"\npath = \"tests/fba_public_graphql.rs\"\nrequired-features = [\"graphql\"]\n"
+    } else {
+        ""
+    };
     let fba_api_target = if opts.has_fba_admin() {
         "\n[[test]]\nname = \"fba_graphql\"\npath = \"tests/fba_graphql.rs\"\nrequired-features = [\"graphql\"]\n"
     } else {
@@ -47,7 +52,7 @@ pub(crate) fn render_backend(
     };
     let fba_service = if opts.has_fba_service() {
         format!(
-            "\nservice = [\"dep:tonic\", \"{crate_name}-ports/grpc-server\"]\ngrpc-client = [\"{crate_name}-ports/grpc-client\"]\n\n[[bin]]\nname = \"{crate_name}-service\"\npath = \"src/bin/service.rs\"\nrequired-features = [\"service\"]\n\n[[test]]\nname = \"fba\"\npath = \"tests/fba.rs\"\nrequired-features = [\"service\", \"grpc-client\"]\n\n[[test]]\nname = \"remote_record_port\"\npath = \"tests/remote_record_port.rs\"\nrequired-features = [\"service\", \"grpc-client\"]\n{fba_api_target}"
+            "\nservice = [\"dep:tonic\", \"{crate_name}-ports/grpc-server\"]\ngrpc-client = [\"{crate_name}-ports/grpc-client\"]\n\n[[bin]]\nname = \"{crate_name}-service\"\npath = \"src/bin/service.rs\"\nrequired-features = [\"service\"]\n\n[[test]]\nname = \"fba\"\npath = \"tests/fba.rs\"\nrequired-features = [\"service\", \"grpc-client\"]\n\n[[test]]\nname = \"remote_record_port\"\npath = \"tests/remote_record_port.rs\"\nrequired-features = [\"service\", \"grpc-client\"]\n{fba_api_target}{public_api_target}"
         )
     } else {
         String::new()
@@ -61,7 +66,12 @@ pub(crate) fn render_backend(
             "rustok-api.workspace = true"
         };
         let admin_api_test = if opts.has_fba_admin() {
-            "rustok-core = { workspace = true, features = [\"server\"] }\nserde.workspace = true\n"
+            "rustok-core = { workspace = true, features = [\"server\"] }\n"
+        } else {
+            ""
+        };
+        let public_api_test = if opts.has_fba_public_graphql() {
+            "rustok-channel-ports.workspace = true\nserde.workspace = true\n"
         } else {
             ""
         };
@@ -77,7 +87,7 @@ pub(crate) fn render_backend(
             "rustok-outbox.workspace = true\nrustok-test-utils.workspace = true\n"
         };
         format!(
-            "chrono.workspace = true\n{api}\nsea-orm.workspace = true\nthiserror.workspace = true\nuuid.workspace = true\n\n[dev-dependencies]\nrustok-migrations.workspace = true\ntokio.workspace = true\n{relay_test}{admin_api_test}"
+            "chrono.workspace = true\n{api}\nsea-orm.workspace = true\nthiserror.workspace = true\nuuid.workspace = true\n\n[dev-dependencies]\nrustok-migrations.workspace = true\ntokio.workspace = true\n{relay_test}{admin_api_test}{public_api_test}"
         )
     } else if entity.is_some() {
         "chrono.workspace = true\nrustok-api = { workspace = true, features = [\"runtime\"] }\nrustok-cache-ports.workspace = true\nrustok-events.workspace = true\nrustok-search-ports = { workspace = true, features = [\"embedded\", \"public-query\"] }\nsea-orm.workspace = true\nserde.workspace = true\nserde_json.workspace = true\nthiserror.workspace = true\ntracing.workspace = true\nuuid.workspace = true\n\n[dev-dependencies]\nrustok-cache.workspace = true\nrustok-channel-ports.workspace = true\nrustok-migrations.workspace = true\nrustok-modules.workspace = true\nrustok-outbox-storage.workspace = true\nrustok-search.workspace = true\nrustok-settings.workspace = true\nrustok-test-utils.workspace = true\ntokio.workspace = true\ntoml.workspace = true\n".to_owned()
@@ -1220,6 +1230,39 @@ mod tests {
                 .all(|(path, _)| !path.starts_with("src/graphql")
                     && !path.starts_with("contracts/graphql"))
         );
+    }
+
+    #[test]
+    fn fba_public_graphql_target_has_test_only_dependencies() {
+        let mut opts = options();
+        opts.with_db = true;
+        opts.entity = Some("record".into());
+        opts.fba_resource = Some("Posts".into());
+        for admin in [false, true] {
+            opts.admin_resource = admin.then(|| "Posts".into());
+            let backend = render_backend(&opts, "Example", Some("m20261126_000001"));
+            let manifest = backend
+                .iter()
+                .find(|(path, _)| path == std::path::Path::new("Cargo.toml"))
+                .unwrap();
+            let cargo: toml::Table = toml::from_str(&manifest.1).unwrap();
+            assert!(
+                cargo["dev-dependencies"]
+                    .get("rustok-channel-ports")
+                    .is_some()
+            );
+            assert!(cargo["dev-dependencies"].get("serde").is_some());
+            assert!(cargo["dependencies"].get("rustok-channel-ports").is_none());
+            assert!(
+                cargo["test"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|test| test["name"].as_str() == Some("fba_public_graphql")
+                        && test["required-features"].as_array().unwrap()
+                            == &[toml::Value::String("graphql".into())])
+            );
+        }
     }
 
     #[test]

@@ -194,6 +194,32 @@ pub trait ArtifactAdmissionStore: Send + Sync {
     async fn referenced_blob_digests(&self) -> Result<BTreeSet<String>, ModuleInstallationError>;
 }
 
+/// Host-supplied, transaction-bound authority for initial artifact admission.
+/// Credential identity precedes composition/slug locks; permission authority
+/// follows them and the credential deadline is checked at commit. No network
+/// or verifier calls occur while these fences are held.
+#[async_trait]
+pub trait ArtifactInitialAdmissionAuthorizer: Send + Sync {
+    async fn authorize_identity(
+        &self,
+        transaction: &sea_orm::DatabaseTransaction,
+        scope: &super::types::ModuleInstallationScope,
+        context: &crate::ModuleCommandContext,
+    ) -> Result<(), ModuleInstallationError>;
+    async fn authorize_admission(
+        &self,
+        transaction: &sea_orm::DatabaseTransaction,
+        scope: &super::types::ModuleInstallationScope,
+        context: &crate::ModuleCommandContext,
+    ) -> Result<(), ModuleInstallationError>;
+    async fn ensure_authority_at_commit(
+        &self,
+        transaction: &sea_orm::DatabaseTransaction,
+        scope: &super::types::ModuleInstallationScope,
+        context: &crate::ModuleCommandContext,
+    ) -> Result<(), ModuleInstallationError>;
+}
+
 /// Durable candidate-store boundary for two-phase published-blob collection.
 ///
 /// Implementations must re-evaluate committed admission references and

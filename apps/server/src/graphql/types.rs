@@ -637,6 +637,7 @@ impl User {
         let fields = FlexAttachedValuesService::resolve_registered_generic_values_with_port(
             db,
             selected.as_deref(),
+            #[cfg(feature = "mod-taxonomy")]
             None,
             self.tenant_id,
             "user",

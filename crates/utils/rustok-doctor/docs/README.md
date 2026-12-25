@@ -35,8 +35,13 @@ prose do not count. This is a narrow catalog convention, not a general
 Markdown parser. A missing catalog entry
 for an active rule returns exit code 2. Both ordinary and security coverage
 admit at most 8 MiB of working-tree catalog text through Doctor's bounded
-regular-file reader. An oversized or invalid UTF-8 catalog returns exit 2
-before report output; no truncated inventory is reported. Source and compiler
+regular-file reader and at most 100,000 distinct documented pattern IDs.
+Repeated valid IDs count once; the inventory limit is separate from the text
+byte limit. An oversized, over-limit or invalid UTF-8 catalog returns exit 2
+before report output; no truncated inventory is reported. Both projections
+validate the same inventory and derive their counts from it; the classified
+coverage report does not materialize a second full ordinary report.
+Source and compiler
 findings still require the evidence applicable to their actual scope.
 
 The [verified compiler overlap register](../../../../docs/standards/logic-hygiene-patterns.md#verified-compiler-overlap)
@@ -436,6 +441,10 @@ preflight applies the same framing check to the tracked-file listing.
 An empty response is valid and literal path bytes are preserved. Baseline tree selection
 ignores symlinks and Git links to submodule commits, even at Rust source or
 Cargo.toml paths; they cannot supply old source or manifest blobs.
+Baseline tree, staged index and working diff record paths borrow their
+bounded captures during selection; retained entries and rename pairs are
+copied after admission. Staged manifest changes
+still read the necessary old and new manifest blobs to compare context.
 A root probe can fall back to the
 working directory when Git is unavailable or returns a nonzero status,
 but not when its output capture failed. Each lazy `cat-file --batch`
@@ -529,9 +538,13 @@ a regular file before opening it and validate the opened handle. This
 preflight preserves explicit paths to regular files and does not lock
 the filesystem against concurrent replacements.
 
+Loaded manifest contexts are keyed by their directory, so nearest-context
+lookups borrow existing ancestor paths without constructing manifest filenames.
+During context loading, uncached ancestor paths reuse a single temporary
+manifest-path buffer rather than allocating a new path for every lookup.
 The required manifest context cache admits at most 32 MiB of accounted
 records and owned text across current and baseline loading. Charge each
-manifest path, dependency-set slot and normalized dependency name only once
+manifest directory key, dependency-set slot and normalized dependency name once
 per snapshot; charge borrowed directory-reference slots for missing
 working-tree ancestors while the negative cache is live. The ancestor
 path bytes already belong to the selected targets and are not cloned
@@ -853,9 +866,14 @@ JSON includes an `evidence` object on each finding. Its `kind` is `lexical`, `as
 `rustc`, or `clippy`. Compiler findings also include the lint `code` and the
 one-based, character-counted primary `column`. Text, CSV, Markdown, and GitHub
 annotations display the source-check kind or lint code and the compiler column
-when available. Source-only findings leave the column unspecified.
+when available. CSV writes numeric line and column fields directly, preserving
+empty columns for source-only findings and the existing CSV field order.
+Text, Markdown and GitHub annotations also format optional columns directly,
+without adding a delimiter when the column is absent.
 Git selections examine full files. Patches preserve
 the scanned content and append comments with the original line numbers.
+Git patch paths format directly into the output, preserving plain paths and
+octal byte quoting for paths requiring it.
 Patch generation refuses absolute paths, parent traversal, Git metadata paths,
 and working-tree symlink paths. Staged patches continue to target index blobs.
 Invalid patch source paths return code 2 before writing any requested report.
@@ -898,6 +916,8 @@ with prose escaped for literal display. Text and Markdown use the same control,
 Unicode line/paragraph separator and bidirectional character classification as
 security location displays. Ordinary JSON and CSV retain original values. GitHub annotations include
 remediation guidance when used with `--suggest-fixes`.
+GitHub annotations escape each field once, borrowing strings without escaped
+characters and preserving the existing workflow-command encoding.
 GitHub annotations and JSON use separate invocations. Unknown or ambiguous
 crate selectors return an operational error.
 
@@ -984,9 +1004,10 @@ Individual JSON records are admitted up to 4 MiB (including line ending);
 oversized records are rejected without deserializing a prefix. The complete
 capture also admits at most 512 MiB and 1,000,000 physical records, including
 blank, ignored and duplicate records. Exceeding either limit fails the import
-before any report output. Regular files larger than the byte budget are
-rejected before streaming, and reads enforce the remaining budget even if a
-file grows. These are input processing limits, not a hard runtime or RSS cap.
+before any report output. The diagnostics capture must be a regular file;
+preflight and opened-handle type checks preserve explicit aliases to regular
+files. Files larger than the byte budget are rejected before streaming,
+and reads enforce the remaining budget even if a file grows. These are input processing limits, not a hard runtime or RSS cap.
 Exact
 selected-source verification witnesses (normalized path, lint, span range,
 column and text) are deduplicated before retention, so repeated build-target
@@ -995,13 +1016,16 @@ and checked. The retained evidence budget is 100,000 observations and 32 MiB
 of accounted observation/text storage plus the owned path and map slot of
 each retained file group. A group's storage is charged once, before insertion;
 duplicate witnesses do not create extra file keys. Alias caching is bounded to 4,096
-paths and 1 MiB of path bytes, with uncached resolution still available.
+paths and 1 MiB of accounted path and map-record storage, including positive
+and negative resolutions. Uncached resolution remains available.
 Each selected source also admits at most 32 MiB of expanded compiler finding
 records using the same accounted payload model as native findings, plus the
 compiler code bytes. Repeating a long selected path or adding rendered lint
 text cannot bypass the observation budget. Charge only unique verified report
-locations before cloning; validate even duplicate or over-budget span identities
-so stale capture evidence is still rejected. Exhaustion returns exit 2 with the
+locations before cloning; ordered observations are emitted directly with
+adjacent location deduplication, without a second ordered finding map.
+Validate even duplicate or over-budget span identities so stale capture
+evidence is still rejected. Exhaustion returns exit 2 with the
 selected path before writing any report, regardless of report filtering.
 The optional highlighted-statement import requires a continuous highlight:
 the first highlight begins at the reported start column, each intermediate
@@ -1037,11 +1061,15 @@ and [rustc span format](https://doc.rust-lang.org/rustc/json.html#diagnostics).
 It accepts the same target selection options as hygiene, plus `--top N` and
 `--json`. The default limit is 20. Test files are labeled in the result.
 Files under `vendor`, `vendored`, `vendored-*`, or `vendored_*` directories
-are counted as vendored exclusions. A leading Rust comment on one of the
+are counted as vendored exclusions. Component matching is ASCII
+case-insensitive without allocating lowercase path copies. A leading Rust comment on one of the
 first 20 physical lines marks a file as generated when it contains
 `@generated`, `do not edit`, or `automatically generated`. A UTF-8 BOM does
 not hide the comment. Marker matching is ASCII case-insensitive without
-copying the entire header or comment to lowercase. Block-comment continuation
+copying the entire header or comment to lowercase. Generated-header checks
+share the lexical recognition with hygiene, but retain only code and comment
+views and visit lines without allocating a separate line index.
+Block-comment continuation
 lines do not require a
 leading asterisk. Only comment text before the first code on that
 physical line counts; a trailing comment after code does not count even
@@ -1050,6 +1078,8 @@ literal or a marker after line 20 does not count. The check uses the selected
 snapshot, including index blobs for `--staged`. Classification requires the
 complete first 20 physical lines (or EOF if shorter) within 2 MiB. An
 over-limit header is an operational exit 2, not a guessed classification.
+Header buffer capacity is reused across files up to 64 KiB; larger
+successful header allocations are released before body streaming.
 The body is streamed in fixed 8 KiB chunks, carrying at most three pending
 UTF-8 bytes across chunks, and has no full-source byte or line cap. Physical
 line counts include a nonempty unterminated last line, and invalid UTF-8

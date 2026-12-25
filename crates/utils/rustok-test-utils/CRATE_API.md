@@ -78,8 +78,16 @@
 - `calls::ExpectedCalls`: owner-local port expectations, exact typed input
   and per-call result, shared cloneable recorder and fixture-local teardown.
   Unmatched calls fail before yielding a result; unused required expectations
-  and ignored unmatched calls fail at teardown. Repeated identical inputs
-  consume expectations in order. Never treats a matched call as a durable
+  and ignored unmatched calls fail at teardown. Closing/dropping the owner
+  closes escaped handles even during unwinding. A poisoned recorder fails
+  closed with a typed redacted error; `remaining()`, `unexpected()` and
+  `is_poisoned()` and `is_reentrant()` expose counts/state without
+  formatting consumer data. Repeated identical inputs consume expectations
+  in order. Comparisons serialize matching under the recorder lock;
+  same-thread reentry (including a cycle through another recorder) rejects
+  and closes the affected recorder, with every rejected invocation counted.
+  Equality must not wait for another thread that needs the same recorder.
+  Matched input destructors execute after releasing the lock. Never treats a matched call as a durable
   effect or intercepts clients that were not injected with the recorder.
 - The default feature set is empty. Unsupported transactional writes reject
   by default. The explicit `test-transport-fallback` feature forwards to Core
@@ -93,7 +101,23 @@
 - `events`: Event bus mocking and assertion helpers.
   - `MockEventTransport`: Implements `rustok_core::EventTransport` with
     `ReliabilityLevel::InMemory` and no transactional-write capability.
+    Both envelope kinds pass the canonical registered-schema validator
+    and any active dispatch fence before recording. Invalid envelopes
+    return redacted validation errors; rejected or cancelled admission
+    leaves no recorded event. The inherited `publish_batch` is sequential
+    and non-atomic: a failed batch retains the accepted prefix, not the
+    rejected envelope or untouched suffix.
   - `MockEventBus`: Wraps the canonical in-memory `rustok_core::EventBus`.
+    Attempts and accepted snapshots share attempt admission order, not
+    necessarily concurrent subscriber receipt order. Join publishers before
+    asserting final acceptance. Trace callbacks may inspect or clear the
+    recorder; clearing removes pending attempts, not queued messages, and
+    an old send cannot restore a cleared attempt. Domain fixture selectors
+    accept canonical names and PascalCase derived from dot/underscore
+    separators, retaining the earlier dot-only alias. Contract names remain exact.
+    Channel capacity limits pending subscriber messages, not history.
+    A lagged receiver can lose messages even when every send was accepted;
+    history is retained until explicit clear or fixture drop.
   - Recorder `Debug` (compact and pretty) includes only stream/attempt/
     acceptance counts. Contended or poisoned recorder locks yield an
     unavailable marker without waiting or exposing partial records. Explicit
@@ -116,15 +140,28 @@
   and byte limit. Check scalar/typed JSON, JSON pointers, explicit null or
   absence, empty bodies, UTF-8 text and binary media types. Diagnostics contain
   only static operation labels, assertions and expected pointers, never decoder
-  messages or response bytes. Collection must enforce the limit before buffering.
+  messages or response bytes. Enforce HTTP status 100–599, parse one concrete
+  media type and validate parameters (including quoted values; reject duplicate
+  names and combined fields). Reject duplicate object member names recursively
+  before materializing a parsed value; exact JSON pointers distinguish absent
+  members/indices from invalid array index syntax and traversing a scalar/null.
+  Collection must enforce the limit before buffering. This is a strict test
+  admission policy for [JSON interoperability](https://www.rfc-editor.org/rfc/rfc8259.html#section-4),
+  [JSON Pointer](https://www.rfc-editor.org/rfc/rfc6901.html#section-4) and
+  [HTTP media types](https://www.rfc-editor.org/rfc/rfc9110.html#section-8.3).
+  For a raw GraphQL response, first use `ResponseCheck::json::<Value>()`;
+  a caller-supplied already parsed Value cannot recover duplicate member evidence.
 - `response::axum::collect` (opt-in `axum` feature): bounded stream collection
   against the exact HTTP status, explicit media types and header assertions.
   Enable this test dependency only for a consumer that uses Axum.
   The external mounted-router contract exercises the public API in a
   separately resolved Axum-only adapter profile.
-- `response::GraphqlCheck`: accepts a serialized GraphQL envelope from the
-  consumer's schema or HTTP host; asserts error counts, codes and paths
-  independently from typed data, null and absence. This helper does not mount
+- `response::GraphqlCheck`: accepts a serialized single GraphQL envelope from
+  the consumer's schema or HTTP host; validates response members, nonempty
+  errors when present, missing/null data only with errors, and error metadata
+  shape before assertions (see [GraphQL response contract](https://spec.graphql.org/September2025/#sec-Response)).
+  Asserts error counts, codes and paths independently from typed data,
+  null and absence. This helper does not mount
   a schema or host and does not establish authentication coverage.
 - `fixtures`: Builder patterns for shared identity and tenancy values.
   - `UserFixture`: Creates test users (`admin`, `super_admin`, `customer`, `manager`).
@@ -151,9 +188,15 @@
     tests still stage real concurrent transactions and verify late commits.
 - `helpers`: Security context generators, test IDs, and assertion macros.
   - `super_admin_context()`, `admin_context()`, `manager_context()`, `customer_context()`, `user_context(role, id)`
-  - `unique_test_id()`, `unique_email()`, `unique_slug()`
-  - `wait_for(timeout, interval, condition)`
-  - Macros: `assert_ok!`, `assert_err!`, `assert_error_type!`, `assert_permission_scope!`, `with_roles!`
+  - `unique_test_id()`, `unique_email()`, `unique_slug()`: full UUID v4 suffixes, not truncated random prefixes. The consumer owns domain length constraints; TenantFixture also uses the complete UUID for its default slug.
+  - `wait_for(condition, timeout)`: one check for zero timeout; for nonzero
+    timeout the successful observation must complete by the Tokio deadline.
+    Synchronous predicates must be nonblocking; they cannot be interrupted.
+  - `with_roles`: an empty matrix fails rather than falsely passing; each
+    selected role receives a fresh authenticated User actor.
+  - `json_payload` and default Debug on built identity fixtures omit caller
+    serialization errors, identifiers and arbitrary supplied settings/strings.
+  - Macros: `assert_ok!`, `assert_err!`, `assert_error_type!`, `assert_permission_scope!`. Result assertions return typed payloads without imposing Debug or printing unexpected values. `with_roles` is an async function.
 
 ---
 

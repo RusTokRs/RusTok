@@ -2890,14 +2890,65 @@ were intentionally not run.
   New verified admission rejects an incompatible platform version, blank
   signer or zero trust/policy/grant revision. The private byte-publication
   helper is no longer an external admission API.
-- Complete the server-host initial admission entry: select authorized OCI
-  source, exact platform and trust/capability revisions, RBAC authority and
-  explicit sandbox grants, then use the reviewed owner command. Host only
-  composes the isolated gRPC verifier for maintenance today; no live initial
-  installation transport invokes this factory. Do not declare production
-  readiness until PostgreSQL race and live admission/activation evidence
-  exist. Use the remaining work defined in
-  [consolidation plan §3.2](../../../../docs/modules/module-control-plane-consolidation-plan.md#32-dependency-resolution-and-lock-graph).
+- The published marketplace selection is now owner-derived. The host passes
+  an exact slug/version, scope and its policy revisions; the owner resolves the
+  active immutable published artifact contract and the corresponding
+  platform-admission receipt (not a mutable tag, registry ID used as a host,
+  client descriptor or a newer unrelated admission). The review includes the
+  actual OCI location, exact descriptor, media type, catalog and security
+  authority and the frozen dependency graph. Listed roots need a review even
+  with an empty graph; new dependency selection also verifies the published
+  contract of each listed dependency. A new write revalidates after acquiring
+  the owner fences, while a terminal receipt still replays exactly.
+  Registry execution and security projections distinguish the uploaded source
+  checksum from the admitted runtime payload digest for platform builds.
+  This does not authorize any caller-selected registry, automatic capability
+  grants, native reserved slug, or unlisted marketplace fallback.
+  Published admission follow-up (2026-12-25, base `9d20c40a`): 83
+  targeted installation, dependency, solver, security, registry publication,
+  governance action, marketplace projection and authority tests passed.
+  Four PostgreSQL-only tests were ignored without a disposable database
+  fixture. The new SQLite installation regression uses the real owner
+  transaction with isolated already-published read-side facts and fixture
+  verifier/CAS/RBAC ports; the publication regression separately executes the
+  governance writer. Both prove source-versus-runtime checksum separation,
+  exact persisted OCI selection, mandatory dependency-free review, stale
+  review denial after yank/unyank and committed receipt replay. Three
+  control-plane source guards and the strict rustok-modules all-target
+  remediation gate passed. Manual caller/diff inspection was used because
+  no usable codegraph index was available. No mounted server, real OCI fetch,
+  live verifier or PostgreSQL execution was claimed.
+- The authenticated tenant initial-admission REST entry now composes the
+  published owner review, exact deployment tenant/release capability policy,
+  registry ID/host allowlist, reserved first-party native root/dependency
+  denial, strict HTTPS OCI reads, isolated mTLS verifier, durable CAS and
+  real RBAC registrar. The confirmation digest is the semantic owner command
+  fingerprint; users cannot supply network egress, scope, graph or grants.
+  A request-bound authorizer runs inside the admission transaction: identity
+  before composition/slug, role/policy afterward, deadline before commit.
+  Exact scoped receipt lookup and permission repair can proceed without a
+  live catalog, storage or verifier; no fresh admission can use receipt
+  recovery to bypass review. Platform-wide and private registry credential
+  admission, Admin UI entry surfaces, PostgreSQL lock/race and physically
+  observed activation remain separate production milestones. See the
+  [server README](../../../../apps/server/docs/README.md#tenant-initial-artifact-admission-2026-12-25)
+  and [consolidation plan §3.2](../../../../docs/modules/module-control-plane-consolidation-plan.md#32-dependency-resolution-and-lock-graph).
+  Tenant admission follow-up (2026-12-25, owner base `18cf560b`):
+  84 targeted owner installation, dependency, solver, security, publication,
+  governance and registry authority tests passed (four PostgreSQL-only tests
+  ignored without a disposable database). The new SQLite authorizer regression
+  proves a late authority denial rolls back installation, receipt and outbox;
+  a fresh authorized confirmation and exact receipt recovery preserve the
+  original installation identity, and a wrong actor-bound selection/digest
+  or denied replay cannot recover it. On server base `495d7b8c`, 18 distinct
+  focused no-default-feature tests passed: seven initial-admission tests,
+  ten additional artifact-security tests and one Flex selected-donor
+  regression. These cover the mounted REST and OpenAPI authorization
+  boundaries, explicit deployment approval/confirmation and existing security
+  behavior. Three focused source guards and the mandatory AGENTS remediation
+  gate (strict all-target Clippy for Modules and Server) passed on
+  `495d7b8c` and refreshed base `cc4c9b78`. No full workspace test suite was run.
+  Live OCI, verifier, storage and multi-replica PostgreSQL proof remain open.
   Do not mark M4 complete on the owner-only adapter. Activation and both
   rollback entrypoints now hold the active composition and the target's
   complete sorted slug fence set, then revalidate the immutable dependency
@@ -2910,9 +2961,35 @@ were intentionally not run.
   lock, including platform dependents and legacy tenant fallbacks; unaffected
   enabled tenant-local exact providers are retained. Ordinary yanking does
   not revoke an already-admitted serving release. The host's current policy
-  selection, full lifecycle/tenant-effective conflict set (including disable,
-  deactivation and uninstall), observed recovery and PostgreSQL race proof
-  remain open before live initial-install admission.
+  selection, observed recovery, broader native/co-requisite policy and
+  PostgreSQL race proof remain open before live initial-install admission.
+  Tenant lifecycle and removal now share the exact lock graph reverse
+  dependency check. Deactivation checks the prospective active selection
+  transactionally, and uninstall retains the active rollback-predecessor
+  fence without confusing inactive and current installations of a slug.
+  Tenant enable/disable and deactivation acquire the union of the immutable
+  tenant/platform candidate graph fences before the intent/status write;
+  re-read the candidate identities after receipt replay and before mutation;
+  validate an exposed or enabled candidate's exact effective dependency
+  closure; and reject changed selections that invalidate any enabled
+  dependent. Rejected provisional writes roll back with their receipt,
+  generation and outbox; disabled or shadowed dependents do not constrain
+  tenant-only changes. Existing exact effective fallback is not authorization
+  for cross-scope new admission.
+  Removal and tenant-intent follow-up (2026-12-25, initial base
+  `7139c878`): 68 selected dependency, resolver, installation and registry
+  authority tests passed, including the three new SQLite regressions.
+  One PostgreSQL selection-generation test was ignored without a database
+  fixture. After merging the non-overlapping Settings changes at
+  `9a738486`, the selected installation, dependency, resolver and security
+  filters passed 74 tests (four PostgreSQL-only tests ignored). The six
+  selection regressions also passed separately on that base. The three
+  control-plane source guards and the strict rustok-modules all-target
+  remediation gate passed. Manual caller/diff inspection was used because
+  no usable codegraph index was available. The regression boundary includes
+  exact fallback preservation, unaffected tenant-local providers, blocked
+  removal, denied reveal of a stale outgoing graph, rollback of provisional
+  intent/receipt/outbox writes, and idempotent receipt replay.
   Selection fence follow-up (2026-12-25, base `98c9dee9`): 65 selected
   dependency, resolver, installation and registry authority tests passed,
   including three new SQLite regressions for activation, both rollback

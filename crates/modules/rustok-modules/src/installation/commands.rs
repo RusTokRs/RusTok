@@ -301,6 +301,38 @@ pub struct ArtifactAdmissionCommand {
     pub context: ModuleCommandContext,
 }
 
+/// Exact receipt lookup for a host-confirmed published selection. This
+/// command cannot supply an OCI reference and never authorizes a new write.
+#[derive(Debug, Clone)]
+pub struct ArtifactAdmissionReceiptRequest {
+    pub scope: ModuleInstallationScope,
+    pub context: ModuleCommandContext,
+    pub slug: String,
+    pub version: String,
+    pub request_digest: String,
+}
+
+impl ArtifactAdmissionReceiptRequest {
+    pub(super) fn validate(&self) -> Result<(), ModuleInstallationError> {
+        if !rustok_api::is_valid_module_slug(&self.slug)
+            || semver::Version::parse(&self.version).is_err()
+            || !crate::trust::valid_digest(&self.request_digest)
+            || self.context.validate().is_err()
+            || match self.scope {
+                ModuleInstallationScope::Platform => self.context.tenant_id.is_some(),
+                ModuleInstallationScope::Tenant { tenant_id } => {
+                    tenant_id.is_nil() || self.context.tenant_id != Some(tenant_id)
+                }
+            }
+        {
+            return Err(ModuleInstallationError::AdmissionRevisionConflict(
+                "invalid admission receipt identity".into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
 impl ArtifactAdmissionCommand {
     pub(super) fn validate(&self) -> Result<(), ModuleInstallationError> {
         self.reference.validate()?;
@@ -338,10 +370,21 @@ impl ArtifactAdmissionCommand {
         Ok(())
     }
 
-    /// Digest over only the semantic admission request. The durable command
+    /// Validate the deployment policy against the reviewed descriptor before
+    /// returning a confirmation digest. Admission repeats the same check.
+    pub fn validate_policy_for_descriptor(
+        &self,
+        descriptor: &crate::ModuleArtifactDescriptor,
+    ) -> Result<(), ModuleInstallationError> {
+        super::helpers::validate_sandbox_policy_for_admission(descriptor, &self.sandbox_policy)
+    }
+
+    /// Digest over only the semantic admission request, also used as the
+    /// host confirmation digest over the exact selected policy and graph.
+    /// The durable command
     /// identity already partitions replay by scope, actor, and idempotency
     /// key; trace/correlation context is evidence and may change on retry.
-    pub(super) fn request_digest(&self) -> Result<String, ModuleInstallationError> {
+    pub fn request_digest(&self) -> Result<String, ModuleInstallationError> {
         #[derive(Serialize)]
         struct Fingerprint<'a> {
             reference: &'a OciArtifactReference,

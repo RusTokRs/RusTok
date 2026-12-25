@@ -290,6 +290,25 @@ TLS deployment or remote publication projection evidence. Preview and
 execution explicitly distinguish this profile’s required disposable PostgreSQL
 and service from the default embedded profiles.
 
+**FBA public GraphQL and collection transport increment.** Generate the
+public GraphQL consumer from the emitted detail/list documents and the
+mounted HTTP browse/search consumer using one shared test-only FBA owner
+fixture. The owner executes real publication commands and the registered
+exact Index reader resolves every fixture-selected candidate; fixture cursor
+windows and ranked candidates only witness the public adapter contract.
+Verify first/continuation, term and page forwarding, exact locale and
+transport, tenant and effective policy, GraphQL quota before dispatch,
+missing provider, drafts and no read-side Outbox effects. Use explicit JSON
+for both generated storefront server functions: the Leptos default PostUrl
+codec with serde_qs 0.15 omits the empty `Browse { after: None }` variant
+entirely (reproduced as `locale=fr` with missing route). This corrects the
+first-page transport rather than masking it in the fixture. The dedicated
+`--generated-fba-public-collection-api-tests-only` profile selects only
+the two new SQLite and opt-in PostgreSQL contracts, two affected SQLite
+detail/codec regressions and independent GraphQL/HTTP title mutations.
+Actual production Index and Search relevance, cursor signing, remote
+projection readers and host admission remain distinct acceptance gates.
+
 After [two consumers](../../crates/utils/rustok-test-utils/docs/implementation-plan.md#mounted-consumer-tests)
 verify the shared helpers, extend the current scaffold and integration profile.
 
