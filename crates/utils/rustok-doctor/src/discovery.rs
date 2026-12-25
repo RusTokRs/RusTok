@@ -1278,11 +1278,7 @@ impl<'a> SourceReader<'a> {
     ) -> Result<Admission<Vec<u8>>, String> {
         let result = (|| {
             if let Some(blob) = &target.blob {
-                let value = self.batch()?.read(blob, Some(limit), |input| {
-                    let mut bytes = Vec::new();
-                    input.read_to_end(&mut bytes)?;
-                    Ok(bytes)
-                })?;
+                let value = self.batch()?.read(blob, Some(limit), read_sized_blob)?;
                 // A rejected Git frame is still pending. Stop/reap the
                 // batch without reading an unbounded payload; a later
                 // accepted object opens a fresh lazy batch.
@@ -1328,7 +1324,7 @@ impl<'a> SourceReader<'a> {
         blob: &str,
         consume: impl FnOnce(&mut dyn BufRead) -> io::Result<T>,
     ) -> Result<T, String> {
-        match self.batch()?.read(blob, None, consume)? {
+        match self.batch()?.read(blob, None, |input, _| consume(input))? {
             Admission::Admitted(value) => Ok(value),
             Admission::Skipped(reason) => Err(reason),
         }
@@ -1346,6 +1342,17 @@ impl<'a> SourceReader<'a> {
     pub(crate) fn finish(self) -> Result<(), String> {
         self.batch.map_or(Ok(()), GitBlobBatch::finish)
     }
+}
+
+// Only used after the batch header has passed the requested size limit.
+// Reserve for the declared payload instead of growing the Vec repeatedly.
+// The batch reader still requires complete frame consumption.
+fn read_sized_blob(input: &mut dyn BufRead, size: u64) -> io::Result<Vec<u8>> {
+    let capacity = usize::try_from(size).map_err(io::Error::other)?;
+    let mut bytes = Vec::new();
+    bytes.try_reserve_exact(capacity).map_err(io::Error::other)?;
+    input.read_to_end(&mut bytes)?;
+    Ok(bytes)
 }
 
 const MAX_GIT_BATCH_HEADER_BYTES: usize = 128;
@@ -1387,7 +1394,7 @@ impl GitBlobBatch {
         &mut self,
         oid: &str,
         limit: Option<u64>,
-        consume: impl FnOnce(&mut dyn BufRead) -> io::Result<T>,
+        consume: impl FnOnce(&mut dyn BufRead, u64) -> io::Result<T>,
     ) -> Result<Admission<T>, String> {
         // Only full object IDs from the index/tree go on the batch request stream.
         if !matches!(oid.len(), 40 | 64) || !oid.bytes().all(|byte| byte.is_ascii_hexdigit()) {
@@ -1428,7 +1435,7 @@ impl GitBlobBatch {
         // A consumer sees only this blob. Require its entire declared payload
         // before consuming the separator or allowing another request.
         let mut frame = (&mut self.output).take(size);
-        let value = consume(&mut frame).map_err(io_error)?;
+        let value = consume(&mut frame, size).map_err(io_error)?;
         if frame.limit() != 0 {
             return Err(format!("incomplete Git blob {oid}"));
         }
@@ -2048,6 +2055,36 @@ mod tests {
     }
 
     #[test]
+    fn bounded_git_blob_reads_reserve_declared_payload_and_recover_after_skip() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        git(root, &["init", "-q"]).unwrap();
+        let mut reader = SourceReader::new(root);
+        for size in [0, 127, 8192, 65537] {
+            let expected = vec![b'x'; size];
+            fs::write(root.join("source.rs"), &expected).unwrap();
+            let oid = git(root, &["hash-object", "-w", "--no-filters", "source.rs"]).unwrap();
+            let target = Target {
+                path: PathBuf::from("source.rs"),
+                blob: Some(std::str::from_utf8(&oid).unwrap().trim().to_owned()),
+            };
+            if size > 0 {
+                let limit = size as u64 - 1;
+                let skipped = reader.read_bounded_bytes(&target, limit).unwrap();
+                assert!(matches!(skipped, Admission::Skipped(_)));
+                assert!(reader.batch.is_none());
+            }
+            let admitted = reader.read_bounded_bytes(&target, size as u64).unwrap();
+            let Admission::Admitted(bytes) = admitted else {
+                panic!("expected exact-size payload");
+            };
+            assert_eq!(bytes, expected);
+            assert_eq!(bytes.capacity(), Vec::<u8>::with_capacity(size).capacity());
+        }
+        reader.finish().unwrap();
+    }
+
+    #[test]
     fn git_batch_reuses_bounded_header_storage_across_blob_frames() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
@@ -2061,7 +2098,7 @@ mod tests {
             let oid = git(root, &["hash-object", "-w", "--no-filters", "source.rs"]).unwrap();
             let oid = std::str::from_utf8(&oid).unwrap().trim();
             let result = batch
-                .read(oid, Some(1024), |input| {
+                .read(oid, Some(1024), |input, _| {
                     let mut content = String::new();
                     input.read_to_string(&mut content)?;
                     Ok(content)
