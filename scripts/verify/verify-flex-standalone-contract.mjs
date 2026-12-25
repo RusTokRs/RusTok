@@ -61,6 +61,26 @@ expectContains(
   "max relation depth guardrail for standalone Flex entries",
 );
 expectContains(
+  "crates/modules/flex/src/registry.rs",
+  "selected owner has no complete stored-value verification provider",
+  "owner-local definitions refuse unproven checked evolution",
+);
+expectContains(
+  "crates/modules/flex/src/attached_definitions.rs",
+  "verify_flex_owned_values(&txn, tenant_id, self.entity_type, after).await?",
+  "checked evolution scans the selected Flex-owned values inside the mutation transaction",
+);
+expectContains(
+  "apps/server/src/services/flex_standalone_service.rs",
+  "verify_standalone_existing_values(&txn, tenant_id, schema_id, verification).await?",
+  "standalone evolution proves exact storage under the locked schema",
+);
+expectContains(
+  "apps/server/src/services/flex_standalone_translation_owner.rs",
+  "SELECT id FROM flex_schemas WHERE tenant_id = $1 AND id = $2 FOR SHARE",
+  "translation writers acquire the shared schema fence before entry mutation",
+);
+expectContains(
   "crates/modules/flex/src/standalone.rs",
   "validate_definition_shape(def)?;",
   "field-definition shape validation before adapter writes",

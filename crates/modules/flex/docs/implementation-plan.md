@@ -507,10 +507,19 @@ cache workflow passes its compiled and PostgreSQL jobs on one revision.
    The server library and standalone policy PostgreSQL test target compile with
    Flex/Product/Order/Forum/Accounting enabled; the full host PostgreSQL scenario
    was not executed in this batch.
-   Follow-up: strict rejection of unknown raw validation-rule JSON members,
-   deliberate owner migration
-   and repair/backfill proof for incompatible rule/scope changes, plus mounted
-   runtime validation and UI parity for all existing donor clients. No central
+   **Checked evolution checkpoint (2026-12-25):** selected Flex-owned and
+   standalone storage support explicit checked constraint changes, bounded
+   exact-row proof under the mutation fence, and strict unknown-rule/option
+   JSON decoding. Evidence: 445 library tests, 10 SQLite integration tests,
+   4 isolated Flex PostgreSQL scenarios (including archived/foreign locale,
+   repair/retry and competing write), 103 scaffold tests and 4 generated-owner
+   tests (including real PostgreSQL). Generated native owner uses the selected
+   declaration and has no normal/build Flex runtime edge. Server library and
+   standalone PostgreSQL test target compile; entire mounted standalone
+   PostgreSQL scenario has not been executed. FBA counts unchanged.
+   **Follow-up:** owner-local verification and intentional type/scope migration
+   remain separate work, plus mounted runtime validation and UI parity for
+   all existing donor clients. No central
    Flex UI or new per-donor validation engine is implied.
 
 9. **Evolve advanced Flex capability only for demonstrated product needs.** Add future types such as

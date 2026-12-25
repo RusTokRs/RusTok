@@ -277,6 +277,8 @@ pub struct UpdateFlexSchemaInput {
     pub fields_config: Option<JsonValue>,
     pub settings: Option<JsonValue>,
     pub is_active: Option<bool>,
+    /// Prove all retained exact values before admitting narrower constraints.
+    pub verify_existing_values: Option<bool>,
 }
 
 #[derive(Debug, Clone, InputObject)]
@@ -339,4 +341,6 @@ pub struct UpdateFieldDefinitionInput {
     pub validation: Option<JsonValue>,
     pub position: Option<i32>,
     pub is_active: Option<bool>,
+    /// Prove all retained exact values before admitting narrower constraints.
+    pub verify_existing_values: Option<bool>,
 }

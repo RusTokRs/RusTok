@@ -26,6 +26,7 @@ pub struct UpdateFlexSchemaRequest {
     pub fields_config: Option<serde_json::Value>,
     pub settings: Option<serde_json::Value>,
     pub is_active: Option<bool>,
+    pub verify_existing_values: Option<bool>,
 }
 
 #[derive(Debug, Deserialize, Serialize, ToSchema)]
@@ -102,6 +103,7 @@ impl UpdateFlexSchemaRequest {
                 .transpose()?,
             settings: self.settings,
             is_active: self.is_active,
+            verify_existing_values: self.verify_existing_values.unwrap_or(false),
         })
     }
 }

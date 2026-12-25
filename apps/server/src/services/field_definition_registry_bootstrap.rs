@@ -378,8 +378,8 @@ fn build_registry_with_admission(
                 },
                 flex_ports::FlexDonorStorage::FlexValues
                 | flex_ports::FlexDonorStorage::OwnerAnnotations => Arc::new(
-                    GenericAttachedFieldDefinitionService::new(
-                        descriptor.entity_type,
+                    GenericAttachedFieldDefinitionService::for_declared_donor(
+                        &descriptor,
                         Arc::new(events.clone()),
                     )
                     .with_write_admission(admission.clone()),

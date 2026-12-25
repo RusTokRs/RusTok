@@ -336,6 +336,64 @@ async fn run_contract(database: PostgresDatabase) -> TestResult<()> {
         .into());
     }
 
+    // The explicit online proof may tighten a constraint only when every exact
+    // persisted value still conforms. A failed proof leaves the entire config intact.
+    let before_checked = standalone.find_schema(tenant_id, schema.id).await?.unwrap();
+    let mut too_strict = eligible_definition();
+    too_strict.validation = Some(rustok_core::field_schema::ValidationRule {
+        min: Some(100.0),
+        ..Default::default()
+    });
+    let blocked = standalone
+        .update_schema(
+            tenant_id,
+            Some(actor_id),
+            schema.id,
+            UpdateFlexSchemaCommand {
+                fields_config: Some(vec![too_strict, ineligible_definition()]),
+                verify_existing_values: true,
+                ..Default::default()
+            },
+        )
+        .await;
+    assert!(blocked.is_err());
+    let after_blocked = standalone.find_schema(tenant_id, schema.id).await?.unwrap();
+    assert_eq!(
+        serde_json::to_value(&before_checked.fields_config)?,
+        serde_json::to_value(&after_blocked.fields_config)?
+    );
+    let mut safe = eligible_definition();
+    safe.validation = Some(rustok_core::field_schema::ValidationRule {
+        min: Some(1.0),
+        ..Default::default()
+    });
+    assert!(
+        standalone
+            .update_schema(
+                tenant_id,
+                Some(actor_id),
+                schema.id,
+                UpdateFlexSchemaCommand {
+                    fields_config: Some(vec![safe.clone(), ineligible_definition()]),
+                    ..Default::default()
+                }
+            )
+            .await
+            .is_err()
+    );
+    standalone
+        .update_schema(
+            tenant_id,
+            Some(actor_id),
+            schema.id,
+            UpdateFlexSchemaCommand {
+                fields_config: Some(vec![safe.clone(), ineligible_definition()]),
+                verify_existing_values: true,
+                ..Default::default()
+            },
+        )
+        .await?;
+
     // An incompatible type transition is no longer a normal schema edit.
     let rejected = standalone
         .update_schema(
@@ -347,6 +405,7 @@ async fn run_contract(database: PostgresDatabase) -> TestResult<()> {
                     ineligible_tagline_definition(),
                     ineligible_definition(),
                 ]),
+                verify_existing_values: true,
                 ..Default::default()
             },
         )
@@ -364,7 +423,7 @@ async fn run_contract(database: PostgresDatabase) -> TestResult<()> {
         json!("Governed standalone entry")
     );
 
-    let mut archived = eligible_definition();
+    let mut archived = safe;
     archived.is_active = false;
     standalone
         .update_schema(

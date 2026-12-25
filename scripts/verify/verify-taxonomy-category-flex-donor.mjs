@@ -156,8 +156,8 @@ requireOrdered('Selected Category definition registration', fieldDefinitions.sli
   'for descriptor in donors.iter()',
   'selection.contains(descriptor.owner)',
   'FlexDonorStorage::FlexValues',
-  'GenericAttachedFieldDefinitionService::new(',
-  'descriptor.entity_type',
+  'GenericAttachedFieldDefinitionService::for_declared_donor(',
+  '&descriptor',
   '.with_write_admission(admission.clone())',
   'registry.register_declared(descriptor, service)',
 ]);

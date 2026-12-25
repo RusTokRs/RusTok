@@ -45,6 +45,8 @@ pub struct UpdateFieldDefinitionCommand {
     pub validation: Option<rustok_core::field_schema::ValidationRule>,
     pub position: Option<i32>,
     pub is_active: Option<bool>,
+    /// Explicit request to prove existing values under the selected owner fence.
+    pub verify_existing_values: bool,
 }
 
 /// Validate the same portable definition used by the runtime before any row is written.
@@ -71,6 +73,19 @@ pub fn validate_attached_definition_update(
     source: &impl FieldDefinitionSource,
     input: &UpdateFieldDefinitionCommand,
 ) -> Result<(), FlexError> {
+    if input.verify_existing_values {
+        return Err(FlexError::InvalidFieldKey(
+            "selected owner has no complete stored-value verification provider".into(),
+        ));
+    }
+    let (before, after) = attached_definition_update_candidate(source, input)?;
+    validate_definition_evolution(&before, &after)
+}
+
+pub(crate) fn attached_definition_update_candidate(
+    source: &impl FieldDefinitionSource,
+    input: &UpdateFieldDefinitionCommand,
+) -> Result<(FieldDefinition, FieldDefinition), FlexError> {
     let before =
         rustok_core::field_schema::decode_field_definition_for_repair(source).map_err(|error| {
             FlexError::Database(format!("invalid persisted field definition: {error}"))
@@ -100,7 +115,7 @@ pub fn validate_attached_definition_update(
     if let Some(value) = input.is_active {
         after.is_active = value;
     }
-    validate_definition_evolution(&before, &after)
+    Ok((before, after))
 }
 
 /// Persist the exact owner event inside the admitted schema mutation transaction.
@@ -357,6 +372,7 @@ macro_rules! impl_field_definition_command_conversions {
                     validation: input.validation,
                     position: input.position,
                     is_active: input.is_active,
+                    verify_existing_values: input.verify_existing_values,
                 }
             }
         }

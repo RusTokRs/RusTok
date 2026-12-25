@@ -2,12 +2,12 @@ mod fixtures;
 
 use std::{sync::{Arc, Mutex}, collections::HashMap, time::Duration};
 use async_trait::async_trait;
-use flex::{CreateFieldDefinitionCommand, FieldDefinitionService, GenericAttachedFieldDefinitionService};
+use flex::{CreateFieldDefinitionCommand, UpdateFieldDefinitionCommand, FieldDefinitionService, GenericAttachedFieldDefinitionService};
 use flex_ports::{
     FlexDonorId, FlexGenericDonorAdmissionPort, FlexGenericDonorTransaction, FlexDonorRegistry, FlexGenericScope,
 };
 use rustok_api::{Action, Permission, PortActor, PortContext, PortError, Resource};
-use rustok_core::{ModuleRegistry, field_schema::FieldType};
+use rustok_core::{ModuleRegistry, field_schema::{FieldType, ValidationRule}};
 use rustok_outbox_storage::{OutboxTransport, SysEventsMigration};
 use sea_orm::{Database, DatabaseConnection, DatabaseTransaction, ConnectionTrait, TransactionTrait, DbBackend};
 use sea_orm_migration::{MigrationTrait, SchemaManager};
@@ -72,7 +72,7 @@ async fn exercise(db: DatabaseConnection) {
     let donors = extensions.get::<FlexDonorRegistry>().unwrap().clone();
     assert_eq!(donors.get(FLEX_ENTITY_TYPE).unwrap().owner, "__SLUG__");
     let writer = Arc::new(OutboxTransport::new(db.clone()));
-    let definitions = GenericAttachedFieldDefinitionService::new(FLEX_ENTITY_TYPE, writer);
+    let definitions = GenericAttachedFieldDefinitionService::for_declared_donor(&donors.get(FLEX_ENTITY_TYPE).unwrap(), writer);
     for (key, localized, required) in [("code", false, true), ("caption", true, false)] {
         definitions.create(&db, tenant, None, CreateFieldDefinitionCommand {
             field_key: key.into(), field_type: FieldType::Text,
@@ -120,6 +120,19 @@ async fn exercise(db: DatabaseConnection) {
     admission.locales.lock().unwrap().retain(|locale| locale != "ga-IE");
     assert!(service.get(ga(), id).await.is_err());
     admission.locales.lock().unwrap().push("ga-IE".into());
+    assert_eq!(service.get(ga(), id).await.unwrap().custom_fields, localized.custom_fields);
+    // The generated donor's declared storage enables the same controlled
+    // schema update as any other Flex-owned value provider.
+    let caption_id = definitions.list_all(&db, tenant).await.unwrap().into_iter()
+        .find(|field| field.field_key == "caption").unwrap().id;
+    let checked_min = |min| UpdateFieldDefinitionCommand {
+        validation: Some(ValidationRule { min: Some(min), ..Default::default() }),
+        verify_existing_values: true,
+        ..Default::default()
+    };
+    assert!(definitions.update(&db, tenant, None, caption_id, checked_min(99.0)).await.is_err());
+    definitions.update(&db, tenant, None, caption_id, checked_min(3.0)).await.unwrap();
+    assert!(service.save_fields(ga(), id, 2, json!({"caption":"x"})).await.is_err());
     assert_eq!(service.get(ga(), id).await.unwrap().custom_fields, localized.custom_fields);
     let cleared = service.clear_fields(en(), id, 2).await.unwrap();
     assert_eq!(cleared.record.revision, 3);

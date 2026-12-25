@@ -68,6 +68,7 @@ mod validation;
 
 use validation::compile_field_pattern;
 pub use validation::{
+    StoredFieldValueVerification, definition_evolution_requires_value_verification,
     validate_definition_evolution, validate_definition_shape, validate_value_payload,
 };
 
@@ -238,6 +239,7 @@ impl FieldType {
 
 /// Validation constraints attached to a [`FieldDefinition`].
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
 pub struct ValidationRule {
     /// Minimum value (numeric) or minimum length (string/array).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -258,6 +260,7 @@ pub struct ValidationRule {
 
 /// A single selectable option for [`FieldType::Select`] / [`FieldType::MultiSelect`].
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SelectOption {
     /// Machine-readable value stored in metadata.
     pub value: String,

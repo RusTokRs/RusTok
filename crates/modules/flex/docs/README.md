@@ -463,6 +463,41 @@ No automatic cross-owner data rewrite is attempted. A controlled migration/backf
 contract for deliberately incompatible evolution is a follow-up, not an implicit
 relaxation of the validation policy.
 
+#### Explicit checked evolution
+
+A caller may send `verifyExistingValues: true` in the existing GraphQL
+`updateFieldDefinition` or `updateFlexSchema` input (standalone REST:
+`verify_existing_values`). It requests a bounded, complete verification before
+narrowing min/max, changing a regex or removing select options. The default
+remains the non-destructive edit policy above.
+
+- Native attached donors with a selected `FlexValues` declaration and standalone
+  Flex schemas can prove their complete exact storage. Historical owner values
+  and owner annotations are **not** covered by the generic definition store:
+  an explicit verification request is rejected until their owner supplies
+  equivalent evidence.
+- Under the same mutation fence, verify every scoped shared row and every exact
+  retained locale (including disabled locales and archived field values).
+  Reject malformed rows, values outside the candidate constraints, or a value
+  in the wrong storage scope. No fallback, default seeding or value conversion
+  is used for the proof. A valid proof allows the schema update and its existing
+  generation/revision/outbox transaction; failure leaves everything unchanged.
+- The online scan has a budget of 2,048 stored rows, 32 MiB encoded data and
+  32 rows per page; exceeding it is a refusal, not a partial approval. Larger
+  datasets need an owner-controlled maintenance migration with an equivalent
+  complete proof and exclusive admission.
+- To rename a select option without losing data, first add the new option,
+  replace values through the existing owner write path in every exact locale,
+  then remove the old option with verification enabled. For a narrower text
+  rule, repair the offending values through normal writes first. Type, key,
+  localization scope and required-field guarantees cannot be bypassed by
+  this option; those changes still require deliberate migrations.
+
+Raw validation-rule and select-option JSON now rejects unknown members instead
+of silently dropping misspelled constraints. Malformed legacy definitions must
+be deactivated or repaired under an explicit owner migration, not interpreted
+as a weaker schema.
+
 ---
 
 ## 6. How to Connect Flex to a Module (5 Steps)

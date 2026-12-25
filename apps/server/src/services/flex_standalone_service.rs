@@ -17,10 +17,11 @@ use rustok_api::{
     PLATFORM_FALLBACK_LOCALE, build_locale_candidates, locale_tags_match, normalize_locale_tag,
 };
 use rustok_core::events::TransactionalEventWriter;
-use rustok_core::field_schema::FlexError;
+use rustok_core::field_schema::{FieldDefinition, FlexError, StoredFieldValueVerification};
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseConnection,
-    DatabaseTransaction, EntityTrait, QueryFilter, QueryOrder, QuerySelect, TransactionTrait,
+    DatabaseTransaction, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect,
+    TransactionTrait,
 };
 use serde_json::Value as JsonValue;
 use std::sync::Arc;
@@ -362,11 +363,15 @@ impl flex::FlexStandaloneService for FlexStandaloneSeaOrmService {
                 .await
                 .map_err(|error| FlexError::Database(error.to_string()))?
                 .is_some();
-            flex::standalone::validate_standalone_schema_evolution(
+            let verification = flex::standalone::plan_standalone_schema_evolution(
                 &before,
                 fields_config,
                 has_entries,
+                input.verify_existing_values,
             )?;
+            if !verification.is_empty() {
+                verify_standalone_existing_values(&txn, tenant_id, schema_id, verification).await?;
+            }
         }
         let mut model: flex_schemas::ActiveModel = row.into();
 
@@ -907,6 +912,64 @@ where
         }
     }
     Ok(Some(data))
+}
+
+/// Complete exact-storage scan protected by the schema row lock. All native
+/// entry writers (including Translation) must acquire that lock first.
+async fn verify_standalone_existing_values(
+    txn: &DatabaseTransaction,
+    tenant_id: Uuid,
+    schema_id: Uuid,
+    candidates: Vec<FieldDefinition>,
+) -> Result<(), FlexError> {
+    let mut verification = StoredFieldValueVerification::new(candidates)?;
+    let page_size = StoredFieldValueVerification::PAGE_SIZE;
+    let entries = flex_entries::Entity::find()
+        .filter(flex_entries::Column::TenantId.eq(tenant_id))
+        .filter(flex_entries::Column::SchemaId.eq(schema_id))
+        .order_by_asc(flex_entries::Column::Id)
+        .paginate(txn, page_size);
+    let mut page = 0;
+    loop {
+        let rows = entries
+            .fetch_page(page)
+            .await
+            .map_err(|error| FlexError::Database(error.to_string()))?;
+        if rows.is_empty() {
+            break;
+        }
+        for row in rows {
+            verification.observe(&row.data, false)?;
+        }
+        page += 1;
+    }
+    let scoped_entries = sea_orm::sea_query::Query::select()
+        .column(flex_entries::Column::Id)
+        .from(flex_entries::Entity)
+        .and_where(flex_entries::Column::TenantId.eq(tenant_id))
+        .and_where(flex_entries::Column::SchemaId.eq(schema_id))
+        .to_owned();
+    let localized = flex_entry_localized_values::Entity::find()
+        .filter(flex_entry_localized_values::Column::TenantId.eq(tenant_id))
+        .filter(flex_entry_localized_values::Column::EntryId.in_subquery(scoped_entries))
+        .order_by_asc(flex_entry_localized_values::Column::EntryId)
+        .order_by_asc(flex_entry_localized_values::Column::Locale)
+        .paginate(txn, page_size);
+    let mut page = 0;
+    loop {
+        let rows = localized
+            .fetch_page(page)
+            .await
+            .map_err(|error| FlexError::Database(error.to_string()))?;
+        if rows.is_empty() {
+            break;
+        }
+        for row in rows {
+            verification.observe(&row.data, true)?;
+        }
+        page += 1;
+    }
+    Ok(())
 }
 
 fn prepare_entry_write(

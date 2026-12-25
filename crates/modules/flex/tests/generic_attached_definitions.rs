@@ -466,6 +466,26 @@ async fn generic_definition_rejects_bad_create_and_incompatible_update_atomicall
                 .is_err()
         );
     }
+    // Definition ownership alone is not proof of complete value storage.
+    assert!(
+        service
+            .update(
+                &db,
+                tenant,
+                None,
+                created.id,
+                UpdateFieldDefinitionCommand {
+                    verify_existing_values: true,
+                    validation: Some(ValidationRule {
+                        min: Some(3.0),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                }
+            )
+            .await
+            .is_err()
+    );
     let rows = service.list_all(&db, tenant).await.unwrap();
     assert_eq!(rows.len(), 1);
     assert!(rows[0].is_localized);

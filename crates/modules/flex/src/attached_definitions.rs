@@ -17,7 +17,10 @@ use uuid::Uuid;
 
 use rustok_core::{
     events::TransactionalEventWriter,
-    field_schema::{CustomFieldsSchema, FlexError},
+    field_schema::{
+        CustomFieldsSchema, FlexError, StoredFieldValueVerification,
+        definition_evolution_requires_value_verification,
+    },
 };
 use rustok_events::EventEnvelope;
 
@@ -142,6 +145,7 @@ pub struct GenericAttachedFieldDefinitionService {
     entity_type: &'static str,
     events: Arc<dyn TransactionalEventWriter>,
     write_admission: Arc<dyn FieldDefinitionWriteAdmission>,
+    flex_owned_values: bool,
 }
 
 impl GenericAttachedFieldDefinitionService {
@@ -154,7 +158,18 @@ impl GenericAttachedFieldDefinitionService {
             entity_type,
             events,
             write_admission: Arc::new(DetachedFieldDefinitionWriteAdmission),
+            flex_owned_values: false,
         }
+    }
+
+    /// A selected declaration, never a client-provided storage choice.
+    pub fn for_declared_donor(
+        descriptor: &flex_ports::FlexDonorDescriptor,
+        events: Arc<dyn TransactionalEventWriter>,
+    ) -> Self {
+        let mut service = Self::new(descriptor.entity_type, events);
+        service.flex_owned_values = descriptor.storage == flex_ports::FlexDonorStorage::FlexValues;
+        service
     }
 
     pub fn with_write_admission(
@@ -423,7 +438,20 @@ impl FieldDefinitionService for GenericAttachedFieldDefinitionService {
             .find_scoped_for_update(&txn, tenant_id, id)
             .await?
             .ok_or(FlexError::NotFound(id))?;
-        crate::registry::validate_attached_definition_update(&row, &input)?;
+        if input.verify_existing_values {
+            if !self.flex_owned_values {
+                return Err(FlexError::InvalidFieldKey(
+                    "selected owner has no complete stored-value verification provider".into(),
+                ));
+            }
+            let (before, after) =
+                crate::registry::attached_definition_update_candidate(&row, &input)?;
+            // Refuse identity/scope/required changes even when the stored rows pass.
+            definition_evolution_requires_value_verification(&before, &after)?;
+            verify_flex_owned_values(&txn, tenant_id, self.entity_type, after).await?;
+        } else {
+            crate::registry::validate_attached_definition_update(&row, &input)?;
+        }
         if input.is_active == Some(true) && !row.is_active {
             let count = Entity::find()
                 .filter(Column::TenantId.eq(tenant_id))
@@ -502,6 +530,65 @@ impl FieldDefinitionService for GenericAttachedFieldDefinitionService {
         txn.commit().await.map_err(database_error)?;
         Ok(event)
     }
+}
+
+/// Read all exact shared and localized storage while the definition generation
+/// fence is held. No guesses about missing donor entities and no value rewrites.
+async fn verify_flex_owned_values(
+    txn: &sea_orm::DatabaseTransaction,
+    tenant_id: Uuid,
+    entity_type: &str,
+    candidate: rustok_core::field_schema::FieldDefinition,
+) -> Result<(), FlexError> {
+    let field_key = candidate.field_key.clone();
+    let mut verification = StoredFieldValueVerification::new(vec![candidate])?;
+    use crate::attached as localized;
+    use crate::attached_storage as shared;
+    let page_size = StoredFieldValueVerification::PAGE_SIZE;
+    let shared_pages = shared::Entity::find()
+        .filter(shared::Column::TenantId.eq(tenant_id))
+        .filter(shared::Column::EntityType.eq(entity_type))
+        .order_by_asc(shared::Column::Id)
+        .paginate(txn, page_size);
+    let mut page = 0;
+    loop {
+        let rows = shared_pages
+            .fetch_page(page)
+            .await
+            .map_err(database_error)?;
+        if rows.is_empty() {
+            break;
+        }
+        for row in rows {
+            verification.observe(&row.data, false)?;
+        }
+        page += 1;
+    }
+    // Read all locales, even disabled and archived values, and verify wrong
+    // storage scope too. The field key and tenant/donor scope are bound.
+    let localized_pages = localized::Entity::find()
+        .filter(localized::Column::TenantId.eq(tenant_id))
+        .filter(localized::Column::EntityType.eq(entity_type))
+        .filter(localized::Column::FieldKey.eq(field_key.as_str()))
+        .order_by_asc(localized::Column::Id)
+        .paginate(txn, page_size);
+    let mut page = 0;
+    loop {
+        let rows = localized_pages
+            .fetch_page(page)
+            .await
+            .map_err(database_error)?;
+        if rows.is_empty() {
+            break;
+        }
+        for row in rows {
+            let data =
+                serde_json::Value::Object([(field_key.clone(), row.value)].into_iter().collect());
+            verification.observe(&data, true)?;
+        }
+        page += 1;
+    }
+    Ok(())
 }
 
 /// Resolve the active definitions for a donor without constructing a writer.

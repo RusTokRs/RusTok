@@ -100,8 +100,14 @@ or edit MUST validate the merged definition under its mutation fence and MUST NO
 reinterpret existing shared or localized values, narrow their admissible domain,
 or silently delete archived values. Incompatible remapping requires an explicit
 owner migration with evidence, not an ordinary definition update. Standalone
-draft schemas with no entries may be redesigned under the schema lock. The
-concrete admission bounds, compatibility policy and supported value semantics
+draft schemas with no entries may be redesigned under the schema lock.
+An explicit checked edit may admit narrower value constraints only when the
+selected owner can verify every retained exact value under the same mutation
+fence, within bounded online work. No value rewrite or cross-owner query is
+implicit; immutable identities, storage scope and mandatory-value guarantees
+remain protected. Flex-owned attached storage and standalone entries implement
+the check; owner-local storage needs its own complete proof.
+The concrete admission bounds, compatibility policy and supported value semantics
 are owned by the [Flex guardrails](../crates/modules/flex/docs/README.md#5-guardrails).
 
 ### 3. Taxonomy Category opts in to Flex

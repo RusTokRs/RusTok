@@ -95,6 +95,7 @@ pub struct UpdateFlexSchemaCommand {
     pub fields_config: Option<Vec<FieldDefinition>>,
     pub settings: Option<JsonValue>,
     pub is_active: Option<bool>,
+    pub verify_existing_values: bool,
 }
 
 /// Transport-agnostic command for creating a standalone entry.
@@ -160,6 +161,12 @@ pub fn validate_create_entry_command(input: &CreateFlexEntryCommand) -> Result<(
 
 /// Validate standalone schema patch command before handing it to adapter/service layer.
 pub fn validate_update_schema_command(input: &UpdateFlexSchemaCommand) -> Result<(), FlexError> {
+    if input.verify_existing_values && input.fields_config.is_none() {
+        return Err(FlexError::InvalidFieldKey(
+            "stored-value verification requires fields_config".into(),
+        ));
+    }
+
     if let Some(name) = &input.name {
         validate_schema_name(name)?;
     }
@@ -280,9 +287,21 @@ pub fn validate_standalone_schema_evolution(
     after: &[FieldDefinition],
     has_entries: bool,
 ) -> Result<(), FlexError> {
+    plan_standalone_schema_evolution(before, after, has_entries, false).map(|_| ())
+}
+
+/// Return the complete set of candidate definitions requiring a stored-value proof.
+/// Only the owner may use this result after scanning all exact rows under its fence.
+pub fn plan_standalone_schema_evolution(
+    before: &[FieldDefinition],
+    after: &[FieldDefinition],
+    has_entries: bool,
+    verify_existing_values: bool,
+) -> Result<Vec<FieldDefinition>, FlexError> {
     validate_definition_keys(after)?;
+    let mut verification = Vec::new();
     if !has_entries {
-        return Ok(());
+        return Ok(verification);
     }
     for previous in before {
         let candidate = after
@@ -294,7 +313,15 @@ pub fn validate_standalone_schema_evolution(
                     previous.field_key
                 ))
             })?;
-        rustok_core::field_schema::validate_definition_evolution(previous, candidate)?;
+        if verify_existing_values {
+            if rustok_core::field_schema::definition_evolution_requires_value_verification(
+                previous, candidate,
+            )? {
+                verification.push(candidate.clone());
+            }
+        } else {
+            rustok_core::field_schema::validate_definition_evolution(previous, candidate)?;
+        }
     }
     for new in after
         .iter()
@@ -310,7 +337,7 @@ pub fn validate_standalone_schema_evolution(
             )));
         }
     }
-    Ok(())
+    Ok(verification)
 }
 
 pub fn build_standalone_custom_fields_schema(
@@ -916,6 +943,22 @@ mod tests {
             position: 0,
             is_active: true,
         }
+    }
+
+    #[test]
+    fn checked_standalone_evolution_returns_only_proof_eligible_candidates() {
+        let before = vec![sample_definition("title")];
+        let mut after = before.clone();
+        after[0].validation = Some(ValidationRule {
+            min: Some(4.0),
+            ..Default::default()
+        });
+        assert!(super::plan_standalone_schema_evolution(&before, &after, true, false).is_err());
+        let candidates =
+            super::plan_standalone_schema_evolution(&before, &after, true, true).unwrap();
+        assert_eq!(candidates.len(), 1);
+        after[0].is_localized = true;
+        assert!(super::plan_standalone_schema_evolution(&before, &after, true, true).is_err());
     }
 
     #[test]

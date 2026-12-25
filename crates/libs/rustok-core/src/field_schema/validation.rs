@@ -355,18 +355,40 @@ pub fn validate_definition_evolution(
     before: &FieldDefinition,
     after: &FieldDefinition,
 ) -> Result<(), FlexError> {
+    if let Some(reason) = definition_evolution_requirement(before, after)? {
+        return Err(migration_needed(before, reason));
+    }
+    Ok(())
+}
+
+/// The only evolutions eligible for a bounded, owner-proven scan are changes
+/// to value constraints. Identity, storage scope and required/default safety
+/// cannot be bypassed by claiming all currently stored rows are valid.
+pub fn definition_evolution_requires_value_verification(
+    before: &FieldDefinition,
+    after: &FieldDefinition,
+) -> Result<bool, FlexError> {
+    Ok(definition_evolution_requirement(before, after)?.is_some())
+}
+
+fn migration_needed(before: &FieldDefinition, reason: &str) -> FlexError {
+    FlexError::InvalidFieldKey(format!(
+        "field '{}' requires an explicit data migration: {reason}",
+        before.field_key
+    ))
+}
+
+fn definition_evolution_requirement(
+    before: &FieldDefinition,
+    after: &FieldDefinition,
+) -> Result<Option<&'static str>, FlexError> {
     validate_definition_shape(after)?;
-    let migration_needed = |reason: &str| {
-        FlexError::InvalidFieldKey(format!(
-            "field '{}' requires an explicit data migration: {reason}",
-            before.field_key
-        ))
-    };
     if before.field_key != after.field_key
         || before.field_type != after.field_type
         || before.is_localized != after.is_localized
     {
         return Err(migration_needed(
+            before,
             "field key, type and localization scope are immutable",
         ));
     }
@@ -375,6 +397,7 @@ pub fn validate_definition_evolution(
         && after.default_value.as_ref().is_none_or(Value::is_null)
     {
         return Err(migration_needed(
+            before,
             "making a field required needs a valid default",
         ));
     }
@@ -389,12 +412,12 @@ pub fn validate_definition_evolution(
     if new_min.is_some_and(|min| old_min.is_none_or(|old| min > old))
         || new_max.is_some_and(|max| old_max.is_none_or(|old| max < old))
     {
-        return Err(migration_needed("narrowing min/max constraints"));
+        return Ok(Some("narrowing min/max constraints"));
     }
     let old_pattern = old.and_then(|rule| rule.pattern.as_deref());
     let new_pattern = new.and_then(|rule| rule.pattern.as_deref());
     if new_pattern.is_some() && new_pattern != old_pattern {
-        return Err(migration_needed("adding or changing a validation pattern"));
+        return Ok(Some("adding or changing a validation pattern"));
     }
     if let Some(old_options) = old.and_then(|rule| rule.options.as_ref()) {
         let new_options = new.and_then(|rule| rule.options.as_ref());
@@ -405,12 +428,92 @@ pub fn validate_definition_evolution(
                     .any(|option| option.value == old_option.value)
             })
         }) {
-            return Err(migration_needed("removing or renaming a select option"));
+            return Ok(Some("removing or renaming a select option"));
         }
     } else if after.field_type.requires_options() {
-        return Err(migration_needed("legacy select has no proven option set"));
+        return Ok(Some("legacy select has no proven option set"));
     }
-    Ok(())
+    Ok(None)
+}
+
+/// Bounded online verification. The caller MUST enumerate every row in the
+/// selected owner's exact storage, under the same schema/value mutation fence,
+/// and commit the schema only if the complete scan succeeds.
+pub struct StoredFieldValueVerification {
+    fields: Vec<FieldDefinition>,
+    rows: usize,
+    bytes: usize,
+}
+
+impl StoredFieldValueVerification {
+    pub const MAX_ROWS: usize = 2048;
+    pub const PAGE_SIZE: u64 = 32;
+    const MAX_BYTES: usize = 32 * 1024 * 1024;
+
+    pub fn new(fields: Vec<FieldDefinition>) -> Result<Self, FlexError> {
+        if fields.is_empty() || fields.len() > 50 {
+            return Err(FlexError::InvalidFieldKey(
+                "invalid verification field set".into(),
+            ));
+        }
+        for field in &fields {
+            validate_definition_shape(field)?;
+        }
+        Ok(Self {
+            fields,
+            rows: 0,
+            bytes: 0,
+        })
+    }
+
+    pub fn observe(&mut self, data: &Value, localized: bool) -> Result<(), FlexError> {
+        let overflow = || {
+            FlexError::InvalidFieldKey(
+            "stored-value verification exceeds online scan budget; use an offline owner migration".into()
+        )
+        };
+        self.rows += 1;
+        if self.rows > Self::MAX_ROWS {
+            return Err(overflow());
+        }
+        validate_value_payload(data).map_err(|_| overflow())?;
+        // Per-row decoded input already bounded above; account for encoded bytes
+        // as well so a large batch never holds the write fence indefinitely.
+        let bytes = serde_json::to_vec(data)
+            .map_err(|_| FlexError::InvalidFieldKey("invalid stored custom-field data".into()))?
+            .len();
+        self.bytes = self.bytes.saturating_add(bytes);
+        if self.bytes > Self::MAX_BYTES {
+            return Err(overflow());
+        }
+        let object = data.as_object().ok_or_else(|| {
+            FlexError::InvalidFieldKey(
+                "stored custom-field payload is not an object; repair before changing the schema"
+                    .into(),
+            )
+        })?;
+        for field in &self.fields {
+            if let Some(value) = object.get(&field.field_key) {
+                if field.is_localized != localized {
+                    return Err(FlexError::InvalidFieldKey(format!(
+                        "field '{}' has values in the wrong storage scope; repair before changing the schema",
+                        field.field_key
+                    )));
+                }
+                // Inactive definitions are checked too. Absent values are not
+                // invented; an exact stored null is valid only for optional fields.
+                if (value.is_null() && field.is_required)
+                    || (!value.is_null() && !super::validate_field_value(field, value).is_empty())
+                {
+                    return Err(FlexError::InvalidFieldKey(format!(
+                        "stored value of field '{}' violates the proposed definition; repair existing values first",
+                        field.field_key
+                    )));
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -439,6 +542,46 @@ mod tests {
             value: value.into(),
             label: [("en".into(), value.into())].into_iter().collect(),
         }
+    }
+
+    #[test]
+    fn checked_evolution_proves_constraints_but_not_storage_or_required_transition() {
+        let old = definition(FieldType::Text);
+        let mut next = old.clone();
+        next.validation = Some(ValidationRule {
+            min: Some(3.0),
+            ..Default::default()
+        });
+        assert!(validate_definition_evolution(&old, &next).is_err());
+        assert!(definition_evolution_requires_value_verification(&old, &next).unwrap());
+        next.is_localized = true;
+        assert!(definition_evolution_requires_value_verification(&old, &next).is_err());
+        next.is_localized = false;
+        next.is_required = true;
+        assert!(definition_evolution_requires_value_verification(&old, &next).is_err());
+        next.is_required = false;
+        next.is_active = false;
+        let mut proof = StoredFieldValueVerification::new(vec![next]).unwrap();
+        assert!(proof.observe(&json!({"field":"valid"}), false).is_ok());
+        assert!(proof.observe(&json!({"field":"no"}), false).is_err());
+        assert!(proof.observe(&json!({"field":"valid"}), true).is_err());
+    }
+
+    #[test]
+    fn verification_rejects_overflow_and_raw_validation_typos() {
+        let mut proof =
+            StoredFieldValueVerification::new(vec![definition(FieldType::Text)]).unwrap();
+        for _ in 0..StoredFieldValueVerification::MAX_ROWS {
+            proof.observe(&json!({}), false).unwrap();
+        }
+        assert!(proof.observe(&json!({}), false).is_err());
+        assert!(serde_json::from_value::<ValidationRule>(json!({"mim": 2})).is_err());
+        assert!(
+            serde_json::from_value::<SelectOption>(
+                json!({"value":"x","label":{"en":"X"},"typo":true})
+            )
+            .is_err()
+        );
     }
 
     #[test]

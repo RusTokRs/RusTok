@@ -7,10 +7,13 @@ use flex::{
 };
 use rustok_core::{
     MigrationSource,
-    field_schema::{CustomFieldsSchema, FieldDefinition, FieldType},
+    field_schema::{CustomFieldsSchema, FieldDefinition, FieldType, ValidationRule},
 };
 use rustok_outbox::OutboxTransport;
-use sea_orm::{ConnectionTrait, Database, DatabaseBackend, EntityTrait, PaginatorTrait, Statement};
+use sea_orm::{
+    ConnectionTrait, Database, DatabaseBackend, EntityTrait, PaginatorTrait, Statement,
+    TransactionTrait,
+};
 use sea_orm_migration::{MigrationTrait, prelude::SchemaManager};
 use serde_json::json;
 use uuid::Uuid;
@@ -133,8 +136,14 @@ async fn postgres_generic_category_donor_roundtrips_and_advances_definition_gene
 
     let tenant_id = Uuid::new_v4();
     let entity_id = Uuid::new_v4();
-    let service = GenericAttachedFieldDefinitionService::new(
-        TAXONOMY_CATEGORY_ENTITY_TYPE,
+    let service = GenericAttachedFieldDefinitionService::for_declared_donor(
+        &flex_ports::FlexDonorDescriptor {
+            owner: "taxonomy",
+            entity_type: TAXONOMY_CATEGORY_ENTITY_TYPE,
+            resource: None,
+            storage: flex_ports::FlexDonorStorage::FlexValues,
+            versioned: None,
+        },
         Arc::new(OutboxTransport::new(db.clone())),
     );
     let generation_before = generation(&db).await;
@@ -249,6 +258,163 @@ async fn postgres_generic_category_donor_roundtrips_and_advances_definition_gene
     .unwrap()
     .unwrap();
     assert_eq!(resolved, json!({"badge":"silver", "tagline":"مرحبا"}));
+
+    // Explicit checked tightening scans every exact locale, not only ar.
+    let current_schema = service.get_schema(&db, tenant_id).await.unwrap();
+    let prepared = prepare_generic_attached_values_update(
+        &db,
+        entity.clone(),
+        current_schema,
+        "en",
+        Some(json!({"tagline":"x"})),
+    )
+    .await
+    .unwrap();
+    persist_prepared_generic_attached_values(&db, entity.clone(), &prepared)
+        .await
+        .unwrap();
+    let checked = |minimum, verify| flex::UpdateFieldDefinitionCommand {
+        validation: Some(ValidationRule {
+            min: Some(minimum),
+            ..Default::default()
+        }),
+        verify_existing_values: verify,
+        ..Default::default()
+    };
+    service
+        .deactivate(&db, tenant_id, None, created.id)
+        .await
+        .unwrap();
+    let before_bad = generation(&db).await;
+    let before_events = rustok_outbox::entity::Entity::find()
+        .count(&db)
+        .await
+        .unwrap();
+    assert!(
+        service
+            .update(&db, tenant_id, None, created.id, checked(3.0, true))
+            .await
+            .is_err()
+    );
+    assert_eq!(generation(&db).await, before_bad);
+    assert_eq!(
+        rustok_outbox::entity::Entity::find()
+            .count(&db)
+            .await
+            .unwrap(),
+        before_events
+    );
+    service
+        .update(
+            &db,
+            tenant_id,
+            None,
+            created.id,
+            flex::UpdateFieldDefinitionCommand {
+                is_active: Some(true),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+
+    // Repair in the existing admissible schema before changing the constraint.
+    let prepared = prepare_generic_attached_values_update(
+        &db,
+        entity.clone(),
+        service.get_schema(&db, tenant_id).await.unwrap(),
+        "en",
+        Some(json!({"tagline":"hello"})),
+    )
+    .await
+    .unwrap();
+    persist_prepared_generic_attached_values(&db, entity.clone(), &prepared)
+        .await
+        .unwrap();
+    let foreign_entity = AttachedEntityRef {
+        tenant_id: Uuid::new_v4(),
+        entity_type: TAXONOMY_CATEGORY_ENTITY_TYPE,
+        entity_id,
+    };
+    let foreign_prepared = prepare_generic_attached_values_update(
+        &db,
+        foreign_entity.clone(),
+        schema(),
+        "en",
+        Some(json!({"tagline":"x"})),
+    )
+    .await
+    .unwrap();
+    persist_prepared_generic_attached_values(&db, foreign_entity, &foreign_prepared)
+        .await
+        .unwrap();
+    assert!(
+        service
+            .update(&db, tenant_id, None, created.id, checked(3.0, false))
+            .await
+            .is_err()
+    );
+    service
+        .update(&db, tenant_id, None, created.id, checked(3.0, true))
+        .await
+        .unwrap();
+    let en = flex::load_exact_locale_values(
+        &db,
+        tenant_id,
+        TAXONOMY_CATEGORY_ENTITY_TYPE,
+        entity_id,
+        "en",
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(en, json!({"tagline":"hello"}));
+    let ar = flex::load_exact_locale_values(
+        &db,
+        tenant_id,
+        TAXONOMY_CATEGORY_ENTITY_TYPE,
+        entity_id,
+        "ar",
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(ar, json!({"tagline":"مرحبا"}));
+
+    // A value write holding the same generation fence wins before verification;
+    // a stale empty/old scan cannot approve the narrower definition.
+    let tx = db.begin().await.unwrap();
+    flex::lock_field_definition_generation_in_tx(&tx)
+        .await
+        .unwrap();
+    let prepared = prepare_generic_attached_values_update(
+        &tx,
+        entity.clone(),
+        flex::load_generic_attached_schema(&tx, tenant_id, TAXONOMY_CATEGORY_ENTITY_TYPE)
+            .await
+            .unwrap(),
+        "en",
+        Some(json!({"tagline":"bad"})),
+    )
+    .await
+    .unwrap();
+    persist_prepared_generic_attached_values(&tx, entity.clone(), &prepared)
+        .await
+        .unwrap();
+    let service_clone = service.clone();
+    let db_clone = db.clone();
+    let mut competing = tokio::spawn(async move {
+        service_clone
+            .update(&db_clone, tenant_id, None, created.id, checked(4.0, true))
+            .await
+    });
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(100), &mut competing)
+            .await
+            .is_err()
+    );
+    tx.commit().await.unwrap();
+    assert!(competing.await.unwrap().is_err());
 
     let foreign = resolve_generic_attached_values(
         &db,
