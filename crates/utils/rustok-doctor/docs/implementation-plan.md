@@ -4817,6 +4817,36 @@ took about 20 seconds including compilation. Repository Ruleset Contract
 passed; automatic workspace formatting failed separately. No full
 package/workspace tests, Clippy, local build or external analyzer ran.
 
+### D09: avoid unchanged Markdown value and snippet allocations — 2026-12-25
+
+Input main `09e0a5bd554e140b79dc05edcc84c6dbc8107d1e`.
+Markdown cells and prose previously allocated strings even when no
+escaping was required; every snippet also allocated an intermediate
+60-character string. Return borrowed values for unescaped inputs,
+allocate only from the first character needing the existing escaping
+policy, and select the snippet by its UTF-8 character boundary before
+trimming. Keep the existing 60-scalar limit, all findings, control and
+Markdown escaping, ordering and output schema. JSON and CSV are unchanged.
+This eliminates specific temporary allocations; no measured throughput
+or peak RSS improvement is claimed.
+
+**Verification:** [Doctor Focused Tests run 51764193265](https://github.com/RusTokRs/RusTok/actions/runs/51764193265)
+(job 160026147004) on `ec6a0fa8cddf555b1252c309fbf0d2cbde6208d1`
+tested the change from `ec7097c1ee15cf7ebc0cad18e96c6db9632f24fc`
+after a test-formatting correction. Doctor formatting and exactly three
+tests passed with zero failures:
+`report::tests::markdown_borrows_plain_values_and_truncates_snippets_at_character_boundaries`,
+`report::tests::text_groups_retain_only_displayed_examples_and_exact_counts`,
+and `markdown_escapes_unusual_source_paths`.
+The new unit control distinguishes borrowed/owned values, preserves
+escape behavior for Unicode, delimiters and controls, and checks both
+sides of the 60-character boundary. The existing controls preserve
+complete Markdown groups and path escaping. Test commands took about
+23 seconds including compilation. Automatic Repository Ruleset Contract
+was canceled and workspace Rust Formatting failed separately; neither
+is claimed as passed. No full package/workspace tests, Clippy, local
+build or external analyzer ran.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.
