@@ -1680,6 +1680,22 @@ architecture regressions, remediation gates and workflow syntax passed.
 The lock adds only six consumer dev edges; no registry version changed.
 Runtime verification is reserved for the exact CI retry.
 
+The [first retry 51769471246](https://github.com/RusTokRs/RusTok/actions/runs/51769471246)
+on `a902b43a765c7539336bc270643058ed8b60bfc9` passed six of the eight
+exact cases (including Pricing Admin). Commerce Admin reached the current
+SSR test compilation and identified the required draft idempotency key.
+The Migrations case actually ran but the full SQLite setup rejected the
+PostgreSQL-native Product variant image attachment migration. The portable
+inventory now explicitly excludes that published PostgreSQL-only step.
+The selected Order lifecycle case instead uses the production checkout
+composition in a uniquely owned PostgreSQL database, with actual tenant
+and customer rows and the step runner; no migration DDL is changed.
+The final verification remains pending the retry; the other SQLite service
+smokes are not claimed. Base `9a738486497267f9f71ed68f99ccec5b19b70849`:
+pinned scoped rustfmt, locked no-deps metadata, the architecture guard,
+seven Python guard regressions, remediation gates and workflow YAML/shell
+syntax passed. No local Rust tests were run.
+
 This removes hidden fallback from the public utility while preserving the
 behavior of explicitly migrated older tests. It does not claim global
 Core cleanup: direct `TransactionalEventBus::new` still retains historical
