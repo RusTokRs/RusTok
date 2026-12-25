@@ -4924,6 +4924,31 @@ Contract passed; automatic workspace formatting failed separately.
 No full package/workspace tests, Clippy, local build or external
 analyzer ran.
 
+### D09: stream input identities during report-output preflight — 2026-12-25
+
+Input main `6e4ce4b0cd955755230b5df6b9b5839fc38551c3`.
+Report-output preflight previously retained a second set of canonical
+selected-source paths. Retain only the requested output identities
+(at most three), compare each resolved input identity in turn, then
+release it. Preserve validation of selected sources, Cargo diagnostics,
+duplicate destinations, tracked files and existing path protection
+before report writing. This removes the duplicate input inventory;
+no measured RSS improvement is claimed.
+
+**Verification:** [Doctor Focused Tests run 51772353422](https://github.com/RusTokRs/RusTok/actions/runs/51772353422)
+(job 160052500495) on `c948e939200f049df2d2ece3b8fa1d4a97508c95`
+passed Doctor formatting and exactly three tests with zero failures:
+`report_output_preflight_checks_capture_and_selected_inputs`,
+`output_paths_cannot_overwrite_sources_or_each_other`, and
+`cargo_diagnostics_join_selected_sources_and_existing_reports`.
+The new control confirms that source and diagnostic inputs remain
+unchanged when a report destination conflicts, with no partial output.
+The existing duplicate-output and successful report controls pass.
+Test commands took about 31 seconds including compilation.
+Automatic workspace formatting and Repository Ruleset Contract runs
+were canceled, not counted as passed. No full package/workspace
+tests, Clippy, local build or external analyzer ran.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.
