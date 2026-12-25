@@ -2100,7 +2100,7 @@ failed and zero ignored, confirmed from job logs. This closes Slice C.
   while blocked and then releasing the lock must settle the acknowledged
   creation, close supervisor sessions, and never acquire a later group member
   or invoke the work callback. Keep all prior fixture and child tests intact.
-- [ ] Verify the blocked-acquisition cases, existing 11 PostgreSQL fixture
+- [x] Verify the blocked-acquisition cases, existing 11 PostgreSQL fixture
   cases and public boundary through scoped Actions; document remaining
   whole-runtime/external-administrator limitations.
 
@@ -2200,6 +2200,23 @@ Base `622d90e334a929245dcbacd51d42ad8d905dbc04`, refreshed
 Pinned scoped rustfmt, locked no-deps metadata, seven Python architecture
 regressions, staged dependency/remediation gate, workflow YAML/Bash syntax
 and diff checks passed. No local Rust tests executed.
+
+The [third Slice D public run 51799072855](https://github.com/RusTokRs/RusTok/actions/runs/51799072855)
+on `15b9da051a295d8e2d0d42aecbafb8d3a1574e95` passed **172**
+Rust invocations, zero failed or ignored, six independent profiles,
+seven Python architecture cases and all-feature Clippy. The [exact
+PostgreSQL run 51799072827](https://github.com/RusTokRs/RusTok/actions/runs/51799072827)
+passed **13/13** (eleven fixture tests and two serial blocked-acquisition
+tests), zero failed or ignored. Both new tests observed the actual
+blocked CREATE: bounded failure returned uncertain ownership, and after
+caller cancellation and unlock the supervisor settled its sessions and
+did not acquire the later member. [Formatting](https://github.com/RusTokRs/RusTok/actions/runs/51799072842),
+[workflow quality](https://github.com/RusTokRs/RusTok/actions/runs/51799072872)
+and [ruleset](https://github.com/RusTokRs/RusTok/actions/runs/51799072897)
+passed. Slice D is closed for the scoped live runtime/disposable-server
+contract, not a guarantee against whole-runtime failure or arbitrary
+external administration. Independent owner workloads remain responsible
+for their own external completion evidence.
 
 ### Further slices (not yet claimed)
 - [ ] Optional adapters: Translation cursor/identity/progress and typed
