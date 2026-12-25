@@ -1304,15 +1304,28 @@ fn read_working_payload(
     }
 }
 
+// Match Path::join semantics while reusing storage for transient paths.
+pub(crate) fn join_path_in<'a>(scratch: &'a mut PathBuf, root: &Path, file: &Path) -> &'a Path {
+    scratch.clear();
+    scratch.push(root);
+    scratch.push(file);
+    scratch.as_path()
+}
+
 /// One lazy batch per reader. Working-tree reads never start Git.
 pub(crate) struct SourceReader<'a> {
     root: &'a Path,
     batch: Option<GitBlobBatch>,
+    working_path: PathBuf,
 }
 
 impl<'a> SourceReader<'a> {
     pub(crate) fn new(root: &'a Path) -> Self {
-        Self { root, batch: None }
+        Self {
+            root,
+            batch: None,
+            working_path: PathBuf::new(),
+        }
     }
 
     pub(crate) fn read(&mut self, target: &Target) -> Result<String, String> {
@@ -1365,7 +1378,8 @@ impl<'a> SourceReader<'a> {
                 }
                 Ok(value)
             } else {
-                read_working_bounded(&self.root.join(&target.path), limit)
+                let path = join_path_in(&mut self.working_path, self.root, &target.path);
+                read_working_bounded(path, limit)
                     .map_err(|error| format!("working-tree read: {error}"))
             }
         })();
@@ -1380,7 +1394,8 @@ impl<'a> SourceReader<'a> {
         let result = if let Some(blob) = &target.blob {
             self.read_blob(blob, consume)
         } else {
-            open_regular_file(&self.root.join(&target.path), "source")
+            let path = join_path_in(&mut self.working_path, self.root, &target.path);
+            open_regular_file(path, "source")
                 .and_then(|(file, _)| consume(&mut BufReader::new(file)))
                 .map_err(|error| error.to_string())
         };
@@ -1631,6 +1646,48 @@ mod tests {
         };
         assert!(bytes.is_empty());
         assert_eq!(bytes.capacity(), 0);
+    }
+
+    #[test]
+    fn source_reader_reuses_working_path_across_bounded_and_streaming_reads() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir(root.join("nested")).unwrap();
+        let first = Target {
+            path: PathBuf::from("nested/longer-file.rs"),
+            blob: None,
+        };
+        let second = Target {
+            path: PathBuf::from("short.rs"),
+            blob: None,
+        };
+        fs::write(root.join(&first.path), "first").unwrap();
+        fs::write(root.join(&second.path), "second").unwrap();
+        let mut reader = SourceReader::new(root);
+        assert_eq!(reader.read(&first).unwrap(), "first");
+        assert_eq!(reader.working_path, root.join(&first.path));
+        let pointer = reader.working_path.as_os_str().as_encoded_bytes().as_ptr();
+        let streamed = reader
+            .with_source(&second, |input| {
+                let mut text = String::new();
+                input.read_to_string(&mut text)?;
+                Ok(text)
+            })
+            .unwrap();
+        assert_eq!(streamed, "second");
+        assert_eq!(reader.working_path, root.join(&second.path));
+        assert_eq!(
+            reader.working_path.as_os_str().as_encoded_bytes().as_ptr(),
+            pointer
+        );
+        let absolute = Target {
+            path: root.join(&first.path),
+            blob: None,
+        };
+        assert_eq!(reader.read(&absolute).unwrap(), "first");
+        assert_eq!(reader.working_path, absolute.path);
+        assert!(reader.batch.is_none());
+        reader.finish().unwrap();
     }
 
     #[test]
