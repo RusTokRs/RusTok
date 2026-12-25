@@ -324,7 +324,10 @@ passed with demo off/on at that revision.
 runs one exact SQLite read-budget regression in each of Digital Keys and
 Accounting. It compares a one-row inventory with a full 100-row page and
 the corresponding two or 200 distinct journal references. Real SeaORM
-callbacks record only bounded query counts, errors and timings. This is
+callbacks record only bounded query counts, errors and timings.
+[Run 51858474911](https://github.com/RusTokRs/RusTok/actions/runs/51858474911)
+passed both exact cases on `74b6ae5`: one successful query on every first
+and repeat read, for one and 100 rows or two and 200 journal links. This is
 owner-service evidence, not mounted or installed PostgreSQL performance.
 
 Dependency-specific checks on manifest/lockfile changes, release workflows,

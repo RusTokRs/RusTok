@@ -174,12 +174,26 @@ identities, never a mock or an inferred query count. SQL statements, values,
 key material, tenant identities and correlation IDs are not retained; only
 eight bounded numeric evidence rows and the revision are uploaded.
 
+[Run 51858474911](https://github.com/RusTokRs/RusTok/actions/runs/51858474911)
+on `74b6ae53c39c0749ff42b33a00ea16b2c8bbae2e` passed both exact cases
+(one passed, zero failed and zero ignored each). All eight observations
+reported one executed query and zero query failures. Both jobs uploaded
+bounded evidence and passed their scoped format checks.
+
+| Owner read | Workload | First SQL / wall (µs) | Repeat SQL / wall (µs) |
+| --- | ---: | ---: | ---: |
+| Digital Keys | 1 row | 280 / 385 | 217 / 327 |
+| Digital Keys | 100 rows | 894 / 1603 | 704 / 1394 |
+| Accounting | 2 references and links | 544 / 665 | 488 / 627 |
+| Accounting | 200 references and links | 4946 / 5867 | 4539 / 5353 |
+
 This is an isolated SQLite owner-service baseline, with setup outside the
 timings and first/repeat reads on an already initialized fixture. It does not
 measure cold PostgreSQL connections, authorization, network, mounted UI,
-cross-request attribution, pool pressure or lock waits. No production
-instrumentation or latency threshold is added from this evidence. CI
-verification is pending; installed/repeated workload measurements and
+cross-request attribution, pool pressure or lock waits. The two jobs are
+separate fixtures, not a combined request latency or a p95 estimate.
+No production instrumentation or latency threshold is added from these
+observations; installed/repeated workload measurements and
 telemetry-disabled/concurrent attribution remain open.
 
 ## Verification

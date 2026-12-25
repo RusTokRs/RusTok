@@ -63,7 +63,10 @@ one stock row's two references and a complete page's 200 distinct references,
 twice each. It requires exactly one successful query and the correct journal
 identity per requested reference. The fixture records numeric query and wall
 time without SQL or values. See the [measurement boundary](../../../libs/rustok-telemetry/docs/implementation-plan.md#first-digital-case-owner-query-fixture).
-CI is pending; installed PostgreSQL and mounted client evidence are separate.
+[Run 51858474911](https://github.com/RusTokRs/RusTok/actions/runs/51858474911)
+passed the exact case on `74b6ae5`: one successful query per read, both for
+two and for 200 journal references, first and repeat. Installed PostgreSQL
+and mounted client evidence are separate.
 
 ## Flexible document annotations
 

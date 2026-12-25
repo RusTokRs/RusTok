@@ -112,8 +112,10 @@ for one row and a full 100-row page, twice each, with fixture mutations
 excluded. The query callback must report exactly one successful query per
 read and returned batch/receipt identities must match the occupied page.
 See the [measurement boundary](../../../libs/rustok-telemetry/docs/implementation-plan.md#first-digital-case-owner-query-fixture).
-CI is pending; HTTP admission, mounted client requests and installed
-PostgreSQL performance are not inferred.
+[Run 51858474911](https://github.com/RusTokRs/RusTok/actions/runs/51858474911)
+passed the exact case on `74b6ae5`: one successful query per read, both
+for one and for 100 rows, first and repeat. HTTP admission, mounted client
+requests and installed PostgreSQL performance are not inferred.
 
 ## Installed operator scenario
 
