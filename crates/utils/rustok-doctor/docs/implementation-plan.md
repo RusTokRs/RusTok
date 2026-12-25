@@ -5927,6 +5927,32 @@ Contract passed; automatic workspace Rust Formatting failed while
 scoped Doctor formatting passed. No full package/workspace tests,
 Clippy, local build or external analyzer was manually initiated.
 
+### D09: reuse working-file path storage in source readers — 2026-12-25
+
+Input main `2658aec82ca22234a6a45a32161b3408f319d1f6`.
+Working source readers previously allocated a joined PathBuf for each
+bounded or streaming read. Move the existing diagnostic path scratch
+helper into discovery and keep one reusable scratch path per source
+reader. Preserve relative and absolute Path::join semantics, regular
+file checks, source limits, lazy Git batch handling and diagnostic
+alias-cache ownership. No measured RSS or throughput improvement
+is claimed.
+
+**Verification:** [Doctor Focused Tests run 51818667760](https://github.com/RusTokRs/RusTok/actions/runs/51818667760)
+(job 160200238195) on `9459a1c45f1749b6cfa41eba0ca3d3173871418f`
+passed Doctor formatting and exactly three tests with zero failures:
+`discovery::tests::source_reader_reuses_working_path_across_bounded_and_streaming_reads`,
+`compiler::tests::cargo_span_lookup_reuses_relative_storage_and_retains_only_cached_keys`,
+and `hotspots_validate_working_file_bodies_and_count_physical_lines`.
+The real-file unit verifies reused storage between bounded and streaming
+reads, absolute path parity, correct read contents and no Git batch
+for working files. Existing diagnostic alias identity and streaming
+hotspots validation controls pass. Test commands took about 21 seconds
+including compilation. Repository Ruleset Contract passed; automatic
+workspace Rust Formatting failed while scoped Doctor formatting passed.
+No full package/workspace tests, Clippy, local build or external
+analyzer was manually initiated.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.
