@@ -5,6 +5,8 @@ use std::io::{self, BufRead, BufReader, ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdout, Command, Stdio};
 
+use serde::de::{self, Error as _, SeqAccess, Visitor};
+
 use crate::parse_dev_only_crates;
 
 mod index;
@@ -929,7 +931,7 @@ pub(crate) fn walk(root: &Path, path: &Path, selection: &mut PathSelection) -> R
 
 #[derive(serde::Deserialize)]
 struct Workspace {
-    packages: Vec<Package>,
+    packages: PackageInventory,
 }
 
 #[derive(serde::Deserialize)]
@@ -938,9 +940,9 @@ struct Package {
     manifest_path: PathBuf,
 }
 
-fn workspace_packages(root: &Path) -> Result<Vec<Package>, String> {
+fn workspace_packages(root: &Path) -> Result<PackageInventory, String> {
     if !root.join("Cargo.toml").is_file() {
-        return Ok(Vec::new());
+        return Ok(PackageInventory::new(MAX_PACKAGE_INVENTORY_BYTES));
     }
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     workspace_packages_from_command(
@@ -965,7 +967,7 @@ fn workspace_packages_from_command(
     command: &mut Command,
     stdout_limit: usize,
     stderr_limit: usize,
-) -> Result<Vec<Package>, String> {
+) -> Result<PackageInventory, String> {
     let output = capture_command(command, "cargo metadata", stdout_limit, stderr_limit)
         .map_err(CommandFailure::message)?;
     if !output.status.success() {
@@ -982,6 +984,60 @@ fn workspace_packages_from_command(
 // The package map has a separate retained-record cost, including entries
 // discovered outside Cargo metadata. Charge both discovery paths together.
 const MAX_PACKAGE_INVENTORY_BYTES: usize = 32 * 1024 * 1024;
+
+struct PackageInventory {
+    packages: BTreeMap<PathBuf, String>,
+    budget: SelectionBudget,
+}
+
+impl PackageInventory {
+    fn new(limit: usize) -> Self {
+        Self {
+            packages: BTreeMap::new(),
+            budget: SelectionBudget::new(limit, "crate inventory"),
+        }
+    }
+}
+
+// Decode the complete captured metadata, but admit package records one
+// at a time. Do not retain a second inventory-sized decoded array.
+struct PackageInventoryVisitor {
+    limit: usize,
+}
+
+impl<'de> Visitor<'de> for PackageInventoryVisitor {
+    type Value = PackageInventory;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("a sequence of Cargo packages")
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+        let mut inventory = PackageInventory::new(self.limit);
+        while let Some(package) = seq.next_element::<Package>()? {
+            let path = package
+                .manifest_path
+                .parent()
+                .ok_or_else(|| A::Error::custom("missing package directory"))?;
+            retain_package(
+                &mut inventory.packages,
+                &mut inventory.budget,
+                path,
+                &package.name,
+            )
+            .map_err(A::Error::custom)?;
+        }
+        Ok(inventory)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for PackageInventory {
+    fn deserialize<D: de::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_seq(PackageInventoryVisitor {
+            limit: MAX_PACKAGE_INVENTORY_BYTES,
+        })
+    }
+}
 
 fn package_entry_bytes(path: &Path, name: &str) -> usize {
     std::mem::size_of::<(PathBuf, String)>()
@@ -1007,15 +1063,10 @@ fn retain_package(
 }
 
 pub(crate) fn crates(root: &Path, names: &str) -> Result<Vec<PathBuf>, String> {
-    let mut packages = BTreeMap::new();
-    let mut budget = SelectionBudget::new(MAX_PACKAGE_INVENTORY_BYTES, "crate inventory");
-    for package in workspace_packages(root)? {
-        let path = package
-            .manifest_path
-            .parent()
-            .ok_or("missing package directory")?;
-        retain_package(&mut packages, &mut budget, path, &package.name)?;
-    }
+    let PackageInventory {
+        mut packages,
+        mut budget,
+    } = workspace_packages(root)?;
     // Standalone packages can be excluded from the root Cargo workspace.
     for base in [
         "crates/modules",
@@ -1850,6 +1901,42 @@ mod tests {
         assert!(packages.is_empty());
     }
 
+    #[test]
+    fn cargo_metadata_admits_packages_during_sequence_decoding() {
+        let metadata = r#"[{"name":"a","manifest_path":"one/Cargo.toml"},{"name":"a","manifest_path":"one/Cargo.toml"},{"name":"b","manifest_path":"two/Cargo.toml"}]"#;
+        let first = package_entry_bytes(Path::new("one"), "a");
+        let second = package_entry_bytes(Path::new("two"), "b");
+        let limit = first + second;
+        let decode = |data: &str, limit| {
+            let mut decoder = serde_json::Deserializer::from_str(data);
+            let visitor = PackageInventoryVisitor { limit };
+            let inventory = de::Deserializer::deserialize_seq(&mut decoder, visitor)?;
+            decoder.end()?;
+            Ok::<_, serde_json::Error>(inventory)
+        };
+        let inventory = decode(metadata, limit).unwrap();
+        assert_eq!(inventory.packages.len(), 2);
+        assert_eq!(inventory.packages[Path::new("one")], "a");
+        assert_eq!(inventory.packages[Path::new("two")], "b");
+        assert_eq!(inventory.budget.remaining, 0);
+
+        let error = decode(metadata, limit - 1).err().unwrap();
+        let message = error.to_string();
+        assert!(message.contains("crate inventory selection exceeds"));
+        let conflict = metadata.replace(r#""name":"b""#, r#""name":"c""#);
+        let conflict = conflict.replace("two/Cargo.toml", "one/Cargo.toml");
+        let error = decode(&conflict, limit).err().unwrap();
+        assert!(error.to_string().contains("conflicting package names"));
+        let malformed = format!("{metadata} trailing");
+        assert!(decode(&malformed, limit).is_err());
+
+        let workspace = format!(r#"{{"packages":{metadata},"ignored":true}}"#);
+        let workspace: Workspace = serde_json::from_str(&workspace).unwrap();
+        assert_eq!(workspace.packages.packages, inventory.packages);
+        let duplicate = r#"{"packages":[],"packages":[]}"#;
+        assert!(serde_json::from_str::<Workspace>(duplicate).is_err());
+    }
+
     #[cfg(target_os = "linux")]
     #[test]
     fn cargo_metadata_requires_complete_bounded_capture() {
@@ -1860,10 +1947,9 @@ mod tests {
             command
         };
         let mut exact = command("printf '%s' \"$1\"");
-        let packages = workspace_packages_from_command(&mut exact, metadata.len(), 0).unwrap();
-        assert_eq!(packages.len(), 1);
-        assert_eq!(packages[0].name, "demo");
-        assert_eq!(packages[0].manifest_path, Path::new("/demo/Cargo.toml"));
+        let inventory = workspace_packages_from_command(&mut exact, metadata.len(), 0).unwrap();
+        assert_eq!(inventory.packages.len(), 1);
+        assert_eq!(inventory.packages[Path::new("/demo")], "demo");
 
         for (script, stdout, stderr, expected) in [
             (
