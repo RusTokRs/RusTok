@@ -7,7 +7,7 @@
 //
 //   1. Category copy is resolved through the Taxonomy owner's reader port, and the retired
 //      forum-side category storage/translation reads stay absent.
-//   2. Locale fallback comes from the shared Content helper, never from a Forum re-implementation.
+//   2. Locale fallback comes from the shared public API helper, never from a Forum re-implementation.
 //   3. Every read entry point authorizes before touching data, and the public `services::read_model`
 //      path re-exports the owner service instead of a shim.
 //
@@ -56,7 +56,11 @@ if (failures.length === 0) {
 
   // Category presentation data is read through the Taxonomy owner port, bounded by the tree limit.
   for (const marker of [
-    "TaxonomyOwnerCategoryReader::new(",
+    "taxonomy_port: Arc<dyn ForumTaxonomyPort>",
+    "pub fn with_taxonomy_port(",
+    ".load_scoped_categories(",
+    "projection_by_id.remove(&category.id)",
+    "current_by_id.get(&row.owner.id)",
     "MAX_FORUM_CATEGORY_TREE_NODES",
     "row.canonical.position",
     "row.canonical.requested_locale",
@@ -68,11 +72,14 @@ if (failures.length === 0) {
   }
 
   // Forum must not re-read taxonomy-owned storage and must not hand-roll locale fallback: the
-  // shared Content helper is imported, and the category binding/translation reads belong to the
+  // shared public API locale helper is imported, and the category binding/translation reads belong to the
   // Taxonomy owner. Forum's own category cursor read model (`CategoryCursorPage`,
   // `encode_category_cursor`, …) is deliberately not restricted here — it is Forum-owned.
   for (const forbidden of [
     "forum_category_taxonomy_binding::Entity::find()",
+    "TaxonomyOwnerCategoryReader::new(",
+    "use rustok_taxonomy::",
+    "use rustok_content::",
     "forum_category_translation",
     "category_translations_by_id",
     "fn resolve_by_locale_with_fallback",
@@ -89,7 +96,9 @@ if (failures.length === 0) {
     "pub async fn list_replies(",
     "topic_translations_by_id",
     "reply_bodies_by_id",
-    "use rustok_content::",
+    "use rustok_api::locale::{",
+    "available_locales_from",
+    "resolve_by_locale_with_fallback",
   ]) {
     requireMarker(owner, marker, ownerPath);
   }
