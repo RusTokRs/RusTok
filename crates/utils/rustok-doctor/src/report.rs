@@ -747,7 +747,10 @@ mod tests {
     #[test]
     fn markdown_borrows_plain_values_and_truncates_snippets_at_character_boundaries() {
         assert!(matches!(markdown_cell("日本語/plain.rs"), Cow::Borrowed(_)));
-        assert!(matches!(markdown_prose("plain text 日本語"), Cow::Borrowed(_)));
+        assert!(matches!(
+            markdown_prose("plain text 日本語"),
+            Cow::Borrowed(_)
+        ));
         assert!(matches!(markdown_cell("plain|cell"), Cow::Owned(_)));
         assert!(matches!(markdown_prose("plain & text"), Cow::Owned(_)));
         assert_eq!(markdown_cell("日本語|a`"), "日本語\\|a'");
