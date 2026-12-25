@@ -4300,9 +4300,33 @@ The existing focused workflow now reads a small tracked selection file
 (`tests/focused-tests.txt`) on push. It admits only one to three exact
 library or CLI test names; manual dispatch still admits one. This keeps
 per-slice verification short without repeatedly editing workflow code.
-No general CI trigger or gate is changed. Tests for literal escape
-markers, actual incomplete-source report locations and baseline
-identity are pending on the exact revision.
+No general CI trigger or gate is changed.
+
+**Verification:** [Doctor Focused Tests run 51703030744](https://github.com/RusTokRs/RusTok/actions/runs/51703030744)
+on `bbcf333642bc4c462b7abbf5943fa207ac90816d` passed Doctor
+formatting and exactly three tests: `cli::security_display_tests::security_display_path_escapes_controls_and_formula_prefixes`,
+`security_report_keeps_distinct_display_locations`, and
+`security_projection_compiler_and_baseline_identity`. Workflow Quality
+and Rust Formatting passed; the separate Repository Ruleset Contract run
+was cancelled. No full suite, local build, general CI or external tool
+execution is claimed.
+
+### D07.10/D09: bounded catalog coverage input — 2026-12-25
+
+Input main `940febd961df020445d5862eb1afecab89ef52f9`.
+The live hygiene catalog is approximately 0.96 MB and growing, but
+both coverage projections formerly read its entire contents without
+the input admission contract used by other Doctor readers. Use that
+existing reader with an explicit 8 MiB catalog budget, leaving
+headroom for the current document. Reject over-limit or invalid UTF-8
+before parsing or writing any inventory. Ordinary coverage JSON now
+streams through the same serializer entry point used by security
+coverage, retaining its schema and formatting.
+
+Focused checks cover both projections at the admission boundary and
+their existing real-catalog inventory reconciliation; exact-revision
+CI evidence is pending. No new diagnostic, rule semantics, external
+tool integration, general CI trigger or scanner gate is introduced.
 
 ### Verified state
 

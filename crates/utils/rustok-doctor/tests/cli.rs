@@ -116,6 +116,57 @@ fn stderr_failure_does_not_panic_while_reporting_an_error() {
 }
 
 #[test]
+fn coverage_catalog_admission_is_bounded_for_both_projections() {
+    const LIMIT: usize = 8 * 1024 * 1024;
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let catalog_path = "docs/standards/logic-hygiene-patterns.md";
+    let mut source = fs::read(root.join(catalog_path)).unwrap();
+    assert!(source.len() < LIMIT);
+    source.push(b'\n');
+    source.resize(LIMIT, b' ');
+
+    let checkout = TempDir::new().unwrap();
+    let catalog = checkout.path().join(catalog_path);
+    fs::create_dir_all(catalog.parent().unwrap()).unwrap();
+    fs::write(&catalog, source).unwrap();
+    for args in [
+        &["coverage", "--json"][..],
+        &["coverage", "--security", "--json"][..],
+    ] {
+        let output = doctor(checkout.path(), args);
+        assert!(output.status.success(), "{output:?}");
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert!(!report["patterns"].as_object().unwrap().is_empty());
+    }
+
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&catalog)
+        .unwrap()
+        .set_len(LIMIT as u64 + 1)
+        .unwrap();
+    for args in [
+        &["coverage", "--json"][..],
+        &["coverage", "--security", "--json"][..],
+    ] {
+        let output = doctor(checkout.path(), args);
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        assert!(output.stdout.is_empty(), "{output:?}");
+        assert!(String::from_utf8_lossy(&output.stderr).contains("8388608 byte limit"));
+    }
+
+    fs::write(&catalog, [0xff]).unwrap();
+    for args in [
+        &["coverage", "--json"][..],
+        &["coverage", "--security", "--json"][..],
+    ] {
+        let output = doctor(checkout.path(), args);
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        assert!(output.stdout.is_empty(), "{output:?}");
+    }
+}
+
+#[test]
 fn coverage_reports_the_repository_catalog_and_detects_missing_documentation() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
     let output = doctor(&root, &["coverage", "--json"]);
