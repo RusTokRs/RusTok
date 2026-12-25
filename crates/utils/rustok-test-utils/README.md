@@ -38,20 +38,27 @@ For full public interface and operational contract definitions, see [CRATE_API.m
 
 ## Independent module usage
 
-Add the same RusToK revision as a dev-only dependency in an independent
-Cargo project (replace the revision with the SDK revision you use):
+Check out the pinned RusToK SDK revision next to an independent Cargo project.
+Use a dev-only path dependency and repeat its two foundational locale patches:
+Cargo does not inherit `[patch.crates-io]` from a dependency's workspace.
 
 ```toml
 [dev-dependencies]
-rustok-test-utils = { git = "https://github.com/RusTokRs/RusTok.git", rev = "<sdk-commit>", default-features = false }
+rustok-test-utils = { path = "../RusTok/crates/utils/rustok-test-utils", default-features = false }
+
+[patch.crates-io]
+fluent-bundle = { path = "../RusTok/crates/utils/fluent-bundle-vendored" }
+fluent-syntax = { path = "../RusTok/crates/utils/fluent-syntax-vendored" }
 ```
 
 The consumer provides its own migration, typed requests, port adapter and
 expected results. No stock module needs to be enabled. Add `axum` or `jwt`
 only when the corresponding public platform contract is needed. The mock
 transaction fallback is a test-only compatibility choice, not commit proof.
-This Git-dependency recipe is distinct from publishing separate registry
-packages.
+This external-project SDK checkout recipe is distinct from publishing separate
+registry packages. The two locale patches are foundation dependencies, not
+stock module implementations; registry packaging/standalone distribution
+must account for them separately.
 
 ## Docs
 

@@ -93,6 +93,9 @@ jobs:
               versions = {p["version"] for p in lock["package"] if p["name"] == name}
               assert len(versions) == 1, (name, versions)
               return "=" + versions.pop()
+          # Cargo ignores [patch] in dependency workspaces. Replicate the
+          # two SDK foundation patches used by rustok-api's locale contract.
+          patches = tomllib.loads((root / "Cargo.toml").read_text())["patch"]["crates-io"]
           (fixture / "Cargo.toml").write_text(
               '[package]\nname = "independent-observatory-fixture"\nversion = "0.0.0"\nedition = "2024"\npublish = false\n'
               '[workspace]\n[dev-dependencies]\n'
@@ -101,13 +104,16 @@ jobs:
               f'tokio = {{ version = "{pinned("tokio")}", features = ["macros", "rt"] }}\n'
               f'uuid = {{ version = "{pinned("uuid")}", features = ["v4", "serde"] }}\n'
               f'serde_json = "{pinned("serde_json")}"\n'
+              '[patch.crates-io]\n'
+              + "".join(f'{name} = {{ path = {json.dumps(str(root / patches[name]["path"]))} }}\n'
+                        for name in ("fluent-bundle", "fluent-syntax"))
           )
           PY
-          CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target" cargo test --offline --manifest-path "$fixture/Cargo.toml" --test independent_consumer -- --exact independent_consumer_supplies_its_own_schema_requests_and_expectations | tee "$RUNNER_TEMP/independent-consumer.log"
-          grep -F 'test independent_consumer_supplies_its_own_schema_requests_and_expectations ... ok' "$RUNNER_TEMP/independent-consumer.log"
-          grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/independent-consumer.log"
-          # Copying the workspace lock only supplies its cached versions. Reject
-          # any new registry version or local module implementation in the independent lock.
+          # A new package must resolve once, using the copied SDK lock. Do not
+          # require a warm registry index; verify the resolved lock before testing.
+          host="$(rustc -vV | sed -n 's/^host: //p')"
+          cargo metadata --filter-platform "$host" --format-version 1 --manifest-path "$fixture/Cargo.toml" > "$fixture/metadata.json"
+          # Reject every new registry version or local owner implementation.
           python3 - "$fixture" <<'PY'
           import pathlib
           import sys
@@ -120,10 +126,8 @@ jobs:
           allowed = {(p["name"], p["version"], p.get("source")) for p in entries(root / "Cargo.lock")}
           consumer = entries(fixture / "Cargo.lock")
           assert all((p["name"], p["version"], p.get("source")) in allowed or p["name"] == "independent-observatory-fixture" for p in consumer)
-          import subprocess
           import json
-          host = next(line.split(": ", 1)[1] for line in subprocess.check_output(["rustc", "-vV"], text=True).splitlines() if line.startswith("host: "))
-          graph = json.loads(subprocess.check_output(["cargo", "metadata", "--locked", "--offline", "--filter-platform", host, "--format-version", "1", "--manifest-path", str(fixture / "Cargo.toml")]))
+          graph = json.loads((fixture / "metadata.json").read_text())
           for package in graph["packages"]:
               path = pathlib.Path(package["manifest_path"])
               try:
@@ -135,6 +139,9 @@ jobs:
               assert parts[:1] != ("apps",) and parts[:2] != ("crates", "workers"), package["name"]
           print("Independent manifest uses only the locked SDK foundation and public ports.")
           PY
+          CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target" cargo test --locked --manifest-path "$fixture/Cargo.toml" --test independent_consumer -- --exact independent_consumer_supplies_its_own_schema_requests_and_expectations | tee "$RUNNER_TEMP/independent-consumer.log"
+          grep -F 'test independent_consumer_supplies_its_own_schema_requests_and_expectations ... ok' "$RUNNER_TEMP/independent-consumer.log"
+          grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/independent-consumer.log"
       - name: Default and explicit mock fallback contracts
         shell: bash
         run: |

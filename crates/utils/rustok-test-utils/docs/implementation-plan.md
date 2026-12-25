@@ -1210,9 +1210,21 @@ evidence is confined to the scoped CI invocation.
   invented request, schema, expectations, rollback and response shape. Run
   that same test in a separate Cargo project outside the workspace, with the
   utility solely as a dev dependency and exact SDK lock versions. Document a
-  Git-revision dev-dependency recipe for external module authors.
+  pinned SDK checkout dev-dependency recipe for external module authors.
 - [ ] Prove the strict/default/opt-in profiles, owner-neutral dependency
   closure, independent consumer test and guard in focused GitHub Actions.
+
+Initial [run 51742796157](https://github.com/RusTokRs/RusTok/actions/runs/51742796157)
+on `16829cbe4f7c723ea1d2fc7fc6f83cc2092b34c4` passed 61 strict Rust cases
+and six guard regressions, including the independent integration test and
+foundation graph. The separate Cargo project failed before execution:
+Cargo does not inherit the dependency workspace's `[patch.crates-io]` and
+its offline resolver could not locate the patched `fluent-bundle`. Replicate
+only the required pinned locale patches from the SDK checkout, resolve the
+independent lock online once, reject any dependency drift or module runtime,
+then execute with `--locked`. A registry-ready SDK distribution remains
+separate work; the external checkout recipe now makes the patch requirement
+explicit. Default/explicit fallback, docs and Clippy were skipped by that run.
 
 Base `08333e12ae6ac55243d693418c59fa13acd77b97`: repository-wide fixture
 caller search, pinned rustfmt, locked metadata, the architecture dependency
