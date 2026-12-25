@@ -1681,7 +1681,10 @@ mod tests {
             assert_eq!(new.as_os_str().as_bytes().as_ptr(), data[17..].as_ptr());
         }
         assert_eq!(records.next(), Some(&b"M"[..]));
-        assert_eq!(next_git_path(&mut records).unwrap(), Path::new("src/lib.rs"));
+        assert_eq!(
+            next_git_path(&mut records).unwrap(),
+            Path::new("src/lib.rs")
+        );
         assert_eq!(
             next_git_path(&mut records).unwrap_err(),
             "missing path in Git diff record"
