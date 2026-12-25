@@ -122,7 +122,8 @@ fn load_release_packages(
         }
         let package_path = path.join("rustok-module.toml");
         let cargo_path = path.join("Cargo.toml");
-        if package_path.canonicalize()? != package_path || cargo_path.canonicalize()? != cargo_path {
+        if package_path.canonicalize()? != package_path || cargo_path.canonicalize()? != cargo_path
+        {
             return Err(format!("Module '{slug}' package metadata is redirected").into());
         }
         let cargo: toml::Value = toml::from_str(&std::fs::read_to_string(cargo_path)?)?;
