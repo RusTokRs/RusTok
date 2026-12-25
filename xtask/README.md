@@ -350,6 +350,9 @@ persisted effects, then changes the disposable response title mapping and
 requires the same test to fail at the expected assertion. No server, UI host
 or external service is needed. This is native schema execution with supplied
 authority, not HTTP authentication middleware or FBA receipt replay evidence.
+Append `--dry-run` to print the fixture, provider and service requirements,
+dependency-graph command, named positive test and expected negative assertion
+without creating a disposable checkout or building the generated packages.
 
 To verify the generated, embedded Index browse profile separately, set
 `RUSTOK_SCAFFOLD_TEST_POSTGRES_URL` to a disposable PostgreSQL role/database

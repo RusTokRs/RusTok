@@ -10,7 +10,76 @@ use std::process::{Command, Output};
 
 mod fixtures;
 
-pub(crate) const USAGE: &str = "cargo xtask module verify-scaffold [--offline] [--generated-api-tests-only | --record-ports-only | --flex-donor-only | --public-index-only | --public-search-only | --public-cache-only | --public-events-only | --standalone-outbox-only | --standalone-projections-only | --composition-only | --admin-clients-only | --storefront-browser-only]";
+pub(crate) const USAGE: &str = "cargo xtask module verify-scaffold [--offline] [--generated-api-tests-only | --record-ports-only | --flex-donor-only | --public-index-only | --public-search-only | --public-cache-only | --public-events-only | --standalone-outbox-only | --standalone-projections-only | --composition-only | --admin-clients-only | --storefront-browser-only] [--dry-run (generated API tests only)]";
+
+const GENERATED_API_OWNER: &str = "rustok-scaffold-matrix-localized";
+const GENERATED_API_TEST: &str =
+    "graphql::admin_graphql_uses_the_tenant_settings_and_owner_commands";
+const GENERATED_API_FIXTURE: &[&str] = &[
+    "scaffold_matrix_localized",
+    "--with-db",
+    "--entity",
+    "product",
+    "--admin-resource",
+    "Posts",
+    "--ui",
+    "dual",
+];
+const GENERATED_API_TREE_ARGS: &[&str] = &[
+    "-p",
+    GENERATED_API_OWNER,
+    "--no-default-features",
+    "--features",
+    "graphql",
+    "--edges",
+    "normal,build,dev",
+    "--prefix",
+    "none",
+    "--format",
+    "{p}",
+];
+const GENERATED_API_TEST_ARGS: &[&str] = &[
+    "--locked",
+    "-p",
+    GENERATED_API_OWNER,
+    "--no-default-features",
+    "--features",
+    "graphql",
+    "--test",
+    "record",
+    GENERATED_API_TEST,
+    "--",
+    "--exact",
+];
+
+fn generated_api_preview(offline: bool) -> serde_json::Value {
+    let cargo = |command: &str, args: &[&str]| {
+        let mut argv = vec!["cargo".to_owned(), command.to_owned()];
+        if offline {
+            argv.push("--offline".to_owned());
+        }
+        argv.extend(args.iter().map(|arg| (*arg).to_owned()));
+        argv
+    };
+    serde_json::json!({
+        "profile": "generated-api-tests-only",
+        "owner_package": GENERATED_API_OWNER,
+        "integration_target": "record",
+        "case": GENERATED_API_TEST,
+        "fixture": GENERATED_API_FIXTURE,
+        "database": "disposable in-memory SQLite",
+        "providers": ["owner migrations", "native module settings", "transactional Outbox writer"],
+        "actor_fixture": "explicit tenant and actor; two independent tenants",
+        "external_services": [],
+        "dependency_graph": cargo("tree", GENERATED_API_TREE_ARGS),
+        "positive": cargo("test", GENERATED_API_TEST_ARGS),
+        "negative": {
+            "mutation": "replace generated GraphQL response title mapping in disposable source",
+            "command": cargo("test", GENERATED_API_TEST_ARGS),
+            "expected_failure": "generated create response title"
+        }
+    })
+}
 
 const MODES: [(&str, &str, &[&str]); 4] = [
     ("headless", "Headless", &["--no-ui"]),
@@ -25,10 +94,12 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
         return Ok(());
     }
     let mut offline = false;
+    let mut dry_run = false;
     let mut profile = None;
     for arg in args {
         match arg.as_str() {
             "--offline" if !offline => offline = true,
+            "--dry-run" if !dry_run => dry_run = true,
             "--generated-api-tests-only"
             | "--record-ports-only"
             | "--flex-donor-only"
@@ -47,6 +118,23 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
             }
             _ => anyhow::bail!("Usage: {USAGE}"),
         }
+    }
+    if dry_run {
+        ensure!(
+            profile == Some("--generated-api-tests-only"),
+            "Usage: {USAGE}"
+        );
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&generated_api_preview(offline))?
+        );
+        return Ok(());
+    }
+    if profile == Some("--generated-api-tests-only") {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&generated_api_preview(offline))?
+        );
     }
     ensure!(
         !matches!(
@@ -667,30 +755,12 @@ pub fn new_record(_: &dyn RecordPort) -> RecordOperation {
     }
 
     fn generated_api_tests(&self) -> Result<()> {
-        const OWNER: &str = "rustok-scaffold-matrix-localized";
-        const TEST: &str = "graphql::admin_graphql_uses_the_tenant_settings_and_owner_commands";
-        println!("Generated API test: {OWNER} --test record {TEST} (graphql feature)");
-        println!(
-            "Fixtures: migrated in-memory SQLite, tenant modules/settings, two tenants, explicit actor and transactional Outbox writer; no external service."
-        );
-        self.generate_public_fixture("scaffold_matrix_localized", false)?;
+        self.generate_with_matching_previews(GENERATED_API_FIXTURE)?;
         // Resolve the complete test graph, including development dependencies,
         // before locking it for execution. A generated UI is not a test host.
         let graph = self
             .cargo_process("tree")
-            .args([
-                "-p",
-                OWNER,
-                "--no-default-features",
-                "--features",
-                "graphql",
-                "--edges",
-                "normal,build,dev",
-                "--prefix",
-                "none",
-                "--format",
-                "{p}",
-            ])
+            .args(GENERATED_API_TREE_ARGS)
             .output()?;
         ensure!(
             graph.status.success(),
@@ -703,6 +773,12 @@ pub fn new_record(_: &dyn RecordPort) -> RecordOperation {
             "rustok-distribution",
             "rustok-admin",
             "rustok-storefront",
+            "rustok-blog",
+            "rustok-forum",
+            "rustok-accounting",
+            "rustok-product",
+            "rustok-scaffold-matrix-localized-admin",
+            "rustok-scaffold-matrix-localized-storefront",
         ] {
             ensure!(
                 !dependencies
@@ -711,20 +787,22 @@ pub fn new_record(_: &dyn RecordPort) -> RecordOperation {
                 "Generated API test unexpectedly selects {forbidden}"
             );
         }
-        let args = [
-            "--locked",
-            "-p",
-            OWNER,
-            "--no-default-features",
-            "--features",
-            "graphql",
-            "--test",
-            "record",
-            TEST,
-            "--",
-            "--exact",
-        ];
-        self.cargo("test", &args)?;
+        let positive = self
+            .cargo_process("test")
+            .args(GENERATED_API_TEST_ARGS)
+            .output()?;
+        let positive_log = format!(
+            "{}\n{}",
+            String::from_utf8_lossy(&positive.stdout),
+            String::from_utf8_lossy(&positive.stderr)
+        );
+        ensure!(
+            positive.status.success()
+                && positive_log.contains(format!("test {GENERATED_API_TEST} ... ok").as_str())
+                && positive_log.contains("test result: ok. 1 passed; 0 failed"),
+            "Expected one successful generated GraphQL test:\n{positive_log}"
+        );
+        println!("Generated API contract: 1 passed, 0 failed.");
 
         // Prove the actual generated consumer detects a changed response, not
         // just a failed build or arbitrary nonzero command. The positive case
@@ -733,7 +811,7 @@ pub fn new_record(_: &dyn RecordPort) -> RecordOperation {
         let types = self
             .source
             .join("crates/modules")
-            .join(OWNER)
+            .join(GENERATED_API_OWNER)
             .join("src/graphql/types.rs");
         let original = fs::read_to_string(&types)?;
         let marker = "title: view.title,";
@@ -748,7 +826,10 @@ pub fn new_record(_: &dyn RecordPort) -> RecordOperation {
                 "title: String::from(\"wrong scaffold response title\"),",
             ),
         )?;
-        let broken = self.cargo_process("test").args(args).output();
+        let broken = self
+            .cargo_process("test")
+            .args(GENERATED_API_TEST_ARGS)
+            .output();
         fs::write(&types, original)?;
         let broken = broken?;
         let combined = format!(
@@ -758,6 +839,8 @@ pub fn new_record(_: &dyn RecordPort) -> RecordOperation {
         );
         ensure!(
             !broken.status.success()
+                && combined.contains(format!("test {GENERATED_API_TEST} ... FAILED").as_str())
+                && combined.contains("test result: FAILED. 0 passed; 1 failed")
                 && combined.contains("generated create response title")
                 && combined.contains("wrong scaffold response title"),
             "Expected the generated title assertion to fail, not another error:\n{combined}"
@@ -1328,5 +1411,39 @@ mod tests {
                 .get_program(),
             executable.as_os_str()
         );
+    }
+}
+
+#[cfg(test)]
+mod generated_api_tests {
+    use super::*;
+
+    #[test]
+    fn generated_api_preview_selects_only_named_target_and_same_negative_command() {
+        let online = generated_api_preview(false);
+        let offline = generated_api_preview(true);
+        assert_eq!(online["positive"], online["negative"]["command"]);
+        assert_eq!(offline["positive"], offline["negative"]["command"]);
+        assert_eq!(online["external_services"], serde_json::json!([]));
+        assert_eq!(
+            online["positive"],
+            serde_json::json!([
+                "cargo",
+                "test",
+                "--locked",
+                "-p",
+                GENERATED_API_OWNER,
+                "--no-default-features",
+                "--features",
+                "graphql",
+                "--test",
+                "record",
+                GENERATED_API_TEST,
+                "--",
+                "--exact"
+            ])
+        );
+        assert_eq!(offline["positive"][2], "--offline");
+        assert_eq!(offline["dependency_graph"][2], "--offline");
     }
 }
