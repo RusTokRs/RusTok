@@ -30,6 +30,7 @@ cargo xtask validate-manifest
 cargo xtask module validate
 cargo xtask module validate <slug>
 cargo xtask module test <slug> [--test <target>] [--dry-run]
+cargo xtask module test <slug> --profile unit --case <exact-library-test> [--dry-run]
 cargo xtask doctor hygiene --crate <slug>
 cargo xtask doctor hotspots --all --top 20
 cargo xtask install-dev --create-db
@@ -37,6 +38,15 @@ cargo xtask generate-registry
 cargo xtask list-modules
 cargo xtask i18n-api-inventory
 ```
+
+The explicit unit profile requires an exact, reviewed, service-free library case
+listed in the owner's Cargo.toml under `package.metadata.rustok.unit-cases`.
+It runs only that owner library case, never UI builds or all library tests.
+A zero-test, ignored-test or multi-test result is rejected. Dry-run shows
+the same command, owner target and declared default features; the resolved
+transitive Cargo graph is not yet reported. Integration, database, browser
+and platform execution profiles are not yet implemented. The existing smoke
+command and registry diagnostic keep their existing behavior.
 
 Registry/operator flows use the same binary:
 

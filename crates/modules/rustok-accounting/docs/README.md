@@ -54,6 +54,12 @@ See the [ports package](../ports/README.md).
 
 ## Verification
 
+- `cargo xtask module test accounting --profile unit --case domain::posting::tests::test_balanced_transaction`
+  selects a single service-free case from the owner Cargo metadata. The balanced
+  and unbalanced controls use literal in-memory postings and the checked
+  [journal validator](../ports/src/journal_validation.rs); they perform no
+  authentication, storage, migrations, network or host entrypoint. The default
+  server Cargo feature is still compiled. This is not database or API evidence.
 - `cargo test -p rustok-accounting --lib`
 - `RUSTOK_ACCOUNTING_POSTGRES_TEST_URL=<test database> cargo test -p rustok-accounting --lib postgres_replays_concurrent_posts_and_retains_storno -- --ignored`
 - `cargo xtask module validate accounting`

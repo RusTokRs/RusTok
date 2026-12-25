@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
+use crate::discovery::join_path_in;
 use crate::{Confidence, Evidence, Finding, Severity, discovery::Target};
 
 // Cargo streams records that can include full rendered diagnostics.
@@ -115,15 +116,6 @@ impl<'a> AliasCache<'a> {
             self.paths.insert(path.to_path_buf(), resolved);
         }
     }
-}
-
-// Match Path::join semantics while reusing the storage for transient
-// diagnostic paths. Only admitted alias-cache keys need their own copy.
-fn span_lookup_path<'a>(scratch: &'a mut PathBuf, root: &Path, file: &Path) -> &'a Path {
-    scratch.clear();
-    scratch.push(root);
-    scratch.push(file);
-    scratch.as_path()
 }
 
 pub(crate) struct CargoDiagnostics {
@@ -640,7 +632,7 @@ impl CargoDiagnostics {
                     };
                     for span in message.spans.into_iter().filter(|span| span.is_primary) {
                         let file = Path::new(span.file_name.as_ref());
-                        let span_path = span_lookup_path(&mut path_scratch, root, file);
+                        let span_path = join_path_in(&mut path_scratch, root, file);
                         let target = selected.get(span_path).copied().or_else(|| {
                             if let Some(cached) = aliases.get(span_path) {
                                 return cached;
@@ -658,16 +650,17 @@ impl CargoDiagnostics {
                         {
                             continue;
                         }
+                        // SpanLine also includes temporary highlight bounds.
+                        // Allocate only the retained String slots rather than
+                        // reusing its potentially larger Vec allocation.
+                        let mut text = Vec::with_capacity(span.text.len());
+                        text.extend(span.text.into_iter().map(|line| line.text.into_owned()));
                         let key = ObservationKey {
                             line_start: span.line_start,
                             column_start: span.column_start,
                             code: code.to_owned(),
                             line_end: span.line_end,
-                            text: span
-                                .text
-                                .into_iter()
-                                .map(|line| line.text.into_owned())
-                                .collect(),
+                            text,
                         };
                         // Borrow the existing file key for duplicate checks.
                         // Charge its owned path and map slot only on first use,
@@ -1016,11 +1009,11 @@ mod tests {
         let mut scratch = PathBuf::with_capacity(root.as_os_str().len() + 256);
         let first = root.join("nested/../source.rs");
         let mut cache = AliasCache::new(1, alias_entry_bytes(&first));
-        let path = span_lookup_path(&mut scratch, root, Path::new("nested/../source.rs"));
+        let path = join_path_in(&mut scratch, root, Path::new("nested/../source.rs"));
         assert_eq!(path, first);
         let pointer = path.as_os_str().as_encoded_bytes().as_ptr();
         cache.remember(path, Some(&target));
-        let path = span_lookup_path(&mut scratch, root, Path::new("other/日本語.rs"));
+        let path = join_path_in(&mut scratch, root, Path::new("other/日本語.rs"));
         assert_eq!(path, root.join("other/日本語.rs"));
         assert_eq!(path.as_os_str().as_encoded_bytes().as_ptr(), pointer);
         cache.remember(path, None);
@@ -1032,7 +1025,7 @@ mod tests {
         let absolute = dir.path().join("absolute.rs");
         for file in [absolute, PathBuf::from(""), target.clone()] {
             let expected = root.join(&file);
-            assert_eq!(span_lookup_path(&mut scratch, root, &file), expected);
+            assert_eq!(join_path_in(&mut scratch, root, &file), expected);
         }
     }
 
@@ -1277,6 +1270,9 @@ mod tests {
             CargoDiagnostics::read_with_limits(root, &path, &targets, limits).unwrap();
         assert_eq!(diagnostics.by_file.len(), 1);
         assert_eq!(diagnostics.by_file[&first].len(), 2);
+        for key in diagnostics.by_file[&first].keys() {
+            assert_eq!(key.text.capacity(), key.text.len());
+        }
 
         let below = ImportLimits {
             evidence_bytes: exact - 1,

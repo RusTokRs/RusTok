@@ -11,8 +11,9 @@ use rustok_api::{
 };
 use rustok_modules::{
     ArtifactAdmissionCommand, ArtifactAdmissionReceiptRequest, ArtifactAdmissionResult,
-    ArtifactInitialAdmissionAuthorizer, ControlPlaneInfrastructure, ModuleCommandContext,
-    ModuleControlPlane, ModuleInstallationError, ModuleInstallationScope,
+    ArtifactServingAuthorization, ArtifactServingPolicy, ArtifactTenantOperatorAuthorizer,
+    ArtifactVerificationEvidence, ControlPlaneInfrastructure, InstalledModuleArtifact,
+    ModuleCommandContext, ModuleControlPlane, ModuleInstallationError, ModuleInstallationScope,
     OciDistributionArtifactRegistry, PublishedArtifactDependencyReview, TrustPolicyRevision,
 };
 use rustok_rbac::RbacArtifactPermissionCatalog;
@@ -43,7 +44,7 @@ const MAX_CONCURRENT_INITIAL_ADMISSIONS: usize = 2;
 struct InitialAdmissionConfig {
     endpoint: String,
     tls: MutualTlsClientConfig,
-    policy: InitialAdmissionPolicy,
+    policy: Arc<InitialAdmissionPolicy>,
     admission_slots: Arc<tokio::sync::Semaphore>,
 }
 
@@ -102,7 +103,7 @@ impl InitialAdmissionConfig {
         }
         let policy =
             std::env::var("RUSTOK_MODULE_INITIAL_ADMISSION_POLICY_JSON").map_err(|_| ())?;
-        let policy = InitialAdmissionPolicy::parse(&policy)?;
+        let policy = Arc::new(InitialAdmissionPolicy::parse(&policy)?);
         let tls =
             MutualTlsClientConfig::from_env_prefix("RUSTOK_MODULE_INITIAL_ADMISSION_VERIFICATION")
                 .map_err(|_| ())?;
@@ -321,7 +322,7 @@ fn unavailable() -> Error {
 
 fn map_owner_error(error: ModuleInstallationError) -> Error {
     match error {
-        ModuleInstallationError::AdmissionAuthorizationDenied => {
+        ModuleInstallationError::OperatorAuthorizationDenied => {
             Error::Forbidden("Current artifact admission authority required".into())
         }
         ModuleInstallationError::AdmissionRevisionConflict(_)
@@ -374,15 +375,81 @@ async fn authorize(
     auth: &AuthContext,
     principal: AuthPrincipalContext,
     tenant_id: Uuid,
-) -> Result<Arc<dyn ArtifactInitialAdmissionAuthorizer>> {
-    authorize_artifact_security_operator(ctx.db(), auth, principal, tenant_id)
-        .await
-        .map_err(map_authorization_error)?;
-    let provider = artifact_security_authority_provider(ctx).map_err(map_authorization_error)?;
-    let authorizer = ServerArtifactSecurityAuthorizer::new(provider, auth, principal, tenant_id)
-        .await
-        .map_err(map_authorization_error)?;
+) -> std::result::Result<
+    Arc<dyn ArtifactTenantOperatorAuthorizer>,
+    ArtifactSecurityAuthorizationError,
+> {
+    authorize_artifact_security_operator(ctx.db(), auth, principal, tenant_id).await?;
+    let provider = artifact_security_authority_provider(ctx)?;
+    let authorizer =
+        ServerArtifactSecurityAuthorizer::new(provider, auth, principal, tenant_id).await?;
     Ok(Arc::new(authorizer))
+}
+
+/// Deployment approval is an immutable runtime snapshot. No caller supplies
+/// policy revisions, registry hosts, grant constraints, or resource limits.
+struct TenantDeploymentServingPolicy {
+    tenant_id: Uuid,
+    policy: Arc<InitialAdmissionPolicy>,
+}
+
+impl ArtifactServingPolicy for TenantDeploymentServingPolicy {
+    fn authorize_selection(
+        &self,
+        artifact: &InstalledModuleArtifact,
+        verification: &ArtifactVerificationEvidence,
+        sandbox_policy: &SandboxPolicy,
+    ) -> std::result::Result<(), ModuleInstallationError> {
+        let policy = &self.policy;
+        let release = policy
+            .select(
+                self.tenant_id,
+                &artifact.release.slug,
+                &artifact.release.version,
+            )
+            .map_err(|_| ModuleInstallationError::ServingPolicyDenied)?;
+        if !matches!(&artifact.scope, ModuleInstallationScope::Tenant { tenant_id } if *tenant_id == self.tenant_id)
+            || reserved_native_slug(&artifact.release.slug)
+            || artifact.descriptor.module_kind != rustok_modules::ArtifactModuleKind::Optional
+            || artifact.descriptor.payload_kind
+                == rustok_modules::ArtifactPayloadKind::StaticPromoted
+            || artifact.reference.digest != release.manifest_digest
+            || artifact.release.digest != release.payload_digest
+            || !policy
+                .registries
+                .iter()
+                .any(|registry| registry.host == artifact.reference.registry)
+            || verification.trust_policy_revision != policy.trust_policy_revision
+            || verification.capability_policy_revision != policy.capability_policy_revision
+            || artifact.capability_grant_revision != release.capability_grant_revision
+            || sandbox_policy.grants != release.grants
+            || sandbox_policy.limits != release.limits
+        {
+            return Err(ModuleInstallationError::ServingPolicyDenied);
+        }
+        Ok(())
+    }
+}
+
+pub(crate) async fn serving_authorization(
+    ctx: &ServerRuntimeContext,
+    auth: &AuthContext,
+    principal: AuthPrincipalContext,
+    tenant_id: Uuid,
+) -> std::result::Result<ArtifactServingAuthorization, ArtifactSecurityAuthorizationError> {
+    let operator = authorize(ctx, auth, principal, tenant_id).await?;
+    // A disabled deployment policy must not suppress terminal receipt recovery.
+    // The owner denies a fresh serving mutation when this is absent.
+    let policy = ctx
+        .shared_get::<RuntimeInitialAdmissionConfig>()
+        .and_then(|config| config.0)
+        .map(|config| {
+            Arc::new(TenantDeploymentServingPolicy {
+                tenant_id,
+                policy: Arc::clone(&config.policy),
+            }) as Arc<dyn ArtifactServingPolicy>
+        });
+    Ok(ArtifactServingAuthorization { operator, policy })
 }
 
 async fn prepare(
@@ -489,7 +556,9 @@ pub async fn confirm(
             "Invalid artifact admission confirmation".into(),
         ));
     }
-    let authorizer = authorize(ctx, auth, principal, tenant_id).await?;
+    let authorizer = authorize(ctx, auth, principal, tenant_id)
+        .await
+        .map_err(map_authorization_error)?;
     let owner = control_plane(ctx);
     let registrar = RbacArtifactPermissionCatalog::new(ctx.db_clone());
     let command_context = context(auth, tenant_id, input.idempotency_key);
@@ -610,6 +679,114 @@ mod tests {
                 review_digest: format!("sha256:{}", "c".repeat(64)),
             },
         }
+    }
+
+    #[test]
+    fn artifact_serving_policy_matches_current_exact_deployment_approval() {
+        let tenant = Uuid::new_v4();
+        let preview = preview_fixture();
+        let policy = Arc::new(
+            InitialAdmissionPolicy::parse(&artifact_initial_admission_policy(tenant).to_string())
+                .unwrap(),
+        );
+        let serving = TenantDeploymentServingPolicy {
+            tenant_id: tenant,
+            policy: policy.clone(),
+        };
+        let artifact = InstalledModuleArtifact {
+            installation_id: Uuid::new_v4(),
+            data_owner_id: Uuid::new_v4(),
+            namespace_instance_id: None,
+            secret_instance_id: None,
+            settings_instance_id: Uuid::new_v4(),
+            scope: ModuleInstallationScope::Tenant { tenant_id: tenant },
+            reference: preview.reference.clone(),
+            release: rustok_modules::ArtifactReleaseRef {
+                slug: preview.descriptor.slug.clone(),
+                version: preview.descriptor.version.clone(),
+                digest: preview.descriptor.artifact_digest.clone(),
+            },
+            descriptor: preview.descriptor,
+            payload_media_type: preview.payload_media_type.clone(),
+            dependency_lock: preview.dependency_review.dependency_lock,
+            capability_grant_revision: 7,
+            installed_at: chrono::Utc::now(),
+        };
+        let evidence = ArtifactVerificationEvidence {
+            manifest_digest: artifact.reference.digest.clone(),
+            payload_digest: artifact.release.digest.clone(),
+            media_type: artifact.payload_media_type.clone(),
+            signer_identity: "approved".into(),
+            trust_policy_revision: 3,
+            capability_policy_revision: 5,
+            signature_verified: true,
+            provenance_verified: true,
+            sbom_verified: true,
+            license_policy_verified: true,
+            vulnerability_policy_verified: true,
+            evidence: vec![],
+            verified_at: chrono::Utc::now(),
+        };
+        let allowed = SandboxPolicy::default();
+        assert!(
+            serving
+                .authorize_selection(&artifact, &evidence, &allowed)
+                .is_ok()
+        );
+        let mut stale = evidence.clone();
+        stale.trust_policy_revision = 2;
+        assert!(matches!(
+            serving.authorize_selection(&artifact, &stale, &allowed),
+            Err(ModuleInstallationError::ServingPolicyDenied)
+        ));
+        // This deployment configuration approves only tenant-owned releases.
+        // A legacy platform fallback is not implicit tenant serving authority.
+        let mut wrong_artifact = artifact.clone();
+        wrong_artifact.scope = ModuleInstallationScope::Platform;
+        assert!(matches!(
+            serving.authorize_selection(&wrong_artifact, &evidence, &allowed),
+            Err(ModuleInstallationError::ServingPolicyDenied)
+        ));
+        wrong_artifact = artifact.clone();
+        wrong_artifact.capability_grant_revision = 6;
+        assert!(
+            serving
+                .authorize_selection(&wrong_artifact, &evidence, &allowed)
+                .is_err()
+        );
+        wrong_artifact = artifact.clone();
+        wrong_artifact.reference.registry = "other.example".into();
+        assert!(
+            serving
+                .authorize_selection(&wrong_artifact, &evidence, &allowed)
+                .is_err()
+        );
+        let mut wrong_limits = allowed.clone();
+        wrong_limits.limits.wall_clock_ms += 1;
+        assert!(
+            serving
+                .authorize_selection(&artifact, &evidence, &wrong_limits)
+                .is_err()
+        );
+        let mut wrong_grants = allowed.clone();
+        wrong_grants.grants = serde_json::from_value(
+            serde_json::json!([{"name":"platform.events","constraints":{}}]),
+        )
+        .unwrap();
+        assert!(
+            serving
+                .authorize_selection(&artifact, &evidence, &wrong_grants)
+                .is_err()
+        );
+        let foreign = TenantDeploymentServingPolicy {
+            tenant_id: Uuid::new_v4(),
+            policy,
+        };
+        assert!(
+            foreign
+                .authorize_selection(&artifact, &evidence, &allowed)
+                .is_err()
+        );
     }
 
     #[test]

@@ -169,15 +169,15 @@ impl SeaOrmArtifactInstallationStore {
             .await
             .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
         configure_rls_scope(&transaction, &scope).await?;
+        self.lock_operator_identity(&transaction, &scope, &request.context)
+            .await?;
         let backend = SupportedBackend::new(transaction.get_database_backend())
             .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
         if let Some(revision) =
             replay_artifact_tenant_lifecycle_operation(&transaction, &request).await?
         {
-            transaction
-                .commit()
-                .await
-                .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
+            self.commit_operator_replay(transaction, &scope, &request.context)
+                .await?;
             return Ok(revision);
         }
 
@@ -200,16 +200,16 @@ impl SeaOrmArtifactInstallationStore {
         if let Some(revision) =
             replay_artifact_tenant_lifecycle_operation(&transaction, &request).await?
         {
-            transaction
-                .commit()
-                .await
-                .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
+            self.commit_operator_replay(transaction, &scope, &request.context)
+                .await?;
             return Ok(revision);
         }
 
         // Uninstall shares the platform slug fence and removes tenant
         // intent. Re-read eligibility now, not from a pre-lock snapshot,
         // so a delayed command cannot recreate a retired selection.
+        self.lock_current_operator(&transaction, &scope, &request.context)
+            .await?;
         validate_optional_tenant_artifact(
             &transaction,
             backend,
@@ -226,6 +226,8 @@ impl SeaOrmArtifactInstallationStore {
         let revision = match upsert_tenant_lifecycle_row(&transaction, backend, &request).await? {
             TenantLifecycleUpsert::Committed(revision) => revision,
             TenantLifecycleUpsert::Replayed(revision) => {
+                self.ensure_operator_at_commit(&transaction, &scope, &request.context)
+                    .await?;
                 transaction
                     .commit()
                     .await
@@ -234,7 +236,13 @@ impl SeaOrmArtifactInstallationStore {
             }
         };
         fence
-            .require_changed_selection(&transaction, backend, previous)
+            .require_changed_selection(
+                &transaction,
+                backend,
+                previous,
+                self,
+                request.enabled.then_some(request.installation_id),
+            )
             .await?;
         advance_artifact_selection_generation(&transaction, &scope, &slug).await?;
         record_artifact_tenant_lifecycle_operation(
@@ -266,6 +274,8 @@ impl SeaOrmArtifactInstallationStore {
             )
             .await
             .map_err(|error| ModuleInstallationError::Outbox(error.to_string()))?;
+        self.ensure_operator_at_commit(&transaction, &scope, &request.context)
+            .await?;
         transaction
             .commit()
             .await
@@ -462,20 +472,20 @@ async fn upsert_tenant_lifecycle_row(
 
     if request.expected_revision != 1 {
         return Err(ModuleInstallationError::AdmissionRevisionConflict(
-            "new tenant lifecycle state starts at revision 1".into(),
+            "new tenant lifecycle state requires expected revision 1".into(),
         ));
     }
     let insert_sql = match backend {
         SupportedBackend::Postgres => format!(
             "INSERT INTO module_artifact_tenant_lifecycle \
              (installation_id, tenant_id, enabled, revision, expected_revision, actor_id, trace_id, correlation_id, reason, updated_at) \
-             VALUES ($1, $2, {enabled_sql}, 1, $3, $4, $5, $6, $7, NOW()) \
+             VALUES ($1, $2, {enabled_sql}, 2, $3, $4, $5, $6, $7, NOW()) \
              ON CONFLICT (installation_id, tenant_id) DO NOTHING"
         ),
         SupportedBackend::Sqlite => format!(
             "INSERT INTO module_artifact_tenant_lifecycle \
              (installation_id, tenant_id, enabled, revision, expected_revision, actor_id, trace_id, correlation_id, reason, updated_at) \
-             VALUES (?1, ?2, {enabled_sql}, 1, ?3, ?4, ?5, ?6, ?7, strftime('%Y-%m-%dT%H:%M:%f+00:00', 'now')) \
+             VALUES (?1, ?2, {enabled_sql}, 2, ?3, ?4, ?5, ?6, ?7, strftime('%Y-%m-%dT%H:%M:%f+00:00', 'now')) \
              ON CONFLICT (installation_id, tenant_id) DO NOTHING"
         ),
     };
@@ -505,7 +515,9 @@ async fn upsert_tenant_lifecycle_row(
             "tenant lifecycle became stale during creation".into(),
         ));
     }
-    Ok(TenantLifecycleUpsert::Committed(1))
+    // Revision 1 is the synthetic precondition of an absent row. A fresh
+    // operation must consume it so a different command cannot replay that CAS.
+    Ok(TenantLifecycleUpsert::Committed(2))
 }
 
 /// Replays a completed tenant-lifecycle command from its immutable receipt.
@@ -549,6 +561,7 @@ async fn replay_artifact_tenant_lifecycle_operation<C: ConnectionTrait>(
     if installation_id != request.installation_id
         || requested_enabled != request.enabled
         || expected_revision != request.expected_revision as i64
+        || required_uuid_from_row(&row, "actor_id", backend)? != request.context.actor_id
     {
         return Err(ModuleInstallationError::AdmissionRevisionConflict(
             "idempotency key was already used for a different tenant lifecycle command".into(),

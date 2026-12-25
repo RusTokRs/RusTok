@@ -52,27 +52,63 @@ Local observations on 2026-12-23 using `target/debug/xtask` on the
 `c6a85ef09b` checkout. The Blog dry run listed five commands. It did
 not execute them. Resolve two failures before relying on these checks.
 
-- [ ] `module test accounting --dry-run` reported `Accounting` as the slug.
+- [x] `module test accounting --dry-run` reported `Accounting` as the slug.
   The [owner](../../crates/modules/rustok-accounting/src/module.rs)
   returns [a constant](../../crates/modules/rustok-accounting/src/migrations/mod.rs)
   with value `accounting`. The [source reader](../src/runtime_parsing_helpers.rs)
   scans into the next method and picks up the display name. Verify constant
   and literal identities without reading outside the method. Reject real
   mismatches and report unresolved expressions explicitly.
-- [ ] `validate-manifest` rejected `rustok-marketplace-listing-admin`.
+  The reader now parses the actual trait method and resolves direct
+  crate-root and child-module string constants; unresolved expressions
+  cannot read another method. [Focused metadata CI](../../../.github/workflows/xtask-runtime-metadata.yml)
+  covers Accounting, literal escaping and mismatch/refusal controls, then
+  exercises the Accounting and Blog dry runs. [Run 51821682845](https://github.com/RusTokRs/RusTok/actions/runs/51821682845)
+  on `5c6566af52bad34e1df04baa82c369b7d34b9859` passed all five exact
+  regressions, both dry runs and scoped xtask formatting.
+- [x] `validate-manifest` rejected `rustok-marketplace-listing-admin`.
   The [UI declaration](../../crates/modules/rustok-marketplace-listing/rustok-module.toml)
   exists in a package selected by [Marketplace](../../modules.marketplace.toml).
   Reconcile the [package inventory](../src/root_commands.rs) with shipped
   profiles. Test conflicting declarations and genuinely undeclared UI.
   Inventory membership must never activate the package in Core or Digital Case.
-- [ ] Exercise [module semantics](../src/module_semantics.rs) with each
+  The inventory now includes Content and Marketplace alongside the other
+  tracked profiles. The [focused CI](../../../.github/workflows/xtask-inventory.yml)
+  checks the shipped host UI and central registry, absence from stock and
+  Digital Case, conflicts, and the existing undeclared-UI control.
+  [Run 51820862626](https://github.com/RusTokRs/RusTok/actions/runs/51820862626)
+  on `0b3305a571c090b761e1dc4a5b8756f847017248` passed all three exact
+  regressions and scoped xtask formatting. The same metadata CI also passed
+  `validate-manifest`. This does not establish build or runtime acceptance.
+- [x] Exercise [module semantics](../src/module_semantics.rs) with each
   checked-in project manifest. [Manifest loading](../src/manifest_io.rs)
   defaults to stock. The inventory also reads browser-smoke, Digital Case,
   runtime-local and the example. Include Content and Marketplace. Check
   ignored local overrides only when supplied explicitly.
   Compare each project's required edges to its own packages before merging
   facts. Cover a missing DigiSeller prerequisite, a spurious dependency and
-  a version mismatch. See the [profile results](../../docs/modules/module-presets-plan.md#module-interaction-review).
+  a version mismatch. Each tracked profile now validates the selected local
+  package identity, semantics, mandatory edges and declared provider versions
+  before contributing to the package inventory. The new exact Digital Case
+  regression covers missing providers, missing/spurious edges and version
+  mismatch. [Run 51822094010](https://github.com/RusTokRs/RusTok/actions/runs/51822094010)
+  on `26f32ce539e5c42282ad3d5b99b712c1df6195d2` passed four exact
+  regressions, the stock CLI validation and scoped formatting.
+  `cargo xtask validate-manifest --manifest modules.local.toml` now checks
+  only the explicitly named project's graph, local package semantics and
+  provider versions; the default inventory still ignores local overrides.
+  [Run 51822828333](https://github.com/RusTokRs/RusTok/actions/runs/51822828333)
+  on `06a3b0dcf6c80fd50dad4723e3d673e4d4a0f063` passed all four exact
+  tests, explicit valid/invalid local override controls, the default stock
+  validation with an invalid ignored override, and scoped xtask formatting.
+  All-local inputs now share the release deployment validator, including
+  selected co-requisites independent of tenant defaults. Mixed-source inputs
+  retain declared version checks but cannot establish native package evidence
+  without materialization. The focused Product and mixed-source controls are
+  CI [run 51826227187](https://github.com/RusTokRs/RusTok/actions/runs/51826227187)
+  passed all six exact regressions and explicit/stock CLI checks; the
+  formatting correction subsequently passed via the scoped planner CI
+  [run 51827846120](https://github.com/RusTokRs/RusTok/actions/runs/51827846120). See the [profile results](../../docs/modules/module-presets-plan.md#module-interaction-review).
 
 ### Extend the planner
 
@@ -81,6 +117,15 @@ not execute them. Resolve two failures before relying on these checks.
   migrations, UI host, WASM and commands. Report unresolved requirements.
   Compare preview with execution. Reject incompatible or unknown selections
   before writes, builds or service startup.
+  The dry-run scope now follows the selected root's declared owner edges
+  and deployment co-requisites using the shared package gate, reports
+  the actual command target crates with declared Cargo default feature
+  roots, and lists observed migration source files. It explicitly reports
+  that host/service startup and WASM are not requested by these commands;
+  the resolved Cargo graph, test-specific services, migration execution
+  and mounted UI/WASM are still unresolved. The execution path derives
+  the same scope before starting commands. The Accounting/Blog focused
+  CLI evidence passed in [run 51826930769](https://github.com/RusTokRs/RusTok/actions/runs/51826930769), both exact tests and both dry runs. The formatting-only correction is in `405521f136ff14cd577ece5973b5c400b2b818ce`; [rerun 51827846120](https://github.com/RusTokRs/RusTok/actions/runs/51827846120) passed both exact tests, the Accounting/Blog previews and scoped formatting.
 - [ ] Implement explicit profiles in this order. These names describe intended
   coverage, with CLI spelling still open.
 
@@ -91,6 +136,15 @@ not execute them. Resolve two failures before relying on these checks.
 | Database | Create a disposable PostgreSQL database, run the selected migrations and exercise commit, rollback and replay. Verify cleanup on failure. |
 | Browser | Start a selected host with real login and one requested client, Leptos or Next.js. Exercise an allowed and denied action. |
 | Platform | Require explicit full composition and separate CI or maintainer execution. No implicit escalation from a narrower profile. |
+
+The first explicit unit profile uses `--profile unit --case <exact>` and the
+owner's Cargo metadata reviewed-case list. Accounting's in-memory balanced
+and unbalanced postings call the portable checked validator without storage
+or services. The unit plan targets only the selected owner, not the deployable
+owner closure; no UI checks, migration execution or host startup. Default
+Cargo features are still compiled and their resolved graph remains open.
+Unknown, partial, combined integration and stale zero-test selections fail.
+The focused CLI execution evidence is pending.
 
 - [ ] Compare clean and incremental elapsed time, peak memory and package
   counts on the same machine and revision. Inspect [server features](../../apps/server/Cargo.toml),

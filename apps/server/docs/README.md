@@ -3706,10 +3706,26 @@ This is a tenant-scoped REST operator entry, not a platform-composition
 mutation. Both Admin Marketplace tabs consume its shared
 `rustok_api::module_marketplace` browser DTOs and explicit reviewed
 confirmation. Platform-wide admission, private registry credential-broker
-composition, current-policy
-activation/recovery authorization and fleet PostgreSQL/real mounted OCI
-verification remain open. Timeout/transport loss does not prove that a
-commit failed; retry the original confirmation/key. No production rollout
+composition, explicit platform fallback serving approval and fleet
+PostgreSQL/real mounted OCI verification remain open. Authenticated
+GraphQL plain/governed activation and direct/transition rollback now bind
+the same direct-session operator and exact current deployment approval
+through owner selection. A missing deployment policy rejects new selection,
+not an exact authorized receipt. Tenant intent, deactivation and inactive
+uninstall now use that same transaction-bound direct operator. A newly
+effective selection (or fresh enable of the effective provider) must match
+current deployment approval of its exact root and tenant-effective
+dependency/sandbox closure. A tenant can withdraw a selection without an
+approved replacement, or remove an inactive installation, under current
+operator authority. Legacy platform fallback is deliberately denied by the
+current tenant-only deployment approval. First explicit intent commits
+revision two from synthetic expected revision one; exact historical receipts
+retain their original revision and actor. The governed entry recovers exact
+recorded activation receipts before runtime readiness lookup. The
+`tenantArtifactInstallations` GraphQL inventory returns bounded tenant-owned
+admission facts and decimal CAS revisions, not node-observed readiness.
+Timeout/transport loss does not prove that a commit failed; retry the
+original confirmation/key. No production rollout
 or activation is inferred from successful admission.
 
 ## Server follow-up — global artifact release security API (2026-11-27)

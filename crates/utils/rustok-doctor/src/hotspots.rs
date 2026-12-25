@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 use std::ffi::OsStr;
@@ -137,20 +138,35 @@ fn count_body_lines(reader: &mut dyn BufRead) -> io::Result<usize> {
     }
 }
 
-type RankedFile = (Reverse<usize>, String, bool);
+type RankedFile<'a> = (Reverse<usize>, Cow<'a, str>, bool);
 
 // The line count is the primary sort key. A strictly shorter candidate
 // cannot replace the worst entry in a full heap, irrespective of its
 // rendered path or test classification. Equal counts still need the
 // complete tuple comparison.
-fn can_enter_top(best: &BinaryHeap<RankedFile>, top: usize, lines: usize) -> bool {
+fn can_enter_top(best: &BinaryHeap<RankedFile<'_>>, top: usize, lines: usize) -> bool {
     if best.len() < top {
         return true;
     }
     best.peek().is_some_and(|worst| Reverse(lines) <= worst.0)
 }
 
-struct RankedFiles<'a>(&'a [RankedFile]);
+// A candidate with an equal line count still needs its reported path.
+// If that pair is already worse, test classification cannot change admission.
+fn can_enter_top_path(
+    best: &BinaryHeap<RankedFile<'_>>,
+    top: usize,
+    lines: usize,
+    path: &str,
+) -> bool {
+    if best.len() < top {
+        return true;
+    }
+    best.peek()
+        .is_some_and(|worst| (Reverse(lines), path) <= (worst.0, worst.1.as_ref()))
+}
+
+struct RankedFiles<'a>(&'a [RankedFile<'a>]);
 
 impl Serialize for RankedFiles<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
@@ -233,6 +249,11 @@ pub(crate) fn run(
         if !keep_all && !can_enter_top(&best, top, lines) {
             continue;
         }
+        // Borrow the selected path when its report spelling needs no conversion.
+        let path = crate::source::report_path_cow(&target.path);
+        if !keep_all && !can_enter_top_path(&best, top, lines, &path) {
+            continue;
+        }
         let test = target.path.components().any(|part| {
             matches!(
                 part.as_os_str().to_str(),
@@ -248,11 +269,7 @@ pub(crate) fn run(
                     || name.ends_with("_test.rs")
                     || name.ends_with("_tests.rs")
             });
-        let file = (
-            Reverse(lines),
-            crate::source::report_path(&target.path),
-            test,
-        );
+        let file = (Reverse(lines), path, test);
         if keep_all {
             files.push(file);
         } else if best.len() < top {
@@ -308,8 +325,8 @@ pub(crate) fn run(
 #[cfg(test)]
 mod tests {
     use super::{
-        MAX_REUSABLE_HEADER_BYTES, RankedFile, can_enter_top, count_body_lines, generated_header,
-        generated_marker, measure_source, vendored_component,
+        MAX_REUSABLE_HEADER_BYTES, RankedFile, can_enter_top, can_enter_top_path, count_body_lines,
+        generated_header, generated_marker, measure_source, vendored_component,
     };
     use std::cmp::Reverse;
     use std::collections::BinaryHeap;
@@ -360,15 +377,22 @@ mod tests {
 
     #[test]
     fn top_rank_prefilter_preserves_ties_and_unfilled_heaps() {
-        let mut best = BinaryHeap::<RankedFile>::new();
+        let mut best = BinaryHeap::<RankedFile<'_>>::new();
         assert!(!can_enter_top(&best, 0, 10));
         assert!(can_enter_top(&best, 2, 0));
-        best.push((Reverse(20), "long.rs".to_owned(), false));
+        best.push((Reverse(20), "long.rs".into(), false));
         assert!(can_enter_top(&best, 2, 1));
-        best.push((Reverse(10), "z.rs".to_owned(), true));
+        best.push((Reverse(10), "z.rs".into(), true));
         assert!(!can_enter_top(&best, 2, 9));
         assert!(can_enter_top(&best, 2, 10));
         assert!(can_enter_top(&best, 2, 11));
+        assert!(!can_enter_top_path(&best, 2, 9, "a.rs"));
+        assert!(can_enter_top_path(&best, 2, 10, "a.rs"));
+        assert!(can_enter_top_path(&best, 2, 10, "z.rs"));
+        assert!(!can_enter_top_path(&best, 2, 10, "zz.rs"));
+        assert!(can_enter_top_path(&best, 2, 11, "zz.rs"));
+        assert!(can_enter_top_path(&best, 3, 9, "zz.rs"));
+        assert!(!can_enter_top_path(&BinaryHeap::new(), 0, 10, "a.rs"));
     }
 
     #[test]

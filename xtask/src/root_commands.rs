@@ -82,6 +82,8 @@ pub(crate) fn generate_registry() -> Result<()> {
 /// The hosts and registry document the union of shipped packages. This view
 /// cannot be used for feature selection, dependency closure or tenant defaults.
 fn workspace_package_inventory(manifest_path: &Path, stock: &Manifest) -> Result<Manifest> {
+    rustok_manifest::validate_modules_manifest(stock)?;
+    validate_project_package_dependencies(manifest_path, stock)?;
     let mut inventory = Manifest {
         schema: stock.schema,
         app: stock.app.clone(),
@@ -91,13 +93,18 @@ fn workspace_package_inventory(manifest_path: &Path, stock: &Manifest) -> Result
     };
     for profile in [
         "modules.browser-smoke.toml",
+        "modules.content.toml",
         "modules.digital-case.toml",
+        "modules.marketplace.toml",
         "modules.runtime-local.toml",
         "modules.toml.example",
     ] {
-        let composition = load_manifest_from(&manifest_path.with_file_name(profile))?;
+        let profile_path = manifest_path.with_file_name(profile);
+        let composition = load_manifest_from(&profile_path)?;
         rustok_manifest::validate_modules_manifest(&composition)
             .with_context(|| format!("Invalid module composition in {profile}"))?;
+        validate_project_package_dependencies(&profile_path, &composition)
+            .with_context(|| format!("Invalid package dependencies in {profile}"))?;
         for (slug, spec) in composition.modules {
             if let Some(other) = inventory.modules.get(&slug) {
                 anyhow::ensure!(
@@ -112,7 +119,29 @@ fn workspace_package_inventory(manifest_path: &Path, stock: &Manifest) -> Result
     Ok(inventory)
 }
 
-pub(crate) fn validate_manifest() -> Result<()> {
+pub(crate) fn validate_manifest(args: &[String]) -> Result<()> {
+    match args {
+        [] => {}
+        [flag, path] if flag == "--manifest" && !path.is_empty() && !path.starts_with('-') => {
+            let path = Path::new(path);
+            let manifest = load_manifest_from(path)?;
+            rustok_manifest::validate_modules_manifest(&manifest)?;
+            validate_project_package_dependencies(path, &manifest)?;
+            println!(
+                "[ok] Selected project manifest is valid: {}",
+                path.display()
+            );
+            println!("  Modules: {}", manifest.modules.len());
+            if manifest.modules.values().any(|spec| spec.source != "path") {
+                println!(
+                    "  External package declarations only; native package evidence is unresolved"
+                );
+            }
+            return Ok(());
+        }
+        _ => anyhow::bail!("Usage: cargo xtask validate-manifest [--manifest <path>]"),
+    }
+
     println!("Validating modules.toml and rustok-module.toml...");
 
     let manifest_path = manifest_path();
@@ -145,32 +174,6 @@ pub(crate) fn validate_manifest() -> Result<()> {
     let mut module_manifest_count = 0usize;
 
     for (slug, spec) in &manifest.modules {
-        match spec.source.as_str() {
-            "path" => {
-                if spec.path.is_none() {
-                    anyhow::bail!("Module '{}' has source='path' but no path specified", slug);
-                }
-            }
-            "git" => {
-                if spec.git.is_none() {
-                    anyhow::bail!(
-                        "Module '{}' has source='git' but no git URL specified",
-                        slug
-                    );
-                }
-            }
-            "registry" | "crates-io" => {
-                if spec.version.is_none() {
-                    anyhow::bail!(
-                        "Module '{}' has source='{}' but no version specified",
-                        slug,
-                        spec.source
-                    );
-                }
-            }
-            other => anyhow::bail!("Module '{}' has invalid source '{}'", slug, other),
-        }
-
         let missing_dependencies = spec
             .depends_on
             .as_deref()
@@ -253,14 +256,43 @@ mod inventory_tests {
     use super::*;
 
     #[test]
+    fn shipped_inventory_matches_host_ui_and_central_registry() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../modules.toml");
+        let stock = load_manifest_from(&path).unwrap();
+        let inventory = workspace_package_inventory(&path, &stock).unwrap();
+        validate_host_ui_inventory_contract(&path, &inventory).unwrap();
+        validate_central_module_registry_inventory_contract(&path, &inventory).unwrap();
+    }
+
+    #[test]
     fn workspace_inventory_keeps_dedicated_packages_out_of_stock_selection() {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../modules.toml");
         let mut stock = load_manifest_from(&path).unwrap();
         let inventory = workspace_package_inventory(&path, &stock).unwrap();
         assert!(inventory.settings.is_none() && inventory.build.is_none());
-        for slug in ["digital_key", "digiseller_connector"] {
+        for slug in [
+            "digital_key",
+            "digiseller_connector",
+            "marketplace_seller",
+            "marketplace_listing",
+            "marketplace_allocation",
+            "marketplace_commission",
+            "marketplace_balance",
+            "marketplace_payout",
+            "marketplace",
+        ] {
             assert!(inventory.modules.contains_key(slug));
             assert!(!stock.modules.contains_key(slug));
+        }
+        let digital_case =
+            load_manifest_from(&path.with_file_name("modules.digital-case.toml")).unwrap();
+        let marketplace =
+            load_manifest_from(&path.with_file_name("modules.marketplace.toml")).unwrap();
+        for (slug, spec) in &marketplace.modules {
+            assert_eq!(inventory.modules.get(slug), Some(spec));
+            if slug.starts_with("marketplace") {
+                assert!(!digital_case.modules.contains_key(slug));
+            }
         }
         assert!(!inventory.modules.contains_key("ai_order_connector"));
         stock.modules.get_mut("ai").unwrap().crate_name = "other".into();

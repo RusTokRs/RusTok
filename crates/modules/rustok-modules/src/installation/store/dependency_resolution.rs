@@ -790,8 +790,9 @@ impl ServingDependencyFence {
     pub(super) async fn require_current(
         &self,
         tx: &DatabaseTransaction,
+        policy: Option<&dyn crate::ArtifactServingPolicy>,
     ) -> Result<(), ModuleInstallationError> {
-        let artifact = self.require_current_dependencies(tx, None).await?;
+        let artifact = self.require_current_dependencies(tx, None, policy).await?;
         let backend = SupportedBackend::new(tx.get_database_backend()).map_err(store_error)?;
         require_active_dependents_preserved(tx, backend, &artifact).await
     }
@@ -800,6 +801,7 @@ impl ServingDependencyFence {
         &self,
         tx: &DatabaseTransaction,
         tenant_id: Option<Uuid>,
+        policy: Option<&dyn crate::ArtifactServingPolicy>,
     ) -> Result<InstalledModuleArtifact, ModuleInstallationError> {
         let fence_scope = tenant_id
             .map(|tenant_id| ModuleInstallationScope::Tenant { tenant_id })
@@ -852,9 +854,14 @@ impl ServingDependencyFence {
                 "selection target has invalid verification evidence",
             ));
         }
-        // These are the target's persisted owner-verified policy revisions.
-        // Host revalidation against currently configured policy remains a
-        // separate authorization prerequisite for production orchestration.
+        // The host's immutable current deployment approval is separate
+        // from persisted evidence; authenticated serving mutations require both.
+        if let Some(policy) = policy {
+            require_approved_serving_policy(tx, backend, &artifact, &evidence, policy, tenant_id)
+                .await?;
+        }
+        // The exact dependency solver still uses the verified revisions, which
+        // the approval above has just compared against the current policy.
         let request = ArtifactDependencyReviewRequest {
             reference: artifact.reference.clone(),
             descriptor: artifact.descriptor.clone(),
@@ -920,6 +927,34 @@ impl ServingDependencyFence {
                     node.slug
                 ))
             })?;
+            if let Some(policy) = policy {
+                let dependency =
+                    SeaOrmArtifactInstallationStore::load_admitted_installation_exact_on(
+                        tx,
+                        witness.installation_id,
+                        &dependency_request.scope,
+                    )
+                    .await
+                    .map_err(dependency_error)?;
+                let row = tx.query_one_raw(Statement::from_sql_and_values(
+                    backend.db_backend(),
+                    format!("SELECT CAST(verification_evidence AS TEXT) AS evidence FROM module_artifact_admissions WHERE installation_id = {}", backend.placeholder(1)),
+                    vec![backend.uuid_value(dependency.installation_id)]
+                )).await.map_err(store_error)?.ok_or(ModuleInstallationError::ServingPolicyDenied)?;
+                let evidence: ArtifactVerificationEvidence = serde_json::from_str(
+                    &row.try_get::<String>("", "evidence").map_err(store_error)?,
+                )
+                .map_err(dependency_error)?;
+                require_approved_serving_policy(
+                    tx,
+                    backend,
+                    &dependency,
+                    &evidence,
+                    policy,
+                    tenant_id,
+                )
+                .await?;
+            }
             let mut selected = witness.candidate.node;
             selected.dependencies.sort();
             let platform =
@@ -945,6 +980,65 @@ impl ServingDependencyFence {
         }
         Ok(artifact)
     }
+}
+
+/// Read the exact persisted policy even for an inactive candidate. Runtime
+/// policy resolution requires an active installation, which would incorrectly
+/// reject pre-activation checks. Scope and grant revision are exact here.
+async fn require_approved_serving_policy(
+    tx: &DatabaseTransaction,
+    backend: SupportedBackend,
+    artifact: &InstalledModuleArtifact,
+    evidence: &ArtifactVerificationEvidence,
+    approval: &dyn crate::ArtifactServingPolicy,
+    serving_tenant: Option<Uuid>,
+) -> Result<(), ModuleInstallationError> {
+    // Tenant intent changes validate an already-active, now-effective
+    // installation. Resolve the actual tenant sandbox policy (including a
+    // platform policy override) through the execution owner, not the base
+    // platform grant that this tenant might never use.
+    if let Some(tenant) = serving_tenant {
+        let policy = super::queries::resolve_sandbox_policy_on(tx, artifact, tenant)
+            .await
+            .map_err(|_| ModuleInstallationError::ServingPolicyDenied)?;
+        return approval.authorize_selection(artifact, evidence, &policy);
+    }
+    let mut values = vec![backend.uuid_value(artifact.installation_id)];
+    let scope_predicate = match &artifact.scope {
+        ModuleInstallationScope::Platform => "tenant_id IS NULL".to_string(),
+        ModuleInstallationScope::Tenant { tenant_id } => {
+            values.push(backend.uuid_value(*tenant_id));
+            format!("tenant_id = {}", backend.placeholder(2))
+        }
+    };
+    let rows = tx.query_all_raw(Statement::from_sql_and_values(
+        backend.db_backend(),
+        format!(
+            "SELECT capability_grant_revision, CAST(policy AS TEXT) AS policy FROM module_artifact_sandbox_policies WHERE installation_id = {} AND {scope_predicate} LIMIT 2",
+            backend.placeholder(1)
+        ),
+        values,
+    )).await.map_err(store_error)?;
+    let [row] = rows.as_slice() else {
+        return Err(ModuleInstallationError::ServingPolicyDenied);
+    };
+    let revision = positive_revision(
+        row.try_get("", "capability_grant_revision")
+            .map_err(store_error)?,
+        "serving grant",
+    )?;
+    if revision != artifact.capability_grant_revision {
+        return Err(ModuleInstallationError::ServingPolicyDenied);
+    }
+    let sandbox_policy = serde_json::from_str::<rustok_sandbox::SandboxPolicy>(
+        &row.try_get::<String>("", "policy").map_err(store_error)?,
+    )
+    .map_err(store_error)?;
+    super::super::helpers::validate_sandbox_policy_for_admission(
+        &artifact.descriptor,
+        &sandbox_policy,
+    )?;
+    approval.authorize_selection(artifact, evidence, &sandbox_policy)
 }
 
 fn artifact_lock_node(artifact: &InstalledModuleArtifact) -> ModuleDependencyLockNode {
@@ -1316,9 +1410,21 @@ impl TenantSelectionFence {
         tx: &DatabaseTransaction,
         backend: SupportedBackend,
         previous: Option<Uuid>,
+        store: &SeaOrmArtifactInstallationStore,
+        explicit_enable: Option<Uuid>,
     ) -> Result<(), ModuleInstallationError> {
         let selected = effective_provider(tx, self.tenant_id, &self.slug).await?;
-        if selected.as_ref().map(|artifact| artifact.installation_id) == previous {
+        let selected_id = selected.as_ref().map(|artifact| artifact.installation_id);
+        // A fresh authorized enable of the effective installation is also
+        // reviewed, even when inherited intent already made it effective.
+        // Disabling without exposing another provider needs no serving
+        // approval: a stale or missing deployment policy must not block
+        // withdrawing a selection.
+        if selected_id == previous
+            && (selected_id.is_none()
+                || explicit_enable != selected_id
+                || store.operator_authorizer.is_none())
+        {
             return Ok(());
         }
         if let Some(selected) = selected {
@@ -1332,7 +1438,11 @@ impl TenantSelectionFence {
                     )
                 })?;
             candidate
-                .require_current_dependencies(tx, Some(self.tenant_id))
+                .require_current_dependencies(
+                    tx,
+                    Some(self.tenant_id),
+                    store.current_serving_policy()?,
+                )
                 .await?;
         }
         require_dependents_after_change(

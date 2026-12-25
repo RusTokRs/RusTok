@@ -754,6 +754,31 @@ and retries after a concurrent unique-key conflict. A historical row without
 recorded actor evidence cannot replay as a newly authenticated actor. Trace,
 correlation and previously derived effective state remain non-semantic.
 
+### Tenant artifact inventory and serving approval
+
+The tenant inventory is a bounded, authorization-fenced projection of exact
+retained tenant installations, excluding uninstalled and inherited platform
+records. It exposes installation identity, manifest and payload digest,
+admission state, registration state and a decimal owner revision. A result
+over the completeness bound is rejected rather than truncated. Neither
+inventory nor an active selection proves observed runtime readiness.
+
+The authorized tenant serving entry points require current direct-session
+operator authority in the owner transaction and the host's current exact
+release approval for the selected installation and its full locked closure.
+Verification policy revisions and the persisted sandbox policy must match the
+deployment approval. Governed activation checks this authority before staging
+and again before selection; rollback does the same for the retained target.
+Exact authenticated receipt retries do not need fresh deployment approval.
+Authenticated intent, deactivation and inactive uninstall use the same
+current operator fence. A newly effective fallback or explicit enable of an
+effective provider must also pass current exact root and dependency approval
+with the execution owner's tenant-effective sandbox policy. Reducing exposure
+without selecting another provider needs no deployment approval. The current
+host adapter fails closed on platform fallback because its configuration
+approves tenant-owned releases only. Multi-replica PostgreSQL and mounted
+runtime acceptance remain tracked in the [implementation plan](./implementation-plan.md).
+
 ### Transition-scoped rollback identity
 
 Transition rollback resolves the activation and current authorization terms
@@ -848,7 +873,11 @@ rechecks the durable operation receipt, then current installation eligibility
 identity. The intent snapshot uses the same validator. A delayed
 command cannot recreate tenant intent after a concurrent uninstall commits.
 A concurrent exact retry that reaches the fenced receipt check returns the
-original committed revision without another event or revision increment.
+original committed revision without another event or revision increment, only
+for its original actor under current operator authority. The inherited
+snapshot has revision zero and synthetic expected revision one; a new first
+explicit write commits revision two, consuming that precondition. Historical
+revision-one rows and receipts are retained without rewriting.
 The shared installation lifecycle command validator rejects a revision at
 the signed database maximum: every mutating command must have room for a
 representable successor. Boundary regression assertions are authored, not

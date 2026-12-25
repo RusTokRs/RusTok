@@ -451,7 +451,7 @@ fn manifest_context_bytes(directory: &Path, dependencies: &BTreeSet<String>) -> 
         |bytes, dependency| {
             bytes
                 .saturating_add(std::mem::size_of::<String>())
-                .saturating_add(dependency.len())
+                .saturating_add(dependency.capacity())
         },
     )
 }
@@ -498,7 +498,7 @@ fn load_dev_only_crates_by_manifest<'a>(
                         .get(&path)
                         .map(|manifest| reader.read(manifest))
                         .transpose()?,
-                    None => discovery::read_manifest(root, &path)?,
+                    None => reader.read_working_manifest(&path)?,
                 };
                 if let Some(content) = content {
                     let dev_only = parse_dev_only_crates(&content)
@@ -556,6 +556,57 @@ struct ScannedFile {
     ast_error: Option<report::AstParseFailure>,
     baseline_error: Option<report::AstParseFailure>,
     existing_findings: usize,
+}
+
+// The scan has already admitted every retained report result. Reuse the
+// first nonempty finding vector (all preceding files have no findings)
+// and reserve the exact remaining slots before transferring later items.
+fn aggregate_findings_storage(scanned: &mut [ScannedFile]) -> Result<Vec<Finding>, String> {
+    let total = scanned
+        .iter()
+        .try_fold(0usize, |count, file| count.checked_add(file.findings.len()))
+        .ok_or("report finding count exceeds platform capacity")?;
+    let mut findings = scanned
+        .iter_mut()
+        .find(|file| !file.findings.is_empty())
+        .map(|file| std::mem::take(&mut file.findings))
+        .unwrap_or_default();
+    findings
+        .try_reserve_exact(total - findings.len())
+        .map_err(|error| format!("cannot reserve aggregate report findings: {error}"))?;
+    Ok(findings)
+}
+
+// Preserve baseline-first report ordering while transferring each owned
+// error into one exactly reserved vector. Only an unadmitted current
+// source invalidates an imported compiler report.
+fn collect_ast_failures(
+    scanned: &mut [ScannedFile],
+) -> Result<(Vec<report::AstParseFailure>, bool), String> {
+    let total = scanned
+        .iter()
+        .map(|file| {
+            usize::from(file.ast_error.is_some()) + usize::from(file.baseline_error.is_some())
+        })
+        .try_fold(0usize, usize::checked_add)
+        .ok_or("report AST failure count exceeds platform capacity")?;
+    let mut failures = Vec::new();
+    failures
+        .try_reserve_exact(total)
+        .map_err(|error| format!("cannot reserve AST report failures: {error}"))?;
+    for file in &mut *scanned {
+        if let Some(failure) = file.baseline_error.take() {
+            failures.push(failure);
+        }
+    }
+    let mut unadmitted_current = false;
+    for file in scanned {
+        if let Some(failure) = file.ast_error.take() {
+            unadmitted_current |= failure.lexical_skipped;
+            failures.push(failure);
+        }
+    }
+    Ok((failures, unadmitted_current))
 }
 
 impl ScannedFile {
@@ -1665,16 +1716,13 @@ fn execute(options: Options, stdout: &mut impl Write) -> Result<i32, String> {
     let threads = options
         .threads
         .unwrap_or_else(|| std::thread::available_parallelism().map_or(4, |value| value.get()));
-    let mut baseline_failures = Vec::new();
-    let mut current_failures = Vec::new();
     let staged_manifests = options
         .staged
         .then(|| discovery::staged_manifests(&root, &targets))
         .transpose()?;
     let mut existing_findings = 0;
-    let mut findings = Vec::new();
     let mut sources = BTreeMap::new();
-    for (index, scanned) in scan(
+    let mut scanned = scan(
         &root,
         &targets,
         threads,
@@ -1682,24 +1730,17 @@ fn execute(options: Options, stdout: &mut impl Write) -> Result<i32, String> {
         cargo_diagnostics.as_ref(),
         staged_manifests.as_ref(),
         baseline.as_ref(),
-    )?
-    .into_iter()
-    .enumerate()
-    {
+    )?;
+    let (mut ast_failures, unadmitted_current) = collect_ast_failures(&mut scanned)?;
+    let mut findings = aggregate_findings_storage(&mut scanned)?;
+    for (index, scanned) in scanned.into_iter().enumerate() {
         let ScannedFile {
             findings: items,
             source: content,
-            ast_error,
-            baseline_error,
             existing_findings: existing,
+            ..
         } = scanned;
         existing_findings += existing;
-        if let Some(failure) = baseline_error {
-            baseline_failures.push(failure);
-        }
-        if let Some(failure) = ast_error {
-            current_failures.push(failure);
-        }
         if let Some(content) = content {
             sources.insert(targets[index].path.clone(), content);
         }
@@ -1712,12 +1753,7 @@ fn execute(options: Options, stdout: &mut impl Write) -> Result<i32, String> {
     }
     // A Cargo report cannot be validated for a current source version
     // that was not admitted at all, even in non-gated report mode.
-    let incomplete_compiler_source = cargo_diagnostics.is_some()
-        && current_failures
-            .iter()
-            .any(|failure| failure.lexical_skipped);
-    let mut ast_failures = baseline_failures;
-    ast_failures.extend(current_failures);
+    let incomplete_compiler_source = cargo_diagnostics.is_some() && unadmitted_current;
     if options.security {
         for failure in &mut ast_failures {
             failure.file = security_display_path(&failure.file);
@@ -1917,6 +1953,52 @@ mod scan_worker_tests {
     }
 
     #[test]
+    fn manifest_context_accounts_retained_dependency_capacity() {
+        use super::{ManifestContextBudget, manifest_context_bytes};
+        use std::collections::BTreeSet;
+        use std::path::{Path, PathBuf};
+
+        let directory = Path::new("crate");
+        let mut dependency = String::with_capacity(256);
+        dependency.push_str("helper");
+        let capacity = dependency.capacity();
+        let dependencies = BTreeSet::from([dependency]);
+        let entry = std::mem::size_of::<(PathBuf, BTreeSet<String>)>();
+        let expected = entry + directory.as_os_str().len();
+        let expected = expected + std::mem::size_of::<String>() + capacity;
+        let bytes = manifest_context_bytes(directory, &dependencies);
+        assert_eq!(bytes, expected);
+        let mut insufficient = ManifestContextBudget::new(expected - 1);
+        assert!(insufficient.reserve(directory, bytes).is_err());
+        let mut exact = ManifestContextBudget::new(expected);
+        exact.reserve(directory, bytes).unwrap();
+        assert_eq!(exact.remaining, 0);
+
+        let manifest = r#"
+[dependencies]
+common_name = "1"
+
+[dev-dependencies]
+common-name = "1"
+plain_helper = "1"
+hyphen-helper = "1"
+
+[target.'cfg(unix)'.dev-dependencies]
+plain_helper = "1"
+target-helper = "1"
+"#;
+        let parsed = crate::parse_dev_only_crates(manifest).unwrap();
+        assert_eq!(
+            parsed,
+            BTreeSet::from([
+                "hyphen_helper".to_owned(),
+                "plain_helper".to_owned(),
+                "target_helper".to_owned(),
+            ])
+        );
+    }
+
+    #[test]
     fn manifest_context_budget_shares_snapshots_and_releases_negative_cache() {
         use super::{
             ManifestContextBudget, dev_only_crates_for_target, discovery,
@@ -2067,6 +2149,116 @@ mod scan_worker_tests {
         assert_eq!(causes.values().copied().next(), Some(64));
         assert_eq!(matches.remove_existing(&mut current), 64);
         assert_eq!(current, vec![expected]);
+    }
+
+    #[test]
+    fn ast_failures_preserve_baseline_first_order_and_current_admission_flag() {
+        use super::{ScannedFile, collect_ast_failures, report};
+        let failure = |file: &str, baseline, lexical_skipped| report::AstParseFailure {
+            file: file.to_owned(),
+            baseline,
+            lexical_skipped,
+            message: "failed".to_owned(),
+        };
+        let file = |baseline_error, ast_error| ScannedFile {
+            findings: Vec::new(),
+            source: None,
+            ast_error,
+            baseline_error,
+            existing_findings: 0,
+        };
+        let mut scanned = [
+            file(
+                Some(failure("a.rs", true, true)),
+                Some(failure("a.rs", false, false)),
+            ),
+            file(None, Some(failure("b.rs", false, false))),
+            file(Some(failure("c.rs", true, false)), None),
+        ];
+        let (errors, unadmitted_current) = collect_ast_failures(&mut scanned).unwrap();
+        assert!(!unadmitted_current);
+        assert_eq!(errors.len(), 4);
+        let order: Vec<_> = errors
+            .iter()
+            .map(|error| (error.file.as_str(), error.baseline))
+            .collect();
+        assert_eq!(order[0], ("a.rs", true));
+        assert_eq!(order[1], ("c.rs", true));
+        assert_eq!(order[2], ("a.rs", false));
+        assert_eq!(order[3], ("b.rs", false));
+        assert_eq!(
+            errors.capacity(),
+            Vec::<report::AstParseFailure>::with_capacity(4).capacity()
+        );
+        let all_transferred = scanned
+            .iter()
+            .all(|file| file.baseline_error.is_none() && file.ast_error.is_none());
+        assert!(all_transferred);
+
+        let mut current = [file(None, Some(failure("d.rs", false, true)))];
+        let (_, unadmitted_current) = collect_ast_failures(&mut current).unwrap();
+        assert!(unadmitted_current);
+        let (empty, unadmitted_current) = collect_ast_failures(&mut current).unwrap();
+        assert!(empty.is_empty());
+        assert!(!unadmitted_current);
+    }
+
+    #[test]
+    fn aggregate_findings_reuses_first_nonempty_storage_and_preserves_order() {
+        use super::{ScannedFile, aggregate_findings_storage};
+        use crate::{Confidence, Evidence, Finding, Severity};
+        let finding = |line| Finding {
+            pattern_id: "P-TEST",
+            rule_name: "Test",
+            severity: Severity::Medium,
+            confidence: Confidence::Heuristic,
+            file: "file.rs".to_owned(),
+            line,
+            content: String::new(),
+            message: String::new(),
+            suggested_fix: None,
+            evidence: Evidence::Ast,
+        };
+        let file = |findings| ScannedFile {
+            findings,
+            source: None,
+            ast_error: None,
+            baseline_error: None,
+            existing_findings: 0,
+        };
+        let mut first = Vec::with_capacity(4);
+        first.push(finding(1));
+        first.push(finding(2));
+        let pointer = first.as_ptr();
+        let mut scanned = [
+            file(Vec::new()),
+            file(first),
+            file(Vec::new()),
+            file(vec![finding(3), finding(4)]),
+        ];
+        let mut aggregate = aggregate_findings_storage(&mut scanned).unwrap();
+        assert_eq!(aggregate.as_ptr(), pointer);
+        assert_eq!(aggregate.len(), 2);
+        assert!(scanned[1].findings.is_empty());
+        for file in scanned {
+            aggregate.extend(file.findings);
+        }
+        assert_eq!(aggregate.as_ptr(), pointer);
+        let lines: Vec<_> = aggregate.iter().map(|finding| finding.line).collect();
+        assert_eq!(lines, [1, 2, 3, 4]);
+
+        let mut scanned = [file(vec![finding(1)]), file(vec![finding(2), finding(3)])];
+        let mut aggregate = aggregate_findings_storage(&mut scanned).unwrap();
+        let capacity = aggregate.capacity();
+        assert_eq!(capacity, Vec::<Finding>::with_capacity(3).capacity());
+        for file in scanned {
+            aggregate.extend(file.findings);
+        }
+        assert_eq!(aggregate.len(), 3);
+        assert_eq!(aggregate.capacity(), capacity);
+        let empty = aggregate_findings_storage(&mut [file(Vec::new())]).unwrap();
+        assert!(empty.is_empty());
+        assert_eq!(empty.capacity(), 0);
     }
 
     #[test]

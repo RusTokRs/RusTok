@@ -126,14 +126,29 @@ dependencies on `rustok-api`, `rustok-core`, `rustok-events`, and optional
 registry package manifest. Versioned foundation packages and a locale
 distribution decision must precede registry publication. This does not
 prevent the Git dependency from resolving at a pinned repository revision.
-The public boundary workflow checks two Git-source profiles: one seeds the
-SDK's locked registry versions, and one starts with no lock, using the
-declared version requirements and resolver 3. Both execute the independent
-consumer with its own resolved lock. The fresh profile retains the exact
-manifest, generated lock, checksum and integration tests as a CI artifact.
-A successful fresh resolution is evidence for that revision and generated
-graph, not a promise about all future registry versions or optional feature
-combinations. The supervised database guarantees
+The public boundary workflow checks three Git-source profiles: a seeded
+strict/default consumer and two fresh consumers with no initial lock, using
+declared version requirements and resolver 3. One fresh profile keeps the
+strict/default feature set; the other combines Translation, Axum, JWT key
+material and explicitly opted-in non-durable event mocks in one independent
+project. All direct SDK dependencies and locale patches use the same Git
+revision. Both fresh profiles retain their manifest, generated lock, checksum
+and integration tests as separate CI artifacts. Reproduce the combined profile
+with `cargo test --locked --features test-transport-fallback` in its extracted
+project; strict fixtures must still reject non-durable transactional writes.
+Successful fresh resolution is evidence for that revision and generated
+graph, not a promise about all future registry versions, subsets of optional
+features or runtime module composition.
+
+The public boundary workflow runs for main-branch changes to the utility,
+its resolved SDK foundation packages (including embedded locale assets),
+workspace manifest/lock, Cargo configuration, pinned toolchain and its
+verification inputs. It compares the exact trigger set against the union of
+the nine resolved consumer profiles. The consumer invocation uses the
+toolchain selected by the repository's `rust-toolchain.toml`, even outside
+the workspace. Registry-only changes do not cause a repository push;
+manually dispatch the same workflow to check fresh registry resolution.
+The supervised database guarantees
 assume a live runtime and explicitly disposable server, not whole-process
 failure recovery or arbitrary external administrator actions.
 

@@ -34,7 +34,7 @@ flex = { crate = "flex", source = "path", path = "crates/modules/flex" }
 digital_key = { crate = "rustok-digital-key", source = "path", path = "crates/modules/rustok-digital-key" }
 media = { crate = "rustok-media", source = "path", path = "crates/modules/rustok-media" }
 
-digiseller_connector = { crate = "rustok-digiseller-connector", source = "path", path = "crates/modules/rustok-digiseller-connector" }
+digiseller_connector = { crate = "rustok-digiseller-connector", source = "path", path = "crates/modules/rustok-digiseller-connector", depends_on = ["digital_key"] }
 
 [settings]
 default_enabled = ["accounting", "digital_key", "flex", "media", "digiseller_connector"]

@@ -17,6 +17,7 @@ mod blob_gc;
 mod blob_generation;
 mod deactivation_uninstall;
 mod dependency_resolution;
+mod inventory;
 mod migration_checkpoint;
 mod queries;
 mod reverification;
@@ -46,8 +47,9 @@ pub(super) use reverification::{
 pub struct SeaOrmArtifactInstallationStore {
     pub(super) db: DatabaseConnection,
     pub(super) infrastructure: ControlPlaneInfrastructure,
-    pub(super) initial_admission_authorizer:
-        Option<std::sync::Arc<dyn super::traits::ArtifactInitialAdmissionAuthorizer>>,
+    pub(super) operator_authorizer:
+        Option<std::sync::Arc<dyn super::traits::ArtifactTenantOperatorAuthorizer>>,
+    pub(super) serving_policy: Option<std::sync::Arc<dyn super::traits::ArtifactServingPolicy>>,
 }
 
 /// Resolves the host-owned durable sandbox policy for one exact admitted
@@ -78,16 +80,86 @@ impl SeaOrmArtifactInstallationStore {
         Self {
             db,
             infrastructure,
-            initial_admission_authorizer: None,
+            operator_authorizer: None,
+            serving_policy: None,
         }
     }
 
-    pub(crate) fn with_initial_admission_authorizer(
+    pub(crate) fn with_operator_authorizer(
         mut self,
-        authorizer: std::sync::Arc<dyn super::traits::ArtifactInitialAdmissionAuthorizer>,
+        authorizer: std::sync::Arc<dyn super::traits::ArtifactTenantOperatorAuthorizer>,
     ) -> Self {
-        self.initial_admission_authorizer = Some(authorizer);
+        self.operator_authorizer = Some(authorizer);
         self
+    }
+
+    pub(crate) fn with_serving_authorization(
+        mut self,
+        authority: crate::ArtifactServingAuthorization,
+    ) -> Self {
+        self.operator_authorizer = Some(authority.operator);
+        self.serving_policy = authority.policy;
+        self
+    }
+
+    pub(super) fn current_serving_policy(
+        &self,
+    ) -> Result<Option<&dyn crate::ArtifactServingPolicy>, ModuleInstallationError> {
+        if self.operator_authorizer.is_some() && self.serving_policy.is_none() {
+            return Err(ModuleInstallationError::ServingPolicyDenied);
+        }
+        Ok(self.serving_policy.as_deref())
+    }
+
+    pub(super) async fn lock_operator_identity(
+        &self,
+        tx: &DatabaseTransaction,
+        scope: &ModuleInstallationScope,
+        context: &crate::ModuleCommandContext,
+    ) -> Result<(), ModuleInstallationError> {
+        if let Some(authorizer) = &self.operator_authorizer {
+            authorizer.authorize_identity(tx, scope, context).await?;
+        }
+        Ok(())
+    }
+
+    pub(super) async fn lock_current_operator(
+        &self,
+        tx: &DatabaseTransaction,
+        scope: &ModuleInstallationScope,
+        context: &crate::ModuleCommandContext,
+    ) -> Result<(), ModuleInstallationError> {
+        if let Some(authorizer) = &self.operator_authorizer {
+            authorizer.authorize_operator(tx, scope, context).await?;
+        }
+        Ok(())
+    }
+
+    pub(super) async fn ensure_operator_at_commit(
+        &self,
+        tx: &DatabaseTransaction,
+        scope: &ModuleInstallationScope,
+        context: &crate::ModuleCommandContext,
+    ) -> Result<(), ModuleInstallationError> {
+        if let Some(authorizer) = &self.operator_authorizer {
+            authorizer
+                .ensure_authority_at_commit(tx, scope, context)
+                .await?;
+        }
+        Ok(())
+    }
+
+    pub(super) async fn commit_operator_replay(
+        &self,
+        tx: DatabaseTransaction,
+        scope: &ModuleInstallationScope,
+        context: &crate::ModuleCommandContext,
+    ) -> Result<(), ModuleInstallationError> {
+        self.lock_current_operator(&tx, scope, context).await?;
+        self.ensure_operator_at_commit(&tx, scope, context).await?;
+        tx.commit()
+            .await
+            .map_err(|error| ModuleInstallationError::Store(error.to_string()))
     }
 
     pub(super) fn infrastructure_now(&self) -> DateTime<Utc> {

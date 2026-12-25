@@ -1696,10 +1696,33 @@ rollback without relying on workspace source composition.
   the reviewed command and UUID across same-scope manual retries, including
   pending permission registration. Clear previous-scope results and distinguish
   admission receipts from native candidate builds and activation.
+- [x] Expose a bounded tenant-owned installation inventory, separately from
+  static composition or observed runtime readiness. Both Admin Marketplace
+  workspaces review the owner-issued exact candidate and revision, an audit
+  reason and observation window before a governed automatic transition;
+  an uncertain confirmation retains its original request and UUID within
+  the mounted document scope.
+- [x] Bind authenticated plain/governed activation and direct/transition
+  rollback to current direct-session and Modules RBAC authority inside
+  the fenced owner write. Match the exact target and frozen dependency
+  closure to the runtime deployment approval (tenant/release/digests,
+  approved registry host, verification and grant revisions, full stored
+  grants and limits). Reject missing or stale policy for new selection;
+  require current operator authority for exact receipt recovery even when
+  the configuration or executor readiness is unavailable.
+- [x] Fence authenticated tenant intent, deactivation and inactive uninstall
+  through current direct-session/RBAC authority and commit deadline. Bind
+  tenant-intent replay to the original actor and consume the synthetic first
+  CAS precondition. Revalidate newly effective selections and fresh enables
+  against current exact root/closure approval, including the tenant-effective
+  sandbox policy. Withdrawal without a new provider and inactive uninstall
+  remain possible without deployment approval.
 - [ ] Deliver platform-wide and private authenticated registry initial
-  admission, live mounted OCI/verifier/RBAC/CAS and PostgreSQL lock/race
-  evidence. Prove observed activation before claiming production readiness.
-  Real authenticated browser/worker/storage end-to-end proof remains pending.
+  admission and explicit platform fallback serving approval. The current
+  tenant-only host policy rejects legacy platform fallback. Live mounted
+  OCI/verifier/RBAC/CAS and wider PostgreSQL lock/race evidence remain open.
+  Prove observed activation before claiming production readiness. Real
+  authenticated browser/worker/storage end-to-end proof remains pending.
 - [x] Revalidate the exact admitted graph before plain/governed activation and
   both direct and operation-selected rollback. Acquire the active composition
   fence and the root/closure slug fences in canonical order; re-read target
@@ -1709,10 +1732,11 @@ rollback without relying on workspace source composition.
   review digest can authorize serving. A yanked but already admitted exact
   release is distinct from revocation or quarantine. Check active dependents
   before replacement or tenant shadowing, retaining an enabled tenant's
-  separate exact provider on platform replacement. The persisted policy
-  evidence is checked for consistency; the host's currently selected trust
-  and capability policy, traffic/work fences, and PostgreSQL races remain
-  separate production proof.
+  separate exact provider on platform replacement. Persisted policy
+  evidence is checked for consistency and authenticated activation/rollback
+  also require current host deployment approval. Traffic/work fencing,
+  cross-replica policy consistency and PostgreSQL races remain separate
+  production proof.
 - [x] Preserve exact transitive artifact dependencies on deactivation,
   uninstall and tenant intent changes. Check the prospective selection under
   the shared slug fence, including platform dependents and tenant-effective

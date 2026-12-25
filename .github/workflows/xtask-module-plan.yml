@@ -1,0 +1,108 @@
+name: Xtask Module Plan
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/xtask-module-plan.yml'
+      - 'xtask/src/validation_plans.rs'
+      - 'xtask/src/module_operation_previews.rs'
+      - 'xtask/src/module_commands.rs'
+      - 'xtask/src/validation_runner.rs'
+      - 'crates/modules/rustok-accounting/Cargo.toml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+
+jobs:
+  module-plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: "1.100.1"
+          components: rustfmt
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          key: xtask-inventory
+      - name: Verify existing command and registry planning parity
+        shell: bash
+        run: |
+          set -euo pipefail
+          for test_name in \
+            tests::commands::build_module_test_plan_includes_main_and_ui_crates \
+            validation_plans::module_scope_tests::isolated_blog_scope_refuses_missing_selected_owner_before_commands \
+            validation_plans::module_scope_tests::reviewed_accounting_unit_plan_runs_only_exact_owner_case \
+            validation_runner::exact_unit_tests::exact_unit_result_refuses_empty_ignored_and_multiple_results
+          do
+            cargo test --locked -p xtask --bin xtask "$test_name" -- --exact | tee "$RUNNER_TEMP/module-plan.log"
+            grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/module-plan.log"
+          done
+      - name: Verify real Accounting and Blog owner scopes without executing tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo run --quiet --locked -p xtask -- module test accounting --dry-run > "$RUNNER_TEMP/accounting-plan.json"
+          cargo run --quiet --locked -p xtask -- module test blog --dry-run > "$RUNNER_TEMP/blog-plan.json"
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+          root = Path(os.environ["RUNNER_TEMP"])
+          for slug, owners, targets, command_count in [
+              ("accounting", {"accounting"}, {"rustok-accounting"}, 3),
+              ("blog", {"blog", "channel", "content", "events", "taxonomy"},
+               {"rustok-blog", "rustok-blog-admin", "rustok-blog-storefront"}, 5),
+          ]:
+              plan = json.loads((root / f"{slug}-plan.json").read_text())
+              scope = plan["scope"]
+              assert {item["slug"] for item in scope["selected_owners"]} == owners, scope
+              assert {item["package"] for item in scope["cargo_targets"]} == targets, scope
+              assert len(plan["commands"]) == command_count, plan
+              assert scope["starts_host"] is False
+              assert scope["starts_services"] is False
+              assert scope["explicit_wasm_target"] is False
+              assert "resolved_transitive_cargo_packages_and_features" in scope["unresolved"]
+              assert "test_specific_service_prerequisites" in scope["unresolved"]
+              root_owner = next(item for item in scope["selected_owners"] if item["slug"] == slug)
+              assert root_owner["migration_sources"], scope
+              root_target = next(item for item in scope["cargo_targets"] if item["package"] == f"rustok-{slug}")
+              assert "server" in root_target["declared_default_features"], scope
+          PY
+      - name: Verify explicit unit profile through the CLI
+        shell: bash
+        run: |
+          set -euo pipefail
+          case_name=domain::posting::tests::test_balanced_transaction
+          cargo run --quiet --locked -p xtask -- module test accounting --profile unit --case "$case_name" --dry-run > "$RUNNER_TEMP/unit-plan.json"
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+          plan = json.loads((Path(os.environ["RUNNER_TEMP"]) / "unit-plan.json").read_text())
+          assert plan["unit_case"] == "domain::posting::tests::test_balanced_transaction"
+          assert len(plan["commands"]) == 1
+          assert plan["commands"][0]["argv"] == ["cargo", "test", "--locked", "-p", "rustok-accounting", "--lib", plan["unit_case"], "--", "--exact"]
+          assert [item["slug"] for item in plan["scope"]["selected_owners"]] == ["accounting"]
+          assert [item["package"] for item in plan["scope"]["cargo_targets"]] == ["rustok-accounting"]
+          assert not plan["scope"]["starts_host"] and not plan["scope"]["starts_services"]
+          PY
+          if cargo run --quiet --locked -p xtask -- module test accounting --profile unit --case domain::posting::tests::missing_case --dry-run; then exit 1; fi
+          if cargo run --quiet --locked -p xtask -- module test accounting --profile unit --case "$case_name" --test integration --dry-run; then exit 1; fi
+          if cargo run --quiet --locked -p xtask -- module test accounting --case "$case_name" --dry-run; then exit 1; fi
+          for case_name in "$case_name" domain::posting::tests::test_unbalanced_transaction_rejected; do
+            cargo run --quiet --locked -p xtask -- module test accounting --profile unit --case "$case_name" | tee "$RUNNER_TEMP/unit-case.log"
+            grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/unit-case.log"
+          done
+      - name: Check xtask formatting
+        if: always()
+        run: cargo fmt -p xtask -- --check

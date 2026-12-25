@@ -177,6 +177,14 @@ archive's ordinary `modules.toml`. The worker rejects drift in the reviewed
 server Cargo roots, feature edges, profile or target, and records the digest
 of the archive's existing `Cargo.lock`. It does not regenerate that lock.
 
+Before feature validation, the worker independently reads the selected package
+metadata from the materialized CAS tree using bounded regular files and safe
+relative paths. It passes the actual package facts to the shared Manifest
+deployment validator; missing or redirected packages, altered crate identity,
+ordinary edges, incompatible pins and deployment co-requisites are refusals.
+The same gate is rechecked before the unpublished server compile. This is
+source admission, not proof of a running deployment.
+
 `compile_native_candidate_server` requires the owner claim for that prepared
 input. For embedded Admin, it first verifies the typed Trunk hydration plan
 against the staged manifest, then invokes the reviewed

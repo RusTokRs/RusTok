@@ -2989,9 +2989,71 @@ were intentionally not run.
   replacement or tenant shadowing that would invalidate an active dependent's
   lock, including platform dependents and legacy tenant fallbacks; unaffected
   enabled tenant-local exact providers are retained. Ordinary yanking does
-  not revoke an already-admitted serving release. The host's current policy
-  selection, observed recovery, broader native/co-requisite policy and
-  PostgreSQL race proof remain open before live initial-install admission.
+  not revoke an already-admitted serving release.
+  Authenticated serving selection now composes the shared direct-session
+  operator authority and the immutable deployment tenant/release policy.
+  Root and locked dependencies must match the current exact deployment
+  approval, both evidence policy revisions, grant revision, actual persisted
+  sandbox grants and limits before new activation/rollback; lack of policy
+  cannot authorize a new selection. Operator identity precedes graph locks,
+  current RBAC follows them, deadline is checked before commit. Exact
+  activation and rollback replay check current direct authority without
+  consulting stale serving/current policy facts. Governed staging obtains
+  the same operator authorization and preflights current policy before
+  external readiness; final selection rechecks it through the owner fence.
+  The governed replay path checks its recorded actor/install/revision/key
+  and checkpoint before composing mutable readiness. The retained checkpoint
+  owns the original observation window; later retry cannot alter that window.
+  Durable original observation-duration request identity and terminal
+  checkpoint receipt projection remain a separate refinement.
+  A bounded, tenant-only installation inventory reports exact owner admission
+  status, permission registration and revision; neither that projection nor
+  an activation receipt is node-observed serving readiness. Both Admins
+  review the exact candidate and audit reason/window, share the workspace
+  write gate and keep the same activation command key after uncertain failure.
+  Focused verification (2026-12-25, base `1c8f5889a1`): the two new
+  SQLite owner scenarios passed (root/closure policy denial, tenant isolation,
+  revoked operator and late deadline, exact receipt replay, retained rollback
+  approval). Eight targeted predecessor, admission and governed-preflight
+  regressions also passed. Both Marketplace workspaces compile; the Next.js
+  transport and mounted-panel tests passed 21 cases and the Leptos review
+  model passed its focused regression. CSR and hydration check succeeded.
+  The complete scoped remediation gate passed on the FBA-updated base
+  `c344602936` (with later independent Doctor/SDK documentation changes):
+  strict all-target Clippy for Admin, API, Modules, Server and Settings.
+  Two focused Settings JSON regressions also passed after mechanical
+  lint compatibility corrections to the concurrent Settings change.
+  These are local checks, not mounted runtime readiness or PostgreSQL proof.
+  Tenant intent, deactivation and inactive uninstall now bind the same
+  direct-session operator and current RBAC/deadline through the owner
+  transaction, including exact receipt recovery. Tenant lifecycle replay
+  additionally binds the original actor. Fresh first intent writes consume
+  synthetic expected revision one by writing revision two; existing rows and
+  receipts are preserved. All newly effective providers and fresh enables of
+  effective providers require current exact root and closure approval, using
+  the serving tenant's effective sandbox policy (including an override), not
+  just the platform base policy. Withdrawal without a newly exposed provider
+  and inactive uninstall need no deployment approval. The server policy still
+  authorizes tenant-owned releases only; platform fallback approval,
+  cross-replica deployment policy agreement, observed recovery, broader
+  native/co-requisite policy and wider PostgreSQL races remain open.
+  Focused verification (2026-12-25, base `73d5d26e2b`): the new
+  SQLite owner regression passed root/closure approval denial, stale
+  tenant sandbox override, current operator and late-deadline denial,
+  exact receipt replay, foreign actor and stale first-CAS denial, safe
+  withdrawal and inactive removal. Six existing SQLite installation,
+  activation, rollback and fallback regressions passed on the same
+  final test binary. The ignored
+  `postgres_selection_generation_is_rechecked_after_lock_wait` scenario
+  ran against an isolated PostgreSQL 17.12 instance and passed: the
+  waiting transaction rejected stale selection generation after another
+  connection committed. This is lock-wait evidence, not mounted-host
+  or fleet-wide admission/rollout proof. The mandatory remediation gate
+  passed for rustok-modules and rustok-server (strict all-target Clippy)
+  after refreshing to base `aaa1e4c6cd`; subsequent unrelated manifest-test
+  formatting was unchanged semantically. Manual caller/diff inspection
+  was used because no usable CodeGraph/GitNexus index was available.
+  No full workspace tests ran.
   Tenant lifecycle and removal now share the exact lock graph reverse
   dependency check. Deactivation checks the prospective active selection
   transactionally, and uninstall retains the active rollback-predecessor

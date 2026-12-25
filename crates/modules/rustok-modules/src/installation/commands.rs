@@ -200,7 +200,9 @@ pub struct ArtifactTenantEnableResult {
 ///
 /// `revision` is zero only when no explicit tenant intent has been persisted.
 /// In that inherited state, callers must submit `expected_revision` (one) for
-/// the first enable or disable command. Once an explicit intent exists, both
+/// the first enable or disable command. A fresh first write commits revision
+/// two, consuming that synthetic compare-and-set precondition. Once an
+/// explicit intent exists, both
 /// values are the same and the returned revision is the next command's CAS
 /// precondition.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

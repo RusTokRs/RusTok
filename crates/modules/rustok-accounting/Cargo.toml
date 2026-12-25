@@ -53,6 +53,13 @@ uuid = { workspace = true, optional = true }
 flex = { workspace = true, features = ["attached"] }
 tower = { workspace = true, features = ["util"] }
 
+# Source-reviewed, service-free library cases for the explicit xtask unit profile.
+[package.metadata.rustok]
+unit-cases = [
+    "domain::posting::tests::test_balanced_transaction",
+    "domain::posting::tests::test_unbalanced_transaction_rejected",
+]
+
 [package.metadata.docs.rs]
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]

@@ -604,33 +604,24 @@ fn forum_install_selection_preserves_shared_taxonomy_and_blog() {
     }
     assert!(!removed.cargo_features.iter().any(|f| f == "mod-forum"));
     assert!(restored.cargo_features.iter().any(|f| f == "mod-forum"));
-    assert_eq!(
-        removed.admin_build.unwrap().cargo_features,
-        [
-            "csr",
-            "ui-blog",
-            "ui-forms",
-            "ui-ai",
-            "ui-order",
-            "ui-commerce",
-            "ui-seo",
-            "ui-digital-key"
-        ]
-    );
-    assert_eq!(
-        restored.admin_build.unwrap().cargo_features,
-        [
-            "csr",
-            "ui-blog",
-            "ui-forum",
-            "ui-forms",
-            "ui-ai",
-            "ui-order",
-            "ui-commerce",
-            "ui-seo",
-            "ui-digital-key"
-        ]
-    );
+    let mut expected_admin = vec![
+        "csr",
+        "ui-blog",
+        "ui-forms",
+        "ui-ai",
+        "ui-order",
+        "ui-commerce",
+        "ui-seo",
+    ];
+    if manifest.modules.contains_key("automation") {
+        expected_admin.push("ui-automation");
+    }
+    if manifest.modules.contains_key("digital_key") {
+        expected_admin.push("ui-digital-key");
+    }
+    assert_eq!(removed.admin_build.unwrap().cargo_features, expected_admin);
+    expected_admin.insert(2, "ui-forum");
+    assert_eq!(restored.admin_build.unwrap().cargo_features, expected_admin);
     assert_eq!(
         removed.storefront_build.unwrap().cargo_features,
         [
@@ -712,6 +703,40 @@ fn forms_install_restores_intake_and_admin_without_removing_email() {
             .default_enabled
             .iter()
             .any(|slug| slug == "forms")
+    );
+}
+
+#[test]
+#[serial]
+fn native_candidate_requires_product_corequisites_even_without_tenant_defaults() {
+    let stock = ManifestManager::load().unwrap();
+    let mut selection = stock.clone();
+    selection
+        .modules
+        .retain(|slug, spec| spec.required || matches!(slug.as_str(), "product" | "taxonomy"));
+    selection.settings.default_enabled.clear();
+    selection.build.server.embed_admin = false;
+    selection.build.server.embed_storefront = false;
+    let error = ManifestManager::validate_candidate_build_selection(&selection).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("missing deployment co-requisite 'inventory'")
+    );
+    for slug in ["inventory", "pricing", "region"] {
+        selection
+            .modules
+            .insert(slug.into(), stock.modules[slug].clone());
+    }
+    ManifestManager::validate_candidate_build_selection(&selection).unwrap();
+    assert!(selection.settings.default_enabled.is_empty());
+
+    selection.modules.get_mut("pricing").unwrap().crate_name = "wrong-crate".into();
+    let error = ManifestManager::validate_candidate_build_selection(&selection).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("release crate identity mismatch")
     );
 }
 

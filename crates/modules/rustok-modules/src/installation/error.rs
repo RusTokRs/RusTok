@@ -46,8 +46,10 @@ pub enum ModuleInstallationError {
     },
     #[error("artifact admission outbox error: {0}")]
     Outbox(String),
-    #[error("artifact admission authorization denied")]
-    AdmissionAuthorizationDenied,
+    #[error("artifact operator authorization denied")]
+    OperatorAuthorizationDenied,
+    #[error("artifact serving approval is missing or stale")]
+    ServingPolicyDenied,
     #[error("artifact admission revision conflict: {0}")]
     AdmissionRevisionConflict(String),
     #[error("admitted artifact blob `{0}` is unavailable")]

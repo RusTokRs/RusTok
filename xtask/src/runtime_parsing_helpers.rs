@@ -163,72 +163,195 @@ pub(crate) fn extract_string_literals(input: &str) -> Vec<String> {
     values
 }
 
-pub(crate) fn extract_runtime_string_method(content: &str, method_name: &str) -> Option<String> {
-    let marker = format!("fn {method_name}(&self)");
-    let marker_index = content.find(&marker)?;
-    let tail = &content[marker_index..];
-    let body_start_offset = tail.find('{')?;
-    let body = &tail[body_start_offset..];
-    let first_quote_offset = body.find('"')?;
-    let mut chars = body[(first_quote_offset + 1)..].chars();
-    let mut decoded = String::new();
-
-    while let Some(ch) = chars.next() {
-        match ch {
-            '"' => return Some(decoded),
-            '\\' => {
-                let escape = chars.next()?;
-                match escape {
-                    '"' => decoded.push('"'),
-                    '\\' => decoded.push('\\'),
-                    'n' => decoded.push('\n'),
-                    'r' => decoded.push('\r'),
-                    't' => decoded.push('\t'),
-                    '0' => decoded.push('\0'),
-                    'x' => {
-                        let digits = format!("{}{}", chars.next()?, chars.next()?);
-                        decoded.push(char::from(u8::from_str_radix(&digits, 16).ok()?));
-                    }
-                    'u' => {
-                        if chars.next()? != '{' {
-                            return None;
-                        }
-                        let mut digits = String::new();
-                        loop {
-                            let next = chars.next()?;
-                            if next == '}' {
-                                break;
-                            }
-                            digits.push(next);
-                        }
-                        decoded.push(char::from_u32(u32::from_str_radix(&digits, 16).ok()?)?);
-                    }
-                    _ => return None,
-                }
+/// Read the trait method's actual return expression, not the next quoted
+/// string in the source file. Unsupported expressions must remain unresolved.
+pub(crate) fn extract_runtime_string_method(
+    source: &RuntimeModuleSource,
+    method_name: &str,
+) -> Result<String> {
+    let file = syn::parse_file(&source.content).context("Invalid runtime Rust source")?;
+    let mut methods = file
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            syn::Item::Impl(item)
+                if item
+                    .trait_
+                    .as_ref()
+                    .and_then(|(path, _)| path.segments.last())
+                    .is_some_and(|segment| segment.ident == "RusToKModule") =>
+            {
+                Some(item.items.iter())
             }
-            other => decoded.push(other),
-        }
+            _ => None,
+        })
+        .flatten()
+        .filter_map(|item| match item {
+            syn::ImplItem::Fn(method) if method.sig.ident == method_name => Some(method),
+            _ => None,
+        });
+    let method = methods
+        .next()
+        .context("Runtime metadata method is absent")?;
+    anyhow::ensure!(
+        methods.next().is_none(),
+        "Runtime metadata method is ambiguous"
+    );
+    let [syn::Stmt::Expr(expression, None)] = method.block.stmts.as_slice() else {
+        anyhow::bail!(
+            "Runtime metadata must return a single literal or crate-local string constant"
+        );
+    };
+
+    if let Some(value) = literal_string(expression) {
+        return Ok(value);
+    }
+    if let syn::Expr::Path(expression) = expression
+        && expression.qself.is_none()
+    {
+        return resolve_crate_string_constant(source, &expression.path);
+    }
+    anyhow::bail!("Unresolved runtime metadata expression")
+}
+
+fn literal_string(expression: &syn::Expr) -> Option<String> {
+    if let syn::Expr::Lit(expression) = expression
+        && let syn::Lit::Str(value) = &expression.lit
+    {
+        return Some(value.value());
     }
     None
 }
 
+fn resolve_crate_string_constant(source: &RuntimeModuleSource, path: &syn::Path) -> Result<String> {
+    // The owner manifests currently use direct crate::migrations::MODULE_SLUG
+    // paths. Resolve direct crate-root and child-module constants only; do not
+    // guess reexports, aliases or arbitrary Rust evaluation.
+    let segments: Vec<_> = path.segments.iter().collect();
+    anyhow::ensure!(
+        path.leading_colon.is_none()
+            && segments
+                .iter()
+                .all(|segment| matches!(&segment.arguments, syn::PathArguments::None)),
+        "Unresolved runtime metadata constant path"
+    );
+    let src = source
+        .path
+        .parent()
+        .context("Missing runtime source directory")?;
+    let root_path = src.join("lib.rs");
+    let root = syn::parse_file(&fs::read_to_string(&root_path)?)
+        .with_context(|| format!("Invalid crate root {}", root_path.display()))?;
+    match segments.as_slice() {
+        [prefix, name] if prefix.ident == "crate" => string_constant(&root.items, &name.ident),
+        [prefix, module, name] if prefix.ident == "crate" => {
+            let mut declarations = root.items.iter().filter_map(|item| match item {
+                syn::Item::Mod(item) if item.ident == module.ident => Some(item),
+                _ => None,
+            });
+            let declaration = declarations
+                .next()
+                .context("Constant module is not declared")?;
+            anyhow::ensure!(
+                declarations.next().is_none()
+                    && !declaration.attrs.iter().any(|attr| {
+                        attr.path().is_ident("path") || attr.path().is_ident("cfg_attr")
+                    }),
+                "Constant module source is ambiguous or redirected"
+            );
+            if let Some((_, items)) = &declaration.content {
+                return string_constant(items, &name.ident);
+            }
+
+            let module_name = module.ident.to_string();
+            let flat = src.join(format!("{module_name}.rs"));
+            let nested = src.join(module_name).join("mod.rs");
+            let module_path = match (flat.try_exists()?, nested.try_exists()?) {
+                (true, false) => flat,
+                (false, true) => nested,
+                _ => anyhow::bail!("Constant module source is absent or ambiguous"),
+            };
+            let parsed = syn::parse_file(&fs::read_to_string(&module_path)?)
+                .with_context(|| format!("Invalid constant module {}", module_path.display()))?;
+            string_constant(&parsed.items, &name.ident)
+        }
+        _ => anyhow::bail!("Unresolved runtime metadata constant path"),
+    }
+}
+
+fn string_constant(items: &[syn::Item], name: &syn::Ident) -> Result<String> {
+    let mut constants = items.iter().filter_map(|item| match item {
+        syn::Item::Const(item) if item.ident == *name => Some(item),
+        _ => None,
+    });
+    let constant = constants
+        .next()
+        .context("Runtime metadata constant is absent")?;
+    anyhow::ensure!(
+        constants.next().is_none(),
+        "Runtime metadata constant is ambiguous"
+    );
+    literal_string(&constant.expr).context("Runtime metadata constant is not a string literal")
+}
+
 #[cfg(test)]
 mod runtime_string_tests {
-    use super::extract_runtime_string_method;
+    use super::*;
+
+    fn source(content: String) -> RuntimeModuleSource {
+        RuntimeModuleSource {
+            path: PathBuf::from("src/module.rs"),
+            content,
+        }
+    }
 
     #[test]
     fn parses_escaped_rust_metadata_strings() {
         let original = "An \"Example\" with backslash \\ and new\nline";
-        let source = format!("fn name(&self) -> &'static str {{ {:?} }}", original);
+        let source = source(format!(
+            "impl RusToKModule for Demo {{ fn name(&self) -> &'static str {{ {:?} }} }}",
+            original
+        ));
         assert_eq!(
-            extract_runtime_string_method(&source, "name").as_deref(),
-            Some(original)
+            extract_runtime_string_method(&source, "name").unwrap(),
+            original
         );
     }
 
     #[test]
     fn rejects_invalid_rust_metadata_escapes() {
-        let source = r#"fn name(&self) -> &'static str { "broken\q" }"#;
-        assert!(extract_runtime_string_method(source, "name").is_none());
+        let source = source(
+            r#"impl RusToKModule for Demo { fn name(&self) -> &'static str { "broken\q" } }"#
+                .into(),
+        );
+        assert!(extract_runtime_string_method(&source, "name").is_err());
+    }
+
+    #[test]
+    fn unresolved_expression_cannot_read_the_next_method() {
+        let source = source(
+            r#"impl RusToKModule for Demo {
+                fn slug(&self) -> &'static str { unresolved() }
+                fn name(&self) -> &'static str { "Demo" }
+            }"#
+            .into(),
+        );
+        assert!(extract_runtime_string_method(&source, "slug").is_err());
+        assert_eq!(
+            extract_runtime_string_method(&source, "name").unwrap(),
+            "Demo"
+        );
+    }
+
+    #[test]
+    fn accounting_runtime_metadata_resolves_the_owner_constant() {
+        let root =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../crates/modules/rustok-accounting");
+        let mut manifest = load_module_package_manifest(&root.join("rustok-module.toml")).unwrap();
+        validate_module_runtime_metadata_contract("accounting", &manifest, &root).unwrap();
+        manifest.module.slug = "other".into();
+        let error =
+            validate_module_runtime_metadata_contract("accounting", &manifest, &root).unwrap_err();
+        assert!(error.to_string().contains("slug mismatch"));
     }
 }

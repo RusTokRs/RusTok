@@ -285,7 +285,7 @@ pub fn validate_module_settings_schema(
     schema: &HashMap<String, ModuleSettingSpec>,
 ) -> Result<(), ModuleSettingsValidationError> {
     let mut entries = schema.iter().collect::<Vec<_>>();
-    entries.sort_unstable_by(|(left, _), (right, _)| left.cmp(right));
+    entries.sort_unstable_by_key(|(key, _)| *key);
     for (key, spec) in entries {
         if !is_valid_setting_key(key) {
             return Err(ModuleSettingsValidationError::InvalidKey {
@@ -369,8 +369,11 @@ fn checked_number_token(token: &str) -> Result<Option<String>, serde_json::Error
     if !value.is_finite() {
         return Err(invalid());
     }
-    if value.fract() != 0.0 || value.abs() > 18_446_744_073_709_551_616.0 {
-        if decoded.fract() == 0.0 && decoded.abs() <= 18_446_744_073_709_551_616.0 {
+    // 2^64 is exactly representable as f64. Express it as an integer power
+    // so decimal literal rounding does not obscure the intended boundary.
+    const U64_BOUND: f64 = (1_u128 << 64) as f64;
+    if value.fract() != 0.0 || value.abs() > U64_BOUND {
+        if decoded.fract() == 0.0 && decoded.abs() <= U64_BOUND {
             return Err(invalid());
         }
         return Ok(None);
@@ -380,12 +383,15 @@ fn checked_number_token(token: &str) -> Result<Option<String>, serde_json::Error
     }
     // Below this limit the canonical decimal spelling with a trailing .0
     // has a significand strictly inside the exact binary integer range.
-    if decoded == value && value.abs() < 900_719_925_474_099.0 {
+    // Equality here is deliberately exact: this is readback identity, not
+    // approximate numeric comparison. Signed zeros compare equally.
+    let exact_readback = decoded.partial_cmp(&value) == Some(std::cmp::Ordering::Equal);
+    if exact_readback && value.abs() < 900_719_925_474_099.0 {
         return Ok(None);
     }
     let canonical = serde_json::json!(value).to_string();
     if canonical.parse::<serde_json::Number>()?.as_f64() == Some(value) {
-        return Ok((decoded != value).then_some(canonical));
+        return Ok((!exact_readback).then_some(canonical));
     }
     // Neither a trailing .0 nor a shortened exponent is safe in this build.
     // Use an integer token so storage and replay read back the exact same value.
@@ -408,11 +414,11 @@ fn exact_integral_decimal(token: &str, value: f64) -> bool {
     }
     // Large integral floats previously stored as JSON can have a shortest
     // scientific spelling that round-trips to the original binary value.
-    if value.abs() >= 9_007_199_254_740_992.0
-        && token.contains(['e', 'E'])
-        && token == serde_json::json!(value).to_string()
-    {
-        return true;
+    if value.abs() >= 9_007_199_254_740_992.0 && token.contains(['e', 'E']) {
+        let canonical = serde_json::json!(value).to_string();
+        if token == canonical.as_str() {
+            return true;
+        }
     }
     let Ok(exponent) = exponent.parse::<i64>() else {
         return false;
@@ -427,7 +433,7 @@ fn exact_integral_decimal(token: &str, value: f64) -> bool {
         scale += 1;
     }
     while scale > 0 {
-        if expected == 0 || expected % 10 != 0 {
+        if expected == 0 || !expected.is_multiple_of(10) {
             return false;
         }
         expected /= 10;
@@ -479,7 +485,7 @@ fn normalize_with_validated_schema(
     }
 
     let mut allowed = schema.iter().collect::<Vec<_>>();
-    allowed.sort_unstable_by(|(left, _), (right, _)| left.cmp(right));
+    allowed.sort_unstable_by_key(|(key, _)| *key);
     let unknown_key = settings_object
         .keys()
         .filter(|key| !schema.contains_key(*key))
@@ -1280,8 +1286,8 @@ mod tests {
         }
         assert!(parse_settings_json(r#"{"limit":-9223372036854775809}"#).is_err());
         let retained = serde_json::json!({
-            "limit": -9223372036854774784.0_f64,
-            "values": [9223372036854774784.0_f64, 1.0, 18446744073709551615_u64,
+            "limit": -((i64::MAX - 1023) as f64),
+            "values": [((i64::MAX - 1023) as f64), 1.0, 18446744073709551615_u64,
                        9007199254740991.0_f64, -9007199254740991.0_f64],
             "text": "-9.223372036854775e+18"
         });

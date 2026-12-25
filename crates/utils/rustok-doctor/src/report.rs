@@ -93,6 +93,10 @@ pub(crate) fn ast_status(failures: &[AstParseFailure]) -> impl Iterator<Item = S
 
 type GroupKey<'a> = (&'a str, Severity, &'a str);
 
+fn group_key(finding: &Finding) -> GroupKey<'static> {
+    (finding.pattern_id, finding.severity, finding.rule_name)
+}
+
 const TEXT_GROUP_EXAMPLES: usize = 10;
 
 #[derive(Default)]
@@ -103,14 +107,11 @@ struct FindingGroup<'a> {
 
 fn groups(findings: &[Finding], example_limit: usize) -> BTreeMap<GroupKey<'_>, FindingGroup<'_>> {
     let mut result = BTreeMap::<_, FindingGroup<'_>>::new();
-    for finding in findings {
-        let group = result
-            .entry((finding.pattern_id, finding.severity, finding.rule_name))
-            .or_default();
-        group.count += 1;
-        if group.examples.len() < example_limit {
-            group.examples.push(finding);
-        }
+    for run in findings.chunk_by(|a, b| group_key(a) == group_key(b)) {
+        let group = result.entry(group_key(&run[0])).or_default();
+        group.count += run.len();
+        let remaining = example_limit - group.examples.len();
+        group.examples.extend(run.iter().take(remaining));
     }
     result
 }
@@ -130,21 +131,27 @@ fn module(path: &str) -> &str {
 
 fn scorecard(findings: &[Finding]) -> Vec<(&str, [usize; 5])> {
     let mut counts = BTreeMap::<&str, [usize; 5]>::new();
-    for finding in findings {
-        let values = counts.entry(module(&finding.file)).or_default();
-        values[match finding.severity {
-            Severity::Critical => 0,
-            Severity::High => 1,
-            Severity::Medium => 2,
-        }] += 1;
-        values[if finding.confidence == Confidence::High {
-            3
-        } else {
-            4
-        }] += 1;
+    // Reports commonly contain consecutive findings for the same file.
+    // Resolve its module and map entry once per run, without requiring
+    // input order or retaining any additional file index.
+    for file_findings in findings.chunk_by(|a, b| a.file == b.file) {
+        let values = counts.entry(module(&file_findings[0].file)).or_default();
+        for finding in file_findings {
+            values[match finding.severity {
+                Severity::Critical => 0,
+                Severity::High => 1,
+                Severity::Medium => 2,
+            }] += 1;
+            values[if finding.confidence == Confidence::High {
+                3
+            } else {
+                4
+            }] += 1;
+        }
     }
     let mut result: Vec<_> = counts.into_iter().collect();
-    result.sort_by(|a, b| {
+    // The module name is a unique final tie breaker.
+    result.sort_unstable_by(|a, b| {
         b.1[3]
             .cmp(&a.1[3])
             .then(b.1[0].cmp(&a.1[0]))
@@ -162,11 +169,12 @@ pub(crate) fn display_control(ch: char) -> bool {
 
 // Keep untrusted report data on one visible line.
 pub(crate) fn text_value(value: &str) -> Cow<'_, str> {
-    if !value.chars().any(display_control) {
+    let Some(start) = value.find(display_control) else {
         return Cow::Borrowed(value);
-    }
+    };
     let mut escaped = String::with_capacity(value.len());
-    for ch in value.chars() {
+    escaped.push_str(&value[..start]);
+    for ch in value[start..].chars() {
         if display_control(ch) {
             escaped.extend(ch.escape_default());
         } else {
@@ -367,6 +375,19 @@ fn markdown_snippet(value: &str) -> Cow<'_, str> {
     markdown_cell(value[..end].trim())
 }
 
+// Markdown displays every finding. A single borrowed index avoids
+// separate allocations per pattern while preserving exact group order
+// and the input order of findings within each group.
+fn markdown_index(findings: &[Finding]) -> io::Result<Vec<&Finding>> {
+    let mut index = Vec::new();
+    index
+        .try_reserve_exact(findings.len())
+        .map_err(io::Error::other)?;
+    index.extend(findings.iter());
+    index.sort_by_key(|finding| group_key(finding));
+    Ok(index)
+}
+
 pub(crate) fn markdown(
     findings: &[Finding],
     scanned: usize,
@@ -375,6 +396,7 @@ pub(crate) fn markdown(
     ast_failures: &[AstParseFailure],
     output: &mut impl Write,
 ) -> io::Result<()> {
+    let index = markdown_index(findings)?;
     let high = findings
         .iter()
         .filter(|finding| finding.confidence == Confidence::High)
@@ -419,20 +441,21 @@ pub(crate) fn markdown(
         )?;
     }
     writeln!(output, "\n## Discovered Findings by Pattern\n")?;
-    for ((pattern, impact, name), group) in groups(findings, usize::MAX) {
+    for group in index.chunk_by(|a, b| group_key(a) == group_key(b)) {
+        let (pattern, impact, name) = group_key(group[0]);
         writeln!(
             output,
             "### `[{}]` {pattern}: {} ({} occurrence(s))\n",
             severity(impact),
             name,
-            group.count
+            group.len()
         )?;
         writeln!(
             output,
             "| File | Line | Column | Confidence | Evidence | Snippet | Diagnostic | Recommendation |"
         )?;
         writeln!(output, "|---|---|---|---|---|---|---|---|")?;
-        for finding in group.examples {
+        for finding in group {
             let snippet = markdown_snippet(&finding.content);
             let message = markdown_prose(&finding.message);
             let fix = markdown_prose(finding.suggested_fix.as_deref().unwrap_or(""));
@@ -488,12 +511,15 @@ impl fmt::Display for DiffPath<'_> {
     }
 }
 
-pub(crate) struct PatchPlan<'a>(Vec<PatchFile<'a>>);
+pub(crate) struct PatchPlan<'a> {
+    files: Vec<PatchFile<'a>>,
+    findings: Vec<&'a Finding>,
+}
 
 struct PatchFile<'a> {
     path: &'a str,
     source: &'a str,
-    findings: Vec<&'a Finding>,
+    findings: std::ops::Range<usize>,
 }
 
 pub(crate) fn prepare_patch<'a>(
@@ -502,15 +528,26 @@ pub(crate) fn prepare_patch<'a>(
     sources: &'a BTreeMap<PathBuf, String>,
     staged: bool,
 ) -> Result<PatchPlan<'a>, String> {
-    let mut files: BTreeMap<&str, Vec<&Finding>> = BTreeMap::new();
-    for finding in findings
+    // Keep one borrowed suggestion index. Stable file/line sorting
+    // preserves the original order of tied locations in each patch.
+    let suggestions = findings
         .iter()
-        .filter(|finding| finding.suggested_fix.is_some())
-    {
-        files.entry(&finding.file).or_default().push(finding);
-    }
-    let mut prepared = Vec::with_capacity(files.len());
-    for (file, mut findings) in files {
+        .filter(|finding| finding.suggested_fix.is_some());
+    let mut selected = Vec::new();
+    selected
+        .try_reserve_exact(suggestions.clone().count())
+        .map_err(|error| format!("cannot reserve patch suggestions: {error}"))?;
+    selected.extend(suggestions);
+    selected.sort_by(|a, b| a.file.cmp(&b.file).then(a.line.cmp(&b.line)));
+
+    let file_count = selected.chunk_by(|a, b| a.file == b.file).count();
+    let mut prepared = Vec::new();
+    prepared
+        .try_reserve_exact(file_count)
+        .map_err(|error| format!("cannot reserve patch files: {error}"))?;
+    let mut start = 0;
+    for group in selected.chunk_by(|a, b| a.file == b.file) {
+        let file = group[0].file.as_str();
         let path = Path::new(file);
         if path.is_absolute()
             || path.components().any(|part| match part {
@@ -541,14 +578,32 @@ pub(crate) fn prepare_patch<'a>(
         let source = sources
             .get(path)
             .ok_or_else(|| format!("missing patch source: {file}"))?;
-        findings.sort_by_key(|finding| finding.line);
+        let end = start + group.len();
         prepared.push(PatchFile {
             path: file,
             source,
-            findings,
+            findings: start..end,
         });
+        start = end;
     }
-    Ok(PatchPlan(prepared))
+    Ok(PatchPlan {
+        files: prepared,
+        findings: selected,
+    })
+}
+
+// The patch header needs both the physical line count and the existing
+// newline convention. Inspect each line once before streaming the patch.
+fn patch_line_shape(source: &str) -> (usize, &'static str) {
+    let mut count = 0;
+    let mut newline = "\n";
+    for line in source.split_inclusive('\n') {
+        count += 1;
+        if newline == "\n" && line.ends_with("\r\n") {
+            newline = "\r\n";
+        }
+    }
+    (count, newline)
 }
 
 impl PatchPlan<'_> {
@@ -557,15 +612,11 @@ impl PatchPlan<'_> {
             path,
             source,
             findings,
-        } in &self.0
+        } in &self.files
         {
-            let newline = if source.contains("\r\n") {
-                "\r\n"
-            } else {
-                "\n"
-            };
+            let findings = &self.findings[findings.clone()];
+            let (original_count, newline) = patch_line_shape(source);
             let lines = source.split_inclusive('\n');
-            let original_count = lines.clone().count();
             let lacks_newline = !source.ends_with('\n');
             let new_count = original_count + findings.len() + 1;
             write!(
@@ -743,6 +794,69 @@ mod tests {
     }
 
     #[test]
+    fn patch_line_shape_preserves_physical_counts_and_newline_choice() {
+        for (source, expected) in [
+            ("", (0, "\n")),
+            ("x", (1, "\n")),
+            ("\n", (1, "\n")),
+            ("\r", (1, "\n")),
+            ("x\r", (1, "\n")),
+            ("x\n\n", (2, "\n")),
+            ("x\r\ny", (2, "\r\n")),
+            ("x\ny\r\nz\n", (3, "\r\n")),
+            ("\r\n\r\n", (2, "\r\n")),
+            ("日本語\n🦀", (2, "\n")),
+        ] {
+            assert_eq!(patch_line_shape(source), expected, "{source:?}");
+        }
+    }
+
+    #[test]
+    fn patch_groups_share_index_and_preserve_interleaved_same_line_order() {
+        let finding = |file: &str, line, fix: Option<&str>| Finding {
+            pattern_id: "P-TEST",
+            rule_name: "Test",
+            severity: Severity::Medium,
+            confidence: Confidence::Heuristic,
+            file: file.to_owned(),
+            line,
+            content: String::new(),
+            message: String::new(),
+            suggested_fix: fix.map(str::to_owned),
+            evidence: Evidence::Ast,
+        };
+        let findings = [
+            finding("z.rs", 1, Some("z")),
+            finding("a.rs", 2, Some("second")),
+            finding("a.rs", 1, Some("first A")),
+            finding("ignored.rs", 1, None),
+            finding("a.rs", 1, Some("first B")),
+        ];
+        let sources = BTreeMap::from([
+            (PathBuf::from("a.rs"), "first\nsecond\n".to_owned()),
+            (PathBuf::from("z.rs"), "third\n".to_owned()),
+        ]);
+        let patch = prepare_patch(Path::new("."), &findings, &sources, true).unwrap();
+        assert_eq!(patch.findings.len(), 4);
+        assert_eq!(patch.files.len(), 2);
+        assert_eq!(patch.files[0].findings, 0..3);
+        assert_eq!(patch.files[1].findings, 3..4);
+        let mut output = Vec::new();
+        patch.write(&mut output).unwrap();
+        let expected = concat!(
+            "--- a/a.rs\n+++ b/a.rs\n@@ -1,2 +1,6 @@\n",
+            " first\n second\n+\n",
+            "+// REMEDIATION (P-TEST, line 1): first A\n",
+            "+// REMEDIATION (P-TEST, line 1): first B\n",
+            "+// REMEDIATION (P-TEST, line 2): second\n",
+            "--- a/z.rs\n+++ b/z.rs\n@@ -1,1 +1,3 @@\n",
+            " third\n+\n",
+            "+// REMEDIATION (P-TEST, line 1): z\n",
+        );
+        assert_eq!(output, expected.as_bytes());
+    }
+
+    #[test]
     fn patch_path_formatter_preserves_plain_and_octal_quoted_bytes() {
         for (path, expected) in [
             ("normal file.rs", "a/normal file.rs"),
@@ -755,6 +869,102 @@ mod tests {
             assert_eq!(DiffPath("a", path).to_string(), expected);
         }
         assert_eq!(DiffPath("b", "normal.rs").to_string(), "b/normal.rs");
+    }
+
+    #[test]
+    fn markdown_index_preserves_group_order_and_original_tied_rows() {
+        let finding = |pattern_id, severity, rule_name, line| Finding {
+            pattern_id,
+            rule_name,
+            severity,
+            confidence: Confidence::High,
+            file: "source.rs".to_owned(),
+            line,
+            content: "fixture".to_owned(),
+            message: "review".to_owned(),
+            suggested_fix: None,
+            evidence: Evidence::Lexical,
+        };
+        let findings = [
+            finding("P-B", Severity::High, "B", 5),
+            finding("P-A", Severity::Medium, "Z", 3),
+            finding("P-A", Severity::High, "X", 2),
+            finding("P-A", Severity::Medium, "A", 6),
+            finding("P-A", Severity::Medium, "Z", 1),
+        ];
+        let expected: Vec<_> = groups(&findings, usize::MAX)
+            .into_values()
+            .flat_map(|group| group.examples)
+            .collect();
+        let index = markdown_index(&findings).unwrap();
+        assert_eq!(index.len(), expected.len());
+        assert_eq!(index.capacity(), findings.len());
+        for (actual, reference) in index.iter().zip(expected) {
+            assert!(std::ptr::eq(*actual, reference));
+        }
+
+        let mut output = Vec::new();
+        markdown(&findings, 1, "fixture", None, &[], &mut output).unwrap();
+        let text = String::from_utf8(output).unwrap();
+        let locations: Vec<_> = text
+            .lines()
+            .filter_map(|line| line.strip_prefix("| `source.rs:"))
+            .map(|location| location.split_once('`').unwrap().0)
+            .collect();
+        assert_eq!(locations, ["2", "6", "3", "1", "5"]);
+        assert!(text.contains("P-A: Z (2 occurrence(s))"));
+        assert!(markdown_index(&[]).unwrap().is_empty());
+    }
+
+    #[test]
+    fn scorecard_groups_consecutive_files_and_preserves_rank_order() {
+        let findings: Vec<_> = [
+            ("modules/beta/a.rs", Severity::Critical, Confidence::High),
+            ("modules/beta/a.rs", Severity::Medium, Confidence::High),
+            ("crates/libs/alpha/a.rs", Severity::High, Confidence::High),
+            ("crates/tools/delta/a.rs", Severity::High, Confidence::High),
+            ("crates/libs/alpha/a.rs", Severity::High, Confidence::High),
+            ("crates/tools/delta/b.rs", Severity::High, Confidence::High),
+            ("src/main.rs", Severity::Medium, Confidence::High),
+            ("apps/gamma/a.rs", Severity::Critical, Confidence::Heuristic),
+        ]
+        .into_iter()
+        .map(|(file, severity, confidence)| Finding {
+            pattern_id: "P-FIXTURE",
+            rule_name: "Fixture",
+            severity,
+            confidence,
+            file: file.to_owned(),
+            line: 1,
+            content: "fixture".to_owned(),
+            message: "review fixture".to_owned(),
+            suggested_fix: None,
+            evidence: Evidence::Lexical,
+        })
+        .collect();
+        assert_eq!(
+            scorecard(&findings),
+            [
+                ("beta", [1, 0, 1, 2, 0]),
+                ("alpha", [0, 2, 0, 2, 0]),
+                ("delta", [0, 2, 0, 2, 0]),
+                ("root", [0, 0, 1, 1, 0]),
+                ("gamma", [1, 0, 0, 0, 1]),
+            ]
+        );
+        let mut reversed = findings;
+        reversed.reverse();
+        assert_eq!(
+            scorecard(&reversed),
+            [
+                ("beta", [1, 0, 1, 2, 0]),
+                ("alpha", [0, 2, 0, 2, 0]),
+                ("delta", [0, 2, 0, 2, 0]),
+                ("root", [0, 0, 1, 1, 0]),
+                ("gamma", [1, 0, 0, 0, 1]),
+            ]
+        );
+        assert!(scorecard(&[]).is_empty());
     }
 
     #[test]
@@ -794,6 +1004,34 @@ mod tests {
         assert!(markdown.contains("(13 occurrence(s))"));
         assert_eq!(markdown.matches("| `source.rs:").count(), 13);
         assert!(markdown.contains("`source.rs:13`"));
+
+        // Interleaved keys remain separate by pattern, severity and rule
+        // name. Subsequent runs fill only the remaining example slots.
+        drop(text_groups);
+        let mut mixed = findings;
+        for index in [2, 3, 11] {
+            mixed[index].severity = Severity::Medium;
+        }
+        mixed[5].rule_name = "Other";
+        mixed[7].pattern_id = "P-OTHER";
+        let limited = groups(&mixed, 3);
+        assert_eq!(limited[&key].count, 8);
+        let lines = |group: &FindingGroup<'_>| {
+            group
+                .examples
+                .iter()
+                .map(|item| item.line)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(lines(&limited[&key]), [1, 2, 5]);
+        let medium = ("P-FIXTURE", Severity::Medium, "Fixture");
+        assert_eq!(limited[&medium].count, 3);
+        assert_eq!(lines(&limited[&medium]), [3, 4, 12]);
+        assert_eq!(limited.len(), 4);
+        let empty = groups(&mixed, 0);
+        assert_eq!(empty[&key].count, 8);
+        assert!(empty.values().all(|group| group.examples.is_empty()));
+        assert!(groups(&[], 3).is_empty());
     }
 
     #[test]
@@ -850,6 +1088,13 @@ mod tests {
         assert_eq!(markdown_cell(raw), expected);
         assert_eq!(markdown_prose(raw), expected);
         assert!(matches!(text_value("日本語"), Cow::Borrowed(_)));
+        assert!(matches!(text_value(""), Cow::Borrowed(_)));
+        assert_eq!(text_value("\n日本語"), r"\n日本語");
+        assert_eq!(text_value("日本語\u{2069}"), r"日本語\u{2069}");
+        let prefix = "日本語\\|".repeat(128);
+        let raw = format!("{prefix}\u{202e}尾\t");
+        let expected = format!(r"{prefix}\u{{202e}}尾\t");
+        assert_eq!(text_value(&raw), expected);
         assert_eq!(markdown_cell("a|b"), r"a\|b");
         assert_eq!(markdown_prose("<a>"), "&lt;a&gt;");
     }
