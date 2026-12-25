@@ -1129,8 +1129,20 @@ not claim their migration or native Taxonomy composition evidence.
 - [x] Wire both cases into the explicit PostgreSQL baseline and focused
   owner Actions job. The shared helper's existing eight exact contracts are
   included as regression coverage.
-- [ ] Record successful exact CI evidence for the two cooldown cases and
+- [x] Record successful exact CI evidence for the two cooldown cases and
   shared-helper regressions.
+
+Exact [run 51740070287](https://github.com/RusTokRs/RusTok/actions/runs/51740070287)
+on `b44be5851cd95d968eb9d361b86c7292d680b963` passed all ten exact
+invocations (each 1 passed, 0 failed, 0 ignored). The topic cooldown race
+passed in 1.13 s and reply cooldown race in 0.93 s (one filtered out per
+invocation). All eight prior Forum and Taxonomy integrity/counter/position
+contracts passed against the changed shared fixture (0.01–1.11 s). Eight
+unrelated jobs skipped. Checkout identity, rustfmt and disposable PostgreSQL
+service cleanup succeeded. Independent Rust Formatting, Workflow Quality and
+Taxonomy Ownership Boundary succeeded. Repository Ruleset Contract was
+cancelled; Forum Posting Policy was pending when checked. Full workspace
+execution not claimed.
 
 Base `71d3e12599c65cbe239e1999db55b624941bf7a4`: pinned rustfmt, locked
 Cargo metadata, 22 scope-routing regressions, Forum baseline source
