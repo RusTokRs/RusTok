@@ -10,10 +10,11 @@ import {
 import { useTranslations } from '@rustok/next-fluent/client';
 import {
   listTenantArtifactInstallations,
-  startGovernedArtifactActivation,
+  executeArtifactInventoryCommand,
   type ArtifactInstallationInventoryItem,
-  type GovernedArtifactActivationCommand,
-  type GovernedArtifactActivationReceipt,
+  type ArtifactInventoryAction,
+  type ArtifactInventoryCommand,
+  type ArtifactInventoryReceipt,
   type GqlOpts
 } from '@/shared/api/modules';
 import { Button } from '@/shared/ui/shadcn/button';
@@ -27,30 +28,35 @@ import {
 import { Input } from '@/shared/ui/shadcn/input';
 import { Label } from '@/shared/ui/shadcn/label';
 import {
-  activationEligible,
-  activationInputValid,
-  freezeActivation,
+  inventoryActions,
+  inventoryInputValid,
+  freezeInventoryCommand,
+  rollbackTarget,
   validArtifactInventory,
-  validGovernedReceipt
+  validInventoryReceipt
 } from './artifact-inventory-model';
 
 type State =
   | { stage: 'idle' }
-  | { stage: 'review'; selected: ArtifactInstallationInventoryItem }
+  | {
+      stage: 'review';
+      selected: ArtifactInstallationInventoryItem;
+      action: ArtifactInventoryAction;
+    }
   | {
       stage: 'confirming';
-      command: GovernedArtifactActivationCommand;
+      command: ArtifactInventoryCommand;
       selected: ArtifactInstallationInventoryItem;
     }
   | {
       stage: 'uncertain';
-      command: GovernedArtifactActivationCommand;
+      command: ArtifactInventoryCommand;
       selected: ArtifactInstallationInventoryItem;
       error: string;
     }
   | {
       stage: 'receipt';
-      receipt: GovernedArtifactActivationReceipt;
+      receipt: ArtifactInventoryReceipt;
       selected: ArtifactInstallationInventoryItem;
     };
 
@@ -143,19 +149,22 @@ export function ArtifactInventoryPanel({
     setSnapshot({ scope, state: next });
   };
 
-  const review = (selected: ArtifactInstallationInventoryItem) => {
+  const review = (
+    selected: ArtifactInstallationInventoryItem,
+    action: ArtifactInventoryAction
+  ) => {
     if (
       stateRef.current.stage !== 'idle' ||
       !hasScope ||
       writeBlocked ||
       scopeRef.current.scope !== scope ||
       !observed.current?.includes(selected) ||
-      !activationEligible(selected)
+      !inventoryActions(selected, observed.current ?? []).includes(action)
     )
       return;
     setReason('');
     setSeconds('300');
-    publish({ stage: 'review', selected });
+    publish({ stage: 'review', selected, action });
   };
 
   const confirm = async () => {
@@ -170,16 +179,23 @@ export function ArtifactInventoryPanel({
     const command =
       current.stage === 'uncertain'
         ? current.command
-        : freezeActivation(selected, reason, seconds, crypto.randomUUID());
+        : freezeInventoryCommand(
+            selected,
+            observed.current ?? [],
+            current.action,
+            reason,
+            seconds,
+            crypto.randomUUID()
+          );
     if (!command) return;
     const finish = beginWrite();
     if (!finish) return;
     const stamp = scopeRef.current;
     publish({ stage: 'confirming', command, selected });
     try {
-      const receipt = await startGovernedArtifactActivation(command, apiOpts);
+      const receipt = await executeArtifactInventoryCommand(command, apiOpts);
       if (scopeRef.current !== stamp) return;
-      if (!validGovernedReceipt(command, receipt))
+      if (!validInventoryReceipt(command, receipt))
         throw new Error(t('admission.invalid'));
       publish({ stage: 'receipt', receipt, selected });
     } catch (error) {
@@ -199,8 +215,34 @@ export function ArtifactInventoryPanel({
   const canConfirm =
     state.stage === 'review' &&
     rows?.includes(state.selected) &&
-    activationInputValid(state.selected, reason, seconds);
+    inventoryInputValid(
+      state.selected,
+      rows ?? [],
+      state.action,
+      reason,
+      seconds
+    );
 
+  const action =
+    state.stage === 'review'
+      ? state.action
+      : state.stage === 'idle'
+        ? undefined
+        : state.stage === 'receipt'
+          ? state.receipt.action
+          : state.command.action;
+  const actionLabels: Record<ArtifactInventoryAction, string> = {
+    activate: t('inventory.review'),
+    enable: t('inventory.enable'),
+    disable: t('inventory.disable'),
+    deactivate: t('inventory.deactivate'),
+    uninstall: t('inventory.uninstall'),
+    rollback: t('inventory.rollback')
+  };
+  const target =
+    state.stage === 'review' && state.action === 'rollback'
+      ? rollbackTarget(state.selected, rows ?? [])
+      : undefined;
   return (
     <Card>
       <CardHeader>
@@ -235,6 +277,13 @@ export function ArtifactInventoryPanel({
               {item.slug} · {item.version}
             </p>
             <p>
+              {t(
+                item.scopeKind === 'platform'
+                  ? 'inventory.platform_scope'
+                  : 'inventory.tenant_scope'
+              )}
+            </p>
+            <p>
               {t('inventory.status')}: {item.status} ·{' '}
               {t('admission.registration')}: {item.permissionRegistration}
             </p>
@@ -247,16 +296,28 @@ export function ArtifactInventoryPanel({
             <p className='font-mono text-xs'>
               {t('admission.payload')}: {item.payloadDigest}
             </p>
-            {activationEligible(item) && (
-              <Button
-                size='sm'
-                variant='outline'
-                disabled={writeBlocked || state.stage !== 'idle'}
-                onClick={() => review(item)}
-              >
-                {t('inventory.review')}
-              </Button>
+            {item.tenantIntent && (
+              <p>
+                {t('inventory.intent')}:{' '}
+                {item.tenantIntent.enabled
+                  ? t('inventory.enabled')
+                  : t('inventory.disabled')}{' '}
+                · r{item.tenantIntent.revision}
+              </p>
             )}
+            <div className='flex flex-wrap gap-2'>
+              {inventoryActions(item, rows ?? []).map((operation) => (
+                <Button
+                  key={operation}
+                  size='sm'
+                  variant='outline'
+                  disabled={writeBlocked || state.stage !== 'idle'}
+                  onClick={() => review(item, operation)}
+                >
+                  {actionLabels[operation]}
+                </Button>
+              ))}
+            </div>
           </div>
         ))}
         {state.stage !== 'idle' && (
@@ -265,6 +326,23 @@ export function ArtifactInventoryPanel({
               {state.selected.slug} · {state.selected.version} · r
               {state.selected.revision}
             </p>
+            {action && <p className='font-semibold'>{actionLabels[action]}</p>}
+            {(action === 'enable' || action === 'disable') &&
+              state.selected.tenantIntent && (
+                <p>
+                  {t('inventory.intent_revision')}: r
+                  {state.selected.tenantIntent.expectedRevision}
+                </p>
+              )}
+            {target && (
+              <p className='break-all'>
+                {t('inventory.rollback_target')}: {target.slug} ·{' '}
+                {target.version} · {target.installationId} ·{' '}
+                {target.manifestDigest} · {target.payloadDigest} ·{' '}
+                {t('inventory.grant_revision')}:{' '}
+                {target.capabilityGrantRevision}
+              </p>
+            )}
             {state.stage === 'review' ? (
               <>
                 <Label htmlFor='artifact-activation-reason'>
@@ -276,17 +354,21 @@ export function ArtifactInventoryPanel({
                   maxLength={512}
                   onChange={(event) => setReason(event.target.value)}
                 />
-                <Label htmlFor='artifact-activation-seconds'>
-                  {t('inventory.seconds')}
-                </Label>
-                <Input
-                  id='artifact-activation-seconds'
-                  type='number'
-                  min={1}
-                  max={604800}
-                  value={seconds}
-                  onChange={(event) => setSeconds(event.target.value)}
-                />
+                {state.action === 'activate' && (
+                  <>
+                    <Label htmlFor='artifact-activation-seconds'>
+                      {t('inventory.seconds')}
+                    </Label>
+                    <Input
+                      id='artifact-activation-seconds'
+                      type='number'
+                      min={1}
+                      max={604800}
+                      value={seconds}
+                      onChange={(event) => setSeconds(event.target.value)}
+                    />
+                  </>
+                )}
                 {!rows?.includes(state.selected) && (
                   <p role='alert'>{t('inventory.stale')}</p>
                 )}
@@ -304,9 +386,15 @@ export function ArtifactInventoryPanel({
             )}
             {state.stage === 'receipt' && (
               <div role='status'>
-                <p>{t('inventory.receipt')}</p>
+                <p>
+                  {state.receipt.action === 'activate'
+                    ? t('inventory.receipt')
+                    : t('inventory.operation_receipt')}
+                </p>
                 <p className='font-mono break-all'>
-                  {state.receipt.operationId}
+                  {'operationId' in state.receipt.receipt
+                    ? state.receipt.receipt.operationId
+                    : `r${state.receipt.receipt.revision}`}
                 </p>
               </div>
             )}
@@ -320,10 +408,14 @@ export function ArtifactInventoryPanel({
                 onClick={() => void confirm()}
               >
                 {state.stage === 'confirming'
-                  ? t('inventory.confirming')
+                  ? action === 'activate'
+                    ? t('inventory.confirming')
+                    : t('inventory.operation_confirming')
                   : state.stage === 'uncertain'
                     ? t('admission.retry')
-                    : t('inventory.confirm')}
+                    : action === 'activate'
+                      ? t('inventory.confirm')
+                      : t('inventory.operation_confirm')}
               </Button>
             )}
             <Button
@@ -339,6 +431,9 @@ export function ArtifactInventoryPanel({
             </Button>
           </div>
         )}
+        <p className='text-muted-foreground text-xs'>
+          {t('inventory.operation_warning')}
+        </p>
         <p className='text-muted-foreground text-xs'>
           {t('inventory.not_rollout')}
         </p>

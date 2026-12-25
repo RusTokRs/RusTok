@@ -717,10 +717,19 @@ pub struct ArtifactTenantLifecycle {
     pub expected_revision: i64,
 }
 
+/// Owner-issued, tenant-local intent and compare-and-set precondition.
+#[derive(SimpleObject, Clone)]
+pub struct ArtifactTenantIntentInventory {
+    pub enabled: bool,
+    pub revision: String,
+    pub expected_revision: String,
+}
+
 /// Exact owner inventory row, not an observed runtime assignment.
 #[derive(SimpleObject, Clone)]
 pub struct ArtifactInstallationInventory {
     pub installation_id: Uuid,
+    pub scope_kind: String,
     pub slug: String,
     pub version: String,
     pub manifest_digest: String,
@@ -728,6 +737,10 @@ pub struct ArtifactInstallationInventory {
     pub status: String,
     pub permission_registration: String,
     pub revision: String,
+    pub tenant_intent: Option<ArtifactTenantIntentInventory>,
+    pub capability_grant_revision: String,
+    pub previous_installation_id: Option<Uuid>,
+    pub rollback_prohibited: bool,
 }
 
 impl From<rustok_api::module_marketplace::ArtifactInstallationInventoryItem>
@@ -736,6 +749,7 @@ impl From<rustok_api::module_marketplace::ArtifactInstallationInventoryItem>
     fn from(item: rustok_api::module_marketplace::ArtifactInstallationInventoryItem) -> Self {
         Self {
             installation_id: item.installation_id,
+            scope_kind: item.scope_kind,
             slug: item.slug,
             version: item.version,
             manifest_digest: item.manifest_digest,
@@ -743,6 +757,16 @@ impl From<rustok_api::module_marketplace::ArtifactInstallationInventoryItem>
             status: item.status,
             permission_registration: item.permission_registration,
             revision: item.revision,
+            tenant_intent: item
+                .tenant_intent
+                .map(|intent| ArtifactTenantIntentInventory {
+                    enabled: intent.enabled,
+                    revision: intent.revision,
+                    expected_revision: intent.expected_revision,
+                }),
+            capability_grant_revision: item.capability_grant_revision,
+            previous_installation_id: item.previous_installation_id,
+            rollback_prohibited: item.rollback_prohibited,
         }
     }
 }

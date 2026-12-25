@@ -220,6 +220,17 @@ pub struct ModuleTransitionWatchdogPage {
     pub first_failure: Option<ModuleTransitionServiceError>,
 }
 
+fn map_finalize_operator_error(
+    error: crate::ModuleInstallationError,
+) -> ModuleTransitionServiceError {
+    match error {
+        crate::ModuleInstallationError::OperatorAuthorizationDenied => {
+            ModuleTransitionServiceError::AuthorizationDenied
+        }
+        _ => ModuleTransitionServiceError::Store(error.to_string()),
+    }
+}
+
 fn map_serving_gate_error(
     error: crate::ModuleInstallationError,
 ) -> GovernedArtifactTransitionError {
@@ -807,6 +818,13 @@ impl SeaOrmModuleTransitionService {
                 .await
                 .map_err(map_serving_gate_error)?;
         }
+        if operator.is_some() {
+            crate::SeaOrmModuleCompositionService::lock_active_snapshot_in_transaction(
+                &transaction,
+            )
+            .await
+            .map_err(|error| GovernedArtifactTransitionError::Store(error.to_string()))?;
+        }
         // Serialize governed checkpoint creation with static settings commits.
         // The platform row is shared by tenant and platform checkpoints for
         // this slug and is held until this transaction commits or rolls back.
@@ -924,10 +942,6 @@ impl SeaOrmModuleTransitionService {
             return Err(ModuleTransitionServiceError::AuthorizationDenied);
         }
         let request_digest = request_digest(&command)?;
-        if let Some(receipt) = load_operation(&self.db, &command, &request_digest).await? {
-            return Ok(receipt);
-        }
-
         let transaction = crate::backend::begin_fenced_transaction(&self.db)
             .await
             .map_err(database_error)?;
@@ -936,7 +950,32 @@ impl SeaOrmModuleTransitionService {
             None => crate::backend::set_platform_scope(&transaction).await,
         }
         .map_err(database_error)?;
+        let scope = match command.context.tenant_id {
+            Some(tenant_id) => ModuleInstallationScope::Tenant { tenant_id },
+            None => ModuleInstallationScope::Platform,
+        };
+        let operator = self
+            .serving_authorization
+            .as_ref()
+            .map(|authority| &authority.operator);
+        if let Some(operator) = operator {
+            operator
+                .authorize_identity(&transaction, &scope, &command.context)
+                .await
+                .map_err(map_finalize_operator_error)?;
+        }
         if let Some(receipt) = load_operation(&transaction, &command, &request_digest).await? {
+            if let Some(operator) = operator {
+                operator
+                    .authorize_operator(&transaction, &scope, &command.context)
+                    .await
+                    .map_err(map_finalize_operator_error)?;
+                operator
+                    .ensure_authority_at_commit(&transaction, &scope, &command.context)
+                    .await
+                    .map_err(map_finalize_operator_error)?;
+            }
+            transaction.commit().await.map_err(database_error)?;
             return Ok(receipt);
         }
         // Discover the slug without locking the checkpoint or its receipt.
@@ -948,6 +987,13 @@ impl SeaOrmModuleTransitionService {
         if located.tenant_id != command.context.tenant_id {
             return Err(ModuleTransitionServiceError::AuthorizationDenied);
         }
+        if operator.is_some() {
+            crate::SeaOrmModuleCompositionService::lock_active_snapshot_in_transaction(
+                &transaction,
+            )
+            .await
+            .map_err(database_error)?;
+        }
         crate::installation::acquire_artifact_activation_lock(
             &transaction,
             &ModuleInstallationScope::Platform,
@@ -955,8 +1001,21 @@ impl SeaOrmModuleTransitionService {
         )
         .await
         .map_err(database_error)?;
+        if let Some(operator) = operator {
+            operator
+                .authorize_operator(&transaction, &scope, &command.context)
+                .await
+                .map_err(map_finalize_operator_error)?;
+        }
         // A concurrent exact retry may have committed while we waited.
         if let Some(receipt) = load_operation(&transaction, &command, &request_digest).await? {
+            if let Some(operator) = operator {
+                operator
+                    .ensure_authority_at_commit(&transaction, &scope, &command.context)
+                    .await
+                    .map_err(map_finalize_operator_error)?;
+            }
+            transaction.commit().await.map_err(database_error)?;
             return Ok(receipt);
         }
         let checkpoint =
@@ -981,6 +1040,13 @@ impl SeaOrmModuleTransitionService {
             .await
             .map_err(database_error)?;
         if let Some(receipt) = reserve_operation(&transaction, &command, &request_digest).await? {
+            if let Some(operator) = operator {
+                operator
+                    .ensure_authority_at_commit(&transaction, &scope, &command.context)
+                    .await
+                    .map_err(map_finalize_operator_error)?;
+            }
+            transaction.commit().await.map_err(database_error)?;
             return Ok(receipt);
         }
         let mut coordinator = ModuleTransitionCoordinator::new(checkpoint);
@@ -1015,6 +1081,12 @@ impl SeaOrmModuleTransitionService {
             )
             .await
             .map_err(|error| ModuleTransitionServiceError::Outbox(error.to_string()))?;
+        if let Some(operator) = operator {
+            operator
+                .ensure_authority_at_commit(&transaction, &scope, &command.context)
+                .await
+                .map_err(map_finalize_operator_error)?;
+        }
         transaction.commit().await.map_err(database_error)?;
         Ok(receipt)
     }

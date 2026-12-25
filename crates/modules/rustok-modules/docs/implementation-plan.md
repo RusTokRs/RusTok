@@ -3006,7 +3006,7 @@ were intentionally not run.
   owns the original observation window; later retry cannot alter that window.
   Durable original observation-duration request identity and terminal
   checkpoint receipt projection remain a separate refinement.
-  A bounded, tenant-only installation inventory reports exact owner admission
+  A bounded tenant-visible installation inventory reports exact owner admission
   status, permission registration and revision; neither that projection nor
   an activation receipt is node-observed serving readiness. Both Admins
   review the exact candidate and audit reason/window, share the workspace
@@ -3033,9 +3033,15 @@ were intentionally not run.
   effective providers require current exact root and closure approval, using
   the serving tenant's effective sandbox policy (including an override), not
   just the platform base policy. Withdrawal without a newly exposed provider
-  and inactive uninstall need no deployment approval. The server policy still
-  authorizes tenant-owned releases only; platform fallback approval,
-  cross-replica deployment policy agreement, observed recovery, broader
+  and inactive uninstall need no deployment approval. The original server policy default-denies platform fallback; explicit exact
+  tenant/release opt-in now permits it without granting platform-scope
+  installation authority. Active inherited Optional rows are distinct
+  tenant-intent-only projections. Both Admins share reviewed operations,
+  exact intent/installation CAS and same-command retry. Native Leptos
+  rollback/finalize paths that bypassed host admission were removed.
+  Finalization now locks current operator authority through hold release,
+  receipt and deadline checks. Cross-replica deployment policy agreement,
+  mounted recovery, broader
   native/co-requisite policy and wider PostgreSQL races remain open.
   Focused verification (2026-12-25, base `73d5d26e2b`): the new
   SQLite owner regression passed root/closure approval denial, stale
@@ -3054,6 +3060,44 @@ were intentionally not run.
   formatting was unchanged semantically. Manual caller/diff inspection
   was used because no usable CodeGraph/GitNexus index was available.
   No full workspace tests ran.
+  Operator parity and replica verification (2026-12-25, base
+  `75bea0796f`, later independent xtask/test metadata changes at
+  `e93f395b02`): both Admin inventories expose scoped tenant intent,
+  activation, withdrawal, inactive removal and exact predecessor rollback.
+  The clients review current intent/installation CAS and never publish or
+  confirm against an obsolete inventory/transition observation. Inherited
+  platform rows expose tenant intent only. Finalization is an explicit
+  operator decision to close the rollback window, not automatic node
+  observation. The current authority regression and ten focused SQLite
+  admission, selection, governance, native staging/lease and replay
+  regressions passed, together with three targeted transition-service
+  finalization integration cases (atomic hold release, replay, expiry and denial).
+  Twenty-five focused Next.js transport and mounted
+  tests and two framework-neutral Leptos review tests passed; CSR/hydration
+  checks were green. PostgreSQL 17.12 (disposable UTF-8 fixture): the new
+  `postgres_artifact_replica_review_confirmation_replay_and_rollback`
+  scenario passed on separate owner connection pools, with real migrations:
+  exact review on A, concurrent confirm on A/B, one admission/receipt/event
+  without selection, same-key receipt replay, explicit selection/upgrade,
+  rejected stale approval and exact predecessor rollback/replay. Ten
+  additional targeted PostgreSQL owner scenarios passed: concurrent static
+  distribution admission, bootstrap and rollout request replay, rollout
+  heartbeat expiry, native drain maintenance-decision matrix, readiness
+  fencing, post-hook recovery denial, RLS-filtered absence, scoped admission
+  RLS and selection generation revalidation. These prove database/owner
+  behavior with fixture registry/verifier/placement authority, not live
+  production OCI, physical traffic cutover or mounted stock recovery. The Content server/CLI preparation-plan dependency boundaries also passed.
+  Stock acceptance still needs the exact linked server/CLI/controller artifacts,
+  test mTLS identities and disposable PostgreSQL rehearsal; no production
+  host or cross-replica configuration was changed.
+  The mandatory remediation gate passed strict all-target Clippy for Admin,
+  API, Modules and Server on the FBA-updated base `75bea0796f` with reviewed
+  independent upstream additions through `47405e71b3`. The subsequent
+  `6e52a32dd2` runtime/installer layout hardening changes instance placement
+  and interrupted markers, not the reviewed artifact operator/owner
+  transport or tenant policy contract; no edited paths overlapped.
+  Manual source/caller/diff inspection was used (no usable graph index).
+  No full workspace test suite ran.
   Tenant lifecycle and removal now share the exact lock graph reverse
   dependency check. Deactivation checks the prospective active selection
   transactionally, and uninstall retains the active rollback-predecessor

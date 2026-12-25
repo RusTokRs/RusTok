@@ -1630,6 +1630,7 @@ export async function compensateFailedModuleOperation(
 /** The owner inventory lists admissions, not observed serving assignments. */
 export interface ArtifactInstallationInventoryItem {
   installationId: string;
+  scopeKind: 'tenant' | 'platform';
   slug: string;
   version: string;
   manifestDigest: string;
@@ -1637,6 +1638,14 @@ export interface ArtifactInstallationInventoryItem {
   status: string;
   permissionRegistration: string;
   revision: string;
+  tenantIntent: {
+    enabled: boolean;
+    revision: string;
+    expectedRevision: string;
+  } | null;
+  capabilityGrantRevision: string;
+  previousInstallationId: string | null;
+  rollbackProhibited: boolean;
 }
 
 export interface GovernedArtifactActivationCommand {
@@ -1659,7 +1668,7 @@ export interface GovernedArtifactActivationReceipt {
 }
 
 const ARTIFACT_INSTALLATION_INVENTORY = `query TenantArtifactInstallations {
-  tenantArtifactInstallations { installationId slug version manifestDigest payloadDigest status permissionRegistration revision }
+  tenantArtifactInstallations { installationId scopeKind slug version manifestDigest payloadDigest status permissionRegistration revision tenantIntent { enabled revision expectedRevision } capabilityGrantRevision previousInstallationId rollbackProhibited }
 }`;
 
 const GOVERNED_ARTIFACT_ACTIVATION = `mutation StartGovernedTenantArtifactTransition($installationId: UUID!, $expectedRevision: Int!, $observationSeconds: Int!, $reason: String!, $idempotencyKey: UUID!) {
@@ -1693,6 +1702,127 @@ export async function startGovernedArtifactActivation(
     expectedSessionId: opts.expectedSessionId
   });
   return result.startGovernedTenantArtifactTransition;
+}
+
+export type ArtifactInventoryAction =
+  'activate' | 'enable' | 'disable' | 'deactivate' | 'uninstall' | 'rollback';
+type ArtifactInventoryBaseCommand = Omit<
+  GovernedArtifactActivationCommand,
+  'observationSeconds'
+>;
+export type ArtifactInventoryCommand =
+  | ({ action: 'activate' } & GovernedArtifactActivationCommand)
+  | ({
+      action: 'enable' | 'disable' | 'deactivate' | 'uninstall';
+    } & ArtifactInventoryBaseCommand)
+  | ({
+      action: 'rollback';
+      targetInstallationId: string;
+      targetCapabilityGrantRevision: number;
+    } & ArtifactInventoryBaseCommand);
+
+type ArtifactIntentReceipt = {
+  installationId: string;
+  enabled: boolean;
+  revision: number;
+  expectedRevision: number;
+};
+type ArtifactRemovalReceipt = {
+  installationId: string;
+  operationId: string;
+  revision: number;
+};
+export type ArtifactInventoryReceipt =
+  | { action: 'activate'; receipt: GovernedArtifactActivationReceipt }
+  | { action: 'enable' | 'disable'; receipt: ArtifactIntentReceipt }
+  | { action: 'deactivate' | 'uninstall'; receipt: ArtifactRemovalReceipt }
+  | { action: 'rollback'; receipt: ArtifactRollback };
+
+const SET_ARTIFACT_INTENT = `mutation SetArtifactTenantEnabled($installationId: UUID!, $enabled: Boolean!, $expectedRevision: Int!, $reason: String!, $idempotencyKey: UUID!) {
+  setArtifactTenantEnabled(installationId: $installationId, enabled: $enabled, expectedRevision: $expectedRevision, reason: $reason, idempotencyKey: $idempotencyKey) { installationId enabled revision expectedRevision }
+}`;
+const DEACTIVATE_ARTIFACT = `mutation DeactivateTenantArtifact($installationId: UUID!, $expectedRevision: Int!, $reason: String!, $idempotencyKey: UUID!) {
+  deactivateTenantArtifact(installationId: $installationId, expectedRevision: $expectedRevision, reason: $reason, idempotencyKey: $idempotencyKey) { installationId operationId revision }
+}`;
+const UNINSTALL_ARTIFACT = `mutation UninstallTenantArtifact($installationId: UUID!, $expectedRevision: Int!, $reason: String!, $idempotencyKey: UUID!) {
+  uninstallTenantArtifact(installationId: $installationId, expectedRevision: $expectedRevision, reason: $reason, idempotencyKey: $idempotencyKey) { installationId operationId revision }
+}`;
+
+export async function executeArtifactInventoryCommand(
+  command: ArtifactInventoryCommand,
+  opts: GqlOpts
+): Promise<ArtifactInventoryReceipt> {
+  const { installationId, expectedRevision, reason, idempotencyKey, action } =
+    command;
+  const variables = {
+    installationId,
+    expectedRevision,
+    reason,
+    idempotencyKey
+  };
+  const scope = {
+    tenantId: opts.tenantId,
+    expectedSessionId: opts.expectedSessionId
+  };
+  switch (command.action) {
+    case 'activate':
+      return {
+        action: 'activate',
+        receipt: await startGovernedArtifactActivation(
+          { ...variables, observationSeconds: command.observationSeconds },
+          opts
+        )
+      };
+    case 'enable':
+    case 'disable': {
+      const result = await graphqlRequest<
+        ArtifactInventoryBaseCommand & { enabled: boolean },
+        { setArtifactTenantEnabled: ArtifactIntentReceipt }
+      >(
+        SET_ARTIFACT_INTENT,
+        { ...variables, enabled: action === 'enable' },
+        opts.token,
+        opts.tenantSlug,
+        scope
+      );
+      return {
+        action: command.action,
+        receipt: result.setArtifactTenantEnabled
+      };
+    }
+    case 'deactivate': {
+      const result = await graphqlRequest<
+        ArtifactInventoryBaseCommand,
+        { deactivateTenantArtifact: ArtifactRemovalReceipt }
+      >(DEACTIVATE_ARTIFACT, variables, opts.token, opts.tenantSlug, scope);
+      return {
+        action: command.action,
+        receipt: result.deactivateTenantArtifact
+      };
+    }
+    case 'uninstall': {
+      const result = await graphqlRequest<
+        ArtifactInventoryBaseCommand,
+        { uninstallTenantArtifact: ArtifactRemovalReceipt }
+      >(UNINSTALL_ARTIFACT, variables, opts.token, opts.tenantSlug, scope);
+      return {
+        action: command.action,
+        receipt: result.uninstallTenantArtifact
+      };
+    }
+    case 'rollback':
+      return {
+        action: 'rollback',
+        receipt: await rollbackTenantArtifact(
+          installationId,
+          expectedRevision,
+          reason,
+          command.targetCapabilityGrantRevision,
+          idempotencyKey,
+          opts
+        )
+      };
+  }
 }
 
 // Browser projection of rustok_api::module_marketplace admission DTOs.

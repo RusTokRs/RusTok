@@ -1,8 +1,8 @@
 use crate::{
     features::modules::{
         artifact_inventory::{
-            GovernedActivationCommand, InventoryActivationState, activation_eligible,
-            activation_input_valid, valid_inventory,
+            InventoryAction, InventoryActivationState, InventoryCommand, inventory_actions,
+            inventory_input_valid, rollback_target, valid_inventory,
         },
         transport,
     },
@@ -94,18 +94,25 @@ pub(super) fn ArtifactInventoryPanel(
         refresh();
     });
 
-    let review = move |item: ArtifactInstallationInventoryItem| {
+    let review = move |item: ArtifactInstallationInventoryItem, action: InventoryAction| {
         if scope().is_none()
             || blocked.get_untracked()
             || state.get_untracked() != InventoryActivationState::Idle
-            || !activation_eligible(&item)
+            || !rows.with_untracked(|rows| {
+                rows.as_ref()
+                    .is_some_and(|rows| inventory_actions(&item, rows).contains(&action))
+            })
             || !rows.with_untracked(|rows| rows.as_ref().is_some_and(|rows| rows.contains(&item)))
         {
             return;
         }
         reason.set(String::new());
         seconds.set("300".into());
-        state.set(InventoryActivationState::Review(item));
+        state.set(InventoryActivationState::Review(
+            item,
+            action,
+            read_sequence.get_untracked(),
+        ));
     };
 
     let confirm = move || {
@@ -116,18 +123,25 @@ pub(super) fn ArtifactInventoryPanel(
             return;
         }
         let (item, command) = match state.get_untracked() {
-            InventoryActivationState::Review(item) => {
+            InventoryActivationState::Review(item, action, generation) => {
+                if read_sequence.get_untracked() != generation {
+                    return;
+                }
                 if !rows
                     .with_untracked(|rows| rows.as_ref().is_some_and(|rows| rows.contains(&item)))
                 {
                     return;
                 }
-                let Some(command) = GovernedActivationCommand::freeze(
-                    &item,
-                    &reason.get_untracked(),
-                    &seconds.get_untracked(),
-                    uuid::Uuid::new_v4(),
-                ) else {
+                let Some(command) = rows.with_untracked(|rows| {
+                    InventoryCommand::freeze(
+                        &item,
+                        rows.as_deref()?,
+                        action,
+                        &reason.get_untracked(),
+                        &seconds.get_untracked(),
+                        uuid::Uuid::new_v4(),
+                    )
+                }) else {
                     return;
                 };
                 (item, command)
@@ -141,7 +155,7 @@ pub(super) fn ArtifactInventoryPanel(
             command.clone(),
         ));
         spawn_local(async move {
-            let result = transport::start_governed_artifact_activation(
+            let result = transport::execute_inventory_command(
                 command.clone(),
                 Some(stamp.1.clone()),
                 Some(stamp.2.clone()),
@@ -193,26 +207,34 @@ pub(super) fn ArtifactInventoryPanel(
                     match rows.get() {
                         None => view! { <p role="status">{i18n.translate("modules.inventory.loading")}</p> }.into_any(),
                         Some(items) if items.is_empty() => view! { <p role="status">{i18n.translate("modules.inventory.empty")}</p> }.into_any(),
-                        Some(items) => view! {
+                        Some(items) => { let all = items.clone(); view! {
                             <div class="space-y-2">{items.into_iter().map(|item| {
-                                let eligible = activation_eligible(&item);
+                                let actions = inventory_actions(&item, &all);
+                                let intent = item.tenant_intent.clone();
                                 let choice = item.clone();
                                 view! {
                                     <div class="rounded-md border p-3 space-y-1 text-sm break-all">
                                         <p class="font-semibold">{format!("{} · {}", item.slug, item.version)}</p>
+                                        <p>{i18n.translate(if item.scope_kind == "platform" { "modules.inventory.platform_scope" } else { "modules.inventory.tenant_scope" })}</p>
                                         <p>{format!("{}: {} · {}: {}", i18n.translate("modules.inventory.status"), item.status, i18n.translate("modules.admission.registration"), item.permission_registration)}</p>
                                         <p class="font-mono text-xs">{format!("{} · r{}", item.installation_id, item.revision)}</p>
                                         <p class="font-mono text-xs">{format!("{}: {}", i18n.translate("modules.admission.manifest"), item.manifest_digest)}</p>
                                         <p class="font-mono text-xs">{format!("{}: {}", i18n.translate("modules.admission.payload"), item.payload_digest)}</p>
-                                        {eligible.then(|| view! {
-                                            <Button variant=ButtonVariant::Outline disabled=Signal::derive(move || blocked.get() || state.get() != InventoryActivationState::Idle) on_click=Box::new(move || review(choice.clone()))>
-                                                {i18n.translate("modules.inventory.review")}
-                                            </Button>
-                                        })}
+                                        {intent.map(|intent| view! { <p>{format!("{}: {} · r{}", i18n.translate("modules.inventory.intent"), i18n.translate(if intent.enabled { "modules.inventory.enabled" } else { "modules.inventory.disabled" }), intent.revision)}</p> })}
+                                        <div class="flex flex-wrap gap-2">
+                                        {actions.into_iter().map(|action| {
+                                            let choice = choice.clone();
+                                            view! {
+                                                <Button variant=ButtonVariant::Outline disabled=Signal::derive(move || blocked.get() || state.get() != InventoryActivationState::Idle) on_click=Box::new(move || review(choice.clone(), action))>
+                                                    {i18n.translate(action.label())}
+                                                </Button>
+                                            }
+                                        }).collect_view()}
+                                        </div>
                                     </div>
                                 }
                             }).collect_view()}</div>
-                        }.into_any(),
+                        }.into_any() },
                     }
                 }}
                 {move || {
@@ -222,7 +244,10 @@ pub(super) fn ArtifactInventoryPanel(
                     }
                     let snapshot = state.get();
                     let Some(item) = snapshot.selected().cloned() else { return ().into_any(); };
-                    let reviewing = matches!(&snapshot, InventoryActivationState::Review(_));
+                    let Some(action) = snapshot.action() else { return ().into_any(); };
+                    let review_generation = match &snapshot { InventoryActivationState::Review(_, _, generation) => Some(*generation), _ => None };
+                    let target = if action == InventoryAction::Rollback && review_generation == Some(read_sequence.get()) { rows.with(|rows| rows.as_ref().and_then(|rows| rollback_target(&item, rows).cloned())) } else { None };
+                    let reviewing = matches!(&snapshot, InventoryActivationState::Review(..));
                     let confirming = matches!(&snapshot, InventoryActivationState::Confirming(..));
                     let uncertain = matches!(&snapshot, InventoryActivationState::Uncertain(..));
                     let receipt = match &snapshot { InventoryActivationState::Receipt(_, receipt) => Some(receipt.clone()), _ => None };
@@ -233,29 +258,35 @@ pub(super) fn ArtifactInventoryPanel(
                     view! {
                         <div class="space-y-3 rounded-md border p-4 text-sm">
                             <p class="font-semibold">{format!("{} · {} · r{}", item.slug, item.version, item.revision)}</p>
+                            <p class="font-semibold">{i18n.translate(action.label())}</p>
+                            {matches!(action, InventoryAction::Enable | InventoryAction::Disable).then(|| item.tenant_intent.as_ref().map(|intent| view! { <p>{format!("{}: r{}", i18n.translate("modules.inventory.intent_revision"), intent.expected_revision)}</p> }))}
+
+                            {target.map(|target| view! { <p class="break-all">{format!("{}: {} · {} · {} · {} · {} · {}: {}", i18n.translate("modules.inventory.rollback_target"), target.slug, target.version, target.installation_id, target.manifest_digest, target.payload_digest, i18n.translate("modules.inventory.grant_revision"), target.capability_grant_revision)}</p> })}
                             {reviewing.then(|| view! {
                                 <div class="space-y-2">
                                     <label for="governed-artifact-reason" class="font-medium">{i18n.translate("modules.inventory.reason")}</label>
                                     <input id="governed-artifact-reason" maxlength="512" class="flex w-full rounded-md border border-input bg-background px-3 py-2 text-sm" prop:value=move || reason.get() on:input=move |event| reason.set(event_target_value(&event)) />
+                                    {(action == InventoryAction::Activate).then(|| view! {
                                     <label for="governed-artifact-seconds" class="font-medium">{i18n.translate("modules.inventory.seconds")}</label>
                                     <input id="governed-artifact-seconds" type="number" min="1" max="604800" class="flex w-full rounded-md border border-input bg-background px-3 py-2 text-sm" prop:value=move || seconds.get() on:input=move |event| seconds.set(event_target_value(&event)) />
-                                    {move || (!rows.with(|rows| rows.as_ref().is_some_and(|rows| rows.contains(&selected)))).then(|| view! {
+                                    })}
+                                    {move || (review_generation != Some(read_sequence.get()) || !rows.with(|rows| rows.as_ref().is_some_and(|rows| rows.contains(&selected)))).then(|| view! {
                                         <p role="alert">{i18n.translate("modules.inventory.stale")}</p>
                                     })}
                                 </div>
                             })}
                             {command.map(|command| view! { <p class="font-mono break-all">{format!("{}: {}", i18n.translate("modules.admission.idempotency"), command.idempotency_key)}</p> })}
                             {error.map(|error| view! { <p role="alert" class="text-destructive">{format!("{} {}", i18n.translate("modules.admission.uncertain"), error)}</p> })}
-                            {receipt.map(|receipt| view! { <div role="status"><p>{i18n.translate("modules.inventory.receipt")}</p><p class="font-mono break-all">{receipt.operation_id.to_string()}</p></div> })}
+                            {receipt.map(|receipt| view! { <div role="status"><p>{i18n.translate(if receipt.action() == InventoryAction::Activate { "modules.inventory.receipt" } else { "modules.inventory.operation_receipt" })}</p><p class="font-mono break-all">{receipt.identity()}</p></div> })}
                             <div class="flex flex-wrap gap-2">
                                 {(!has_receipt).then(|| {
                                     let choice = item.clone();
                                     view! {
                                         <Button disabled=Signal::derive(move || blocked.get() || confirming ||
-                                            (reviewing && (!rows.with(|rows| rows.as_ref().is_some_and(|rows| rows.contains(&choice))) ||
-                                            !activation_input_valid(&choice, &reason.get(), &seconds.get()))))
+                                            (reviewing && (review_generation != Some(read_sequence.get()) || !rows.with(|rows| rows.as_ref().is_some_and(|rows| rows.contains(&choice))) ||
+                                            !rows.with(|rows| rows.as_ref().is_some_and(|rows| inventory_input_valid(&choice, rows, action, &reason.get(), &seconds.get()))))))
                                             on_click=Box::new(confirm)>
-                                            {i18n.translate(if confirming { "modules.inventory.confirming" } else if uncertain { "modules.admission.retry" } else { "modules.inventory.confirm" })}
+                                            {i18n.translate(if confirming { if action == InventoryAction::Activate { "modules.inventory.confirming" } else { "modules.inventory.operation_confirming" } } else if uncertain { "modules.admission.retry" } else if action == InventoryAction::Activate { "modules.inventory.confirm" } else { "modules.inventory.operation_confirm" })}
                                         </Button>
                                     }
                                 })}
@@ -266,6 +297,7 @@ pub(super) fn ArtifactInventoryPanel(
                         </div>
                     }.into_any()
                 }}
+                <p class="text-muted-foreground text-xs">{move || i18n.translate("modules.inventory.operation_warning")}</p>
                 <p class="text-muted-foreground text-xs">{move || i18n.translate("modules.inventory.not_rollout")}</p>
             </div>
         </section>

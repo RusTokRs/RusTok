@@ -1676,14 +1676,46 @@ export type AppMessageKey =
   | 'modules.inventory.confirm'
   | 'modules-inventory-confirming'
   | 'modules.inventory.confirming'
+  | 'modules-inventory-deactivate'
+  | 'modules.inventory.deactivate'
   | 'modules-inventory-description'
   | 'modules.inventory.description'
+  | 'modules-inventory-disable'
+  | 'modules.inventory.disable'
+  | 'modules-inventory-disabled'
+  | 'modules.inventory.disabled'
   | 'modules-inventory-empty'
   | 'modules.inventory.empty'
+  | 'modules-inventory-enable'
+  | 'modules.inventory.enable'
+  | 'modules-inventory-enabled'
+  | 'modules.inventory.enabled'
+  | 'modules-inventory-finalize_confirm'
+  | 'modules.inventory.finalize_confirm'
+  | 'modules-inventory-finalize_review'
+  | 'modules.inventory.finalize_review'
+  | 'modules-inventory-finalize_warning'
+  | 'modules.inventory.finalize_warning'
+  | 'modules-inventory-grant_revision'
+  | 'modules.inventory.grant_revision'
+  | 'modules-inventory-intent'
+  | 'modules.inventory.intent'
+  | 'modules-inventory-intent_revision'
+  | 'modules.inventory.intent_revision'
   | 'modules-inventory-loading'
   | 'modules.inventory.loading'
   | 'modules-inventory-not_rollout'
   | 'modules.inventory.not_rollout'
+  | 'modules-inventory-operation_confirm'
+  | 'modules.inventory.operation_confirm'
+  | 'modules-inventory-operation_confirming'
+  | 'modules.inventory.operation_confirming'
+  | 'modules-inventory-operation_receipt'
+  | 'modules.inventory.operation_receipt'
+  | 'modules-inventory-operation_warning'
+  | 'modules.inventory.operation_warning'
+  | 'modules-inventory-platform_scope'
+  | 'modules.inventory.platform_scope'
   | 'modules-inventory-reason'
   | 'modules.inventory.reason'
   | 'modules-inventory-receipt'
@@ -1692,14 +1724,22 @@ export type AppMessageKey =
   | 'modules.inventory.refresh'
   | 'modules-inventory-review'
   | 'modules.inventory.review'
+  | 'modules-inventory-rollback'
+  | 'modules.inventory.rollback'
+  | 'modules-inventory-rollback_target'
+  | 'modules.inventory.rollback_target'
   | 'modules-inventory-seconds'
   | 'modules.inventory.seconds'
   | 'modules-inventory-stale'
   | 'modules.inventory.stale'
   | 'modules-inventory-status'
   | 'modules.inventory.status'
+  | 'modules-inventory-tenant_scope'
+  | 'modules.inventory.tenant_scope'
   | 'modules-inventory-title'
   | 'modules.inventory.title'
+  | 'modules-inventory-uninstall'
+  | 'modules.inventory.uninstall'
   | 'modules-policy-error-description'
   | 'modules.policy.error.description'
   | 'modules-policy-error-retry'
@@ -5740,14 +5780,46 @@ export interface AppMessageArgs {
   'modules.inventory.confirm'?: Record<string, never>;
   'modules-inventory-confirming'?: Record<string, never>;
   'modules.inventory.confirming'?: Record<string, never>;
+  'modules-inventory-deactivate'?: Record<string, never>;
+  'modules.inventory.deactivate'?: Record<string, never>;
   'modules-inventory-description'?: Record<string, never>;
   'modules.inventory.description'?: Record<string, never>;
+  'modules-inventory-disable'?: Record<string, never>;
+  'modules.inventory.disable'?: Record<string, never>;
+  'modules-inventory-disabled'?: Record<string, never>;
+  'modules.inventory.disabled'?: Record<string, never>;
   'modules-inventory-empty'?: Record<string, never>;
   'modules.inventory.empty'?: Record<string, never>;
+  'modules-inventory-enable'?: Record<string, never>;
+  'modules.inventory.enable'?: Record<string, never>;
+  'modules-inventory-enabled'?: Record<string, never>;
+  'modules.inventory.enabled'?: Record<string, never>;
+  'modules-inventory-finalize_confirm'?: Record<string, never>;
+  'modules.inventory.finalize_confirm'?: Record<string, never>;
+  'modules-inventory-finalize_review'?: Record<string, never>;
+  'modules.inventory.finalize_review'?: Record<string, never>;
+  'modules-inventory-finalize_warning'?: Record<string, never>;
+  'modules.inventory.finalize_warning'?: Record<string, never>;
+  'modules-inventory-grant_revision'?: Record<string, never>;
+  'modules.inventory.grant_revision'?: Record<string, never>;
+  'modules-inventory-intent'?: Record<string, never>;
+  'modules.inventory.intent'?: Record<string, never>;
+  'modules-inventory-intent_revision'?: Record<string, never>;
+  'modules.inventory.intent_revision'?: Record<string, never>;
   'modules-inventory-loading'?: Record<string, never>;
   'modules.inventory.loading'?: Record<string, never>;
   'modules-inventory-not_rollout'?: Record<string, never>;
   'modules.inventory.not_rollout'?: Record<string, never>;
+  'modules-inventory-operation_confirm'?: Record<string, never>;
+  'modules.inventory.operation_confirm'?: Record<string, never>;
+  'modules-inventory-operation_confirming'?: Record<string, never>;
+  'modules.inventory.operation_confirming'?: Record<string, never>;
+  'modules-inventory-operation_receipt'?: Record<string, never>;
+  'modules.inventory.operation_receipt'?: Record<string, never>;
+  'modules-inventory-operation_warning'?: Record<string, never>;
+  'modules.inventory.operation_warning'?: Record<string, never>;
+  'modules-inventory-platform_scope'?: Record<string, never>;
+  'modules.inventory.platform_scope'?: Record<string, never>;
   'modules-inventory-reason'?: Record<string, never>;
   'modules.inventory.reason'?: Record<string, never>;
   'modules-inventory-receipt'?: Record<string, never>;
@@ -5756,14 +5828,22 @@ export interface AppMessageArgs {
   'modules.inventory.refresh'?: Record<string, never>;
   'modules-inventory-review'?: Record<string, never>;
   'modules.inventory.review'?: Record<string, never>;
+  'modules-inventory-rollback'?: Record<string, never>;
+  'modules.inventory.rollback'?: Record<string, never>;
+  'modules-inventory-rollback_target'?: Record<string, never>;
+  'modules.inventory.rollback_target'?: Record<string, never>;
   'modules-inventory-seconds'?: Record<string, never>;
   'modules.inventory.seconds'?: Record<string, never>;
   'modules-inventory-stale'?: Record<string, never>;
   'modules.inventory.stale'?: Record<string, never>;
   'modules-inventory-status'?: Record<string, never>;
   'modules.inventory.status'?: Record<string, never>;
+  'modules-inventory-tenant_scope'?: Record<string, never>;
+  'modules.inventory.tenant_scope'?: Record<string, never>;
   'modules-inventory-title'?: Record<string, never>;
   'modules.inventory.title'?: Record<string, never>;
+  'modules-inventory-uninstall'?: Record<string, never>;
+  'modules.inventory.uninstall'?: Record<string, never>;
   'modules-policy-error-description'?: Record<string, never>;
   'modules.policy.error.description'?: Record<string, never>;
   'modules-policy-error-retry'?: Record<string, never>;
@@ -9805,14 +9885,46 @@ export interface AppMessages {
   'modules.inventory.confirm': Record<string, never>;
   'modules-inventory-confirming': Record<string, never>;
   'modules.inventory.confirming': Record<string, never>;
+  'modules-inventory-deactivate': Record<string, never>;
+  'modules.inventory.deactivate': Record<string, never>;
   'modules-inventory-description': Record<string, never>;
   'modules.inventory.description': Record<string, never>;
+  'modules-inventory-disable': Record<string, never>;
+  'modules.inventory.disable': Record<string, never>;
+  'modules-inventory-disabled': Record<string, never>;
+  'modules.inventory.disabled': Record<string, never>;
   'modules-inventory-empty': Record<string, never>;
   'modules.inventory.empty': Record<string, never>;
+  'modules-inventory-enable': Record<string, never>;
+  'modules.inventory.enable': Record<string, never>;
+  'modules-inventory-enabled': Record<string, never>;
+  'modules.inventory.enabled': Record<string, never>;
+  'modules-inventory-finalize_confirm': Record<string, never>;
+  'modules.inventory.finalize_confirm': Record<string, never>;
+  'modules-inventory-finalize_review': Record<string, never>;
+  'modules.inventory.finalize_review': Record<string, never>;
+  'modules-inventory-finalize_warning': Record<string, never>;
+  'modules.inventory.finalize_warning': Record<string, never>;
+  'modules-inventory-grant_revision': Record<string, never>;
+  'modules.inventory.grant_revision': Record<string, never>;
+  'modules-inventory-intent': Record<string, never>;
+  'modules.inventory.intent': Record<string, never>;
+  'modules-inventory-intent_revision': Record<string, never>;
+  'modules.inventory.intent_revision': Record<string, never>;
   'modules-inventory-loading': Record<string, never>;
   'modules.inventory.loading': Record<string, never>;
   'modules-inventory-not_rollout': Record<string, never>;
   'modules.inventory.not_rollout': Record<string, never>;
+  'modules-inventory-operation_confirm': Record<string, never>;
+  'modules.inventory.operation_confirm': Record<string, never>;
+  'modules-inventory-operation_confirming': Record<string, never>;
+  'modules.inventory.operation_confirming': Record<string, never>;
+  'modules-inventory-operation_receipt': Record<string, never>;
+  'modules.inventory.operation_receipt': Record<string, never>;
+  'modules-inventory-operation_warning': Record<string, never>;
+  'modules.inventory.operation_warning': Record<string, never>;
+  'modules-inventory-platform_scope': Record<string, never>;
+  'modules.inventory.platform_scope': Record<string, never>;
   'modules-inventory-reason': Record<string, never>;
   'modules.inventory.reason': Record<string, never>;
   'modules-inventory-receipt': Record<string, never>;
@@ -9821,14 +9933,22 @@ export interface AppMessages {
   'modules.inventory.refresh': Record<string, never>;
   'modules-inventory-review': Record<string, never>;
   'modules.inventory.review': Record<string, never>;
+  'modules-inventory-rollback': Record<string, never>;
+  'modules.inventory.rollback': Record<string, never>;
+  'modules-inventory-rollback_target': Record<string, never>;
+  'modules.inventory.rollback_target': Record<string, never>;
   'modules-inventory-seconds': Record<string, never>;
   'modules.inventory.seconds': Record<string, never>;
   'modules-inventory-stale': Record<string, never>;
   'modules.inventory.stale': Record<string, never>;
   'modules-inventory-status': Record<string, never>;
   'modules.inventory.status': Record<string, never>;
+  'modules-inventory-tenant_scope': Record<string, never>;
+  'modules.inventory.tenant_scope': Record<string, never>;
   'modules-inventory-title': Record<string, never>;
   'modules.inventory.title': Record<string, never>;
+  'modules-inventory-uninstall': Record<string, never>;
+  'modules.inventory.uninstall': Record<string, never>;
   'modules-policy-error-description': Record<string, never>;
   'modules.policy.error.description': Record<string, never>;
   'modules-policy-error-retry': Record<string, never>;
