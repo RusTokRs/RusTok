@@ -108,9 +108,7 @@ struct FindingGroup<'a> {
 fn groups(findings: &[Finding], example_limit: usize) -> BTreeMap<GroupKey<'_>, FindingGroup<'_>> {
     let mut result = BTreeMap::<_, FindingGroup<'_>>::new();
     for finding in findings {
-        let group = result
-            .entry(group_key(finding))
-            .or_default();
+        let group = result.entry(group_key(finding)).or_default();
         group.count += 1;
         if group.examples.len() < example_limit {
             group.examples.push(finding);
