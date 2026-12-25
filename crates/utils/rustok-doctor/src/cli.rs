@@ -577,6 +577,38 @@ fn aggregate_findings_storage(scanned: &mut [ScannedFile]) -> Result<Vec<Finding
     Ok(findings)
 }
 
+// Preserve baseline-first report ordering while transferring each owned
+// error into one exactly reserved vector. Only an unadmitted current
+// source invalidates an imported compiler report.
+fn collect_ast_failures(
+    scanned: &mut [ScannedFile],
+) -> Result<(Vec<report::AstParseFailure>, bool), String> {
+    let total = scanned
+        .iter()
+        .map(|file| {
+            usize::from(file.ast_error.is_some()) + usize::from(file.baseline_error.is_some())
+        })
+        .try_fold(0usize, usize::checked_add)
+        .ok_or("report AST failure count exceeds platform capacity")?;
+    let mut failures = Vec::new();
+    failures
+        .try_reserve_exact(total)
+        .map_err(|error| format!("cannot reserve AST report failures: {error}"))?;
+    for file in &mut *scanned {
+        if let Some(failure) = file.baseline_error.take() {
+            failures.push(failure);
+        }
+    }
+    let mut unadmitted_current = false;
+    for file in scanned {
+        if let Some(failure) = file.ast_error.take() {
+            unadmitted_current |= failure.lexical_skipped;
+            failures.push(failure);
+        }
+    }
+    Ok((failures, unadmitted_current))
+}
+
 impl ScannedFile {
     fn accounted_bytes(&self, path: &Path) -> usize {
         // Each finding accounts its initialized slot and owned text.
@@ -1684,8 +1716,6 @@ fn execute(options: Options, stdout: &mut impl Write) -> Result<i32, String> {
     let threads = options
         .threads
         .unwrap_or_else(|| std::thread::available_parallelism().map_or(4, |value| value.get()));
-    let mut baseline_failures = Vec::new();
-    let mut current_failures = Vec::new();
     let staged_manifests = options
         .staged
         .then(|| discovery::staged_manifests(&root, &targets))
@@ -1701,22 +1731,16 @@ fn execute(options: Options, stdout: &mut impl Write) -> Result<i32, String> {
         staged_manifests.as_ref(),
         baseline.as_ref(),
     )?;
+    let (mut ast_failures, unadmitted_current) = collect_ast_failures(&mut scanned)?;
     let mut findings = aggregate_findings_storage(&mut scanned)?;
     for (index, scanned) in scanned.into_iter().enumerate() {
         let ScannedFile {
             findings: items,
             source: content,
-            ast_error,
-            baseline_error,
             existing_findings: existing,
+            ..
         } = scanned;
         existing_findings += existing;
-        if let Some(failure) = baseline_error {
-            baseline_failures.push(failure);
-        }
-        if let Some(failure) = ast_error {
-            current_failures.push(failure);
-        }
         if let Some(content) = content {
             sources.insert(targets[index].path.clone(), content);
         }
@@ -1729,12 +1753,7 @@ fn execute(options: Options, stdout: &mut impl Write) -> Result<i32, String> {
     }
     // A Cargo report cannot be validated for a current source version
     // that was not admitted at all, even in non-gated report mode.
-    let incomplete_compiler_source = cargo_diagnostics.is_some()
-        && current_failures
-            .iter()
-            .any(|failure| failure.lexical_skipped);
-    let mut ast_failures = baseline_failures;
-    ast_failures.extend(current_failures);
+    let incomplete_compiler_source = cargo_diagnostics.is_some() && unadmitted_current;
     if options.security {
         for failure in &mut ast_failures {
             failure.file = security_display_path(&failure.file);
@@ -2084,6 +2103,58 @@ mod scan_worker_tests {
         assert_eq!(causes.values().copied().next(), Some(64));
         assert_eq!(matches.remove_existing(&mut current), 64);
         assert_eq!(current, vec![expected]);
+    }
+
+    #[test]
+    fn ast_failures_preserve_baseline_first_order_and_current_admission_flag() {
+        use super::{ScannedFile, collect_ast_failures, report};
+        let failure = |file: &str, baseline, lexical_skipped| report::AstParseFailure {
+            file: file.to_owned(),
+            baseline,
+            lexical_skipped,
+            message: "failed".to_owned(),
+        };
+        let file = |baseline_error, ast_error| ScannedFile {
+            findings: Vec::new(),
+            source: None,
+            ast_error,
+            baseline_error,
+            existing_findings: 0,
+        };
+        let mut scanned = [
+            file(
+                Some(failure("a.rs", true, true)),
+                Some(failure("a.rs", false, false)),
+            ),
+            file(None, Some(failure("b.rs", false, false))),
+            file(Some(failure("c.rs", true, false)), None),
+        ];
+        let (errors, unadmitted_current) = collect_ast_failures(&mut scanned).unwrap();
+        assert!(!unadmitted_current);
+        assert_eq!(errors.len(), 4);
+        let order: Vec<_> = errors
+            .iter()
+            .map(|error| (error.file.as_str(), error.baseline))
+            .collect();
+        assert_eq!(order[0], ("a.rs", true));
+        assert_eq!(order[1], ("c.rs", true));
+        assert_eq!(order[2], ("a.rs", false));
+        assert_eq!(order[3], ("b.rs", false));
+        assert_eq!(
+            errors.capacity(),
+            Vec::<report::AstParseFailure>::with_capacity(4).capacity()
+        );
+        let all_transferred = scanned
+            .iter()
+            .all(|file| file.baseline_error.is_none() && file.ast_error.is_none());
+        assert!(all_transferred);
+
+        let mut current = [file(None, Some(failure("d.rs", false, true)))];
+        let (_, unadmitted_current) = collect_ast_failures(&mut current).unwrap();
+        assert!(unadmitted_current);
+        let (empty, unadmitted_current) = collect_ast_failures(&mut current).unwrap();
+        assert!(empty.is_empty());
+        assert!(!unadmitted_current);
     }
 
     #[test]
