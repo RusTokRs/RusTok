@@ -1124,14 +1124,14 @@ fn size_limit(limit: u64) -> String {
 // Reject non-regular inputs before opening them, then validate the opened
 // handle as well. This is a file-type preflight, not a filesystem lock.
 // Following explicit paths to regular files retains existing semantics.
-fn open_working_source(path: &Path) -> io::Result<(fs::File, fs::Metadata)> {
+pub(crate) fn open_regular_file(path: &Path, kind: &str) -> io::Result<(fs::File, fs::Metadata)> {
     let regular = |metadata: fs::Metadata| {
         if metadata.is_file() {
             Ok(metadata)
         } else {
             Err(io::Error::new(
                 ErrorKind::InvalidInput,
-                "expected a regular source file",
+                format!("expected a regular {kind} file"),
             ))
         }
     };
@@ -1144,7 +1144,7 @@ fn open_working_source(path: &Path) -> io::Result<(fs::File, fs::Metadata)> {
 // Keep filesystem errors typed throughout admission and convert once at the
 // SourceReader's existing operator-report boundary.
 fn read_working_bounded(path: &Path, limit: u64) -> io::Result<Admission<Vec<u8>>> {
-    let (file, metadata) = open_working_source(path)?;
+    let (file, metadata) = open_regular_file(path, "source")?;
     if metadata.len() > limit {
         return Ok(Admission::Skipped(size_limit(limit)));
     }
@@ -1236,7 +1236,7 @@ impl<'a> SourceReader<'a> {
         let result = if let Some(blob) = &target.blob {
             self.read_blob(blob, consume)
         } else {
-            open_working_source(&self.root.join(&target.path))
+            open_regular_file(&self.root.join(&target.path), "source")
                 .and_then(|(file, _)| consume(&mut BufReader::new(file)))
                 .map_err(|error| error.to_string())
         };

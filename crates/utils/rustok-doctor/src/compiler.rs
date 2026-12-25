@@ -1,7 +1,7 @@
 use crate::catalog::{Rule, rule::*};
 
 use std::collections::BTreeMap;
-use std::fs::{self, File};
+use std::fs;
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 
@@ -437,11 +437,9 @@ impl CargoDiagnostics {
         targets: &[Target],
         limits: ImportLimits,
     ) -> Result<Self, String> {
-        let input = File::open(path).map_err(|error| format!("{}: {error}", path.display()))?;
-        let metadata = input
-            .metadata()
+        let (input, metadata) = crate::discovery::open_regular_file(path, "Cargo diagnostics")
             .map_err(|error| format!("{}: {error}", path.display()))?;
-        if metadata.is_file() && metadata.len() > limits.capture_bytes as u64 {
+        if metadata.len() > limits.capture_bytes as u64 {
             return Err(format!(
                 "{}: Cargo capture exceeds {} byte limit",
                 path.display(),
@@ -718,6 +716,34 @@ mod tests {
 
     fn unused_option_call_span(span: &Span) -> bool {
         checked_unused_option_call_span(span).unwrap_or_else(|error| panic!("{error}"))
+    }
+
+    #[test]
+    fn cargo_import_requires_regular_capture_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let path = root.join("capture.jsonl");
+        fs::write(&path, br#"{"reason":"build-finished","success":true}"#).unwrap();
+        let admitted = CargoDiagnostics::read(root, &path, &[]).unwrap();
+        assert!(admitted.build_succeeded);
+
+        let directory = root.join("directory");
+        fs::create_dir(&directory).unwrap();
+        let error = CargoDiagnostics::read(root, &directory, &[]).err().unwrap();
+        assert!(error.contains("expected a regular Cargo diagnostics file"));
+
+        #[cfg(unix)]
+        {
+            let alias = root.join("alias.jsonl");
+            std::os::unix::fs::symlink(&path, &alias).unwrap();
+            let admitted = CargoDiagnostics::read(root, &alias, &[]).unwrap();
+            assert!(admitted.build_succeeded);
+
+            let socket = root.join("socket.jsonl");
+            let _listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+            let error = CargoDiagnostics::read(root, &socket, &[]).err().unwrap();
+            assert!(error.contains("expected a regular Cargo diagnostics file"));
+        }
     }
 
     #[test]
