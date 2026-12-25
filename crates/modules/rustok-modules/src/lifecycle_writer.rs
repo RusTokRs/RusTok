@@ -3402,7 +3402,7 @@ mod tests {
             );
             assert_eq!(
                 updated.settings["limits"][1].as_f64(),
-                Some(-9223372036854774784.0)
+                Some(-((i64::MAX - 1023) as f64))
             );
             assert_eq!(
                 writer.settings(tenant_id, "forum").await.unwrap(),
