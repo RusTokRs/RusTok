@@ -182,7 +182,9 @@ fn assert_join_owner_control(path: &Path, source: &str, method: &str) {
         .find_map(|item| match item {
             syn::Item::Fn(function) if function.sig.ident == method => Some(function.span()),
             syn::Item::Impl(item) => item.items.iter().find_map(|item| match item {
-                syn::ImplItem::Fn(function) if function.sig.ident == method => Some(function.span()),
+                syn::ImplItem::Fn(function) if function.sig.ident == method => {
+                    Some(function.span())
+                }
                 _ => None,
             }),
             _ => None,
