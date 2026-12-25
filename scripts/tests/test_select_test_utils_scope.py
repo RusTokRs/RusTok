@@ -136,6 +136,18 @@ class ScopeTests(unittest.TestCase):
             "scripts/verify/verify-forum-moderation-terminal-concurrency-postgres.mjs",
         ], None, None), {"forum-moderation-postgres"})
 
+    def test_dedicated_browser_and_registry_source_checks_do_not_build_rust(self):
+        paths = [
+            "scripts/verify/verify-forum-category-taxonomy-browser-evidence.mjs",
+            "scripts/verify/verify-forum-category-taxonomy-browser-evidence.test.mjs",
+            ".github/workflows/forum-category-taxonomy-browser-evidence.yml",
+            "scripts/verify/verify-translation-surface-registry.mjs",
+            "scripts/verify/verify-translation-surface-registry.test.mjs",
+            ".github/workflows/forum-taxonomy-category-translation-owner.yml",
+        ]
+        self.assertEqual(scope.select(paths, None, None), set())
+        self.assertEqual(scope.select(["modules.toml"], None, None), scope.ALL)
+
     def test_mixed_owner_tests_take_union(self):
         paths = [
             "crates/modules/rustok-blog/tests/widgets.rs",

@@ -1081,7 +1081,27 @@ receipt and actual exact editing PID in the PostgreSQL blocker graph before
 releasing the edit. Keep the stale revision conflict, untouched visibility,
 counter, solution and tenant event assertions, plus exact translation lock
 checks. The two additional real PostgreSQL targets are run in the existing
-single scoped Cargo invocation. Runtime evidence pending.
+single scoped Cargo invocation. Exact `3b45a06`
+[51689617708](https://github.com/RusTokRs/RusTok/actions/runs/51689617708)
+passed 18/18, including actual revision and terminal concurrency cases, with
+five unrelated scoped jobs skipped.
+
+### Background source verification and current main
+
+The additional Forum browser-evidence guard referenced a retired direct
+Taxonomy reader in the tree service; verify the current Forum-owned
+scoped read port and Distribution-native strict Taxonomy implementation
+instead, retaining the original locale/placement, no-leakage and manual
+mounted evidence checks. The global Translation surface inventory is not
+the selected default build: validate owner identity across the checked-in
+default, Content, Digital Case and manual extended Marketplace compositions.
+Keep duplicate/conflicting owner identity and malformed declarations
+fail-closed. No distribution manifest, ownership record or runtime provider
+changes; specifically Marketplace is not added to Core/Content. Their
+dedicated source workflows retain the separate checks. The Taxonomy
+formatting issue was on the merge checkout, and current main already
+contains the formatted implementation. Synchronize current main into the
+PR before integration; no direct main write.
 
 ## Verification
 

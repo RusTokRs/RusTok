@@ -218,6 +218,17 @@ def path_scope(path, read_before, read_after):
     if path in (SELECTOR, SELECTOR_TEST, "crates/utils/rustok-test-utils/docs/implementation-plan.md"):
         return set()
     if path in (
+        "scripts/verify/verify-forum-category-taxonomy-browser-evidence.mjs",
+        "scripts/verify/verify-forum-category-taxonomy-browser-evidence.test.mjs",
+        ".github/workflows/forum-category-taxonomy-browser-evidence.yml",
+        "scripts/verify/verify-translation-surface-registry.mjs",
+        "scripts/verify/verify-translation-surface-registry.test.mjs",
+        ".github/workflows/forum-taxonomy-category-translation-owner.yml",
+    ):
+        # Dedicated lightweight source/Playwright-list workflows verify these
+        # paths. They do not alter Rust, runtime manifests or migration history.
+        return set()
+    if path in (
         "crates/modules/rustok-distribution/tests/forum_moderation_lost_response_postgres.rs",
         "crates/modules/rustok-moderation/docs/forum-lost-response-postgres-contract.md",
         "scripts/verify/verify-forum-moderation-lost-response-postgres.mjs",

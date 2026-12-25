@@ -11,6 +11,11 @@ on:
       - "docs/modules/translation-surfaces.json"
       - "scripts/verify/verify-forum-taxonomy-category-translation-owner.mjs"
       - "scripts/verify/verify-translation-surface-registry.mjs"
+      - "scripts/verify/verify-translation-surface-registry.test.mjs"
+      - "modules.toml"
+      - "modules.content.toml"
+      - "modules.digital-case.toml"
+      - "modules.marketplace.toml"
       - ".github/workflows/forum-taxonomy-category-translation-owner.yml"
 
 permissions:
@@ -41,7 +46,9 @@ jobs:
           test "$actual" = "$expected"
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
       - name: Verify global Translation surface registry
-        run: node scripts/verify/verify-translation-surface-registry.mjs
+        run: |
+          node scripts/verify/verify-translation-surface-registry.mjs
+          node --test scripts/verify/verify-translation-surface-registry.test.mjs
       - name: Verify Forum Category canonical Translation owner
         run: node scripts/verify/verify-forum-taxonomy-category-translation-owner.mjs
       - name: Check patch whitespace
