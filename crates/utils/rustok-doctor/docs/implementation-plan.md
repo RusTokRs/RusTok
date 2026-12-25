@@ -4402,10 +4402,21 @@ a new path for every repeated build-target diagnostic. Preserve
 conflicting span verification and the separate expanded finding
 and alias-cache budgets. This is accounting, not a hard RSS cap.
 
-Focused regression controls exercise two observations in one file
-(including a duplicate), exact and one-byte-below admission, and
-two distinct file groups, plus the existing import budgets and
-CLI integration. Exact-revision CI evidence is pending.
+**Verification:** Initial [run 51707930858](https://github.com/RusTokRs/RusTok/actions/runs/51707930858)
+on `a5cda0915767214c536d2685c821980dae812c6f` stopped at Doctor
+formatting (one test-binding line needed wrapping); no tests ran.
+After that formatting-only correction, [run 51708234199](https://github.com/RusTokRs/RusTok/actions/runs/51708234199)
+(job 159845823558) on `99dcb71fb329018de8e933b2d843aa3c654c0860`
+passed Doctor formatting and exactly three tests with zero failures:
+`compiler::tests::cargo_import_budgets_unique_evidence_without_losing_conflicts`,
+`compiler::tests::cargo_import_accounts_for_retained_file_groups_once`,
+and `cargo_diagnostics_join_selected_sources_and_existing_reports`.
+The new regression covers two observations in one file (including a
+duplicate), exact and one-byte-below admission, and two distinct files.
+The specific test commands took approximately 22 seconds including
+compilation. Repository Ruleset Contract and automatic Rust Formatting
+passed. No full package/workspace suite, Clippy, local build or external
+analyzer was run.
 
 ### Verified state
 
