@@ -5214,6 +5214,32 @@ Automatic Rust Formatting and Repository Ruleset Contract passed.
 No full package/workspace tests, Clippy, local build or external analyzer
 was manually initiated.
 
+### D09: borrow working Git diff selections — 2026-12-25
+
+Input main `a5308d2d763bbfa7ca6d926348b3b607169345db`.
+Working-tree selectors and unmerged-path checks now borrow Git record
+paths until retention, like baseline tree and staged index selection.
+The name-status decoder no longer clones the old path for non-renames.
+Only admitted selected paths, manifest paths and old/current pairs
+are copied; rename and reintroduced untracked path associations, NUL
+framing, selection order and existing budget accounting are unchanged.
+No measured RSS or throughput improvement is claimed.
+
+**Verification:** [Doctor Focused Tests run 51785039532](https://github.com/RusTokRs/RusTok/actions/runs/51785039532)
+(job 160093137496) on `2cc26c5cf30c0eace50e34ff5b98a54e5aa4c7ad`
+tested the change from `4dde7ad003641b2478520fb76993ea8f80e7888b` after a
+test-formatting correction. Doctor formatting and exactly three tests
+passed with zero failures:
+`discovery::tests::working_diff_paths_borrow_rename_fields_and_reject_missing_path`,
+`targeted_baseline_uses_the_old_manifest_for_literal_renamed_paths`,
+and `baseline_skips_unused_history_without_losing_untracked_predecessors`.
+The unit fixture verifies Unix pointer identity for both rename names,
+normal change framing and missing-field rejection; the CLI controls
+preserve literal rename and reintroduced untracked predecessor behavior.
+Test commands took about 21 seconds including compilation. Automatic Rust
+Formatting and Repository Ruleset Contract passed. No full package/workspace
+tests, Clippy, local build or external analyzer was manually initiated.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.
