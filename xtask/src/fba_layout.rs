@@ -403,6 +403,35 @@ fn flex_source_is_ddl_only(tokens: proc_macro2::TokenStream, allow_ddl: bool) ->
     true
 }
 
+/// A source file can opt into test-only Rust compilation with the exact inner
+/// attribute `#![cfg(test)]`. Unlike a directory name or an outer item
+/// attribute, that protects the entire file even if it is referenced elsewhere.
+/// Do not accept `cfg_attr`, compound conditions, or a serving-profile alias.
+fn rust_source_is_test_only(tokens: &proc_macro2::TokenStream) -> bool {
+    use proc_macro2::{Delimiter, TokenTree};
+    let mut tokens = tokens.clone().into_iter();
+    let (Some(TokenTree::Punct(hash)), Some(TokenTree::Punct(bang)), Some(TokenTree::Group(attr))) =
+        (tokens.next(), tokens.next(), tokens.next())
+    else {
+        return false;
+    };
+    if hash.as_char() != '#' || bang.as_char() != '!' || attr.delimiter() != Delimiter::Bracket {
+        return false;
+    }
+    let mut attr = attr.stream().into_iter();
+    let (Some(TokenTree::Ident(cfg)), Some(TokenTree::Group(condition))) =
+        (attr.next(), attr.next())
+    else {
+        return false;
+    };
+    if cfg != "cfg" || condition.delimiter() != Delimiter::Parenthesis || attr.next().is_some() {
+        return false;
+    }
+    let mut condition = condition.stream().into_iter();
+    matches!(condition.next(), Some(TokenTree::Ident(test)) if test == "test")
+        && condition.next().is_none()
+}
+
 fn verify_historical_flex_source(root: &Path, migration: &str) -> Result<()> {
     let approved = root.join("src/migrations").join(migration);
     ensure!(
@@ -428,7 +457,8 @@ fn verify_historical_flex_source(root: &Path, migration: &str) -> Result<()> {
                     anyhow::anyhow!("Cannot tokenize {}: {error}", path.display())
                 })?;
                 ensure!(
-                    flex_source_is_ddl_only(tokens, path == approved),
+                    rust_source_is_test_only(&tokens)
+                        || flex_source_is_ddl_only(tokens, path == approved),
                     "Historical Flex migration dependency is used outside the approved DDL boundary in {}; bind the public contract instead",
                     path.display()
                 );
@@ -845,6 +875,31 @@ server = ["flex/migrations"]
                 .unwrap(),
             false
         ));
+    }
+
+    #[test]
+    fn exact_inner_test_cfg_does_not_admit_serving_flex_references() {
+        let fixture = "#![cfg(test)] use flex::FlexVersionedSchemaReadService;";
+        assert!(rust_source_is_test_only(&fixture.parse().unwrap()));
+        for serving in [
+            "#[cfg(test)] use flex::FlexVersionedSchemaReadService; fn f() { flex::attached(); }",
+            "#![cfg(any(test, feature = \"server\"))] use flex::AttachedEntityRef;",
+            "#![cfg_attr(test, cfg(test))] use flex::AttachedEntityRef;",
+            "#![cfg(not(test))] use flex::AttachedEntityRef;",
+            "// #![cfg(test)]\n use flex::AttachedEntityRef;",
+            "const C: &str = \"#![cfg(test)]\"; use flex::AttachedEntityRef;",
+        ] {
+            let tokens = serving.parse().unwrap();
+            assert!(!rust_source_is_test_only(&tokens), "{serving}");
+            assert!(!flex_source_is_ddl_only(tokens, false), "{serving}");
+        }
+        let product = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../crates/modules/rustok-product");
+        verify_historical_flex_source(
+            &product,
+            historical_flex_donor_migration("rustok-product").unwrap(),
+        )
+        .unwrap();
     }
 
     #[test]

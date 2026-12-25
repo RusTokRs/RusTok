@@ -873,7 +873,11 @@ base `40f0b56582` plus its worktree, the same 39 checks report **35 pass and
 four first blockers** (Product, Search, Social Graph and Workflow). The Search
 native split on base `3f88016b46` plus its worktree now reports **36/39 pass**;
 remaining first blockers are Product, Social Graph and the separate Workflow
-owner. The three Search native traits (`SearchProjectionSource`,
+owner. The Product false positive from its path-linked `#[cfg(test)]` Flex
+fixture is now correctly classified by the exact compile-enforced inner
+`#![cfg(test)]` file attribute; 8 xtask guard tests and Product `--tests`
+check passed. The next genuine Product lint error is its standalone Events
+runtime dependency; the production DDL-only rule is unchanged. The three Search native traits (`SearchProjectionSource`,
 `SearchConsistencyReadPort`, `SearchProjectionSourceFactory`) are reclassified
 out of the portable package rather than deleted: 154 public traits remain in
 the 39 ports packages, with these three in the native bridge.
