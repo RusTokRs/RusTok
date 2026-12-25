@@ -349,7 +349,7 @@ mod tests {
 
     #[test]
     fn host_mac_keys_are_stable_and_purpose_separated() {
-        let fixture = rustok_test_utils::jwt::JwtKeyringFixture::generate().unwrap();
+        let fixture = crate::jwt_fixture::JwtKeyringFixture::generate().unwrap();
         let config = crate::build_auth_config_from_document(
             "test-secret-at-least-thirty-two-bytes".to_string(),
             900,
@@ -434,7 +434,7 @@ mod tests {
 
     #[test]
     fn refresh_retry_derivation_is_stable_and_session_scoped() {
-        let fixture = rustok_test_utils::jwt::JwtKeyringFixture::generate().unwrap();
+        let fixture = crate::jwt_fixture::JwtKeyringFixture::generate().unwrap();
         let config = crate::build_auth_config_from_document(
             "test-secret-at-least-thirty-two-bytes".to_string(),
             900,
@@ -521,8 +521,8 @@ mod tests {
 
     #[test]
     fn invalid_root_fails_closed_for_every_mac_purpose() {
-        let fixture = rustok_test_utils::jwt::JwtKeyringFixture::generate().unwrap();
-        let pair = rustok_test_utils::jwt::RsaKeyPairFixture::generate().unwrap();
+        let fixture = crate::jwt_fixture::JwtKeyringFixture::generate().unwrap();
+        let pair = crate::jwt_fixture::RsaKeyPairFixture::generate().unwrap();
         for root in ["short", pair.public_pem(), pair.private_pem()] {
             let config = AuthConfig::from_test_document_unvalidated(
                 root.to_string(),

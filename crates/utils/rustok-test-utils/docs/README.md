@@ -84,22 +84,16 @@ defaults on this same package. In that profile a non-transactional event
 transport is rejected by the canonical writer; no in-memory publication is
 accepted as transactional proof. The scoped CI verifies both profiles.
 
-The opt-in `jwt` feature provides `jwt::JwtKeyringFixture::generate()` for
-four independent in-memory RSA-2048 key pairs and
-`jwt::RsaKeyPairFixture::generate()` for additional rotation keys. Serialize
-a complete generation-bearing document with `fixture.document(generation)`
-and pass it to the Auth-owned document builder. Use
-`fixture.document_with_access(generation, kid, pair, history)` to rotate the
-access ring while keeping the other three purpose identities fixed. Generate a new fixture per
-isolated security store; retain the fixture only when testing restart,
-replication, or rotation within the same store. The helper does not provision
-the MAC root, call OpenSSL as an external process, or write private keys.
-It uses the same locked AWS-LC backend and PEM codec already present in the
-workspace. The opt-in JWT library checks passed in the
-[scoped CI run](https://github.com/RusTokRs/RusTok/actions/runs/51527714532)
-on `b2bda88` along with the shared default, Axum and both mounted consumer
-profiles.
-
+The opt-in `jwt` feature provides `jwt::RsaKeyPairFixture::generate()` for
+fresh RSA-2048 PEM pairs. It returns a redacted `KeyGenerationError` rather
+than leaking a backend error or key bytes. Each consumer chooses its own
+purpose/key identities, document format and rotation policy, with no fixed
+purpose count or module-owned JSON in the utility. The caller can read the
+public/private PEM only as explicit test material. Generate a fresh pair
+per independent key identity; reuse a pair only for the same fixture identity.
+No MAC-root provisioning, process invocation, implicit signing or key storage.
+The Auth owner's four-purpose configuration has moved to its own private
+test support, not a public utility API.
 
 ## Recipe for fixture-local port expectations
 

@@ -22,7 +22,8 @@ and schema assertions, event-bus/transport doubles, fixtures, identity
 helpers, and common assertions. It is used by the server and multiple domain
 modules and must remain confined to test dependencies; it owns no production
 runtime or domain behavior.
-The opt-in JWT module creates in-memory keyring fixtures. Auth owns
+The opt-in JWT module generates fresh caller-selected in-memory RSA key
+material; each consumer owns purpose identities, document assembly and
 validation. [Translation](../src/translation.rs) already provides reusable
 cursor replay and trimmed text boundary checks. Keep those checks with
 their existing consumers.
@@ -1232,15 +1233,41 @@ guard (including six focused Python tests), remediation diff/dependency
 guard, workflow YAML/Python/shell syntax and diff checks passed. Local Rust
 runtime suites were not run by request.
 
-Remaining extension work: the opt-in JWT helper currently also constructs
-the platform's four-purpose keyring document. Generalize key material and
-caller-specified purpose/document composition without breaking the Auth and
-host tests; do not add new owner-specific templates to this utility.
-The existing shared Translation target provider is a public, owner-neutral
+The owner-specific JWT composition cutover is tracked in the next section.
+Do not add new owner-specific templates to this utility. The existing shared
+Translation target provider is a public, owner-neutral
 platform contract, not a Translation runtime dependency. The registered
 platform Events contract is sealed; generic test helpers do not imply that
 arbitrary third-party events can bypass platform registration. Registry
 publication of the SDK packages is separate from Git-dependency consumption.
+
+## Owner-neutral key material (2026-12-25)
+
+- [x] Remove the fixed four-purpose JWT fixture, named access-rotation API
+  and Auth document-shaped ring encoding from the public test utility.
+  Expose only fresh RSA PEM pairs and a redacted fixture-generation error.
+- [x] Keep one Auth-owned test-only keyring composition in its own support
+  source. Auth unit tests and host adapter/native fixture tests include that
+  owner source only in test builds. Preserve document shape and all existing
+  rotation/validation scenarios without introducing a production dependency
+  or a compatibility alias in the utility.
+- [x] Prove the reusable generator with fresh independent pairs and a public
+  third-party integration case selecting arbitrary purposes and its own
+  document shape. Move the existing four-purpose and rotation assertions to
+  Auth and require its real document builder to admit both generations.
+- [x] Update live API/README contracts, verify all repository call sites
+  are cut over, and add scoped public/owner CI checks.
+- [ ] Record exact public key-material, Auth fixture and existing focused
+  authentication contracts from GitHub Actions. Host runtime and heavyweight
+  native integration suites are separate admission evidence; the shared
+  owner test source is compiled by the Auth fixture, and host test paths are
+  checked statically.
+
+Base `b25dcb70a5e150a3949b574a404d911a96437b3c`: pinned rustfmt,
+locked metadata, dependency guard, owner test-import path checks, no shared
+fixed-purpose symbols or remaining legacy imports, workflow YAML/Python/shell
+syntax, remediation diff/dependency guard and diff checks passed. Runtime Rust
+tests are run only through the scoped CI workflow.
 
 ## Verification
 

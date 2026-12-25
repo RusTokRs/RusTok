@@ -299,7 +299,7 @@ mod tests {
             serde_json::json!({ "accessJwtSigningStatus": null })
         );
 
-        let fixture = rustok_test_utils::jwt::JwtKeyringFixture::generate().unwrap();
+        let fixture = crate::auth_jwt_fixture::JwtKeyringFixture::generate().unwrap();
         let (_, auth) = rustok_auth::build_auth_config_from_document(
             "test-only-independently-provisioned-auth-root".into(),
             900,

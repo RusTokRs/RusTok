@@ -107,10 +107,12 @@
 - `fixtures`: Builder patterns for shared identity and tenancy values.
   - `UserFixture`: Creates test users (`admin`, `super_admin`, `customer`, `manager`).
   - `TenantFixture`: Creates multi-tenant workspace records.
-- `jwt` (opt-in feature): Fresh RSA key pairs and complete JWT keyring document fixtures.
-  - `JwtKeyringFixture::generate()` / `document(generation)` / `document_with_access(generation, kid, pair, history)`
-  - `RsaKeyPairFixture::generate()` / `ring(kid)` / `public_pem()` / `private_pem()` (test material only)
-  - No embedded private keys, global signer cache, production wiring or external executable.
+- `jwt` (opt-in feature): Fresh owner-neutral RSA-2048 PEM key material.
+  - `RsaKeyPairFixture::generate() -> Result<Self, KeyGenerationError>`,
+    `public_pem()` and `private_pem()` (test material only).
+  - The consumer chooses purpose identities, key IDs, document encoding and
+    rotation expectations. No fixed ring schema, embedded private keys,
+    global signer cache, production wiring or external executable.
 - `translation`: Shared change-feed conformance assertions for seeded, quiescent provider fixtures.
   - `assert_change_cursor_replay(provider, context)` checks page bounds, provider identity, ordered replay, and durable terminal checkpoints.
   - Owner-specific tests still stage real concurrent transactions and check that late commits are delivered.

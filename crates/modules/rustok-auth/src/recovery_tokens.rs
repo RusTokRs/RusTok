@@ -212,8 +212,8 @@ pub fn decode_bound_email_verification_token(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::jwt_fixture::JwtKeyringFixture;
     use chrono::Duration;
-    use rustok_test_utils::jwt::JwtKeyringFixture;
 
     fn config() -> AuthConfig {
         let fixture = JwtKeyringFixture::generate().unwrap();

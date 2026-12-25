@@ -54,6 +54,10 @@ pub mod worker_context;
 #[cfg(test)]
 mod contract_tests;
 
+#[cfg(test)]
+#[path = "../tests/support/jwt_keyring.rs"]
+mod jwt_fixture;
+
 /// Maximum direct-session lineage lifetime, measured from its original birth.
 pub const SESSION_ABSOLUTE_LIFETIME_DAYS: i64 = 90;
 

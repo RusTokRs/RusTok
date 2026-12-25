@@ -576,8 +576,8 @@ mod tests {
 
     #[test]
     fn retirement_cutoff_is_exclusive() {
-        let fixture = rustok_test_utils::jwt::JwtKeyringFixture::generate().unwrap();
-        let old = rustok_test_utils::jwt::RsaKeyPairFixture::generate().unwrap();
+        let fixture = crate::jwt_fixture::JwtKeyringFixture::generate().unwrap();
+        let old = crate::jwt_fixture::RsaKeyPairFixture::generate().unwrap();
         let doc =
             fixture.document_with_access(1, "next", &fixture.access, Some(("old", &old, 200)));
         let config = crate::build_auth_config_from_document(
@@ -607,7 +607,7 @@ mod tests {
 
     #[test]
     fn rsa_identity_uses_canonical_modulus_not_pem_formatting() {
-        let pair = rustok_test_utils::jwt::RsaKeyPairFixture::generate().unwrap();
+        let pair = crate::jwt_fixture::RsaKeyPairFixture::generate().unwrap();
         let padded = format!(" \n{}\n", pair.public_pem());
         assert_eq!(
             rsa_identity(&verification_key(pair.public_pem()).unwrap()).unwrap(),

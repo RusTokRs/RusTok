@@ -1038,7 +1038,7 @@ pub(crate) fn validate_jwt_key_pair(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rustok_test_utils::jwt::{JwtKeyringFixture, RsaKeyPairFixture};
+    use crate::jwt_fixture::{JwtKeyringFixture, RsaKeyPairFixture};
 
     fn rsa_config(root: String, fixture: &JwtKeyringFixture) -> AuthConfig {
         build_auth_config_from_document(
@@ -1435,7 +1435,7 @@ mod tests {
         use rustok_core::UserRole;
         use uuid::Uuid;
 
-        let fixture = rustok_test_utils::jwt::JwtKeyringFixture::generate().unwrap();
+        let fixture = crate::jwt_fixture::JwtKeyringFixture::generate().unwrap();
         let document = fixture.document(1);
         let (generation, config) = build_auth_config_from_document(
             secret(),

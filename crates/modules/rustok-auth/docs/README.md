@@ -404,6 +404,14 @@ Source regressions unrun.
 
 ## JWT keyring and rotation
 
+Auth's private [keyring fixture](../tests/support/jwt_keyring.rs) composes the
+four-purpose document from fresh RSA pairs provided by the public generic
+test utility. The host includes the same test-only source for its adapter
+fixtures. No Auth-purpose names, ring schema or configuration validation
+belong in the public test utility. The production document builder remains
+the authority; no fixture code is compiled into production.
+
+
 Auth uses four independent rings: access (direct and OAuth), password reset,
 email verification, and invite. Each has one active key and bounded verification
 history. Special JWTs require a purpose-specific `typ` and `kid`; access retains

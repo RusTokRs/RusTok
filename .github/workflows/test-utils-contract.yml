@@ -254,7 +254,7 @@ jobs:
         run: cargo test --locked -p rustok-test-utils --doc
       - name: JWT feature isolation
         if: matrix.profile == 'shared'
-        run: cargo test --locked -p rustok-test-utils --no-default-features --features jwt --lib
+        run: cargo test --locked -p rustok-test-utils --no-default-features --features jwt --lib --test key_material
       - name: Bounded Axum adapter
         if: matrix.profile == 'shared'
         run: cargo test --locked -p rustok-test-utils --no-default-features --features axum --test response

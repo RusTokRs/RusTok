@@ -2,6 +2,10 @@
 
 use std::{env, error::Error, future::Future, net::SocketAddr, path::Path, time::Duration};
 
+#[path = "../../../crates/modules/rustok-auth/tests/support/jwt_keyring.rs"]
+mod auth_jwt_fixture;
+use auth_jwt_fixture::JwtKeyringFixture;
+
 use rustok_api::{PortActor, PortContext};
 use rustok_events::{
     ContractEventEnvelope, ContractEventPayload, DomainEvent, EventEnvelope,
@@ -20,7 +24,6 @@ use rustok_product_ports::{
 };
 use rustok_server::modules::{ManifestManager, build_registry};
 use rustok_test_utils::{
-    jwt::JwtKeyringFixture,
     postgres_fixture::{PostgresChild, PostgresDatabase, with_postgres_databases},
     unique_postgres_database_name,
 };

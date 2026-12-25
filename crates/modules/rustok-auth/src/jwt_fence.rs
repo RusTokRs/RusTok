@@ -1211,14 +1211,14 @@ mod tests {
     pub(super) const ROOT: &str = "stable-host-root-for-fence-tests-only-32bytes";
     #[test]
     fn fence_mac_rejects_invalid_independent_root() {
-        let pair = rustok_test_utils::jwt::RsaKeyPairFixture::generate().unwrap();
+        let pair = crate::jwt_fixture::RsaKeyPairFixture::generate().unwrap();
         for root in ["short", pair.public_pem(), pair.private_pem()] {
             assert!(FenceMac::new(root).is_err());
         }
         assert!(FenceMac::new(ROOT).is_ok());
     }
 
-    use rustok_test_utils::jwt::{JwtKeyringFixture, RsaKeyPairFixture};
+    use crate::jwt_fixture::{JwtKeyringFixture, RsaKeyPairFixture};
 
     /// Fresh key identities per isolated ledger, reused only within that test.
     pub(super) struct FenceKeys {

@@ -10,7 +10,7 @@ For full public interface and operational contract definitions, see [CRATE_API.m
 
 - Provide reusable test database setup helpers.
 - Provide shared platform identity/tenant fixture values; each consumer owns its domain fixtures.
-- Generate isolated RSA JWT keyring fixtures under the opt-in `jwt` feature,
+- Generate isolated RSA JWT key material under the opt-in `jwt` feature,
   without embedded private keys or a production runtime dependency.
 - Provide mock event infrastructure and common test helpers.
 - Keep cross-module test scaffolding out of production crates.
@@ -53,7 +53,8 @@ fluent-syntax = { path = "../RusTok/crates/utils/fluent-syntax-vendored" }
 
 The consumer provides its own migration, typed requests, port adapter and
 expected results. No stock module needs to be enabled. Add `axum` or `jwt`
-only when the corresponding public platform contract is needed. The mock
+only when the corresponding adapter or RSA fixture material is needed.
+The caller defines its own key purposes and document format. The mock
 transaction fallback is a test-only compatibility choice, not commit proof.
 This external-project SDK checkout recipe is distinct from publishing separate
 registry packages. The two locale patches are foundation dependencies, not
