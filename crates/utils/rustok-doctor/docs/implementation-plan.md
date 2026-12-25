@@ -6059,6 +6059,29 @@ were cancelled. Concurrent owner changes were retained. No full
 package/workspace tests, Clippy, local build or external analyzer
 was manually initiated.
 
+### D09: reduce crate resolution temporary allocations — 2026-12-25
+
+Input main `5ee28714272627ef5559ed8115549ddb25d77179`.
+Compare the optional rustok- prefix by borrowing package name text,
+hold the first ten matching paths in fixed-size stack storage, and
+append their displayed values directly to the ambiguity message.
+Preserve exact/prefixed match precedence, sorted examples, exact
+omitted count and missing-name errors. No measured RSS or throughput
+improvement is claimed.
+
+**Verification:** [Doctor Focused Tests run 51821921142](https://github.com/RusTokRs/RusTok/actions/runs/51821921142)
+(job 160210639095) on `ed750562faaa893f6fa8928a7211931fd6b0fcf2`
+passed Doctor formatting and exactly three tests with zero failures:
+`discovery::tests::crate_resolution_limits_ambiguity_examples_and_preserves_exact_priority`,
+`ambiguous_crate_selection_reports_only_ten_examples`, and
+`standalone_crate_inventory_preserves_directory_and_manifest_selection`.
+The extended unit control checks exactly ten examples without an omitted
+suffix, Unicode names and nested rustok- prefixes. CLI ambiguity and
+standalone inventory controls pass. Test commands took about 24 seconds
+including compilation. Automatic workspace Rust Formatting and Repository
+Ruleset Contract were cancelled. No full package/workspace tests, Clippy,
+local build or external analyzer was manually initiated.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.
