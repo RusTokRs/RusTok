@@ -71,6 +71,9 @@ verify both execution profiles before promoting readiness.
   Reject a reviewed connector without Digital Keys before a build is queued.
   Verify Digital Keys alone, both together and connector opt-out without
   changing stock or Core defaults. Repeat the [subset check](../../../../docs/modules/module-presets-plan.md#before-accepting-a-pilot-build).
+  Digital Case now declares the owner edge. The [focused selector CI](../../../../.github/workflows/digital-case-composition.yml)
+  verifies the 32 subsets, early omission refusal and an edited stock
+  installer input. Host preview, queue and installed behavior remain open.
 - [ ] On the [installed pilot](../../rustok-digital-key/docs/implementation-plan.md#installed-operator-scenario),
   exercise signed stock and order callbacks, invalid signatures, an unbound
   seller, missing payment, pending issuance and insufficient stock. Disable

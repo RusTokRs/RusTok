@@ -101,6 +101,21 @@ fn installer_cli_features(
         // alternate sources cannot be linked by this bootstrap builder.
         for (slug, spec) in &manifest.modules {
             let owner = &expected[slug];
+            let dependencies = spec
+                .depends_on
+                .as_deref()
+                .unwrap_or_default()
+                .iter()
+                .collect::<BTreeSet<_>>();
+            let expected_dependencies = owner
+                .depends_on
+                .as_deref()
+                .unwrap_or_default()
+                .iter()
+                .collect::<BTreeSet<_>>();
+            if dependencies != expected_dependencies {
+                return Err(format!("Installer build dependency mismatch for {slug}").into());
+            }
             if spec.crate_name != owner.crate_name
                 || spec.source != owner.source
                 || spec.path != owner.path
@@ -606,6 +621,71 @@ mod tests {
         assert!(!native_build::supports_native_membership_candidate(
             "digital_key"
         ));
+    }
+
+    #[test]
+    fn digital_case_subsets_require_custody_before_feature_selection() {
+        let case = rustok_manifest::parse_modules_manifest(include_str!(
+            "../../../../../modules.digital-case.toml"
+        ))
+        .unwrap();
+        let cargo = include_str!("../../../../../apps/server/Cargo.toml");
+        let optional = [
+            "accounting",
+            "digital_key",
+            "digiseller_connector",
+            "flex",
+            "media",
+        ];
+        let mut accepted = 0;
+        let mut refused = 0;
+        for mask in 0..(1 << optional.len()) {
+            let mut selection = case.clone();
+            for (index, slug) in optional.iter().enumerate() {
+                if mask & (1 << index) == 0 {
+                    selection.modules.remove(*slug);
+                }
+            }
+            selection.settings.as_mut().unwrap().default_enabled = None;
+            let installed = |slug: &str| selection.modules.contains_key(slug);
+            if installed("digiseller_connector") && !installed("digital_key") {
+                let error = validate_modules_manifest(&selection).unwrap_err();
+                assert!(matches!(
+                    error,
+                    rustok_manifest::ManifestError::MissingDependency(ref consumer, ref provider)
+                        if consumer == "digiseller_connector" && provider == "digital_key"
+                ));
+                refused += 1;
+            } else {
+                validate_modules_manifest(&selection).unwrap();
+                let features = reviewed_server_features(cargo, installed, false, false).unwrap();
+                assert_eq!(
+                    features.iter().any(|feature| feature == "mod-digiseller_connector"),
+                    installed("digiseller_connector")
+                );
+                assert_eq!(
+                    features.iter().any(|feature| feature == "mod-digital_key"),
+                    installed("digital_key")
+                );
+                accepted += 1;
+            }
+        }
+        assert_eq!((accepted, refused), (24, 8));
+
+        // Selecting both owners does not authorize an edited stock profile
+        // that removes the canonical dependency.
+        let mut edited = case;
+        edited
+            .modules
+            .get_mut("digiseller_connector")
+            .unwrap()
+            .depends_on = None;
+        assert!(
+            installer_plan(&edited, cargo)
+                .unwrap_err()
+                .to_string()
+                .contains("Installer build dependency mismatch for digiseller_connector")
+        );
     }
 
     #[test]
