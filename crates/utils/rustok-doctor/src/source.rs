@@ -585,7 +585,9 @@ mod tests {
             assert_eq!(actual, expected, "{source:?}");
             assert_eq!(
                 super::any_leading_comment(source, |comment| comment.contains("@generated")),
-                expected.iter().any(|comment| comment.contains("@generated"))
+                expected
+                    .iter()
+                    .any(|comment| comment.contains("@generated"))
             );
         }
     }
