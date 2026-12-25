@@ -107,12 +107,11 @@ struct FindingGroup<'a> {
 
 fn groups(findings: &[Finding], example_limit: usize) -> BTreeMap<GroupKey<'_>, FindingGroup<'_>> {
     let mut result = BTreeMap::<_, FindingGroup<'_>>::new();
-    for finding in findings {
-        let group = result.entry(group_key(finding)).or_default();
-        group.count += 1;
-        if group.examples.len() < example_limit {
-            group.examples.push(finding);
-        }
+    for run in findings.chunk_by(|a, b| group_key(a) == group_key(b)) {
+        let group = result.entry(group_key(&run[0])).or_default();
+        group.count += run.len();
+        let remaining = example_limit - group.examples.len();
+        group.examples.extend(run.iter().take(remaining));
     }
     result
 }
@@ -978,6 +977,34 @@ mod tests {
         assert!(markdown.contains("(13 occurrence(s))"));
         assert_eq!(markdown.matches("| `source.rs:").count(), 13);
         assert!(markdown.contains("`source.rs:13`"));
+
+        // Interleaved keys remain separate by pattern, severity and rule
+        // name. Subsequent runs fill only the remaining example slots.
+        drop(text_groups);
+        let mut mixed = findings;
+        for index in [2, 3, 11] {
+            mixed[index].severity = Severity::Medium;
+        }
+        mixed[5].rule_name = "Other";
+        mixed[7].pattern_id = "P-OTHER";
+        let limited = groups(&mixed, 3);
+        assert_eq!(limited[&key].count, 8);
+        let lines = |group: &FindingGroup<'_>| {
+            group
+                .examples
+                .iter()
+                .map(|item| item.line)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(lines(&limited[&key]), [1, 2, 5]);
+        let medium = ("P-FIXTURE", Severity::Medium, "Fixture");
+        assert_eq!(limited[&medium].count, 3);
+        assert_eq!(lines(&limited[&medium]), [3, 4, 12]);
+        assert_eq!(limited.len(), 4);
+        let empty = groups(&mixed, 0);
+        assert_eq!(empty[&key].count, 8);
+        assert!(empty.values().all(|group| group.examples.is_empty()));
+        assert!(groups(&[], 3).is_empty());
     }
 
     #[test]

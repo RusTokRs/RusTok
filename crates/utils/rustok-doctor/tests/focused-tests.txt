@@ -1,3 +1,3 @@
-lib report::tests::scorecard_groups_consecutive_files_and_preserves_rank_order
 lib report::tests::text_groups_retain_only_displayed_examples_and_exact_counts
+lib report::tests::markdown_index_preserves_group_order_and_original_tied_rows
 cli report_groups_do_not_mislabel_mixed_severity_for_one_pattern
