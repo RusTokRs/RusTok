@@ -233,7 +233,7 @@ cooldown. No spawned task or absent-database success is allowed.
 ## Source owner notes
 
 - [forum-12-postgres-runtime-proof.md](./forum-12-postgres-runtime-proof.md) — source-ready owner note; runtime execution and admission remain maintainer-owned.
-- [forum-16-postgres-runtime-proof.md](./forum-16-postgres-runtime-proof.md) — source-ready owner note; runtime execution and admission remain maintainer-owned.
+- [forum-16-postgres-runtime-proof.md](./forum-16-postgres-runtime-proof.md) — supervised disposable PostgreSQL proof; exact CI evidence is tracked in the test-utils plan.
 - [forum-20ap-topic-descriptor-materialization.md](./forum-20ap-topic-descriptor-materialization.md) — source-ready owner note; runtime execution and admission remain maintainer-owned.
 - [forum-20aq-category-topic-create-audience.md](./forum-20aq-category-topic-create-audience.md) — source-ready owner note; runtime execution and admission remain maintainer-owned.
 - [forum-20av-reply-create-audience-enforcement.md](./forum-20av-reply-create-audience-enforcement.md) — source-ready owner note; runtime execution and admission remain maintainer-owned.

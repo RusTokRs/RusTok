@@ -1150,6 +1150,31 @@ validation, remediation diff/dependency guard, workflow YAML/shell syntax
 and diff checks passed. Source and caller inspection were used without a
 graph index. No local runtime test suite or production database was used.
 
+## Forum read-state fixture ownership (2026-12-25)
+
+- [x] Move the two existing read-state PostgreSQL proof cases to the explicit
+  physical template0 supervisor and seed actual tenant/user prerequisites.
+- [x] Observe both registered command-session blockers on the actual
+  read-state advisory scope before release; require the component-wise
+  maximum, exact independent trigger diagnoses, unchanged rejected state,
+  stale-device replay and refused future high-water marks.
+- [x] Keep all 128 topics, 8,192 approved replies, 512 revisions and the
+  100-topic summary; compose the strict Taxonomy read provider for current
+  exact owner admission. Check exact cardinality, identity/order and all
+  unread partitions. Align the proof SQL with the owner non-deleted predicate
+  and emit both actual JSON plans after bounded/index capability assertions.
+- [x] Update the existing machine contract, source verifier and Forum owner
+  documentation instead of preserving the skip-on-missing-URL proof. Wire the
+  explicit ignored tests into the owner Actions job and PostgreSQL baseline.
+- [ ] Record executed exact GitHub Actions counts and JSON plan evidence.
+
+Base `63459fb65ace39f92dcea836da21be23f87b83a5`: pinned rustfmt,
+locked metadata, Forum read-state proof verifier, Forum baseline source
+validation, 22 scope-routing regressions, remediation diff/dependency guard,
+workflow YAML/shell syntax and diff checks passed. Source and caller
+inspection were used without a graph index; runtime Rust and PostgreSQL
+evidence is confined to the scoped CI invocation.
+
 ## Verification
 
 Run in the agent's checkout. Record revision, features, command, executed

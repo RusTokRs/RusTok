@@ -319,6 +319,7 @@ if (postgres) {
     "runtime_regression_baseline",
     "counter_integrity_postgres",
     "posting_rate_concurrency_postgres",
+    "topic_read_state_postgres",
     "moderation_semantics_postgres",
     "reply_position_integrity_postgres",
     "soft_delete_revision_postgres",
@@ -331,7 +332,7 @@ if (postgres) {
       "--test",
       testName,
       "--",
-      ...(["moderation_semantics_postgres", "tenant_child_integrity_postgres", "tenant_relation_integrity_postgres", "tenant_integrity", "counter_integrity_postgres", "reply_position_integrity_postgres", "posting_rate_concurrency_postgres"].includes(testName) ? ["--ignored"] : []),
+      ...(["moderation_semantics_postgres", "tenant_child_integrity_postgres", "tenant_relation_integrity_postgres", "tenant_integrity", "counter_integrity_postgres", "reply_position_integrity_postgres", "posting_rate_concurrency_postgres", "topic_read_state_postgres"].includes(testName) ? ["--ignored"] : []),
       "--nocapture",
       "--test-threads=1",
     ]);
