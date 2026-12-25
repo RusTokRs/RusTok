@@ -1069,6 +1069,7 @@ fn map_product_attached_error(error: rustok_api::PortError, product_id: Uuid) ->
 #[cfg(feature = "mod-flex")]
 mod local_write_admission_tests {
     use flex::graphql::{AttachedValuesCommandError, AttachedValuesGraphqlPort};
+    use sea_orm::ConnectionTrait;
 
     use super::*;
 

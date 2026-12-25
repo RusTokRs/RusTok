@@ -918,6 +918,35 @@ four-pair rollout. For current Order behavior use [the worked example](#ai-order
   `cargo test -p rustok-modules --test policy_commit_guard_sqlite postgres_native_ai_connectors_follow_committed_owner_toggles -- --ignored --exact`.
 
 
+## Direct and preset membership admission parity (2026-12-25)
+
+Live membership changes (install and uninstall) are always candidate builds.
+Direct preview and mutation expand the target, then use the same exact
+membership delta guard as additive preset review. A supported Blog root
+cannot admit unsupported new members such as Content or Taxonomy from Core;
+retained unsupported members do not create a new admission by themselves.
+Unsupported roots cannot fall through to immediate active-snapshot
+replacement. The generic manifest/build replacement adapter also rejects any
+membership delta. No missing serving composition is bootstrapped by a refused
+operator mutation. Initial installer selection remains a distinct path.
+
+Scoped local evidence on 2026-12-25 (source base `940febd9`, Rust 1.100.1):
+eight `rustok-server --no-default-features` composition service tests passed,
+covering direct/preset Blog-from-Core blocker parity, unsupported Media
+install/removal, raw replacement denial, missing active composition,
+terminal replay, unchanged serving manifest/defaults/build queue, supported
+Blog/Forum candidate admission, stale revision and unavailable version.
+Five manifest-native selection tests, seven Leptos GraphQL source-contract
+tests and 30 Next Admin module tests passed. The Digital Case release
+composition regression and Flex exact numeric readback regression passed.
+Control-plane, lifecycle and registry source guards passed on the restored
+source as well. The full remediation gate passed on base `59b6e39e` after
+separately fixing existing server dependency lint and stale test-fixture
+compilation blockers; strict all-target Clippy passed for Flex ports, Admin,
+Brand, Commerce, Core, Manifest, Modules, Pricing, Server and Starter.
+No full workspace test suite was run. These are not signed build, deployment,
+PostgreSQL fleet concurrency or host rollout acceptance.
+
 ## Blog + Forum additive installation stage
 
 This historical fixture predates the AI pair conversions. The

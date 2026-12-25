@@ -16,10 +16,6 @@ fn generated_marker(comment: &str) -> bool {
         .any(|marker| comment.contains(marker))
 }
 
-fn comment_start(text: &str) -> bool {
-    text.starts_with("//") || text.starts_with("/*") || text.starts_with('*')
-}
-
 fn generated_header(source: &str) -> bool {
     let source = source.strip_prefix('\u{feff}').unwrap_or(source);
     let len = source
@@ -29,25 +25,17 @@ fn generated_header(source: &str) -> bool {
         .sum();
     let header = &source[..len];
     // Ordinary headers need neither lexical views nor scanning the body.
-    if !header
-        .lines()
-        .map(str::trim_start)
-        .any(|text| comment_start(text) && generated_marker(text))
-    {
+    // A block-comment continuation need not begin with a delimiter.
+    if !generated_marker(header) {
         return false;
     }
 
-    // A raw or multiline string can look like a comment on its own line.
-    // The marker must be on the actual leading comment, not in code or
-    // literal text. The lexical views keep byte offsets aligned.
+    // Code preserves literal contents and masks comments. Only look for
+    // markers in actual comment text before the first non-whitespace code
+    // on each physical line, excluding trailing comments after code.
     crate::source::lex(header).lines().iter().any(|line| {
-        let text = line.original.trim_start();
-        let start = line.original.len() - text.len();
-        comment_start(text)
-            && line
-                .comment
-                .get(start..)
-                .is_some_and(|comment| comment_start(comment) && generated_marker(comment))
+        let leading = line.code.len() - line.code.trim_start().len();
+        generated_marker(&line.comment[..leading])
     })
 }
 
@@ -266,8 +254,34 @@ pub(crate) fn run(
 
 #[cfg(test)]
 mod tests {
-    use super::{count_body_lines, measure_source};
+    use super::{count_body_lines, generated_header, measure_source};
     use std::io::{Cursor, ErrorKind};
+
+    #[test]
+    fn generated_markers_require_leading_lexical_comments() {
+        for source in [
+            "/* header\nAutomatically generated\n*/\nfn f() {}",
+            "/* header\r\n  DO NOT EDIT\r\n*/",
+            "/* @generated */ fn f() {}",
+            "/* header */ /* @generated */ fn f() {}",
+            "\u{feff}/* header\n@generated\n*/",
+        ] {
+            assert!(generated_header(source), "{source:?}");
+        }
+        for source in [
+            "/* header */ const X: u8 = 0; // @generated",
+            "/* header */ const X: u8 = 0; /* automatically generated */",
+            "const X: &str = \"/* @generated */\";",
+            "const X: &str = r#\"\nAutomatically generated\n\"#;",
+            "fn f() {} // do not edit",
+        ] {
+            assert!(!generated_header(source), "{source:?}");
+        }
+        let at_limit = format!("{}/* header\n@generated */", "\n".repeat(18));
+        assert!(generated_header(&at_limit));
+        let outside = format!("\n{at_limit}");
+        assert!(!generated_header(&outside));
+    }
 
     #[test]
     fn body_count_validates_utf8_across_chunk_boundaries() {

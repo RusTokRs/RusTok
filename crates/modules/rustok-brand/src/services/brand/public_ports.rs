@@ -176,7 +176,7 @@ impl BrandCatalogReadPort for BrandService {
 impl BrandService {
     // The admitted caller is the source of actor identity, not service-global
     // mutable state. Receipt completion is inside the mutation transaction.
-    async fn receipt<T: Serialize + DeserializeOwned, F, Fut>(
+    async fn receipt<T, F, Fut>(
         &self,
         context: PortContext,
         operation: &'static str,
@@ -186,7 +186,7 @@ impl BrandService {
     where
         F: FnOnce(BrandService, Uuid, idempotency::Lease) -> Fut + Send,
         Fut: Future<Output = BrandResult<T>> + Send,
-        T: Send,
+        T: Serialize + DeserializeOwned + Send,
     {
         let duration = budget(&context, PortCallPolicy::write())?;
         let tenant_id = tenant(&context)?;

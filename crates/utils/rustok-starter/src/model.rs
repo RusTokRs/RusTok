@@ -31,7 +31,8 @@ impl StarterBlueprint {
             ("navigation", content.navigation.is_some()),
         ]
         .into_iter()
-        .filter_map(|(slug, included)| included.then(|| slug.to_owned()))
+        .filter(|&(_, included)| included)
+        .map(|(slug, _)| slug.to_owned())
         .collect()
     }
 }

@@ -4445,6 +4445,57 @@ unselected syntax admission. The three commands took approximately
 automatic Rust Formatting passed. No full package/workspace tests,
 Clippy, local build or external analyzer was run.
 
+### D09: regular-file admission for working-tree readers — 2026-12-25
+
+Input main `03defa84e8e26dcffa1123e3b71ef07b2ae4d307`.
+Discovery admits regular source files, but a selected path can change
+before the reader opens it. The bounded reader previously checked only
+the opened handle, and the streaming hotspots reader did not check its
+type. Share a regular-file preflight and opened-handle validation between
+both working-tree readers. An existing non-regular file is rejected
+before opening or invoking the stream consumer, preserving explicit
+paths to regular files and existing byte limits. This is not a lock
+against concurrent replacements, and Git blob admission is unchanged.
+
+**Verification:** [Doctor Focused Tests run 51737172416](https://github.com/RusTokRs/RusTok/actions/runs/51737172416)
+(job 159939412577) on `2e8e6f24acdd903fa55478fb366461f20ead99e9`
+passed Doctor formatting and exactly three tests with zero failures:
+`discovery::tests::working_readers_require_regular_files_before_consuming`,
+`hotspots_stream_long_body_lines_and_fail_closed_on_large_headers`,
+and `hotspots_measure_staged_contents`. The regression covers a
+regular file, a directory and (on Unix) a socket and an explicit symlink
+to a regular file. The existing CLI tests preserve large-body streaming,
+header admission and staged snapshot reads. The test commands took about
+44 seconds including compilation. Repository Ruleset Contract and
+automatic Rust Formatting passed. No full package/workspace tests,
+Clippy, local build or external analyzer was run.
+
+### D09: generated-file header comment boundaries — 2026-12-25
+
+Input main `4ac635a02c4cf351aa9e1b552c7626dff6c99085`.
+The hotspots marker prefilter previously required a comment delimiter
+or asterisk at the start of each line. It missed ordinary block-comment
+continuations and could misclassify a source line with a leading block
+comment, code, then an unrelated trailing marker comment. Keep the
+bounded first-20-line lexical header and inspect only actual comment text
+before the first non-whitespace code on each physical line. The code view
+preserves literals and masks comments, so marker-shaped literal content
+and trailing comments remain ordinary source. Existing limits, line
+counts, vendor filtering, and snapshot selection remain unchanged.
+
+**Verification:** [Doctor Focused Tests run 51737887749](https://github.com/RusTokRs/RusTok/actions/runs/51737887749)
+(job 159941718250) on `ba221db9dc3b2b8b0be119727c11b03b28512e11`
+passed Doctor formatting and exactly three tests with zero failures:
+`hotspots::tests::generated_markers_require_leading_lexical_comments`,
+`hotspots_use_lexical_headers_with_the_selected_snapshot`, and
+`hotspots::tests::complete_generated_header_is_required_within_byte_limit`.
+The regression controls cover plain continuation lines, CRLF, BOM,
+literal and trailing markers, the line-20 boundary, and ordinary versus
+generated counts across filesystem and Git snapshot selection. The test
+commands took about 18 seconds including compilation. Repository
+Ruleset Contract and automatic Rust Formatting passed. No full
+package/workspace tests, Clippy, local build or external analyzer ran.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.

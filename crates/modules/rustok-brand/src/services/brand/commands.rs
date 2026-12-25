@@ -429,11 +429,11 @@ async fn finish_brand_transaction<T: serde::Serialize>(
 ) -> BrandResult<T> {
     match result {
         Ok(value) => {
-            if let Some(lease) = receipt {
-                if let Err(error) = idempotency::complete(&txn, lease, &value).await {
-                    txn.rollback().await?;
-                    return Err(BrandError::Receipt(error));
-                }
+            if let Some(lease) = receipt
+                && let Err(error) = idempotency::complete(&txn, lease, &value).await
+            {
+                txn.rollback().await?;
+                return Err(BrandError::Receipt(error));
             }
             txn.commit().await?;
             Ok(value)

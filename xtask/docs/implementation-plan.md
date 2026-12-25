@@ -142,6 +142,16 @@ renderer/preview unit tests passed separately. No mounted HTTP, FBA
 receipt replay, PostgreSQL, full scaffold matrix or workspace result is
 claimed.
 
+**Native GraphQL database profile.** The dedicated generated API matrix
+accepts explicit `--postgres` with `RUSTOK_SCAFFOLD_TEST_POSTGRES_URL`.
+The two independent ignored cases execute the same generated admin and
+public schema contract functions as SQLite, each against an exclusively
+created, supervised disposable database. Dry-run describes both commands,
+the required service and the fixture-local Channel selection and module
+policy providers without reading the actual connection URL. This profile is
+native schema evidence only, not mounted HTTP, external provider or FBA
+receipt replay evidence. Record execution results separately.
+
 After [two consumers](../../crates/utils/rustok-test-utils/docs/implementation-plan.md#mounted-consumer-tests)
 verify the shared helpers, extend the current scaffold and integration profile.
 

@@ -366,17 +366,6 @@ pub async fn resolve_locale(
     Ok(response)
 }
 
-/// HTTP requests use one cached policy snapshot for the negotiated language
-/// and site default. Deferred transports bind a fresh owner policy below.
-pub(crate) async fn resolve_tenant_locale_snapshot(
-    ctx: &ServerRuntimeContext,
-    tenant_id: Uuid,
-    requested: &RuntimeLocalePreferences,
-) -> Result<(String, rustok_api::SiteLocaleAdmission), sea_orm::DbErr> {
-    let policy = get_tenant_locales_cached(ctx, tenant_id).await?;
-    Ok(locale_snapshot(&policy, requested))
-}
-
 #[derive(Clone)]
 pub(crate) struct DeliveryContentLanguage(pub HeaderValue);
 

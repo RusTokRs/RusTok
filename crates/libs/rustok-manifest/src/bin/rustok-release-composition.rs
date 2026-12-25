@@ -559,9 +559,9 @@ mod tests {
             ]
         };
         let case_path = "modules.digital-case.toml";
-        let case = load_modules_manifest(&root.join(case_path)).unwrap();
+        let case = load_modules_manifest(root.join(case_path)).unwrap();
         let core_path = "modules.browser-smoke.toml";
-        let core = load_modules_manifest(&root.join(core_path)).unwrap();
+        let core = load_modules_manifest(root.join(core_path)).unwrap();
         let added = [
             "accounting",
             "digital_key",

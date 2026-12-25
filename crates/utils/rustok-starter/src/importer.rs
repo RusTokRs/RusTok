@@ -23,6 +23,12 @@ use crate::model::{StarterBlueprint, StarterExecutionReport};
 
 /// The canonical orchestrator for importing Starter Blueprints into a tenant workspace.
 pub struct StarterEngine {
+    #[cfg(any(
+        feature = "mod-blog",
+        feature = "mod-forum",
+        feature = "mod-pages",
+        feature = "mod-navigation"
+    ))]
     db: DatabaseConnection,
     #[cfg(feature = "mod-blog")]
     blog_taxonomy_port: Option<Arc<dyn rustok_blog::ports::taxonomy::BlogTaxonomyPort>>,
@@ -36,9 +42,22 @@ pub struct StarterEngine {
 
 impl StarterEngine {
     pub fn new(db: DatabaseConnection, event_bus: TransactionalEventBus) -> Self {
+        #[cfg(not(any(
+            feature = "mod-blog",
+            feature = "mod-forum",
+            feature = "mod-pages",
+            feature = "mod-navigation"
+        )))]
+        drop(db);
         #[cfg(not(any(feature = "mod-blog", feature = "mod-forum", feature = "mod-pages")))]
         let _ = event_bus;
         Self {
+            #[cfg(any(
+                feature = "mod-blog",
+                feature = "mod-forum",
+                feature = "mod-pages",
+                feature = "mod-navigation"
+            ))]
             db,
             #[cfg(feature = "mod-blog")]
             blog_taxonomy_port: None,
@@ -203,6 +222,12 @@ impl StarterEngine {
         }
 
         let start_time = Instant::now();
+        #[cfg(any(
+            feature = "mod-blog",
+            feature = "mod-forum",
+            feature = "mod-pages",
+            feature = "mod-navigation"
+        ))]
         let locale = &blueprint.locale;
 
         let mut report = StarterExecutionReport {
@@ -231,6 +256,12 @@ impl StarterEngine {
                 "Starter requires an existing author identity".into(),
             ));
         }
+        #[cfg(any(
+            feature = "mod-blog",
+            feature = "mod-forum",
+            feature = "mod-pages",
+            feature = "mod-navigation"
+        ))]
         let effective_security = security.clone();
 
         #[cfg(feature = "mod-blog")]

@@ -1075,6 +1075,32 @@ jobs also passed. [Taxonomy source evidence](https://github.com/RusTokRs/RusTok/
 passed its source job; its separate PostgreSQL runtime/gate jobs were skipped.
 These results do not certify a full workspace or production deployment.
 
+## Forum atomic counters and reply-position fixture ownership (2026-12-25)
+
+- [x] Migrate the three existing counter/position cases to explicit disposable
+  PostgreSQL template0 fixtures with registered independent single sessions.
+  Require real tenant/user prerequisites, the existing strict transaction-bound
+  Taxonomy test read provider, and real Forum commands and Outbox transport.
+- [x] Replace sleep-based overlap and detached tasks with eight command
+  futures under the fixture worker, bounded completion and actual PostgreSQL
+  blocker edges behind the existing category-tree lock. Verify persisted
+  owner rows, counters and publication events; verify allocator continuity,
+  exact duplicate/positive-position constraint errors and post-rejection
+  successful allocation.
+- [x] Wire focused ignored cases into the explicit PostgreSQL baseline and
+  owner GitHub Actions job without running the full workspace.
+- [ ] Record exact GitHub Actions results for the three cases and shared
+  rejection helper regression contracts.
+
+Base `03defa84e8e26dcffa1123e3b71ef07b2ae4d307`: pinned rustfmt,
+locked Cargo metadata, 22 owner routing regressions, Forum baseline source
+validation, remediation diff/dependency gate, workflow YAML and shell syntax,
+and diff checks passed. No local Rust runtime suite or graph index was used;
+source and caller inspection covered this fixture change.
+
+Other legacy Forum targets still use schema-scoped fixtures; this slice does
+not claim their migration or native Taxonomy composition evidence.
+
 ## Verification
 
 Run in the agent's checkout. Record revision, features, command, executed

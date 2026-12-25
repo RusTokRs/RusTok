@@ -950,6 +950,10 @@ pub fn outbox_event_bus(
 }
 
 /// Native test fixture explicitly selects each Cart provider at the composition root.
+#[allow(
+    dead_code,
+    reason = "shared fixture is used by payment_service_test, checkout_service_test and graphql_runtime_parity_test; other test crates compile support independently"
+)]
 pub fn native_cart_shipping_runtime(
     db: sea_orm::DatabaseConnection,
 ) -> rustok_cart::CartShippingRuntime {

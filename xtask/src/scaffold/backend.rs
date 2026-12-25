@@ -1046,6 +1046,10 @@ mod tests {
         assert!(test.contains("rustok_test_utils::response::GraphqlCheck"));
         assert!(test.contains("generated create response title"));
         assert!(test.contains("data_missing(path)"));
+        assert!(test.contains("postgres_admin_graphql_contract"));
+        assert!(test.contains("postgres_public_graphql_contract"));
+        assert!(test.contains("postgres_fixture::with_postgres_database"));
+        assert!(test.contains("assert_public_graphql_contract(fixture.connection())"));
         assert!(test.contains("SysEvents::find().count(&db)"));
         let cargo: toml::Table = toml::from_str(file("Cargo.toml")).unwrap();
         assert!(cargo["dev-dependencies"].get("rustok-test-utils").is_some());

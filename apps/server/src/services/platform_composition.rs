@@ -92,40 +92,45 @@ pub enum PlatformCompositionModuleChange {
 
 impl PlatformCompositionModuleChange {
     fn is_candidate(&self) -> bool {
-        matches!(
-            self,
-            Self::Install { module_slug, .. } | Self::Uninstall { module_slug } if rustok_manifest::native_build::supports_native_membership_candidate(module_slug)
-        )
+        // No native membership mutation is allowed to fall back to replacing
+        // the serving snapshot just because its requested root is unsupported.
+        matches!(self, Self::Install { .. } | Self::Uninstall { .. })
     }
 
     fn apply_to_manifest(
         &self,
         manifest: &mut ModulesManifest,
     ) -> Result<(ManifestDiff, String), ManifestError> {
-        match self {
+        let mut next = manifest.clone();
+        let result = match self {
             Self::Install {
                 module_slug,
                 version,
-            } => Ok((
+            } => (
                 ManifestManager::install_builtin_module(
-                    manifest,
+                    &mut next,
                     module_slug,
                     Some(version.clone()),
                 )?,
                 format!("install module {module_slug}"),
-            )),
-            Self::Uninstall { module_slug } => Ok((
-                ManifestManager::uninstall_module(manifest, module_slug)?,
+            ),
+            Self::Uninstall { module_slug } => (
+                ManifestManager::uninstall_module(&mut next, module_slug)?,
                 format!("uninstall module {module_slug}"),
-            )),
+            ),
             Self::Upgrade {
                 module_slug,
                 version,
-            } => Ok((
-                ManifestManager::upgrade_module(manifest, module_slug, version.clone())?,
+            } => (
+                ManifestManager::upgrade_module(&mut next, module_slug, version.clone())?,
                 format!("upgrade module {module_slug}"),
-            )),
+            ),
+        };
+        if self.is_candidate() {
+            ManifestManager::validate_native_membership_delta(manifest, &next)?;
         }
+        *manifest = next;
+        Ok(result)
     }
 }
 
@@ -836,7 +841,7 @@ impl PlatformCompositionBuildService {
 
         let candidate = mutation.change.is_candidate();
         let (command, base_manifest_hash) =
-            match Self::adapt_module_mutation(db, registry, mutation).await {
+            match Self::adapt_module_mutation(&owner, registry, mutation).await {
                 Ok(command) => command,
                 Err(error) => return Self::fail_admitted_operation(&owner, lease, error).await,
             };
@@ -888,11 +893,18 @@ impl PlatformCompositionBuildService {
     }
 
     async fn adapt_module_mutation(
-        db: &DatabaseConnection,
+        owner: &SeaOrmModuleCompositionService,
         registry: &rustok_core::ModuleRegistry,
         mutation: PlatformCompositionModuleMutation,
     ) -> Result<(PlatformCompositionBuildCommand, String), PlatformCompositionBuildError> {
-        let snapshot = PlatformCompositionService::active_snapshot(db).await?;
+        // Match the read-only preview: an operator command must not bootstrap
+        // a missing serving composition as a side effect of a failed request.
+        let snapshot = PlatformCompositionService::snapshot_from_owner(
+            owner
+                .active_snapshot()
+                .await
+                .map_err(PlatformCompositionError::from)?,
+        )?;
         if snapshot.revision != mutation.expected_revision {
             return Err(PlatformCompositionError::RevisionConflict {
                 expected: mutation.expected_revision,
@@ -937,10 +949,41 @@ impl PlatformCompositionBuildService {
             manifest_diff,
             reason,
         } = command;
-        let prepared = (|| -> Result<serde_json::Value, PlatformCompositionError> {
+        let prepared = async {
             validate_build_manifest(&manifest, registry, candidate_base_hash.is_some())?;
+            if candidate_base_hash.is_none() {
+                let base = PlatformCompositionService::snapshot_from_owner(
+                    owner
+                        .active_snapshot()
+                        .await
+                        .map_err(PlatformCompositionError::from)?,
+                )?;
+                if base.revision != expected_revision {
+                    return Err(PlatformCompositionError::Owner(
+                        ModuleCompositionError::RevisionConflict {
+                            expected: expected_revision,
+                            current: base.revision,
+                        },
+                    ));
+                }
+                // The raw manifest/build adapter and version-only upgrades
+                // cannot be used to bypass the reviewed membership path.
+                // The owner's subsequent revision CAS fences this read.
+                if base.manifest.modules.len() != manifest.modules.len()
+                    || !manifest
+                        .modules
+                        .keys()
+                        .all(|slug| base.manifest.modules.contains_key(slug))
+                {
+                    return Err(ManifestError::InvalidBuildSurface(
+                        "Native membership changes require a reviewed candidate build".to_owned(),
+                    )
+                    .into());
+                }
+            }
             PlatformCompositionService::manifest_snapshot_json(&manifest)
-        })();
+        }
+        .await;
         let manifest_json = match prepared {
             Ok(manifest_json) => manifest_json,
             Err(error) => {

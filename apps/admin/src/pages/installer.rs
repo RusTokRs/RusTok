@@ -267,15 +267,15 @@ pub fn InstallerPage() -> impl IntoView {
         set_busy.set(true);
         spawn_local(async move {
             let result = transport::composition_preview(selection.clone(), token).await;
-            if let Ok(preview) = &result {
-                if !preview.build_blocked {
-                    set_enable_modules.set(preview.optional_modules.join(","));
-                    set_disable_modules.set(String::new());
-                    set_preset_review.set(Some(transport::InstallerPresetReview {
-                        selection,
-                        review_hash: preview.review_hash.clone(),
-                    }));
-                }
+            if let Ok(preview) = &result
+                && !preview.build_blocked
+            {
+                set_enable_modules.set(preview.optional_modules.join(","));
+                set_disable_modules.set(String::new());
+                set_preset_review.set(Some(transport::InstallerPresetReview {
+                    selection,
+                    review_hash: preview.review_hash.clone(),
+                }));
             }
             set_composition_preview.set(Some(result));
             set_busy.set(false);

@@ -7,6 +7,8 @@ use rustok_api::{
 use rustok_core::MigrationSource;
 use rustok_modules::{DatabaseStaticModuleSettingsReader, ModulesModule};
 use rustok_outbox_storage::SysEvents;
+use rustok_test_utils::db::unique_postgres_database_name;
+use rustok_test_utils::postgres_fixture::with_postgres_database;
 use rustok_test_utils::response::GraphqlCheck;
 use sea_orm::{
     ConnectionTrait, DatabaseConnection, EntityTrait, PaginatorTrait,
@@ -164,6 +166,22 @@ async fn admin_graphql_uses_the_tenant_settings_and_owner_commands() {
     let db = rustok_test_utils::db::setup_test_db().await;
     let (tenant, foreign) = seed(&db).await;
     assert_graphql_contract(db, tenant, foreign).await;
+}
+
+#[tokio::test]
+#[ignore = "requires an explicitly disposable RUSTOK_SCAFFOLD_TEST_POSTGRES_URL with CREATE DATABASE"]
+async fn postgres_admin_graphql_contract() {
+    let admin_url = std::env::var("RUSTOK_SCAFFOLD_TEST_POSTGRES_URL")
+        .expect("set the dedicated test PostgreSQL URL");
+    let name = unique_postgres_database_name("scaffold_admin_graphql");
+    with_postgres_database(&admin_url, &name, |fixture| async move {
+        let db = fixture.connection();
+        let (tenant, foreign) = seed(&db).await;
+        assert_graphql_contract(db, tenant, foreign).await;
+        Ok::<_, sea_orm::DbErr>(())
+    })
+    .await
+    .unwrap();
 }
 
 pub(super) async fn assert_graphql_contract(db: DatabaseConnection, tenant: Uuid, foreign: Uuid) {
@@ -338,6 +356,24 @@ pub(super) async fn assert_graphql_contract(db: DatabaseConnection, tenant: Uuid
 
 #[tokio::test]
 async fn public_graphql_requires_active_channel_and_effective_policy() {
+    assert_public_graphql_contract(rustok_test_utils::db::setup_test_db().await).await;
+}
+
+#[tokio::test]
+#[ignore = "requires an explicitly disposable RUSTOK_SCAFFOLD_TEST_POSTGRES_URL with CREATE DATABASE"]
+async fn postgres_public_graphql_contract() {
+    let admin_url = std::env::var("RUSTOK_SCAFFOLD_TEST_POSTGRES_URL")
+        .expect("set the dedicated test PostgreSQL URL");
+    let name = unique_postgres_database_name("scaffold_public_graphql");
+    with_postgres_database(&admin_url, &name, |fixture| async move {
+        assert_public_graphql_contract(fixture.connection()).await;
+        Ok::<_, sea_orm::DbErr>(())
+    })
+    .await
+    .unwrap();
+}
+
+async fn assert_public_graphql_contract(db: DatabaseConnection) {
     use super::search::{FixtureChannel, PUBLIC_CHANNEL, fixture_policy};
     use rustok_api::{
         RequestContext,
@@ -371,7 +407,6 @@ async fn public_graphql_requires_active_channel_and_effective_policy() {
     }
 
     const PATH: &str = "/storefront__MODULE_STEM__Record";
-    let db = rustok_test_utils::db::setup_test_db().await;
     let (tenant, foreign) = seed(&db).await;
     let admin = setup(&db, tenant).await;
     enable_module(&db, foreign).await;

@@ -69,23 +69,19 @@ impl crate::PricingService {
         let map_db =
             |error: sea_orm::DbErr| pricing_error_to_port_error(context, operation, error.into());
         tokio::time::timeout(Duration::from_millis(ms), async {
-            if requires_product {
-                if let Err(capability) = self.require_product_write_capabilities() {
-                    // No new lease or local Product lock when authority is absent.
-                    // Read only the exact historic receipt if available.
-                    return match idempotency::observe_receipt(
-                        &self.db, scope, OWNER, key, operation, &request,
-                    )
-                    .await
-                    {
-                        Ok(idempotency::ReceiptObservation::Completed(value)) => {
-                            decode_receipt(value)
-                        }
-                        Ok(idempotency::ReceiptObservation::Failed(error)) => Err(error),
-                        Err(error) if error.kind == PortErrorKind::Conflict => Err(error),
-                        _ => Err(capability),
-                    };
-                }
+            if requires_product && let Err(capability) = self.require_product_write_capabilities() {
+                // No new lease or local Product lock when authority is absent.
+                // Read only the exact historic receipt if available.
+                return match idempotency::observe_receipt(
+                    &self.db, scope, OWNER, key, operation, &request,
+                )
+                .await
+                {
+                    Ok(idempotency::ReceiptObservation::Completed(value)) => decode_receipt(value),
+                    Ok(idempotency::ReceiptObservation::Failed(error)) => Err(error),
+                    Err(error) if error.kind == PortErrorKind::Conflict => Err(error),
+                    _ => Err(capability),
+                };
             }
             let lease =
                 match idempotency::admit(&self.db, scope, OWNER, key, operation, &request).await? {

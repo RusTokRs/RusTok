@@ -1,6 +1,5 @@
 use super::{
     ADMIN_URL_ENV, BLUE, COLOR, LARGE, RED, SIZE, SMALL, TestResult, seed_catalog_fixture,
-    with_disposable_database,
 };
 use rustok_api::{Patch, Permission, PortActor, PortContext, PortErrorKind};
 use rustok_core::events::TransactionalEventBus;
@@ -20,7 +19,9 @@ use rustok_product_ports::{
     VariantAxisPolicyViolationKind, VariantAxisValueInput,
 };
 use rustok_taxonomy::{SyncModuleCategoryInput, sync_module_category_in_tx};
-use rustok_test_utils::connect_postgres;
+use rustok_test_utils::{
+    connect_postgres, postgres_fixture::with_postgres_database, unique_postgres_database_name,
+};
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement, TransactionTrait};
 use sea_orm_migration::MigratorTrait;
 use serde_json::{Value, json};
@@ -31,12 +32,12 @@ use uuid::Uuid;
 #[ignore = "requires a disposable PostgreSQL server"]
 async fn create_and_publish_uses_variant_axis_values_without_root_duplicates() -> TestResult<()> {
     let admin_url = std::env::var(ADMIN_URL_ENV)?;
-    with_disposable_database(
-        &admin_url,
-        "product_create_publication",
-        verify_create_publication,
-    )
-    .await
+    let db_name = unique_postgres_database_name("product_create_publication");
+    with_postgres_database(&admin_url, &db_name, |fixture| async move {
+        verify_create_publication(fixture.url()).await
+    })
+    .await?;
+    Ok(())
 }
 
 async fn verify_create_publication(url: &str) -> TestResult<()> {

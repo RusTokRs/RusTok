@@ -355,6 +355,15 @@ authority, not HTTP authentication middleware or FBA receipt replay evidence.
 Append `--dry-run` to print the fixture, provider and service requirements,
 dependency-graph command, named positive tests and expected negative assertion
 without creating a disposable checkout or building the generated packages.
+For the same two native schema contracts on PostgreSQL as well, explicitly
+add `--postgres` and set `RUSTOK_SCAFFOLD_TEST_POSTGRES_URL` to a disposable
+PostgreSQL server with permission to create databases. Each named ignored
+test creates its own database through the shared supervised fixture and
+drops only that database; no external service is selected by default. The
+`--postgres --dry-run` preview lists both exact ignored test commands and
+the name of the required environment variable, never its value. The
+intentional response regression still executes only the SQLite case.
+
 
 To verify the generated, embedded Index browse profile separately, set
 `RUSTOK_SCAFFOLD_TEST_POSTGRES_URL` to a disposable PostgreSQL role/database

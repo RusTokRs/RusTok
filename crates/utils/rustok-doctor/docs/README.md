@@ -495,7 +495,10 @@ limit and cannot establish dependency context when over limit. A malformed
 or over-limit historical manifest in a current-only comparison still
 selects affected sources for review. Hotspots uses its separate streaming
 source reader without the hygiene full-source cap; only the retained
-generated-file header is byte-bounded.
+generated-file header is byte-bounded. Both working-tree readers check for
+a regular file before opening it and validate the opened handle. This
+preflight preserves explicit paths to regular files and does not lock
+the filesystem against concurrent replacements.
 
 The required manifest context cache admits at most 32 MiB of accounted
 records and owned text across current and baseline loading. Charge each
@@ -992,8 +995,11 @@ Files under `vendor`, `vendored`, `vendored-*`, or `vendored_*` directories
 are counted as vendored exclusions. A leading Rust comment on one of the
 first 20 physical lines marks a file as generated when it contains
 `@generated`, `do not edit`, or `automatically generated`. A UTF-8 BOM does
-not hide the comment. Text in a string literal, a trailing comment after
-code, or a marker after line 20 does not count. The check uses the selected
+not hide the comment. Block-comment continuation lines do not require a
+leading asterisk. Only comment text before the first code on that
+physical line counts; a trailing comment after code does not count even
+when an unrelated block comment precedes that code. Text in a string
+literal or a marker after line 20 does not count. The check uses the selected
 snapshot, including index blobs for `--staged`. Classification requires the
 complete first 20 physical lines (or EOF if shorter) within 2 MiB. An
 over-limit header is an operational exit 2, not a guessed classification.
