@@ -1008,7 +1008,7 @@ PostgreSQL service and completed cleanup. Eight unrelated jobs were skipped.
   diagnostics for solutions, which refuse before FK evaluation. Verify denied
   rows leave all six relation tables and the Outbox unchanged. Generic SQL
   execution failure is not evidence. Keep the child assertion wrapper intact.
-- [ ] Execute both exact tenant child/relation targets in the scoped Forum
+- [x] Execute both exact tenant child/relation targets in the scoped Forum
   owner CI job. Record evidence separately from the previous child-only run.
 
 The general Forum core constraint and other legacy Forum fixtures remain
@@ -1016,7 +1016,15 @@ open. Base `940febd961df020445d5862eb1afecab89ef52f9`; no production migrations
 or runtime contracts changed. The prior child-only run remains independent.
 Pinned rustfmt, locked Cargo metadata (31 dev-only consumers), architecture
 checker, diff guards, Forum baseline source check, 21 routing tests, YAML and
-shell syntax passed locally. Rust execution remains exact CI evidence.
+shell syntax passed locally. Exact [run 51705312400](https://github.com/RusTokRs/RusTok/actions/runs/51705312400)
+on `022a75044de133b0717b8cb4d80fb8c6af5d1116` passed both selected targets:
+`postgres_rejects_cross_tenant_forum_child_rows` (0.88 s) and
+`postgres_rejects_cross_tenant_forum_relation_rows` (0.97 s), each 1 passed,
+0 failed, 0 ignored and 0 filtered. The latter exercised all eight precise
+rejections, unchanged relation/Outbox counts, and all six valid inserts.
+Checkout identity, scoped rustfmt, and disposable PostgreSQL service/cleanup
+steps succeeded. Eight unrelated jobs were skipped. The earlier child-only
+run is recorded above; this is the combined exact-head execution.
 
 ## Verification
 
