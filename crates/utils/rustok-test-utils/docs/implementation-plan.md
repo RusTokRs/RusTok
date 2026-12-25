@@ -1948,7 +1948,7 @@ also passed. This closes Slice B, not all repository tests.
   stale handles after finish and key destructor reentry. Extend the dedicated
   trace process to inspect during rejection and clear during successful send;
   use bounded witnesses so deadlock fails rather than hangs indefinitely.
-- [ ] Verify the new regressions, default/fallback independent consumers and
+- [x] Verify the new regressions, default/fallback independent consumers and
   real owner event/transaction scenarios via targeted Actions.
 - [x] Review remaining same-thread comparison reentry and event capacity
   boundaries. Close and reject reentry into an active recorder before taking
@@ -2036,6 +2036,15 @@ has two successful jobs (Digital Keys and Blog); Commerce is still pending.
 passed; the separate [formatting run](https://github.com/RusTokRs/RusTok/actions/runs/51794911180)
 was cancelled (not success evidence). Both owner verification checkboxes
 remain open until all exact required jobs settle.
+
+The remaining [first Slice C explicit consumer matrix 51791533726](https://github.com/RusTokRs/RusTok/actions/runs/51791533726)
+completed all eight jobs, each exactly one passed, zero failed or ignored
+(Distribution, Commerce Admin, Pricing Admin, Pricing, Product, Migrations,
+Payment and Commerce). The [first selected public owner run 51791533787](https://github.com/RusTokRs/RusTok/actions/runs/51791533787)
+also passed each of Blog, Commerce and Digital Keys (one each).
+Together with the 160 public and eleven actual owner event/transaction
+invocations, this closes the first Slice C verification; the follow-up
+reentry/capacity verification still awaits its corrected Commerce job.
 
 ### Slice D: PostgreSQL identity and pool admission
 
