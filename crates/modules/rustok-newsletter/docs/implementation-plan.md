@@ -90,6 +90,33 @@ portable validator; Blog and the independent fixture remain real providers.
 The broad `affected` query is conservative; full owner inventory,
 PostgreSQL and delivery verification remain open.
 
+### Separate portable and native registration (pass 2)
+
+On base `40f0b56582`, CodeGraph traced the four direct source-registry import
+sites, the campaign registration and 24 impacted symbols. The existing
+Reactions native bridge pattern is reused: `rustok-newsletter-ports` is now
+portable in every feature profile; the same typed host registration and
+factory registry live in `rustok-newsletter-embedded`. Newsletter and Blog
+select that package only in their server profile. It neither creates a module
+nor links the Newsletter owner. The registration-hook owner binding, slug
+uniqueness, selected provider and response checks remain unchanged.
+
+Locked offline normal/build Cargo trees confirm no Core/SeaORM/native bridge
+in the portable package, and no Newsletter runtime in the bridge or Blog
+consumer. The 8 portable tests, the independent native source (1/1), the
+native duplicate/outside-hook regression (1/1), both host-policy regressions
+(2/2), strict Newsletter and Blog layout checks and the 20 Newsletter source
+checks passed. The staged remediation gate for `rustok-newsletter-embedded`
+(including all-targets Clippy and architecture/diff guards) also passed. The
+actual Blog SQLite consumer regression passed (1/1):
+`cargo test --locked --offline -p rustok-blog --test database_profiles
+sqlite_newsletter_content_uses_registered_blog_provider`.
+Re-traced after the full graph resolved: 4 direct registry imports, 24 impacted
+symbols including Blog SQLite/PostgreSQL fixture methods, 1 campaign factory
+registration and 18 preview callees; source confirms the actual typed factory
+where the graph's generic `build` name matches an unrelated Distribution
+method. No deployment or email delivery claim.
+
 ## Release and Data Rollback Readiness
 
 | Field | Value |

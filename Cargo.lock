@@ -13283,6 +13283,7 @@ dependencies = [
  "rustok-events",
  "rustok-migrations",
  "rustok-modules",
+ "rustok-newsletter-embedded",
  "rustok-newsletter-ports",
  "rustok-outbox",
  "rustok-outbox-storage",
@@ -16319,6 +16320,7 @@ dependencies = [
  "rustok-api",
  "rustok-core",
  "rustok-events",
+ "rustok-newsletter-embedded",
  "rustok-newsletter-ports",
  "rustok-outbox-storage",
  "sea-orm",
@@ -16334,13 +16336,24 @@ dependencies = [
 ]
 
 [[package]]
-name = "rustok-newsletter-ports"
+name = "rustok-newsletter-embedded"
 version = "0.1.0"
 dependencies = [
  "async-trait",
  "chrono",
  "rustok-api",
  "rustok-core",
+ "rustok-newsletter-ports",
+ "uuid",
+]
+
+[[package]]
+name = "rustok-newsletter-ports"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "rustok-api",
  "serde",
  "serde_json",
  "thiserror 2.0.21",

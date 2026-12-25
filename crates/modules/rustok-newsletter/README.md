@@ -23,7 +23,7 @@ Newsletter is a standalone bounded context, not a sub-feature of any source modu
 
 The [ports package](ports/README.md) exposes `NewsletterCampaignPort` and
 `NewsletterContentProvider`. The subscriber adapter remains in the owner crate. Resolve the embedded campaign port with
-`rustok_newsletter_ports::embedded::campaign_port_from_host` after the host applies module extensions. The port
+`rustok_newsletter_embedded::campaign_port_from_host` after the host applies module extensions. The port
 requires the effective module-policy reader and trusted tenant-bound user
 grants. Native sources register through their standard module hook, without server changes or a connector. See the
 [provider registration guide](ports/README.md#contributing-content-from-a-native-module) and

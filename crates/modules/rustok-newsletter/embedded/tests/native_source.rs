@@ -1,6 +1,5 @@
 //! A source authored as a separate Rust test crate. No Newsletter runtime or
 //! platform server is linked into this conformance test.
-#![cfg(feature = "embedded")]
 
 use std::{
     future::Future,
@@ -13,9 +12,10 @@ use rustok_api::HostRuntimeContext;
 use rustok_core::{
     MigrationSource, MigrationTrait, ModuleRegistry, ModuleRuntimeExtensions, RusToKModule,
 };
+use rustok_newsletter_embedded::NewsletterContentSources;
 use rustok_newsletter_ports::{
     ContentFetchRequest, ContentSourceSlug, NewsletterApiError, NewsletterContentItem,
-    NewsletterContentProvider, NewsletterStorefrontRoute, embedded::NewsletterContentSources,
+    NewsletterContentProvider, NewsletterStorefrontRoute,
 };
 use uuid::Uuid;
 

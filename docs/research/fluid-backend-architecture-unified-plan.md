@@ -810,7 +810,7 @@ counting and paging. Include a missing eligible row in the comparison.
 | [`messenger`](../../crates/modules/rustok-messenger/docs/implementation-plan.md) | [`MessengerPort`](../../crates/modules/rustok-messenger/src/ports/messenger_port.rs) | — | **R** notifications | No package | Review | Check channel membership before message reads and notification delivery. |
 | [`moderation`](../../crates/modules/rustok-moderation/docs/implementation-plan.md) | [`ModerationCommandPort`](../../crates/modules/rustok-moderation/src/ports.rs) | — | — | No package | Review | Replay a case decision and verify exactly one authorized owner effect. |
 | [`navigation`](../../crates/modules/rustok-navigation/docs/implementation-plan.md) | [Localized menu lookup](../../crates/modules/rustok-navigation/docs/README.md) | channel | **P** channel | No package | Review | Test slot resolution across tenants, channels and missing locales. |
-| [`newsletter`](../../crates/modules/rustok-newsletter/docs/implementation-plan.md) [ports](../../crates/modules/rustok-newsletter/ports/Cargo.toml) | [`NewsletterCampaignPort`](../../crates/modules/rustok-newsletter/ports/src/lib.rs) | email | — | Blocked | Partial | [Pass 1 response contract](../../crates/modules/rustok-newsletter/docs/implementation-plan.md#public-contract-response-validation-pass-1): validated slug construction/wire, exact source/unique non-nil identities, canonical effective locale and budget. 8 portable tests, selected SQLite host and independent native source passed, CodeGraph refreshed and both directions re-traced for this operation. Embedded runtime/API feature, other operations, subscription withdrawal and delivery replay remain open. |
+| [`newsletter`](../../crates/modules/rustok-newsletter/docs/implementation-plan.md) [ports](../../crates/modules/rustok-newsletter/ports/Cargo.toml) | [`NewsletterCampaignPort`](../../crates/modules/rustok-newsletter/ports/src/lib.rs) | email | — | Pass | Partial | [Pass 1 response contract](../../crates/modules/rustok-newsletter/docs/implementation-plan.md#public-contract-response-validation-pass-1): validated slug construction/wire, exact source/unique non-nil identities, canonical effective locale and budget. 8 portable tests, selected SQLite host and independent native source passed, CodeGraph refreshed and both directions re-traced for this operation. [Separate native registration](../../crates/modules/rustok-newsletter/docs/implementation-plan.md#separate-portable-and-native-registration-pass-2) now uses the existing embedded bridge pattern; all-feature portable graph, strict layouts, 20 source cases, 13 focused Rust tests including the actual Blog SQLite consumer and refreshed CodeGraph pass. Other operations, subscription withdrawal and delivery replay remain open. |
 | [`notifications`](../../crates/modules/rustok-notifications/docs/implementation-plan.md) | [`NotificationInboxStorefrontPort`](../../crates/modules/rustok-notifications/src/inbox_storefront_port.rs) | — | — | No package | Review | Verify recipient filtering before inbox counts and pagination. |
 | [`order`](../../crates/modules/rustok-order/docs/implementation-plan.md) [ports](../../crates/modules/rustok-order/ports/Cargo.toml) | [`TenantOrderStatusReadPort`](../../crates/modules/rustok-order/ports/src/tenant_status.rs) | — | **P** flex | Pass | Partial | Selected native Flex storage port covers admitted admin read, update and clear, ordinary Order creation and locale-aware projections. Order removes the normal/build Flex owner dependency. Commerce host composition binds the selected native Order authority through read/admin/post-order, checkout creation/recovery and compensation; residual concrete Commerce → Order compatibility calls remain under review. Hidden Order → Tenant default-locale SQL remains for the second CodeGraph/SQL pass. Disable AI enrichment and recheck tenant-wide Order read authority. Order Storefront completion now selects the public Product read port through Commerce orchestration; the UI package direct Product runtime edge is removed. [Flex CodeGraph inventory](../../crates/modules/flex/docs/implementation-plan.md#cross-owner-flex-inventory--2026-12-24-codegraph-investigation): ordinary value storage cutover is complete; historical definition control plane and Tenant locale remain separate. |
 | [`page_builder`](../../crates/modules/rustok-page-builder/docs/implementation-plan.md) | [`PageBuilderPreviewRenderingPort`](../../crates/modules/rustok-page-builder/src/preview_port.rs) | — | — | No package | Review | Keep preview authorization separate from public rendering. |
@@ -868,15 +868,18 @@ first failure is a Flex dev-fixture reference checked by the historical DDL
 source guard; its standalone Events runtime dependency remains a separate
 known blocker. No deployment profile was selected or changed by the lint.
 This is a structural inventory, not verified operation or second-round coverage.
-Recheck after each repair.
+Recheck after each repair. After the Newsletter native registration split on
+base `40f0b56582` plus its worktree, the same 39 checks report **35 pass and
+four first blockers** (Product, Search, Social Graph and Workflow). Current
+layout counts still include the separate Workflow owner.
 
 | Current result | Owners | Next action |
 | --- | --- | --- |
-| Pass (34) | accounting, auth, blog, brand, cache, cart, channel, comments, customer, email, flex, fulfillment, index, inventory, marketplace, marketplace_allocation, marketplace_balance, marketplace_commission, marketplace_listing, marketplace_payout, marketplace_seller, media, order, payment, pricing, product_bundles, product_relations, profiles, rbac, reactions, region, tax, taxonomy, tenant | Retain actual selected-provider tests and classify remaining incoming/outgoing operations; layout alone is not deployment evidence. |
+| Pass (35) | accounting, auth, blog, brand, cache, cart, channel, comments, customer, email, flex, fulfillment, index, inventory, marketplace, marketplace_allocation, marketplace_balance, marketplace_commission, marketplace_listing, marketplace_payout, marketplace_seller, media, newsletter, order, payment, pricing, product_bundles, product_relations, profiles, rbac, reactions, region, tax, taxonomy, tenant | Retain actual selected-provider tests and classify remaining incoming/outgoing operations; layout alone is not deployment evidence. |
 | Foreign runtime (1 reported first) | Social Graph → Events | Preserve transaction participants and move native provider selection to explicit composition. Product's standalone Events edge is independently known. |
 | Historical DDL source guard (1) | Product → Flex dev fixture | Distinguish the `cfg(test)` selected real owner fixture from serving sources without weakening the production boundary. Then recheck the standalone Events edge. |
 | Storage in ports manifest (1) | Search | Separate embedded storage adapters from portable contract packages. |
-| Runtime API feature in ports (2) | Newsletter, Workflow | Separate embedded registration and factory dependencies from portable contracts. |
+| Runtime API feature in ports (1) | Workflow | Separate embedded registration and factory dependencies from portable contracts. |
 | No linked/nested package (31) | See module rows | Check actual consumers before publishing; no empty contract packages. |
 
 
@@ -1032,6 +1035,22 @@ Translation → Tenant cutovers, the same locked metadata counting algorithm
 (excluding each owner's own port package and dev dependencies) reports 91
 portable foreign-owner pairs and 31 runtime pairs from 14 owners. The remaining
 pairs are still declarations to classify, not 31 proven runtime violations.
+
+On base `40f0b56582` plus the Newsletter split, a separate second structural
+CodeGraph pass ran against a fully resolved 11,596-file / 1,070,469-edge graph.
+All 157 public trait definitions were traced again: 119 have non-owner caller
+files, 367 direct implementor edges and the same 38 zero-edge traits.
+`Activity` required explicit discrimination between the trait and same-file enum
+member; its trait has one owner caller and one direct test implementor. An
+independent lexical `impl ... Trait ... for` search over `crates`, `apps` and
+`xtask` found 832 Rust files mentioning the trait names, 533 candidates, all
+157 nonzero, and 103 count mismatches (including the two lexical Activity
+candidates). This broader lexical matcher is not directly comparable to the
+first pass's candidate count. The refreshed Newsletter trace additionally
+misresolves one generic `build` method to Distribution; the actual source
+registry and typed factory call establish the correct owner. Structural graph
+coverage is repeated, but generic and dynamic bindings require source, selected
+feature and integration tests before an individual operation can close.
 
 This is preliminary discovery, not completion of the first-pass guarantees
 or mandatory second-round owner review. Source registry/host dynamic

@@ -1,9 +1,9 @@
 use rustok_api::{
     HostRuntimeContext, PortError, RuntimeLocale, module_policy::ModuleEffectivePolicyView,
 };
+use rustok_newsletter_embedded::NewsletterContentSources;
 use rustok_newsletter_ports::{
     ContentFetchRequest, ContentSourceSlug, NewsletterContentItem, NewsletterStorefrontBase,
-    embedded::NewsletterContentSources,
 };
 use uuid::Uuid;
 

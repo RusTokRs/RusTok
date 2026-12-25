@@ -631,9 +631,9 @@ async fn postgres_newsletter_content_uses_registered_blog_provider() {
 async fn newsletter_content_contract(db: DatabaseConnection) {
     use rustok_api::HostRuntimeContext;
     use rustok_core::ModuleRegistry;
+    use rustok_newsletter_embedded::NewsletterContentSources;
     use rustok_newsletter_ports::{
         ContentFetchRequest, ContentSourceSlug, NewsletterStorefrontBase,
-        embedded::NewsletterContentSources,
     };
 
     support::apply_blog_schema(&db).await.unwrap();

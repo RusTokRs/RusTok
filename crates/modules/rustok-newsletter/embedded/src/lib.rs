@@ -9,7 +9,9 @@ use rustok_api::HostRuntimeContext;
 
 use rustok_core::{Error, ModuleRuntimeExtensions};
 
-use crate::{ContentSourceSlug, NewsletterCampaignPort, NewsletterContentProvider};
+use rustok_newsletter_ports::{
+    ContentSourceSlug, NewsletterCampaignPort, NewsletterContentProvider,
+};
 
 /// The Newsletter owner publishes its factory during module registration.
 #[derive(Clone, Copy)]
@@ -46,8 +48,8 @@ impl NewsletterContentSource {
     }
 }
 
-/// Host-collected native contributions. The default package does not depend
-/// on the module registry; this bridge exists only in embedded builds.
+/// Host-collected native contributions. This bridge is separate from the
+/// portable package; it does not link the Newsletter implementation.
 #[derive(Clone, Default)]
 pub struct NewsletterContentSources(Arc<HashMap<ContentSourceSlug, NewsletterContentSource>>);
 

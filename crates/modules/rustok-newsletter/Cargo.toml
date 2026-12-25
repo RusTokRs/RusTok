@@ -26,7 +26,7 @@ server = [
     "dep:rustok-api",
     "dep:rustok-core",
     "dep:rustok-events",
-    "rustok-newsletter-ports/embedded",
+    "dep:rustok-newsletter-embedded",
     "dep:rustok-outbox-storage",
     "dep:sea-orm",
     "dep:sha2",
@@ -43,6 +43,7 @@ rustok-api = { workspace = true, optional = true, features = ["server"] }
 rustok-core = { workspace = true, optional = true }
 rustok-events = { workspace = true, optional = true }
 rustok-newsletter-ports.workspace = true
+rustok-newsletter-embedded = { workspace = true, optional = true }
 rustok-outbox-storage = { workspace = true, optional = true }
 sea-orm = { workspace = true, optional = true }
 sea-orm-migration = { workspace = true, optional = true }
