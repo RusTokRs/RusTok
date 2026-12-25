@@ -5899,6 +5899,34 @@ Rust Formatting was still running at inspection. No full
 package/workspace tests, Clippy, local build or external analyzer was
 manually initiated.
 
+### D09: use one ordered Markdown finding index — 2026-12-25
+
+Input main `9e6ca7dd5002b886628b16476cda814d50195d62`.
+Markdown reports every finding and formerly built a separate owned
+reference vector for each pattern group. Reserve a single borrowed
+index and stably sort by the existing group key (pattern, severity,
+rule name). Write adjacent groups while preserving original row order
+within each group and exact occurrence counts. The text projection
+still retains only its ten displayed examples per group. No measured
+RSS or throughput improvement is claimed.
+
+**Verification:** [Doctor Focused Tests run 51817753583](https://github.com/RusTokRs/RusTok/actions/runs/51817753583)
+(job 160197320012) on `6cfec42eadb05f8685b0e5a9ab2ac4d4fda9a966`
+passed Doctor formatting and exactly three tests with zero failures:
+`report::tests::text_groups_retain_only_displayed_examples_and_exact_counts`,
+`report::tests::markdown_index_preserves_group_order_and_original_tied_rows`,
+and `markdown_and_csv_include_every_json_finding_in_a_dense_parallel_scan`.
+The new control compares the flat index with the previous grouping
+contract for interleaved patterns, severities and rule names, and
+verifies row ordering and occurrence counts. The dense 1,536-finding
+serial/parallel report parity and bounded text examples controls pass.
+Initial run 51817588139 stopped at rustfmt before compilation; the
+formatting-only correction repeated the exact set. Test commands
+took about 18 seconds including compilation. Repository Ruleset
+Contract passed; automatic workspace Rust Formatting failed while
+scoped Doctor formatting passed. No full package/workspace tests,
+Clippy, local build or external analyzer was manually initiated.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.
