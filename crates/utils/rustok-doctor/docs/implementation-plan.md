@@ -5240,6 +5240,35 @@ Test commands took about 21 seconds including compilation. Automatic Rust
 Formatting and Repository Ruleset Contract passed. No full package/workspace
 tests, Clippy, local build or external analyzer was manually initiated.
 
+### D09: retain only needed lexical views for hotspots headers — 2026-12-25
+
+Input main `5863c0cc8dec74e6946f979311c5510e02756752`.
+Generated-marker classification previously produced three full lexical
+views and a line-record vector, although it needs only the code and
+comment views. Share lexical recognition with ordinary hygiene but
+omit the literal-masked syntax buffer for this caller and visit aligned
+lines directly. Preserve the marker prefilter, first twenty physical
+lines, lexical recognition (including strings, nested comments, BOM
+and shebang), source offsets, and complete body validation. The normal
+hygiene lexer still produces all three views. No measured RSS or
+throughput improvement is claimed.
+
+**Verification:** [Doctor Focused Tests run 51785704722](https://github.com/RusTokRs/RusTok/actions/runs/51785704722)
+(job 160095212625) on `83c7ee5341c8e148d38b9e2aca90cb6302541948`
+tested the change from `041b28c17bf5926656380afb94232e79309c5390` after a
+test-formatting correction. Doctor formatting and exactly three tests
+passed with zero failures:
+`source::tests::leading_comment_views_match_full_lexical_views`,
+`source::tests::views_preserve_byte_offsets_and_real_comments`,
+and `hotspots_use_lexical_headers_with_the_selected_snapshot`.
+The new unit control compares every leading-comment slice against the
+full lexical view for empty, BOM/shebang, CRLF, Unicode, raw-string,
+nested and unterminated-comment fixtures. The existing full-view and
+snapshot controls remain green. Test commands took about 19 seconds
+including compilation. Automatic Rust Formatting and Repository Ruleset
+Contract passed. No full package/workspace tests, Clippy, local build
+or external analyzer was manually initiated.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.
