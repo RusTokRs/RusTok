@@ -19,7 +19,7 @@ workspace = true
 # Preserve the existing mock-event fixture contract for current consumers;
 # database/process-only owners can explicitly opt out of the fallback.
 default = ["test-transport-fallback"]
-test-transport-fallback = ["rustok-outbox/test-transport-fallback"]
+test-transport-fallback = ["rustok-core/test-transport-fallback"]
 axum = ["dep:axum"]
 jwt = ["dep:aws-lc-rs", "dep:pem"]
 
@@ -32,7 +32,6 @@ chrono.workspace = true
 rustok-api.workspace = true
 rustok-core.workspace = true
 rustok-events.workspace = true
-rustok-outbox.workspace = true
 rustok-translation-targets.workspace = true
 sea-orm = { workspace = true, features = ["sqlx-sqlite"] }
 sea-orm-migration = { workspace = true, features = ["sqlx-sqlite"] }

@@ -1,0 +1,149 @@
+name: Public test utilities boundary
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "crates/utils/rustok-test-utils/Cargo.toml"
+      - "crates/utils/rustok-test-utils/src/**"
+      - "crates/utils/rustok-test-utils/tests/**"
+      - "scripts/architecture_dependency_guard.py"
+      - "scripts/tests/test_fba_contract_inventory.py"
+      - ".github/workflows/test-utils-public-boundary.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-utils-public-boundary-${{ github.sha }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+  SQLX_OFFLINE: true
+  RUSTFLAGS: "-Dwarnings"
+  RUST_TOOLCHAIN: "1.100.1"
+
+jobs:
+  public-boundary:
+    name: Owner-neutral public test utilities
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Assert exact checked-out SHA
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          shared-key: test-utils-contract-shared
+      - name: Verify dependency direction and feature isolation
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo fmt -p rustok-test-utils -- --check
+          python3 -m unittest discover -s scripts/tests -p test_fba_contract_inventory.py
+          python3 scripts/architecture_dependency_guard.py
+          cargo tree --locked -p rustok-test-utils --all-features -e normal,build --prefix none > "$RUNNER_TEMP/test-utils-dependency-tree.txt"
+          if grep -E '^rustok-(outbox|outbox-storage|iggy|iggy-connector) v' "$RUNNER_TEMP/test-utils-dependency-tree.txt"; then
+            echo "::error::public utility activated a concrete runtime adapter"
+            exit 1
+          fi
+          cargo tree --locked -p rustok-test-utils --no-default-features -e features -i rustok-core > "$RUNNER_TEMP/strict-features.txt"
+          if grep -F 'feature "test-transport-fallback"' "$RUNNER_TEMP/strict-features.txt"; then
+            echo "::error::strict public utility activated the fallback"
+            exit 1
+          fi
+          cargo tree --locked -p rustok-test-utils --no-default-features --features test-transport-fallback -e features -i rustok-core > "$RUNNER_TEMP/opt-in-features.txt"
+          grep -F 'rustok-core feature "test-transport-fallback"' "$RUNNER_TEMP/opt-in-features.txt"
+      - name: Strict public utility contracts and independent consumer
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked -p rustok-test-utils --no-default-features --lib --test contract_surface --test independent_consumer --test fixtures --test events --test calls --test response | tee "$RUNNER_TEMP/public-contracts.log"
+          grep -F 'test independent_consumer_supplies_its_own_schema_requests_and_expectations ... ok' "$RUNNER_TEMP/public-contracts.log"
+          grep -F 'test mock_transactional_fallback_matches_requested_feature ... ok' "$RUNNER_TEMP/public-contracts.log"
+      - name: Run as an independent Cargo project outside the workspace
+        shell: bash
+        run: |
+          set -euo pipefail
+          fixture="$(mktemp -d "$RUNNER_TEMP/independent-consumer.XXXXXX")"
+          mkdir -p "$fixture/tests"
+          cp crates/utils/rustok-test-utils/tests/independent_consumer.rs "$fixture/tests/independent_consumer.rs"
+          cp Cargo.lock "$fixture/Cargo.lock"
+          python3 - "$fixture" <<'PY'
+          import json
+          import pathlib
+          import sys
+          import tomllib
+
+          root = pathlib.Path.cwd()
+          fixture = pathlib.Path(sys.argv[1])
+          lock = tomllib.loads((root / "Cargo.lock").read_text())
+          def pinned(name):
+              versions = {p["version"] for p in lock["package"] if p["name"] == name}
+              assert len(versions) == 1, (name, versions)
+              return "=" + versions.pop()
+          (fixture / "Cargo.toml").write_text(
+              '[package]\nname = "independent-observatory-fixture"\nversion = "0.0.0"\nedition = "2024"\npublish = false\n'
+              '[workspace]\n[dev-dependencies]\n'
+              f'rustok-test-utils = {{ path = {json.dumps(str(root / "crates/utils/rustok-test-utils"))}, default-features = false }}\n'
+              f'sea-orm = {{ version = "{pinned("sea-orm")}", default-features = false, features = ["sqlx-sqlite", "runtime-tokio-rustls"] }}\n'
+              f'tokio = {{ version = "{pinned("tokio")}", features = ["macros", "rt"] }}\n'
+              f'uuid = {{ version = "{pinned("uuid")}", features = ["v4", "serde"] }}\n'
+              f'serde_json = "{pinned("serde_json")}"\n'
+          )
+          PY
+          CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target" cargo test --offline --manifest-path "$fixture/Cargo.toml" --test independent_consumer -- --exact independent_consumer_supplies_its_own_schema_requests_and_expectations | tee "$RUNNER_TEMP/independent-consumer.log"
+          grep -F 'test independent_consumer_supplies_its_own_schema_requests_and_expectations ... ok' "$RUNNER_TEMP/independent-consumer.log"
+          grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/independent-consumer.log"
+          # Copying the workspace lock only supplies its cached versions. Reject
+          # any new registry version or local module implementation in the independent lock.
+          python3 - "$fixture" <<'PY'
+          import pathlib
+          import sys
+          import tomllib
+
+          root = pathlib.Path.cwd()
+          fixture = pathlib.Path(sys.argv[1])
+          def entries(path):
+              return tomllib.loads(path.read_text())["package"]
+          allowed = {(p["name"], p["version"], p.get("source")) for p in entries(root / "Cargo.lock")}
+          consumer = entries(fixture / "Cargo.lock")
+          assert all((p["name"], p["version"], p.get("source")) in allowed or p["name"] == "independent-observatory-fixture" for p in consumer)
+          import subprocess
+          import json
+          host = next(line.split(": ", 1)[1] for line in subprocess.check_output(["rustc", "-vV"], text=True).splitlines() if line.startswith("host: "))
+          graph = json.loads(subprocess.check_output(["cargo", "metadata", "--locked", "--offline", "--filter-platform", host, "--format-version", "1", "--manifest-path", str(fixture / "Cargo.toml")]))
+          for package in graph["packages"]:
+              path = pathlib.Path(package["manifest_path"])
+              try:
+                  parts = path.relative_to(root).parts
+              except ValueError:
+                  continue
+              if parts[:2] == ("crates", "modules"):
+                  assert len(parts) == 5 and parts[3] == "ports" and package["name"].endswith("-ports"), package["name"]
+              assert parts[:1] != ("apps",) and parts[:2] != ("crates", "workers"), package["name"]
+          print("Independent manifest uses only the locked SDK foundation and public ports.")
+          PY
+      - name: Default and explicit mock fallback contracts
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked -p rustok-test-utils --test events mock_transactional_fallback_matches_requested_feature -- --exact | tee "$RUNNER_TEMP/default-fallback.log"
+          grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/default-fallback.log"
+          cargo test --locked -p rustok-test-utils --no-default-features --features test-transport-fallback --test events mock_transactional_fallback_matches_requested_feature -- --exact | tee "$RUNNER_TEMP/opt-in-fallback.log"
+          grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/opt-in-fallback.log"
+      - name: Public documentation and all-feature library lint
+        run: |
+          cargo test --locked -p rustok-test-utils --doc
+          cargo clippy --locked -p rustok-test-utils --all-features --lib --no-deps -- -D warnings

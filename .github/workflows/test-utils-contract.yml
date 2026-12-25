@@ -235,7 +235,7 @@ jobs:
           done
       - name: Default public and unit contracts
         if: matrix.profile == 'shared'
-        run: cargo test --locked -p rustok-test-utils --no-default-features --lib --test contract_surface --test response --test fixtures --test events --test calls
+        run: cargo test --locked -p rustok-test-utils --no-default-features --lib --test contract_surface --test independent_consumer --test response --test fixtures --test events --test calls
       - name: Repeat fixture isolation serially
         if: matrix.profile == 'shared'
         run: cargo test --locked -p rustok-test-utils --no-default-features --test fixtures --test events --test calls -- --test-threads=1

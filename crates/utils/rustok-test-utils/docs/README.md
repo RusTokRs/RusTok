@@ -1,8 +1,11 @@
 # rustok-test-utils documentation
 
 `rustok-test-utils` provides shared fixtures, mocks, database setup, and
-helpers for RusToK unit, integration, and contract tests. It is test-time
-support only and must not contain production runtime or domain behavior.
+helpers for built-in and independently authored RusToK module tests. It is
+test-time support only: it must not contain production runtime or domain
+behavior, depend on a concrete module implementation, or assume its schema.
+Consumers own their domain fixtures and migrations. The generic helper
+accepts those through public interfaces.
 
 Use it from test/dev dependencies for database, event/outbox, tenancy/RBAC, and
 common fixture setup. The active migration and contract work is recorded in the
@@ -74,8 +77,9 @@ supervisor, with only the fixed template changed.
 Do not use this helper against a production server. A whole-process or runtime
 shutdown may leave database recovery to the maintainer.
 
-Existing consumers retain the default `test-transport-fallback` feature.
-An owner using only fixture database/process APIs may explicitly disable
+Existing consumers retain the default `test-transport-fallback` feature,
+forwarded directly to the canonical Core event bus, with no Outbox dependency.
+An independent owner should explicitly disable
 defaults on this same package. In that profile a non-transactional event
 transport is rejected by the canonical writer; no in-memory publication is
 accepted as transactional proof. The scoped CI verifies both profiles.

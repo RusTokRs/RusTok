@@ -42,8 +42,12 @@ checkout and record test results there. The checkboxes below are open.
 - `rustok-core`, `rustok-events`, and `rustok-api` contracts remain canonical;
   test utilities provide fixtures and doubles rather than replacement runtime
   semantics.
-- Keep domain setup and decisions with the owner. Reuse the [existing
-  dependencies](../Cargo.toml), including the test-only Outbox adapter.
+- Public utility for both built-in and third-party modules: never depend on
+  a concrete module runtime or host, import a module's persistence adapter,
+  embed module slugs, register a stock schema, or define its aggregate fixture.
+  Consumer-owned migrations, typed requests, data and expected effects enter
+  through explicit generic/public contracts. Use Core's canonical transactional
+  event bus; a real Outbox adapter belongs only in the selecting consumer.
   Keep new HTTP and GraphQL dependencies out of unrelated test builds.
   Prefer testing values supplied by the consumer before adding adapters.
 
@@ -1174,6 +1178,44 @@ validation, 22 scope-routing regressions, remediation diff/dependency guard,
 workflow YAML/shell syntax and diff checks passed. Source and caller
 inspection were used without a graph index; runtime Rust and PostgreSQL
 evidence is confined to the scoped CI invocation.
+
+## Independent public utility boundary (2026-12-25)
+
+- [x] Inspect the normal/build and optional dependency graph and all fixture
+  references. Remove the concrete Outbox dependency and its feature pass-through
+  in favor of the canonical Core event bus. Preserve strict and explicit
+  compatibility profiles, without pulling a storage implementation.
+- [x] Delete unconsumed legacy product/content aggregate fixture builders.
+  Repository-wide reference checks found only self-tests/docs; preserve
+  meaningful explicit/invalid identity and tenant fixture assertions. Actual
+  aggregate fixtures remain the responsibility of their owner.
+- [x] Enforce the boundary using Cargo metadata: reject direct non-foundation
+  RusToK dependencies, transitive module/host implementations (shared ports
+  contracts are allowed), and any non-dev consumer edge. Demonstrate guard
+  refusals for aliases, optional/target/build and transitive edges.
+- [x] Add an independent-consumer public integration test with its own
+  invented request, schema, expectations, rollback and response shape. Run
+  that same test in a separate Cargo project outside the workspace, with the
+  utility solely as a dev dependency and exact SDK lock versions. Document a
+  Git-revision dev-dependency recipe for external module authors.
+- [ ] Prove the strict/default/opt-in profiles, owner-neutral dependency
+  closure, independent consumer test and guard in focused GitHub Actions.
+
+Base `08333e12ae6ac55243d693418c59fa13acd77b97`: repository-wide fixture
+caller search, pinned rustfmt, locked metadata, the architecture dependency
+guard (including six focused Python tests), remediation diff/dependency
+guard, workflow YAML/Python/shell syntax and diff checks passed. Local Rust
+runtime suites were not run by request.
+
+Remaining extension work: the opt-in JWT helper currently also constructs
+the platform's four-purpose keyring document. Generalize key material and
+caller-specified purpose/document composition without breaking the Auth and
+host tests; do not add new owner-specific templates to this utility.
+The existing shared Translation target provider is a public, owner-neutral
+platform contract, not a Translation runtime dependency. The registered
+platform Events contract is sealed; generic test helpers do not imply that
+arbitrary third-party events can bypass platform registration. Registry
+publication of the SDK packages is separate from Git-dependency consumption.
 
 ## Verification
 

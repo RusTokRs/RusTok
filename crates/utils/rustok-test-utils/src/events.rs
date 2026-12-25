@@ -2,9 +2,9 @@
 //!
 //! Provides a mock event bus for testing event publishing and handling.
 
+use rustok_core::events::TransactionalEventBus;
 use rustok_core::{EventBus, EventTransport, ReliabilityLevel};
 use rustok_events::{ContractEventEnvelope, DomainEvent, EventEnvelope};
-use rustok_outbox::TransactionalEventBus;
 use std::any::Any;
 use std::sync::{Arc, Mutex};
 use uuid::Uuid;
@@ -147,7 +147,7 @@ impl MockEventTransport {
 ///
 /// ```rust
 /// use rustok_test_utils::mock_transactional_event_bus;
-/// use rustok_outbox::TransactionalEventBus;
+/// use rustok_core::events::TransactionalEventBus;
 ///
 /// let bus: TransactionalEventBus = mock_transactional_event_bus();
 /// ```

@@ -2,11 +2,11 @@
 
 ## 1. Architectural Role & Boundary Enforcement
 
-`rustok-test-utils` owns test harnesses, in-memory/Postgres database helpers, mock event infrastructure, and domain entity fixtures across RusToK:
+`rustok-test-utils` owns test harnesses, in-memory/Postgres database helpers, mock event infrastructure, and identity fixtures for built-in and independently authored RusToK modules:
 - **Dev-Only Dependency:** Dev-only dependency; never linked into production server binaries or customer-facing runtime distributions.
-- **Isolated Test Databases:** Every test execution receives an isolated, freshly-initialized SQLite in-memory database or dynamically created/dropped PostgreSQL test schema.
+- **Isolated Test Databases:** Every test execution receives an isolated, freshly-initialized SQLite in-memory database or dynamically created/dropped exclusively owned PostgreSQL test database.
 - **Zero Raw Broker Requirements:** Tests record domain events via `MockEventTransport` without spinning up external message brokers (Iggy, RabbitMQ).
-- **Domain Entity Fixtures:** Provides idiomatic builder patterns (`UserFixture`, `TenantFixture`, `ProductFixture`, `NodeFixture`) ensuring complete test data initialization with sensible defaults.
+- **Owner-neutral foundation:** No dependency on a stock module implementation, host, broker, or storage adapter. Shared identity values (`UserFixture`, `TenantFixture`) are not persisted entities; consumers supply all domain schemas, aggregate fixtures and expectations. Foundation and public port contracts are allowed.
 
 ---
 
@@ -99,15 +99,14 @@
   messages or response bytes. Collection must enforce the limit before buffering.
 - `response::axum::collect` (opt-in `axum` feature): bounded stream collection
   against the exact HTTP status, explicit media types and header assertions.
-  This test dependency is enabled by Blog and Digital Keys, not by default.
+  Enable this test dependency only for a consumer that uses Axum.
 - `response::GraphqlCheck`: accepts a serialized GraphQL envelope from the
   consumer's schema or HTTP host; asserts error counts, codes and paths
   independently from typed data, null and absence. This helper does not mount
   a schema or host and does not establish authentication coverage.
-- `fixtures`: Builder patterns for domain entities.
+- `fixtures`: Builder patterns for shared identity and tenancy values.
   - `UserFixture`: Creates test users (`admin`, `super_admin`, `customer`, `manager`).
   - `TenantFixture`: Creates multi-tenant workspace records.
-  - `ProductFixture` & `NodeFixture`: Creates catalog products and CMS content nodes.
 - `jwt` (opt-in feature): Fresh RSA key pairs and complete JWT keyring document fixtures.
   - `JwtKeyringFixture::generate()` / `document(generation)` / `document_with_access(generation, kid, pair, history)`
   - `RsaKeyPairFixture::generate()` / `ring(kid)` / `public_pem()` / `private_pem()` (test material only)
@@ -175,6 +174,7 @@ verification claim.
 - No fixture produces invalid UUIDs (e.g. nil UUID) unless explicitly requested for negative test scenarios.
 
 ### Events / Outbox Side Effects
+- Mock transport uses the canonical Core event bus and the platform Events envelope, not the Outbox implementation. It accepts registered platform envelopes; it does not invent a runtime registration mechanism for third-party event families.
 - Mock transport accepts and records envelopes in memory. This is not evidence of a durable commit or delivery; the real Outbox adapter owns transaction semantics.
 - Transport counts include both streams; domain-only `events_of_type` is retained for existing consumers. `MockEventBus::event_count` counts attempts (including rejections), while `accepted_envelopes` records successful sends. Assert actual subscriber receipt separately.
 
