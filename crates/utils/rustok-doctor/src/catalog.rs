@@ -10,6 +10,8 @@ use crate::discovery::{Admission, SourceReader, Target};
 
 const CATALOG: &str = "docs/standards/logic-hygiene-patterns.md";
 const MAX_CATALOG_BYTES: u64 = 8 * 1024 * 1024;
+// Bound retained inventory slots independently of input bytes.
+const MAX_CATALOG_ENTRIES: usize = 100_000;
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -595,7 +597,21 @@ fn catalog_table_delimiter(header: &str, line: &str) -> bool {
         })
 }
 
-fn documented_ids(markdown: &str) -> BTreeSet<&str> {
+fn retain_documented_id<'a>(
+    documented: &mut BTreeSet<&'a str>,
+    id: &'a str,
+    limit: usize,
+) -> Result<(), String> {
+    if documented.len() >= limit && !documented.contains(id) {
+        return Err(format!(
+            "{CATALOG}: catalog exceeds {limit} distinct pattern ID limit"
+        ));
+    }
+    documented.insert(id);
+    Ok(())
+}
+
+fn documented_ids(markdown: &str, limit: usize) -> Result<BTreeSet<&str>, String> {
     static HEADING: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"^#{1,6}[ \t]+").expect("valid catalog heading regex"));
     static HEADING_ID: LazyLock<Regex> = LazyLock::new(|| {
@@ -633,7 +649,7 @@ fn documented_ids(markdown: &str) -> BTreeSet<&str> {
             if let Some(entry) = HEADING_ID.captures(&line[heading.end()..])
                 && let Some(id) = entry.get(1)
             {
-                documented.insert(id.as_str());
+                retain_documented_id(&mut documented, id.as_str(), limit)?;
             }
         } else if let Some(row) = catalog_table_row(line) {
             if !table {
@@ -658,13 +674,13 @@ fn documented_ids(markdown: &str) -> BTreeSet<&str> {
                 .and_then(|code| code.strip_suffix('`'))
                 .unwrap_or(cell);
             if EXACT_ID.is_match(id) {
-                documented.insert(id);
+                retain_documented_id(&mut documented, id, limit)?;
             }
         } else {
             table = false;
         }
     }
-    documented
+    Ok(documented)
 }
 
 struct CatalogInventory<'a> {
@@ -692,7 +708,7 @@ impl CatalogInventory<'_> {
 }
 
 fn validated_inventory(markdown: &str) -> Result<CatalogInventory<'_>, String> {
-    let documented = documented_ids(markdown);
+    let documented = documented_ids(markdown, MAX_CATALOG_ENTRIES)?;
     let active: BTreeMap<_, _> = rule::ACTIVE
         .iter()
         .map(|rule| (rule.id, rule.coverage))
@@ -927,7 +943,7 @@ pub(crate) fn run_security(
 
 #[cfg(test)]
 mod tests {
-    use super::documented_ids;
+    use super::{MAX_CATALOG_ENTRIES, documented_ids};
     use std::collections::BTreeSet;
 
     #[test]
@@ -963,6 +979,28 @@ mod tests {
     }
 
     #[test]
+    fn catalog_inventory_limit_counts_only_distinct_accepted_entries() {
+        let markdown = concat!(
+            "### P-FIRST-RULE\n",
+            "### P-FIRST-RULE\n",
+            "| Pattern | Description |\n",
+            "| --- | --- |\n",
+            "| P-SECOND-RULE | Entry |\n",
+            "| P-FIRST-RULE | Duplicate |\n",
+            "```markdown\n### P-FENCED-EXAMPLE\n```\n",
+        );
+        assert_eq!(
+            documented_ids(markdown, 2).unwrap(),
+            BTreeSet::from(["P-FIRST-RULE", "P-SECOND-RULE"])
+        );
+        let extra = format!("{markdown}### P-THIRD-RULE\n");
+        let error = documented_ids(&extra, 2).unwrap_err();
+        assert!(error.contains("2 distinct pattern ID limit"));
+        assert!(documented_ids("", 0).unwrap().is_empty());
+        assert!(documented_ids("### P-FIRST-RULE", 0).is_err());
+    }
+
+    #[test]
     fn catalog_entries_require_complete_pattern_ids() {
         let markdown = r#"### P-ACTUAL-HEADING — Description
 #### Description (`P-ACTUAL-TOKEN`)
@@ -979,7 +1017,7 @@ mod tests {
 | prose P-PROSE-REFERENCE | Not a rule |
 "#;
         assert_eq!(
-            documented_ids(markdown),
+            documented_ids(markdown, MAX_CATALOG_ENTRIES).unwrap(),
             BTreeSet::from([
                 "P-ACTUAL-BARE",
                 "P-ACTUAL-HEADING",
@@ -1011,7 +1049,7 @@ prose
 | P-ORPHAN-PROSE | Not a table |
 "#;
         assert_eq!(
-            documented_ids(markdown),
+            documented_ids(markdown, MAX_CATALOG_ENTRIES).unwrap(),
             BTreeSet::from([
                 "P-VALID-HEADING",
                 "P-VALID-NEXT",
@@ -1043,11 +1081,12 @@ prose
 ### P-UNCLOSED-EXAMPLE
 "#;
         assert_eq!(
-            documented_ids(markdown),
+            documented_ids(markdown, MAX_CATALOG_ENTRIES).unwrap(),
             BTreeSet::from(["P-ACTUAL-HEADING", "P-ACTUAL-TABLE"])
         );
+        let invalid_fence = "```bad`info\n### P-ACTUAL-HEADING\n";
         assert_eq!(
-            documented_ids("```bad`info\n### P-ACTUAL-HEADING\n"),
+            documented_ids(invalid_fence, MAX_CATALOG_ENTRIES).unwrap(),
             BTreeSet::from(["P-ACTUAL-HEADING"])
         );
     }

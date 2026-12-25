@@ -167,6 +167,32 @@ fn coverage_catalog_admission_is_bounded_for_both_projections() {
 }
 
 #[test]
+fn coverage_rejects_catalog_inventory_over_limit_in_both_projections() {
+    use std::fmt::Write;
+
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let catalog = root.join("docs/standards/logic-hygiene-patterns.md");
+    fs::create_dir_all(catalog.parent().unwrap()).unwrap();
+    let mut markdown = String::new();
+    for index in 0..=100_000 {
+        writeln!(markdown, "### P-FIXTURE-{index:06}").unwrap();
+    }
+    assert!(markdown.len() < 8 * 1024 * 1024);
+    fs::write(catalog, markdown).unwrap();
+    for args in [
+        &["coverage", "--json"][..],
+        &["coverage", "--security", "--json"][..],
+    ] {
+        let output = doctor(root, args);
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        assert!(output.stdout.is_empty());
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(error.contains("100000 distinct pattern ID limit"));
+    }
+}
+
+#[test]
 fn coverage_reports_the_repository_catalog_and_detects_missing_documentation() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
     let output = doctor(&root, &["coverage", "--json"]);
