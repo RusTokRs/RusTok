@@ -5477,6 +5477,32 @@ Automatic Rust Formatting and Repository Ruleset Contract passed.
 Concurrent owner changes were retained. No full package/workspace tests,
 Clippy, local build or external analyzer was manually initiated.
 
+### D09: reuse narrow baseline manifest path scratch — 2026-12-25
+
+Input main `ca1738ce06a282fc1419d2908efcfb6389e7609a`.
+Repeated source paths and shared ancestor manifests formerly allocated
+owned path candidates even when already present in the narrow Git tree
+query. Reuse one manifest path scratch buffer, look up borrowed source
+and manifest paths, and admit each unique argument before copying it
+into the retained set. Preserve sorted exact pathspecs, the 128-path
+and 8 KiB argument-byte thresholds, the full-tree fallback, and existing
+baseline selection semantics. No measured RSS or throughput improvement
+is claimed.
+
+**Verification:** [Doctor Focused Tests run 51798335801](https://github.com/RusTokRs/RusTok/actions/runs/51798335801)
+(job 160135450846) on `ff9cd1dd87d92a68cc0d36c446cefbd12addfc1e`
+passed Doctor formatting and exactly three tests with zero failures:
+`discovery::tests::targeted_baseline_paths_charge_unique_shared_ancestors_at_exact_limits`,
+`discovery::tests::targeted_baseline_paths_are_bounded_and_include_all_manifest_ancestors`,
+and `targeted_baseline_uses_the_old_manifest_for_literal_renamed_paths`.
+The new unit control checks repeated paths at exactly 128 distinct
+arguments and the exact 8 KiB byte limit; crossing either limit still
+selects the full-tree fallback. Existing nested ancestor and literal
+rename/old manifest controls pass. Test commands took about 25 seconds
+including compilation. Automatic Rust Formatting passed; Repository
+Ruleset Contract was cancelled. No full package/workspace tests, Clippy,
+local build or external analyzer was manually initiated.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.
