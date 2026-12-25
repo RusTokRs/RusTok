@@ -2327,6 +2327,23 @@ fn large_staged_patch_keeps_all_suggestions_and_is_worker_deterministic() {
     git(root, &["apply", "--cached", "--check", "serial.patch"]);
 }
 
+#[cfg(unix)]
+#[test]
+fn patch_streams_quoted_unicode_paths_that_git_can_read() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q", "--template="]);
+    let source = "data\té\".rs";
+    fs::write(root.join(source), "include!(\"local.rs\");\n").unwrap();
+    let output = doctor(root, &["--path", source, "--patch", "quoted.patch"]);
+    assert!(output.status.success(), "{output:?}");
+    let patch = fs::read_to_string(root.join("quoted.patch")).unwrap();
+    let mut lines = patch.lines();
+    assert_eq!(lines.next(), Some(r#"--- "a/data\011\303\251\042.rs""#));
+    assert_eq!(lines.next(), Some(r#"+++ "b/data\011\303\251\042.rs""#));
+    git(root, &["apply", "--check", "quoted.patch"]);
+}
+
 #[test]
 fn patch_preserves_crlf_and_missing_final_newline() {
     let dir = TempDir::new().unwrap();

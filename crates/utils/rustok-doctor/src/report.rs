@@ -1,5 +1,6 @@
 use std::borrow::Cow;
 use std::collections::BTreeMap;
+use std::fmt::{self, Write as _};
 use std::fs;
 use std::io::{self, BufWriter, Write};
 use std::path::{Component, Path, PathBuf};
@@ -440,24 +441,33 @@ pub(crate) fn markdown(
     )
 }
 
-fn diff_path(prefix: &str, path: &str) -> String {
-    let name = format!("{prefix}/{path}");
-    if !name
-        .bytes()
-        .any(|byte| byte < 32 || byte == b'"' || byte == b'\\')
-    {
-        return name;
-    }
-    let mut quoted = String::from("\"");
-    for byte in name.bytes() {
-        if (32..127).contains(&byte) && byte != b'"' && byte != b'\\' {
-            quoted.push(char::from(byte));
-        } else {
-            quoted.push_str(&format!("\\{byte:03o}"));
+// Format the Git path directly into its destination, including octal
+// bytes when quoting is required. No prefixed or quoted path buffer is
+// needed, and the existing distinction between plain and quoted paths
+// remains unchanged.
+struct DiffPath<'a>(&'a str, &'a str);
+
+impl fmt::Display for DiffPath<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (prefix, path) = (self.0, self.1);
+        let bytes = prefix.bytes().chain([b'/']).chain(path.bytes());
+        if !bytes
+            .clone()
+            .any(|byte| byte < 32 || byte == b'"' || byte == b'\\')
+        {
+            return write!(f, "{prefix}/{path}");
         }
+
+        f.write_char('"')?;
+        for byte in bytes {
+            if (32..127).contains(&byte) && byte != b'"' && byte != b'\\' {
+                f.write_char(char::from(byte))?;
+            } else {
+                write!(f, "\\{byte:03o}")?;
+            }
+        }
+        f.write_char('"')
     }
-    quoted.push('"');
-    quoted
 }
 
 pub(crate) struct PatchPlan<'a>(Vec<PatchFile<'a>>);
@@ -543,8 +553,8 @@ impl PatchPlan<'_> {
             write!(
                 output,
                 "--- {}\n+++ {}\n@@ -1,{original_count} +1,{new_count} @@\n",
-                diff_path("a", path),
-                diff_path("b", path)
+                DiffPath("a", path),
+                DiffPath("b", path)
             )?;
             for (index, line) in lines.enumerate() {
                 if lacks_newline && index + 1 == original_count {
@@ -666,6 +676,21 @@ pub(crate) fn write_buffered(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn patch_path_formatter_preserves_plain_and_octal_quoted_bytes() {
+        for (path, expected) in [
+            ("normal file.rs", "a/normal file.rs"),
+            ("日本語.rs", "a/日本語.rs"),
+            ("é\t\".rs", r#""a/\303\251\011\042.rs""#),
+            ("back\\slash.rs", r#""a/back\134slash.rs""#),
+            ("line\nbreak.rs", r#""a/line\012break.rs""#),
+            ("🦀\r.rs", r#""a/\360\237\246\200\015.rs""#),
+        ] {
+            assert_eq!(DiffPath("a", path).to_string(), expected);
+        }
+        assert_eq!(DiffPath("b", "normal.rs").to_string(), "b/normal.rs");
+    }
 
     #[test]
     fn text_groups_retain_only_displayed_examples_and_exact_counts() {

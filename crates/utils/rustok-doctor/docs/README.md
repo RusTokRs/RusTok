@@ -869,6 +869,8 @@ annotations display the source-check kind or lint code and the compiler column
 when available. Source-only findings leave the column unspecified.
 Git selections examine full files. Patches preserve
 the scanned content and append comments with the original line numbers.
+Git patch paths format directly into the output, preserving plain paths and
+octal byte quoting for paths requiring it.
 Patch generation refuses absolute paths, parent traversal, Git metadata paths,
 and working-tree symlink paths. Staged patches continue to target index blobs.
 Invalid patch source paths return code 2 before writing any requested report.
