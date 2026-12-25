@@ -521,6 +521,38 @@ mod tests {
     }
 
     #[test]
+    fn public_mounted_detail_is_generated_only_for_native_storefront() {
+        let mut request = options(ScaffoldUi::Storefront);
+        request.with_db = true;
+        request.entity = Some("product".into());
+        let files = render_ui_templates(&request, "ModuleExample");
+        let source = content(&files, "storefront/src/tests/native.rs");
+        assert!(syn::parse_file(source).is_ok());
+        assert!(source.contains("generated_public_mounted_detail_contract"));
+        assert!(source.contains("with_postgres_database"));
+        assert!(source.contains("ProductService"));
+        assert!(source.contains("public_policy.rs"));
+        let manifest: toml::Table =
+            toml::from_str(content(&files, "storefront/Cargo.toml")).unwrap();
+        assert!(
+            manifest["dev-dependencies"]
+                .get("rustok-test-utils")
+                .is_some()
+        );
+        assert!(manifest["dependencies"].get("rustok-test-utils").is_none());
+        request.fba_resource = Some("Posts".into());
+        let files = render_ui_templates(&request, "ModuleExample");
+        assert!(
+            !files
+                .iter()
+                .any(|(path, _)| path.ends_with("src/tests/native.rs"))
+        );
+        let manifest: toml::Table =
+            toml::from_str(content(&files, "storefront/Cargo.toml")).unwrap();
+        assert!(manifest.get("dev-dependencies").is_none());
+    }
+
+    #[test]
     fn admin_and_storefront_renderers_match_the_shared_ui_golden_snapshot() {
         for (ui, side) in [
             (ScaffoldUi::Admin, "admin"),

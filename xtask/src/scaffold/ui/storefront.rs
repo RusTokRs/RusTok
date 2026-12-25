@@ -5,6 +5,8 @@ use super::ScaffoldOptions;
 pub(super) fn render(opts: &ScaffoldOptions, module: &str) -> Vec<(PathBuf, String)> {
     let package = opts.crate_name();
     let embedded = opts.has_embedded_projections();
+    let entity =
+        crate::manifest_validation::to_pascal_case(opts.entity.as_deref().unwrap_or_default());
     let native = if embedded {
         include_str!("storefront/src/transport/native_server_adapter.rs.in")
     } else {
@@ -18,7 +20,7 @@ pub(super) fn render(opts: &ScaffoldOptions, module: &str) -> Vec<(PathBuf, Stri
         ("locales/ru.ftl", include_str!("storefront/locales/ru.ftl.in")),
         ("src/lib.rs", "mod core;\nmod i18n;\nmod model;\nmod transport;\nmod ui;\n\npub use ui::{__MODULE_STEM__View, StorefrontLink};\n\n#[cfg(test)]\nmod tests;\n"),
         ("src/i18n/mod.rs", include_str!("storefront/src/i18n/mod.rs.in")),
-        ("src/tests/mod.rs", "mod contract;\n"),
+        ("src/tests/mod.rs", if embedded { "mod contract;\n#[cfg(feature = \"ssr\")]\nmod native;\n" } else { "mod contract;\n" }),
         ("src/tests/contract.rs", include_str!("storefront/src/tests/contract.rs.in")),
         ("src/model.rs", include_str!("storefront/src/model.rs.in")),
         ("src/core/mod.rs", include_str!("storefront/src/core/mod.rs.in")),
@@ -29,8 +31,17 @@ pub(super) fn render(opts: &ScaffoldOptions, module: &str) -> Vec<(PathBuf, Stri
         ("src/ui/leptos/mod.rs", include_str!("storefront/src/ui/leptos/mod.rs.in")),
     ]
     .into_iter()
+    .chain(embedded.then_some(("src/tests/native.rs", include_str!("storefront/src/tests/native.rs.in"))))
     .map(|(path, template)| {
         (PathBuf::from("storefront").join(path), template
+            .replace("__NATIVE_TEST_DEPS__", if embedded {
+                "[dev-dependencies]\nany_spawner = { workspace = true, features = [\"tokio\"] }\nasync-trait.workspace = true\naxum.workspace = true\nrustok-channel-ports.workspace = true\nrustok-core.workspace = true\nrustok-migrations.workspace = true\nrustok-outbox-storage.workspace = true\nrustok-test-utils = { workspace = true, features = [\"axum\"] }\nsea-orm.workspace = true\nsea-orm-migration.workspace = true\ntokio.workspace = true"
+            } else { "" })
+            .replace("__NATIVE_TEST_README__", if embedded {
+                "The actual mounted detail contract runs with `cargo test -p __CRATE__-storefront --no-default-features --features ssr --lib tests::native::generated_public_mounted_detail_contract -- --exact`. It checks publication visibility, locale fallback, admission and foreign tenant isolation. For the identical test against an isolated supervised PostgreSQL database, set the explicitly disposable `RUSTOK_SCAFFOLD_TEST_POSTGRES_URL` and run `cargo test -p __CRATE__-storefront --no-default-features --features ssr --lib tests::native::postgres_generated_public_mounted_detail_contract -- --exact --ignored`."
+            } else { "" })
+            .replace("__ENTITY__", &entity)
+            .replace("__PUBLIC_DISCOVERY_KEY__", super::super::persistence::PUBLIC_DISCOVERY_KEY)
             .replace("__MODULE_STEM__", module)
             .replace("__CRATE__", &package)
             .replace("__OWNER__", &package.replace('-', "_"))

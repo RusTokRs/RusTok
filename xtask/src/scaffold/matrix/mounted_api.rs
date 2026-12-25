@@ -33,7 +33,7 @@ const FBA_FIXTURE: &[&str] = &[
     "admin",
 ];
 
-fn test_args(package: &'static str, name: &'static str) -> Vec<&'static str> {
+pub(super) fn test_args(package: &'static str, name: &'static str) -> Vec<&'static str> {
     vec![
         "--locked",
         "-p",
@@ -48,13 +48,13 @@ fn test_args(package: &'static str, name: &'static str) -> Vec<&'static str> {
     ]
 }
 
-fn postgres_args(package: &'static str, name: &'static str) -> Vec<&'static str> {
+pub(super) fn postgres_args(package: &'static str, name: &'static str) -> Vec<&'static str> {
     let mut args = test_args(package, name);
     args.push("--ignored");
     args
 }
 
-fn tree_args(package: &'static str) -> Vec<&'static str> {
+pub(super) fn tree_args(package: &'static str) -> Vec<&'static str> {
     vec![
         "-p",
         package,
@@ -70,7 +70,7 @@ fn tree_args(package: &'static str) -> Vec<&'static str> {
     ]
 }
 
-fn feature_args(package: &'static str) -> Vec<&'static str> {
+pub(super) fn feature_args(package: &'static str) -> Vec<&'static str> {
     vec![
         "-p",
         package,

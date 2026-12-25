@@ -397,6 +397,20 @@ the same native mounted, FBA mounted and FBA replay contracts against three
 independently supervised PostgreSQL databases. The dry-run lists these
 ignored cases only when explicitly selected and never reads the URL.
 
+For a native public SSR storefront run
+`cargo xtask module verify-scaffold --generated-public-mounted-api-tests-only`.
+It sends an independent form-encoded detail request through the registered
+Leptos handler and checks the exact wire response, publication visibility,
+locale fallback, tenant isolation, Channel selection and effective policy
+denials, missing authority and the absence of read-side Outbox writes. The
+real owner command produces the publication; no Index or Search runtime,
+host or unrelated owner is selected for this detail-only fixture.
+Use `--postgres` for the same contract on an explicitly disposable
+supervised PostgreSQL database, or `--dry-run` to preview the named
+commands. The existing named public GraphQL admission case also runs to verify the shared fixture extraction. A disposable storefront response title mutation must fail at its
+named assertion. FBA storefront, real browse/search provider and production
+host middleware evidence are separate gates.
+
 Use `cargo xtask module verify-scaffold --generated-port-api-tests-only`
 for an embedded **port-only** profile without an HTTP or GraphQL surface.
 The portable generated `tests/record/port_consumer.rs` is compiled unchanged

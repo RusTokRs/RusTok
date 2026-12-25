@@ -300,6 +300,10 @@ pub(super) fn render(
             include_str!("persistence/tests/search.rs.in"),
         ),
         (
+            "tests/record/public_policy.rs",
+            include_str!("persistence/tests/public_policy.rs.in"),
+        ),
+        (
             "tests/record/settings.rs",
             include_str!("persistence/tests/settings.rs.in"),
         ),

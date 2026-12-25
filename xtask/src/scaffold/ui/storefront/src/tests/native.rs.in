@@ -1,0 +1,224 @@
+#[path = "../../../tests/record/public_policy.rs"]
+mod public_policy;
+
+use axum::{
+    body::Body,
+    http::{Request, StatusCode},
+    response::IntoResponse,
+};
+use leptos::prelude::provide_context;
+use rustok_api::{
+    ChannelContext, ChannelContextExtension, ChannelResolutionSource, HostRuntimeContext,
+    PortError, ResolvedRequestLocale, Resource, SharedStaticModuleSettingsReader,
+    StaticModuleSettingsReader, StaticModuleSettingsSnapshot, TenantContext, TenantContextExtension,
+};
+use rustok_channel_ports::ActiveChannelSelectionPort;
+use rustok_core::{MigrationSource, SecurityContext, events::TransactionalEventBus};
+use rustok_outbox_storage::{OutboxTransport, SysEvents, SysEventsMigration};
+use rustok_test_utils::{
+    db::{setup_test_db, unique_postgres_database_name},
+    postgres_fixture::with_postgres_database,
+    response::axum::collect,
+};
+use sea_orm::{
+    ConnectionTrait, DatabaseConnection, EntityTrait, PaginatorTrait,
+    sea_query::{Alias, Expr, Query},
+};
+use sea_orm_migration::{MigrationTrait, SchemaManager};
+use serde::Deserialize;
+use serde_json::json;
+use std::sync::Arc;
+use uuid::Uuid;
+
+use __OWNER__::{__MODULE_STEM__Module, __ENTITY__Service, Save__ENTITY__Title};
+
+const ENDPOINT: &str = "/api/__SLUG__/storefront-records";
+
+/// Explicit fixture-local settings; never substitute for production policy evidence.
+struct FixtureSettings(Vec<Uuid>);
+
+#[async_trait::async_trait]
+impl StaticModuleSettingsReader for FixtureSettings {
+    async fn settings(
+        &self,
+        tenant: Uuid,
+        module: &str,
+    ) -> Result<Option<StaticModuleSettingsSnapshot>, PortError> {
+        assert_eq!(module, "__SLUG__");
+        Ok(self.0.contains(&tenant).then(|| StaticModuleSettingsSnapshot {
+            enabled: Some(true),
+            settings: json!({"__PUBLIC_DISCOVERY_KEY__": true}),
+        }))
+    }
+}
+
+fn settings(tenants: Vec<Uuid>) -> SharedStaticModuleSettingsReader {
+    SharedStaticModuleSettingsReader(Arc::new(FixtureSettings(tenants)))
+}
+
+async fn tenant(db: &DatabaseConnection) -> TenantContext {
+    let id = Uuid::new_v4();
+    let insert = Query::insert()
+        .into_table(Alias::new("tenants"))
+        .columns(["id", "name", "slug"].map(Alias::new))
+        .values_panic([Expr::value(id), Expr::value("Fixture"), Expr::value(id.to_string())])
+        .to_owned();
+    db.execute_raw(db.get_database_backend().build(&insert)).await.unwrap();
+    TenantContext {
+        id,
+        name: "Fixture".into(),
+        slug: id.to_string(),
+        domain: None,
+        settings: json!({}),
+        default_locale: "en".into(),
+        is_active: true,
+    }
+}
+
+fn channel(tenant_id: Uuid, id: Uuid, slug: &str) -> ChannelContext {
+    ChannelContext {
+        id,
+        tenant_id,
+        slug: slug.into(),
+        name: "Fixture".into(),
+        is_active: true,
+        status: "active".into(),
+        target_type: None,
+        target_value: None,
+        settings: json!({}),
+        resolution_source: ChannelResolutionSource::Host,
+        resolution_trace: Vec::new(),
+    }
+}
+
+// Independent public wire shape; no owner or storefront DTO deserialization.
+#[derive(Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+struct WireRecord {
+    id: Uuid,
+    title: String,
+}
+
+#[derive(Debug, Deserialize, PartialEq, Eq)]
+enum WireView {
+    Record(Option<WireRecord>),
+}
+
+async fn detail_response(
+    host: HostRuntimeContext,
+    tenant: Option<&TenantContext>,
+    channel: Option<ChannelContext>,
+    id: Uuid,
+) -> axum::response::Response {
+    // This is the actual default Leptos PostUrl codec, not a direct Rust call.
+    let mut request = Request::post(ENDPOINT)
+        .header("content-type", "application/x-www-form-urlencoded")
+        .header("accept", "application/json")
+        .body(Body::from(format!("route[Detail]={id}&locale=fr")))
+        .unwrap();
+    if let Some(tenant) = tenant {
+        request.extensions_mut().insert(TenantContextExtension(tenant.clone()));
+    }
+    if let Some(channel) = channel {
+        request.extensions_mut().insert(ChannelContextExtension(channel));
+    }
+    request.extensions_mut().insert(ResolvedRequestLocale {
+        requested_locale: Some("en".into()),
+        effective_locale: "en".into(),
+    });
+    leptos_axum::handle_server_fns_with_context(
+        move || provide_context(host.clone()),
+        request,
+    ).await.into_response()
+}
+
+async fn detail(
+    host: HostRuntimeContext,
+    tenant: &TenantContext,
+    channel: Option<ChannelContext>,
+    id: Uuid,
+) -> WireView {
+    collect(ENDPOINT, StatusCode::OK, detail_response(host, Some(tenant), channel, id).await, 64 * 1024)
+        .await.unwrap().check().json().unwrap()
+}
+
+async fn assert_public_mounted_detail(db: DatabaseConnection) {
+    let schema = SchemaManager::new(&db);
+    SysEventsMigration.up(&schema).await.unwrap();
+    for migration in rustok_migrations::identity::migrations()
+        .into_iter().chain(__MODULE_STEM__Module.migrations()) {
+        migration.up(&schema).await.unwrap();
+    }
+    let own = tenant(&db).await;
+    let foreign = tenant(&db).await;
+    let own_channel = Uuid::new_v4();
+    let foreign_channel = Uuid::new_v4();
+    let settings = settings(vec![own.id, foreign.id]);
+    let selection: Arc<dyn ActiveChannelSelectionPort> =
+        Arc::new(public_policy::FixtureChannel(vec![(own.id, own_channel), (foreign.id, foreign_channel)]));
+    let host = HostRuntimeContext::new(db.clone())
+        .with_shared_value(settings.clone())
+        .with_shared_value(selection);
+    let allowed = host.clone().with_shared_value(public_policy::fixture_policy(settings.clone()));
+    let denied = host.clone().with_shared_value(public_policy::fixture_policy(
+        SharedStaticModuleSettingsReader(Arc::new(FixtureSettings(Vec::new())))
+    ));
+
+    let owner = __ENTITY__Service::new(db.clone(), Resource::Posts,
+        TransactionalEventBus::new_strict(Arc::new(OutboxTransport::new(db.clone()))))
+        .with_settings_reader(settings);
+    let security = SecurityContext::system();
+    let record = owner.create(own.id, &security, Save__ENTITY__Title {
+        locale: "en".into(), title: "Public mounted title".into(),
+    }).await.unwrap();
+    let id = record.id;
+    let own_scope = || Some(channel(own.id, own_channel, "main"));
+    assert_eq!(detail(allowed.clone(), &own, own_scope(), id).await, WireView::Record(None));
+    let published = owner.set_publication(own.id, &security, id, 1, true, "en").await.unwrap();
+    let before = SysEvents::find().count(&db).await.unwrap();
+    assert!(before > 0, "publication must persist its refresh effect");
+    let WireView::Record(Some(found)) = detail(allowed.clone(), &own, own_scope(), id).await else {
+        panic!("published record missing from mounted storefront");
+    };
+    // Request locale is fr; owner fallback is the actual persisted English title.
+    assert_eq!(found.id, id);
+    assert_eq!(found.title, "Public mounted title", "generated mounted public title");
+    for scope in [None, Some(channel(own.id, Uuid::new_v4(), "main")),
+        Some(channel(own.id, own_channel, "wrong"))] {
+        assert_eq!(detail(allowed.clone(), &own, scope, id).await, WireView::Record(None));
+    }
+    // Even a valid independent channel/policy for a foreign tenant cannot read
+    // the other tenant's published record.
+    assert_eq!(detail(allowed.clone(), &foreign, Some(channel(foreign.id, foreign_channel, "main")), id).await, WireView::Record(None));
+    assert_eq!(detail(denied, &own, own_scope(), id).await, WireView::Record(None));
+    assert_eq!(detail(allowed.clone(), &own, own_scope(), Uuid::new_v4()).await, WireView::Record(None));
+    for response in [
+        detail_response(host, Some(&own), own_scope(), id).await,
+        detail_response(allowed.clone(), None, None, id).await,
+        detail_response(allowed.clone(), Some(&own), Some(channel(foreign.id, foreign_channel, "main")), id).await,
+    ] {
+        let checked = collect(ENDPOINT, StatusCode::INTERNAL_SERVER_ERROR, response, 64 * 1024).await.unwrap();
+        checked.header(axum::http::HeaderName::from_static("serverfnerror"), ENDPOINT).unwrap();
+        assert_eq!(checked.check().text("text/plain").unwrap(),
+            "ServerError|Public records are temporarily unavailable");
+    }
+    assert_eq!(SysEvents::find().count(&db).await.unwrap(), before, "public reads cannot write Outbox facts");
+    owner.set_publication(own.id, &security, id, published.revision, false, "en").await.unwrap();
+    assert_eq!(detail(allowed, &own, own_scope(), id).await, WireView::Record(None));
+}
+
+#[tokio::test]
+async fn generated_public_mounted_detail_contract() {
+    assert_public_mounted_detail(setup_test_db().await).await;
+}
+
+#[tokio::test]
+#[ignore = "requires an explicitly disposable RUSTOK_SCAFFOLD_TEST_POSTGRES_URL with CREATE DATABASE"]
+async fn postgres_generated_public_mounted_detail_contract() {
+    let url = std::env::var("RUSTOK_SCAFFOLD_TEST_POSTGRES_URL").expect("set the dedicated PostgreSQL test URL");
+    let name = unique_postgres_database_name("scaffold_public_mounted");
+    with_postgres_database(&url, &name, |fixture| async move {
+        assert_public_mounted_detail(fixture.connection()).await;
+        Ok::<_, sea_orm::DbErr>(())
+    }).await.unwrap();
+}

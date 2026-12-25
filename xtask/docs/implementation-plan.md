@@ -249,6 +249,23 @@ ignored test is named individually; default execution and negative controls
 remain SQLite, and no server/remote service is selected. Record executable
 acceptance separately; do not infer PostgreSQL coverage from SQLite.
 
+**Generated native public mounted detail increment.** Generate a storefront
+SSR test for the native embedded-publication profile. It invokes the actual
+registered server function with its form-encoded request, independently
+decodes the public wire response, and uses real owner migrations and
+publication/withdrawal commands. Deliberately provide valid independent
+tenant/Channel authorities, then verify foreign isolation, missing and
+wrong Channel, denied effective policy, missing trusted context, locale
+fallback and no read-side Outbox effects. Reuse the existing explicit
+fixture-local Channel selection and effective policy helpers from native
+GraphQL/Search, now emitted in a shared test-only file. The dedicated
+`--generated-public-mounted-api-tests-only` matrix verifies graph isolation,
+named SQLite and opt-in supervised PostgreSQL cases, the existing exact
+public GraphQL admission case for the shared fixture, and a disposable
+title-response regression. It is detail-only, not FBA storefront,
+remote Index/Search or production host policy/middleware evidence. Record
+actual acceptance separately.
+
 After [two consumers](../../crates/utils/rustok-test-utils/docs/implementation-plan.md#mounted-consumer-tests)
 verify the shared helpers, extend the current scaffold and integration profile.
 
