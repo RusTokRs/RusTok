@@ -5581,6 +5581,30 @@ budget and parallel report-order controls pass. Test commands took about
 Ruleset Contract passed. No full package/workspace tests, Clippy,
 local build or external analyzer was manually initiated.
 
+### D09: reuse bounded Git blob batch header storage — 2026-12-25
+
+Input main `8dd13907bd7df9e94d17f56c688c067175e40385`.
+Each Git blob batch request formerly allocated a fresh String for its
+response header. Keep one 128-byte-capacity header buffer per lazy
+reader and clear it before every bounded read. Preserve the existing
+128-byte read limit, UTF-8 and object identity checks, size admission,
+complete payload and separator validation, and child cleanup.
+No measured RSS or throughput improvement is claimed.
+
+**Verification:** [Doctor Focused Tests run 51802704763](https://github.com/RusTokRs/RusTok/actions/runs/51802704763)
+(job 160149370589) on `9a6f80fbae72315ae8f9381ec6551388d2dc73ec`
+passed Doctor formatting and exactly three tests with zero failures:
+`discovery::tests::git_batch_reuses_bounded_header_storage_across_blob_frames`,
+`discovery::tests::git_batch_consumer_error_aborts_unread_frame`,
+and `staged_scan_uses_index_blobs_and_patches_them`.
+The new real-Git control verifies unchanged buffer storage and correct
+header identity across empty, normal and Unicode/CRLF blob frames.
+Existing unread-frame cleanup and staged patch controls pass. Test
+commands took about 18 seconds including compilation. Automatic Rust
+Formatting and Repository Ruleset Contract passed. No full
+package/workspace tests, Clippy, local build or external analyzer
+was manually initiated.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.
