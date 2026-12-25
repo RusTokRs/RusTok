@@ -7,6 +7,10 @@ on:
       - ".github/workflows/test-utils-consumer-cutover.yml"
       - "crates/utils/rustok-test-utils/src/events.rs"
       - "crates/modules/rustok-commerce/admin/Cargo.toml"
+      - "crates/modules/rustok-commerce/admin/src/transport/native_server_adapter_ssr.rs"
+      - "crates/modules/rustok-pricing/admin/Cargo.toml"
+      - "crates/utils/rustok-migrations/Cargo.toml"
+      - "crates/utils/rustok-migrations/tests/ecommerce_schema_smoke.rs"
   workflow_dispatch:
 
 permissions:

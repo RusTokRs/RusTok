@@ -14125,6 +14125,8 @@ name = "rustok-commerce-admin"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "flex",
+ "flex-ports",
  "leptos",
  "leptos-ui-routing",
  "leptos_axum",
@@ -14141,6 +14143,7 @@ dependencies = [
  "rustok-ui-i18n",
  "rustok-ui-leptos",
  "sea-orm",
+ "sea-orm-migration",
  "serde",
  "serde_json",
  "tokio",
@@ -16012,6 +16015,7 @@ dependencies = [
  "async-trait",
  "chrono",
  "flex",
+ "flex-ports",
  "hex",
  "percent-encoding",
  "rust_decimal",
@@ -16878,6 +16882,7 @@ name = "rustok-pricing-admin"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "flex",
  "leptos",
  "leptos-ui-routing",
  "leptos_axum",
@@ -16903,6 +16908,7 @@ dependencies = [
  "rustok-product",
  "rustok-product-ports",
  "rustok-region",
+ "rustok-tax",
  "rustok-taxonomy",
  "rustok-tenant",
  "rustok-test-utils",

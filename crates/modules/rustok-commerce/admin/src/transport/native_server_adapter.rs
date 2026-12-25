@@ -995,36 +995,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn apply_order_change_native_with_context_uses_order_service_lifecycle() {
-        let db = setup_test_db().await;
-        let app = test_app_context(db.clone());
-        let tenant = test_tenant();
-        let actor_id = uuid::Uuid::new_v4();
-        let auth = auth_with_permissions(vec![Permission::ORDERS_UPDATE]);
-        let (_, change_id) = seed_order_change(&db, &tenant, actor_id, "claim").await;
-
-        let change = apply_order_change_native_with_context(
-            &app,
-            &auth,
-            &tenant,
-            tenant.id.to_string(),
-            change_id.to_string(),
-            CommerceOrderChangeActionDraft {
-                metadata_json: "{\"operator\":\"returns-desk\"}".to_string(),
-                reason: String::new(),
-            },
-        )
-        .await
-        .expect("apply order change");
-
-        assert_eq!(change.id, change_id.to_string());
-        assert_eq!(change.status, "applied");
-        assert!(change.applied_at.is_some());
-        assert!(change.cancelled_at.is_none());
-        assert!(change.metadata.contains("returns-desk"));
-    }
-
-    #[tokio::test]
     async fn cancel_order_change_native_with_context_records_reason_patch() {
         let db = setup_test_db().await;
         let app = test_app_context(db.clone());

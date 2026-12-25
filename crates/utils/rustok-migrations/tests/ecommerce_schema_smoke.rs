@@ -39,6 +39,15 @@ use std::collections::BTreeSet;
 use std::str::FromStr;
 use uuid::Uuid;
 
+fn selected_order_service(db: DatabaseConnection) -> OrderService {
+    let runtime =
+        rustok_order::OrderServiceRuntime::new(flex::in_process_attached_values_transaction_port(
+            flex_ports::FlexDonorRegistry::owner_values([("order", "order")])
+                .expect("static Order donor definition"),
+        ));
+    runtime.service(db, mock_non_durable_event_bus())
+}
+
 async fn load_sqlite_tables(db: &DatabaseConnection) -> BTreeSet<String> {
     db.query_all_raw(Statement::from_string(
         DatabaseBackend::Sqlite,
@@ -294,7 +303,7 @@ async fn payment_services_support_collection_and_idempotent_refund_on_migrated_s
 async fn fulfillment_service_supports_shipping_and_delivery_on_migrated_schema() {
     let db = setup_test_db_with_migrations::<SqliteTestMigrator>().await;
     let service = FulfillmentService::new(db.clone());
-    let order_service = OrderService::new(db.clone(), mock_non_durable_event_bus());
+    let order_service = selected_order_service(db.clone());
     let tenant_id = Uuid::new_v4();
     let actor_id = Uuid::new_v4();
     seed_tenant(&db, tenant_id).await;
@@ -444,7 +453,7 @@ async fn inventory_service_supports_normalized_inventory_on_migrated_schema() {
 #[tokio::test]
 async fn order_service_supports_order_lifecycle_on_migrated_schema() {
     let db = setup_test_db_with_migrations::<SqliteTestMigrator>().await;
-    let service = OrderService::new(db.clone(), mock_non_durable_event_bus());
+    let service = selected_order_service(db.clone());
     let tenant_id = Uuid::new_v4();
     let actor_id = Uuid::new_v4();
     seed_tenant(&db, tenant_id).await;

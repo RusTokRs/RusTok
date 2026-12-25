@@ -1648,6 +1648,38 @@ separate cutover work.
   are included in the existing owner profile. Host source paths and all
   nonselected owner tests remain static/unrun by request.
 
+Initial exact [public run 51767256308](https://github.com/RusTokRs/RusTok/actions/runs/51767256308)
+on `259e721ff25877148c377d908928a6549491a711` passed all 126 Rust
+cases, including both strict spellings in the fallback-enabled graph,
+the explicit non-durable constructor, the six independent profiles,
+seven Python guard cases, scoped formatting, checkout and all-feature
+Clippy. The [owner event run 51767256531](https://github.com/RusTokRs/RusTok/actions/runs/51767256531)
+passed all eleven exact Order/Pages/Taxonomy/Outbox invocations.
+The [consumer cutover run 51767256419](https://github.com/RusTokRs/RusTok/actions/runs/51767256419)
+passed five independently selected owner cases (Payment, Distribution,
+Commerce, Product, Pricing) but exposed three owner-local verification
+gaps: Commerce Admin's former SSR test was in the alternative non-SSR
+source file (zero tests, correctly rejected by the count guard);
+Pricing Admin's included Commerce test support had no direct Flex or
+Tax dev dependency; Migrations' Ecommerce smoke imported services from
+migration-only owner profiles. Port the selected lifecycle test to the
+active SSR source using the actual Order test schema/runtime, declare
+the two Pricing Admin fixture dependencies, and select the Ecommerce
+owner runtime features solely through Migrations dev dependencies.
+The fixture also explicitly composes the current Order native Flex
+runtime instead of a bare service. No shared test-utility dependency
+or normal runtime graph is widened. The final checkbox remains open
+pending the focused retry.
+Initial workflow quality and ruleset checks passed; repository-wide
+[formatting](https://github.com/RusTokRs/RusTok/actions/runs/51767256395)
+failed only on unrelated concurrent `rustok-modules/src/settings.rs`
+formatting. Scoped formatting passed. Retry base
+`ebd78285bb81cb0d66d82af1bbc1bd5cac62ce41`: pinned rustfmt, locked
+no-deps metadata, direct dev dependency/feature assertions, seven Python
+architecture regressions, remediation gates and workflow syntax passed.
+The lock adds only six consumer dev edges; no registry version changed.
+Runtime verification is reserved for the exact CI retry.
+
 This removes hidden fallback from the public utility while preserving the
 behavior of explicitly migrated older tests. It does not claim global
 Core cleanup: direct `TransactionalEventBus::new` still retains historical
