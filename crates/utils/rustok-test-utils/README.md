@@ -62,8 +62,11 @@ fluent-bundle = { git = "https://github.com/RusTokRs/RusTok.git", rev = "<full-s
 fluent-syntax = { git = "https://github.com/RusTokRs/RusTok.git", rev = "<full-sdk-commit>" }
 ```
 
-Keep the consumer's own Cargo.lock after resolving its dependency graph.
-Do not mix Git and path identities of the same SDK contract: Rust treats
+For a new edition-2024 project, set its `rust-version` to at least the SDK
+revision's declared Rust version and use resolver 3 at the consumer workspace
+root. Run `cargo generate-lockfile` once from that consumer; keep its own
+`Cargo.lock` and run tests using `cargo test --locked`. The platform's lockfile
+is not required for an external project. Do not mix Git and path identities of the same SDK contract: Rust treats
 types from different package sources as different types. Cargo does not
 inherit `[patch.crates-io]` from a dependency's workspace; the patches
 belong at the consumer workspace root, even if the utility is dev-only.
@@ -123,9 +126,14 @@ dependencies on `rustok-api`, `rustok-core`, `rustok-events`, and optional
 registry package manifest. Versioned foundation packages and a locale
 distribution decision must precede registry publication. This does not
 prevent the Git dependency from resolving at a pinned repository revision.
-The independent Git-source check uses the SDK lock as a seed to constrain
-registry versions, then tests with the consumer's resolved lock; it is not
-an unrestricted latest-version compatibility promise. The supervised database guarantees
+The public boundary workflow checks two Git-source profiles: one seeds the
+SDK's locked registry versions, and one starts with no lock, using the
+declared version requirements and resolver 3. Both execute the independent
+consumer with its own resolved lock. The fresh profile retains the exact
+manifest, generated lock, checksum and integration tests as a CI artifact.
+A successful fresh resolution is evidence for that revision and generated
+graph, not a promise about all future registry versions or optional feature
+combinations. The supervised database guarantees
 assume a live runtime and explicitly disposable server, not whole-process
 failure recovery or arbitrary external administrator actions.
 

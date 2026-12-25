@@ -11,8 +11,12 @@ See the [independent Cargo setup](../README.md#independent-module-usage)
 for pinned Git and local path recipes. Use one Git revision for the utility,
 any direct SDK contract dependencies, and both consumer-root locale patches.
 The independent test graph must not depend on a stock module implementation
-or on the platform checkout being adjacent to the consumer. Registry
-publication requires separate foundation packaging work.
+or on the platform checkout being adjacent to the consumer. For a new
+edition-2024 consumer, use resolver 3 and the SDK's declared minimum Rust
+version; generate its own lock, then run `cargo test --locked`. The
+public-boundary workflow includes a fresh-resolution profile and retains
+its independently resolved manifest, lock, checksum and tests as an artifact.
+Registry publication requires separate foundation packaging work.
 
 Use it from test/dev dependencies for database, event/outbox, tenancy/RBAC, and
 common fixture setup. The active migration and contract work is recorded in the

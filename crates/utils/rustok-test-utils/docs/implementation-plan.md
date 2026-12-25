@@ -2409,6 +2409,39 @@ Registry publication and other untested integration scopes remain separate.
 This final plan update is documentation only; the runtime evidence refers to
 the code revision above.
 
+## Follow-up: first-time Git dependency resolution (2026-12-25)
+
+The 108 completed implementation and pinned-distribution checks are retained.
+The additional scope is a new edition-2024 external project that has none of
+the SDK's resolved dependency versions. Registry publication remains separate.
+
+- [x] Resolve a new consumer manifest with resolver 3 and the SDK's declared
+  minimum Rust version, without copying or rewriting the platform Cargo.lock.
+  Inspect the selected Git source and both foundational locale patches.
+- [x] Extend the targeted public-boundary workflow with a separate
+  `git-fresh` profile, keeping the seeded profile's exact registry version
+  guard intact, and provide a consumer lock/manifest/test artifact for
+  reproducibility. Document the first-use recipe and limits.
+- [ ] Verify the fresh profile's six exact runtime cases through GitHub
+  Actions, unchanged lock checksum after all six tests, uploaded reproducible
+  consumer and all existing public profiles. Record the tested revision,
+  fresh lock identity and counts.
+
+Local fresh metadata resolution at `edfaaba52619901b1af961c431e312fbb1553f5b`
+selected 458 lockfile packages (398 host-resolved packages), with 63 registry
+package/version pairs not present in the platform lock. This is real
+resolution evidence for an independent project, not a successful compilation
+or runtime claim. The fresh profile consumes the manifest's semver
+requirements, asserts lock absence before resolution, admits the exact Git
+source and crates.io checksummed packages, verifies the owner-neutral host
+dependency graph and strict/default feature selection, then runs with
+`--locked`. The generated manifest, lock, lock checksum and public integration
+test sources are retained as an Actions artifact for 14 days. The source
+workflow still preserves locked-version admission in the seven seeded
+profiles. No registry package has been published, no new dependency versions have
+been forcibly pinned for third-party consumers, and no future registry
+compatibility or full feature-matrix claim follows from a single fresh graph.
+
 ## Verification
 
 Run focused Rust checks through GitHub Actions at the exact tested checkout;
@@ -2426,7 +2459,7 @@ corresponding check open.
 | Digital Keys | `cargo test --locked -p rustok-digital-key --lib bridge_router_bounds_receipt_and_delivery_to_the_authenticated_oauth_client` plus the new replay cases |
 | PostgreSQL fixture | `cargo test --locked -p rustok-test-utils --test postgres_fixture -- --ignored` and the serial `--test postgres_acquisition -- --ignored --test-threads=1` on an explicitly disposable job-local server only. |
 | Child process fixture | `cargo test --locked -p rustok-test-utils --lib postgres_fixture::child::tests::` in the targeted child-output workflow. |
-| Public adapter profile | Use `test-utils-public-boundary.yml` for separately resolved path and pinned Git consumers and exact default/opt-in Translation, RSA and Axum targets. |
+| Public adapter profile | Use `test-utils-public-boundary.yml` for separately resolved path, seeded Git and fresh Git consumers and exact default/opt-in Translation, RSA and Axum targets. |
 | Transaction evidence | `cargo test --locked -p rustok-outbox --test transactional_events_integration_test` in a separate invocation. Confirm the rejection case actually runs: `cargo test --locked -p rustok-outbox --no-default-features --test transactional_events_integration_test test_transactional_publish_rejects_non_transactional_transport -- --exact`. |
 
 Use `cargo metadata --locked --no-deps --format-version 1` to check every
