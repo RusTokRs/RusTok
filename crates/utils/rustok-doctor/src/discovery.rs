@@ -1348,9 +1348,12 @@ impl<'a> SourceReader<'a> {
     }
 }
 
+const MAX_GIT_BATCH_HEADER_BYTES: usize = 128;
+
 struct GitBlobBatch {
     child: Option<Child>,
     output: BufReader<ChildStdout>,
+    header: String,
 }
 
 impl GitBlobBatch {
@@ -1376,6 +1379,7 @@ impl GitBlobBatch {
         Ok(Self {
             child: Some(child),
             output: BufReader::new(output),
+            header: String::with_capacity(MAX_GIT_BATCH_HEADER_BYTES),
         })
     }
 
@@ -1396,12 +1400,14 @@ impl GitBlobBatch {
             .and_then(|child| child.stdin.as_mut())
             .ok_or("missing Git batch stdin")?;
         writeln!(input, "{oid}").map_err(io_error)?;
-        let mut header = String::new();
+        // One bounded header buffer per batch, reused across blob frames.
+        self.header.clear();
         (&mut self.output)
-            .take(128)
-            .read_line(&mut header)
+            .take(MAX_GIT_BATCH_HEADER_BYTES as u64)
+            .read_line(&mut self.header)
             .map_err(io_error)?;
-        let mut fields = header
+        let mut fields = self
+            .header
             .strip_suffix('\n')
             .ok_or("incomplete Git batch header")?
             .split_ascii_whitespace();
@@ -2039,6 +2045,38 @@ mod tests {
             stop_git_child(&mut child).unwrap();
             assert!(child.try_wait().unwrap().is_some());
         }
+    }
+
+    #[test]
+    fn git_batch_reuses_bounded_header_storage_across_blob_frames() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        git(root, &["init", "-q"]).unwrap();
+        let mut batch = GitBlobBatch::start(root).unwrap();
+        let capacity = batch.header.capacity();
+        assert!(capacity >= MAX_GIT_BATCH_HEADER_BYTES);
+        let pointer = batch.header.as_ptr();
+        for text in ["", "fn example() {}\n", "日本語🦀\r\n", ""] {
+            fs::write(root.join("source.rs"), text).unwrap();
+            let oid = git(root, &["hash-object", "-w", "--no-filters", "source.rs"]).unwrap();
+            let oid = std::str::from_utf8(&oid).unwrap().trim();
+            let result = batch
+                .read(oid, Some(1024), |input| {
+                    let mut content = String::new();
+                    input.read_to_string(&mut content)?;
+                    Ok(content)
+                })
+                .unwrap();
+            let Admission::Admitted(content) = result else {
+                panic!("expected admitted blob");
+            };
+            assert_eq!(content, text);
+            assert_eq!(batch.header.capacity(), capacity);
+            assert_eq!(batch.header.as_ptr(), pointer);
+            assert!(batch.header.starts_with(oid));
+            assert!(batch.header.ends_with('\n'));
+        }
+        batch.finish().unwrap();
     }
 
     #[test]
