@@ -123,8 +123,12 @@ query and zero failures for every read of one or 100 rows. The repeat
 100-row lookup observed 1530 µs driver SQL time and 1979 µs owner wall
 time. The fixture now additionally checks independent concurrent callback
 counts and three unobserved reads for an empty second tenant; that extension
-awaits CI. HTTP admission, mounted client requests and installed PostgreSQL
-performance are not inferred.
+passed the exact SQLite and PostgreSQL cases in
+[run 51862056496](https://github.com/RusTokRs/RusTok/actions/runs/51862056496)
+on `04ac980`: distinct query callback counts of one and two, three
+unobserved reads, zero errors and no foreign stock. HTTP admission,
+mounted client requests and installed PostgreSQL performance are not
+inferred.
 
 ## Installed operator scenario
 

@@ -288,7 +288,9 @@ Each invocation runs one named real-browser case. The external Next job in
 passed the exact two-tab response-loss and confirmed logout case
 (1 passed, 0 failed, 0 skipped) on `16cb7af`; the separate embedded Leptos
 job in the same run also passed its exact authentication case (1 passed,
-0 failed, 0 skipped). The broad Rust-host suite
+0 failed, 0 skipped). [Run 51857757101](https://github.com/RusTokRs/RusTok/actions/runs/51857757101)
+repeated both exact browser cases on `e4b60fc`, one passing case and zero
+failures/skips for each client. The broad Rust-host suite
 remains a separate scheduled/manual workflow; no installed production release
 is implied. [Next Admin Logout Cookie](../../.github/workflows/next-admin-logout-cookie.yml)
 checks the exact host cookie-expiration staging boundary using locked Next
@@ -335,8 +337,10 @@ passed the four exact SQLite/PostgreSQL cases on `acd9613`: all sixteen
 observations reported one query and zero failures. The added concurrent
 callback checks keep distinct one- and two-query observations and verify
 three unobserved reads for another tenant do not enter either callback.
-Neither claims mounted or installed PostgreSQL performance or global
-telemetry-disabled acceptance.
+[Run 51862056496](https://github.com/RusTokRs/RusTok/actions/runs/51862056496)
+passed all four exact backend/owner cases and all four attribution controls
+on `04ac980`. Neither claims mounted or installed PostgreSQL performance
+or global telemetry-disabled acceptance.
 
 Dependency-specific checks on manifest/lockfile changes, release workflows,
 and required repository approval evaluators retain their own triggers.

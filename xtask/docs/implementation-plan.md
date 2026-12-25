@@ -287,8 +287,11 @@ completed one passing Chromium case with zero failures/skips on
 (160306643477) in [run 51851591118](https://github.com/RusTokRs/RusTok/actions/runs/51851591118)
 also completed one passing Chromium case with zero failures/skips on
 `16cb7af0a81117c7cce99169553d3c0d9b49d9eb`; both reviewed clients passed
-independently at that revision. The external Next case is one
-live development-server fixture, not a release-built Next artifact, generalized
+independently at that revision. [Run 51857757101](https://github.com/RusTokRs/RusTok/actions/runs/51857757101)
+on `e4b60fcca2fde763fd20ba3f20f1ccb2592edbd1` passed the planner and
+both independent browser jobs again (one passing case, zero failures/skips
+per client) after the Platform command handoff change. The external Next
+case is one live development-server fixture, not a release-built Next artifact, generalized
 browser matrix, cross-replica Auth, or proof of omitted frontend packages.
 [Module Plan 51834828152](https://github.com/RusTokRs/RusTok/actions/runs/51834828152),
 [Inventory 51834828097](https://github.com/RusTokRs/RusTok/actions/runs/51834828097),

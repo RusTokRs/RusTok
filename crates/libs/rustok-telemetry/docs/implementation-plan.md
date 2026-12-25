@@ -226,7 +226,18 @@ three pool connections; SQLite retains one serialized connection with
 concurrent request futures. Each owner/backend pair emits one bounded
 attribution record after the assertions. This confirms neither global
 telemetry-disabled configuration nor installed host request attribution.
-The concurrent callback extension awaits CI evidence.
+[Run 51862056496](https://github.com/RusTokRs/RusTok/actions/runs/51862056496)
+on `04ac9801ad8f452fa55ad54e1f516c322726960a` passed all four exact
+owner/backend cases (one passed, zero failed and zero ignored per
+invocation), scoped formatting and both bounded evidence uploads. All
+four attribution records reported first callback 1, second callback 2,
+three unobserved reads and zero errors; the sequential callback stayed
+empty and the second tenant received no foreign results. All sixteen
+repeated budget observations remained one successful query each.
+With the new three-connection PostgreSQL fixture, full repeat reads
+observed 2759 µs SQL / 3521 µs wall for Digital Keys and 8360 / 9130 µs
+for Accounting. These are independent observations, not a comparison of
+identical hardware or a new latency threshold.
 
 These are isolated owner-service baselines, with setup outside the timings
 and first/repeat reads on already initialized fixtures. Neither measures cold

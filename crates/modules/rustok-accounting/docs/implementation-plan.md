@@ -74,8 +74,11 @@ query and zero failures for every read of two or 200 references. The
 repeat 200-link lookup observed 8798 µs driver SQL time and 9758 µs owner
 wall time. The fixture now also checks independent concurrent callback
 counts for one, two and three unobserved reads scoped to another tenant;
-that extension awaits CI. Installed PostgreSQL and mounted client evidence
-are separate.
+[Run 51862056496](https://github.com/RusTokRs/RusTok/actions/runs/51862056496)
+passed the exact SQLite and PostgreSQL cases on `04ac980`, including
+distinct query callback counts of one and two, three unobserved reads,
+zero errors and no foreign journal links. Installed PostgreSQL and mounted
+client evidence are separate.
 
 ## Flexible document annotations
 
