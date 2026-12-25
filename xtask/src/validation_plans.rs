@@ -558,7 +558,10 @@ mod module_scope_tests {
             )
             .is_err()
         );
-        integration.fixture.external_services.push("postgres".into());
+        integration
+            .fixture
+            .external_services
+            .push("postgres".into());
         assert!(validate_integration_fixture(&integration.fixture, "accounting").is_err());
         integration.fixture.external_services.clear();
         integration.fixture.database = "postgres".into();
