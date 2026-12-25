@@ -4949,6 +4949,32 @@ Automatic workspace formatting and Repository Ruleset Contract runs
 were canceled, not counted as passed. No full package/workspace
 tests, Clippy, local build or external analyzer ran.
 
+### D09: key loaded manifest contexts by directory — 2026-12-25
+
+Input main `9d20c40a379680ff0379fbbe303f4e2b89146818`.
+Previously each cached-context lookup constructed a Cargo.toml path
+for every ancestor of every scanned target. Key successful contexts
+by directory, look up borrowed ancestors and construct the manifest
+filename only when it is needed for loading. Account the retained
+directory key rather than the redundant filename in the same 32 MiB
+context budget. Preserve nearest-manifest selection (including empty
+dependency sets as boundaries), component-wise path identity, separate
+current/baseline contexts, negative-cache accounting and errors naming
+the actual manifest. No measured RSS or throughput improvement is claimed.
+
+**Verification:** [Doctor Focused Tests run 51774401992](https://github.com/RusTokRs/RusTok/actions/runs/51774401992)
+(job 160059133606) on `fe70a039431669f91e4ac276243f65bf4d5e76b2`
+passed Doctor formatting and exactly three tests with zero failures:
+`cli::scan_worker_tests::manifest_context_budget_shares_snapshots_and_releases_negative_cache`,
+`staged_scan_uses_index_manifests`, and
+`targeted_baseline_uses_the_old_manifest_for_literal_renamed_paths`.
+The unit control checks updated exact accounting, root lookup, an empty
+nested context and component-boundary siblings. CLI controls preserve
+index and renamed-source baseline behavior. Test commands took about
+47 seconds including compilation. Repository Ruleset Contract and
+automatic Rust Formatting passed. No full package/workspace tests,
+Clippy, local build or external analyzer ran.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.
