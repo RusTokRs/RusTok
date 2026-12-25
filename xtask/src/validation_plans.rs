@@ -46,6 +46,7 @@ pub(crate) fn build_module_test_plan(
         unit_case: None,
         integration_case: None,
         database_case: None,
+        cargo_graphs: None,
         commands,
     }
 }
@@ -423,6 +424,7 @@ pub(crate) fn build_module_exact_test_plan(
         unit_case,
         integration_case,
         database_case: None,
+        cargo_graphs: None,
         commands: vec![ModuleCommandPreview {
             label: profile.label().to_owned(),
             argv: vec![
@@ -452,7 +454,10 @@ fn validate_database_fixture(fixture: &ModuleDatabaseFixture, slug: &str) -> Res
         exact_test_identifier(&fixture.test_target),
         "Database profile requires a named local Cargo integration test"
     );
-    let prefix = format!("RUSTOK_{}_TEST_", slug.to_ascii_uppercase().replace('-', "_"));
+    let prefix = format!(
+        "RUSTOK_{}_TEST_",
+        slug.to_ascii_uppercase().replace('-', "_")
+    );
     anyhow::ensure!(
         fixture.owner_url_env == format!("{prefix}DATABASE_URL")
             || fixture.owner_url_env == format!("{prefix}POSTGRES_URL"),
@@ -464,23 +469,27 @@ fn validate_database_fixture(fixture: &ModuleDatabaseFixture, slug: &str) -> Res
     );
     anyhow::ensure!(
         fixture.migration_selections.contains_key(slug)
-            && fixture.migration_selections.iter().all(|(owner, migrations)| {
-                let mut unique = BTreeSet::new();
-                !owner.trim().is_empty()
-                    && !migrations.is_empty()
-                    && (!migrations.iter().any(|name| name == "all") || migrations.len() == 1)
-                    && migrations.iter().all(|name| {
-                        exact_test_identifier(name) && unique.insert(name)
-                    })
-            }),
+            && fixture
+                .migration_selections
+                .iter()
+                .all(|(owner, migrations)| {
+                    let mut unique = BTreeSet::new();
+                    !owner.trim().is_empty()
+                        && !migrations.is_empty()
+                        && (!migrations.iter().any(|name| name == "all") || migrations.len() == 1)
+                        && migrations
+                            .iter()
+                            .all(|name| exact_test_identifier(name) && unique.insert(name))
+                }),
         "Database fixture must declare nonempty migration selections including the selected owner"
     );
     let mut foundation = BTreeSet::new();
     anyhow::ensure!(
         !fixture.foundation_migrations.is_empty()
-            && fixture.foundation_migrations.iter().all(|source| {
-                !source.trim().is_empty() && foundation.insert(source)
-            }),
+            && fixture
+                .foundation_migrations
+                .iter()
+                .all(|source| { !source.trim().is_empty() && foundation.insert(source) }),
         "Database fixture must declare its distinct foundation migration sources"
     );
     let mut providers = BTreeSet::new();
@@ -596,6 +605,7 @@ pub(crate) fn build_module_database_test_plan(
             fixture,
             disposable_postgres_url_env: DISPOSABLE_POSTGRES_URL_ENV,
         }),
+        cargo_graphs: None,
         commands,
     })
 }
@@ -772,7 +782,9 @@ mod module_scope_tests {
         assert_eq!(fixture.fixture.migration_selections["auth"].len(), 6);
         assert_eq!(
             plan.commands[0].argv.join(" "),
-            format!("cargo test --locked -p rustok-blog --test post_creation_postgres {case} -- --ignored --exact")
+            format!(
+                "cargo test --locked -p rustok-blog --test post_creation_postgres {case} -- --ignored --exact"
+            )
         );
         let scope = plan.scope.unwrap();
         assert_eq!(

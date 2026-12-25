@@ -1,7 +1,7 @@
 use super::*;
 use crate::manifest_validation::module_validate_command;
 
-const MODULE_TEST_USAGE: &str = "cargo xtask module test <slug> [--test <target> | --profile <unit|integration|database> --case <exact-case>] [--dry-run]";
+const MODULE_TEST_USAGE: &str = "cargo xtask module test <slug> [--test <target> | --profile <unit|integration|database> --case <exact-case>] [--dry-run [--resolve-cargo-graph]]";
 
 pub(crate) fn module_command(args: &[String]) -> Result<()> {
     if args.is_empty() {
@@ -133,6 +133,7 @@ pub(crate) fn module_test_command(args: &[String]) -> Result<()> {
         "Usage: {MODULE_TEST_USAGE}"
     );
     let mut dry_run = false;
+    let mut resolve_cargo_graph = false;
     let mut integration_test = None;
     let mut profile = None;
     let mut exact_case = None;
@@ -140,6 +141,7 @@ pub(crate) fn module_test_command(args: &[String]) -> Result<()> {
     while let Some(option) = options.next() {
         match option {
             "--dry-run" if !dry_run => dry_run = true,
+            "--resolve-cargo-graph" if !resolve_cargo_graph => resolve_cargo_graph = true,
             "--profile" if profile.is_none() => {
                 profile = Some(match options.next() {
                     Some("unit") => ModuleTestProfile::Exact(ExactModuleTestProfile::Unit),
@@ -147,7 +149,9 @@ pub(crate) fn module_test_command(args: &[String]) -> Result<()> {
                         ModuleTestProfile::Exact(ExactModuleTestProfile::Integration)
                     }
                     Some("database") => ModuleTestProfile::Database,
-                    _ => anyhow::bail!("Only unit, integration and database profiles are available"),
+                    _ => {
+                        anyhow::bail!("Only unit, integration and database profiles are available")
+                    }
                 });
             }
             "--case" if exact_case.is_none() => {
@@ -169,6 +173,10 @@ pub(crate) fn module_test_command(args: &[String]) -> Result<()> {
         }
     }
     anyhow::ensure!(
+        !resolve_cargo_graph || dry_run,
+        "--resolve-cargo-graph requires --dry-run"
+    );
+    anyhow::ensure!(
         profile.is_some() == exact_case.is_some()
             && !(profile.is_some() && integration_test.is_some()),
         "Use --profile with exactly one --case and without --test"
@@ -180,7 +188,7 @@ pub(crate) fn module_test_command(args: &[String]) -> Result<()> {
         .modules
         .get(slug.as_str())
         .with_context(|| format!("Unknown module slug '{slug}'"))?;
-    let plan = if let (Some(profile), Some(case)) = (profile, exact_case) {
+    let mut plan = if let (Some(profile), Some(case)) = (profile, exact_case) {
         match profile {
             ModuleTestProfile::Exact(profile) => build_module_exact_test_plan(
                 &manifest_path,
@@ -212,6 +220,9 @@ pub(crate) fn module_test_command(args: &[String]) -> Result<()> {
     };
 
     if dry_run {
+        if resolve_cargo_graph {
+            crate::module_cargo_graph::resolve_module_test_graphs(&mut plan, &manifest)?;
+        }
         let payload = serde_json::to_string_pretty(&plan)?;
         println!("{payload}");
         return Ok(());

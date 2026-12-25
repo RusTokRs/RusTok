@@ -179,6 +179,18 @@ The CLI refuses unsupported targets and missing migration owners before
 running Cargo. The dedicated CI covers successful cleanup and an intentionally
 failing assertion on the disposable checkout, not production schema or
 deployment evidence. Execution evidence is pending.
+The first Database-profile planner CI [run 51831401345](https://github.com/RusTokRs/RusTok/actions/runs/51831401345)
+passed seven exact xtask cases plus the existing dry-runs and Unit/Integration
+CLI controls; only scoped formatting failed. The dedicated PostgreSQL runtime
+run remains separate.
+
+An explicit `--dry-run --resolve-cargo-graph` now derives a locked Cargo tree
+for each actual owner-target check/test command, with normal/build vs dev
+edges, package identities and feature variants. It explicitly excludes the
+xtask validation command, reports other selected-project owners resolved
+outside the declared fixture and refuses platform composition packages.
+This is resolution evidence, not compiled units, peak build memory, mounted
+UI/WASM, or measured clean/incremental build time. Focused CI is pending.
 
 - [ ] Compare clean and incremental elapsed time, peak memory and package
   counts on the same machine and revision. Inspect [server features](../../apps/server/Cargo.toml),

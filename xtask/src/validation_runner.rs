@@ -31,7 +31,9 @@ pub(crate) fn run_exact_database_case(
     database: &ModuleDatabaseCasePreview,
 ) -> Result<()> {
     let url = std::env::var(DISPOSABLE_POSTGRES_URL_ENV).with_context(|| {
-        format!("Set {DISPOSABLE_POSTGRES_URL_ENV} explicitly to a disposable local PostgreSQL server")
+        format!(
+            "Set {DISPOSABLE_POSTGRES_URL_ENV} explicitly to a disposable local PostgreSQL server"
+        )
     })?;
     let parsed = validate_disposable_postgres_url(&url)?;
     run_exact_case(
@@ -69,9 +71,7 @@ fn run_exact_case(
         .first()
         .with_context(|| format!("Command '{}' has empty argv", command.label))?;
     let mut child = Command::new(program);
-    child
-        .args(&command.argv[1..])
-        .current_dir(workspace_root());
+    child.args(&command.argv[1..]).current_dir(workspace_root());
     if let Some((owner_env, url, _)) = database {
         child
             .env_remove("DATABASE_URL")

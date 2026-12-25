@@ -1,0 +1,98 @@
+name: Xtask Cargo Graph
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/xtask-cargo-graph.yml'
+      - 'xtask/src/module_cargo_graph.rs'
+      - 'xtask/src/module_commands.rs'
+      - 'xtask/src/module_operation_previews.rs'
+      - 'xtask/src/validation_plans.rs'
+      - 'xtask/src/main.rs'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+
+jobs:
+  cargo-graph:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: "1.100.1"
+          components: rustfmt
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          key: xtask-inventory
+      - name: Verify exact graph parser and command scopes
+        shell: bash
+        run: |
+          set -euo pipefail
+          for test_name in \
+            module_cargo_graph::tests::cargo_graph_request_preserves_edges_and_refuses_unreviewed_features \
+            module_cargo_graph::tests::cargo_graph_parser_preserves_feature_variants_and_refuses_platform_host
+          do
+            cargo test --locked -p xtask --bin xtask "$test_name" -- --exact | tee "$RUNNER_TEMP/cargo-graph-test.log"
+            grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/cargo-graph-test.log"
+          done
+      - name: Resolve locked Accounting and Blog graphs without running owner commands
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo run --quiet --locked -p xtask -- module test accounting --profile unit --case domain::posting::tests::test_balanced_transaction --dry-run > "$RUNNER_TEMP/accounting-static.json"
+          cargo run --quiet --locked -p xtask -- module test accounting --profile unit --case domain::posting::tests::test_balanced_transaction --dry-run --resolve-cargo-graph > "$RUNNER_TEMP/accounting-graph.json"
+          cargo run --quiet --locked -p xtask -- module test blog --dry-run --resolve-cargo-graph > "$RUNNER_TEMP/blog-graph.json"
+          cargo run --quiet --locked -p xtask -- module test blog --profile database --case creation_outbox_failure_rolls_back_and_allows_the_same_command --dry-run --resolve-cargo-graph > "$RUNNER_TEMP/blog-database-graph.json"
+          if cargo run --quiet --locked -p xtask -- module test accounting --resolve-cargo-graph > "$RUNNER_TEMP/rejected-graph.log" 2>&1; then exit 1; fi
+          grep -Fq -- '--resolve-cargo-graph requires --dry-run' "$RUNNER_TEMP/rejected-graph.log"
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+          root = Path(os.environ["RUNNER_TEMP"])
+          def plan(name):
+              return json.loads((root / f"{name}.json").read_text())
+          static = plan("accounting-static")
+          accounting = plan("accounting-graph")
+          blog = plan("blog-graph")
+          database = plan("blog-database-graph")
+          assert "cargo_graphs" not in static
+          assert static["commands"] == accounting["commands"]
+          assert len(accounting["cargo_graphs"]) == 1
+          assert len(blog["cargo_graphs"]) == 4
+          assert len(database["cargo_graphs"]) == 1
+          forbidden = {"rustok-server", "rustok-admin", "rustok-storefront", "rustok-distribution"}
+          for label, value in [("accounting", accounting), ("blog", blog), ("blog-database", database)]:
+              assert "resolved_transitive_cargo_packages_and_features" not in value["scope"]["unresolved"]
+              assert "actual_compiled_and_linked_package_units" in value["scope"]["unresolved"]
+              for graph in value["cargo_graphs"]:
+                  assert graph["unique_package_instances"] > 1
+                  assert graph["feature_variants"] >= graph["unique_package_instances"]
+                  assert set(item["package"] for item in graph["packages"]).isdisjoint(forbidden)
+                  target = next(item for item in graph["packages"] if item["package"] == graph["package"])
+                  command = value["commands"][graph["command_index"]]["argv"]
+                  assert graph["dependency_edges"] == ("normal,build,dev" if command[1] == "test" else "normal,build")
+                  assert graph["resolution_command"][:3] == ["cargo", "tree", "--locked"]
+                  print(label, graph["package"], graph["dependency_edges"], graph["unique_package_instances"], graph["feature_variants"], graph["elapsed_ms"], graph["additional_project_owners"])
+          assert "server" in next(item for item in accounting["cargo_graphs"][0]["packages"] if item["package"] == "rustok-accounting")["enabled_features"]
+          checks = [graph for graph in blog["cargo_graphs"] if graph["package"] == "rustok-blog" and graph["dependency_edges"] == "normal,build"]
+          tests = [graph for graph in blog["cargo_graphs"] if graph["package"] == "rustok-blog" and graph["dependency_edges"] == "normal,build,dev"]
+          assert len(checks) == len(tests) == 1
+          assert "rustok-test-utils" not in {item["package"] for item in checks[0]["packages"]}
+          assert "rustok-test-utils" in {item["package"] for item in tests[0]["packages"]}
+          assert tests[0]["packages"] == database["cargo_graphs"][0]["packages"]
+          PY
+      - name: Check xtask formatting
+        if: always()
+        run: cargo fmt -p xtask -- --check

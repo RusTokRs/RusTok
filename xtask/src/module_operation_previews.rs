@@ -68,6 +68,8 @@ pub(crate) struct ModuleTestPlanPreview {
     pub(crate) integration_case: Option<ModuleIntegrationCasePreview>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) database_case: Option<ModuleDatabaseCasePreview>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) cargo_graphs: Option<Vec<ModuleCargoGraphPreview>>,
     pub(crate) commands: Vec<ModuleCommandPreview>,
 }
 
@@ -111,6 +113,27 @@ pub(crate) struct ModuleDatabaseFixture {
     #[serde(rename(deserialize = "fixture-providers"))]
     pub(crate) fixture_providers: Vec<String>,
     pub(crate) supervisor: String,
+}
+
+/// A Cargo tree observation, not a compiled artifact or linker graph.
+#[derive(Debug, Serialize)]
+pub(crate) struct ModuleCargoGraphPreview {
+    pub(crate) command_index: usize,
+    pub(crate) package: String,
+    pub(crate) dependency_edges: &'static str,
+    pub(crate) resolution_command: Vec<String>,
+    pub(crate) unique_package_instances: usize,
+    pub(crate) feature_variants: usize,
+    pub(crate) elapsed_ms: u128,
+    pub(crate) additional_project_owners: Vec<String>,
+    pub(crate) packages: Vec<ModuleCargoGraphPackage>,
+}
+
+#[derive(Debug, Serialize, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct ModuleCargoGraphPackage {
+    pub(crate) package: String,
+    pub(crate) package_id_display: String,
+    pub(crate) enabled_features: Vec<String>,
 }
 
 /// Declared source and command facts; not a resolved Cargo graph or a
