@@ -6156,6 +6156,30 @@ workspace Rust Formatting failed while Doctor formatting passed.
 Concurrent owner changes were retained. No full package/workspace tests,
 Clippy, local build or external analyzer was manually initiated.
 
+### D09: aggregate scorecard by consecutive file findings — 2026-12-25
+
+Input main `d2533b4bbc936f5abd716d8da8fc35c2058057f3`.
+The text scorecard previously resolved the module and count map entry
+for every finding. Reuse that entry for each consecutive run of the
+same file; interleaved files remain valid and counts merge by module.
+Use in-place unstable ranking because the module name is a unique final
+tie breaker. Preserve all severity and confidence counts and exact
+ranking order. No measured RSS or throughput improvement is claimed.
+
+**Verification:** [Doctor Focused Tests run 51824704941](https://github.com/RusTokRs/RusTok/actions/runs/51824704941)
+(job 160219477412) on `89decc38903e836c29f25dbc88383859436a1080`
+passed Doctor formatting and exactly three tests with zero failures:
+`report::tests::scorecard_groups_consecutive_files_and_preserves_rank_order`,
+`report::tests::text_groups_retain_only_displayed_examples_and_exact_counts`,
+and `report_groups_do_not_mislabel_mixed_severity_for_one_pattern`.
+The new control covers consecutive and interleaved files, different files
+in one module, root fallback, severity/confidence counts, lexical tie
+order, reversed and empty input. Existing text grouping and mixed
+severity controls pass. Test commands took about 26 seconds including
+compilation. Automatic workspace Rust Formatting and Repository Ruleset
+Contract were cancelled. No full package/workspace tests, Clippy, local
+build or external analyzer was manually initiated.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.
