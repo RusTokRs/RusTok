@@ -381,6 +381,27 @@ passed their complete scoped checks on the same revision.
   with demo off/on at the same revision. This is scoped observed evidence,
   not a full suite, linked release, WASM or broader client acceptance.
 
+### Explicit Platform handoff
+
+The Platform profile accepts only
+`cargo xtask module test <slug> --profile platform --composition <core|content|digital-case> --dry-run`.
+It selects exactly one existing reviewed manifest (not a closure inferred
+from the owner), checks the canonical package deployment requirements and
+refuses an absent owner. The preview carries the manifest-byte SHA-256,
+complete selected owners and declared target/profile. It releases no local
+commands, does not resolve or compile Cargo roots, and never dispatches CI.
+All narrower profile options and non-dry-run execution are refused before
+planning. A separate maintainer or CI invocation of
+[Selected Composition CI](../../.github/workflows/selected-composition-ci.yml)
+at the reviewed revision must use the same named input and manifest digest.
+Its existing canonical installer planner derives the selected server and CLI
+features. The Core manifest describes a Windows dev build; the CI check
+remains Linux feedback, not a Windows release. The module-plan workflow
+compares the three real CLI previews with the existing installer
+`--plan-only` output and checks explicit refusal controls; no full tests,
+host lifecycle or release admission are run by this step. CI evidence for
+this preview is pending; installed Platform acceptance remains open.
+
 ### Generated API tests
 
 

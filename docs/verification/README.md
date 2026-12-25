@@ -321,6 +321,14 @@ passed with demo off/on at that revision.
 Dependency-specific checks on manifest/lockfile changes, release workflows,
 and required repository approval evaluators retain their own triggers.
 
+Preview an explicit Platform handoff with
+`cargo xtask module test <slug> --profile platform --composition <core|content|digital-case> --dry-run`.
+It reads the reviewed manifest and reports its byte digest and full owner
+set, refusing omitted owners and any local platform execution. The preview
+runs no commands; compare its digest to the separate selected CI run at the
+reviewed revision. The existing independent plan CI compares the previews
+against the canonical installer plan, not against a full test suite.
+
 For iterative backend changes, dispatch [Selected Composition CI](../../.github/workflows/selected-composition-ci.yml)
 with `core`, `content`, or `digital-case` (Content is the default).
 It resolves the existing reviewed build manifests using the native installer

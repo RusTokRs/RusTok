@@ -33,6 +33,7 @@ cargo xtask module test <slug> [--test <target>] [--dry-run [--resolve-cargo-gra
 cargo xtask module test <slug> --profile <unit|integration|database> --case <exact-test> [--dry-run [--resolve-cargo-graph]]
 cargo xtask module test auth --profile browser --client leptos-admin --case core_admin_login [--dry-run]
 cargo xtask module test auth --profile browser --client next-admin --case core_admin_session_recovery [--dry-run]
+cargo xtask module test <slug> --profile platform --composition <core|content|digital-case> --dry-run
 cargo xtask doctor hygiene --crate <slug>
 cargo xtask doctor hotspots --all --top 20
 cargo xtask install-dev --create-db
@@ -81,7 +82,18 @@ variables named by the plan. The [browser workflow](../.github/workflows/xtask-b
 prepares each isolated PostgreSQL database and one monolith; each invocation
 verifies exactly one passing, unskipped case. No platform deployment or
 production Next.js bundle is inferred from these fixtures.
-The Platform execution profile remains open.
+The Platform profile is an explicit preview and handoff only. Select one
+reviewed full product composition (`core`, `content`, or `digital-case`)
+and an owner actually present in it. The preview validates selected package
+identities, required owners, dependency and co-requisite evidence, reports
+the exact manifest SHA-256 and full owner set, and returns no local commands.
+It refuses execution without `--dry-run`, unknown or omitted owners and
+mixed narrower-profile options. Dispatch the existing
+[Selected Composition CI](../.github/workflows/selected-composition-ci.yml)
+at the reviewed revision with the named input, and compare its manifest
+digest. CI owns canonical feature derivation and scoped Linux checks;
+this preview does not link, start, install, or run a platform suite.
+Broader installed-platform execution and acceptance remain open.
 The existing smoke command and registry diagnostic keep their existing behavior.
 
 Registry/operator flows use the same binary:
