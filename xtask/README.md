@@ -378,7 +378,9 @@ assertion. Append `--postgres` with the same explicitly disposable
 `RUSTOK_SCAFFOLD_TEST_POSTGRES_URL` for a supervised PostgreSQL database;
 `--dry-run` previews both commands without printing any credential.
 This is native GraphQL with an embedded FBA provider, not mounted HTTP,
-production credential revalidation or remote gRPC evidence.
+production credential revalidation or remote gRPC evidence. The feature
+graph explicitly excludes generated service/client features rather than
+the shared telemetry stack's Tonic dependency.
 
 
 

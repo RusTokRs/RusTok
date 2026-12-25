@@ -173,7 +173,10 @@ case and, only with explicit `--postgres`, the same case against a supervised
 PostgreSQL fixture. Its negative control changes a disposable response title
 mapping; the graph excludes host, UI and unrelated owners. This does not
 claim mounted HTTP, real host RBAC/middleware, remote gRPC or public Index
-read evidence. Record executable acceptance separately.
+read evidence. The embedded graph also checks the generated owner and ports
+feature selection: Tonic is legitimately linked by the platform telemetry
+stack, so a package-name ban would reject the embedded profile even without
+the generated gRPC client/server. Record executable acceptance separately.
 
 After [two consumers](../../crates/utils/rustok-test-utils/docs/implementation-plan.md#mounted-consumer-tests)
 verify the shared helpers, extend the current scaffold and integration profile.

@@ -102,6 +102,36 @@ fn fba_api_tree_args() -> Vec<&'static str> {
         .collect()
 }
 
+const FBA_API_PORTS: &str = "rustok-scaffold-matrix-fba-api-ports";
+const FBA_API_FEATURE_ARGS: &[&str] = &[
+    "-p",
+    GENERATED_FBA_API_OWNER,
+    "--no-default-features",
+    "--features",
+    "graphql",
+    "--edges",
+    "features",
+    "--prefix",
+    "none",
+];
+
+fn fba_remote_features_absent(graph: &str) -> bool {
+    // The platform telemetry dependency itself uses tonic. Check the generated
+    // owner's actual service/client feature selection rather than forbidding
+    // a transport library that is also used outside the owner binding.
+    let forbidden = [
+        format!("{GENERATED_FBA_API_OWNER} feature \"service\""),
+        format!("{GENERATED_FBA_API_OWNER} feature \"grpc-client\""),
+        format!("{FBA_API_PORTS} feature \"grpc-client\""),
+        format!("{FBA_API_PORTS} feature \"grpc-server\""),
+    ];
+    !graph.lines().any(|line| {
+        forbidden
+            .iter()
+            .any(|feature| line.trim_start().starts_with(feature))
+    })
+}
+
 fn fba_api_test_args(case: &'static str, postgres: bool) -> Vec<&'static str> {
     generated_api_test_args(case, postgres)
         .into_iter()
@@ -137,6 +167,7 @@ fn generated_fba_api_preview(offline: bool, postgres: bool) -> serde_json::Value
             vec![format!("explicit disposable PostgreSQL with CREATE DATABASE via {GENERATED_POSTGRES_URL}")]
         } else { Vec::new() },
         "dependency_graph": cargo("tree", &fba_api_tree_args()),
+        "feature_graph": cargo("tree", FBA_API_FEATURE_ARGS),
         "positive": positive,
         "postgres_positive": if postgres {
             vec![cargo("test", &fba_api_test_args(GENERATED_FBA_POSTGRES_TEST, true))]
@@ -1026,10 +1057,28 @@ pub fn new_record(_: &dyn RecordPort) -> RecordOperation {
             &[
                 "rustok-scaffold-matrix-fba-api-admin",
                 "rustok-scaffold-matrix-fba-api-storefront",
-                "tonic",
-                "prost",
             ],
         )?;
+        let features = self
+            .cargo_process("tree")
+            .args(FBA_API_FEATURE_ARGS)
+            .output()?;
+        ensure!(
+            features.status.success(),
+            "Generated FBA feature graph failed: {}",
+            String::from_utf8_lossy(&features.stderr)
+        );
+        let graph = String::from_utf8(features.stdout)?;
+        ensure!(
+            graph
+                .lines()
+                .any(|line| line.split_whitespace().next() == Some(FBA_API_PORTS)),
+            "Generated FBA feature graph omitted the generated ports package"
+        );
+        ensure!(
+            fba_remote_features_absent(&graph),
+            "Generated embedded FBA API test unexpectedly selected remote service or client feature"
+        );
         let args = fba_api_test_args(GENERATED_FBA_API_TEST, false);
         self.generated_api_case(GENERATED_FBA_API_TEST, &args)?;
         if postgres {
@@ -1662,9 +1711,29 @@ mod generated_api_tests {
     }
 
     #[test]
+    fn generated_fba_graph_checks_owner_features_not_telemetry_transport() {
+        assert!(fba_remote_features_absent(
+            "tonic feature \"default\"\nrustok-telemetry feature \"default\""
+        ));
+        assert!(!fba_remote_features_absent(&format!(
+            "{FBA_API_PORTS} feature \"grpc-client\" (*)"
+        )));
+        assert!(!fba_remote_features_absent(&format!(
+            "{FBA_API_PORTS} feature \"grpc-server\""
+        )));
+        assert!(!fba_remote_features_absent(&format!(
+            "{GENERATED_FBA_API_OWNER} feature \"service\""
+        )));
+    }
+
+    #[test]
     fn generated_fba_api_preview_selects_named_embedded_graphql_cases() {
         let plan = generated_fba_api_preview(false, true);
         assert_eq!(plan["positive"], plan["negative"]["command"]);
+        assert_eq!(
+            plan["feature_graph"],
+            serde_json::json!(preview_cargo(false, "tree", FBA_API_FEATURE_ARGS))
+        );
         assert_eq!(
             plan["positive"],
             serde_json::json!([
