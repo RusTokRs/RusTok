@@ -5322,6 +5322,32 @@ compilation. Automatic Rust Formatting and Repository Ruleset Contract
 passed. No full package/workspace tests, Clippy, local build or external
 analyzer was manually initiated.
 
+### D09: stream Git patch path formatting — 2026-12-25
+
+Input main `28e34f63dd6621750ff314633a5e7f9b769be2b5`.
+Patch headers previously allocated a prefixed path, then a quoted path
+and a temporary formatted string for every octal-escaped byte. Write
+borrowed paths directly to the report formatter, preserving the exact
+distinction between plain paths and quoted byte escaping, including
+Unicode, control characters, backslash and quotes. Patch selection,
+source validation, contents and remediation ordering are unchanged.
+No measured RSS or throughput improvement is claimed.
+
+**Verification:** [Doctor Focused Tests run 51787540722](https://github.com/RusTokRs/RusTok/actions/runs/51787540722)
+(job 160101058760) on `f03935b1fca745e9677996c4db659cf0dc49a763`
+passed Doctor formatting and exactly three tests with zero failures:
+`report::tests::patch_path_formatter_preserves_plain_and_octal_quoted_bytes`,
+`patch_streams_quoted_unicode_paths_that_git_can_read`,
+and `staged_scan_uses_index_blobs_and_patches_them`.
+The new unit control checks exact ordinary and octal-quoted bytes for
+Unicode, spaces, control characters and delimiters. A temporary Unix
+repository fixture checks exact header bytes and successful git apply
+--check for a quoted Unicode filename; the staged fixture preserves
+index semantics and patch applicability. Test commands took about
+18 seconds including compilation. Automatic Rust Formatting and
+Repository Ruleset Contract passed. No full package/workspace tests,
+Clippy, local build or external analyzer was manually initiated.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.
