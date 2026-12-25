@@ -358,6 +358,11 @@ resolution runs offline metadata without dependencies, admitting at most
 32 MiB of stdout and 1 MiB of stderr. Both streams are drained concurrently;
 a failed or over-limit capture rejects crate selection before reporting.
 These limits bound captured output, not Cargo runtime or process memory.
+The combined package inventory, including standalone manifests outside
+the workspace, admits at most 32 MiB of accounted package-directory
+paths, names and record slots. Identical entries are charged once;
+conflicting names for one directory or an over-limit inventory fail
+crate selection before source reading.
 Filesystem discovery
 shared by hygiene and hotspots walks pending directory paths iteratively,
 closing each directory before opening the next. It does not follow

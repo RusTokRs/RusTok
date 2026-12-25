@@ -942,14 +942,42 @@ fn workspace_packages_from_command(
     Ok(workspace.packages)
 }
 
+// The package map has a separate retained-record cost, including entries
+// discovered outside Cargo metadata. Charge both discovery paths together.
+const MAX_PACKAGE_INVENTORY_BYTES: usize = 32 * 1024 * 1024;
+
+fn package_entry_bytes(path: &Path, name: &str) -> usize {
+    std::mem::size_of::<(PathBuf, String)>()
+        .saturating_add(path.as_os_str().len())
+        .saturating_add(name.len())
+}
+
+fn retain_package(
+    packages: &mut BTreeMap<PathBuf, String>,
+    budget: &mut SelectionBudget,
+    path: &Path,
+    name: &str,
+) -> Result<(), String> {
+    if let Some(existing) = packages.get(path) {
+        if existing != name {
+            return Err(format!("conflicting package names for {}", path.display()));
+        }
+        return Ok(());
+    }
+    budget.reserve(package_entry_bytes(path, name))?;
+    packages.insert(path.to_owned(), name.to_owned());
+    Ok(())
+}
+
 pub(crate) fn crates(root: &Path, names: &str) -> Result<Vec<PathBuf>, String> {
     let mut packages = BTreeMap::new();
+    let mut budget = SelectionBudget::new(MAX_PACKAGE_INVENTORY_BYTES, "crate inventory");
     for package in workspace_packages(root)? {
         let path = package
             .manifest_path
             .parent()
             .ok_or("missing package directory")?;
-        packages.insert(path.to_owned(), package.name);
+        retain_package(&mut packages, &mut budget, path, &package.name)?;
     }
     // Standalone packages can be excluded from the root Cargo workspace.
     for base in [
@@ -987,7 +1015,7 @@ pub(crate) fn crates(root: &Path, names: &str) -> Result<Vec<PathBuf>, String> {
                     .and_then(|package| package.get("name"))
                     .and_then(toml::Value::as_str)
                 {
-                    packages.insert(path, name.to_owned());
+                    retain_package(&mut packages, &mut budget, &path, name)?;
                 }
             }
         }
@@ -1565,6 +1593,37 @@ mod tests {
             let pid = std::fs::read_to_string(pid_file).unwrap();
             assert!(!Path::new("/proc").join(pid).exists());
         }
+    }
+
+    #[test]
+    fn package_inventory_charges_unique_entries_and_rejects_conflicting_names() {
+        let first = Path::new("workspace/alpha");
+        let second = Path::new("standalone/beta");
+        let first_bytes = package_entry_bytes(first, "alpha");
+        let second_bytes = package_entry_bytes(second, "beta");
+        let mut packages = BTreeMap::new();
+        let mut budget = SelectionBudget::new(first_bytes + second_bytes, "crate inventory");
+
+        retain_package(&mut packages, &mut budget, first, "alpha").unwrap();
+        retain_package(&mut packages, &mut budget, first, "alpha").unwrap();
+        assert_eq!(budget.remaining, second_bytes);
+        let error = retain_package(&mut packages, &mut budget, first, "other").unwrap_err();
+        assert!(error.contains("conflicting package names"));
+        assert_eq!(budget.remaining, second_bytes);
+        assert_eq!(packages[first], "alpha");
+
+        retain_package(&mut packages, &mut budget, second, "beta").unwrap();
+        assert_eq!(budget.remaining, 0);
+        assert_eq!(packages.len(), 2);
+        let error =
+            retain_package(&mut packages, &mut budget, Path::new("extra"), "extra").unwrap_err();
+        assert!(error.contains("crate inventory selection exceeds"));
+        assert_eq!(packages.len(), 2);
+
+        let mut packages = BTreeMap::new();
+        let mut insufficient = SelectionBudget::new(first_bytes - 1, "crate inventory");
+        assert!(retain_package(&mut packages, &mut insufficient, first, "alpha").is_err());
+        assert!(packages.is_empty());
     }
 
     #[cfg(target_os = "linux")]
