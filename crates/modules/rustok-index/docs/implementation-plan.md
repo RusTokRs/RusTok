@@ -183,7 +183,7 @@ Confirm actual calls with a test counter before changing the implementation.
    entry points. Count plan construction separately from SQL statements
    and root dispatch. Freeze success, empty, invalid, expired, unauthorized,
    stale-schema, missing-link and decoder-mismatch fixtures.
-2. Trace [path resolution](../src/application/registry.rs), [typed queries](../src/domain/query.rs)
+2. Trace [path resolution](../src/application/registry.rs), [typed queries](../ports/src/query.rs)
    and [planning](../src/application/planner.rs). Share validation of identity,
    field purpose, cardinality, scoped predicates, null ordering, exact count,
    visibility and limits. Derive these once from owner declarations. Keep
@@ -1079,7 +1079,7 @@ needed for Direct.
    visibility, response completeness, freshness and latency limits per deployment.
    Preserve owner-valid requests, including channel-less reads and offsets above 10,000.
 2. [x] **Separate logical validation from storage for the Direct slice.**
-   Trace [query types](../src/domain/query.rs), schema validation, planning,
+   Trace [query types](../ports/src/query.rs), schema validation, planning,
    admissions, reference evaluation and both cursor codecs. Reuse typed fields,
    link paths and budgets. Keep physical aliases, SQL bindings, replay and persisted
    readiness local to strategies that need them. The selected typed Product port
@@ -1198,7 +1198,7 @@ below. Each entry describes the full requirement and the evidence already
 available. Use the [delivery checklist](#query-graph-delivery) to schedule
 the remaining cases. None of these results authorizes serving traffic.
 
-- **Bind predicates to one child.** Extend [FilterExpr](../src/domain/query.rs)
+- **Bind predicates to one child.** Extend [FilterExpr](../ports/src/query.rs)
       with an explicit scoped existential over a declared many link. Preserve independent
       `And` semantics. Carry the child scope through validation, depth/node budgets,
       fingerprints, [reference evaluation](../src/application/reference.rs), SQL,

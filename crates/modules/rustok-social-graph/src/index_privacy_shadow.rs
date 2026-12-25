@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use rustok_api::{PortContext, PortError};
-use rustok_index::SharedIndexQueryRuntime;
+use rustok_index_ports::IndexStructuredQueryReadPort;
 
 use crate::{
     IndexSocialGraphPrivacyReadPort, SocialGraphFollowBatchRequest, SocialGraphFollowBatchResult,
@@ -124,23 +124,23 @@ pub struct IndexShadowSocialGraphPrivacyReadPort {
 impl IndexShadowSocialGraphPrivacyReadPort {
     pub fn new(
         authoritative: Arc<dyn SocialGraphPrivacyReadPort>,
-        runtime: SharedIndexQueryRuntime,
+        port: Arc<dyn IndexStructuredQueryReadPort>,
     ) -> Self {
         Self::with_observer(
             authoritative,
-            runtime,
+            port,
             Arc::new(NoopIndexPrivacyShadowObserver),
         )
     }
 
     pub fn with_observer(
         authoritative: Arc<dyn SocialGraphPrivacyReadPort>,
-        runtime: SharedIndexQueryRuntime,
+        port: Arc<dyn IndexStructuredQueryReadPort>,
         observer: Arc<dyn IndexPrivacyShadowObserver>,
     ) -> Self {
         Self {
             authoritative,
-            projected: Arc::new(IndexSocialGraphPrivacyReadPort::new(runtime)),
+            projected: Arc::new(IndexSocialGraphPrivacyReadPort::new(port)),
             observer,
         }
     }

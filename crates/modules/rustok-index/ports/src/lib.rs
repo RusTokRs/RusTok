@@ -9,6 +9,8 @@ mod identifiers;
 mod mutation;
 mod mutation_projection;
 pub mod public_localized_browse;
+mod query;
+mod query_read;
 mod record;
 mod schema;
 mod source;
@@ -22,6 +24,14 @@ pub use identifiers::{
 };
 pub use mutation::IndexMutation;
 pub use mutation_projection::*;
+pub use query::{
+    FilterExpr, IndexQuery, IndexQueryScope, ManyOrderAggregate, OrderDirection, OrderExpr,
+    Pagination, validate_filter_budget,
+};
+pub use query_read::{
+    IndexNestedRelationItem, IndexNestedRelationProjection, IndexProjectedValue, IndexQueryItem,
+    IndexQueryPage, IndexQueryReadError, IndexRelationIdentity, IndexStructuredQueryReadPort,
+};
 pub use record::{IndexLinkValue, IndexRecord, LinkedEntityKey};
 pub use schema::{
     FieldCardinality, IndexField, IndexLink, IndexSchema, LinkCardinality, LocaleMode,

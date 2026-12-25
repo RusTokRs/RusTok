@@ -29,20 +29,25 @@ const requireOrder = (relative, source, markers) => {
 const adapterPath = 'crates/modules/rustok-social-graph/src/index_privacy.rs';
 const adapter = requireMarkers(adapterPath, [
   'pub struct IndexSocialGraphPrivacyReadPort',
-  'port: Arc<dyn IndexQueryPort>',
-  'pub fn new(runtime: SharedIndexQueryRuntime)',
+  'port: Arc<dyn IndexStructuredQueryReadPort>',
+  'pub fn new(port: Arc<dyn IndexStructuredQueryReadPort>)',
   'impl SocialGraphPrivacyReadPort for IndexSocialGraphPrivacyReadPort',
   'context.require_policy(PortCallPolicy::read())',
   'validate_source_actor(&context, request.source_user_id)',
   'request.validate()?;',
   'FilterExpr::Or(vec![',
-  'SocialRelationKind::Block.as_str()',
-  'SocialRelationKind::Mute.as_str()',
+  'SocialRelationKind::Block)',
+  'SocialRelationKind::Mute)',
   'SocialRelationKind::Follow.as_str()',
   'FilterExpr::In(contract.target.clone(), target_values)',
   'Pagination::Offset',
   'if page.has_more',
-  'IndexQueryExecutionError::SchemaNotReady',
+  'IndexQueryReadError::SchemaNotReady',
+  '.execute_structured_query(',
+  'contract.decode(item)?',
+  '!followed.insert(target)',
+  'malformed_or_foreign_projected_relations_fail_closed',
+  'duplicate_batch_results_cannot_authorize',
   'social_graph.index_privacy_unavailable',
   'social_graph.index_privacy_contract_invalid',
   'missing_tenant_schema_is_retryable_and_does_not_authorize',
@@ -55,12 +60,24 @@ for (const forbidden of [
   'social_graph_relations',
   'sea_orm::',
   'PostgresIndexQueryPort',
+  'use rustok_index::',
   'unwrap_or(false)',
   'unwrap_or_default()',
 ]) {
   if (adapter.includes(forbidden)) fail(`${adapterPath} contains forbidden marker ${forbidden}`);
 }
 
+requireMarkers('crates/modules/rustok-index/ports/src/query_read.rs', [
+  'pub trait IndexStructuredQueryReadPort: Send + Sync',
+  'pub enum IndexQueryReadError',
+  'pub struct IndexQueryPage',
+]);
+requireMarkers('crates/modules/rustok-index/src/application/query_runtime.rs', [
+  'pub fn structured_read_port(&self) -> Arc<dyn IndexStructuredQueryReadPort>',
+  'impl IndexStructuredQueryReadPort for SharedIndexQueryRuntime',
+  '.map_err(public_query_read_error)',
+  'IndexQueryExecutionError::SchemaNotReady { .. } => IndexQueryReadError::SchemaNotReady',
+]);
 const followBatch = adapter.slice(adapter.indexOf('async fn source_follows_targets('));
 requireOrder(adapterPath, followBatch, [
   'context.require_policy(PortCallPolicy::read())?',
@@ -131,7 +148,7 @@ const shadow = requireMarkers(shadowPath, [
   'pub struct IndexShadowSocialGraphPrivacyReadPort',
   'observer: Arc<dyn IndexPrivacyShadowObserver>',
   'pub fn with_observer(',
-  'projected: Arc::new(IndexSocialGraphPrivacyReadPort::new(runtime))',
+  'projected: Arc::new(IndexSocialGraphPrivacyReadPort::new(port))',
   'impl SocialGraphPrivacyReadPort for IndexShadowSocialGraphPrivacyReadPort',
   '.blocks_between(context.clone(), request)',
   '.source_mutes_target(context.clone(), request)',
@@ -194,7 +211,7 @@ requireMarkers('crates/modules/rustok-social-graph/src/lib.rs', [
 ]);
 const socialCargoPath = 'crates/modules/rustok-social-graph/Cargo.toml';
 const socialCargo = requireMarkers(socialCargoPath, [
-  'index = ["server", "dep:rustok-index"]',
+  'index = ["server", "dep:rustok-index", "dep:rustok-index-ports"]',
   'tokio = { workspace = true, optional = true }',
 ]);
 const socialServerFeatures = socialCargo.match(/^server\s*=\s*\[([^\]]+)\]/m)?.[1] ?? '';
@@ -225,6 +242,7 @@ const policy = requireMarkers(policyPath, [
   '.shared_port()',
   'Index privacy shadow requires a selected Social Graph privacy owner',
   'IndexShadowSocialGraphPrivacyReadPort::with_observer(',
+  'runtime.structured_read_port()',
   'Arc::new(TelemetryIndexPrivacyShadowObserver)',
   'NotificationBlockReadRuntime::new',
   'NotificationMuteReadRuntime::new',

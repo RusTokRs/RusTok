@@ -18,7 +18,7 @@ const requireMarkers = (relative, markers) => {
   return source;
 };
 
-const queryPath = 'crates/modules/rustok-index/src/domain/query.rs';
+const queryPath = 'crates/modules/rustok-index/ports/src/query.rs';
 const query = requireMarkers(queryPath, [
   'IsNull(FieldPath, bool)',
   'TextLike(FieldPath, String)',

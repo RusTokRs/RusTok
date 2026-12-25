@@ -198,7 +198,7 @@ impl ServerNotificationRecipientPolicy {
         let shadow: Arc<dyn SocialGraphPrivacyReadPort> =
             Arc::new(IndexShadowSocialGraphPrivacyReadPort::with_observer(
                 authoritative,
-                runtime,
+                runtime.structured_read_port(),
                 Arc::new(TelemetryIndexPrivacyShadowObserver),
             ));
         Ok(Self::compose_with_graph(

@@ -23,7 +23,7 @@ const forbidMarkers = (relative, source, markers) => {
   }
 };
 
-const queryPath = 'crates/modules/rustok-index/src/domain/query.rs';
+const queryPath = 'crates/modules/rustok-index/ports/src/query.rs';
 requireMarkers(queryPath, [
   'pub enum ManyOrderAggregate',
   'Min,',

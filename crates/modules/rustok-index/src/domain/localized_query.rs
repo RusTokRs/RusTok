@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{DomainError, FieldPath, FilterExpr, IndexQuery, LocaleKey, OrderDirection};
 
-use super::query::validate_filter_budget;
+use rustok_index_ports::validate_filter_budget;
 
 fn default_identity_order_direction() -> OrderDirection {
     OrderDirection::Asc

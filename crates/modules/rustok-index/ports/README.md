@@ -40,3 +40,15 @@ schema persistence, validation, inbox deduplication and terminal result checks.
 The portable contract has no database implementation; the native Index owner
 binds it through runtime extensions. It does not authorize arbitrary callers
 or substitute for the host's source admission.
+
+
+## Selected structured query read
+
+`IndexStructuredQueryReadPort` consumes the same typed tenant-scoped query
+and projected page DTOs as the native query engine. The executable host
+selects the portable reader from its materialized Index runtime; it does not
+expose the SQL compiler, schema registry or database connection. Native
+readiness, storage and budget failures map to bounded typed categories,
+with all remaining planner or result-contract failures classified as
+invalid contracts. The host remains responsible for caller authorization,
+operation admission and deadlines. This is not a new public network endpoint.

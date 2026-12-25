@@ -2,9 +2,9 @@ use std::{collections::BTreeSet, sync::Arc};
 
 use async_trait::async_trait;
 use rustok_api::{PortCallPolicy, PortContext, PortError};
-use rustok_index::{
-    FieldName, FieldPath, FilterExpr, IndexQuery, IndexQueryExecutionError, IndexQueryPort,
-    IndexQueryScope, IndexValue, Pagination, SharedIndexQueryRuntime,
+use rustok_index_ports::{
+    FieldName, FieldPath, FilterExpr, IndexQuery, IndexQueryItem, IndexQueryReadError,
+    IndexQueryScope, IndexStructuredQueryReadPort, IndexValue, Pagination,
 };
 use uuid::Uuid;
 
@@ -21,36 +21,54 @@ const RELATION_KIND_FIELD: &str = "relation_kind";
 
 #[derive(Clone)]
 pub struct IndexSocialGraphPrivacyReadPort {
-    port: Arc<dyn IndexQueryPort>,
+    port: Arc<dyn IndexStructuredQueryReadPort>,
 }
 
 impl IndexSocialGraphPrivacyReadPort {
-    pub fn new(runtime: SharedIndexQueryRuntime) -> Self {
-        Self {
-            port: runtime.shared_port(),
-        }
-    }
-
-    #[cfg(test)]
-    fn from_port(port: Arc<dyn IndexQueryPort>) -> Self {
+    pub fn new(port: Arc<dyn IndexStructuredQueryReadPort>) -> Self {
         Self { port }
     }
 
     async fn relation_exists(
         &self,
         tenant_id: Uuid,
-        filter: FilterExpr,
+        request: SocialGraphPairRequest,
+        kind: SocialRelationKind,
     ) -> Result<bool, PortError> {
         let contract = relation_contract()?;
+        let symmetric = kind == SocialRelationKind::Block;
+        let pair_filter = |source, target| {
+            vec![
+                FilterExpr::Eq(contract.source.clone(), IndexValue::Uuid(source)),
+                FilterExpr::Eq(contract.target.clone(), IndexValue::Uuid(target)),
+            ]
+        };
+        let kind_filter = FilterExpr::Eq(
+            contract.kind.clone(),
+            IndexValue::String(kind.as_str().to_owned()),
+        );
+        let filter = if symmetric {
+            FilterExpr::And(vec![
+                kind_filter,
+                FilterExpr::Or(vec![
+                    FilterExpr::And(pair_filter(request.source_user_id, request.target_user_id)),
+                    FilterExpr::And(pair_filter(request.target_user_id, request.source_user_id)),
+                ]),
+            ])
+        } else {
+            let mut filters = pair_filter(request.source_user_id, request.target_user_id);
+            filters.push(kind_filter);
+            FilterExpr::And(filters)
+        };
         let page = self
             .port
-            .execute_query(IndexQuery {
+            .execute_structured_query(IndexQuery {
                 scope: IndexQueryScope {
                     tenant_id,
                     locale: None,
                 },
-                schema: contract.schema,
-                fields: vec![contract.target],
+                schema: contract.schema.clone(),
+                fields: contract.fields(),
                 filter: Some(filter),
                 order_by: Vec::new(),
                 pagination: Pagination::Offset {
@@ -61,7 +79,24 @@ impl IndexSocialGraphPrivacyReadPort {
             })
             .await
             .map_err(map_index_error)?;
-        Ok(!page.items.is_empty())
+        if page.items.len() > 1
+            || page.exact_count.is_some()
+            || page.next_cursor.is_some()
+            || (page.has_more && (!symmetric || page.items.is_empty()))
+        {
+            return Err(contract_invariant());
+        }
+        let Some(item) = page.items.first() else {
+            return Ok(false);
+        };
+        let (source, target, actual_kind) = contract.decode(item)?;
+        let exact_pair = source == request.source_user_id && target == request.target_user_id;
+        let reverse_pair =
+            symmetric && source == request.target_user_id && target == request.source_user_id;
+        if (!exact_pair && !reverse_pair) || actual_kind != kind.as_str() {
+            return Err(contract_invariant());
+        }
+        Ok(true)
     }
 
     async fn followed_targets(
@@ -81,18 +116,18 @@ impl IndexSocialGraphPrivacyReadPort {
             .collect::<Vec<_>>();
         let page = self
             .port
-            .execute_query(IndexQuery {
+            .execute_structured_query(IndexQuery {
                 scope: IndexQueryScope {
                     tenant_id,
                     locale: None,
                 },
-                schema: contract.schema,
-                fields: vec![contract.target.clone()],
+                schema: contract.schema.clone(),
+                fields: contract.fields(),
                 filter: Some(FilterExpr::And(vec![
-                    FilterExpr::Eq(contract.source, IndexValue::Uuid(source_user_id)),
+                    FilterExpr::Eq(contract.source.clone(), IndexValue::Uuid(source_user_id)),
                     FilterExpr::In(contract.target.clone(), target_values),
                     FilterExpr::Eq(
-                        contract.kind,
+                        contract.kind.clone(),
                         IndexValue::String(SocialRelationKind::Follow.as_str().to_owned()),
                     ),
                 ])),
@@ -106,24 +141,24 @@ impl IndexSocialGraphPrivacyReadPort {
             })
             .await
             .map_err(map_index_error)?;
-        if page.has_more {
+        if page.has_more
+            || page.exact_count.is_some()
+            || page.next_cursor.is_some()
+            || page.items.len() > target_user_ids.len()
+        {
             return Err(contract_invariant());
         }
 
         let mut followed = BTreeSet::new();
         for item in page.items {
-            let projected = item
-                .fields
-                .iter()
-                .find(|projected| projected.path == contract.target)
-                .ok_or_else(contract_invariant)?;
-            let IndexValue::Uuid(target_user_id) = &projected.value else {
-                return Err(contract_invariant());
-            };
-            if !target_user_ids.contains(target_user_id) {
+            let (source, target, kind) = contract.decode(&item)?;
+            if source != source_user_id
+                || kind != SocialRelationKind::Follow.as_str()
+                || !target_user_ids.contains(&target)
+                || !followed.insert(target)
+            {
                 return Err(contract_invariant());
             }
-            followed.insert(*target_user_id);
         }
         Ok(followed.into_iter().collect())
     }
@@ -139,33 +174,8 @@ impl SocialGraphPrivacyReadPort for IndexSocialGraphPrivacyReadPort {
         context.require_policy(PortCallPolicy::read())?;
         request.validate()?;
         let tenant_id = parse_tenant_id(&context)?;
-        let contract = relation_contract()?;
-        self.relation_exists(
-            tenant_id,
-            FilterExpr::And(vec![
-                FilterExpr::Eq(
-                    contract.kind,
-                    IndexValue::String(SocialRelationKind::Block.as_str().to_owned()),
-                ),
-                FilterExpr::Or(vec![
-                    FilterExpr::And(vec![
-                        FilterExpr::Eq(
-                            contract.source.clone(),
-                            IndexValue::Uuid(request.source_user_id),
-                        ),
-                        FilterExpr::Eq(
-                            contract.target.clone(),
-                            IndexValue::Uuid(request.target_user_id),
-                        ),
-                    ]),
-                    FilterExpr::And(vec![
-                        FilterExpr::Eq(contract.source, IndexValue::Uuid(request.target_user_id)),
-                        FilterExpr::Eq(contract.target, IndexValue::Uuid(request.source_user_id)),
-                    ]),
-                ]),
-            ]),
-        )
-        .await
+        self.relation_exists(tenant_id, request, SocialRelationKind::Block)
+            .await
     }
 
     async fn source_mutes_target(
@@ -176,19 +186,8 @@ impl SocialGraphPrivacyReadPort for IndexSocialGraphPrivacyReadPort {
         context.require_policy(PortCallPolicy::read())?;
         request.validate()?;
         let tenant_id = parse_tenant_id(&context)?;
-        let contract = relation_contract()?;
-        self.relation_exists(
-            tenant_id,
-            FilterExpr::And(vec![
-                FilterExpr::Eq(contract.source, IndexValue::Uuid(request.source_user_id)),
-                FilterExpr::Eq(contract.target, IndexValue::Uuid(request.target_user_id)),
-                FilterExpr::Eq(
-                    contract.kind,
-                    IndexValue::String(SocialRelationKind::Mute.as_str().to_owned()),
-                ),
-            ]),
-        )
-        .await
+        self.relation_exists(tenant_id, request, SocialRelationKind::Mute)
+            .await
     }
 
     async fn source_follows_target(
@@ -200,19 +199,8 @@ impl SocialGraphPrivacyReadPort for IndexSocialGraphPrivacyReadPort {
         request.validate()?;
         validate_source_actor(&context, request.source_user_id)?;
         let tenant_id = parse_tenant_id(&context)?;
-        let contract = relation_contract()?;
-        self.relation_exists(
-            tenant_id,
-            FilterExpr::And(vec![
-                FilterExpr::Eq(contract.source, IndexValue::Uuid(request.source_user_id)),
-                FilterExpr::Eq(contract.target, IndexValue::Uuid(request.target_user_id)),
-                FilterExpr::Eq(
-                    contract.kind,
-                    IndexValue::String(SocialRelationKind::Follow.as_str().to_owned()),
-                ),
-            ]),
-        )
-        .await
+        self.relation_exists(tenant_id, request, SocialRelationKind::Follow)
+            .await
     }
 
     async fn source_follows_targets(
@@ -235,10 +223,45 @@ impl SocialGraphPrivacyReadPort for IndexSocialGraphPrivacyReadPort {
 }
 
 struct RelationQueryContract {
-    schema: rustok_index::SchemaRef,
+    schema: rustok_index_ports::SchemaRef,
     source: FieldPath,
     target: FieldPath,
     kind: FieldPath,
+}
+
+impl RelationQueryContract {
+    fn fields(&self) -> Vec<FieldPath> {
+        vec![self.source.clone(), self.target.clone(), self.kind.clone()]
+    }
+
+    fn decode<'a>(&self, item: &'a IndexQueryItem) -> Result<(Uuid, Uuid, &'a str), PortError> {
+        if item.entity_id.is_nil()
+            || item.fields.len() != 3
+            || !item.relations.is_empty()
+            || !item.nested_relations.is_empty()
+        {
+            return Err(contract_invariant());
+        }
+        let field = |path: &FieldPath| {
+            let mut matches = item.fields.iter().filter(|value| &value.path == path);
+            let value = matches.next().ok_or_else(contract_invariant)?;
+            if matches.next().is_some() {
+                return Err(contract_invariant());
+            }
+            Ok(&value.value)
+        };
+        let (IndexValue::Uuid(source), IndexValue::Uuid(target), IndexValue::String(kind)) = (
+            field(&self.source)?,
+            field(&self.target)?,
+            field(&self.kind)?,
+        ) else {
+            return Err(contract_invariant());
+        };
+        if source.is_nil() || target.is_nil() {
+            return Err(contract_invariant());
+        }
+        Ok((*source, *target, kind.as_str()))
+    }
 }
 
 fn relation_contract() -> Result<RelationQueryContract, PortError> {
@@ -259,23 +282,15 @@ fn field_path(name: &str) -> Result<FieldPath, PortError> {
         .map_err(|_| contract_invariant())
 }
 
-fn map_index_error(error: IndexQueryExecutionError) -> PortError {
+fn map_index_error(error: IndexQueryReadError) -> PortError {
     match error {
-        IndexQueryExecutionError::SchemaNotReady { .. }
-        | IndexQueryExecutionError::Storage { .. }
-        | IndexQueryExecutionError::BudgetExceeded { .. } => PortError::unavailable(
+        IndexQueryReadError::SchemaNotReady
+        | IndexQueryReadError::StorageUnavailable
+        | IndexQueryReadError::BudgetExceeded => PortError::unavailable(
             "social_graph.index_privacy_unavailable",
             "social graph Index privacy state is temporarily unavailable",
         ),
-        IndexQueryExecutionError::Plan(_)
-        | IndexQueryExecutionError::Build(_)
-        | IndexQueryExecutionError::LocalizedBuild(_)
-        | IndexQueryExecutionError::Decode(_)
-        | IndexQueryExecutionError::LocalizedDecode(_)
-        | IndexQueryExecutionError::UnsupportedBackend
-        | IndexQueryExecutionError::MissingExactCountRow
-        | IndexQueryExecutionError::InvalidRowColumn { .. }
-        | IndexQueryExecutionError::ContractPreparation { .. } => contract_invariant(),
+        IndexQueryReadError::ContractInvalid => contract_invariant(),
     }
 }
 
@@ -293,19 +308,17 @@ mod tests {
 
     use async_trait::async_trait;
     use rustok_api::{PortActor, PortErrorKind};
-    use rustok_index::{
-        IndexProjectedValue, IndexQueryItem, IndexQueryPage, PersistedSchemaReadinessFailure,
-    };
+    use rustok_index_ports::{IndexProjectedValue, IndexQueryPage};
 
     use super::*;
 
     struct FakeIndexPort {
         query: Mutex<Option<IndexQuery>>,
-        response: Mutex<Option<Result<IndexQueryPage, IndexQueryExecutionError>>>,
+        response: Mutex<Option<Result<IndexQueryPage, IndexQueryReadError>>>,
     }
 
     impl FakeIndexPort {
-        fn new(response: Result<IndexQueryPage, IndexQueryExecutionError>) -> Arc<Self> {
+        fn new(response: Result<IndexQueryPage, IndexQueryReadError>) -> Arc<Self> {
             Arc::new(Self {
                 query: Mutex::new(None),
                 response: Mutex::new(Some(response)),
@@ -322,11 +335,11 @@ mod tests {
     }
 
     #[async_trait]
-    impl IndexQueryPort for FakeIndexPort {
-        async fn execute_query(
+    impl IndexStructuredQueryReadPort for FakeIndexPort {
+        async fn execute_structured_query(
             &self,
             query: IndexQuery,
-        ) -> Result<IndexQueryPage, IndexQueryExecutionError> {
+        ) -> Result<IndexQueryPage, IndexQueryReadError> {
             *self.query.lock().expect("query lock") = Some(query);
             self.response
                 .lock()
@@ -355,15 +368,25 @@ mod tests {
         }
     }
 
-    fn target_item(target_user_id: Uuid) -> IndexQueryItem {
+    fn relation_item(source: Uuid, target: Uuid, kind: SocialRelationKind) -> IndexQueryItem {
         let contract = relation_contract().unwrap();
         IndexQueryItem {
             entity_id: Uuid::new_v4(),
             relations: Vec::new(),
-            fields: vec![IndexProjectedValue {
-                path: contract.target,
-                value: IndexValue::Uuid(target_user_id),
-            }],
+            fields: vec![
+                IndexProjectedValue {
+                    path: contract.source,
+                    value: IndexValue::Uuid(source),
+                },
+                IndexProjectedValue {
+                    path: contract.target,
+                    value: IndexValue::Uuid(target),
+                },
+                IndexProjectedValue {
+                    path: contract.kind,
+                    value: IndexValue::String(kind.as_str().into()),
+                },
+            ],
             nested_relations: Vec::new(),
         }
     }
@@ -371,7 +394,7 @@ mod tests {
     #[tokio::test]
     async fn block_query_preserves_either_direction_semantics() {
         let fake = FakeIndexPort::new(Ok(empty_page()));
-        let port = IndexSocialGraphPrivacyReadPort::from_port(fake.clone());
+        let port = IndexSocialGraphPrivacyReadPort::new(fake.clone());
         let tenant_id = Uuid::from_u128(1);
         let left = Uuid::from_u128(2);
         let right = Uuid::from_u128(3);
@@ -393,7 +416,7 @@ mod tests {
         let contract = relation_contract().unwrap();
         assert_eq!(query.scope.tenant_id, tenant_id);
         assert_eq!(query.schema, contract.schema);
-        assert_eq!(query.fields, vec![contract.target.clone()]);
+        assert_eq!(query.fields, contract.fields());
         assert_eq!(
             query.filter,
             Some(FilterExpr::And(vec![
@@ -416,14 +439,17 @@ mod tests {
     async fn follow_batch_deduplicates_and_sorts_projected_targets() {
         let first = Uuid::from_u128(11);
         let second = Uuid::from_u128(12);
+        let source = Uuid::from_u128(10);
         let fake = FakeIndexPort::new(Ok(IndexQueryPage {
-            items: vec![target_item(second), target_item(first)],
+            items: vec![
+                relation_item(source, second, SocialRelationKind::Follow),
+                relation_item(source, first, SocialRelationKind::Follow),
+            ],
             exact_count: None,
             has_more: false,
             next_cursor: None,
         }));
-        let port = IndexSocialGraphPrivacyReadPort::from_port(fake.clone());
-        let source = Uuid::from_u128(10);
+        let port = IndexSocialGraphPrivacyReadPort::new(fake.clone());
 
         let result = port
             .source_follows_targets(
@@ -447,13 +473,77 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn missing_tenant_schema_is_retryable_and_does_not_authorize() {
-        let contract = relation_contract().unwrap();
-        let fake = FakeIndexPort::new(Err(IndexQueryExecutionError::SchemaNotReady {
-            reference: contract.schema,
-            reason: PersistedSchemaReadinessFailure::Missing,
+    async fn malformed_or_foreign_projected_relations_fail_closed() {
+        let source = Uuid::from_u128(2);
+        let target = Uuid::from_u128(3);
+        let mut duplicate_field = relation_item(source, target, SocialRelationKind::Follow);
+        duplicate_field.fields[2] = duplicate_field.fields[1].clone();
+        for item in [
+            relation_item(Uuid::from_u128(4), target, SocialRelationKind::Follow),
+            relation_item(source, target, SocialRelationKind::Mute),
+            duplicate_field,
+        ] {
+            let fake = FakeIndexPort::new(Ok(IndexQueryPage {
+                items: vec![item],
+                ..empty_page()
+            }));
+            let error = IndexSocialGraphPrivacyReadPort::new(fake)
+                .source_follows_target(
+                    context(Uuid::from_u128(1)),
+                    SocialGraphPairRequest {
+                        source_user_id: source,
+                        target_user_id: target,
+                    },
+                )
+                .await
+                .unwrap_err();
+            assert_eq!(error.kind, PortErrorKind::InvariantViolation);
+        }
+
+        let fake = FakeIndexPort::new(Ok(IndexQueryPage {
+            items: vec![relation_item(target, source, SocialRelationKind::Block)],
+            ..empty_page()
         }));
-        let port = IndexSocialGraphPrivacyReadPort::from_port(fake);
+        assert!(
+            IndexSocialGraphPrivacyReadPort::new(fake)
+                .blocks_between(
+                    context(Uuid::from_u128(1)),
+                    SocialGraphPairRequest {
+                        source_user_id: source,
+                        target_user_id: target
+                    }
+                )
+                .await
+                .unwrap()
+        );
+    }
+
+    #[tokio::test]
+    async fn duplicate_batch_results_cannot_authorize() {
+        let source = Uuid::from_u128(2);
+        let target = Uuid::from_u128(3);
+        let item = relation_item(source, target, SocialRelationKind::Follow);
+        let fake = FakeIndexPort::new(Ok(IndexQueryPage {
+            items: vec![item.clone(), item],
+            ..empty_page()
+        }));
+        let error = IndexSocialGraphPrivacyReadPort::new(fake)
+            .source_follows_targets(
+                context(Uuid::from_u128(1)),
+                SocialGraphFollowBatchRequest {
+                    source_user_id: source,
+                    target_user_ids: vec![target, Uuid::from_u128(4)],
+                },
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(error.kind, PortErrorKind::InvariantViolation);
+    }
+
+    #[tokio::test]
+    async fn missing_tenant_schema_is_retryable_and_does_not_authorize() {
+        let fake = FakeIndexPort::new(Err(IndexQueryReadError::SchemaNotReady));
+        let port = IndexSocialGraphPrivacyReadPort::new(fake);
 
         let error = port
             .source_mutes_target(
@@ -474,7 +564,7 @@ mod tests {
     #[tokio::test]
     async fn user_follow_reads_preserve_source_actor_authorization() {
         let fake = FakeIndexPort::new(Ok(empty_page()));
-        let port = IndexSocialGraphPrivacyReadPort::from_port(fake);
+        let port = IndexSocialGraphPrivacyReadPort::new(fake);
         let tenant_id = Uuid::from_u128(1);
         let context = PortContext::new(
             tenant_id.to_string(),
@@ -502,7 +592,7 @@ mod tests {
     #[tokio::test]
     async fn nil_identifiers_and_invalid_actor_ids_fail_closed() {
         let fake = FakeIndexPort::new(Ok(empty_page()));
-        let port = IndexSocialGraphPrivacyReadPort::from_port(fake);
+        let port = IndexSocialGraphPrivacyReadPort::new(fake);
         let valid_tenant = Uuid::from_u128(1);
         let valid_user = Uuid::from_u128(2);
         let other_user = Uuid::from_u128(3);

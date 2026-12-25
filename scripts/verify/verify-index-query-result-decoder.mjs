@@ -19,11 +19,14 @@ const requireMarkers = (relative, markers) => {
 };
 
 const decoderPath = 'crates/modules/rustok-index/src/application/postgres_query_result.rs';
-const decoder = requireMarkers(decoderPath, [
-  'pub struct CompiledPostgresPageQuery',
+requireMarkers('crates/modules/rustok-index/ports/src/query_read.rs', [
   'pub struct IndexNestedRelationItem',
   'pub struct IndexNestedRelationProjection',
   'pub nested_relations: Vec<IndexNestedRelationProjection>',
+]);
+const decoder = requireMarkers(decoderPath, [
+  'pub struct CompiledPostgresPageQuery',
+  'pub use rustok_index_ports::{',
   'pub fn compile_postgres_page_query(',
   'apply_lookahead_bind(&mut compiled, &query.pagination)?;',
   '*value = expected_limit + 1;',

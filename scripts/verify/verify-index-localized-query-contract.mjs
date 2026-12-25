@@ -66,7 +66,7 @@ requireMarkers('crates/modules/rustok-index/src/application/query_port.rs', [
   'async fn execute_localized_query(',
   'localized Index query execution is unavailable for this adapter',
 ]);
-requireMarkers('crates/modules/rustok-index/src/domain/query.rs', ['TextLike(FieldPath, String)']);
+requireMarkers('crates/modules/rustok-index/ports/src/query.rs', ['TextLike(FieldPath, String)']);
 requireMarkers('crates/modules/rustok-index/docs/m7-product-storefront-localized-query-architecture.md', [
   'Status: `runtime_text_pattern_identity_order_source_complete_adapter_and_evidence_pending`',
   '`LocalizedEntityQuery`',

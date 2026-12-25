@@ -4,8 +4,9 @@ use uuid::Uuid;
 use super::{DomainError, FieldPath, IndexValue, LinkName, LocaleKey, SchemaRef};
 
 // Encoded request continuation tokens are bounded before Base64 decoding.
-pub(crate) use rustok_index_ports::public_localized_browse::MAX_QUERY_CURSOR_BYTES;
-use rustok_index_ports::public_localized_browse::validate_cursor_window;
+#[cfg(test)]
+use crate::public_localized_browse::MAX_QUERY_CURSOR_BYTES;
+use crate::public_localized_browse::validate_cursor_window;
 const MAX_OFFSET_LIMIT: u32 = 100;
 const MAX_OFFSET_DEPTH: u64 = 10_000;
 const MAX_SELECTED_FIELDS: usize = 100;
@@ -54,7 +55,7 @@ impl FilterExpr {
         }
     }
 
-    pub(crate) fn leaf_path(&self) -> Option<&FieldPath> {
+    pub fn leaf_path(&self) -> Option<&FieldPath> {
         match self {
             Self::And(_) | Self::Or(_) | Self::Not(_) | Self::AnyLinked { .. } => None,
             Self::Eq(path, _)
@@ -70,7 +71,7 @@ impl FilterExpr {
         }
     }
 
-    pub(crate) fn scopes_link(&self, name: &LinkName) -> bool {
+    pub fn scopes_link(&self, name: &LinkName) -> bool {
         match self {
             Self::And(children) | Self::Or(children) => {
                 children.iter().any(|child| child.scopes_link(name))
@@ -96,7 +97,7 @@ impl FilterExpr {
 }
 
 /// Charge the entire request, including multiple `In` lists and localized branches.
-pub(super) fn validate_filter_budget<'a>(
+pub fn validate_filter_budget<'a>(
     roots: impl IntoIterator<Item = &'a FilterExpr>,
 ) -> Result<(), DomainError> {
     let mut remaining: Vec<_> = roots.into_iter().collect();
@@ -252,7 +253,7 @@ impl IndexQuery {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::{EntityName, FieldName, LinkName, ModuleName, SchemaVersion};
+    use crate::{EntityName, FieldName, LinkName, ModuleName, SchemaVersion};
 
     fn schema() -> SchemaRef {
         SchemaRef {

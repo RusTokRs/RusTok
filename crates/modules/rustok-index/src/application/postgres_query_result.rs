@@ -84,51 +84,10 @@ impl CompiledPostgresPageQuery {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct IndexProjectedValue {
-    pub path: FieldPath,
-    pub value: IndexValue,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct IndexRelationIdentity {
-    pub path: Vec<LinkName>,
-    pub entity_id: Option<Uuid>,
-    /// Locale of the exact target. `None` represents an unlocalized or missing target.
-    pub locale: Option<LocaleKey>,
-}
-
-/// One row reached through a projection path that crosses a many-cardinality link.
-/// Field values remain aligned with the complete relation identity chain.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct IndexNestedRelationItem {
-    pub relations: Vec<IndexRelationIdentity>,
-    pub fields: Vec<IndexProjectedValue>,
-}
-
-/// Deterministic nested projection for all requested fields sharing one terminal
-/// many-traversing relation path.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct IndexNestedRelationProjection {
-    pub path: Vec<LinkName>,
-    pub items: Vec<IndexNestedRelationItem>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct IndexQueryItem {
-    pub entity_id: Uuid,
-    pub relations: Vec<IndexRelationIdentity>,
-    pub fields: Vec<IndexProjectedValue>,
-    pub nested_relations: Vec<IndexNestedRelationProjection>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct IndexQueryPage {
-    pub items: Vec<IndexQueryItem>,
-    pub exact_count: Option<u64>,
-    pub has_more: bool,
-    pub next_cursor: Option<String>,
-}
+pub use rustok_index_ports::{
+    IndexNestedRelationItem, IndexNestedRelationProjection, IndexProjectedValue, IndexQueryItem,
+    IndexQueryPage, IndexRelationIdentity,
+};
 
 #[derive(Debug, Error)]
 pub enum PostgresQueryPageBuildError {

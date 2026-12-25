@@ -107,15 +107,19 @@ observations without moving source authority into Index.
 
 ## Typed Index privacy reader
 
-`IndexSocialGraphPrivacyReadPort::new(SharedIndexQueryRuntime)` stores only the neutral
-`Arc<dyn IndexQueryPort>` capability. It receives no database connection, never constructs
-`PostgresIndexQueryPort`, and never reads `social_graph_relations`.
+`IndexSocialGraphPrivacyReadPort::new(Arc<dyn IndexStructuredQueryReadPort>)` stores only
+the selected portable capability from `rustok-index-ports`. The server obtains it from
+the existing canonical Index query runtime. It receives no database or SQL compiler,
+never constructs `PostgresIndexQueryPort`, and never reads `social_graph_relations`.
 
 - Block checks preserve either-direction semantics through typed `And` and `Or` filters.
 - Mute and follow checks remain directional.
 - Follow reads preserve source-actor validation.
 - Follow batches retain the 100-target bound, deduplicate input, use typed `In`, validate
-  projected UUIDs, and return deterministic sorted IDs.
+  exact source, target and kind, reject duplicate/foreign results, and return sorted IDs.
+- Pair reads also verify the exact returned relation and reject malformed projected
+  fields, unexpected pagination metadata, or result oversize. Only blocks accept a
+  reversed pair and a bounded indication of a second matching direction.
 - All operations preserve `PortCallPolicy::read`, tenant parsing, and self-relation rejection.
 - Missing tenant schema or storage availability maps to retryable
   `social_graph.index_privacy_unavailable`.

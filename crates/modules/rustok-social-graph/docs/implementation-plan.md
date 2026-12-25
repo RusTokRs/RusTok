@@ -322,6 +322,33 @@ Index is still a strict runtime dependency for the privacy query/shadow path
 and replay/schema registration catalogs; those are separate remaining
 migration operations.
 
+### Selected structured Index privacy read — pass 2 (2026-12-25)
+
+The exact existing typed query and projected page DTOs, shape validation and
+six query-domain tests now belong to `rustok-index-ports`; the native Index
+runtime re-exports the same types. `IndexStructuredQueryReadPort` is selected
+from the already materialized canonical query runtime by the server. It
+returns bounded readiness, storage, budget and invalid-contract errors instead
+of exposing native planner/compiler/decoder errors and SQL diagnostics. No
+new network endpoint, query provider, or planner was introduced.
+
+Social Graph privacy and shadow no longer import Index runtime types. Pair
+and batch checks validate exact source/target/kind projections, nil or malformed
+identities, duplicate result fields or batch targets, and unexpected paging
+metadata; a reversed pair is valid only for blocks. The shadow still returns
+the authoritative owner result in all four operations, including projection
+failure and timeout. Existing tenant and source actor checks are retained.
+
+Two refreshed CodeGraph passes show eight references to the portable trait,
+one native implementation, one test fake, two production consumer methods and
+one server composition caller. The six portable DTO tests, two native selected
+adapter tests and twelve privacy/shadow tests passed, along with the selected
+server library check (`--no-default-features --features mod-social_graph`).
+Associated query decoder,
+localized query, aggregate ordering, text filter and privacy source guards
+passed; the latter now runs in Index CI. The remaining Index runtime import
+is the source/schema registration path, not the privacy reader.
+
 ## Remaining Social Graph scope
 
 1. Execute and retain the PostgreSQL neutral receipt harness, including server version,
