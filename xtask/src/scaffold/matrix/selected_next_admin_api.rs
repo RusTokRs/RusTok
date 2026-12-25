@@ -40,6 +40,8 @@ pub(super) fn preview(offline: bool, postgres: bool) -> Value {
         "--no-audit",
         "--no-fund",
         "--omit=optional",
+        "--cache",
+        "<matrix-target>/next-npm-cache",
     ];
     if offline {
         npm.push("--offline");
@@ -146,6 +148,7 @@ impl Matrix {
             "--no-fund",
             "--omit=optional",
         ]);
+        npm.arg("--cache").arg(self.target.join("next-npm-cache"));
         if self.offline {
             npm.arg("--offline");
         }
