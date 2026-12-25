@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 use std::ffi::OsStr;
@@ -137,20 +138,20 @@ fn count_body_lines(reader: &mut dyn BufRead) -> io::Result<usize> {
     }
 }
 
-type RankedFile = (Reverse<usize>, String, bool);
+type RankedFile<'a> = (Reverse<usize>, Cow<'a, str>, bool);
 
 // The line count is the primary sort key. A strictly shorter candidate
 // cannot replace the worst entry in a full heap, irrespective of its
 // rendered path or test classification. Equal counts still need the
 // complete tuple comparison.
-fn can_enter_top(best: &BinaryHeap<RankedFile>, top: usize, lines: usize) -> bool {
+fn can_enter_top(best: &BinaryHeap<RankedFile<'_>>, top: usize, lines: usize) -> bool {
     if best.len() < top {
         return true;
     }
     best.peek().is_some_and(|worst| Reverse(lines) <= worst.0)
 }
 
-struct RankedFiles<'a>(&'a [RankedFile]);
+struct RankedFiles<'a>(&'a [RankedFile<'a>]);
 
 impl Serialize for RankedFiles<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
@@ -248,9 +249,10 @@ pub(crate) fn run(
                     || name.ends_with("_test.rs")
                     || name.ends_with("_tests.rs")
             });
+        // Borrow the selected path when its report spelling needs no conversion.
         let file = (
             Reverse(lines),
-            crate::source::report_path(&target.path),
+            crate::source::report_path_cow(&target.path),
             test,
         );
         if keep_all {
@@ -360,12 +362,12 @@ mod tests {
 
     #[test]
     fn top_rank_prefilter_preserves_ties_and_unfilled_heaps() {
-        let mut best = BinaryHeap::<RankedFile>::new();
+        let mut best = BinaryHeap::<RankedFile<'_>>::new();
         assert!(!can_enter_top(&best, 0, 10));
         assert!(can_enter_top(&best, 2, 0));
-        best.push((Reverse(20), "long.rs".to_owned(), false));
+        best.push((Reverse(20), "long.rs".into(), false));
         assert!(can_enter_top(&best, 2, 1));
-        best.push((Reverse(10), "z.rs".to_owned(), true));
+        best.push((Reverse(10), "z.rs".into(), true));
         assert!(!can_enter_top(&best, 2, 9));
         assert!(can_enter_top(&best, 2, 10));
         assert!(can_enter_top(&best, 2, 11));

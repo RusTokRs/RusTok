@@ -1,5 +1,7 @@
 //! Lexical views of Rust source used by the hygiene rules.
 
+use std::borrow::Cow;
+
 // Keep full-source lexical views and line indexes within a conservative
 // admission envelope. Hotspots uses its separate streaming reader.
 pub(crate) const MAX_RUST_SOURCE_BYTES: u64 = 2 * 1024 * 1024;
@@ -25,13 +27,17 @@ pub(crate) fn rust_input_limit(source: &str) -> Option<String> {
 }
 
 /// Use repository separators while preserving literal backslashes in Unix filenames.
-pub(crate) fn report_path(path: &std::path::Path) -> String {
+pub(crate) fn report_path_cow(path: &std::path::Path) -> Cow<'_, str> {
     let name = path.to_string_lossy();
-    if cfg!(windows) {
-        name.replace('\\', "/")
+    if cfg!(windows) && name.contains('\\') {
+        Cow::Owned(name.replace('\\', "/"))
     } else {
-        name.into_owned()
+        name
     }
+}
+
+pub(crate) fn report_path(path: &std::path::Path) -> String {
+    report_path_cow(path).into_owned()
 }
 
 /// Code keeps literals and masks comments. Syntax also masks literals, so delimiters in
@@ -557,6 +563,38 @@ fn lex_code_comments(source: &str, mut syntax: Option<&mut [u8]>) -> (String, St
 #[cfg(test)]
 mod tests {
     use super::{MAX_AST_DELIMITER_DEPTH, MAX_AST_RECURSIVE_PUNCTUATION, RustParseError, lex};
+
+    #[test]
+    fn report_path_cow_borrows_and_preserves_platform_separators() {
+        use super::{report_path, report_path_cow};
+        use std::borrow::Cow;
+        use std::path::Path;
+
+        let path = Path::new("src/日本語.rs");
+        let value = report_path_cow(path);
+        assert!(matches!(value, Cow::Borrowed(_)));
+        assert_eq!(value, report_path(path));
+
+        let literal = Path::new(r"src\file.rs");
+        let value = report_path_cow(literal);
+        if cfg!(windows) {
+            assert_eq!(value, "src/file.rs");
+            assert!(matches!(value, Cow::Owned(_)));
+        } else {
+            assert_eq!(value, r"src\file.rs");
+            assert!(matches!(value, Cow::Borrowed(_)));
+        }
+
+        #[cfg(unix)]
+        {
+            use std::ffi::OsStr;
+            use std::os::unix::ffi::OsStrExt;
+            let invalid = Path::new(OsStr::from_bytes(b"src/\xff.rs"));
+            let value = report_path_cow(invalid);
+            assert_eq!(value, "src/\u{fffd}.rs");
+            assert!(matches!(value, Cow::Owned(_)));
+        }
+    }
 
     #[test]
     fn leading_comment_views_match_full_lexical_views() {
