@@ -6325,6 +6325,41 @@ workspace Rust Formatting failed while Doctor formatting passed.
 Strict Clippy and the full acceptance packet remain to be rerun with
 maintainer approval. No workspace build or general CI was dispatched.
 
+### D09: refresh moved owner controls after standalone acceptance — 2026-12-25
+
+The approved second [Doctor Acceptance run 51831603059](https://github.com/RusTokRs/RusTok/actions/runs/51831603059)
+(job 160241480788) on `e93f395b02a71d2e485ada4eda89f688f8269c3a`
+passed Doctor formatting and strict Clippy. The library suite returned
+432 passed / 3 failed / 5 ignored (440 tests); remaining package targets,
+corpus, PR-base and catalog stages did not run. The three failures refer
+to changed live owner source shapes: TenantLocaleCache migrated from
+LocalCache::get to SnapshotCache::try_get_with inside get_or_load_with,
+and the build worker materializer removed collect_materializer_output
+in favor of its consolidated process runner. These are stale test-only
+control assumptions, not evidence of defects in those owner modules.
+
+`0cb3e7db1a01b2aa157b35bc3a6d1e2baf01742d` retains the historical
+locale declaration/method and materializer join helper from accepted
+revision `f0ba9d7f3af93b9a6609025779de66a01ddcae6c` as fixed
+source excerpts. It preserves their previous assertions, checks
+the current locale observer's explicit out-of-scope boundary, and
+updates live negative controls to get_or_load_with and materialize,
+retaining settle_for_shutdown. The executable scanner, rule set,
+owner sources, and existing negative-control assertions are not modified.
+An initial focused run stopped at formatting; the formatting-only
+correction is included in the verified revision below.
+
+**Verification:** [Doctor Focused Tests run 51832267961](https://github.com/RusTokRs/RusTok/actions/runs/51832267961)
+(job 160243590934) on `5945ca021d6803c9d0d443835c8a1f9a7fb741b7` passed Doctor
+formatting and exactly three tests with zero failures:
+`hygiene::join_result_preview::join_result_retains_the_live_materializer_and_shutdown_controls`,
+`hygiene::parity_preview::state_effect_owner_controls_do_not_report_documented_operations`,
+and `hygiene::cache_generation_preview::locale_filter_observes_the_historical_immediate_option_filter`.
+The test commands took about 15 seconds including compilation. Repository
+Ruleset Contract passed; automatic workspace formatting was cancelled.
+A fresh full acceptance is still outstanding. No other module, general
+workspace build or external analyzer was initiated.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.

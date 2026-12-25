@@ -178,7 +178,12 @@ owner fixture variable and never substitutes runtime `DATABASE_URL`.
 The CLI refuses unsupported targets and missing migration owners before
 running Cargo. The dedicated CI covers successful cleanup and an intentionally
 failing assertion on the disposable checkout, not production schema or
-deployment evidence. Execution evidence is pending.
+deployment evidence. [Database run 51831401315](https://github.com/RusTokRs/RusTok/actions/runs/51831401315)
+on `0e874a6f79ebd0e77ddeb641d727cc82760176e4` passed the explicit
+preview/refusal controls, the one exact Blog PostgreSQL rollback/commit/replay
+case, and the intentional assertion failure control. The disposable server's
+exact database catalog was restored after both successful execution and failed
+assertion; no full owner or workspace suite ran.
 The first Database-profile planner CI [run 51831401345](https://github.com/RusTokRs/RusTok/actions/runs/51831401345)
 passed seven exact xtask cases plus the existing dry-runs and Unit/Integration
 CLI controls; only scoped formatting failed. The dedicated PostgreSQL runtime
@@ -190,7 +195,29 @@ edges, package identities and feature variants. It explicitly excludes the
 xtask validation command, reports other selected-project owners resolved
 outside the declared fixture and refuses platform composition packages.
 This is resolution evidence, not compiled units, peak build memory, mounted
-UI/WASM, or measured clean/incremental build time. Focused CI is pending.
+UI/WASM, or measured clean/incremental build time.
+[Graph CI run 51832359080](https://github.com/RusTokRs/RusTok/actions/runs/51832359080)
+on `f74059882bdca76ad5240eda25332912cdd0975f` passed two exact parser/command
+cases, the explicit flag refusal and the live locked tree observations:
+
+| Command target | Edges | Package instances | Feature variants | Additional selected-project owners |
+| --- | --- | ---: | ---: | --- |
+| Accounting unit | normal/build/dev | 404 | 412 | Flex |
+| Blog check | normal/build | 416 | 424 | None |
+| Blog Admin check | normal/build | 353 | 364 | None |
+| Blog Storefront check | normal/build | 275 | 280 | None |
+| Blog test | normal/build/dev | 511 | 523 | Auth, Comments, Flex, Modules, Outbox |
+| Blog database test | normal/build/dev | 511 | 523 | Comments, Flex, Modules, Outbox (Auth explicitly selected as migration prerequisite) |
+
+The three host packages and Distribution were absent from every tree; the
+Blog test tree contained test-utils while the Blog check did not. The two
+Blog test profiles resolved the same package/feature variants. The named
+scenarios are isolated execution cases, not proof that their compiled graphs
+contain only their owner. [Module plan run 51832359175](https://github.com/RusTokRs/RusTok/actions/runs/51832359175)
+and [inventory run 51832359100](https://github.com/RusTokRs/RusTok/actions/runs/51832359100)
+passed their exact cases and CLI checks too. All three runs only failed scoped
+formatting in the new graph source; fix `a347355f07c8bc64980ac47dacd4cf67ebc74abe`
+addresses the reported hunks; its rerun remains pending.
 
 - [ ] Compare clean and incremental elapsed time, peak memory and package
   counts on the same machine and revision. Inspect [server features](../../apps/server/Cargo.toml),
