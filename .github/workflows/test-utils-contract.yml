@@ -11,6 +11,7 @@ on:
       - "crates/modules/rustok-forum/tests/reply_position_integrity_postgres.rs"
       - "crates/modules/rustok-forum/tests/posting_rate_concurrency_postgres.rs"
       - "crates/modules/rustok-forum/tests/topic_read_state_postgres.rs"
+      - "crates/modules/rustok-forum/src/services/read_model_owner.rs"
       - "crates/modules/rustok-taxonomy/tests/localized_tenant_integrity.rs"
       - "crates/modules/rustok-taxonomy/src/migrations/m20261225_000020_enforce_taxonomy_localized_tenant_identity.rs"
       - "crates/modules/rustok-forum/tests/support/postgres.rs"
@@ -57,6 +58,7 @@ on:
       - "crates/modules/rustok-forum/tests/reply_position_integrity_postgres.rs"
       - "crates/modules/rustok-forum/tests/posting_rate_concurrency_postgres.rs"
       - "crates/modules/rustok-forum/tests/topic_read_state_postgres.rs"
+      - "crates/modules/rustok-forum/src/services/read_model_owner.rs"
       - "crates/modules/rustok-taxonomy/tests/localized_tenant_integrity.rs"
       - "crates/modules/rustok-taxonomy/src/migrations/m20261225_000020_enforce_taxonomy_localized_tenant_identity.rs"
       - "crates/modules/rustok-forum/tests/moderation_revision_migration_contract.rs"
@@ -842,6 +844,10 @@ jobs:
         run: |
           set -euo pipefail
           node scripts/verify/verify-forum-read-state-runtime-proof.mjs
+          cargo test --locked -p rustok-forum --no-default-features --features server --lib services::read_model_owner::unread_sql_tests:: | tee "$RUNNER_TEMP/forum-unread-sql.log"
+          grep -F 'test services::read_model_owner::unread_sql_tests::unread_summary_uses_backend_placeholders_and_exact_bound_order ... ok' "$RUNNER_TEMP/forum-unread-sql.log"
+          grep -F 'test services::read_model_owner::unread_sql_tests::unread_filter_renumbers_bindings_after_the_tenant_predicate ... ok' "$RUNNER_TEMP/forum-unread-sql.log"
+          grep -Eq '^test result: ok\. 2 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/forum-unread-sql.log"
           for case in concurrent_devices_converge_to_component_wise_maximum_on_postgres bounded_unread_aggregate_matches_large_fixture_and_plan_contract_on_postgres; do
             cargo test --locked -p rustok-forum --no-default-features --features server \
               --test topic_read_state_postgres "$case" -- --ignored --exact --nocapture | tee "$RUNNER_TEMP/$case.log"

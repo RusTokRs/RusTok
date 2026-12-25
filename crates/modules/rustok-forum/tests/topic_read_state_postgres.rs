@@ -255,12 +255,12 @@ async fn bounded_unread_aggregate_matches_large_fixture_and_plan_contract_on_pos
 // while emitting this deliberate owner-local diagnostic before cleanup.
 fn fixture_diagnostic<E>(stage: &str, error: E) -> E
 where
-    E: std::fmt::Display,
+    E: std::fmt::Debug,
 {
     // The diagnostic write must not replace the causal test error.
     if let Err(write_error) = writeln!(
         std::io::stderr().lock(),
-        "Forum read-state {stage}: {error}"
+        "Forum read-state {stage}: {error:?}"
     ) {
         tracing::warn!(%write_error, "unable to write synthetic Forum proof diagnostic");
     }

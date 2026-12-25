@@ -230,6 +230,26 @@ automatic diagnostic or requires evidence from the owner.
   [posting totals](../../crates/modules/rustok-digital-key/src/services/accounting.rs)
   and [incomplete stock regression](../../crates/modules/rustok-digital-key/src/tests/vault.rs).
 
+### P-SQL-BACKEND-PARAMETER-DIALECT — Bind using the actual SQL backend
+
+- **Category / dimensions:** persistence, branch completeness and query correctness.
+- **Failure:** Forum's raw unread aggregate emitted SQLite `?` placeholders
+  against PostgreSQL. The locked SeaORM `Statement::from_sql_and_values`
+  constructor preserves SQL text, and SeaQuery custom expressions likewise
+  consume builder-specific placeholders. The PostgreSQL read-state proof
+  reproduced a persistence failure at the owner summary.
+- **Correction:** select the actual backend's placeholder syntax before
+  constructing raw SQL or custom bound predicates. Keep all values bound,
+  including tenant, actor and variable-sized ID lists; never interpolate
+  request values into SQL. Verify PostgreSQL numbering after preceding
+  conditions and SQLite's positional binding order.
+- **Detection:** inspect `Statement::from_sql_and_values` and
+  `Expr::cust_with_values` call sites used on more than one database backend.
+- **Evidence:** [Forum unread owner](../../crates/modules/rustok-forum/src/services/read_model_owner.rs)
+  and [disposable PostgreSQL proof](../../crates/modules/rustok-forum/tests/topic_read_state_postgres.rs).
+  The original owner summary failed in [CI](https://github.com/RusTokRs/RusTok/actions/runs/51742987968);
+  corrected execution is tracked in the test-utils evidence plan.
+
 ### P-SQL-LOCKED-BATCH-MATERIALIZATION — Freeze selected candidates
 
 - **Category / dimensions:** persistence, bounded mutations and concurrency.

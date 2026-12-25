@@ -1172,6 +1172,19 @@ graph index. No local runtime test suite or production database was used.
   explicit ignored tests into the owner Actions job and PostgreSQL baseline.
 - [ ] Record executed exact GitHub Actions counts and JSON plan evidence.
 
+Initial [run 51741460568](https://github.com/RusTokRs/RusTok/actions/runs/51741460568)
+passed 11 exact cases including the independent-device high-water proof; the
+aggregate failed. The owner-local diagnostic [run 51742987968](https://github.com/RusTokRs/RusTok/actions/runs/51742987968)
+on `c3f8de37e6c60dd158fbb1f4cdfba62d455c1597` identified a persistence
+failure during the owner summary. Inspection of locked SeaORM 2.0.4's
+raw statement constructor (verbatim SQL) and SeaQuery 1.0.2's custom-expression
+binding contract established the dialect mismatch: SQLite question marks
+were used against PostgreSQL. Correct both the aggregate and unread-list
+bound predicate in the Forum owner, preserving all predicates and typed
+bindings. Two query construction regressions assert PostgreSQL renumbering
+and unchanged SQLite binding order. The real PostgreSQL and JSON-plan
+proof remain required; no new owner logic enters the shared utility.
+
 Base `63459fb65ace39f92dcea836da21be23f87b83a5`: pinned rustfmt,
 locked metadata, Forum read-state proof verifier, Forum baseline source
 validation, 22 scope-routing regressions, remediation diff/dependency guard,
