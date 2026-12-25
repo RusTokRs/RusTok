@@ -6131,6 +6131,31 @@ workspace Rust Formatting and Repository Ruleset Contract were cancelled.
 No full package/workspace tests, Clippy, local build or external analyzer
 was manually initiated.
 
+### D09: eliminate the intermediate normal dependency set — 2026-12-25
+
+Input main `8b18f258cf0ecbdadc36c9d8311431c49042b487`.
+Manifest parsing previously built two normalized dependency sets before
+taking their difference. Collect all dev names first, then remove normal
+names directly across the root and every target-specific table. Return
+early when the dev inventory is empty, after complete manifest parsing.
+Preserve aliases by local key, normalization, deduplication and normal
+dependency precedence regardless of table order. No measured RSS or
+throughput improvement is claimed.
+
+**Verification:** [Doctor Focused Tests run 51824233922](https://github.com/RusTokRs/RusTok/actions/runs/51824233922)
+(job 160217989032) on `925dca98441fa97be032b412b661d711b6d38e19`
+passed Doctor formatting and exactly three tests with zero failures:
+`hygiene::manifest_tests::normal_dependencies_remove_dev_names_across_all_target_tables`,
+`cli::scan_worker_tests::manifest_context_accounts_retained_dependency_capacity`,
+and `strict_dev_dependency_gate_distinguishes_grouped_imports_from_nested_modules`.
+The new fixture verifies cross-target and root precedence, normalized
+duplicates, renamed dependencies, normal-only and fully shared manifests.
+Existing capacity and CLI controls pass. Test commands took about 19 seconds
+including compilation. Repository Ruleset Contract passed; automatic
+workspace Rust Formatting failed while Doctor formatting passed.
+Concurrent owner changes were retained. No full package/workspace tests,
+Clippy, local build or external analyzer was manually initiated.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.
