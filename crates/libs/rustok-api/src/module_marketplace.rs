@@ -63,6 +63,23 @@ pub struct ArtifactAdmissionReceiptView {
     pub permission_registration: String,
 }
 
+/// Owner-issued tenant installation inventory. This is an admission/selection
+/// snapshot, not observed deployment readiness, and not an activation grant.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ArtifactInstallationInventoryItem {
+    #[schema(value_type = String, format = "uuid")]
+    pub installation_id: uuid::Uuid,
+    pub slug: String,
+    pub version: String,
+    pub manifest_digest: String,
+    pub payload_digest: String,
+    pub status: String,
+    pub permission_registration: String,
+    /// Decimal string avoids browser integer truncation.
+    pub revision: String,
+}
+
 /// Current operator-visible state for one configured federated module registry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use async_graphql::{Context, ErrorExtensions, FieldError, Result};
-use rustok_api::graphql::GraphQLError;
+use rustok_api::{AuthContext, AuthPrincipalContext, graphql::GraphQLError};
 use rustok_core::events::{TransactionalEventBus, TransactionalEventWriter};
 use rustok_modules::{ControlPlaneInfrastructure, ModuleControlPlane, ModuleInstallationError};
 use sea_orm::DatabaseConnection;
@@ -17,6 +17,35 @@ pub(crate) fn artifact_lifecycle_control_plane(ctx: &Context<'_>) -> Result<Modu
     let infrastructure = ControlPlaneInfrastructure::default()
         .with_transactional_event_writer(lifecycle_event_writer(ctx)?);
     Ok(ModuleControlPlane::with_infrastructure(db, infrastructure))
+}
+
+pub(crate) async fn serving_authorization(
+    ctx: &Context<'_>,
+    auth: &AuthContext,
+    tenant_id: uuid::Uuid,
+) -> Result<rustok_modules::ArtifactServingAuthorization> {
+    use crate::services::artifact_security::ArtifactSecurityAuthorizationError;
+    let principal = *ctx
+        .data::<AuthPrincipalContext>()
+        .map_err(|_| <FieldError as GraphQLError>::unauthenticated())?;
+    let runtime = ctx.data::<crate::services::server_runtime_context::ServerRuntimeContext>()?;
+    crate::services::artifact_initial_admission::serving_authorization(
+        runtime, auth, principal, tenant_id,
+    )
+    .await
+    .map_err(|error| match error {
+        ArtifactSecurityAuthorizationError::DirectSessionRequired
+        | ArtifactSecurityAuthorizationError::ModulesManageRequired => {
+            <FieldError as GraphQLError>::permission_denied(
+                "A current direct session with modules:manage is required",
+            )
+        }
+        ArtifactSecurityAuthorizationError::PermissionCheckFailed => {
+            <FieldError as GraphQLError>::internal_error(
+                "Artifact operator authorization is unavailable",
+            )
+        }
+    })
 }
 
 fn conflict(code: &'static str, message: &'static str) -> FieldError {
@@ -45,6 +74,15 @@ pub(crate) fn map_artifact_installation_lifecycle_error(
     error: ModuleInstallationError,
 ) -> FieldError {
     match error {
+        ModuleInstallationError::OperatorAuthorizationDenied => {
+            <FieldError as GraphQLError>::permission_denied(
+                "Current artifact operator authority required",
+            )
+        }
+        ModuleInstallationError::ServingPolicyDenied => conflict(
+            "ARTIFACT_SERVING_POLICY_CONFLICT",
+            "Current deployment serving approval is missing or stale",
+        ),
         ModuleInstallationError::AdmissionRevisionConflict(_) => conflict(
             "ARTIFACT_INSTALLATION_LIFECYCLE_CONFLICT",
             "Artifact installation lifecycle command conflicts with the current owner state",

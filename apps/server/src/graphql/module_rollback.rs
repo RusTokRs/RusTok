@@ -4,6 +4,7 @@ use rustok_modules::{ArtifactRollbackRequest, TransitionRollbackRequest};
 
 use crate::graphql::artifact_lifecycle::{
     artifact_lifecycle_control_plane, map_artifact_installation_lifecycle_error,
+    serving_authorization,
 };
 use crate::graphql::mutations::{
     artifact_lifecycle_expected_revision, artifact_lifecycle_revision,
@@ -58,8 +59,9 @@ impl ModuleRollbackMutation {
         let target_capability_grant_revision =
             validate_target_capability_grant_revision(target_capability_grant_revision)?;
 
+        let authority = serving_authorization(ctx, &auth, tenant.id).await?;
         let result = artifact_lifecycle_control_plane(ctx)?
-            .installation()
+            .authorized_artifact_serving(authority)
             .rollback_artifact(ArtifactRollbackRequest {
                 installation_id,
                 scope: tenant_artifact_scope(tenant.id),
@@ -109,8 +111,9 @@ impl ModuleRollbackMutation {
         )?;
         let trimmed_reason = reason.trim().to_string();
 
+        let authority = serving_authorization(ctx, &auth, tenant.id).await?;
         let result = artifact_lifecycle_control_plane(ctx)?
-            .installation()
+            .authorized_artifact_serving(authority)
             .rollback_transition_operation(TransitionRollbackRequest {
                 operation_id,
                 expected_checkpoint_revision: Some(expected_checkpoint_revision),

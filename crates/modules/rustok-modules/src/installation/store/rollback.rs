@@ -78,6 +78,8 @@ impl SeaOrmArtifactInstallationStore {
             .await
             .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
         configure_rls_scope(&transaction, &request.scope).await?;
+        self.lock_operator_identity(&transaction, &request.scope, &request.context)
+            .await?;
         let backend = SupportedBackend::new(transaction.get_database_backend())
             .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
         if let Some(replay) = find_rollback_replay(
@@ -89,6 +91,8 @@ impl SeaOrmArtifactInstallationStore {
         )
         .await?
         {
+            self.commit_operator_replay(transaction, &request.scope, &request.context)
+                .await?;
             return Ok(replay);
         }
 
@@ -108,6 +112,8 @@ impl SeaOrmArtifactInstallationStore {
         )
         .await?
         {
+            self.commit_operator_replay(transaction, &request.scope, &request.context)
+                .await?;
             return Ok(replay);
         }
         if selection.slug != source_slug {
@@ -141,6 +147,8 @@ impl SeaOrmArtifactInstallationStore {
                     "capability grant revision exceeds database range".into(),
                 )
             })?;
+        self.lock_current_operator(&transaction, &request.scope, &request.context)
+            .await?;
         let source_facts = load_rollback_source(
             &transaction,
             backend,
@@ -157,7 +165,9 @@ impl SeaOrmArtifactInstallationStore {
         let target_facts =
             load_and_validate_rollback_target(&transaction, backend, &request, &source_facts)
                 .await?;
-        selection.require_current(&transaction).await?;
+        selection
+            .require_current(&transaction, self.current_serving_policy()?)
+            .await?;
         let source_revision = expected_revision.checked_add(1).ok_or_else(|| {
             ModuleInstallationError::AdmissionRevisionConflict(
                 "rollback source revision exceeds database range".into(),
@@ -212,6 +222,8 @@ impl SeaOrmArtifactInstallationStore {
             )
             .await
             .map_err(|error| ModuleInstallationError::Outbox(error.to_string()))?;
+        self.ensure_operator_at_commit(&transaction, &request.scope, &request.context)
+            .await?;
         transaction
             .commit()
             .await
@@ -244,11 +256,15 @@ impl SeaOrmArtifactInstallationStore {
             .await
             .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
         configure_rls_scope(&transaction, &request.scope).await?;
+        self.lock_operator_identity(&transaction, &request.scope, &request.context)
+            .await?;
         let backend = SupportedBackend::new(transaction.get_database_backend())
             .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
         if let Some(replay) =
             find_transition_rollback_replay(&transaction, backend, &request).await?
         {
+            self.commit_operator_replay(transaction, &request.scope, &request.context)
+                .await?;
             return Ok(replay);
         }
 
@@ -300,6 +316,8 @@ impl SeaOrmArtifactInstallationStore {
         if let Some(replay) =
             find_transition_rollback_replay(&transaction, backend, &request).await?
         {
+            self.commit_operator_replay(transaction, &request.scope, &request.context)
+                .await?;
             return Ok(replay);
         }
 

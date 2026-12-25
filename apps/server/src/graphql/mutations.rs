@@ -8,6 +8,7 @@ use crate::error::Error as ServerError;
 use crate::graphql::artifact_lifecycle::{
     artifact_lifecycle_control_plane, lifecycle_event_writer,
     map_artifact_installation_lifecycle_error, map_artifact_tenant_lifecycle_error,
+    serving_authorization,
 };
 use crate::graphql::queries::ensure_modules_read_permission;
 use crate::graphql::types::{
@@ -1286,8 +1287,9 @@ impl RootMutation {
             &reason,
             idempotency_key,
         )?;
+        let authority = serving_authorization(ctx, &auth, tenant.id).await?;
         let result = artifact_lifecycle_control_plane(ctx)?
-            .installation()
+            .authorized_artifact_serving(authority)
             .activate_artifact(ArtifactActivationRequest {
                 installation_id,
                 scope: tenant_artifact_scope(tenant.id),
@@ -2017,6 +2019,26 @@ impl RootMutation {
                 "Governed readiness composition is unavailable on this node",
             )
         })?;
+        let authority = serving_authorization(ctx, &auth, tenant.id).await?;
+        let transitions =
+            artifact_lifecycle_control_plane(ctx)?.authorized_artifact_transitions(authority);
+        let activation_request = ArtifactActivationRequest {
+            installation_id,
+            scope: tenant_artifact_scope(tenant.id),
+            expected_revision,
+            context: module_command_context(auth.user_id, Some(tenant.id), idempotency_key),
+            reason: reason.clone(),
+        };
+        if let Some(receipt) = transitions
+            .replay_authorized_governed_activation(&activation_request)
+            .await
+            .map_err(crate::graphql::transition_lifecycle::map_governed_transition_error)?
+        {
+            runtime_ctx
+                .effective_policy_cache()
+                .invalidate_tenant(tenant.id);
+            return governed_activation_receipt_view(installation_id, receipt);
+        }
         let governed = crate::services::artifact_runtime::governed_readiness(runtime_ctx)
             .await
             .map_err(|error| {
@@ -2025,14 +2047,13 @@ impl RootMutation {
                     error,
                 )
             })?;
-        let receipt = artifact_lifecycle_control_plane(ctx)?
-            .transitions()
+        let receipt = transitions
             .start_governed_automatic_artifact_transition(
                 GovernedArtifactTransitionCommand {
                     candidate_installation_id: installation_id,
                     scope: tenant_artifact_scope(tenant.id),
                     expected_candidate_revision: expected_revision,
-                    context: module_command_context(auth.user_id, Some(tenant.id), idempotency_key),
+                    context: activation_request.context,
                     reason,
                     actor_can_manage_modules: true,
                     placement_policy: governed.placement_policy.clone(),
@@ -2048,23 +2069,30 @@ impl RootMutation {
             .effective_policy_cache()
             .invalidate_tenant(tenant.id);
 
-        Ok(GovernedArtifactTransition {
-            operation_id: receipt.checkpoint.operation_id,
-            checkpoint_revision: artifact_lifecycle_revision(receipt.checkpoint.revision)?,
-            installation_id,
-            installation_revision: artifact_lifecycle_revision(
-                receipt.activation.installation_revision,
-            )?,
-            predecessor_installation_id: receipt.activation.predecessor_installation_id,
-            predecessor_revision: receipt
-                .activation
-                .predecessor_revision
-                .map(artifact_lifecycle_revision)
-                .transpose()?,
-            readiness_receipt_ids: receipt.readiness_receipt_ids,
-            resumed: receipt.resumed,
-        })
+        governed_activation_receipt_view(installation_id, receipt)
     }
+}
+
+fn governed_activation_receipt_view(
+    installation_id: Uuid,
+    receipt: rustok_modules::GovernedArtifactTransitionReceipt,
+) -> Result<GovernedArtifactTransition> {
+    Ok(GovernedArtifactTransition {
+        operation_id: receipt.checkpoint.operation_id,
+        checkpoint_revision: artifact_lifecycle_revision(receipt.checkpoint.revision)?,
+        installation_id,
+        installation_revision: artifact_lifecycle_revision(
+            receipt.activation.installation_revision,
+        )?,
+        predecessor_installation_id: receipt.activation.predecessor_installation_id,
+        predecessor_revision: receipt
+            .activation
+            .predecessor_revision
+            .map(artifact_lifecycle_revision)
+            .transpose()?,
+        readiness_receipt_ids: receipt.readiness_receipt_ids,
+        resumed: receipt.resumed,
+    })
 }
 
 #[cfg(test)]

@@ -754,6 +754,26 @@ and retries after a concurrent unique-key conflict. A historical row without
 recorded actor evidence cannot replay as a newly authenticated actor. Trace,
 correlation and previously derived effective state remain non-semantic.
 
+### Tenant artifact inventory and serving approval
+
+The tenant inventory is a bounded, authorization-fenced projection of exact
+retained tenant installations, excluding uninstalled and inherited platform
+records. It exposes installation identity, manifest and payload digest,
+admission state, registration state and a decimal owner revision. A result
+over the completeness bound is rejected rather than truncated. Neither
+inventory nor an active selection proves observed runtime readiness.
+
+The authorized tenant serving entry points require current direct-session
+operator authority in the owner transaction and the host's current exact
+release approval for the selected installation and its full locked closure.
+Verification policy revisions and the persisted sandbox policy must match the
+deployment approval. Governed activation checks this authority before staging
+and again before selection; rollback does the same for the retained target.
+Exact authenticated receipt retries do not need fresh deployment approval.
+Tenant intent, fallback on deactivation or removal, multi-replica PostgreSQL
+and mounted-runtime acceptance remain tracked separately in the [implementation
+plan](./implementation-plan.md).
+
 ### Transition-scoped rollback identity
 
 Transition rollback resolves the activation and current authorization terms

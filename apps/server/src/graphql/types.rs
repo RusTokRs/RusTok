@@ -717,6 +717,36 @@ pub struct ArtifactTenantLifecycle {
     pub expected_revision: i64,
 }
 
+/// Exact owner inventory row, not an observed runtime assignment.
+#[derive(SimpleObject, Clone)]
+pub struct ArtifactInstallationInventory {
+    pub installation_id: Uuid,
+    pub slug: String,
+    pub version: String,
+    pub manifest_digest: String,
+    pub payload_digest: String,
+    pub status: String,
+    pub permission_registration: String,
+    pub revision: String,
+}
+
+impl From<rustok_api::module_marketplace::ArtifactInstallationInventoryItem>
+    for ArtifactInstallationInventory
+{
+    fn from(item: rustok_api::module_marketplace::ArtifactInstallationInventoryItem) -> Self {
+        Self {
+            installation_id: item.installation_id,
+            slug: item.slug,
+            version: item.version,
+            manifest_digest: item.manifest_digest,
+            payload_digest: item.payload_digest,
+            status: item.status,
+            permission_registration: item.permission_registration,
+            revision: item.revision,
+        }
+    }
+}
+
 /// Owner-issued activation receipt for an installation in the authenticated
 /// tenant scope. The predecessor is the exact direct serving predecessor, not
 /// an arbitrary historical installation.

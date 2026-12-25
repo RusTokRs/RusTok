@@ -194,19 +194,19 @@ pub trait ArtifactAdmissionStore: Send + Sync {
     async fn referenced_blob_digests(&self) -> Result<BTreeSet<String>, ModuleInstallationError>;
 }
 
-/// Host-supplied, transaction-bound authority for initial artifact admission.
+/// Host-supplied, transaction-bound authority for tenant artifact mutations.
 /// Credential identity precedes composition/slug locks; permission authority
 /// follows them and the credential deadline is checked at commit. No network
 /// or verifier calls occur while these fences are held.
 #[async_trait]
-pub trait ArtifactInitialAdmissionAuthorizer: Send + Sync {
+pub trait ArtifactTenantOperatorAuthorizer: Send + Sync {
     async fn authorize_identity(
         &self,
         transaction: &sea_orm::DatabaseTransaction,
         scope: &super::types::ModuleInstallationScope,
         context: &crate::ModuleCommandContext,
     ) -> Result<(), ModuleInstallationError>;
-    async fn authorize_admission(
+    async fn authorize_operator(
         &self,
         transaction: &sea_orm::DatabaseTransaction,
         scope: &super::types::ModuleInstallationScope,
@@ -218,6 +218,26 @@ pub trait ArtifactInitialAdmissionAuthorizer: Send + Sync {
         scope: &super::types::ModuleInstallationScope,
         context: &crate::ModuleCommandContext,
     ) -> Result<(), ModuleInstallationError>;
+}
+
+/// Immutable, deployment-selected serving approval. The host compares the
+/// exact admitted root and every already-selected dependency against its
+/// current configuration. This deliberately performs no I/O under owner fences.
+pub trait ArtifactServingPolicy: Send + Sync {
+    fn authorize_selection(
+        &self,
+        artifact: &super::types::InstalledModuleArtifact,
+        verification: &super::types::ArtifactVerificationEvidence,
+        sandbox_policy: &rustok_sandbox::SandboxPolicy,
+    ) -> Result<(), ModuleInstallationError>;
+}
+
+/// Request-bound authority for selecting or restoring a tenant artifact.
+/// A missing policy permits only exact authorized receipt recovery.
+#[derive(Clone)]
+pub struct ArtifactServingAuthorization {
+    pub operator: std::sync::Arc<dyn ArtifactTenantOperatorAuthorizer>,
+    pub policy: Option<std::sync::Arc<dyn ArtifactServingPolicy>>,
 }
 
 /// Durable candidate-store boundary for two-phase published-blob collection.

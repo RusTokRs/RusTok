@@ -1,4 +1,5 @@
 use super::artifact_admission_panel::ArtifactAdmissionPanel;
+use super::artifact_inventory_panel::ArtifactInventoryPanel;
 use super::composition_dependency_dialog::{
     CompositionChange, CompositionDependencyDialog, PendingCompositionChange,
 };
@@ -935,6 +936,7 @@ pub fn ModulesList(
     // These callbacks share both the workspace projection and the form feedback.
     // Serialize their admission synchronously, not via the rendered disabled state.
     let admission_busy = RwSignal::new(false);
+    let artifact_inventory_epoch = RwSignal::new(0_u64);
     let mutation_busy = Signal::derive(move || {
         admission_busy.get()
             || loading_slug.get().is_some()
@@ -1128,6 +1130,7 @@ pub fn ModulesList(
                 true,
             );
             refresh_transition_state();
+            artifact_inventory_epoch.update(|epoch| *epoch = epoch.saturating_add(1));
         }
     });
 
@@ -3123,6 +3126,7 @@ pub fn ModulesList(
                     </div>
                 </Show>
                 <ArtifactAdmissionPanel catalog=Signal::derive(marketplace_modules) visible=Signal::derive(move || selected_tab.get() == ModulesTab::Marketplace) blocked=mutation_busy confirm_busy=admission_busy on_settled=on_admission_settled />
+                <ArtifactInventoryPanel visible=Signal::derive(move || selected_tab.get() == ModulesTab::Marketplace) blocked=mutation_busy confirm_busy=admission_busy on_settled=on_admission_settled refresh_epoch=artifact_inventory_epoch />
                 <Show when=move || selected_tab.get() == ModulesTab::Marketplace>
                     <div class="space-y-6">
                         <div class="rounded-xl border border-border bg-card p-6 shadow-sm"><div class="space-y-2"><h3 class="text-base font-semibold text-card-foreground">"Catalog workspace"</h3><p class="text-sm text-muted-foreground">"Modules here are known to the platform registry but not yet present in modules.toml."</p></div></div>

@@ -353,21 +353,21 @@ impl ServerArtifactSecurityAuthorizer {
     }
 }
 
-fn map_initial_admission_auth_error(
+fn map_tenant_operator_error(
     error: ModuleArtifactSecurityError,
 ) -> rustok_modules::ModuleInstallationError {
     match error {
         ModuleArtifactSecurityError::AuthorizationDenied(_) => {
-            rustok_modules::ModuleInstallationError::AdmissionAuthorizationDenied
+            rustok_modules::ModuleInstallationError::OperatorAuthorizationDenied
         }
         _ => rustok_modules::ModuleInstallationError::Store(
-            "artifact admission authorization unavailable".into(),
+            "artifact operator authorization unavailable".into(),
         ),
     }
 }
 
 impl ServerArtifactSecurityAuthorizer {
-    fn require_tenant_admission_context(
+    fn require_tenant_operator_context(
         &self,
         scope: &rustok_modules::ModuleInstallationScope,
         context: &ModuleCommandContext,
@@ -384,34 +384,34 @@ impl ServerArtifactSecurityAuthorizer {
         {
             Ok(())
         } else {
-            Err(rustok_modules::ModuleInstallationError::AdmissionAuthorizationDenied)
+            Err(rustok_modules::ModuleInstallationError::OperatorAuthorizationDenied)
         }
     }
 }
 
 #[async_trait]
-impl rustok_modules::ArtifactInitialAdmissionAuthorizer for ServerArtifactSecurityAuthorizer {
+impl rustok_modules::ArtifactTenantOperatorAuthorizer for ServerArtifactSecurityAuthorizer {
     async fn authorize_identity(
         &self,
         transaction: &DatabaseTransaction,
         scope: &rustok_modules::ModuleInstallationScope,
         context: &ModuleCommandContext,
     ) -> Result<(), rustok_modules::ModuleInstallationError> {
-        self.require_tenant_admission_context(scope, context)?;
+        self.require_tenant_operator_context(scope, context)?;
         self.lock_bound_identity(transaction)
             .await
-            .map_err(map_initial_admission_auth_error)
+            .map_err(map_tenant_operator_error)
     }
-    async fn authorize_admission(
+    async fn authorize_operator(
         &self,
         transaction: &DatabaseTransaction,
         scope: &rustok_modules::ModuleInstallationScope,
         context: &ModuleCommandContext,
     ) -> Result<(), rustok_modules::ModuleInstallationError> {
-        self.require_tenant_admission_context(scope, context)?;
+        self.require_tenant_operator_context(scope, context)?;
         self.authorize_current_bound(transaction)
             .await
-            .map_err(map_initial_admission_auth_error)
+            .map_err(map_tenant_operator_error)
     }
     async fn ensure_authority_at_commit(
         &self,
@@ -419,10 +419,10 @@ impl rustok_modules::ArtifactInitialAdmissionAuthorizer for ServerArtifactSecuri
         scope: &rustok_modules::ModuleInstallationScope,
         context: &ModuleCommandContext,
     ) -> Result<(), rustok_modules::ModuleInstallationError> {
-        self.require_tenant_admission_context(scope, context)?;
+        self.require_tenant_operator_context(scope, context)?;
         self.recheck_bound_deadline(transaction)
             .await
-            .map_err(map_initial_admission_auth_error)
+            .map_err(map_tenant_operator_error)
     }
 }
 

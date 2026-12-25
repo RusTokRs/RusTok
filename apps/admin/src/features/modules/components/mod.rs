@@ -1,4 +1,5 @@
 mod artifact_admission_panel;
+mod artifact_inventory_panel;
 mod composition_dependency_dialog;
 pub mod detail;
 pub mod module_card;

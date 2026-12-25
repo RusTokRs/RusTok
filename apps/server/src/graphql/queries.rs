@@ -689,6 +689,32 @@ impl RootQuery {
         })
     }
 
+    /// Tenant-owned admitted installations only; platform composition and
+    /// physically observed serving readiness are deliberately separate.
+    async fn tenant_artifact_installations(
+        &self,
+        ctx: &Context<'_>,
+    ) -> Result<Vec<crate::graphql::types::ArtifactInstallationInventory>> {
+        let (auth, tenant) =
+            crate::graphql::mutations::ensure_modules_manage_permission(ctx).await?;
+        let authority =
+            crate::graphql::artifact_lifecycle::serving_authorization(ctx, &auth, tenant.id)
+                .await?;
+        let context = crate::graphql::mutations::module_command_context(
+            auth.user_id,
+            Some(tenant.id),
+            Uuid::new_v4(),
+        );
+        let items = crate::graphql::artifact_lifecycle::artifact_lifecycle_control_plane(ctx)?
+            .authorized_artifact_serving(authority)
+            .tenant_artifact_inventory(tenant.id, &context)
+            .await
+            .map_err(
+                crate::graphql::artifact_lifecycle::map_artifact_installation_lifecycle_error,
+            )?;
+        Ok(items.into_iter().map(Into::into).collect())
+    }
+
     /// Returns only the owner-issued tenant intent facts required to submit a
     /// revision-CAS artifact enablement command. The artifact descriptor,
     /// admission evidence, and owner tables remain private.

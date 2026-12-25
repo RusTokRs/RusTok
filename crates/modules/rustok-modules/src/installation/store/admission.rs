@@ -55,7 +55,7 @@ impl SeaOrmArtifactInstallationStore {
         reference: Option<&crate::OciArtifactReference>,
         selection: Option<(&str, &str)>,
     ) -> Result<Option<ArtifactAdmissionReplay>, ModuleInstallationError> {
-        let transaction = if self.initial_admission_authorizer.is_some() {
+        let transaction = if self.operator_authorizer.is_some() {
             crate::backend::begin_fenced_transaction(&self.db).await
         } else {
             self.db.begin().await
@@ -65,7 +65,7 @@ impl SeaOrmArtifactInstallationStore {
         let backend = SupportedBackend::new(transaction.get_database_backend())
             .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
         let (scope_kind, scope_tenant_key) = admission_scope_key(scope);
-        if let Some(authorizer) = &self.initial_admission_authorizer {
+        if let Some(authorizer) = &self.operator_authorizer {
             authorizer
                 .authorize_identity(&transaction, scope, context)
                 .await?;
@@ -92,13 +92,13 @@ impl SeaOrmArtifactInstallationStore {
             ))
             .await
             .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
-        if let Some(authorizer) = &self.initial_admission_authorizer {
+        if let Some(authorizer) = &self.operator_authorizer {
             authorizer
-                .authorize_admission(&transaction, scope, context)
+                .authorize_operator(&transaction, scope, context)
                 .await?;
         }
         let Some(row) = row else {
-            if let Some(authorizer) = &self.initial_admission_authorizer {
+            if let Some(authorizer) = &self.operator_authorizer {
                 authorizer
                     .ensure_authority_at_commit(&transaction, scope, context)
                     .await?;
@@ -146,7 +146,7 @@ impl SeaOrmArtifactInstallationStore {
                 "admission receipt release does not match confirmed selection".into(),
             ));
         }
-        if let Some(authorizer) = &self.initial_admission_authorizer {
+        if let Some(authorizer) = &self.operator_authorizer {
             authorizer
                 .ensure_authority_at_commit(&transaction, scope, context)
                 .await?;
@@ -401,7 +401,7 @@ impl ArtifactAdmissionStore for SeaOrmArtifactInstallationStore {
         configure_rls_scope(&transaction, &artifact.scope).await?;
         let backend = SupportedBackend::new(transaction.get_database_backend())
             .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
-        if let Some(authorizer) = &self.initial_admission_authorizer {
+        if let Some(authorizer) = &self.operator_authorizer {
             authorizer
                 .authorize_identity(&transaction, &command.scope, &command.context)
                 .await?;
@@ -426,9 +426,9 @@ impl ArtifactAdmissionStore for SeaOrmArtifactInstallationStore {
             .await
             .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
         if reservation.rows_affected() != 1 {
-            if let Some(authorizer) = &self.initial_admission_authorizer {
+            if let Some(authorizer) = &self.operator_authorizer {
                 authorizer
-                    .authorize_admission(&transaction, &command.scope, &command.context)
+                    .authorize_operator(&transaction, &command.scope, &command.context)
                     .await?;
             }
             let result = replay_committed_admission(
@@ -441,7 +441,7 @@ impl ArtifactAdmissionStore for SeaOrmArtifactInstallationStore {
                 committed_at,
             )
             .await?;
-            if let Some(authorizer) = &self.initial_admission_authorizer {
+            if let Some(authorizer) = &self.operator_authorizer {
                 authorizer
                     .ensure_authority_at_commit(&transaction, &command.scope, &command.context)
                     .await?;
@@ -459,9 +459,9 @@ impl ArtifactAdmissionStore for SeaOrmArtifactInstallationStore {
             evidence,
         )
         .await?;
-        if let Some(authorizer) = &self.initial_admission_authorizer {
+        if let Some(authorizer) = &self.operator_authorizer {
             authorizer
-                .authorize_admission(&transaction, &command.scope, &command.context)
+                .authorize_operator(&transaction, &command.scope, &command.context)
                 .await?;
         }
         fence_blob_gc_candidate_for_admission(&transaction, backend, staged, committed_at).await?;
@@ -544,7 +544,7 @@ impl ArtifactAdmissionStore for SeaOrmArtifactInstallationStore {
             )
             .await
             .map_err(|error| ModuleInstallationError::Outbox(error.to_string()))?;
-        if let Some(authorizer) = &self.initial_admission_authorizer {
+        if let Some(authorizer) = &self.operator_authorizer {
             authorizer
                 .ensure_authority_at_commit(&transaction, &command.scope, &command.context)
                 .await?;
