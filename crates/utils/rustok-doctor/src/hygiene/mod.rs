@@ -711,20 +711,68 @@ pub fn parse_dev_only_crates(manifest: &str) -> Result<BTreeSet<String>, toml::d
         target: BTreeMap<String, Dependencies>,
     }
 
-    let manifest: Manifest = toml::from_str(manifest)?;
-    let mut normal = BTreeSet::new();
+    let mut manifest: Manifest = toml::from_str(manifest)?;
     let mut development = BTreeSet::new();
-    for table in std::iter::once(manifest.package).chain(manifest.target.into_values()) {
+    for table in std::iter::once(&mut manifest.package).chain(manifest.target.values_mut()) {
         // Cargo exposes a renamed dependency under its local key.
-        for key in table.dependencies.into_keys() {
-            normal.insert(normalize_dependency_key(key));
-        }
-        for key in table.dev_dependencies.into_keys() {
+        for key in std::mem::take(&mut table.dev_dependencies).into_keys() {
             development.insert(normalize_dependency_key(key));
         }
     }
-    development.retain(|key| !normal.contains(key));
+    // All development names are known. Remove normal names directly
+    // rather than retaining a second normalized dependency set.
+    if development.is_empty() {
+        return Ok(development);
+    }
+    for table in std::iter::once(manifest.package).chain(manifest.target.into_values()) {
+        for key in table.dependencies.into_keys() {
+            development.remove(&normalize_dependency_key(key));
+            if development.is_empty() {
+                return Ok(development);
+            }
+        }
+    }
     Ok(development)
+}
+
+#[cfg(test)]
+mod manifest_tests {
+    use super::*;
+
+    #[test]
+    fn normal_dependencies_remove_dev_names_across_all_target_tables() {
+        let manifest = r#"
+[dependencies]
+root_shared = "1"
+
+[dev-dependencies]
+target-shared = "1"
+keep-me = "1"
+alias = { package = "upstream", version = "1" }
+
+[target.'cfg(unix)'.dependencies]
+another-shared = "1"
+
+[target.'cfg(unix)'.dev-dependencies]
+root-shared = "1"
+keep_me = "1"
+
+[target.'cfg(windows)'.dependencies]
+target_shared = "1"
+upstream = "1"
+
+[target.'cfg(windows)'.dev-dependencies]
+another_shared = "1"
+"#;
+        assert_eq!(
+            parse_dev_only_crates(manifest).unwrap(),
+            BTreeSet::from(["alias".to_owned(), "keep_me".to_owned()])
+        );
+        let normal_only = "[dependencies]\nnormal = '1'\n";
+        assert!(parse_dev_only_crates(normal_only).unwrap().is_empty());
+        let all_shared = "[dependencies]\nshared = '1'\n[dev-dependencies]\nshared = '1'\n";
+        assert!(parse_dev_only_crates(all_shared).unwrap().is_empty());
+    }
 }
 
 /// Scan one Rust source with a caller-supplied path, which controls context exemptions.
