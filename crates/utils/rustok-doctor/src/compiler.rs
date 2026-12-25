@@ -106,15 +106,24 @@ impl<'a> AliasCache<'a> {
         self.paths.get(path).copied()
     }
 
-    fn remember(&mut self, path: PathBuf, resolved: Option<&'a PathBuf>) {
-        if self.paths.len() >= self.max_entries || self.paths.contains_key(&path) {
+    fn remember(&mut self, path: &Path, resolved: Option<&'a PathBuf>) {
+        if self.paths.len() >= self.max_entries || self.paths.contains_key(path) {
             return;
         }
-        if let Some(remaining) = self.remaining.checked_sub(alias_entry_bytes(&path)) {
+        if let Some(remaining) = self.remaining.checked_sub(alias_entry_bytes(path)) {
             self.remaining = remaining;
-            self.paths.insert(path, resolved);
+            self.paths.insert(path.to_path_buf(), resolved);
         }
     }
+}
+
+// Match Path::join semantics while reusing the storage for transient
+// diagnostic paths. Only admitted alias-cache keys need their own copy.
+fn span_lookup_path<'a>(scratch: &'a mut PathBuf, root: &Path, file: &Path) -> &'a Path {
+    scratch.clear();
+    scratch.push(root);
+    scratch.push(file);
+    scratch.as_path()
 }
 
 pub(crate) struct CargoDiagnostics {
@@ -546,6 +555,7 @@ impl CargoDiagnostics {
         }
         // Cache resolutions of non-exact span paths across repeated diagnostics.
         let mut aliases = AliasCache::new(limits.aliases, limits.alias_bytes);
+        let mut path_scratch = PathBuf::new();
         let mut by_file: BTreeMap<PathBuf, BTreeMap<ObservationKey, Lint>> = BTreeMap::new();
         let mut build_succeeded = None;
         let mut retained_observations = 0;
@@ -616,12 +626,13 @@ impl CargoDiagnostics {
                         continue;
                     };
                     for span in message.spans.into_iter().filter(|span| span.is_primary) {
-                        let span_path = root.join(span.file_name.as_ref());
-                        let target = selected.get(&span_path).copied().or_else(|| {
-                            if let Some(cached) = aliases.get(&span_path) {
+                        let file = Path::new(span.file_name.as_ref());
+                        let span_path = span_lookup_path(&mut path_scratch, root, file);
+                        let target = selected.get(span_path).copied().or_else(|| {
+                            if let Some(cached) = aliases.get(span_path) {
                                 return cached;
                             }
-                            let resolved = fs::canonicalize(&span_path)
+                            let resolved = fs::canonicalize(span_path)
                                 .ok()
                                 .and_then(|canonical| selected.get(&canonical).copied());
                             aliases.remember(span_path, resolved);
@@ -951,6 +962,33 @@ mod tests {
     }
 
     #[test]
+    fn cargo_span_lookup_reuses_relative_storage_and_retains_only_cached_keys() {
+        let root = Path::new("workspace");
+        let target = PathBuf::from("source.rs");
+        let mut scratch = PathBuf::with_capacity(root.as_os_str().len() + 256);
+        let first = root.join("nested/../source.rs");
+        let mut cache = AliasCache::new(1, alias_entry_bytes(&first));
+        let path = span_lookup_path(&mut scratch, root, Path::new("nested/../source.rs"));
+        assert_eq!(path, first);
+        let pointer = path.as_os_str().as_encoded_bytes().as_ptr();
+        cache.remember(path, Some(&target));
+        let path = span_lookup_path(&mut scratch, root, Path::new("other/日本語.rs"));
+        assert_eq!(path, root.join("other/日本語.rs"));
+        assert_eq!(path.as_os_str().as_encoded_bytes().as_ptr(), pointer);
+        cache.remember(path, None);
+        assert_eq!(cache.remaining, 0);
+        assert_eq!(cache.get(path), None);
+        assert_eq!(cache.get(&first), Some(Some(&target)));
+
+        let dir = tempfile::tempdir().unwrap();
+        let absolute = dir.path().join("absolute.rs");
+        for file in [absolute, PathBuf::from(""), target.clone()] {
+            let expected = root.join(&file);
+            assert_eq!(span_lookup_path(&mut scratch, root, &file), expected);
+        }
+    }
+
+    #[test]
     fn cargo_alias_cache_accounts_paths_and_slots_without_changing_resolution() {
         let first = PathBuf::from("first/alias.rs");
         let second = PathBuf::from("second/alias.rs");
@@ -958,23 +996,23 @@ mod tests {
         let first_bytes = alias_entry_bytes(&first);
         let second_bytes = alias_entry_bytes(&second);
         let mut cache = AliasCache::new(2, first_bytes + second_bytes);
-        cache.remember(first.clone(), Some(&target));
+        cache.remember(&first, Some(&target));
         assert_eq!(cache.remaining, second_bytes);
-        cache.remember(first.clone(), None);
+        cache.remember(&first, None);
         assert_eq!(cache.remaining, second_bytes);
         assert_eq!(cache.get(&first), Some(Some(&target)));
-        cache.remember(second.clone(), None);
+        cache.remember(&second, None);
         assert_eq!(cache.remaining, 0);
         assert_eq!(cache.get(&second), Some(None));
-        cache.remember(PathBuf::from("extra.rs"), Some(&target));
+        cache.remember(Path::new("extra.rs"), Some(&target));
         assert_eq!(cache.paths.len(), 2);
 
         let mut too_small = AliasCache::new(2, first_bytes - 1);
-        too_small.remember(first.clone(), Some(&target));
+        too_small.remember(&first, Some(&target));
         assert_eq!(too_small.get(&first), None);
         let mut count_limited = AliasCache::new(1, first_bytes + second_bytes);
-        count_limited.remember(first, Some(&target));
-        count_limited.remember(second.clone(), None);
+        count_limited.remember(&first, Some(&target));
+        count_limited.remember(&second, None);
         assert_eq!(count_limited.get(&second), None);
         assert_eq!(count_limited.remaining, second_bytes);
 
