@@ -499,6 +499,14 @@ mod tests {
             let source = content(&files, "admin/src/tests/native.rs");
             assert!(syn::parse_file(source).is_ok());
             assert!(source.contains("generated_mounted_http_contract"));
+            assert!(source.contains("postgres_generated_mounted_http_contract"));
+            assert!(source.contains("with_postgres_database"));
+            assert_eq!(
+                source.contains(
+                    "postgres_native_admin_reauthorizes_the_same_write_before_receipt_replay"
+                ),
+                delegated
+            );
             let mounted = content(&files, "admin/src/tests/native/mounted.rs");
             assert!(syn::parse_file(mounted).is_ok());
             assert!(mounted.contains("response::axum::collect"));

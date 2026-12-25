@@ -4,13 +4,29 @@ mod port_fixture;
 use __OWNER__::EmbeddedRecords;
 use __OWNER___ports::{RecordOperation, RecordView};
 use rustok_outbox_storage::{SysEvents, idempotency::{OwnerOperationScope, ReceiptObservation, observe_receipt, scoped_caller_idempotency_key}};
-use sea_orm::{ConnectionTrait, Database, EntityTrait, PaginatorTrait};
+use rustok_test_utils::{db::{setup_test_db, unique_postgres_database_name}, postgres_fixture::with_postgres_database};
+use sea_orm::{ConnectionTrait, DatabaseConnection, EntityTrait, PaginatorTrait};
 use uuid::Uuid;
 
 #[tokio::test]
 async fn embedded_record_port_preserves_authority_revision_and_replay() {
+    assert_embedded_record_port_contract(setup_test_db().await).await;
+}
+
+#[tokio::test]
+#[ignore = "requires an explicitly disposable RUSTOK_SCAFFOLD_TEST_POSTGRES_URL with CREATE DATABASE"]
+async fn postgres_embedded_record_port_preserves_authority_revision_and_replay() {
+    let url = std::env::var("RUSTOK_SCAFFOLD_TEST_POSTGRES_URL")
+        .expect("set the dedicated test PostgreSQL URL");
+    let name = unique_postgres_database_name("scaffold_port");
+    with_postgres_database(&url, &name, |fixture| async move {
+        assert_embedded_record_port_contract(fixture.connection()).await;
+        Ok::<_, sea_orm::DbErr>(())
+    }).await.unwrap();
+}
+
+async fn assert_embedded_record_port_contract(db: DatabaseConnection) {
     let actor = Uuid::new_v4();
-    let db = Database::connect("sqlite::memory:").await.unwrap();
     let (tenant, foreign) = port_fixture::prepare_tenants(&db).await;
     let provider = EmbeddedRecords::new(db.clone(), actor, vec![tenant]).unwrap();
     let (record, create) = port_fixture::scenario(&provider, actor, tenant).await;

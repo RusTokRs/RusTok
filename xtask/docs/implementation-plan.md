@@ -237,6 +237,18 @@ of a separate compile-only DTO constructor. Record actual acceptance
 separately; no remote/network or PostgreSQL evidence follows from this
 SQLite run.
 
+**Mounted and port-only PostgreSQL increment.** Both dedicated profiles
+accept explicit `--postgres` using the same disposable
+`RUSTOK_SCAFFOLD_TEST_POSTGRES_URL` with CREATE DATABASE permission. Native
+mounted HTTP, embedded FBA mounted HTTP, FBA replay/reauthorization and the
+portable RecordPort consumer execute the exact existing contract functions
+with owner migrations on independently acquired PostgreSQL databases. Use
+the canonical Rustok Test Utils supervisor for exclusive acquisition,
+worker completion and cleanup; no credentials enter previews. Each
+ignored test is named individually; default execution and negative controls
+remain SQLite, and no server/remote service is selected. Record executable
+acceptance separately; do not infer PostgreSQL coverage from SQLite.
+
 After [two consumers](../../crates/utils/rustok-test-utils/docs/implementation-plan.md#mounted-consumer-tests)
 verify the shared helpers, extend the current scaffold and integration profile.
 

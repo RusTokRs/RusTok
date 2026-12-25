@@ -7,6 +7,9 @@ const FBA: &str = "rustok-scaffold-matrix-mounted-fba-admin";
 const CONTRACT: &str = "tests::native::generated_mounted_http_contract";
 const REPLAY: &str =
     "tests::native::native_admin_reauthorizes_the_same_write_before_receipt_replay";
+const POSTGRES_CONTRACT: &str = "tests::native::postgres_generated_mounted_http_contract";
+const POSTGRES_REPLAY: &str =
+    "tests::native::postgres_native_admin_reauthorizes_the_same_write_before_receipt_replay";
 const NATIVE_FIXTURE: &[&str] = &[
     "scaffold_matrix_mounted",
     "--with-db",
@@ -45,6 +48,12 @@ fn test_args(package: &'static str, name: &'static str) -> Vec<&'static str> {
     ]
 }
 
+fn postgres_args(package: &'static str, name: &'static str) -> Vec<&'static str> {
+    let mut args = test_args(package, name);
+    args.push("--ignored");
+    args
+}
+
 fn tree_args(package: &'static str) -> Vec<&'static str> {
     vec![
         "-p",
@@ -75,7 +84,7 @@ fn feature_args(package: &'static str) -> Vec<&'static str> {
     ]
 }
 
-pub(super) fn preview(offline: bool) -> serde_json::Value {
+pub(super) fn preview(offline: bool, postgres: bool) -> serde_json::Value {
     let cargo = |subcommand: &str, args: Vec<&str>| {
         let mut command = vec!["cargo".to_owned(), subcommand.to_owned()];
         if offline {
@@ -87,18 +96,19 @@ pub(super) fn preview(offline: bool) -> serde_json::Value {
     serde_json::json!({
         "profile": "generated-mounted-api-tests-only",
         "fixtures": [NATIVE_FIXTURE, FBA_FIXTURE],
-        "database": "disposable in-memory SQLite",
+        "database": if postgres { "disposable in-memory SQLite and three exclusively created PostgreSQL databases" } else { "disposable in-memory SQLite" },
         "providers": ["actual generated native Leptos server function registry", "owner migrations", "fixture-injected tenant and actor", "fixture static module settings", "embedded FBA administration provider with fixture authority", "transactional Outbox"],
-        "external_services": [],
+        "external_services": if postgres { vec![format!("explicit disposable PostgreSQL with CREATE DATABASE via {}", super::GENERATED_POSTGRES_URL)] } else { Vec::new() },
         "dependency_graphs": [cargo("tree", tree_args(NATIVE)), cargo("tree", tree_args(FBA))],
         "feature_graphs": [cargo("tree", feature_args(NATIVE)), cargo("tree", feature_args(FBA))],
         "positive": [cargo("test", test_args(NATIVE, CONTRACT)), cargo("test", test_args(FBA, CONTRACT)), cargo("test", test_args(FBA, REPLAY))],
+        "postgres_positive": if postgres { vec![cargo("test", postgres_args(NATIVE, POSTGRES_CONTRACT)), cargo("test", postgres_args(FBA, POSTGRES_CONTRACT)), cargo("test", postgres_args(FBA, POSTGRES_REPLAY))] } else { Vec::new() },
         "negative": { "mutation": "disposable native HTTP response mapping replaces title", "command": cargo("test", test_args(NATIVE, CONTRACT)), "expected_failure": "generated mounted create response title" }
     })
 }
 
 impl Matrix {
-    pub(super) fn generated_mounted_api_tests(&self) -> Result<()> {
+    pub(super) fn generated_mounted_api_tests(&self, postgres: bool) -> Result<()> {
         for (fixture, package) in [(NATIVE_FIXTURE, NATIVE), (FBA_FIXTURE, FBA)] {
             self.generate_with_matching_previews(fixture)?;
             let graph = self
@@ -144,9 +154,15 @@ impl Matrix {
                     .any(|line| line.contains("feature \"test-transport-fallback\"")),
                 "Mounted API must not select non-durable event fallback"
             );
-            self.mounted_case(package, CONTRACT)?;
+            self.mounted_case(package, CONTRACT, false)?;
+            if postgres {
+                self.mounted_case(package, POSTGRES_CONTRACT, true)?;
+            }
             if package == FBA {
-                self.mounted_case(package, REPLAY)?;
+                self.mounted_case(package, REPLAY, false)?;
+                if postgres {
+                    self.mounted_case(package, POSTGRES_REPLAY, true)?;
+                }
             }
         }
         let runtime = self.source.join("crates/modules/rustok-scaffold-matrix-mounted/admin/src/transport/native_server_adapter/runtime.rs");
@@ -188,10 +204,19 @@ impl Matrix {
         Ok(())
     }
 
-    fn mounted_case(&self, package: &'static str, name: &'static str) -> Result<()> {
+    fn mounted_case(
+        &self,
+        package: &'static str,
+        name: &'static str,
+        postgres: bool,
+    ) -> Result<()> {
         let test = self
             .cargo_process("test")
-            .args(test_args(package, name))
+            .args(if postgres {
+                postgres_args(package, name)
+            } else {
+                test_args(package, name)
+            })
             .output()?;
         let log = format!(
             "{}\n{}",
@@ -215,7 +240,7 @@ mod tests {
 
     #[test]
     fn mounted_preview_is_scoped_and_matches_negative() {
-        let plan = preview(true);
+        let plan = preview(true, false);
         assert_eq!(plan["positive"][0], plan["negative"]["command"]);
         assert_eq!(plan["positive"].as_array().unwrap().len(), 3);
         assert_eq!(
@@ -237,5 +262,37 @@ mod tests {
             ])
         );
         assert_eq!(plan["external_services"], serde_json::json!([]));
+        assert_eq!(plan["postgres_positive"], serde_json::json!([]));
+    }
+
+    #[test]
+    fn mounted_postgres_preview_runs_the_same_contracts_in_isolated_databases() {
+        let plan = preview(false, true);
+        let commands = plan["postgres_positive"].as_array().unwrap();
+        assert_eq!(commands.len(), 3);
+        for (command, (package, case)) in commands.iter().zip([
+            (NATIVE, POSTGRES_CONTRACT),
+            (FBA, POSTGRES_CONTRACT),
+            (FBA, POSTGRES_REPLAY),
+        ]) {
+            assert_eq!(
+                command,
+                &serde_json::to_value(
+                    ["cargo", "test"]
+                        .into_iter()
+                        .chain(postgres_args(package, case))
+                        .collect::<Vec<_>>()
+                )
+                .unwrap()
+            );
+        }
+        assert_eq!(plan["positive"][0], plan["negative"]["command"]);
+        assert_eq!(plan["external_services"].as_array().unwrap().len(), 1);
+        assert!(
+            plan["external_services"][0]
+                .as_str()
+                .unwrap()
+                .contains(super::super::GENERATED_POSTGRES_URL)
+        );
     }
 }

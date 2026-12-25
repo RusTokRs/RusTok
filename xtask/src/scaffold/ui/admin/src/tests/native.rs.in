@@ -750,3 +750,16 @@ mod mounted;
 async fn generated_mounted_http_contract() {
     mounted::assert_mounted_http_contract(Fixture::new().await).await;
 }
+
+
+#[tokio::test]
+#[ignore = "requires an explicitly disposable RUSTOK_SCAFFOLD_TEST_POSTGRES_URL with CREATE DATABASE"]
+async fn postgres_generated_mounted_http_contract() {
+    let url = std::env::var("RUSTOK_SCAFFOLD_TEST_POSTGRES_URL")
+        .expect("set the dedicated test PostgreSQL URL");
+    let name = rustok_test_utils::db::unique_postgres_database_name("scaffold_mounted");
+    rustok_test_utils::postgres_fixture::with_postgres_database(&url, &name, |fixture| async move {
+        mounted::assert_mounted_http_contract(Fixture::with_db(fixture.connection()).await).await;
+        Ok::<_, sea_orm::DbErr>(())
+    }).await.unwrap();
+}

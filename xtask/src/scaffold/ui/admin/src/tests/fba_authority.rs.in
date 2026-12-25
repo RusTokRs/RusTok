@@ -28,3 +28,16 @@ impl rustok_api::admin_delegation::AdminDelegationAuthority for FixtureAuthority
 async fn native_admin_reauthorizes_the_same_write_before_receipt_replay() {
     mounted::assert_fba_receipt_replay(Fixture::new().await).await;
 }
+
+
+#[tokio::test]
+#[ignore = "requires an explicitly disposable RUSTOK_SCAFFOLD_TEST_POSTGRES_URL with CREATE DATABASE"]
+async fn postgres_native_admin_reauthorizes_the_same_write_before_receipt_replay() {
+    let url = std::env::var("RUSTOK_SCAFFOLD_TEST_POSTGRES_URL")
+        .expect("set the dedicated test PostgreSQL URL");
+    let name = rustok_test_utils::db::unique_postgres_database_name("scaffold_mounted_replay");
+    rustok_test_utils::postgres_fixture::with_postgres_database(&url, &name, |fixture| async move {
+        mounted::assert_fba_receipt_replay(Fixture::with_db(fixture.connection()).await).await;
+        Ok::<_, sea_orm::DbErr>(())
+    }).await.unwrap();
+}

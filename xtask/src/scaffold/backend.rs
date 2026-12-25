@@ -1252,6 +1252,19 @@ mod tests {
             .unwrap();
         assert!(syn::parse_file(&runtime.1).is_ok());
         assert!(runtime.1.contains("observe_receipt"));
+        assert!(
+            runtime
+                .1
+                .contains("postgres_embedded_record_port_preserves_authority_revision_and_replay")
+        );
+        assert!(runtime.1.contains("with_postgres_database"));
+        assert_eq!(
+            runtime
+                .1
+                .matches("assert_embedded_record_port_contract(")
+                .count(),
+            3
+        );
         assert!(files.iter().all(
             |(path, _)| !path.starts_with("src/graphql") && !path.starts_with("ports/src/grpc")
         ));

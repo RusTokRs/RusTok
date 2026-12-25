@@ -276,15 +276,15 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
     let mounted_api = profile == Some("--generated-mounted-api-tests-only");
     let port_api = profile == Some("--generated-port-api-tests-only");
     ensure!(
-        (!generated_postgres || generated_api)
+        (!generated_postgres || generated_api || mounted_api || port_api)
             && (!dry_run || generated_api || mounted_api || port_api),
         "Usage: {USAGE}"
     );
     let preview = || {
         if mounted_api {
-            mounted_api::preview(offline)
+            mounted_api::preview(offline, generated_postgres)
         } else if port_api {
-            port_api::preview(offline)
+            port_api::preview(offline, generated_postgres)
         } else if profile == Some("--generated-fba-api-tests-only") {
             generated_fba_api_preview(offline, generated_postgres)
         } else {
@@ -387,9 +387,9 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
             "Generated FBA admin GraphQL receipt contract passed; disposable response regression rejected."
         );
     } else if mounted_api {
-        matrix.generated_mounted_api_tests()?;
+        matrix.generated_mounted_api_tests(generated_postgres)?;
     } else if port_api {
-        matrix.generated_port_api_tests(&scratch.root)?;
+        matrix.generated_port_api_tests(&scratch.root, generated_postgres)?;
     } else if profile == Some("--record-ports-only") {
         matrix.record_ports(&scratch.root, record_postgres)?;
         if record_postgres {

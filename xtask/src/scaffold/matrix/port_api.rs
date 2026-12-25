@@ -5,6 +5,7 @@ use std::{fs, path::Path};
 const OWNER: &str = "rustok-scaffold-matrix-port-api";
 const PORTS: &str = "rustok-scaffold-matrix-port-api-ports";
 const CASE: &str = "embedded_record_port_preserves_authority_revision_and_replay";
+const POSTGRES_CASE: &str = "postgres_embedded_record_port_preserves_authority_revision_and_replay";
 const FIXTURE: &[&str] = &[
     "scaffold_matrix_port_api",
     "--with-db",
@@ -38,6 +39,15 @@ const OWNER_GRAPH: &[&str] = &[
     "{p}",
 ];
 
+fn postgres_test_args() -> Vec<&'static str> {
+    let mut args = TEST_ARGS
+        .iter()
+        .map(|arg| if *arg == CASE { POSTGRES_CASE } else { *arg })
+        .collect::<Vec<_>>();
+    args.push("--ignored");
+    args
+}
+
 fn external_graph(manifest: &str) -> Vec<&str> {
     vec![
         "--locked",
@@ -52,7 +62,7 @@ fn external_graph(manifest: &str) -> Vec<&str> {
     ]
 }
 
-pub(super) fn preview(offline: bool) -> serde_json::Value {
+pub(super) fn preview(offline: bool, postgres: bool) -> serde_json::Value {
     let cargo = |subcommand: &str, args: &[&str]| {
         let mut command = vec!["cargo".to_owned(), subcommand.to_owned()];
         if offline {
@@ -66,13 +76,14 @@ pub(super) fn preview(offline: bool) -> serde_json::Value {
         "profile": "generated-port-api-tests-only",
         "fixture": FIXTURE,
         "providers": ["migrated embedded owner RecordPort", "explicit service actor and tenant allowlist", "owner receipts and local records"],
-        "database": "disposable in-memory SQLite",
-        "external_services": [],
+        "database": if postgres { "disposable in-memory SQLite and one exclusively created PostgreSQL database" } else { "disposable in-memory SQLite" },
+        "external_services": if postgres { vec![format!("explicit disposable PostgreSQL with CREATE DATABASE via {}", super::GENERATED_POSTGRES_URL)] } else { Vec::new() },
         "consumer_source": "tests/record/port_consumer.rs",
         "consumer_check": cargo("check", &["--manifest-path", manifest]),
         "consumer_graph": cargo("tree", &external_graph(manifest)),
         "owner_graph": cargo("tree", OWNER_GRAPH),
         "positive": cargo("test", TEST_ARGS),
+        "postgres_positive": if postgres { vec![cargo("test", &postgres_test_args())] } else { Vec::new() },
         "negative": { "mutation": "replace owner returned title in disposable source", "command": cargo("test", TEST_ARGS), "expected_failure": "generated RecordPort create response title" }
     })
 }
@@ -182,7 +193,7 @@ impl Matrix {
         Ok(())
     }
 
-    pub(super) fn generated_port_api_tests(&self, scratch: &Path) -> Result<()> {
+    pub(super) fn generated_port_api_tests(&self, scratch: &Path, postgres: bool) -> Result<()> {
         self.generate_with_matching_previews(FIXTURE)?;
         let owner = self.source.join("crates/modules").join(OWNER);
         for path in [
@@ -221,6 +232,9 @@ impl Matrix {
         )?;
         self.check_generated_port_consumer(scratch, OWNER, PORTS)?;
         self.generated_api_case(CASE, TEST_ARGS)?;
+        if postgres {
+            self.generated_api_case(POSTGRES_CASE, &postgres_test_args())?;
+        }
         let repository = owner.join("src/services/record/repository/mod.rs");
         let original = fs::read_to_string(&repository)
             .context("Read the generated owner repository for the disposable negative control")?;
@@ -265,7 +279,7 @@ mod tests {
 
     #[test]
     fn portable_api_preview_selects_named_owner_and_consumer() {
-        let plan = preview(true);
+        let plan = preview(true, false);
         assert_eq!(plan["positive"], plan["negative"]["command"]);
         assert_eq!(
             plan["positive"],
@@ -286,5 +300,36 @@ mod tests {
         );
         assert_eq!(plan["external_services"], serde_json::json!([]));
         assert_eq!(plan["consumer_source"], "tests/record/port_consumer.rs");
+        assert_eq!(plan["postgres_positive"], serde_json::json!([]));
+    }
+
+    #[test]
+    fn portable_api_postgres_preview_runs_only_explicit_ignored_contract() {
+        let plan = preview(false, true);
+        assert_eq!(
+            plan["postgres_positive"],
+            serde_json::json!([[
+                "cargo",
+                "test",
+                "--locked",
+                "-p",
+                OWNER,
+                "--no-default-features",
+                "--test",
+                "embedded_record_port",
+                POSTGRES_CASE,
+                "--",
+                "--exact",
+                "--ignored"
+            ]])
+        );
+        assert_eq!(plan["positive"], plan["negative"]["command"]);
+        assert_eq!(plan["external_services"].as_array().unwrap().len(), 1);
+        assert!(
+            plan["external_services"][0]
+                .as_str()
+                .unwrap()
+                .contains(super::super::GENERATED_POSTGRES_URL)
+        );
     }
 }

@@ -391,6 +391,11 @@ registered Leptos server functions are exercised through their HTTP handler with
 The independent JSON and typed rejection checks cover tenant isolation,
 revision conflicts, publication effects and embedded FBA receipt replay.
 A disposable native title mapping must fail at its named assertion.
+Add `--postgres` with an explicitly disposable
+`RUSTOK_SCAFFOLD_TEST_POSTGRES_URL` with CREATE DATABASE; the matrix then runs
+the same native mounted, FBA mounted and FBA replay contracts against three
+independently supervised PostgreSQL databases. The dry-run lists these
+ignored cases only when explicitly selected and never reads the URL.
 
 Use `cargo xtask module verify-scaffold --generated-port-api-tests-only`
 for an embedded **port-only** profile without an HTTP or GraphQL surface.
@@ -404,7 +409,10 @@ for this local-only owner. The matrix excludes unrelated owners and verifies
 that the independent graph contains no host, owner, database or network
 adapters. A deliberate disposable owner-title regression must fail at the
 consumer assertion. Append `--dry-run` to preview the exact named commands,
-fixture, providers and absence of external services.
+fixture, providers and absence of external services by default. Add
+`--postgres` with the same disposable test URL to run the identical
+embedded consumer/receipt/state assertions against a supervised PostgreSQL
+database. The independent consumer dependency contract remains unchanged.
 
 To verify the generated, embedded Index browse profile separately, set
 `RUSTOK_SCAFFOLD_TEST_POSTGRES_URL` to a disposable PostgreSQL role/database
