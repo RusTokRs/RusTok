@@ -720,7 +720,7 @@ mod tests {
     use rustok_fulfillment::dto::CreateShippingOptionInput;
     use rustok_order::dto::{CreateOrderChangeInput, CreateOrderInput, CreateOrderLineItemInput};
     use rustok_test_utils::db::setup_test_db;
-    use rustok_test_utils::mock_transactional_event_bus;
+    use rustok_test_utils::mock_non_durable_event_bus;
     use serde_json::json;
 
     mod support {
@@ -735,7 +735,7 @@ mod tests {
             .with_shared_value(rustok_cart::CartShippingRuntime::new(
                 rustok_fulfillment::in_process_shipping_option_read_port(db),
             ))
-            .with_shared_value(mock_transactional_event_bus())
+            .with_shared_value(mock_non_durable_event_bus())
     }
 
     fn test_tenant() -> TenantContext {
@@ -868,7 +868,7 @@ mod tests {
     ) -> (uuid::Uuid, uuid::Uuid) {
         support::ensure_commerce_schema(db).await;
         let order_service =
-            rustok_order::OrderService::new(db.clone(), mock_transactional_event_bus());
+            rustok_order::OrderService::new(db.clone(), mock_non_durable_event_bus());
         let order = order_service
             .create_order(
                 tenant.id,

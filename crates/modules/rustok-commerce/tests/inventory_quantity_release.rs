@@ -508,7 +508,7 @@ async fn quantity_selectors_refuse_before_owner_lookup_through_both_public_entry
     let wrapper = in_process_inventory_reservation_port(
         crate::product_reference::availability(&db.clone()),
         db.clone(),
-        mock_transactional_event_bus(),
+        mock_non_durable_event_bus(),
     );
     for port in [&service as &dyn InventoryReservationPort, wrapper.as_ref()] {
         for quantity in [0, 2] {

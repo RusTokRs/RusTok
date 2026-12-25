@@ -11,7 +11,7 @@ use rustok_product::{
 use rustok_taxonomy::{
     SyncModuleCategoryInput, TaxonomyModule, move_module_category_in_tx, sync_module_category_in_tx,
 };
-use rustok_test_utils::mock_transactional_event_bus;
+use rustok_test_utils::mock_non_durable_event_bus;
 use sea_orm::{
     ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement,
     TransactionTrait,
@@ -109,7 +109,7 @@ async fn verify_move(url: &str, schema: &str, owner: &DatabaseConnection) -> Tes
         ))
         .await?;
     let product =
-        ProductCatalogSchemaService::new(product_db.clone(), mock_transactional_event_bus())
+        ProductCatalogSchemaService::new(product_db.clone(), mock_non_durable_event_bus())
             .with_taxonomy_port(in_process_product_taxonomy_port(product_db.clone()));
     let before = product
         .category_move_snapshot(tenant, child, Some(Some(parent)))

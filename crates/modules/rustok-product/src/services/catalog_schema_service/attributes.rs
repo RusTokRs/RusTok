@@ -600,7 +600,7 @@ mod tests {
     use super::ProductCatalogSchemaService;
     use rustok_api::PortError;
     use rustok_outbox_storage::{SysEventsMigration, idempotency};
-    use rustok_test_utils::mock_transactional_event_bus;
+    use rustok_test_utils::mock_non_durable_event_bus;
     use sea_orm::{ConnectionTrait, Database, DatabaseBackend, DatabaseConnection, Statement};
     use sea_orm_migration::{MigrationTrait, SchemaManager};
     use serde_json::json;
@@ -615,7 +615,7 @@ mod tests {
             .await
             .expect("outbox migration should apply");
         let service =
-            ProductCatalogSchemaService::new(database.clone(), mock_transactional_event_bus());
+            ProductCatalogSchemaService::new(database.clone(), mock_non_durable_event_bus());
         (service, database)
     }
 

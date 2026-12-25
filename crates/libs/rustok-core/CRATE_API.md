@@ -154,10 +154,12 @@ transaction. Root envelopes use `TransactionalEventWriter::write_event`.
 writes through all `publish*_in_tx` methods (root, typed and caused) even
 when the compiled graph enables `test-transport-fallback`. The per-instance
 restriction survives cloning and does not disable explicit outside-
-transaction publication or real transactional transports. The historical
-`new` constructor retains feature-dependent test compatibility until its
-non-durable callers are migrated; do not use it for strict mixed-graph
-proofs.
+transaction publication or real transactional transports. The feature-gated
+`new_with_test_fallback(transport)` explicitly selects non-durable compatibility;
+a record can survive rollback. The historical `new` constructor still
+retains feature-dependent compatibility until its direct callers migrate;
+do not use it for strict mixed-graph proofs. The public test utility now
+uses explicit constructor selection.
 
 `EventTransport::write_contract_once_in_transaction` accepts a canonical
 contract envelope in the caller's transaction. It returns the same UUID for

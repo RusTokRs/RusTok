@@ -5,7 +5,7 @@ use rustok_product::dto::{
 use rustok_product::entities::{product, product_brand};
 use rustok_product::migrations::m20261104_000039_create_product_brands;
 use rustok_product::services::CatalogService;
-use rustok_test_utils::mock_transactional_event_bus;
+use rustok_test_utils::mock_non_durable_event_bus;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectOptions, ConnectionTrait, Database, DatabaseConnection,
     EntityTrait, QueryFilter, Set,
@@ -550,7 +550,7 @@ async fn product_brands_table_and_indexes_lifecycle() -> TestResult<()> {
 #[tokio::test]
 async fn catalog_service_handles_product_brands_lifecycle() -> TestResult<()> {
     let db = setup_database().await?;
-    let event_bus = mock_transactional_event_bus();
+    let event_bus = mock_non_durable_event_bus();
     use rustok_brand::{BrandPort, BrandService, CreateBrandInput};
     use sea_orm_migration::MigratorTrait;
     rustok_brand::migrations::Migrator::up(&db, None).await?;

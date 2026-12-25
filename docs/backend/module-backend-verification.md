@@ -237,9 +237,11 @@ Reuse SeaORM, `MigrationSource` and existing `rustok-test-utils` facilities.
 The public utility has no default test adapter features. Its in-memory event
 recorder is not a transactional writer; use an actual owner-selected writer
 for commit/rollback evidence. Use `TransactionalEventBus::new_strict` or the
-public `strict_mock_transactional_event_bus` for rejection tests even in
-mixed Cargo graphs enabling the explicit non-durable
-`test-transport-fallback` feature. The historical Core `new` remains
+public `mock_transactional_event_bus` (also
+`strict_mock_transactional_event_bus`) for rejection tests even in mixed
+Cargo graphs enabling the non-durable `test-transport-fallback` feature.
+Select the feature-gated `mock_non_durable_event_bus` only for a deliberate
+non-durable test composition. The historical Core `new` remains
 feature-dependent; keep its commit/rejection proofs isolated until migrated.
 Dialect SQL belongs in owner persistence/migration adapters; do not introduce
 repository interfaces or a database-provider registry without a real consumer.

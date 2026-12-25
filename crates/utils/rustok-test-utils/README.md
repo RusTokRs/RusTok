@@ -73,12 +73,13 @@ payloads, tenant/actor/event IDs or blocking on the recorder lock; use
 explicit envelope accessors to inspect the full evidence. Only a test deliberately exercising non-durable
 publication should add `features = ["test-transport-fallback"]`. A fallback
 record can survive rollback; it is not evidence of committed delivery.
-`mock_transactional_event_bus()` rejects when only Core's compatibility
-feature is enabled by another dependency. If the utility feature itself is
-unified on, select `strict_mock_transactional_event_bus()` explicitly, or
-`TransactionalEventBus::new_strict(Arc::new(MockEventTransport::new()))` for
-a caller-owned recorder. Strict constructors reject unsupported writes in
-every graph. Keep actual commit/rollback proofs on a real transactional
+`mock_transactional_event_bus()` and `strict_mock_transactional_event_bus()`
+always reject unsupported transactional writes, even when Cargo unifies
+both compatibility features. Select `mock_non_durable_event_bus()` explicitly
+with the utility dev feature only for a non-durable scenario. A caller-owned
+strict recorder uses `TransactionalEventBus::new_strict(Arc::new(MockEventTransport::new()))`;
+an explicit non-durable recorder uses the feature-gated
+`TransactionalEventBus::new_with_test_fallback`. Keep actual commit/rollback proofs on a real transactional
 writer. The existing Core `new` constructor remains feature-dependent
 while historical non-durable callers migrate.
 This external-project SDK checkout recipe is distinct from publishing separate

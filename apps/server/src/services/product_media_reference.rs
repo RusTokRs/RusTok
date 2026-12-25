@@ -281,7 +281,7 @@ mod tests {
     fn runtime(db: sea_orm::DatabaseConnection) -> ProductCatalogCommandRuntime {
         ProductCatalogCommandRuntime::in_process(
             db,
-            rustok_test_utils::mock_transactional_event_bus(),
+            rustok_test_utils::mock_non_durable_event_bus(),
         )
     }
     fn ports(db: sea_orm::DatabaseConnection) -> MediaAssetPorts {

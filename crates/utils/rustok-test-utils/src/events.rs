@@ -161,13 +161,11 @@ impl MockEventTransport {
 ///
 /// This is a convenience function for creating a TransactionalEventBus
 /// that records events without requiring a real database.
-/// Unsupported transactional writes reject unless the utility's own
-/// `test-transport-fallback` feature is selected. Enabling Core's feature
-/// through another dependency alone does not opt this helper in.
-/// A fallback record can survive rollback; it is never commit proof.
-/// Cargo features are additive, so use `strict_mock_transactional_event_bus`
-/// to require rejection even when another consumer enables the utility's
-/// compatibility feature. Strict append/write-once always reject the mock.
+/// Unsupported transactional writes always reject, independent of the
+/// resolved Cargo feature graph. Explicit non-durable tests must select
+/// `mock_non_durable_event_bus` with the test compatibility feature.
+/// This strict default and `strict_mock_transactional_event_bus` share
+/// the same implementation.
 ///
 /// # Example
 ///
@@ -178,14 +176,15 @@ impl MockEventTransport {
 /// let bus: TransactionalEventBus = mock_transactional_event_bus();
 /// ```
 pub fn mock_transactional_event_bus() -> TransactionalEventBus {
-    #[cfg(feature = "test-transport-fallback")]
-    {
-        TransactionalEventBus::new(Arc::new(MockEventTransport::new()))
-    }
-    #[cfg(not(feature = "test-transport-fallback"))]
-    {
-        strict_mock_transactional_event_bus()
-    }
+    strict_mock_transactional_event_bus()
+}
+
+/// Deliberately non-durable mock publication for a test that selects the
+/// compatibility feature. Records can survive a rollback: never use this
+/// constructor as proof of transactional persistence or delivery.
+#[cfg(feature = "test-transport-fallback")]
+pub fn mock_non_durable_event_bus() -> TransactionalEventBus {
+    TransactionalEventBus::new_with_test_fallback(Arc::new(MockEventTransport::new()))
 }
 
 /// Always rejects unsupported transactional writes, even when Cargo

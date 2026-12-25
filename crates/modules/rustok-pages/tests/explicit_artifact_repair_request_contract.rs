@@ -9,7 +9,7 @@ use rustok_api::{
 };
 use rustok_core::{PermissionScope, security_context_from_access_token};
 use rustok_pages::{PagesMutation, PagesQuery};
-use rustok_test_utils::mock_transactional_event_bus;
+use rustok_test_utils::mock_non_durable_event_bus;
 use sea_orm::{
     ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement,
 };
@@ -92,7 +92,7 @@ fn graphql_schema(db: DatabaseConnection, tenant: TenantContext, auth: AuthConte
         EmptySubscription,
     )
     .data(db)
-    .data(mock_transactional_event_bus())
+    .data(mock_non_durable_event_bus())
     .data(tenant)
     .data(auth)
     .finish()
@@ -295,7 +295,7 @@ async fn graphql_repair_requests_enforce_tenant_manage_and_static_validation() -
 async fn http_repair_requests_enforce_tenant_manage_and_static_validation() -> TestResult<()> {
     let tenant_id = Uuid::new_v4();
     let db = setup_graphql_db(tenant_id).await?;
-    let host = HostRuntimeContext::new(db).with_shared_value(mock_transactional_event_bus());
+    let host = HostRuntimeContext::new(db).with_shared_value(mock_non_durable_event_bus());
     let app = rustok_pages::http::axum_router(&host)?;
 
     for (path, body) in [

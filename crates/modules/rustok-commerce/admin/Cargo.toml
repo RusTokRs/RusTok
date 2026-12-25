@@ -51,6 +51,7 @@ tracing.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+rustok-test-utils = { workspace = true, features = ["test-transport-fallback"] }
 chrono.workspace = true
 rustok-cart.workspace = true
 rustok-fulfillment.workspace = true

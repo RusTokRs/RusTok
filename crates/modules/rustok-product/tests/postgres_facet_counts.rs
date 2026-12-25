@@ -26,7 +26,7 @@ use rustok_product::{
     TaxonomyConnection,
 };
 use rustok_taxonomy_ports::{ReadTaxonomyTermNamesRequest, TaxonomyTermNamesReadPort};
-use rustok_test_utils::mock_transactional_event_bus;
+use rustok_test_utils::mock_non_durable_event_bus;
 use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, Statement};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
@@ -552,7 +552,7 @@ impl
 }
 
 fn service(db: &DatabaseConnection) -> CatalogService {
-    CatalogService::new(db.clone(), mock_transactional_event_bus())
+    CatalogService::new(db.clone(), mock_non_durable_event_bus())
         .with_taxonomy_port(Arc::new(FacetTaxonomyPort))
 }
 
@@ -1332,7 +1332,7 @@ async fn storefront_category_form_matches_embedded_and_published_hierarchy() {
         ))
         .await?;
         let embedded = service(&db);
-        let published = CatalogService::new(db.clone(), mock_transactional_event_bus())
+        let published = CatalogService::new(db.clone(), mock_non_durable_event_bus())
             .with_category_parents_port(Arc::new(PublishedHierarchy(false)));
         let broken = service(&db).with_category_parents_port(Arc::new(PublishedHierarchy(true)));
         let scope = PortContext::new(

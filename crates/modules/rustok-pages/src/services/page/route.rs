@@ -639,7 +639,7 @@ mod snapshot_tests {
     use super::*;
     use crate::{CreatePageInput, PageService, PatchPageMetadataInput};
     use rustok_core::SecurityContext;
-    use rustok_test_utils::mock_transactional_event_bus;
+    use rustok_test_utils::mock_non_durable_event_bus;
     use sea_orm::{ConnectOptions, ConnectionTrait, Database};
     use sea_orm_migration::SchemaManager;
 
@@ -665,7 +665,7 @@ mod snapshot_tests {
         }
 
         let tenant_id = Uuid::new_v4();
-        let pages = PageService::new(writer, mock_transactional_event_bus());
+        let pages = PageService::new(writer, mock_non_durable_event_bus());
         let translation = |slug: &str| PageTranslationInput {
             locale: "en".into(),
             title: "About".into(),

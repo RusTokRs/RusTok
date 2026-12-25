@@ -479,7 +479,7 @@ mod tests {
             .expect("memory db");
         let order_reads = rustok_order::in_process_order_read_port(
             db.clone(),
-            rustok_test_utils::mock_transactional_event_bus(),
+            rustok_test_utils::mock_non_durable_event_bus(),
         );
         let service = FulfillmentOrchestrationService::new(db, order_reads);
 

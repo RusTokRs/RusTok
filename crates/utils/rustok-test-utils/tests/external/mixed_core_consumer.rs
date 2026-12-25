@@ -21,7 +21,7 @@ async fn core_only_fallback_does_not_opt_default_utility_into_nondurable_writes(
         author_id: None,
     };
     let recorder = Arc::new(MockEventTransport::new());
-    let compatibility = TransactionalEventBus::new(recorder.clone());
+    let compatibility = TransactionalEventBus::new_with_test_fallback(recorder.clone());
     let strict = TransactionalEventBus::new_strict(recorder.clone());
 
     // A real positive witness that Core fallback is enabled in this graph.

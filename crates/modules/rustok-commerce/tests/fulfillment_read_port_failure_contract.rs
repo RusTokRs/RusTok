@@ -30,7 +30,7 @@ use rustok_order::{
     dto::{CreateOrderInput, CreateOrderLineItemInput, OrderLineFulfillmentRequirement},
 };
 use rustok_payment::providers::PaymentProviderRegistry;
-use rustok_test_utils::{db::setup_test_db, mock_transactional_event_bus};
+use rustok_test_utils::{db::setup_test_db, mock_non_durable_event_bus};
 use sea_orm::{ConnectionTrait, DatabaseBackend, DatabaseConnection, Statement};
 use serde_json::{Value, json};
 use tower::ServiceExt;
@@ -279,7 +279,7 @@ fn host_runtime(
     db: &DatabaseConnection,
     fulfillment_port: Arc<dyn FulfillmentReadPort>,
 ) -> HostRuntimeContext {
-    let event_bus = mock_transactional_event_bus();
+    let event_bus = mock_non_durable_event_bus();
     let owner =
         rustok_product::ProductCatalogCommandRuntime::in_process(db.clone(), event_bus.clone());
     host_runtime_without_product_commands(db, fulfillment_port, &event_bus)
@@ -448,7 +448,7 @@ fn graphql_schema_with_host(
     )
     .extension(CommerceShippingOptionReadScope)
     .data(db.clone())
-    .data(mock_transactional_event_bus())
+    .data(mock_non_durable_event_bus())
     .data(tenant)
     .data(request_context)
     .data(auth)
@@ -512,7 +512,7 @@ async fn commerce_http_requires_host_selected_payment_registry() {
     use rustok_commerce::controllers::{CommerceControllerError, axum_router};
 
     let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
-    let host = HostRuntimeContext::new(db).with_shared_value(mock_transactional_event_bus());
+    let host = HostRuntimeContext::new(db).with_shared_value(mock_non_durable_event_bus());
     assert!(matches!(
         axum_router(&host),
         Err(CommerceControllerError::MissingHostDependency(
@@ -527,7 +527,7 @@ async fn commerce_http_does_not_mount_without_a_selected_cart_storefront_port() 
 
     let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
     let host = HostRuntimeContext::new(db)
-        .with_shared_value(mock_transactional_event_bus())
+        .with_shared_value(mock_non_durable_event_bus())
         .with_shared_value(PaymentProviderRegistry::with_manual_provider());
     assert!(matches!(
         axum_router(&host),
@@ -542,7 +542,7 @@ async fn commerce_http_requires_host_selected_product_commands() {
     use rustok_commerce::controllers::{CommerceControllerError, axum_router};
 
     let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
-    let event_bus = mock_transactional_event_bus();
+    let event_bus = mock_non_durable_event_bus();
     let host = host_runtime_without_product_commands(
         &db,
         Arc::new(ScriptedFulfillmentReadPort::recording()),
@@ -570,7 +570,7 @@ async fn commerce_http_requires_host_selected_product_commands() {
 async fn public_product_command_binding_can_mount_without_concrete_command_runtime() {
     use rustok_product_ports::ProductCatalogCommandPort;
     let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
-    let events = mock_transactional_event_bus();
+    let events = mock_non_durable_event_bus();
     let host = host_runtime_without_product_runtime(
         &db,
         Arc::new(ScriptedFulfillmentReadPort::recording()),
@@ -674,7 +674,7 @@ async fn mounted_product_command_absence_refuses_even_if_request_inputs_have_an_
         EmptySubscription,
     )
     .data(db.clone())
-    .data(mock_transactional_event_bus())
+    .data(mock_non_durable_event_bus())
     .data(tenant_context(tenant_id))
     .data(request_context(tenant_id))
     .data(auth)
@@ -921,7 +921,7 @@ async fn graphql_cart_uses_the_mounted_port_and_never_falls_back_to_a_local_cart
             EmptySubscription,
         )
         .data(db.clone())
-        .data(mock_transactional_event_bus())
+        .data(mock_non_durable_event_bus())
         .data(tenant_context(tenant_id))
         .data(request_context(tenant_id))
     };
@@ -997,7 +997,7 @@ async fn graphql_cart_uses_the_mounted_port_and_never_falls_back_to_a_local_cart
 fn native_checkout_test_pricing(
     db: &sea_orm::DatabaseConnection,
 ) -> Arc<dyn rustok_pricing::PricingReadPort> {
-    let events = mock_transactional_event_bus();
+    let events = mock_non_durable_event_bus();
     rustok_pricing::in_process_pricing_read_port(
         db.clone(),
         events.clone(),
@@ -1095,7 +1095,7 @@ async fn native_delivery_country_uses_selected_region_and_never_falls_back() {
             )
             .with_shared_value(native_checkout_test_pricing(&db))
     };
-    let events = mock_transactional_event_bus();
+    let events = mock_non_durable_event_bus();
     let run = |host: HostRuntimeContext, country: Option<&str>| {
         let runtime =
             StorefrontCheckoutRuntime::from_host_shipping_option_reader(&host, events.clone())
@@ -1253,7 +1253,7 @@ async fn native_checkout_preparation_uses_the_host_cart_for_payment_and_delivery
         .with_shared_value(rustok_payment::PaymentCollectionRuntime::in_process(
             db.clone(),
         ));
-    let unbound = StorefrontCheckoutRuntime::new(db.clone(), mock_transactional_event_bus());
+    let unbound = StorefrontCheckoutRuntime::new(db.clone(), mock_non_durable_event_bus());
     let missing = rustok_cart::with_guest_cart_request_scope(
         token.clone(),
         read_storefront_payment_collection(
@@ -1499,7 +1499,7 @@ async fn native_payment_preparation_requires_selected_region_only_for_fresh_scop
         .with_shared_value(PaymentCollectionRuntime::new(payment.clone()))
         .with_shared_value(native_checkout_test_pricing(&db));
     let run = |host: HostRuntimeContext| {
-        let runtime = StorefrontCheckoutRuntime::new(db.clone(), mock_transactional_event_bus())
+        let runtime = StorefrontCheckoutRuntime::new(db.clone(), mock_non_durable_event_bus())
             .with_host_cart_storefront_port(&host)
             .with_host_tenant_read_binding(&host)
             .with_host_payment_ports(&host)
@@ -1669,7 +1669,7 @@ async fn native_payment_preparation_reads_selected_storage_and_never_falls_back_
         )
         .with_shared_value(PaymentCartReadRuntime::in_process(payment_db.clone()))
         .with_shared_value(native_checkout_test_pricing(&db));
-    let runtime = StorefrontCheckoutRuntime::new(db.clone(), mock_transactional_event_bus())
+    let runtime = StorefrontCheckoutRuntime::new(db.clone(), mock_non_durable_event_bus())
         .with_host_cart_storefront_port(&host)
         .with_host_tenant_read_binding(&host)
         .with_host_payment_ports(&host)
@@ -1892,7 +1892,7 @@ async fn native_refund_summary_uses_selected_owners_only_after_order_admission()
         .get_customer_by_user(tenant_id, owner)
         .await
         .unwrap();
-    let event_bus = mock_transactional_event_bus();
+    let event_bus = mock_non_durable_event_bus();
     let order = OrderService::new(order_db.clone(), event_bus.clone())
         .create_order(
             tenant_id,
@@ -2046,7 +2046,7 @@ async fn legacy_manual_fulfillment_uses_order_owner_storage() {
     let order_db = setup_test_db().await;
     support::ensure_commerce_schema(&order_db).await;
     let order_reads =
-        rustok_order::in_process_order_read_port(order_db, mock_transactional_event_bus());
+        rustok_order::in_process_order_read_port(order_db, mock_non_durable_event_bus());
     let events = support::outbox_event_bus(&commerce_db);
     let service = FulfillmentOrchestrationService::new(commerce_db)
         .with_order_read_port(order_reads, events, crate::product_reference::transaction())
@@ -2358,7 +2358,7 @@ async fn graphql_list_and_latest_by_order_apply_the_same_deadline_contract() {
     let tenant_id = Uuid::new_v4();
     let user_id = Uuid::new_v4();
     seed_tenant(&db, tenant_id).await;
-    let order = OrderService::new(db.clone(), mock_transactional_event_bus())
+    let order = OrderService::new(db.clone(), mock_non_durable_event_bus())
         .create_order(
             tenant_id,
             user_id,
@@ -2697,7 +2697,7 @@ async fn assert_return_completion_rejects_mismatched_refund(
     assert_eq!(operation.stage, "created");
     assert!(operation.refund_id.is_none());
     assert_eq!(
-        OrderService::new(db.clone(), mock_transactional_event_bus())
+        OrderService::new(db.clone(), mock_non_durable_event_bus())
             .get_return(tenant_id, return_id)
             .await
             .unwrap()
@@ -2722,7 +2722,7 @@ async fn return_refund_uses_selected_shipping_and_payment_owners_and_replays_leg
     let mut auth = auth_context(tenant_id, actor);
     auth.permissions
         .extend([Permission::ORDERS_UPDATE, Permission::PAYMENTS_UPDATE]);
-    let orders = OrderService::new(db.clone(), mock_transactional_event_bus());
+    let orders = OrderService::new(db.clone(), mock_non_durable_event_bus());
     let payments = PaymentService::new(db.clone());
 
     for use_graphql in [false, true] {
@@ -3163,7 +3163,7 @@ async fn graphql_exchange_retry_recovers_lost_refund_reply_without_switching_pay
     let mut auth = auth_context(tenant_id, actor_id);
     auth.permissions
         .extend([Permission::ORDERS_UPDATE, Permission::PAYMENTS_UPDATE]);
-    let orders = OrderService::new(db.clone(), mock_transactional_event_bus());
+    let orders = OrderService::new(db.clone(), mock_non_durable_event_bus());
     let (order, change) = create_exchange_test_order(&orders, tenant_id, actor_id).await;
     let payments = rustok_payment::PaymentService::new(db.clone());
     let collection =
@@ -3274,7 +3274,7 @@ async fn rest_exchange_retry_cannot_change_refund_before_payment_reserves_it() {
     let mut auth = auth_context(tenant_id, actor_id);
     auth.permissions
         .extend([Permission::ORDERS_UPDATE, Permission::PAYMENTS_UPDATE]);
-    let orders = OrderService::new(db.clone(), mock_transactional_event_bus());
+    let orders = OrderService::new(db.clone(), mock_non_durable_event_bus());
     let (order, change) = create_exchange_test_order(&orders, tenant_id, actor_id).await;
     let payments = rustok_payment::PaymentService::new(db.clone());
     let collection =
@@ -3477,7 +3477,7 @@ async fn shipment_status_uses_selected_fulfillment_truth_and_refuses_incomplete_
     seed_tenant(&db, tenant_id).await;
     let mut auth = auth_context(tenant_id, actor);
     auth.permissions.push(Permission::ORDERS_UPDATE);
-    let events = mock_transactional_event_bus();
+    let events = mock_non_durable_event_bus();
     let orders = OrderService::new(db.clone(), events.clone());
     let (order, _) = create_exchange_test_order(&orders, tenant_id, actor).await;
     let order_id = order.id;
@@ -4031,7 +4031,7 @@ async fn reconciliation_queue_uses_selected_fulfillment_and_rejects_unscoped_res
     let tenant_id = Uuid::new_v4();
     let user_id = Uuid::new_v4();
     seed_tenant(&db, tenant_id).await;
-    let orders = OrderService::new(db.clone(), mock_transactional_event_bus());
+    let orders = OrderService::new(db.clone(), mock_non_durable_event_bus());
     let (order, _) = create_exchange_test_order(&orders, tenant_id, user_id).await;
     let fulfillment = FulfillmentService::new(db.clone())
         .create_fulfillment(
@@ -4694,7 +4694,7 @@ async fn embedded_fulfillment_buyer_moves_from_local_customer_to_the_order() {
         serde_json::from_slice(&to_bytes(response.into_body(), usize::MAX).await.unwrap()).unwrap();
     assert_eq!(buyer["id"], external_id.to_string());
 
-    let orders = OrderService::new(db.clone(), mock_transactional_event_bus());
+    let orders = OrderService::new(db.clone(), mock_non_durable_event_bus());
     let fulfillment = rustok_fulfillment::services::FulfillmentService::new(db.clone());
     for (customer_id, stored) in [(local.id, true), (external_id, false)] {
         let order = orders
@@ -4820,7 +4820,7 @@ async fn graphql_storefront_customer_lookup_fails_closed_before_cart_access_or_c
         .data(db.clone())
         .data(tenant_context(tenant_id))
         .data(request_context(tenant_id))
-        .data(mock_transactional_event_bus())
+        .data(mock_non_durable_event_bus())
         .data(mounted)
         .data(GraphqlRuntimeInputs::new(inputs));
         if authenticated {

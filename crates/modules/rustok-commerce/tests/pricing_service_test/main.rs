@@ -14,7 +14,7 @@ use rustok_product::dto::{
     CreateProductInput, CreateVariantInput, PriceInput, ProductTranslationInput,
 };
 use rustok_test_utils::{
-    MockEventTransport, db::setup_test_db, helpers::unique_slug, mock_transactional_event_bus,
+    MockEventTransport, db::setup_test_db, helpers::unique_slug, mock_non_durable_event_bus,
 };
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, PaginatorTrait, QueryFilter,
@@ -133,7 +133,7 @@ fn pricing_fixture(
 pub(crate) async fn setup() -> (DatabaseConnection, PricingService, CatalogService) {
     let db = setup_test_db().await;
     support::ensure_commerce_schema(&db).await;
-    let (pricing, catalog) = pricing_fixture(&db, mock_transactional_event_bus());
+    let (pricing, catalog) = pricing_fixture(&db, mock_non_durable_event_bus());
     (db, pricing, catalog)
 }
 

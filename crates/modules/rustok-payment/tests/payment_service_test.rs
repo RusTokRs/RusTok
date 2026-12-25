@@ -428,7 +428,7 @@ async fn list_refunds_supports_order_and_collection_filters() {
     let actor_id = Uuid::new_v4();
     let order_service = rustok_order::services::OrderService::new(
         harness.db.clone(),
-        rustok_test_utils::mock_transactional_event_bus(),
+        rustok_test_utils::mock_non_durable_event_bus(),
     );
     let first_order = create_order(&order_service, tenant_id, actor_id, "ORDER-FILTER-1").await;
     let second_order = create_order(&order_service, tenant_id, actor_id, "ORDER-FILTER-2").await;

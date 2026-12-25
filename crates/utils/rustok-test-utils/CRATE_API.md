@@ -85,11 +85,11 @@
   by default. The explicit `test-transport-fallback` feature forwards to Core
   only for deliberately non-durable mock publication; a recorded envelope
   can survive transaction rollback. Strict append, root writer and write-once
-  methods always reject a nontransactional transport. The default utility
-  helper does not inherit fallback merely because Core's feature was
-  activated independently. Since Cargo can also unify the utility feature,
-  use the explicitly strict fixture for unconditional rejection. Real
-  commit/rollback evidence always requires an actual transactional writer.
+  methods always reject a nontransactional transport. The default public
+  helper is strict even when both features are unified. Only the explicit
+  `mock_non_durable_event_bus` constructor permits the selected compatibility
+  path. Real commit/rollback evidence always requires an actual transactional
+  writer.
 - `events`: Event bus mocking and assertion helpers.
   - `MockEventTransport`: Implements `rustok_core::EventTransport` with
     `ReliabilityLevel::InMemory` and no transactional-write capability.
@@ -101,13 +101,16 @@
     Core's no-subscriber trace records the canonical event type, not its
     payload.
   - `mock_event_bus() -> MockEventBus`
-  - `mock_transactional_event_bus() -> TransactionalEventBus`
-    selects non-durable compatibility only when the utility feature is active.
-  - `strict_mock_transactional_event_bus() -> TransactionalEventBus` always
-    rejects unsupported transactional writes. For caller-owned records, pass
-    the transport to `TransactionalEventBus::new_strict`, which preserves
-    strictness when cloned and does not disable explicit outside-transaction
-    publish. The historical Core `new` remains feature-dependent.
+  - `mock_transactional_event_bus() -> TransactionalEventBus` is strict
+    independently of Cargo features.
+  - `strict_mock_transactional_event_bus() -> TransactionalEventBus` is the
+    same strict API with explicit call-site intent. For caller-owned records,
+    pass the transport to `TransactionalEventBus::new_strict`.
+  - `mock_non_durable_event_bus() -> TransactionalEventBus` is available only
+    with the utility compatibility feature, and explicitly chooses the
+    Core test fallback. It is never commit evidence. The historical Core
+    `new` constructor remains feature-dependent for other, unmigrated
+    direct transport callers.
 - `response::ResponseCheck`: dependency-neutral HTTP response assertions. Supply
   the expected and actual status, content type, bounded body collection result
   and byte limit. Check scalar/typed JSON, JSON pointers, explicit null or

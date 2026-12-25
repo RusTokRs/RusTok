@@ -87,12 +87,13 @@ transport reports `InMemory` and no transactional-write capability. Owners
 that deliberately test the non-durable publish-in-transaction fallback must
 opt in on their dev dependency, forwarded to canonical Core (not Outbox).
 The explicit fallback may leave records after rollback; strict append, root
-writer and write-once still refuse the mock. The default utility helper
-rejects when another dependency enables Core fallback without selecting the
-utility feature. Use `strict_mock_transactional_event_bus()` or
-`TransactionalEventBus::new_strict(transport)` to enforce the same restriction
-even when the utility feature is unified. Inspect the graph; the historical
-Core `new` remains feature-dependent. A real owner writer is always needed
+writer and write-once still refuse the mock. The ordinary and explicitly
+strict fixture helpers always reject unsupported transaction writes,
+independent of both feature selections. Tests that intentionally use
+non-durable publication call `mock_non_durable_event_bus()` and select
+its dev-only feature. For caller-owned recorders, use Core's
+`new_strict(transport)` or feature-gated `new_with_test_fallback(transport)`
+explicitly. The historical Core `new` remains feature-dependent. A real owner writer is always needed
 for commit/rollback proof.
 
 The opt-in `jwt` feature provides `jwt::RsaKeyPairFixture::generate()` for

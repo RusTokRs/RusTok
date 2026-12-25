@@ -786,7 +786,7 @@ mod tests {
     use crate::CommerceError;
     use rustok_api::{PortError, PortErrorKind};
     use rustok_outbox_storage::{SysEventsMigration, idempotency};
-    use rustok_test_utils::mock_transactional_event_bus;
+    use rustok_test_utils::mock_non_durable_event_bus;
     use sea_orm::{
         ConnectOptions, ConnectionTrait, Database, DatabaseBackend, Statement, TransactionTrait,
     };
@@ -1133,7 +1133,7 @@ mod tests {
 
         let error = with_product_operation_receipt(lease, async {
             let transaction =
-                ProductWriteTransaction::begin(&database, mock_transactional_event_bus()).await?;
+                ProductWriteTransaction::begin(&database, mock_non_durable_event_bus()).await?;
             transaction
                 .execute_unprepared("INSERT INTO product_receipt_probe (id) VALUES (1)")
                 .await?;

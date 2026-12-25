@@ -14136,6 +14136,7 @@ dependencies = [
  "rustok-fulfillment",
  "rustok-graphql",
  "rustok-order",
+ "rustok-test-utils",
  "rustok-ui-core",
  "rustok-ui-i18n",
  "rustok-ui-leptos",

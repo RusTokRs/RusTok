@@ -282,7 +282,7 @@ async fn admin_pricing_native_update_price_list_scope_updates_active_option_and_
     let app_ctx = test_app_context(db.clone());
     let catalog = test_catalog(db.clone());
     let (product_id, variant_id) = create_test_product(&catalog, tenant_id, actor_id).await;
-    let pricing = embedded_pricing_service(db.clone(), mock_transactional_event_bus())
+    let pricing = embedded_pricing_service(db.clone(), mock_non_durable_event_bus())
         .with_channel_runtime(Some(rustok_pricing::PricingChannelRuntime::from(
             rustok_channel::ports::in_process_channel_reference_runtime(db.clone()),
         )));
@@ -320,7 +320,7 @@ async fn admin_pricing_native_update_price_list_scope_updates_active_option_and_
     assert_eq!(option.channel_id, Some(channel_id.to_string()));
     assert_eq!(option.channel_slug.as_deref(), Some("web-store"));
 
-    let detail = embedded_pricing_service(db.clone(), mock_transactional_event_bus())
+    let detail = embedded_pricing_service(db.clone(), mock_non_durable_event_bus())
         .with_channel_runtime(Some(rustok_pricing::PricingChannelRuntime::from(
             rustok_channel::ports::in_process_channel_reference_runtime(db.clone()),
         )))
@@ -380,7 +380,7 @@ async fn admin_pricing_native_update_price_list_scope_clears_active_option_and_r
     let app_ctx = test_app_context(db.clone());
     let catalog = test_catalog(db.clone());
     let (product_id, variant_id) = create_test_product(&catalog, tenant_id, actor_id).await;
-    let pricing = embedded_pricing_service(db.clone(), mock_transactional_event_bus())
+    let pricing = embedded_pricing_service(db.clone(), mock_non_durable_event_bus())
         .with_channel_runtime(Some(rustok_pricing::PricingChannelRuntime::from(
             rustok_channel::ports::in_process_channel_reference_runtime(db.clone()),
         )));
@@ -431,7 +431,7 @@ async fn admin_pricing_native_update_price_list_scope_clears_active_option_and_r
     assert!(option.channel_id.is_none());
     assert!(option.channel_slug.is_none());
 
-    let detail = embedded_pricing_service(db.clone(), mock_transactional_event_bus())
+    let detail = embedded_pricing_service(db.clone(), mock_non_durable_event_bus())
         .with_channel_runtime(Some(rustok_pricing::PricingChannelRuntime::from(
             rustok_channel::ports::in_process_channel_reference_runtime(db.clone()),
         )))

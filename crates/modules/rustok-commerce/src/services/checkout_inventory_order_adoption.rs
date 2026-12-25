@@ -923,7 +923,7 @@ mod tests {
         (
             CheckoutInventoryOrderAdoptionService::new(
                 DatabaseConnection::default(),
-                rustok_test_utils::mock_transactional_event_bus(),
+                rustok_test_utils::mock_non_durable_event_bus(),
                 port,
             ),
             calls,

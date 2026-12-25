@@ -106,7 +106,16 @@ jobs:
               if uses:
                   dependencies = [d for d in package["dependencies"] if d["name"] == "rustok-test-utils"]
                   assert len(dependencies) == 1 and dependencies[0]["kind"] == "dev" and "translation" in dependencies[0]["features"], package["name"]
-          print("All owner translation helper imports select the dev-only feature.")
+              explicit = any(
+                  re.search(r"\bmock_non_durable_event_bus\b", path.read_text())
+                  for directory in (owner / "src", owner / "tests")
+                  if directory.is_dir()
+                  for path in directory.rglob("*.rs")
+              )
+              if explicit:
+                  dependencies = [d for d in package["dependencies"] if d["name"] == "rustok-test-utils"]
+                  assert len(dependencies) == 1 and dependencies[0]["kind"] == "dev" and "test-transport-fallback" in dependencies[0]["features"], package["name"]
+          print("All owner translation and explicit non-durable helper imports select their dev-only features.")
           selected = sorted(p["name"] for p in packages if any(
               d["name"] == "rustok-test-utils" and d["kind"] == "dev"
               and "test-transport-fallback" in d["features"] for d in p["dependencies"]

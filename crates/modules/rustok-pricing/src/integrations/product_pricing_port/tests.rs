@@ -567,7 +567,7 @@ async fn selected_channel_reference_reader_preserves_projection_and_preview_stor
     let adapter = |wrong_slug| {
         PricingProductPricingPortAdapter::new(
             Some(rustok_product::in_process_product_variant_pricing_reference_port()),
-            rustok_test_utils::mock_transactional_event_bus(),
+            rustok_test_utils::mock_non_durable_event_bus(),
         )
         .with_channel_runtime(Some(crate::PricingChannelRuntime::from(
             rustok_channel::ports::in_process_channel_reference_runtime(db.clone()),
@@ -609,7 +609,7 @@ async fn selected_channel_reference_reader_preserves_projection_and_preview_stor
 
     let pricing = crate::tests::embedded_pricing_service(
         db.clone(),
-        rustok_test_utils::mock_transactional_event_bus(),
+        rustok_test_utils::mock_non_durable_event_bus(),
     )
     .with_channel_runtime(Some(crate::PricingChannelRuntime::from(
         rustok_channel::ports::in_process_channel_reference_runtime(db.clone()),

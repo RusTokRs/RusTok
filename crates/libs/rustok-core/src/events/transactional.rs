@@ -42,9 +42,23 @@ impl TransactionalEventBus {
     /// non-durable publication for this constructor; strict callers use
     /// `new_strict` even if another dependency enables that feature.
     pub fn new(transport: Arc<dyn EventTransport>) -> Self {
+        #[cfg(feature = "test-transport-fallback")]
+        {
+            Self::new_with_test_fallback(transport)
+        }
+        #[cfg(not(feature = "test-transport-fallback"))]
+        {
+            Self::new_strict(transport)
+        }
+    }
+
+    /// Explicitly permits non-durable publication in a test graph.
+    /// A fallback publication can survive rollback. This constructor
+    /// is unavailable unless the test compatibility feature is enabled.
+    #[cfg(feature = "test-transport-fallback")]
+    pub fn new_with_test_fallback(transport: Arc<dyn EventTransport>) -> Self {
         Self {
             transport: Some(transport),
-            #[cfg(feature = "test-transport-fallback")]
             allow_test_transport_fallback: true,
         }
     }

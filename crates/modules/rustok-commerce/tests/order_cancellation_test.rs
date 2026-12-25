@@ -19,7 +19,7 @@ use rustok_payment::dto::{
     PaymentCollectionResponse,
 };
 use rustok_payment::services::PaymentService;
-use rustok_test_utils::mock_transactional_event_bus;
+use rustok_test_utils::mock_non_durable_event_bus;
 use sea_orm::{Database, DatabaseConnection};
 use uuid::Uuid;
 
@@ -32,7 +32,7 @@ async fn setup() -> (DatabaseConnection, Uuid, Uuid) {
 }
 
 fn embedded_orchestrator(db: &DatabaseConnection) -> OrderCancellationOrchestrator {
-    let events = mock_transactional_event_bus();
+    let events = mock_non_durable_event_bus();
     let commands = rustok_commerce::fulfillment_admin_command_runtime(
         db.clone(),
         events.clone(),
@@ -62,7 +62,7 @@ fn embedded_payment_commands(db: &DatabaseConnection) -> CommercePaymentCommandR
 }
 
 async fn create_order(db: &DatabaseConnection, tenant_id: Uuid, actor_id: Uuid) -> OrderResponse {
-    OrderService::new(db.clone(), mock_transactional_event_bus())
+    OrderService::new(db.clone(), mock_non_durable_event_bus())
         .create_order(
             tenant_id,
             actor_id,
@@ -186,7 +186,7 @@ async fn custom_order_runtime_cannot_enter_the_embedded_cancellation_saga() {
     let (db, tenant_id, actor_id) = setup().await;
     let order = create_order(&db, tenant_id, actor_id).await;
     let collection = create_collection(&db, tenant_id, &order, false).await;
-    let events = mock_transactional_event_bus();
+    let events = mock_non_durable_event_bus();
     // Even a port that can act on this local Order is not a trusted embedded
     // transaction binding when it was selected as an opaque host port.
     let order_commands = rustok_order::OrderAdminCommandRuntime::new(
@@ -194,7 +194,7 @@ async fn custom_order_runtime_cannot_enter_the_embedded_cancellation_saga() {
     );
     let projector = |commands: &rustok_order::OrderAdminCommandRuntime| {
         rustok_commerce::OrderShipmentProjector::new(
-            rustok_order::in_process_order_read_port(db.clone(), mock_transactional_event_bus()),
+            rustok_order::in_process_order_read_port(db.clone(), mock_non_durable_event_bus()),
             commands.command_port(),
             rustok_fulfillment::in_process_fulfillment_read_port(db.clone()),
         )
@@ -233,7 +233,7 @@ async fn custom_order_runtime_cannot_enter_the_embedded_cancellation_saga() {
 
     let embedded = rustok_order::OrderAdminCommandRuntime::in_process(
         db.clone(),
-        mock_transactional_event_bus(),
+        mock_non_durable_event_bus(),
     );
     let embedded = rustok_commerce::orchestrated_order_admin_command_runtime(
         embedded.clone(),
@@ -432,7 +432,7 @@ async fn selected_pending_cancellation_refusal_leaves_order_fulfillment_and_paym
     let payments = embedded_payment_commands(&db);
     let orchestrator = OrderCancellationOrchestrator::new(
         db.clone(),
-        mock_transactional_event_bus(),
+        mock_non_durable_event_bus(),
         rustok_fulfillment::in_process_fulfillment_read_port(db.clone()),
         selected.clone(),
         rustok_payment::in_process_payment_admin_read_port(db.clone()),
@@ -461,7 +461,7 @@ async fn selected_pending_cancellation_refusal_leaves_order_fulfillment_and_paym
         );
     }
     assert_eq!(
-        OrderService::new(db.clone(), mock_transactional_event_bus())
+        OrderService::new(db.clone(), mock_non_durable_event_bus())
             .get_order(tenant, order.id)
             .await
             .unwrap()
@@ -615,7 +615,7 @@ async fn selected_payment_scope_and_void_refusal_do_not_fall_back_to_native_paym
             reads: Default::default(),
             commands: Default::default(),
         });
-        let events = mock_transactional_event_bus();
+        let events = mock_non_durable_event_bus();
         let fulfillment_commands = rustok_commerce::fulfillment_admin_command_runtime(
             db.clone(),
             events.clone(),
@@ -665,7 +665,7 @@ async fn selected_payment_scope_and_void_refusal_do_not_fall_back_to_native_paym
             collection.status
         );
         assert_eq!(
-            OrderService::new(db.clone(), mock_transactional_event_bus())
+            OrderService::new(db.clone(), mock_non_durable_event_bus())
                 .get_order(tenant, order.id)
                 .await
                 .unwrap()

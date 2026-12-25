@@ -1624,6 +1624,46 @@ reported unrelated concurrent formatting in `rustok-modules/src/settings.rs`.
 No full host or production tests were run. Historical Core `new` remains
 separate cutover work.
 
+## Explicit non-durable fixture selection (2026-12-25)
+
+- [x] Make the ordinary public mock transaction bus unconditionally strict
+  in the resolved graph. Keep the explicit strict spelling equivalent.
+  Expose the feature-gated `mock_non_durable_event_bus` and canonical Core
+  `new_with_test_fallback` for tests intentionally selecting non-durable
+  publication with no rollback guarantee. No new runtime or owner dependency.
+- [x] Inventory 67 existing consumer source files using the former
+  feature-dependent helper. Cut over 62 write-capable fixture files to the
+  explicit spelling, preserving assertions and existing feature selections;
+  five verified read-only/composition-only files and the Pages read-side
+  fixture retain the now-strict ordinary helper. The Commerce Admin SSR
+  test source had no direct utility dev dependency; declare it explicitly
+  and update the lock. All existing utility-call imports remain test-only.
+- [x] Enforce explicit dev feature selection at every opting-in Rust
+  consumer in the public boundary workflow; test both strict constructors
+  in a feature-unified graph and the non-durable constructor positive
+  witness. Retain the six external Cargo profile checks.
+- [ ] Record exact public/owner CI evidence, including targeted representative
+  cases for the migrated Commerce, Commerce Admin, Distribution, Payment,
+  Pricing, Pricing Admin, Product and Migrations consumers. Order and Pages
+  are included in the existing owner profile. Host source paths and all
+  nonselected owner tests remain static/unrun by request.
+
+This removes hidden fallback from the public utility while preserving the
+behavior of explicitly migrated older tests. It does not claim global
+Core cleanup: direct `TransactionalEventBus::new` still retains historical
+feature-dependent semantics. Migrate non-durable direct transport consumers
+to the explicit Core constructor before making that constructor strict
+universally. Real Outbox proofs continue to use strict construction.
+
+Base `4544d14bfbca4e476f8e0291eac54d335d9a748b`: direct caller and
+manifest inventory, pinned rustfmt for all changed Rust files, locked
+workspace no-deps metadata (one owner dev edge added to the lock),
+architecture and seven Python regressions, remediation diff/dependency
+gates, workflow YAML/shell/Python syntax and the executable owner-feature
+inventory passed. The latter identified twelve explicit dev-only feature
+consumers after correcting the Commerce Admin manifest. No local Rust
+test was executed; exact runtime evidence is reserved for GitHub Actions.
+
 ## Verification
 
 Run in the agent's checkout. Record revision, features, command, executed

@@ -21,7 +21,7 @@ use rustok_pages::{
     PageCacheError, PageCacheGenerationSnapshot, PagesCacheReadPort, PagesCacheReadRuntime,
     PagesModule, controllers,
 };
-use rustok_test_utils::mock_transactional_event_bus;
+use rustok_test_utils::mock_non_durable_event_bus;
 use sea_orm::{ActiveModelTrait, ConnectOptions, Database, DatabaseConnection, EntityTrait, Set};
 use sea_orm_migration::SchemaManager;
 use serde_json::json;
@@ -117,7 +117,7 @@ async fn artifact_http_revalidates_current_visibility_before_returning_a_304() -
     let fixture = insert_published_artifact(&db).await?;
     let cache = Arc::new(RecordingCachePort::default());
     let host = HostRuntimeContext::new(db.clone())
-        .with_shared_value(mock_transactional_event_bus())
+        .with_shared_value(mock_non_durable_event_bus())
         .with_shared_value(PagesCacheReadRuntime::new(cache.clone()));
     let app = controllers::axum_router(&host)?;
 

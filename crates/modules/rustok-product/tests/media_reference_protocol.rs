@@ -6,7 +6,7 @@ use rustok_product::{
     CatalogService, ProductMediaReference, ProductMediaReferencePage, ProductMediaReferencePort,
     entities::{product_image, product_image_media_coverage, product_media_release},
 };
-use rustok_test_utils::mock_transactional_event_bus;
+use rustok_test_utils::mock_non_durable_event_bus;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait,
     PaginatorTrait, QueryFilter, Schema, Set, TransactionTrait,
@@ -218,7 +218,7 @@ async fn exercise(db: DatabaseConnection) {
     .await
     .unwrap();
     let references = Arc::new(References::default());
-    let service = CatalogService::new(db.clone(), mock_transactional_event_bus())
+    let service = CatalogService::new(db.clone(), mock_non_durable_event_bus())
         .with_media_reference_port(references.clone());
     let initial = service
         .audit_media_references(ctx.clone(), None, None, 100)
@@ -556,7 +556,7 @@ async fn exercise_stale_backfill_page(db: DatabaseConnection) {
     .unwrap();
     let references = Arc::new(References::default());
     *references.remove_on_retain.lock().unwrap() = Some((db.clone(), second.clone()));
-    let service = CatalogService::new(db.clone(), mock_transactional_event_bus())
+    let service = CatalogService::new(db.clone(), mock_non_durable_event_bus())
         .with_media_reference_port(references.clone());
 
     let page = service

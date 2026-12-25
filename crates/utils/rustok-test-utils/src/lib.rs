@@ -39,6 +39,8 @@ pub use db::{
     create_postgres_database, drop_postgres_database_if_exists, postgres_database_url,
     setup_test_db, unique_postgres_database_name,
 };
+#[cfg(feature = "test-transport-fallback")]
+pub use events::mock_non_durable_event_bus;
 pub use events::{
     MockEventBus, MockEventTransport, mock_event_bus, mock_transactional_event_bus,
     strict_mock_transactional_event_bus,

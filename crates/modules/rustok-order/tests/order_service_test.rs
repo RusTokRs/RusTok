@@ -10,7 +10,7 @@ use rustok_order::dto::{
 use rustok_order::entities::{order, order_tax_line};
 use rustok_order::error::OrderError;
 use rustok_order::services::OrderService;
-use rustok_test_utils::{db::setup_test_db, mock_transactional_event_bus};
+use rustok_test_utils::{db::setup_test_db, mock_non_durable_event_bus};
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, DbBackend, EntityTrait,
     QueryFilter, Statement, TransactionTrait,
@@ -25,7 +25,7 @@ mod order_field_definitions {
 }
 
 fn selected_order_service(db: sea_orm::DatabaseConnection) -> OrderService {
-    OrderService::new(db, mock_transactional_event_bus()).with_native_runtime(Some(
+    OrderService::new(db, mock_non_durable_event_bus()).with_native_runtime(Some(
         rustok_order::OrderServiceRuntime::new(flex::in_process_attached_values_transaction_port(
             flex_ports::FlexDonorRegistry::owner_values([("order", "order")])
                 .expect("static fixture donor declarations"),
@@ -1427,7 +1427,7 @@ async fn exercise_embedded_flex_order_commands(db: sea_orm::DatabaseConnection) 
     }
     // The ordinary create/read path must use the same selected authority, not
     // bypass it via a private Flex storage helper.
-    let detached = OrderService::new(db.clone(), mock_transactional_event_bus());
+    let detached = OrderService::new(db.clone(), mock_non_durable_event_bus());
     let mut localized_input = create_order_input();
     localized_input.metadata = serde_json::json!({"gift_message": "selected"});
     let actor_id = Uuid::new_v4();
@@ -1438,7 +1438,7 @@ async fn exercise_embedded_flex_order_commands(db: sea_orm::DatabaseConnection) 
             .is_err()
     );
     assert!(detached.get_order(tenant_id, created.id).await.is_err());
-    let forged_service = OrderService::new(db.clone(), mock_transactional_event_bus())
+    let forged_service = OrderService::new(db.clone(), mock_non_durable_event_bus())
         .with_native_runtime(Some(rustok_order::OrderServiceRuntime::new(
             std::sync::Arc::new(ForgedProof(
                 flex::in_process_attached_values_transaction_port(
