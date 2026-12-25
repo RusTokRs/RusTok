@@ -1,5 +1,5 @@
-use std::sync::Arc;
 use std::time::{Duration, Instant};
+use std::{collections::HashSet, sync::Arc};
 
 use sea_orm::{
     ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, IsolationLevel, Statement,
@@ -11,6 +11,7 @@ use rustok_api::locale::MAX_LOCALE_TAG_LEN;
 use rustok_core::{Error, Result};
 use rustok_search_ports::{
     MAX_SEARCH_PROJECTION_DOCUMENTS_PER_ENTITY, SearchProjectionRefreshScope,
+    validate_projection_child_page,
 };
 use rustok_telemetry::metrics;
 
@@ -68,6 +69,7 @@ impl SearchProjectionDriver {
         let result = async {
             self.create_stage(&tx).await?;
             let mut cursor = None;
+            let mut seen_cursors = HashSet::new();
             loop {
                 let page = self
                     .source
@@ -78,35 +80,25 @@ impl SearchProjectionDriver {
                         MAX_SEARCH_PROJECTION_PAGE_SIZE,
                     )
                     .await?;
-                if page.documents.len() > MAX_SEARCH_PROJECTION_PAGE_SIZE {
-                    return Err(Error::Validation(format!(
-                        "{} Search projection source exceeded the bounded page size",
-                        self.source_module()
-                    )));
-                }
+                page.validate_bounds(MAX_SEARCH_PROJECTION_PAGE_SIZE)
+                    .map_err(|error| Error::Validation(error.to_string()))?;
+                let next_cursor = advance_projection_cursor(&mut seen_cursors, page.next_cursor)?;
                 for document in page.documents {
                     self.validate_document(tenant_id, &document)?;
                     insert_document(&tx, STAGE_TABLE, document).await?;
                 }
 
-                match page.next_cursor {
-                    Some(next_cursor) if cursor.as_deref() != Some(next_cursor.as_str()) => {
-                        cursor = Some(next_cursor);
-                    }
-                    Some(_) => {
-                        return Err(Error::Validation(format!(
-                            "{} Search projection cursor did not advance",
-                            self.source_module()
-                        )));
-                    }
-                    None => break,
+                if next_cursor.is_none() {
+                    break;
                 }
+                cursor = next_cursor;
             }
 
             self.delete_scope(&tx, tenant_id).await?;
             tx.execute_raw(Statement::from_string(
                 DbBackend::Postgres,
-                r#"
+                format!(
+                    r#"
                 INSERT INTO search_documents (
                     document_key, tenant_id, document_id, source_module, entity_type,
                     locale, status, is_public, title, subtitle, slug, handle, body,
@@ -116,15 +108,22 @@ impl SearchProjectionDriver {
                     document_key, tenant_id, document_id, source_module, entity_type,
                     locale, status, is_public, title, subtitle, slug, handle, body,
                     keywords_text, facets, payload, published_at, created_at, updated_at
-                FROM search_projection_stage
+                FROM {STAGE_TABLE}
                 "#
-                .to_string(),
+                ),
             ))
             .await
             .map_err(Error::Database)?;
-            tx.commit().await.map_err(Error::Database)
+            Ok(())
         }
         .await;
+        let result = match result {
+            Ok(()) => tx.commit().await.map_err(Error::Database),
+            Err(error) => match tx.rollback().await {
+                Ok(()) => Err(error),
+                Err(rollback_error) => Err(Error::Database(rollback_error)),
+            },
+        };
         record_operation(
             "rebuild_projection_scope",
             self.source_module(),
@@ -168,12 +167,9 @@ impl SearchProjectionDriver {
                     MAX_SEARCH_PROJECTION_PAGE_SIZE as u64,
                 )
                 .await?;
+            validate_projection_child_page(&ids, after, MAX_SEARCH_PROJECTION_PAGE_SIZE)
+                .map_err(|error| Error::Validation(error.to_string()))?;
             for &id in &ids {
-                if after.is_some_and(|cursor| id <= cursor) {
-                    return Err(Error::Validation(
-                        "Search child cursor did not advance".into(),
-                    ));
-                }
                 self.refresh_exact_entity(tenant_id, child_entity_type, id)
                     .await?;
                 after = Some(id);
@@ -373,12 +369,13 @@ impl SearchProjectionDriver {
     async fn create_stage(&self, tx: &DatabaseTransaction) -> Result<()> {
         tx.execute_raw(Statement::from_string(
             DbBackend::Postgres,
-            r#"
-            CREATE TEMP TABLE search_projection_stage
+            format!(
+                r#"
+            CREATE TEMP TABLE {STAGE_TABLE}
             (LIKE search_documents INCLUDING DEFAULTS)
             ON COMMIT DROP
             "#
-            .to_string(),
+            ),
         ))
         .await
         .map_err(Error::Database)?;
@@ -501,21 +498,21 @@ fn direct_projection_exclusion(replaces_legacy_document_keys: bool) -> String {
     }
 }
 
-#[cfg(test)]
-mod legacy_key_replacement_tests {
-    use super::direct_projection_exclusion;
-    use crate::projector::{CORE_NODE_SCOPE_SQL, CORE_PRODUCT_SCOPE_SQL};
-
-    #[test]
-    fn legacy_product_keys_are_protected_unless_the_source_takes_over() {
-        let protected = direct_projection_exclusion(false);
-        assert!(protected.contains(CORE_NODE_SCOPE_SQL));
-        assert!(protected.contains(CORE_PRODUCT_SCOPE_SQL));
-
-        let replacement = direct_projection_exclusion(true);
-        assert!(replacement.contains(CORE_NODE_SCOPE_SQL));
-        assert!(!replacement.contains(CORE_PRODUCT_SCOPE_SQL));
+/// Owner cursors are opaque. Track the complete bounded-token history so a
+/// non-adjacent cycle (A, B, A) cannot keep the scope transaction locked.
+fn advance_projection_cursor(
+    seen: &mut HashSet<String>,
+    next: Option<String>,
+) -> Result<Option<String>> {
+    if next
+        .as_ref()
+        .is_some_and(|cursor| !seen.insert(cursor.clone()))
+    {
+        return Err(Error::Validation(
+            "Search projection cursor did not advance".into(),
+        ));
     }
+    Ok(next)
 }
 
 /// Entity types are owner-declared names, not a Search allowlist.
@@ -606,5 +603,42 @@ fn record_operation(
             duration_ms = duration.as_millis() as u64,
             "Search projection operation failed"
         );
+    }
+}
+
+#[cfg(test)]
+mod legacy_key_replacement_tests {
+    use super::direct_projection_exclusion;
+    use crate::projector::{CORE_NODE_SCOPE_SQL, CORE_PRODUCT_SCOPE_SQL};
+
+    #[test]
+    fn projection_cursor_rejects_nonadjacent_cycle() {
+        let mut seen = std::collections::HashSet::new();
+        for cursor in ["a", "b"] {
+            assert_eq!(
+                super::advance_projection_cursor(&mut seen, Some(cursor.into()))
+                    .unwrap()
+                    .as_deref(),
+                Some(cursor)
+            );
+        }
+        assert!(super::advance_projection_cursor(&mut seen, Some("a".into())).is_err());
+        assert!(super::advance_projection_cursor(&mut seen, Some("b".into())).is_err());
+        assert!(
+            super::advance_projection_cursor(&mut seen, None)
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn legacy_product_keys_are_protected_unless_the_source_takes_over() {
+        let protected = direct_projection_exclusion(false);
+        assert!(protected.contains(CORE_NODE_SCOPE_SQL));
+        assert!(protected.contains(CORE_PRODUCT_SCOPE_SQL));
+
+        let replacement = direct_projection_exclusion(true);
+        assert!(replacement.contains(CORE_NODE_SCOPE_SQL));
+        assert!(!replacement.contains(CORE_PRODUCT_SCOPE_SQL));
     }
 }

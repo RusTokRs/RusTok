@@ -132,8 +132,13 @@ passed (2m37s), and the selected Distribution test target
 `cargo check --locked --offline -p rustok-distribution --features mod-pricing
 --test product_linked_target_availability_equivalence_postgres` also passed
 (2m36s, two unrelated existing dead-code warnings). These are compile checks,
-not executed Blog/Pricing/PostgreSQL test cases. No isolated PostgreSQL or
-deployment claim is made.
+not executed Blog/Pricing/Distribution test cases. Post-commit evidence at
+`3dc6146621`: the focused `channel_translation_provider_round_trip_on_postgres`
+and `channel_write_reference_port_pins_identity_until_consumer_commit` tests
+both passed (1/1 each) in a freshly initialized isolated PostgreSQL 16.13
+cluster. This confirms selected native transaction pinning and authorized
+receipt replay in PostgreSQL, not a remote or production deployment. The
+cluster was stopped and its temporary data removed.
 
 ## Channel lifecycle and invariant hardening (2026-11-26)
 

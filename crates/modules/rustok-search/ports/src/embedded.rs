@@ -27,7 +27,10 @@ pub use super::{
 /// Runtime source boundary used by the Search ingestion owner.
 ///
 /// Cursors advance over bounded raw owner candidates, not only visible output,
-/// so a page may be sparse or empty while still carrying `next_cursor`.
+/// so a page may be sparse or empty while still carrying `next_cursor`. Each
+/// continuation must be nonempty, within the portable cursor byte bound and
+/// distinct from all previous continuations in that scan. The Search consumer
+/// validates these properties before replacing the live projection scope.
 #[async_trait]
 pub trait SearchProjectionSource: Send + Sync {
     fn source_module(&self) -> &'static str;
@@ -68,7 +71,10 @@ pub trait SearchProjectionSource: Send + Sync {
         ))
     }
 
-    /// Return current child identities for a targeted refresh that includes dependent documents.
+    /// Return at most `limit` distinct non-nil child IDs, strictly ordered after
+    /// `after`, for a targeted refresh that includes dependent documents. A page
+    /// shorter than the limit ends enumeration. Search validates the whole page
+    /// before applying child replacements.
     async fn list_projection_child_ids(
         &self,
         _tenant_id: Uuid,
