@@ -770,7 +770,8 @@ mod tests {
             ..IMPORT_LIMITS
         };
         write_capture(&[record(&first, 1), record(&first, 1), record(&first, 2)]);
-        let diagnostics = CargoDiagnostics::read_with_limits(root, &path, &targets, limits).unwrap();
+        let diagnostics =
+            CargoDiagnostics::read_with_limits(root, &path, &targets, limits).unwrap();
         assert_eq!(diagnostics.by_file.len(), 1);
         assert_eq!(diagnostics.by_file[&first].len(), 2);
 
