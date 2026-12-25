@@ -6106,6 +6106,31 @@ CLI text and Markdown rendering controls pass. Test commands took about
 and Repository Ruleset Contract were cancelled. No full package/workspace
 tests, Clippy, local build or external analyzer was manually initiated.
 
+### D09: account retained manifest dependency string capacity — 2026-12-25
+
+Input main `9e4542a360c26d4f8943f81b5441e6fcbd919ab4`.
+Dependency normalization previously allocated a replacement string even
+when its owned name contained no hyphens. Retain already normalized
+keys directly, and charge their actual string capacity rather than
+length to the existing 32 MiB manifest context accounting envelope.
+Preserve hyphen normalization, target-specific dependency merging,
+normal dependency precedence, shared snapshot budget and negative
+lookup release. This is retained storage accounting, not an RSS cap.
+
+**Verification:** [Doctor Focused Tests run 51823660397](https://github.com/RusTokRs/RusTok/actions/runs/51823660397)
+(job 160216182155) on `c1743d8c3aa56883a07e6b3dac7af5be7241a01a`
+passed Doctor formatting and exactly three tests with zero failures:
+`cli::scan_worker_tests::manifest_context_accounts_retained_dependency_capacity`,
+`cli::scan_worker_tests::manifest_context_budget_shares_snapshots_and_releases_negative_cache`,
+and `strict_dev_dependency_gate_distinguishes_grouped_imports_from_nested_modules`.
+The new control checks an overallocated dependency name, exact and
+one-byte-insufficient budgets, duplicate normalized dependency names
+and target-specific dev dependencies. Existing snapshot and CLI controls
+pass. Test commands took about 19 seconds including compilation. Automatic
+workspace Rust Formatting and Repository Ruleset Contract were cancelled.
+No full package/workspace tests, Clippy, local build or external analyzer
+was manually initiated.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.
