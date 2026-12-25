@@ -488,12 +488,15 @@ impl fmt::Display for DiffPath<'_> {
     }
 }
 
-pub(crate) struct PatchPlan<'a>(Vec<PatchFile<'a>>);
+pub(crate) struct PatchPlan<'a> {
+    files: Vec<PatchFile<'a>>,
+    findings: Vec<&'a Finding>,
+}
 
 struct PatchFile<'a> {
     path: &'a str,
     source: &'a str,
-    findings: Vec<&'a Finding>,
+    findings: std::ops::Range<usize>,
 }
 
 pub(crate) fn prepare_patch<'a>(
@@ -502,15 +505,26 @@ pub(crate) fn prepare_patch<'a>(
     sources: &'a BTreeMap<PathBuf, String>,
     staged: bool,
 ) -> Result<PatchPlan<'a>, String> {
-    let mut files: BTreeMap<&str, Vec<&Finding>> = BTreeMap::new();
-    for finding in findings
+    // Keep one borrowed suggestion index. Stable file/line sorting
+    // preserves the original order of tied locations in each patch.
+    let suggestions = findings
         .iter()
-        .filter(|finding| finding.suggested_fix.is_some())
-    {
-        files.entry(&finding.file).or_default().push(finding);
-    }
-    let mut prepared = Vec::with_capacity(files.len());
-    for (file, mut findings) in files {
+        .filter(|finding| finding.suggested_fix.is_some());
+    let mut selected = Vec::new();
+    selected
+        .try_reserve_exact(suggestions.clone().count())
+        .map_err(|error| format!("cannot reserve patch suggestions: {error}"))?;
+    selected.extend(suggestions);
+    selected.sort_by(|a, b| a.file.cmp(&b.file).then(a.line.cmp(&b.line)));
+
+    let file_count = selected.chunk_by(|a, b| a.file == b.file).count();
+    let mut prepared = Vec::new();
+    prepared
+        .try_reserve_exact(file_count)
+        .map_err(|error| format!("cannot reserve patch files: {error}"))?;
+    let mut start = 0;
+    for group in selected.chunk_by(|a, b| a.file == b.file) {
+        let file = group[0].file.as_str();
         let path = Path::new(file);
         if path.is_absolute()
             || path.components().any(|part| match part {
@@ -541,14 +555,18 @@ pub(crate) fn prepare_patch<'a>(
         let source = sources
             .get(path)
             .ok_or_else(|| format!("missing patch source: {file}"))?;
-        findings.sort_by_key(|finding| finding.line);
+        let end = start + group.len();
         prepared.push(PatchFile {
             path: file,
             source,
-            findings,
+            findings: start..end,
         });
+        start = end;
     }
-    Ok(PatchPlan(prepared))
+    Ok(PatchPlan {
+        files: prepared,
+        findings: selected,
+    })
 }
 
 impl PatchPlan<'_> {
@@ -557,8 +575,9 @@ impl PatchPlan<'_> {
             path,
             source,
             findings,
-        } in &self.0
+        } in &self.files
         {
+            let findings = &self.findings[findings.clone()];
             let newline = if source.contains("\r\n") {
                 "\r\n"
             } else {
@@ -740,6 +759,51 @@ mod tests {
         assert!(annotations.contains("file=source.rs,line=1,title=P-FIXTURE"));
         let present = format!("file=source.rs,line=2,col={maximum},title=P-FIXTURE");
         assert!(annotations.contains(&present));
+    }
+
+    #[test]
+    fn patch_groups_share_index_and_preserve_interleaved_same_line_order() {
+        let finding = |file: &str, line, fix: Option<&str>| Finding {
+            pattern_id: "P-TEST",
+            rule_name: "Test",
+            severity: Severity::Medium,
+            confidence: Confidence::Heuristic,
+            file: file.to_owned(),
+            line,
+            content: String::new(),
+            message: String::new(),
+            suggested_fix: fix.map(str::to_owned),
+            evidence: Evidence::Ast,
+        };
+        let findings = [
+            finding("z.rs", 1, Some("z")),
+            finding("a.rs", 2, Some("second")),
+            finding("a.rs", 1, Some("first A")),
+            finding("ignored.rs", 1, None),
+            finding("a.rs", 1, Some("first B")),
+        ];
+        let sources = BTreeMap::from([
+            (PathBuf::from("a.rs"), "first\nsecond\n".to_owned()),
+            (PathBuf::from("z.rs"), "third\n".to_owned()),
+        ]);
+        let patch = prepare_patch(Path::new("."), &findings, &sources, true).unwrap();
+        assert_eq!(patch.findings.len(), 4);
+        assert_eq!(patch.files.len(), 2);
+        assert_eq!(patch.files[0].findings, 0..3);
+        assert_eq!(patch.files[1].findings, 3..4);
+        let mut output = Vec::new();
+        patch.write(&mut output).unwrap();
+        let expected = concat!(
+            "--- a/a.rs\n+++ b/a.rs\n@@ -1,2 +1,6 @@\n",
+            " first\n second\n+\n",
+            "+// REMEDIATION (P-TEST, line 1): first A\n",
+            "+// REMEDIATION (P-TEST, line 1): first B\n",
+            "+// REMEDIATION (P-TEST, line 2): second\n",
+            "--- a/z.rs\n+++ b/z.rs\n@@ -1,1 +1,3 @@\n",
+            " third\n+\n",
+            "+// REMEDIATION (P-TEST, line 1): z\n",
+        );
+        assert_eq!(output, expected.as_bytes());
     }
 
     #[test]
