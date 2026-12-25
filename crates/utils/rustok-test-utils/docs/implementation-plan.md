@@ -1957,7 +1957,7 @@ also passed. This closes Slice B, not all repository tests.
   Permit unrelated nested recorders and preserve generic keys with no new
   bounds. Prove actual channel lag (accepted history is not delivery) and
   sequential batch failure retaining only its admitted prefix.
-- [ ] Verify the five additional call/reentry and event history regressions
+- [x] Verify the five additional call/reentry and event history regressions
   through exact public Actions and selected typed-port owner cases.
 
 Base `f38fba091558e77168767cf8bb680afa87f26b06`, refreshed
@@ -2046,6 +2046,11 @@ Together with the 160 public and eleven actual owner event/transaction
 invocations, this closes the first Slice C verification; the follow-up
 reentry/capacity verification still awaits its corrected Commerce job.
 
+The corrected [selected owner retry 51794911185](https://github.com/RusTokRs/RusTok/actions/runs/51794911185)
+on `654dff75f6b276acd0d194e4ce59feea72138d5c` is now fully green:
+Blog, Digital Keys and Commerce each passed exactly one case, zero
+failed and zero ignored, confirmed from job logs. This closes Slice C.
+
 ### Slice D: PostgreSQL identity and pool admission
 
 - [x] Inspect the database URL builder and canonical SQLx parsing, primary
@@ -2063,7 +2068,7 @@ reentry/capacity verification still awaits its corrected Commerce job.
   mixed-case/dotted relation names, non-visible columns under a restricted
   observer, dropped columns and schema isolation. Negative lock-witness
   preconditions fail immediately. Preserve all eight prior fixture tests.
-- [ ] Verify exact public and 11 supervised fixture tests on job-local
+- [x] Verify exact public and 11 supervised fixture tests on job-local
   PostgreSQL 16 through the dedicated scoped Actions workflow.
 - [ ] Continue reviewing cancellation at each await, partial acquisition,
   late child work, resource/timeout/overflow failures and operator recovery.
@@ -2089,6 +2094,22 @@ outside supervised acquisition remains caller-owned. The catalog
 assertions use exact server relation/attribute identity instead of SQL
 identifier folding or permission-filtered information_schema absence.
 No local Rust tests are claimed.
+
+The [public boundary run 51795803419](https://github.com/RusTokRs/RusTok/actions/runs/51795803419)
+on `413a36be679e9680e0d01fa2495da841843ae79c` passed **166**
+Rust invocations, zero failed or ignored, including the new decoded
+database override/URI encoding case, six independent consumer profiles,
+seven Python architecture cases, three trace process witnesses and
+all-feature Clippy. The [exact PostgreSQL fixture run 51795803327](https://github.com/RusTokRs/RusTok/actions/runs/51795803327)
+on the same revision passed all **11/11** supervised fixture tests
+on the job-local PostgreSQL 16 server, including all three new cases,
+with zero failed or ignored. [Formatting](https://github.com/RusTokRs/RusTok/actions/runs/51795803395),
+[workflow quality](https://github.com/RusTokRs/RusTok/actions/runs/51795803305)
+and [ruleset](https://github.com/RusTokRs/RusTok/actions/runs/51795803402)
+passed. The automatically triggered owner profile run 51795803372
+was not yet complete at verification time; its separate results do not
+replace the exact disposal evidence above. Further cancellation and
+SQLite rollback/diagnostic review remains open.
 
 ### Further slices (not yet claimed)
 - [ ] Optional adapters: Translation cursor/identity/progress and typed
