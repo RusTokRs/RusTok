@@ -61,7 +61,7 @@ not execute them. Resolve two failures before relying on these checks.
   mismatches and report unresolved expressions explicitly.
   The reader now parses the actual trait method and resolves direct
   crate-root and child-module string constants; unresolved expressions
-  cannot read another method. [Focused metadata CI](../../../.github/workflows/xtask-runtime-metadata.yml)
+  cannot read another method. [Focused metadata CI](../../.github/workflows/xtask-runtime-metadata.yml)
   covers Accounting, literal escaping and mismatch/refusal controls, then
   exercises the Accounting and Blog dry runs. [Run 51821682845](https://github.com/RusTokRs/RusTok/actions/runs/51821682845)
   on `5c6566af52bad34e1df04baa82c369b7d34b9859` passed all five exact
@@ -73,7 +73,7 @@ not execute them. Resolve two failures before relying on these checks.
   profiles. Test conflicting declarations and genuinely undeclared UI.
   Inventory membership must never activate the package in Core or Digital Case.
   The inventory now includes Content and Marketplace alongside the other
-  tracked profiles. The [focused CI](../../../.github/workflows/xtask-inventory.yml)
+  tracked profiles. The [focused CI](../../.github/workflows/xtask-inventory.yml)
   checks the shipped host UI and central registry, absence from stock and
   Digital Case, conflicts, and the existing undeclared-UI control.
   [Run 51820862626](https://github.com/RusTokRs/RusTok/actions/runs/51820862626)
@@ -228,7 +228,7 @@ The first Browser profile explicitly selects `auth --profile browser --client
 leptos-admin --case core_admin_login`. It derives one Core embedded Admin
 fixture from the existing required-owner browser manifest, disables embedded
 Storefront and declares the exact Linux server/Admin feature roots. It accepts
-only the reviewed client and case. The [scoped browser workflow](../../../.github/workflows/xtask-browser-profile.yml)
+only the reviewed client and case. The [scoped browser workflow](../../.github/workflows/xtask-browser-profile.yml)
 uses the existing Rust-host fixture lifecycle to apply the exact compiled
 migration selection, build the selected Admin and Core host, provision a
 disposable fixture credential and run one Chromium test through the CLI.
@@ -274,6 +274,27 @@ passed their complete scoped checks on the same revision.
   together. Prove actual omissions in built packages, mounted surfaces and
   migrations. Explain migration-only edges separately. Fail a narrow run
   that silently selects the default platform.
+
+  First measured baseline: [Xtask Isolated Build Cost](../../.github/workflows/xtask-isolated-build-cost.yml)
+  derives the reviewed Accounting balanced-posting unit command and observed
+  graph from the live planner. It executes that one exact service-free case
+  on the same Linux CI runner with two Cargo jobs and incremental enabled:
+  a fresh Cargo target, an unchanged repeat, and a disposable comment-only
+  owner edit that must invalidate the test artifact. The source is restored
+  in the runner even on failure. Registry/source caches may be warm, but the
+  measurement target is separate from the planner and compiler wrappers
+  are disabled. The [measurement script](../../scripts/ci/measure-isolated-cargo.py)
+  collects elapsed and CPU time, GNU time maximum RSS (KiB; not simultaneous
+  aggregate process-tree memory), and actual Cargo compiler-artifact
+  records with package IDs, feature sets and freshness. It rejects forbidden
+  platform packages, wrong command/owner scope, missing build/test evidence
+  or an unexpected owner cache hit after the edit. It does not treat fresh
+  records as recompiled artifacts, graph variants as compiled units,
+  incremental-enabled rebuilding as proof of rustc CGU reuse, or one owner
+  sample as a platform-wide speedup. Its independent parser/refusal tests
+  and actual measurement run through the focused workflow. The numeric
+  baseline, actual linked artifacts and wider comparative profiles remain
+  open until measured.
 
 ### Generated API tests
 

@@ -279,13 +279,26 @@ Neither runs the broad matrix or admits deployed runtime evidence.
 [Tenant Isolation Smoke](../../.github/workflows/tenant-isolation-smoke.yml)
 uses the existing Rust-host reusable suite manually or at 06:07 UTC.
 [Xtask Browser Profile](../../.github/workflows/xtask-browser-profile.yml)
-uses the same reusable fixture lifecycle with a separate explicit Core
-embedded Admin authentication case. It first verifies its exact CLI plan,
-then builds only the selected Core host and Leptos Admin, starts the
-job-local PostgreSQL/host and runs one named real-login browser case. The
-broad Rust-host suite remains a separate scheduled/manual workflow;
-no installed production release is implied. Required repository ruleset and
-migration-approval evaluators are unchanged.
+uses the same reusable fixture lifecycle with explicit Core client/case
+pairs. It first verifies both exact CLI plans, then runs separate job-local
+PostgreSQL/host fixtures: embedded Leptos Admin authentication, or external
+Next Admin two-tab session recovery with the embedded surfaces omitted.
+Each invocation runs one named real-browser case. The broad Rust-host suite
+remains a separate scheduled/manual workflow; no installed production release
+is implied. Required repository ruleset and migration-approval evaluators
+are unchanged.
+
+[Xtask Isolated Build Cost](../../.github/workflows/xtask-isolated-build-cost.yml)
+is an independent targeted workflow (own file changes or manual dispatch).
+It measures the reviewed Accounting unit case in a fresh target directory,
+an unchanged repeat, and an incremental-enabled owner comment edit on one
+disposable Linux runner, restoring the source afterwards. The artifact
+separates observed Cargo package/feature/freshness records from the resolved
+graph and reports elapsed/CPU time and GNU time maximum RSS; these are not
+aggregate process-tree memory, compiler internals or evidence of a full
+platform speedup. See the
+[owner plan](../../xtask/docs/implementation-plan.md#isolated-module-checks)
+for exact prerequisites and pending comparative profiles.
 Dependency-specific checks on manifest/lockfile changes, release workflows,
 and required repository approval evaluators retain their own triggers.
 
