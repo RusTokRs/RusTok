@@ -944,7 +944,11 @@ mod tests {
         let report = coverage(&markdown).unwrap();
         assert_eq!(
             inventory.counts(),
-            (report.source_rules, report.compiler_rules, report.owner_review)
+            (
+                report.source_rules,
+                report.compiler_rules,
+                report.owner_review
+            )
         );
         assert_eq!(report.patterns.len(), inventory.documented.len());
         assert!(report.patterns["P-FIXTURE-OWNER-ONLY"] == Coverage::OwnerReview);
@@ -952,7 +956,9 @@ mod tests {
             inventory.counts().2,
             inventory.documented.len() - report.source_rules - report.compiler_rules
         );
-        let error = validated_inventory("### P-FIXTURE-OWNER-ONLY").err().unwrap();
+        let error = validated_inventory("### P-FIXTURE-OWNER-ONLY")
+            .err()
+            .unwrap();
         assert!(error.contains("Missing from"));
     }
 
