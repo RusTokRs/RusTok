@@ -3,7 +3,7 @@ use crate::catalog::{Rule, rule::*};
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::{BufRead, BufReader, Read};
+use std::io::{self, BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
@@ -499,6 +499,48 @@ fn lint(code: &str, message: &Diagnostic<'_>) -> Option<Lint> {
     })
 }
 
+// The extra byte detects an over-limit physical record but is not part
+// of the retained JSON buffer. Preserve newline framing, including an
+// exact-size unterminated final record followed by EOF.
+fn read_cargo_record(
+    input: &mut impl BufRead,
+    record: &mut Vec<u8>,
+    limit: usize,
+) -> io::Result<usize> {
+    record.clear();
+    loop {
+        let available = match input.fill_buf() {
+            Ok([]) => return Ok(record.len()),
+            Ok(available) => available,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error),
+        };
+        let remaining = limit - record.len();
+        let available = &available[..available.len().min(remaining.saturating_add(1))];
+        let count = available
+            .iter()
+            .position(|&byte| byte == b'\n')
+            .map_or(available.len(), |index| index + 1);
+        let complete = available[count - 1] == b'\n';
+        let retained = count.min(remaining);
+        let needed = record.len() + retained;
+        if needed > record.capacity() {
+            let capacity = needed.max(record.capacity().saturating_mul(2)).min(limit);
+            record
+                .try_reserve_exact(capacity - record.len())
+                .map_err(io::Error::other)?;
+        }
+        record.extend_from_slice(&available[..retained]);
+        input.consume(count);
+        if count > retained {
+            return Ok(record.len() + 1);
+        }
+        if complete {
+            return Ok(record.len());
+        }
+    }
+}
+
 impl CargoDiagnostics {
     pub(crate) fn read(root: &Path, path: &Path, targets: &[Target]) -> Result<Self, String> {
         Self::read_with_limits(root, path, targets, IMPORT_LIMITS)
@@ -570,13 +612,11 @@ impl CargoDiagnostics {
             let invalid = |error: &dyn std::fmt::Display| {
                 format!("{}:{line_number}: {error}", path.display())
             };
-            record.clear();
             // Consume at most the tighter remaining budget plus one
             // byte, including ignored and blank records. Metadata alone
             // cannot account for a capture that grows while being read.
-            let bytes = (&mut input)
-                .take(limits.record_bytes.min(remaining_capture_bytes) as u64 + 1)
-                .read_until(b'\n', &mut record)
+            let limit = limits.record_bytes.min(remaining_capture_bytes);
+            let bytes = read_cargo_record(&mut input, &mut record, limit)
                 .map_err(|error| invalid(&error))?;
             if bytes == 0 {
                 break;
@@ -900,6 +940,41 @@ mod tests {
             let error = CargoDiagnostics::read(root, &socket, &[]).err().unwrap();
             assert!(error.contains("expected a regular Cargo diagnostics file"));
         }
+    }
+
+    #[test]
+    fn cargo_record_buffer_caps_growth_and_does_not_retain_probe_byte() {
+        let capture = format!("{}\n\n{}tail", "a".repeat(16), "b".repeat(18));
+        let mut input = BufReader::with_capacity(3, io::Cursor::new(capture.as_bytes()));
+        let mut record = Vec::new();
+        assert_eq!(read_cargo_record(&mut input, &mut record, 17).unwrap(), 17);
+        assert_eq!(record, format!("{}\n", "a".repeat(16)).into_bytes());
+        assert!(record.capacity() <= 17);
+        let pointer = record.as_ptr();
+
+        assert_eq!(read_cargo_record(&mut input, &mut record, 17).unwrap(), 1);
+        assert_eq!(record, b"\n");
+        assert_eq!(record.as_ptr(), pointer);
+        assert_eq!(read_cargo_record(&mut input, &mut record, 17).unwrap(), 18);
+        assert_eq!(record, vec![b'b'; 17]);
+        assert!(record.capacity() <= 17);
+        assert_eq!(read_cargo_record(&mut input, &mut record, 17).unwrap(), 4);
+        assert_eq!(record, b"tail");
+        assert_eq!(read_cargo_record(&mut input, &mut record, 17).unwrap(), 0);
+        assert!(record.is_empty());
+
+        let mut input = io::Cursor::new(b"abc");
+        let mut record = Vec::new();
+        assert_eq!(read_cargo_record(&mut input, &mut record, 3).unwrap(), 3);
+        assert_eq!(record, b"abc");
+        assert!(record.capacity() <= 3);
+
+        let mut input = io::Cursor::new(b"\n");
+        let mut record = Vec::new();
+        assert_eq!(read_cargo_record(&mut input, &mut record, 0).unwrap(), 1);
+        assert!(record.is_empty());
+        assert_eq!(record.capacity(), 0);
+        assert_eq!(read_cargo_record(&mut input, &mut record, 0).unwrap(), 0);
     }
 
     #[test]
