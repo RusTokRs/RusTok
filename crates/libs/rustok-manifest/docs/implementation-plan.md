@@ -40,6 +40,12 @@ passed 8/8 tests and `manifest_tests` passed 11/11. The library passed
   transitive runtime features. Cover standalone Admin with Automation and
   compare its selected features with the embedded host for the same intent.
   Keep package discovery with callers and pure graph checks here.
+  The standalone Leptos selector now selects the existing `ui-automation`
+  feature exactly when Automation is reviewed, matching the embedded
+  host's `mod-automation` weak feature edge. The new focused regression
+  compares all seven tracked compositions, including Marketplace's omission,
+  and checks independent Workflow and Storefront selection. CI evidence
+  is pending; mounted client operations and actual builds remain open.
 
 ## Milestones
 

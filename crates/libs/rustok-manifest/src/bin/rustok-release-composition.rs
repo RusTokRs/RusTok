@@ -5,7 +5,7 @@ use std::{
     error::Error,
     ffi::{OsStr, OsString},
     io::{self, Write},
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
 };
 
 use rustok_manifest::{
@@ -107,14 +107,23 @@ fn load_release_packages(
             .ok_or_else(|| {
                 format!("Module '{slug}' package evidence must be materialized in source")
             })?;
-        let path = root.join(relative).canonicalize()?;
-        if !path.starts_with(&root) {
-            return Err(format!("Module '{slug}' package escapes release source").into());
+        let relative = Path::new(relative);
+        if relative.as_os_str().is_empty()
+            || relative.is_absolute()
+            || !relative
+                .components()
+                .all(|part| matches!(part, Component::Normal(_)))
+        {
+            return Err(format!("Module '{slug}' package path is unsafe").into());
         }
-        let package_path = path.join("rustok-module.toml").canonicalize()?;
-        let cargo_path = path.join("Cargo.toml").canonicalize()?;
-        if !package_path.starts_with(&path) || !cargo_path.starts_with(&path) {
-            return Err(format!("Module '{slug}' package metadata escapes its directory").into());
+        let path = root.join(relative);
+        if path.canonicalize()? != path {
+            return Err(format!("Module '{slug}' package path is redirected").into());
+        }
+        let package_path = path.join("rustok-module.toml");
+        let cargo_path = path.join("Cargo.toml");
+        if package_path.canonicalize()? != package_path || cargo_path.canonicalize()? != cargo_path {
+            return Err(format!("Module '{slug}' package metadata is redirected").into());
         }
         let cargo: toml::Value = toml::from_str(&std::fs::read_to_string(cargo_path)?)?;
         let crate_name = cargo
@@ -804,6 +813,11 @@ mod tests {
 
         let spec = selection.modules.get_mut("auth").unwrap();
         spec.source = "path".into();
+        spec.path = Some("../crates/modules/rustok-auth".into());
+        let error = validate_release_selection(&selection).unwrap_err();
+        assert!(error.to_string().contains("package path is unsafe"));
+
+        let spec = selection.modules.get_mut("auth").unwrap();
         spec.path = Some("crates/modules/rustok-email".into());
         let error = validate_release_selection(&selection).unwrap_err();
         assert!(
