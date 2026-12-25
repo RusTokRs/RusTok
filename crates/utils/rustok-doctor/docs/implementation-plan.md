@@ -4575,6 +4575,30 @@ about 23 seconds including compilation. Repository Ruleset Contract
 and automatic Rust Formatting passed. No full package/workspace tests,
 Clippy, local build or external analyzer ran.
 
+### D09: stream human-readable AST status lines — 2026-12-25
+
+Input main `a0e18d9e0b79b3a6690add3bf850ef3b39336793`.
+AST failure records already belong to the retained report. The text and
+Markdown renderers previously materialized a second vector of formatted
+status messages, even though they consume individual lines in order.
+Yield the existing header and format each failure on demand instead.
+Preserve the baseline/current distinction, lexical-admission wording,
+original order, display escaping, JSON schema, and gating behavior.
+No failure record or report detail is omitted.
+
+**Verification:** [Doctor Focused Tests run 51745129943](https://github.com/RusTokRs/RusTok/actions/runs/51745129943)
+(job 159964901536) on `b25dcb70a5e150a3949b574a404d911a96437b3c`
+passed Doctor formatting and exactly three tests with zero failures:
+`report::tests::ast_status_iterates_all_failures_in_original_order`,
+`incomplete_ast_scan_reports_lexical_findings_and_fails_gates`, and
+`delimiter_depth_failure_distinguishes_git_baseline_and_staged_source`.
+The regression verifies empty status, exact header variants, baseline and
+current order, escaped multiline paths, and complete iteration. Existing
+CLI tests preserve incomplete report and baseline/staged gate behavior.
+The three commands took about 19 seconds including compilation.
+Repository Ruleset Contract and automatic Rust Formatting passed.
+No full package/workspace tests, Clippy, local build or external analyzer ran.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.
