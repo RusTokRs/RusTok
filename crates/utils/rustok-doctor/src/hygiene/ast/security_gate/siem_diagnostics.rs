@@ -95,9 +95,10 @@ pub(super) fn unshadowed_roots(file: &syn::File, roots: &[&str]) -> bool {
         let mut budget = 1024;
         !file.items.iter().any(|item| match item {
             Item::Use(item) => {
-                !(["warn", "info", "debug"].contains(root)
-                    && imports(&item.tree, &["tracing", root])
-                    && !conditional_attributes(&item.attrs))
+                !(!conditional_attributes(&item.attrs)
+                    && ((["warn", "info", "debug"].contains(root)
+                        && imports(&item.tree, &["tracing", root]))
+                        || (*root == "mpsc" && imports(&item.tree, &["tokio", "sync", "mpsc"]))))
                     && super::super::rust_patterns::imports_possible_root_shadow(
                         &item.tree,
                         root,
@@ -112,6 +113,7 @@ pub(super) fn unshadowed_roots(file: &syn::File, roots: &[&str]) -> bool {
                         "SiemWebhookExporter",
                         "SecurityAudit",
                         "AuditEvent",
+                        "AuditLogger",
                     ]
                     .contains(root)
             }
@@ -225,7 +227,7 @@ fn named_fields(mac: &syn::Macro) -> Vec<(String, Expr)> {
     fields
 }
 
-fn tracing_macro(file: &syn::File, mac: &syn::Macro) -> bool {
+pub(super) fn tracing_macro(file: &syn::File, mac: &syn::Macro) -> bool {
     ["debug", "info", "warn", "error", "trace"]
         .iter()
         .any(|name| {

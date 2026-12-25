@@ -72,7 +72,7 @@ pub(super) fn call<'a>(expr: &'a Expr, names: &[&str]) -> Option<&'a Expr> {
 
 // Admit the observed preceding exporter construction, not arbitrary earlier
 // statements that could have validated or replaced the configured batch size.
-fn exporter_prefix(stmt: &Stmt) -> bool {
+pub(super) fn exporter_prefix(stmt: &Stmt) -> bool {
     let Some(local) = local(stmt) else {
         return false;
     };

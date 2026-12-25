@@ -5053,6 +5053,14 @@ Reference: [Tokio spawn_blocking](https://docs.rs/tokio/latest/tokio/task/fn.spa
 - **Doctor detection:** a heuristic AST review candidate recognizes qualified unbounded channel constructors. Constructor evidence alone is not a defect: producer rates, message lifetime and any external capacity bound still require owner review.
 - **Regression:** sustain producers faster than a deliberately slow consumer and verify bounded memory, rejection/backpressure behavior, and shutdown drainage.
 
+### P-SIEM-AUDIT-RETAINED-SENDER — Release the processor-owned producer before EOF drainage
+
+- **Category:** Resource lifecycle and audit-event delivery; advisory resource-safety review.
+- **Observed behavior:** The [core security audit processor](../../crates/libs/rustok-core/src/security/audit.rs) constructs a paired Tokio bounded channel through AuditLogger, stores its sender in the logger and its receiver in SecurityAudit, then consumes the owner in `run`. It awaits receiver EOF before flushing the remaining SIEM batch while retaining the internal sender. Dropping all external producers therefore does not terminate the receive loop. A partially accumulated batch may remain pending.
+- **Remediation:** Release the processor-owned sender before draining, or explicitly close the receiver from an owned shutdown signal and drain admitted events before final flush. Preserve local audit logging and the configured external sink contract.
+- **Doctor detection:** At the exact owner file, verify the canonical Tokio mpsc import, typed paired sender/receiver fields, direct channel and audit constructors, by-value async run, direct receiver loop and post-loop SIEM flush. Abstain for visible sender release, receiver closure, unknown owner usages/macros, alternative control flow, or unrelated channel identities. This is not an assertion that SIEM is enabled or a generic concurrency/liveness analyzer.
+- **Regression:** An isolated bounded Tokio channel with a retained owner sender stays pending after external producers drop; releasing the retained sender lets the same loop drain the final partial batch.
+
 ### P-RUST-ASYNC-BUSY-WAIT — Avoid non-cooperative spinning inside async tasks
 
 - **Category:** Async scheduling. **Failure:** an empty or spin-only loop can occupy an executor worker rather than suspending until progress is possible.

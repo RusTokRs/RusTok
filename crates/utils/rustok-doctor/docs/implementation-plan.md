@@ -4203,6 +4203,63 @@ dependencies or gate changes; full workspace/runtime tests remain
 with maintainer. D07 remains evidence-led, D08 conditional on
 managed Rust CodeQL evidence.
 
+### D07.7: retained audit sender prevents EOF and final SIEM flush — 2026-12-25
+
+Input main `44a21f7321d3afbec7e416ed011f36a083e7cc9c` includes the
+concurrent dependency lock update; it is retained. Refreshed through
+`4b2d4b4a` (module build settlement and owner-review catalog);
+affected server/modules scopes were rescanned on both binaries. The exact core
+`AuditLogger::new` constructs one bounded Tokio mpsc pair (line 346);
+the sender is stored in the logger, the receiver is returned.
+`SecurityAudit::with_siem` stores both in the processor (lines
+422–427). `run(mut self)` retains its logger while awaiting
+`self.receiver.recv()` in the loop (line 461), and has a final
+partial SIEM batch flush only after receiver EOF (lines 482–487).
+The retained sender prevents producer-drop EOF, independently of
+channel capacity, HTTP timeout or redirect policy. Ordinary log
+admission uses try_send with local logging fallback, so this is
+not a claim that producers block. SIEM is optional and no active
+host use was established.
+
+A standalone locked Tokio 1.54.1 fixture with the same paired
+bounded channel and one buffered event observed a pending joined
+task after external producers dropped, then aborted the test task.
+Releasing the internal producer before waiting allowed the same
+loop to return the remaining event. Both focused tests and
+strict Clippy passed; no real sink or credentials were used.
+The compiler and standard Clippy allow both ownership shapes.
+Generic channel-capacity and task-spawn rules do not express
+this owner EOF/flush contract. Managed CodeQL comparison remains
+conditional rather than asserting its absence of alerts.
+
+Add `P-SIEM-AUDIT-RETAINED-SENDER` (Source, ContractReview,
+ResourceSafety, PotentialVulnerability) for this distinct
+live owner witness. Admit only the exact file, canonical Tokio
+mpsc import, typed paired sender and receiver, direct constructor
+binding/store shapes, by-value async run, direct receive loop
+and the post-loop flush guard and send. The prefix and loop
+body must not contain another owner use that could release the
+sender or close/delegate the receiver. Permit the known tracing
+macros with bounded shallow tokens; abstain on unknown macros,
+local items or alternative control flow. Explicit release,
+closure, unrelated channel types or owners and changed drains
+are clean controls. This is not generic channel liveness analysis
+or evidence of an active deployment. Existing allocation and
+redirect candidates are independent, not repeated findings.
+
+**Verification:** five focused SIEM source tests and 57 security
+CLI tests passed (62 targeted tests), plus two independent Tokio
+probe tests. Strict scoped Clippy, fmt, docs, remediation gate and
+strict new-hygiene delta pass. Across 46 owner scopes and 5,028
+Rust files, all 1,940 previous findings preserved plus one new
+candidate, with no AST parse failures. The security coverage
+map is now 57 IDs (56 source, one compiler; 36 contract review);
+all existing profiles remain byte-identical. Ordinary inventory
+is 864 entries (244 native, 12 compiler, 608 owner-review).
+No runtime or gate changes; full workspace/runtime tests remain
+with maintainer. D07.7 evidence-led; D08 conditional on managed
+Rust CodeQL evidence.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.

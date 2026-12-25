@@ -38,7 +38,7 @@ another tool.
 
 `doctor security` (standalone or `cargo xtask doctor security`) selects
 the explicit primary security families in the executable rule catalog.
-The current map contains 55 source diagnostics and one optional compiler
+The current map contains 56 source diagnostics and one optional compiler
 diagnostic. `doctor coverage --security [--json]` lists classified IDs,
 source/compiler ownership, primary family, conservative evidence level,
 static observed-pattern description, review guidance, and whether they
@@ -308,6 +308,15 @@ allocation shape (including the known exporter initialization).
 A bounded clamp, intervening validation, unrelated vector or
 noncanonical owner is outside this candidate. This does not infer
 generic configuration taint or a deployed denial of service.
+
+The distinct `P-SIEM-AUDIT-RETAINED-SENDER` advisory reviews the
+same audit processor's channel ownership, not allocation. It requires
+the canonical bounded Tokio channel's paired typed logger/receiver
+constructors and the by-value receive loop preceding final batch
+flush. Its owned logger keeps a sender alive, so producer-drop EOF
+cannot arrive without explicit release or closure. Alternate shutdown
+flows, opaque macros or owner uses and unrelated channels are excluded.
+The check does not infer a deployed SIEM configuration.
 
 The cryptography family includes two advisory Auth owner contracts:
 `P-AUTH-PHC-REHASH-DIMENSIONS` detects the recognized password rehash

@@ -10077,3 +10077,56 @@ impl SiemWebhookExporter {
     assert_eq!(data["findings"][0]["pattern_id"], id);
     assert_eq!(data["security_rules"][id]["family"], "information_exposure");
 }
+
+#[test]
+fn security_siem_audit_retained_sender_is_resource_advisory() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "crates/libs/rustok-core/src/security/audit.rs";
+    fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+    fs::write(
+        root.join(path),
+        r#"use tokio::sync::mpsc;
+struct AuditEvent { id: u64 }
+enum SiemConfig { Disabled, Webhook(SiemWebhookConfig) }
+struct SiemWebhookConfig {}
+struct SiemWebhookExporter {}
+struct AuditLogger { sender: mpsc::Sender<AuditEvent>, enabled: bool }
+impl AuditLogger {
+    fn new(enabled: bool) -> (Self, mpsc::Receiver<AuditEvent>) {
+        let (sender, receiver) = mpsc::channel(1000);
+        (Self { sender, enabled }, receiver)
+    }
+}
+struct SecurityAudit { logger: AuditLogger, receiver: mpsc::Receiver<AuditEvent>, siem: SiemConfig }
+impl SecurityAudit {
+    fn with_siem(enabled: bool, siem: SiemConfig) -> Self {
+        let (logger, receiver) = AuditLogger::new(enabled);
+        Self { logger, receiver, siem }
+    }
+    async fn run(mut self) {
+        let exporter = match &self.siem {
+            SiemConfig::Webhook(cfg) => Some(SiemWebhookExporter::new(cfg.clone())),
+            SiemConfig::Disabled => None,
+        };
+        let mut batch = Vec::new();
+        while let Some(SYNTHETIC_AUDIT_EVENT) = self.receiver.recv().await {
+            batch.push(SYNTHETIC_AUDIT_EVENT);
+        }
+        if let Some(ref exp) = exporter && !batch.is_empty() {
+            exp.send_batch(&batch).await;
+        }
+    }
+}
+"#,
+    )
+    .unwrap();
+    let output = doctor(root, &["security", "--path", path, "--strict", "--json"]);
+    assert!(output.status.success(), "{output:?}");
+    assert!(!String::from_utf8_lossy(&output.stdout).contains("SYNTHETIC_AUDIT_EVENT"));
+    let data: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let id = "P-SIEM-AUDIT-RETAINED-SENDER";
+    assert_eq!(data["total_findings"], 1);
+    assert_eq!(data["findings"][0]["pattern_id"], id);
+    assert_eq!(data["security_rules"][id]["family"], "resource_safety");
+}

@@ -12422,3 +12422,82 @@ impl SiemWebhookExporter {
         assert!(selected(path, &clean).is_empty(), "{clean}");
     }
 }
+
+#[test]
+fn siem_audit_drain_detects_only_the_paired_retained_sender() {
+    let path = "crates/libs/rustok-core/src/security/audit.rs";
+    let source = r#"use tokio::sync::mpsc;
+struct AuditEvent { id: u64 }
+struct SiemWebhookConfig { url: String, batch_size: usize }
+struct SiemWebhookExporter { config: SiemWebhookConfig, client: reqwest::Client }
+enum SiemConfig { Disabled, Webhook(SiemWebhookConfig) }
+struct AuditLogger { sender: mpsc::Sender<AuditEvent>, enabled: bool }
+impl AuditLogger {
+    fn new(enabled: bool) -> (Self, mpsc::Receiver<AuditEvent>) {
+        let (sender, receiver) = mpsc::channel(1000);
+        (Self { sender, enabled }, receiver)
+    }
+}
+struct SecurityAudit { logger: AuditLogger, receiver: mpsc::Receiver<AuditEvent>, siem: SiemConfig }
+impl SecurityAudit {
+    fn with_siem(enabled: bool, siem: SiemConfig) -> Self {
+        let (logger, receiver) = AuditLogger::new(enabled);
+        Self { logger, receiver, siem }
+    }
+    async fn run(mut self) {
+        let exporter = match &self.siem {
+            SiemConfig::Webhook(cfg) => Some(SiemWebhookExporter::new(cfg.clone())),
+            SiemConfig::Disabled => None,
+        };
+        let mut batch = Vec::new();
+        while let Some(event) = self.receiver.recv().await {
+            tracing::info!("event");
+            batch.push(event);
+        }
+        if let Some(ref exp) = exporter && !batch.is_empty() {
+            exp.send_batch(&batch).await;
+        }
+    }
+}
+"#;
+    let selected = |path: &str, source: &str| {
+        rustok_doctor::scan_source(Path::new(path), source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-SIEM-AUDIT-RETAINED-SENDER")
+            .map(|f| f.line)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(selected(path, source), [25]);
+    assert!(selected("src/audit.rs", source).is_empty());
+    for clean in [
+        source.replace("let mut batch =", "drop(self.logger); let mut batch ="),
+        source.replace("let mut batch =", "self.receiver.close(); let mut batch ="),
+        source.replace("let mut batch =", "self.release_logger(); let mut batch ="),
+        source.replace(
+            "batch.push(event);",
+            "batch.push(event); if finished() { break; }",
+        ),
+        source.replace(
+            "batch.push(event);",
+            "tokio::select! { _ = shutdown => break, }",
+        ),
+        source.replace(
+            "batch.push(event);",
+            "self.receiver.close(); batch.push(event);",
+        ),
+        source.replace("mpsc::Sender<AuditEvent>", "other::Sender<AuditEvent>"),
+        source.replace("mpsc::Receiver<AuditEvent>", "other::Receiver<AuditEvent>"),
+        source.replace("AuditLogger::new(enabled)", "other::new(enabled)"),
+        source.replace("mpsc::channel(1000)", "other::channel(1000)"),
+        source.replace(
+            "while let Some(event) = self.receiver.recv().await",
+            "while let Some(event) = other.recv().await",
+        ),
+        source.replace("exp.send_batch(&batch).await;", "drop(batch);"),
+        source.replace("use tokio::sync::mpsc;", "use other::mpsc;"),
+        format!("use other as tracing;\n{source}"),
+        source.replace("async fn run(mut self)", "async fn run(&mut self)"),
+    ] {
+        assert!(selected(path, &clean).is_empty(), "{clean}");
+    }
+}
