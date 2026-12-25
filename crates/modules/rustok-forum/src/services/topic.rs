@@ -10,6 +10,7 @@ use rustok_core::field_schema::attached_values::{
     prepare_donor_attached_values_create, prepare_donor_attached_values_update_from_values,
     split_donor_metadata,
 };
+use rustok_core::field_schema::generation::FieldSchemaGeneration;
 use sea_orm::QuerySelect;
 
 pub(crate) struct PreparedImportTopicInsert {
@@ -415,7 +416,7 @@ impl TopicService {
         )
     }
 
-    async fn persist_topic_localized_in_tx(
+    pub(crate) async fn persist_topic_localized_in_tx(
         &self,
         txn: &DatabaseTransaction,
         tenant_id: Uuid,
@@ -703,6 +704,9 @@ impl TopicService {
                 }
                 error => FlexError::Database(error.to_string()),
             })?;
+        let flex_fence = FieldSchemaGeneration::observe_in_tx(txn)
+            .await
+            .map_err(|error| FlexError::Database(error.to_string()))?;
         let schema = load_topic_custom_fields_schema(txn, tenant_id)
             .await
             .map_err(|error| FlexError::Database(error.to_string()))?;
@@ -744,6 +748,10 @@ impl TopicService {
                 .await
                 .map_err(|error| FlexError::Database(error.to_string()))?;
         }
+        flex_fence
+            .verify_before_commit(txn)
+            .await
+            .map_err(|error| FlexError::Database(error.to_string()))?;
         Ok(())
     }
 
@@ -765,6 +773,9 @@ impl TopicService {
                 }
                 error => FlexError::Database(error.to_string()),
             })?;
+        let flex_fence = FieldSchemaGeneration::observe_in_tx(txn)
+            .await
+            .map_err(|error| FlexError::Database(error.to_string()))?;
         let schema = load_topic_custom_fields_schema(txn, tenant_id)
             .await
             .map_err(|error| FlexError::Database(error.to_string()))?;
@@ -782,6 +793,10 @@ impl TopicService {
             entity_id: topic_id,
         };
         delete_verified_all_locales(port, txn, &scope)
+            .await
+            .map_err(|error| FlexError::Database(error.to_string()))?;
+        flex_fence
+            .verify_before_commit(txn)
             .await
             .map_err(|error| FlexError::Database(error.to_string()))?;
         Ok(())
@@ -1558,7 +1573,7 @@ impl TopicService {
         Ok(())
     }
 
-    async fn prepare_topic_custom_fields_for_create(
+    pub(crate) async fn prepare_topic_custom_fields_for_create(
         &self,
         txn: &DatabaseTransaction,
         tenant_id: Uuid,
@@ -2016,6 +2031,7 @@ impl TopicService {
             TopicStatus::Open
         };
 
+        let flex_fence = FieldSchemaGeneration::observe_in_tx(&txn).await?;
         let prepared_custom_fields = self
             .prepare_topic_custom_fields_for_create(
                 &txn,
@@ -2126,6 +2142,7 @@ impl TopicService {
             None,
         )
         .await?;
+        flex_fence.verify_before_commit(&txn).await?;
         txn.commit().await?;
         self.get(tenant_id, security, topic_id, &locale).await
     }
@@ -2368,6 +2385,11 @@ impl TopicService {
             lock_active_topic_tag_write_in_tx(&txn, tenant_id, topic_id).await?;
             lock_topic_tag_scopes_in_tx(&txn, tenant_id, &[topic_id]).await?;
         }
+        let flex_fence = if input.metadata.is_some() {
+            Some(FieldSchemaGeneration::observe_in_tx(&txn).await?)
+        } else {
+            None
+        };
         let prepared_custom_fields = if let Some(metadata) = input.metadata.clone() {
             Some(
                 self.prepare_topic_custom_fields_for_update(
@@ -2473,6 +2495,9 @@ impl TopicService {
             None,
         )
         .await?;
+        if let Some(fence) = flex_fence {
+            fence.verify_before_commit(&txn).await?;
+        }
         txn.commit().await?;
         self.get(tenant_id, security, topic_id, &locale).await
     }

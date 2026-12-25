@@ -49,6 +49,8 @@ fn graphql_fork_adapter_uses_routed_tenant_manage_scope_and_owner_service() {
         "Permission denied: forum_topics:manage required",
         "resolve_tenant_scope",
         "ForumTopicForkService::new(db.clone(), event_bus.clone())",
+        "runtime.flex_runtime()",
+        ".with_flex_runtime(runtime.flex_runtime())",
         ".fork_reply_branch(",
         "SecurityContext::from_permission_snapshot",
         "operation_id: input.operation_id",

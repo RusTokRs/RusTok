@@ -31,12 +31,10 @@ impl ForumTopicSplitMutation {
         )?;
         let tenant = ctx.data::<TenantContext>()?;
         let tenant_id = super::resolve_tenant_scope(tenant, tenant_id)?;
-        let taxonomy = ctx
-            .data::<super::ForumGraphqlRuntimeData>()?
-            .taxonomy_port();
+        let runtime = ctx.data::<super::ForumGraphqlRuntimeData>()?;
 
         execute_split_forum_topic_replies(
-            taxonomy,
+            runtime,
             db,
             event_bus,
             tenant_id,
@@ -49,7 +47,7 @@ impl ForumTopicSplitMutation {
 }
 
 async fn execute_split_forum_topic_replies(
-    taxonomy: std::sync::Arc<dyn crate::ForumTaxonomyPort>,
+    runtime: &super::ForumGraphqlRuntimeData,
     db: &DatabaseConnection,
     event_bus: &TransactionalEventBus,
     tenant_id: Uuid,
@@ -58,7 +56,8 @@ async fn execute_split_forum_topic_replies(
     input: SplitForumTopicRepliesGraphqlInput,
 ) -> Result<GqlForumTopicSplit> {
     let result = ForumTopicSplitService::new(db.clone(), event_bus.clone())
-        .with_taxonomy_port(taxonomy)
+        .with_taxonomy_port(runtime.taxonomy_port())
+        .with_flex_runtime(runtime.flex_runtime())
         .split_selected_replies(
             tenant_id,
             source_topic_id,

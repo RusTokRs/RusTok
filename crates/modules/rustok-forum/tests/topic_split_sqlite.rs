@@ -1,3 +1,5 @@
+#[path = "support/derived_topic_flex.rs"]
+mod derived_topic_flex;
 #[path = "support/posting_cooldown.rs"]
 mod posting_cooldown;
 
@@ -45,6 +47,7 @@ async fn setup() -> TestResult<(DatabaseConnection, TransactionalEventBus)> {
     for migration in TaxonomyModule.migrations() {
         migration.up(&schema).await?;
     }
+    flex::cache_generation::create_field_definition_cache_generation_table(&schema).await?;
     for migration in ForumModule.migrations() {
         migration.up(&schema).await?;
     }
@@ -279,7 +282,26 @@ async fn selected_reply_split_is_atomic_idempotent_and_append_only() -> TestResu
         slug: Some("Extracted branch".to_string()),
         reason: "Separate an independent support branch".to_string(),
     };
-    let service = ForumTopicSplitService::new(db.clone(), event_bus.clone());
+    derived_topic_flex::install_defaults(&db, tenant_id).await;
+    let detached = ForumTopicSplitService::new(db.clone(), event_bus.clone());
+    let denied = detached
+        .split_selected_replies(tenant_id, source_topic_id, admin.clone(), input.clone())
+        .await;
+    assert!(matches!(
+        denied,
+        Err(rustok_forum::ForumError::CapabilityUnavailable { .. })
+    ));
+    assert!(
+        db.query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "SELECT id FROM forum_topics WHERE id = ?",
+            [target_topic_id.into()]
+        ))
+        .await?
+        .is_none()
+    );
+    let service = ForumTopicSplitService::new(db.clone(), event_bus.clone())
+        .with_flex_runtime(Some(derived_topic_flex::runtime()));
     let first = service
         .split_selected_replies(tenant_id, source_topic_id, admin.clone(), input.clone())
         .await?;
@@ -287,6 +309,7 @@ async fn selected_reply_split_is_atomic_idempotent_and_append_only() -> TestResu
         .split_selected_replies(tenant_id, source_topic_id, admin.clone(), input.clone())
         .await?;
 
+    derived_topic_flex::assert_defaults(&db, tenant_id, source_topic_id, target_topic_id).await;
     assert_eq!(first, replay);
     assert_eq!(first.operation_id, operation_id);
     assert_eq!(first.event_id, operation_id);

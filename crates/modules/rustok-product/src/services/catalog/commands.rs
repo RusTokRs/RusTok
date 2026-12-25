@@ -470,6 +470,10 @@ impl CatalogService {
         // refusal instead of a raw FK failure.
         validate_primary_category(&txn, tenant_id, input.primary_category_id).await?;
         let preferred_locale = preferred_product_locale_from_translations(&input.translations);
+        let flex_fence = self
+            .flex_schema_source
+            .observe_write_in_tx(&txn, tenant_id)
+            .await?;
         let (prepared_custom_fields, custom_fields_schema) =
             prepare_product_custom_fields_and_schema_for_create(
                 &txn,
@@ -808,6 +812,7 @@ impl CatalogService {
                 Some(&custom_fields_schema),
             )
             .await?;
+        flex_fence.verify_before_commit(&txn).await?;
         record_product_operation_result(&result);
         txn.commit().await?;
         debug!("Transaction committed");
@@ -972,6 +977,15 @@ impl CatalogService {
             .as_deref()
             .map(preferred_product_locale_from_translations)
             .unwrap_or_else(|| preferred_product_locale_from_metadata(&existing_product.metadata));
+        let flex_fence = if input.metadata.is_some() {
+            Some(
+                self.flex_schema_source
+                    .observe_write_in_tx(&txn, tenant_id)
+                    .await?,
+            )
+        } else {
+            None
+        };
         let prepared_custom_fields = if let Some(metadata) = input.metadata.clone() {
             Some(
                 prepare_product_custom_fields_and_schema_for_update(
@@ -1327,6 +1341,9 @@ impl CatalogService {
                 prepared_custom_fields.as_ref().map(|(_, schema)| schema),
             )
             .await?;
+        if let Some(fence) = flex_fence {
+            fence.verify_before_commit(&txn).await?;
+        }
         record_product_operation_result(&result);
         txn.commit().await?;
         info!(product_id = %product_id, "Product updated successfully");

@@ -1590,6 +1590,68 @@ async fn exercise_embedded_flex_order_commands(db: sea_orm::DatabaseConnection) 
     assert_eq!(unadmitted, serde_json::json!({"delivery_note":"careful"}));
     txn.rollback().await.unwrap();
 
+    if db.get_database_backend() == DbBackend::Postgres {
+        let schema_tx = db.begin().await.unwrap();
+        let blocker: i32 = schema_tx
+            .query_one_raw(Statement::from_string(
+                DbBackend::Postgres,
+                "SELECT pg_backend_pid() AS pid",
+            ))
+            .await
+            .unwrap()
+            .unwrap()
+            .try_get("", "pid")
+            .unwrap();
+        schema_tx
+            .execute_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "UPDATE order_field_definitions SET position = position + 1 WHERE tenant_id = $1",
+                [tenant_id.into()],
+            ))
+            .await
+            .unwrap();
+        let peer = db.clone();
+        let id = created.id;
+        let pending = tokio::spawn(async move {
+            let tx = peer.begin().await.unwrap();
+            let port = flex::in_process_attached_values_transaction_port(
+                flex_ports::FlexDonorRegistry::owner_values([("order", "order")]).unwrap(),
+            );
+            let result = OrderService::update_flex_attached_values_in_tx(
+                &tx, port.as_ref(), tenant_id, id, "en",
+                Some(serde_json::json!({"delivery_note":"must rollback", "gift_message":"must rollback"})),
+            ).await;
+            tx.rollback().await.unwrap();
+            result
+        });
+        rustok_test_utils::db::wait_for_postgres_blocked_statement(
+            &db,
+            blocker,
+            "flex_field_definition_cache_generation WHERE id = 1 FOR SHARE",
+        )
+        .await;
+        schema_tx.commit().await.unwrap();
+        let error = pending.await.unwrap().unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("schema changed during owner write")
+        );
+        let row = order::Entity::find_by_id(created.id)
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(row.metadata["delivery_note"], "careful");
+        assert_eq!(
+            flex::load_exact_locale_values(&db, tenant_id, "order", created.id, "en")
+                .await
+                .unwrap()
+                .unwrap()["gift_message"],
+            "hello"
+        );
+    }
+
     let txn = db.begin().await.unwrap();
     assert!(matches!(
         OrderService::delete_flex_attached_values_in_tx(&txn, flex::in_process_attached_values_transaction_port(flex_ports::FlexDonorRegistry::owner_values([("order", "order")]).expect("static fixture donor declarations")).as_ref(), Uuid::new_v4(), created.id).await,

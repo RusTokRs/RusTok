@@ -153,6 +153,7 @@ async fn apply_migrations(db: &DatabaseConnection) -> TestResult<()> {
         );",
     )
     .await?;
+    flex::cache_generation::create_field_definition_cache_generation_table(&manager).await?;
     for migration in ForumModule.migrations() {
         migration.up(&manager).await?;
     }

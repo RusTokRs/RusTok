@@ -154,6 +154,81 @@ for (const snippet of ["map(rustok_accounting::in_process_document_annotations_p
 }
 expectContains("crates/modules/rustok-accounting/src/graphql.rs", ".shared_get::<SharedAccountingDocumentAnnotationsPort<DatabaseTransaction>>()", "editor attribution uses the same selected owner");
 expectContains("crates/modules/flex/src/schema_transaction.rs", "lock_field_definition_generation_in_tx(tx)", "schema port acquires the shared generation fence");
+// Historical native writers observe before schema validation and confirm on
+// their caller's transaction after owner effects. No direct shared-table SQL
+// in donor runtimes; Product also pins its standalone projection revision.
+function expectOrdered(relativePath, start, end, markers) {
+  const source = readWorkspaceFile(relativePath);
+  const first = source.indexOf(start);
+  const last = end === null ? source.length : source.indexOf(end, first + start.length);
+  if (first < 0 || last < first) {
+    failures.push(relativePath + ": missing schema fence operation " + start);
+    return;
+  }
+  const operation = source.slice(first, last);
+  let previous = -1;
+  for (const marker of markers) {
+    const next = operation.indexOf(marker, previous + 1);
+    if (next < 0) {
+      failures.push(relativePath + ": schema fence order invalid in " + start + ": " + marker);
+      return;
+    }
+    previous = next;
+  }
+}
+const orderOwner = "crates/modules/rustok-order/src/services/order.rs";
+const topicOwner = "crates/modules/rustok-forum/src/services/topic.rs";
+for (const [owner, schema, end] of [
+  [orderOwner, "load_order_custom_fields_schema", "pub fn new("],
+  [topicOwner, "load_topic_custom_fields_schema", "async fn find_topic_for_update_in_tx"],
+]) {
+  expectOrdered(owner, "async fn update_flex_attached_values_in_tx", "async fn delete_flex_attached_values_in_tx",
+    ["FieldSchemaGeneration::observe_in_tx", schema, "replace_verified_exact_locale", "verify_before_commit"]);
+  expectOrdered(owner, "async fn delete_flex_attached_values_in_tx", end,
+    ["FieldSchemaGeneration::observe_in_tx", schema, "delete_verified_all_locales", "verify_before_commit"]);
+  expectNotContains(owner, "flex_field_definition_cache_generation", "direct donor generation storage access");
+}
+expectOrdered(orderOwner, "async fn create_order_with_channel_internal", "pub async fn get_order(",
+  ["FieldSchemaGeneration::observe_in_tx", "prepare_order_custom_fields_for_create", "verify_before_commit", "txn.commit()"]);
+expectOrdered(topicOwner, "async fn create_with_audience_authorization", "async fn update_with_inline_relations",
+  ["FieldSchemaGeneration::observe_in_tx", "prepare_topic_custom_fields_for_create", "verify_before_commit", "txn.commit()"]);
+expectOrdered(topicOwner, "async fn update_with_inline_relations", "fn validate_normalized_topic_tags",
+  ["FieldSchemaGeneration::observe_in_tx", "prepare_topic_custom_fields_for_update", "verify_before_commit", "txn.commit()"]);
+const imported = "crates/modules/rustok-forum/src/services/import_write.rs";
+for (const [start, end] of [["async fn apply_prepared_tombstone_batch", "async fn apply_prepared_batch"], ["async fn apply_prepared_batch", null]]) {
+  expectOrdered(imported, start, end,
+    ["FieldSchemaGeneration::observe_in_tx", "insert_import_topic_in_tx", "verify_before_commit", "txn.commit()"]);
+}
+for (const [kind, ownerFile, start] of [
+  ["fork", "topic_fork/implementation.rs", "async fn fork_reply_branch"],
+  ["split", "topic_split.rs", "async fn split_selected_replies"],
+]) {
+  expectOrdered("crates/modules/rustok-forum/src/services/" + ownerFile, start, null,
+    ["FieldSchemaGeneration::observe_in_tx", "prepare_topic_custom_fields_for_create", "persist_topic_localized_in_tx", "verify_before_commit", "txn.commit()"]);
+  expectContains("crates/modules/rustok-forum/src/graphql/topic_" + kind + "_mutation.rs",
+    ".with_flex_runtime(runtime.flex_runtime())", "derived topic uses selected Flex runtime");
+}
+const productCommands = "crates/modules/rustok-product/src/services/catalog/commands.rs";
+for (const [start, end, prepare] of [
+  ["async fn create_product(", "async fn update_product(", "prepare_product_custom_fields_and_schema_for_create"],
+  ["async fn update_product(", "async fn publish_product(", "prepare_product_custom_fields_and_schema_for_update"],
+]) {
+  expectOrdered(productCommands, start, end, ["observe_write_in_tx", prepare, "verify_before_commit", "txn.commit()"]);
+}
+const productAttached = "crates/modules/rustok-product/src/services/catalog/attached_values.rs";
+for (const [start, end] of [
+  ["async fn update_attached_values_in_owner", "async fn delete_attached_values_in_owner"],
+  ["async fn delete_attached_values_in_owner", "struct AttachedValuesWriteError"],
+]) {
+  expectOrdered(productAttached, start, end, ["observe_write_in_tx", ".load(", "publish_product_update"]);
+}
+expectOrdered(productAttached, "async fn publish_product_update", "fn attached_values_error",
+  ["publish_in_tx", "verify_before_commit", "txn.commit()"]);
+for (const marker of ["FieldSchemaGeneration::observe_in_tx", "projected_revision_in_tx", " FOR SHARE", "verify_before_commit"]) {
+  expectContains("crates/modules/rustok-product/src/services/flex_schema_projection.rs", marker, "native/projected write fence");
+}
+expectContains("crates/modules/flex/src/attached_translation_guard.rs", "generation::lock_exclusive_in_tx(txn)", "same shared generation lock protocol");
+
 // A capability never assigns an owner or table from a built-in donor list.
 for (const file of [
   "src/entity_type.rs", "src/graphql/mod.rs", "src/attached_field_read.rs",

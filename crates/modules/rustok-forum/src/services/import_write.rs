@@ -16,6 +16,7 @@ use chrono::{DateTime, Utc};
 use rustok_api::locale::normalize_locale_code;
 use rustok_api::{Action, Resource};
 use rustok_core::events::TransactionalEventBus;
+use rustok_core::field_schema::generation::FieldSchemaGeneration;
 use rustok_core::{PermissionScope, SecurityContext};
 use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, TransactionTrait};
 use std::collections::{BTreeMap, BTreeSet};
@@ -74,6 +75,11 @@ impl ForumImportWriteService {
         }
 
         let txn = self.db.begin().await?;
+        let flex_fence = if prepared_topics.is_empty() {
+            None
+        } else {
+            Some(FieldSchemaGeneration::observe_in_tx(&txn).await?)
+        };
         ensure_target_ids_absent_in_tx(&txn, relations).await?;
 
         for index in category_order {
@@ -142,6 +148,9 @@ impl ForumImportWriteService {
         )
         .await?;
 
+        if let Some(fence) = flex_fence {
+            fence.verify_before_commit(&txn).await?;
+        }
         txn.commit().await?;
 
         Ok(ForumImportWriteResult {
@@ -392,6 +401,11 @@ impl ForumImportWriteService {
         }
 
         let txn = self.db.begin().await?;
+        let flex_fence = if prepared_topics.is_empty() {
+            None
+        } else {
+            Some(FieldSchemaGeneration::observe_in_tx(&txn).await?)
+        };
         ensure_target_ids_absent_in_tx(&txn, batch).await?;
 
         for index in category_order {
@@ -457,6 +471,9 @@ impl ForumImportWriteService {
         )
         .await?;
 
+        if let Some(fence) = flex_fence {
+            fence.verify_before_commit(&txn).await?;
+        }
         txn.commit().await?;
 
         Ok(ForumImportWriteResult {

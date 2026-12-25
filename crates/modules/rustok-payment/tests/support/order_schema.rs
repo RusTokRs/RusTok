@@ -49,6 +49,8 @@ pub async fn ensure_order_schema(db: &DatabaseConnection) {
         crate::support::create_entity_table(db, &builder, statement).await;
     }
 
+    rustok_test_utils::db::seed_sqlite_field_generation_fixture(db).await;
+
     let attached_table = sea_orm::sea_query::Table::create()
         .table(sea_orm::sea_query::Alias::new(
             "flex_attached_localized_values",

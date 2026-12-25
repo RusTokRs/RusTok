@@ -174,6 +174,26 @@ different storage profiles, not separate custom-field engines.
 | Transport | Backend uses typed FBA ports; GraphQL/REST/native SSR are adapters of admitted owner operations, not alternate business logic or backend transports. Remote service boundaries require deadline, verified response, revision and replay evidence, not implicit second transactions. |
 | Verification | Prove tenant/donor/locale isolation, mandatory-provider absence, malformed or foreign proof rejection, exact-locale vs fallback, bounded list, create/update rollback, definition race, field capacity, lifecycle cleanup, and selected native/remote profile as applicable. Include both owner and Flex checks. |
 
+The shared native schema serialization protocol lives in
+`rustok-core::field_schema::generation`, beside the shared validation primitives.
+Flex's definition mutations acquire its exclusive generation fence. Historical
+Product, Order and Topic owners take an optimistic generation observation before
+reading definitions and confirm it under a shared transaction lock immediately
+before commit, after lifecycle, policy, aggregate and outbox work. A changed
+generation rejects the whole command and requires a retry; the
+shared lock allows unrelated value writes to confirm concurrently and prevents
+a definition mutation from crossing the final commit window. SQLite uses the
+existing transaction-local no-op update serialization point. The singleton is
+a mandatory native migration prerequisite even for an empty active schema,
+not a per-resource revision. Product's standalone profile instead confirms the
+exact revision of its local versioned schema projection; this does not claim
+an atomic fence against changes in a remote Flex database. Forum Fork and Split
+use the same preparation and selected native localized participant for the new
+topic's defaults; source custom fields are not implicitly inherited. Missing
+create metadata is an empty object, not an explicitly supplied null value.
+Generic native
+participants retain their existing exclusive schema-then-owner lock protocol.
+
 This is the accepted target, not a certificate that every existing donor is
 already compliant. The [migration and conformity matrix](./implementation-plan.md#uniform-donor-conformity-queue)
 tracks each distinct gap. The [native scaffolding guide](../../../../docs/backend/module-backend-implementation.md#connecting-platform-capabilities)

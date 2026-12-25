@@ -5,6 +5,7 @@ use rustok_api::locale::normalize_locale_code;
 use rustok_api::{Action, Resource, RichTextDocument};
 use rustok_core::SecurityContext;
 use rustok_core::events::TransactionalEventBus;
+use rustok_core::field_schema::generation::FieldSchemaGeneration;
 use sea_orm::{
     ActiveModelTrait,
     ActiveValue::{NotSet, Set},
@@ -131,6 +132,7 @@ struct StoredSplitOperation {
 pub struct ForumTopicSplitService {
     db: DatabaseConnection,
     event_bus: TransactionalEventBus,
+    flex_runtime: Option<crate::ForumTopicFlexRuntime>,
     taxonomy_port: std::sync::Arc<dyn crate::ForumTaxonomyPort>,
 }
 
@@ -139,8 +141,14 @@ impl ForumTopicSplitService {
         Self {
             db,
             event_bus,
+            flex_runtime: None,
             taxonomy_port: std::sync::Arc::new(crate::NoopForumTaxonomyPort),
         }
+    }
+
+    pub fn with_flex_runtime(mut self, runtime: Option<crate::ForumTopicFlexRuntime>) -> Self {
+        self.flex_runtime = runtime;
+        self
     }
 
     pub fn with_taxonomy_port(
@@ -293,13 +301,22 @@ impl ForumTopicSplitService {
             .filter(|reply| reply.status == ReplyStatus::Approved)
             .map(|reply| reply.created_at)
             .max();
+        // A derived topic has its own custom-field defaults and does not
+        // inherit source values without an explicit authoring operation.
+        let flex_fence = FieldSchemaGeneration::observe_in_tx(&txn).await?;
+        let topic_service =
+            crate::services::topic::TopicService::new(self.db.clone(), self.event_bus.clone())
+                .with_flex_runtime(self.flex_runtime.clone());
+        let fields = topic_service
+            .prepare_topic_custom_fields_for_create(&txn, tenant_id, &prepared.locale, json!({}))
+            .await?;
         let target = forum_topic::ActiveModel {
             id: Set(prepared.target_topic_id),
             tenant_id: Set(tenant_id),
             category_id: Set(source.category_id),
             author_id: Set(Some(actor_id)),
             status: Set(TopicStatus::Open),
-            metadata: Set(json!({})),
+            metadata: Set(fields.metadata.unwrap_or_else(|| json!({}))),
             is_pinned: Set(false),
             is_locked: Set(false),
             reply_count: Set(moved_published_reply_count),
@@ -309,6 +326,19 @@ impl ForumTopicSplitService {
         }
         .insert(&txn)
         .await?;
+        if let (Some(locale), Some(values)) =
+            (fields.locale.as_deref(), fields.localized_values.as_ref())
+        {
+            topic_service
+                .persist_topic_localized_in_tx(
+                    &txn,
+                    tenant_id,
+                    prepared.target_topic_id,
+                    locale,
+                    values,
+                )
+                .await?;
+        }
         forum_topic_translation::ActiveModel {
             id: Set(Uuid::new_v4()),
             topic_id: Set(prepared.target_topic_id),
@@ -475,6 +505,7 @@ impl ForumTopicSplitService {
         )
         .await?;
 
+        flex_fence.verify_before_commit(&txn).await?;
         txn.commit().await?;
         Ok(ForumTopicSplitResult {
             operation_id: prepared.operation_id,

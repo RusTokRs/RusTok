@@ -2136,6 +2136,16 @@ async fn postgres_mounted_checkout_compensation_rolls_back_and_retries_guest_car
                 .await
                 .unwrap_or_else(|error| panic!("{}: {error}", migration.name()));
         }
+        flex::cache_generation::create_field_definition_cache_generation_table(&manager)
+            .await
+            .unwrap();
+        flex::cache_generation::create_field_definition_cache_generation_trigger(
+            &manager,
+            "order_field_definitions",
+            "flex_order_fixture_generation",
+        )
+        .await
+        .unwrap();
         // Install the mounted route's tenant fixtures and three journal tables
         // from their owner entities, like the SQLite host fixture. Run the
         // Cart-bound cases before installing the actual Order lifecycle triggers.

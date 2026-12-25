@@ -50,6 +50,9 @@ async fn setup() -> DatabaseConnection {
             .await
             .expect("taxonomy migration should apply");
     }
+    flex::cache_generation::create_field_definition_cache_generation_table(&schema)
+        .await
+        .expect("Flex generation prerequisite");
     for migration in ForumModule.migrations() {
         migration
             .up(&schema)

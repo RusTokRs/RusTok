@@ -94,6 +94,17 @@ pub async fn ensure_order_schema(db: &DatabaseConnection) {
         schema.create_table_from_entity(order_field_definitions::Entity),
     )
     .await;
+    let manager = sea_orm_migration::SchemaManager::new(db);
+    flex::cache_generation::create_field_definition_cache_generation_table(&manager)
+        .await
+        .unwrap();
+    flex::cache_generation::create_field_definition_cache_generation_trigger(
+        &manager,
+        "order_field_definitions",
+        "flex_order_test_generation",
+    )
+    .await
+    .unwrap();
     let attached_table = sea_orm::sea_query::Table::create()
         .table(sea_orm::sea_query::Alias::new(
             "flex_attached_localized_values",

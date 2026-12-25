@@ -19,6 +19,7 @@ use super::commands::find_product_for_update_in_tx;
 use super::concurrency::next_revision;
 use super::helpers::resolve_product_attached_payload;
 use crate::catalog_command_port::execute_receipted_catalog_command;
+use crate::services::flex_schema_projection::ProductFlexWriteFence;
 use crate::services::write_transaction::{
     ProductWriteTransaction, record_product_operation_result,
 };
@@ -199,6 +200,11 @@ impl CatalogService {
         let row = find_product_for_update_in_tx(&txn, tenant_id, product_id)
             .await
             .map_err(attached_values_error)?;
+        let flex_fence = self
+            .flex_schema_source
+            .observe_write_in_tx(&txn, tenant_id)
+            .await
+            .map_err(attached_values_error)?;
         let schema = self
             .flex_schema_source
             .load(&*txn, tenant_id)
@@ -248,7 +254,7 @@ impl CatalogService {
         )
         .await
         .map_err(attached_values_error)?;
-        publish_product_update(txn, tenant_id, actor_id, product_id, &resolved).await?;
+        publish_product_update(txn, tenant_id, actor_id, product_id, &resolved, flex_fence).await?;
         Ok(resolved)
     }
 
@@ -268,6 +274,11 @@ impl CatalogService {
         let row = find_product_for_update_in_tx(&txn, tenant_id, product_id)
             .await
             .map_err(attached_values_error)?;
+        let flex_fence = self
+            .flex_schema_source
+            .observe_write_in_tx(&txn, tenant_id)
+            .await
+            .map_err(attached_values_error)?;
         let schema = self
             .flex_schema_source
             .load(&*txn, tenant_id)
@@ -280,7 +291,7 @@ impl CatalogService {
         attached_localized_storage::delete_all(&*txn, tenant_id, product_id)
             .await
             .map_err(attached_values_error)?;
-        publish_product_update(txn, tenant_id, actor_id, product_id, &()).await?;
+        publish_product_update(txn, tenant_id, actor_id, product_id, &(), flex_fence).await?;
         Ok(())
     }
 }
@@ -380,6 +391,7 @@ async fn publish_product_update(
     actor_id: Option<Uuid>,
     product_id: Uuid,
     response: &impl serde::Serialize,
+    flex_fence: ProductFlexWriteFence,
 ) -> Result<(), PortError> {
     txn.publish_in_tx(
         tenant_id,
@@ -388,6 +400,10 @@ async fn publish_product_update(
     )
     .await
     .map_err(attached_values_error)?;
+    flex_fence
+        .verify_before_commit(&txn)
+        .await
+        .map_err(attached_values_error)?;
     record_product_operation_result(response);
     txn.commit().await.map_err(attached_values_error)
 }

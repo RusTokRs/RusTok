@@ -347,7 +347,7 @@ impl flex_ports::FlexAttachedValuesTransactionPort<sea_orm::DatabaseTransaction>
 #[tokio::test]
 async fn topic_resolves_localized_flex_metadata_from_attached_values() {
     let (db, event_bus, _events, tenant_id) = setup().await;
-    exercise_selected_topic_flex(db, event_bus, tenant_id).await;
+    exercise_selected_topic_flex(db, event_bus, tenant_id, None).await;
 }
 
 #[tokio::test]
@@ -369,7 +369,9 @@ async fn postgres_selected_topic_flex_rolls_back_forged_proofs() {
     .unwrap();
     let event_bus =
         TransactionalEventBus::new(Arc::new(rustok_outbox::OutboxTransport::new(db.clone())));
-    exercise_selected_topic_flex(db, event_bus, tenant_id).await;
+    let peer = context.peer().await.unwrap();
+    let observer = context.peer().await.unwrap();
+    exercise_selected_topic_flex(db, event_bus, tenant_id, Some((peer, observer))).await;
     context.cleanup().await.unwrap();
 }
 
@@ -377,6 +379,7 @@ async fn exercise_selected_topic_flex(
     db: DatabaseConnection,
     event_bus: TransactionalEventBus,
     tenant_id: Uuid,
+    postgres_peers: Option<(DatabaseConnection, DatabaseConnection)>,
 ) {
     let category_service = CategoryService::new(db.clone()).with_event_bus(event_bus.clone());
     let topic_service = TopicService::new(db.clone(), event_bus.clone())
@@ -700,6 +703,79 @@ async fn exercise_selected_topic_flex(
         serde_json::json!({"audience":"everyone", "summary":"Русская сводка"})
     );
     tx.rollback().await.unwrap();
+    if let Some((peer, observer)) = postgres_peers {
+        use sea_orm::Statement;
+        let schema_tx = db.begin().await.unwrap();
+        let blocker: i32 = schema_tx
+            .query_one_raw(Statement::from_string(
+                DbBackend::Postgres,
+                "SELECT pg_backend_pid() AS pid",
+            ))
+            .await
+            .unwrap()
+            .unwrap()
+            .try_get("", "pid")
+            .unwrap();
+        schema_tx
+            .execute_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "UPDATE topic_field_definitions SET position = position + 1 WHERE tenant_id = $1",
+                [tenant_id.into()],
+            ))
+            .await
+            .unwrap();
+        let id = topic.id;
+        let pending = tokio::spawn(async move {
+            let tx = peer.begin().await.unwrap();
+            let port = flex::in_process_attached_values_transaction_port(
+                flex_ports::FlexDonorRegistry::owner_values([("forum", "topic")]).unwrap(),
+            );
+            let result = TopicService::update_flex_attached_values_in_tx(
+                &tx,
+                port.as_ref(),
+                tenant_id,
+                id,
+                "ru",
+                Some(serde_json::json!({"audience":"must rollback", "summary":"must rollback"})),
+            )
+            .await;
+            tx.rollback().await.unwrap();
+            result
+        });
+        rustok_test_utils::db::wait_for_postgres_blocked_statement(
+            &observer,
+            blocker,
+            "flex_field_definition_cache_generation WHERE id = 1 FOR SHARE",
+        )
+        .await;
+        schema_tx.commit().await.unwrap();
+        let error = pending.await.unwrap().unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("schema changed during owner write")
+        );
+        let txn = db.begin().await.unwrap();
+        let proof = flex::in_process_attached_values_transaction_port(
+            flex_ports::FlexDonorRegistry::owner_values([("forum", "topic")]).unwrap(),
+        );
+        let result = TopicService::read_flex_attached_values_on(
+            &txn,
+            proof.as_ref(),
+            tenant_id,
+            topic.id,
+            "ru",
+            "en",
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            result,
+            serde_json::json!({"audience":"everyone", "summary":"Русская сводка"})
+        );
+        txn.rollback().await.unwrap();
+    }
 }
 
 #[tokio::test]

@@ -1,7 +1,8 @@
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::sea_orm::{ConnectionTrait, DbBackend, Statement};
 
-pub const FIELD_DEFINITION_CACHE_GENERATION_TABLE: &str = "flex_field_definition_cache_generation";
+pub const FIELD_DEFINITION_CACHE_GENERATION_TABLE: &str =
+    rustok_core::field_schema::generation::FIELD_DEFINITION_CACHE_GENERATION_TABLE;
 const FIELD_DEFINITION_CACHE_GENERATION_ID: i32 = 1;
 const POSTGRES_BUMP_FUNCTION: &str = "rustok_bump_flex_field_definition_cache_generation";
 

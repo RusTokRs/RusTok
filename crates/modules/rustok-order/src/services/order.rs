@@ -11,6 +11,7 @@ use rustok_core::field_schema::attached_values::{
     prepare_attached_values_update_from_values, prepare_donor_attached_values_create,
     split_donor_metadata,
 };
+use rustok_core::field_schema::generation::FieldSchemaGeneration;
 use sea_orm::{
     AccessMode, ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseBackend,
     DatabaseConnection, DatabaseTransaction, EntityTrait, IsolationLevel, PaginatorTrait,
@@ -339,6 +340,9 @@ impl OrderService {
                 OrderError::OrderNotFound(_) => FlexError::NotFound(order_id),
                 error => FlexError::Database(error.to_string()),
             })?;
+        let flex_fence = FieldSchemaGeneration::observe_in_tx(txn)
+            .await
+            .map_err(|error| FlexError::Database(error.to_string()))?;
         let schema = load_order_custom_fields_schema(txn, tenant_id)
             .await
             .map_err(|error| FlexError::Database(error.to_string()))?;
@@ -380,6 +384,10 @@ impl OrderService {
                 .await
                 .map_err(|error| FlexError::Database(error.to_string()))?;
         }
+        flex_fence
+            .verify_before_commit(txn)
+            .await
+            .map_err(|error| FlexError::Database(error.to_string()))?;
         Ok(())
     }
 
@@ -399,6 +407,9 @@ impl OrderService {
                 OrderError::OrderNotFound(_) => FlexError::NotFound(order_id),
                 error => FlexError::Database(error.to_string()),
             })?;
+        let flex_fence = FieldSchemaGeneration::observe_in_tx(txn)
+            .await
+            .map_err(|error| FlexError::Database(error.to_string()))?;
         let schema = load_order_custom_fields_schema(txn, tenant_id)
             .await
             .map_err(|error| FlexError::Database(error.to_string()))?;
@@ -416,6 +427,10 @@ impl OrderService {
             entity_id: order_id,
         };
         delete_verified_all_locales(port, txn, &scope)
+            .await
+            .map_err(|error| FlexError::Database(error.to_string()))?;
+        flex_fence
+            .verify_before_commit(txn)
             .await
             .map_err(|error| FlexError::Database(error.to_string()))?;
         Ok(())
@@ -646,6 +661,7 @@ impl OrderService {
         let txn = self.db.begin().await?;
         let preferred_locale = Self::preferred_order_locale_from_metadata(&input.metadata)
             .unwrap_or(load_tenant_default_locale(&txn, tenant_id).await?);
+        let flex_fence = FieldSchemaGeneration::observe_in_tx(&txn).await?;
         let prepared_custom_fields = self
             .prepare_order_custom_fields_for_create(
                 &txn,
@@ -831,6 +847,7 @@ impl OrderService {
         let response = self
             .get_order_response_in_tx(&txn, tenant_id, order_id, preferred_locale.as_str(), None)
             .await?;
+        flex_fence.verify_before_commit(&txn).await?;
         txn.commit().await?;
         Ok(response)
     }

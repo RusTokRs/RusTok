@@ -151,6 +151,12 @@ pub(crate) async fn ensure_conversion_schema(db: &DatabaseConnection) {
             .await
             .expect("blog migration should apply");
     }
+    // This isolated SQLite fixture has no Flex migration dependency.
+    let generation = rustok_core::field_schema::generation::FIELD_DEFINITION_CACHE_GENERATION_TABLE;
+    db.execute_unprepared(&format!(
+        "CREATE TABLE IF NOT EXISTS {generation} (id INTEGER PRIMARY KEY, generation BIGINT NOT NULL, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+         INSERT INTO {generation} (id, generation) VALUES (1, 0) ON CONFLICT(id) DO NOTHING"
+    )).await.expect("initialize detached native Flex generation");
     for migration in ForumModule.migrations() {
         migration
             .up(&manager)

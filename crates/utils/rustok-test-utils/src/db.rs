@@ -9,6 +9,37 @@ use sea_orm::{
 use std::time::Duration;
 use uuid::Uuid;
 
+/// Witness a real PostgreSQL lock wait on a specific statement and blocker.
+pub async fn wait_for_postgres_blocked_statement(
+    observer: &DatabaseConnection,
+    blocker: i32,
+    statement_fragment: &str,
+) {
+    assert_eq!(observer.get_database_backend(), DbBackend::Postgres);
+    tokio::time::timeout(Duration::from_secs(8), async {
+        loop {
+            let row = observer.query_one_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid)) AND strpos(query, $2) > 0) AS blocked",
+                [blocker.into(), statement_fragment.into()],
+            )).await.unwrap().unwrap();
+            if row.try_get::<bool>("", "blocked").unwrap() { break; }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }).await.expect("expected PostgreSQL statement lock wait must be witnessed");
+}
+
+/// Minimal native prerequisite for a detached SQLite test harness without a
+/// Flex migration dependency. Use the real Flex migrations when available.
+pub async fn seed_sqlite_field_generation_fixture(db: &DatabaseConnection) {
+    assert_eq!(db.get_database_backend(), DbBackend::Sqlite);
+    let table = rustok_core::field_schema::generation::FIELD_DEFINITION_CACHE_GENERATION_TABLE;
+    db.execute_unprepared(&format!(
+        "CREATE TABLE IF NOT EXISTS {table} (id INTEGER PRIMARY KEY, generation BIGINT NOT NULL, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+         INSERT INTO {table} (id, generation) VALUES (1, 0) ON CONFLICT(id) DO NOTHING"
+    )).await.expect("seed detached native Flex generation fixture");
+}
+
 /// Sets up an in-memory SQLite database for testing.
 ///
 /// This creates a fresh SQLite database in memory.
