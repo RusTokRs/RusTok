@@ -93,6 +93,10 @@ pub(crate) fn ast_status(failures: &[AstParseFailure]) -> impl Iterator<Item = S
 
 type GroupKey<'a> = (&'a str, Severity, &'a str);
 
+fn group_key(finding: &Finding) -> GroupKey<'static> {
+    (finding.pattern_id, finding.severity, finding.rule_name)
+}
+
 const TEXT_GROUP_EXAMPLES: usize = 10;
 
 #[derive(Default)]
@@ -105,7 +109,7 @@ fn groups(findings: &[Finding], example_limit: usize) -> BTreeMap<GroupKey<'_>, 
     let mut result = BTreeMap::<_, FindingGroup<'_>>::new();
     for finding in findings {
         let group = result
-            .entry((finding.pattern_id, finding.severity, finding.rule_name))
+            .entry(group_key(finding))
             .or_default();
         group.count += 1;
         if group.examples.len() < example_limit {
@@ -367,6 +371,19 @@ fn markdown_snippet(value: &str) -> Cow<'_, str> {
     markdown_cell(value[..end].trim())
 }
 
+// Markdown displays every finding. A single borrowed index avoids
+// separate allocations per pattern while preserving exact group order
+// and the input order of findings within each group.
+fn markdown_index(findings: &[Finding]) -> io::Result<Vec<&Finding>> {
+    let mut index = Vec::new();
+    index
+        .try_reserve_exact(findings.len())
+        .map_err(io::Error::other)?;
+    index.extend(findings.iter());
+    index.sort_by_key(|finding| group_key(finding));
+    Ok(index)
+}
+
 pub(crate) fn markdown(
     findings: &[Finding],
     scanned: usize,
@@ -375,6 +392,7 @@ pub(crate) fn markdown(
     ast_failures: &[AstParseFailure],
     output: &mut impl Write,
 ) -> io::Result<()> {
+    let index = markdown_index(findings)?;
     let high = findings
         .iter()
         .filter(|finding| finding.confidence == Confidence::High)
@@ -419,20 +437,21 @@ pub(crate) fn markdown(
         )?;
     }
     writeln!(output, "\n## Discovered Findings by Pattern\n")?;
-    for ((pattern, impact, name), group) in groups(findings, usize::MAX) {
+    for group in index.chunk_by(|a, b| group_key(a) == group_key(b)) {
+        let (pattern, impact, name) = group_key(group[0]);
         writeln!(
             output,
             "### `[{}]` {pattern}: {} ({} occurrence(s))\n",
             severity(impact),
             name,
-            group.count
+            group.len()
         )?;
         writeln!(
             output,
             "| File | Line | Column | Confidence | Evidence | Snippet | Diagnostic | Recommendation |"
         )?;
         writeln!(output, "|---|---|---|---|---|---|---|---|")?;
-        for finding in group.examples {
+        for finding in group {
             let snippet = markdown_snippet(&finding.content);
             let message = markdown_prose(&finding.message);
             let fix = markdown_prose(finding.suggested_fix.as_deref().unwrap_or(""));
@@ -819,6 +838,51 @@ mod tests {
             assert_eq!(DiffPath("a", path).to_string(), expected);
         }
         assert_eq!(DiffPath("b", "normal.rs").to_string(), "b/normal.rs");
+    }
+
+    #[test]
+    fn markdown_index_preserves_group_order_and_original_tied_rows() {
+        let finding = |pattern_id, severity, rule_name, line| Finding {
+            pattern_id,
+            rule_name,
+            severity,
+            confidence: Confidence::High,
+            file: "source.rs".to_owned(),
+            line,
+            content: "fixture".to_owned(),
+            message: "review".to_owned(),
+            suggested_fix: None,
+            evidence: Evidence::Lexical,
+        };
+        let findings = [
+            finding("P-B", Severity::High, "B", 5),
+            finding("P-A", Severity::Medium, "Z", 3),
+            finding("P-A", Severity::High, "X", 2),
+            finding("P-A", Severity::Medium, "A", 6),
+            finding("P-A", Severity::Medium, "Z", 1),
+        ];
+        let expected: Vec<_> = groups(&findings, usize::MAX)
+            .into_values()
+            .flat_map(|group| group.examples)
+            .collect();
+        let index = markdown_index(&findings).unwrap();
+        assert_eq!(index.len(), expected.len());
+        assert_eq!(index.capacity(), findings.len());
+        for (actual, reference) in index.iter().zip(expected) {
+            assert!(std::ptr::eq(*actual, reference));
+        }
+
+        let mut output = Vec::new();
+        markdown(&findings, 1, "fixture", None, &[], &mut output).unwrap();
+        let text = String::from_utf8(output).unwrap();
+        let locations: Vec<_> = text
+            .lines()
+            .filter_map(|line| line.strip_prefix("| `source.rs:"))
+            .map(|location| location.split_once('`').unwrap().0)
+            .collect();
+        assert_eq!(locations, ["2", "6", "3", "1", "5"]);
+        assert!(text.contains("P-A: Z (2 occurrence(s))"));
+        assert!(markdown_index(&[]).unwrap().is_empty());
     }
 
     #[test]
