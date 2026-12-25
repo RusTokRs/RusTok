@@ -6360,6 +6360,29 @@ Ruleset Contract passed; automatic workspace formatting was cancelled.
 A fresh full acceptance is still outstanding. No other module, general
 workspace build or external analyzer was initiated.
 
+### D09: align CLI assertion with the existing baseline admission contract — 2026-12-25
+
+The approved third [Doctor Acceptance run 51832987155](https://github.com/RusTokRs/RusTok/actions/runs/51832987155)
+(job 160245917301) on `3909171aca7f7e25378df740676a7b0c0fba6073`
+passed scoped formatting, strict Clippy and the full library suite:
+435 passed / 0 failed / 5 ignored. CLI returned 199 passed / 1 failed /
+1 ignored. The failing test expected the obsolete diagnostic
+"requires hygiene with --diff REF or --changed"; the actual fixed
+diagnostic includes both hygiene and security, consistent with the
+documented selection contract. Exit status remained 2 and stdout empty.
+Remaining integration targets, selected corpus, PR-base and catalog
+checks were not reached.
+
+Correction `af4e59f3b99913d7bf8e98ea60b11203884b5004` changes only the two stale expected diagnostic
+strings and checks empty stdout; no CLI behavior or scanner rule changes.
+[Doctor Focused Tests run 51833381051](https://github.com/RusTokRs/RusTok/actions/runs/51833381051)
+(job 160247136776) passed scoped formatting and exactly
+`only_new_requires_a_git_base_and_rejects_unpaired_compiler_diagnostics`
+(1 passed / 0 failed, about 11 seconds including compilation).
+Automatic workspace formatting failed while Doctor formatting passed;
+Repository Ruleset Contract was cancelled. Full acceptance remains
+outstanding. No general workspace build or other module changes.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.
