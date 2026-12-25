@@ -5106,6 +5106,36 @@ checks at last inspection: Rust Formatting: success; Repository Ruleset Contract
 Concurrent owner changes were retained. No full package/workspace
 tests, Clippy, local build or external analyzer was manually initiated.
 
+### D09: share validated catalog inventory counts — 2026-12-25
+
+Input main `5b260de2ccc4cded64686bd4823ba2d557c607d3`.
+Both coverage projections validate the same documented IDs and active
+registry. Previously the classified coverage projection materialized a
+full ordinary coverage report solely to read its counts. Separate
+inventory validation from report construction. Calculate source and
+compiler totals from validated distinct registry entries, and owner
+review from the remaining documented inventory; release catalog text
+before constructing the classified report. Ordinary coverage still
+materializes its complete ordered pattern mapping. Preserve duplicate
+registry and missing-documentation errors, counts, classifications
+and JSON schemas. No scanner rules, profiles or gates are changed;
+no measured RSS or throughput improvement is claimed.
+
+**Verification:** [Doctor Focused Tests run 51781868947](https://github.com/RusTokRs/RusTok/actions/runs/51781868947)
+(job 160082943738) on `3bb8be500df8af063afc57d81bc01dfa728c429e`
+tested the change from `89ec3438452940158878c919ac01f7ffe845f449`
+after a test-formatting correction. Doctor fmt and exactly three tests
+passed with zero failures:
+`catalog::tests::validated_inventory_counts_match_ordinary_report_and_reject_missing_rules`,
+`coverage_reports_the_repository_catalog_and_detects_missing_documentation`,
+and `security_coverage_reconciles_every_rule_with_family_and_full_catalog`.
+The unit fixture checks complete registry coverage, duplicate documented
+entries, owner-review counting and missing-rule rejection. Both
+repository CLI coverage controls preserve reconciliation. Test commands
+took about 20 seconds including compilation. Repository Ruleset Contract
+and automatic Rust Formatting passed. No full package/workspace tests,
+Clippy, local build or external analyzer was manually initiated.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.
