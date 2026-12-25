@@ -4656,6 +4656,35 @@ compilation. Repository Ruleset Contract and automatic Rust Formatting
 passed. No full package/workspace tests, Clippy, local build or external
 analyzer ran.
 
+### D07.10/D09: recognize contiguous catalog tables — 2026-12-25
+
+Input main `615b357d64d68865cbbc32ab7ec2ffb82bc4478c`.
+The catalog's rule-summary table had a blank separating sixteen further
+pipe-formatted rows from its header. Restore the contiguous table by
+removing that blank, preserving every row and its review guidance.
+Coverage now requires the repository's explicit outer-pipe convention,
+a header followed by a matching delimiter row, and contiguous table
+rows. Detached rows and fenced examples cannot establish documented
+coverage; complete heading and cell IDs retain their existing semantics.
+This is intentionally not a general Markdown parser. Static before/after
+comparison preserves all 867 distinct IDs in the input catalog.
+
+**Verification:** Initial [run 51750008922](https://github.com/RusTokRs/RusTok/actions/runs/51750008922)
+on `fcd866caa0dcf6cd476aaf527655625738b625b9` stopped at formatting
+(one method chain needed wrapping). After the formatting-only correction,
+[run 51750221337](https://github.com/RusTokRs/RusTok/actions/runs/51750221337)
+(job 159981178131) on `3f8f4ad74a7ec8f4f1bb75ee630db70c54196f67`
+passed Doctor formatting and exactly three tests with zero failures:
+`catalog::tests::catalog_entries_require_complete_pattern_ids`,
+`catalog::tests::catalog_table_entries_require_contiguous_header_and_delimiter`,
+and `coverage_reports_the_repository_catalog_and_detects_missing_documentation`.
+The tests cover matching delimiters, detached rows, prose boundaries,
+complete IDs and coverage rejection until an actual table documents
+a missing rule. The test commands took about 19 seconds including
+compilation. Repository Ruleset Contract and automatic Rust Formatting
+passed. No full package/workspace tests, Clippy, local build or external
+analyzer ran.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.
