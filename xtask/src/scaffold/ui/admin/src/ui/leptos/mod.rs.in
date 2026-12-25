@@ -1,4 +1,5 @@
 mod editor;
+__ADMIN_JOURNAL_UI_MOD__
 mod list_filters;
 mod records;
 mod settings;

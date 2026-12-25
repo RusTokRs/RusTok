@@ -32,6 +32,7 @@ cargo xtask module validate <slug>
 cargo xtask module test <slug> [--test <target>] [--dry-run [--resolve-cargo-graph]]
 cargo xtask module test <slug> --profile <unit|integration|database> --case <exact-test> [--dry-run [--resolve-cargo-graph]]
 cargo xtask module test auth --profile browser --client leptos-admin --case core_admin_login [--dry-run]
+cargo xtask module test auth --profile browser --client next-admin --case core_admin_session_recovery [--dry-run]
 cargo xtask doctor hygiene --crate <slug>
 cargo xtask doctor hotspots --all --top 20
 cargo xtask install-dev --create-db
@@ -66,14 +67,20 @@ enabled feature variants, elapsed resolution time and additional owners from
 the selected project. It refuses unexpected platform host/Distribution
 packages and never runs the planned checks or tests. Cargo tree is not the
 actual compiler/linker artifact graph.
-The explicit Browser profile currently accepts one reviewed case:
-`auth --profile browser --client leptos-admin --case core_admin_login`.
-Dry-run derives the exact Core fixture with one embedded Admin and no
-Storefront, the native selection roots, the exact Chromium test and required
-disposable host inputs. The [browser workflow](../.github/workflows/xtask-browser-profile.yml)
-prepares the PostgreSQL fixture, migrations, Leptos assets and one loopback
-host; the CLI refuses to run without explicit fixture credentials and verifies
-exactly one passing, unskipped browser case. It is not a platform deployment.
+The explicit Browser profile accepts two reviewed Core client/case pairs:
+`auth --profile browser --client leptos-admin --case core_admin_login` and
+`auth --profile browser --client next-admin --case core_admin_session_recovery`.
+Dry-run derives the same required-owner backend fixture, the native feature
+roots, exact Chromium test and required disposable host inputs. The embedded
+Leptos case includes Admin assets; the external Next case omits embedded
+Admin and Storefront, and the existing auth runner starts its own loopback
+Next Admin (3517) and session fault proxy (3516) against the prepared backend
+(5150). Set `RUSTOK_XTASK_BROWSER_BASE_URL` to the exact selected browser
+origin, `RUSTOK_XTASK_BROWSER_DISPOSABLE=1`, and both fixture credential
+variables named by the plan. The [browser workflow](../.github/workflows/xtask-browser-profile.yml)
+prepares each isolated PostgreSQL database and one monolith; each invocation
+verifies exactly one passing, unskipped case. No platform deployment or
+production Next.js bundle is inferred from these fixtures.
 The Platform execution profile remains open.
 The existing smoke command and registry diagnostic keep their existing behavior.
 

@@ -1,0 +1,208 @@
+use leptos::prelude::*;
+use rustok_auth_ui::{core::tenant_id_from_access_token, ui::leptos::hooks::use_auth};
+use uuid::Uuid;
+
+use crate::{
+    core::editor::{Editor, Operation},
+    model::{Record, RequestFailure},
+    transport::journal::{self, JournalError, Pending, SessionStorage, WriteScope},
+};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Stamp {
+    scope: WriteScope,
+    generation: u64,
+}
+
+#[derive(Clone)]
+struct Slot {
+    stamp: Stamp,
+    target: Option<Uuid>,
+    pending: Option<Pending>,
+}
+
+#[derive(Clone)]
+pub(super) struct Dispatch {
+    pub operation: Operation,
+    pub pending: Option<Pending>,
+    resumed: bool,
+    stamp: Option<Stamp>,
+    target: Option<Uuid>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct JournalUi {
+    scope: Memo<Option<Stamp>>,
+    target: Memo<Option<Uuid>>,
+    slot: RwSignal<Option<Slot>>,
+}
+
+impl JournalUi {
+    pub fn new(selected: Option<Uuid>, editor: RwSignal<Editor>) -> Self {
+        let auth = use_auth();
+        // Parse only the already verified host projection. The token is never
+        // stored; the server authenticates the request independently.
+        let scope = Memo::new(move |_| {
+            let lifecycle = auth.client_scope();
+            if !lifecycle.is_ready() {
+                return None;
+            }
+            let actor = auth.user().get()?.id;
+            let tenant = tenant_id_from_access_token(&auth.get_token()?)?;
+            Some(Stamp {
+                scope: WriteScope::new(&actor, &tenant)?,
+                generation: lifecycle.generation,
+            })
+        });
+        let target = Memo::new(move |_| {
+            editor
+                .with(|editor| editor.record.as_ref().map(|record| record.id))
+                .or(selected)
+        });
+        let slot = RwSignal::new(None::<Slot>);
+        Effect::new(move |_| {
+            let stamp = scope.get();
+            let target = target.get();
+            // There is no browser storage at SSR time. Hydration opens it
+            // only after the actor/tenant projection has been verified.
+            slot.set(stamp.and_then(|stamp| {
+                journal::load(&SessionStorage, stamp.scope, target)
+                    .ok()
+                    .map(|pending| Slot {
+                        stamp,
+                        target,
+                        pending,
+                    })
+            }));
+        });
+        Self {
+            scope,
+            target,
+            slot,
+        }
+    }
+
+    fn active_slot(self) -> Option<Slot> {
+        let stamp = self.scope.get()?;
+        let target = self.target.get();
+        self.slot
+            .get()
+            .filter(|slot| slot.stamp == stamp && slot.target == target)
+    }
+
+    pub fn available(self) -> bool {
+        self.active_slot().is_some()
+    }
+
+    pub fn pending(self) -> Option<Pending> {
+        self.active_slot()?.pending
+    }
+
+    pub fn blocked(self) -> bool {
+        self.active_slot().is_none_or(|slot| slot.pending.is_some())
+    }
+
+    pub fn dispatch(self, operation: Operation) -> Result<Dispatch, JournalError> {
+        if !operation.is_write() {
+            return Ok(Dispatch {
+                pending: None,
+                resumed: false,
+                operation,
+                stamp: self.scope.get_untracked(),
+                target: self.target.get_untracked(),
+            });
+        }
+        let mut slot = untrack(|| self.active_slot()).ok_or(JournalError::Unavailable)?;
+        if slot.pending.is_some() {
+            return Err(JournalError::Changed);
+        }
+        let pending = match journal::prepare(
+            &SessionStorage,
+            slot.stamp.scope,
+            slot.target,
+            operation.clone(),
+            Uuid::new_v4(),
+        ) {
+            Ok(pending) => pending,
+            Err(error) => {
+                self.slot.set(None);
+                return Err(error);
+            }
+        };
+        slot.pending = Some(pending.clone());
+        let request = Dispatch {
+            operation,
+            pending: Some(pending),
+            resumed: false,
+            stamp: Some(slot.stamp),
+            target: slot.target,
+        };
+        self.slot.set(Some(slot));
+        Ok(request)
+    }
+
+    pub fn resume(self) -> Result<Dispatch, JournalError> {
+        let slot = untrack(|| self.active_slot()).ok_or(JournalError::Unavailable)?;
+        let pending = slot.pending.ok_or(JournalError::Changed)?;
+        if let Err(error) = journal::verify(&SessionStorage, &pending) {
+            self.slot.set(None);
+            return Err(error);
+        }
+        Ok(Dispatch {
+            operation: pending.operation.clone(),
+            pending: Some(pending),
+            resumed: true,
+            stamp: Some(slot.stamp),
+            target: slot.target,
+        })
+    }
+
+    // Never apply an old response to a replacement document or identity.
+    pub fn current(self, request: &Dispatch) -> bool {
+        self.scope.try_get_untracked() == Some(request.stamp)
+            && self.target.try_get_untracked() == Some(request.target)
+    }
+
+    pub fn settle(
+        self,
+        request: &Dispatch,
+        result: &Result<Record, RequestFailure>,
+    ) -> Result<(), JournalError> {
+        if let Some(pending) = &request.pending {
+            let mut slot = untrack(|| self.active_slot()).ok_or(JournalError::Unavailable)?;
+            if slot.pending.as_ref() != Some(pending) {
+                self.slot.set(None);
+                return Err(JournalError::Changed);
+            }
+            match journal::settle(&SessionStorage, pending, request.resumed, result) {
+                Ok(true) => {
+                    slot.pending = None;
+                    self.slot.set(Some(slot));
+                }
+                Ok(false) => {
+                    // Keep an invalid success projection from unlocking UI.
+                    if result.is_ok() {
+                        return Err(JournalError::Invalid);
+                    }
+                }
+                Err(error) => {
+                    self.slot.set(None);
+                    return Err(error);
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+pub(super) fn pending_description(pending: &Pending) -> String {
+    match &pending.operation {
+        Operation::Create(copy) | Operation::Save { copy, .. } => {
+            format!("{}: {}", copy.locale, copy.title)
+        }
+        Operation::Publication {
+            locale, revision, ..
+        } => format!("{locale} · {revision}"),
+        Operation::Load { .. } => String::new(),
+    }
+}

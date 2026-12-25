@@ -149,14 +149,19 @@ mod tests {
             .await
             .unwrap();
         let setup = transaction(&db, &schema).await;
-        setup.execute_unprepared(
-            "CREATE TABLE module_artifact_activation_locks (
+        setup
+            .execute_unprepared(
+                "CREATE TABLE module_artifact_activation_locks (
                 scope_kind TEXT NOT NULL, scope_tenant_key TEXT NOT NULL, slug TEXT NOT NULL,
                 PRIMARY KEY (scope_kind, scope_tenant_key, slug));
              CREATE TABLE registry_module_releases (
                 id TEXT PRIMARY KEY, slug TEXT NOT NULL, version TEXT NOT NULL,
-                status TEXT NOT NULL, checksum_sha256 TEXT, metadata TEXT, UNIQUE (slug, version));"
-        ).await.unwrap();
+                status TEXT NOT NULL, checksum_sha256 TEXT, metadata TEXT, UNIQUE (slug, version));
+             CREATE TABLE registry_module_release_artifacts (
+                release_id TEXT PRIMARY KEY, artifact JSON NOT NULL);",
+            )
+            .await
+            .unwrap();
         super::super::m20261127_000096_registry_release_authority::Migration
             .up(&SchemaManager::new(&setup))
             .await

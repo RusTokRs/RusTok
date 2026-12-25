@@ -1726,10 +1726,15 @@ rollback without relying on workspace source composition.
   both Admins to the same authenticated owner transport. Finalization locks
   operator authority and checks the deadline before hold release commits.
 - [ ] Deliver platform-wide and private authenticated registry initial
-  admission. Live mounted
-  OCI/verifier/RBAC/CAS and wider PostgreSQL lock/race evidence remain open.
-  Prove observed activation before claiming production readiness. Real
-  authenticated browser/worker/storage end-to-end proof remains pending.
+  admission. The 2026-12-25 expanded verification on `ccb5204c17` exercised
+  71 PostgreSQL owner/integration cases (including real migration and lock
+  races) and a real disposable HTTPS OCI registry publication/digest-readback
+  round-trip with strict certificate verification. These are meaningful
+  component and owner proofs, not mounted production OCI/verifier/RBAC/CAS
+  composition or observed stock activation. Authenticated registry, worker,
+  browser, storage and real traffic/recovery end-to-end proof remain pending.
+  See the [Modules implementation plan](../../crates/modules/rustok-modules/docs/implementation-plan.md)
+  for the exact scoped regression evidence and fixture repairs.
 - [x] Revalidate the exact admitted graph before plain/governed activation and
   both direct and operation-selected rollback. Acquire the active composition
   fence and the root/closure slug fences in canonical order; re-read target

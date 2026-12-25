@@ -46,6 +46,8 @@ record-uncertain = The write could not be confirmed. Check the saved record or t
 record-load-failed = Could not load the record.
 record-unexpected-response = The response did not match this record or language.
 
+__ADMIN_JOURNAL_MESSAGES_EN__
+
 settings-heading = Settings
 settings-loading = Loading settings
 settings-records = Records

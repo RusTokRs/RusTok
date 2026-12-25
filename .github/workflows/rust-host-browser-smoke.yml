@@ -14,12 +14,16 @@ on:
         description: Run only the reviewed Core embedded Admin authentication case
         type: boolean
         default: false
+      core_next_admin_auth:
+        description: Run only the reviewed Core external Next Admin session-recovery case
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ inputs.core_admin_auth && 'core-admin-auth' || inputs.tenant_only && 'tenant-isolation' || 'rust-host-browser-smoke' }}-${{ github.event_name }}-${{ github.head_ref || github.ref_name }}
+  group: ${{ inputs.core_next_admin_auth && 'core-next-admin-auth' || inputs.core_admin_auth && 'core-admin-auth' || inputs.tenant_only && 'tenant-isolation' || 'rust-host-browser-smoke' }}-${{ github.event_name }}-${{ github.head_ref || github.ref_name }}
   cancel-in-progress: true
 
 env:
@@ -33,7 +37,7 @@ env:
 
 jobs:
   embedded-hosts:
-    name: ${{ inputs.core_admin_auth && 'Core embedded Admin authentication' || 'Embedded admin and storefront' }}
+    name: ${{ inputs.core_next_admin_auth && 'Core external Next Admin session recovery' || inputs.core_admin_auth && 'Core embedded Admin authentication' || 'Embedded admin and storefront' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     services:
@@ -80,26 +84,45 @@ jobs:
           rustc --version --verbose
 
       - name: Prepare the reviewed Core Admin browser snapshot
-        if: ${{ inputs.core_admin_auth }}
+        if: ${{ inputs.core_admin_auth || inputs.core_next_admin_auth }}
         env:
           TENANT_ONLY: ${{ inputs.tenant_only }}
+          CORE_ADMIN_AUTH: ${{ inputs.core_admin_auth }}
+          CORE_NEXT_ADMIN_AUTH: ${{ inputs.core_next_admin_auth }}
         run: |
           set -euo pipefail
-          if [[ "$TENANT_ONLY" == true ]]; then
-            echo "Core Admin authentication and two-replica Tenant fixtures are distinct" >&2
+          if [[ "$TENANT_ONLY" == true || ( "$CORE_ADMIN_AUTH" == true && "$CORE_NEXT_ADMIN_AUTH" == true ) ]]; then
+            echo "Select exactly one reviewed Core Admin or two-replica Tenant fixture" >&2
             exit 1
           fi
-          cargo run --quiet --locked -p xtask -- module test auth --profile browser --client leptos-admin --case core_admin_login --dry-run > "$RUNNER_TEMP/core-admin-plan.json"
+          if [[ "$CORE_NEXT_ADMIN_AUTH" == true ]]; then
+            client=next-admin
+            case_name=core_admin_session_recovery
+          else
+            client=leptos-admin
+            case_name=core_admin_login
+          fi
+          cargo run --quiet --locked -p xtask -- module test auth --profile browser --client "$client" --case "$case_name" --dry-run > "$RUNNER_TEMP/core-admin-plan.json"
           python3 - <<'PY'
           import json, os, tomllib
           from pathlib import Path
           root = Path(os.environ["RUNNER_TEMP"])
           plan = json.loads((root / "core-admin-plan.json").read_text())
           manifest = tomllib.loads(plan["host_manifest_toml"])
-          assert plan["client"] == "leptos-admin" and len(manifest["modules"]) == 13
+          assert len(manifest["modules"]) == 13
           assert all(spec["required"] for spec in manifest["modules"].values())
-          assert manifest["build"]["server"] == {"embed_admin": True, "embed_storefront": False}
           assert "storefront" not in manifest["build"]
+          assert plan["backend_url"] == "http://127.0.0.1:5150"
+          if os.environ["CORE_NEXT_ADMIN_AUTH"] == "true":
+              assert plan["client"] == "next-admin"
+              assert plan["base_url"] == "http://127.0.0.1:3517"
+              assert plan["runner_starts_client"] is True
+              assert manifest["build"]["server"] == {"embed_admin": False, "embed_storefront": False}
+              assert manifest["build"]["admin"]["stack"] == "next" and not plan["admin_feature_roots"]
+          else:
+              assert plan["client"] == "leptos-admin"
+              assert plan["runner_starts_client"] is False
+              assert manifest["build"]["server"] == {"embed_admin": True, "embed_storefront": False}
           (root / "rustok-core-admin.toml").write_text(plan["host_manifest_toml"])
           PY
           printf 'RUSTOK_MODULES_MANIFEST=%s\n' "$RUNNER_TEMP/rustok-core-admin.toml" >> "$GITHUB_ENV"
@@ -121,6 +144,7 @@ jobs:
       - name: Resolve exact host and migration composition
         env:
           CORE_ADMIN_AUTH: ${{ inputs.core_admin_auth }}
+          CORE_NEXT_ADMIN_AUTH: ${{ inputs.core_next_admin_auth }}
         run: |
           set -euo pipefail
           repo_root="$GITHUB_WORKSPACE"
@@ -135,6 +159,16 @@ jobs:
           plan = json.loads((Path(os.environ["RUNNER_TEMP"]) / "core-admin-plan.json").read_text())
           assert os.environ["ACTUAL_SERVER_FEATURES"].split(",") == plan["server_feature_roots"]
           assert os.environ["ACTUAL_ADMIN_FEATURES"].split(",") == plan["admin_feature_roots"]
+          PY
+          elif [[ "$CORE_NEXT_ADMIN_AUTH" == true ]]; then
+            ACTUAL_SERVER_FEATURES="$server_features" python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          plan = json.loads((Path(os.environ["RUNNER_TEMP"]) / "core-admin-plan.json").read_text())
+          actual = os.environ["ACTUAL_SERVER_FEATURES"].split(",")
+          assert actual == plan["server_feature_roots"]
+          assert "embed-admin" not in actual and "embed-storefront" not in actual
+          assert not plan["admin_feature_roots"]
           PY
           fi
           # Cargo colors the repeated-node (*) suffix when CARGO_TERM_COLOR=always.
@@ -164,6 +198,7 @@ jobs:
             --features "$RUSTOK_BROWSER_MIGRATION_FEATURES" --bin rustok-migrate -- status
 
       - name: Build embedded admin assets
+        if: ${{ !inputs.core_next_admin_auth }}
         run: >-
           bash scripts/build/build-embedded-admin.sh
           --tool-root "$GITHUB_WORKSPACE/.tools/trunk-0.21.14"
@@ -262,7 +297,7 @@ jobs:
           fi
 
       - name: Run Chromium smoke
-        if: ${{ !inputs.tenant_only && !inputs.core_admin_auth }}
+        if: ${{ !inputs.tenant_only && !inputs.core_admin_auth && !inputs.core_next_admin_auth }}
         env:
           RUSTOK_BROWSER_BASE_URL: http://127.0.0.1:5150
           RUSTOK_BROWSER_TENANT_SLUG: default
@@ -281,6 +316,18 @@ jobs:
           export RUSTOK_XTASK_BROWSER_PASSWORD="$SUPERADMIN_PASSWORD"
           cargo run --quiet --locked -p xtask -- module test auth --profile browser --client leptos-admin --case core_admin_login | tee "$RUNNER_TEMP/core-admin-auth.log"
           grep -Fxq 'Browser profile: 1 passed; 0 failed; 0 skipped' "$RUNNER_TEMP/core-admin-auth.log"
+
+      - name: Run exactly one Core Next Admin session-recovery case
+        if: ${{ inputs.core_next_admin_auth }}
+        env:
+          RUSTOK_XTASK_BROWSER_DISPOSABLE: "1"
+          RUSTOK_XTASK_BROWSER_BASE_URL: http://127.0.0.1:3517
+        run: |
+          set -euo pipefail
+          export RUSTOK_XTASK_BROWSER_EMAIL="$SUPERADMIN_EMAIL"
+          export RUSTOK_XTASK_BROWSER_PASSWORD="$SUPERADMIN_PASSWORD"
+          cargo run --quiet --locked -p xtask -- module test auth --profile browser --client next-admin --case core_admin_session_recovery | tee "$RUNNER_TEMP/core-next-admin-auth.log"
+          grep -Fxq 'Browser profile: 1 passed; 0 failed; 0 skipped' "$RUNNER_TEMP/core-next-admin-auth.log"
 
       - name: Run Tenant isolation on two disposable replicas
         if: ${{ inputs.tenant_only }}
@@ -314,7 +361,7 @@ jobs:
         run: rm -rf "$RUNNER_TEMP/rustok-jwt"
 
       - name: Upload Rust-host browser evidence
-        if: always()
+        if: ${{ always() && !inputs.core_next_admin_auth }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: rust-host-browser-${{ github.run_id }}
@@ -323,6 +370,15 @@ jobs:
             rust-host-browser-replica.log
             apps/next-admin/playwright-report-rust-hosts
             apps/next-admin/test-results-rust-hosts
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Upload bounded Next Admin browser outcome
+        if: ${{ always() && inputs.core_next_admin_auth }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: next-admin-browser-outcome-${{ github.run_id }}
+          path: ${{ runner.temp }}/core-next-admin-auth.log
           if-no-files-found: warn
           retention-days: 14
 

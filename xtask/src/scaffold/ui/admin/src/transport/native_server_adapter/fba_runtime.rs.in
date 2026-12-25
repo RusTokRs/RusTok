@@ -5,6 +5,7 @@ use rustok_api::{
 use uuid::Uuid;
 
 use crate::model::{Order, Publication, Record, RecordFilter, RecordPage};
+use crate::transport::journal::WriteScope;
 use __OWNER__::{
     __ENTITY__View, List__ENTITY__Records, RecordOrder, RecordPublication,
     admin::{AdminGateway, AdminOperation, AdminResult},
@@ -13,6 +14,7 @@ use __OWNER__::{
 pub(super) async fn execute(
     locale: Option<String>,
     key: Option<Uuid>,
+    expected_scope: Option<WriteScope>,
     operation: impl FnOnce(String) -> Result<AdminOperation, ServerFnError>,
 ) -> Result<AdminResult, ServerFnError> {
     let auth = leptos_axum::extract::<AuthContext>()
@@ -21,7 +23,9 @@ pub(super) async fn execute(
     let tenant = leptos_axum::extract::<TenantContext>()
         .await
         .map_err(|_| unavailable())?;
-    if auth.tenant_id != tenant.id {
+    if auth.tenant_id != tenant.id
+        || expected_scope.is_some_and(|scope| scope.actor_id != auth.user_id || scope.tenant_id != tenant.id)
+    {
         return Err(ServerFnError::new(
             "PERMISSION_DENIED: Invalid admin request authority",
         ));

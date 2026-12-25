@@ -1,41 +1,246 @@
 pub(super) async fn assert_fba_receipt_replay(fixture: Fixture) {
+    use crate::core::editor::Operation;
+    use crate::model::{RecordTitle, Rejection, RequestFailure};
+    use crate::transport::journal::{self, Pending, WriteScope, tests::MemoryStorage};
+
+    fn wire_body(pending: &Pending) -> Value {
+        let mut body = match &pending.operation {
+            Operation::Create(copy) => json!({"input":copy}),
+            Operation::Save { id, revision, copy } => {
+                json!({"id":id,"expected_revision":revision,"input":copy})
+            }
+            Operation::Publication {
+                id,
+                revision,
+                published,
+                locale,
+            } => {
+                json!({"id":id,"expected_revision":revision,"locale":locale,"published":published})
+            }
+            Operation::Load { .. } => panic!("journal must not store reads"),
+        };
+        body["idempotency_key"] = json!(pending.key);
+        body["expected_scope"] = json!(pending.scope);
+        body
+    }
+    fn confirm(storage: &MemoryStorage, pending: &Pending, wire: &WireRecord) {
+        let record = crate::model::Record {
+            id: wire.id,
+            revision: wire.revision.clone(),
+            published: wire.published,
+            title: wire.title.clone(),
+            requested_locale: wire.requested_locale.clone(),
+            effective_locale: wire.effective_locale.clone(),
+            available_locales: wire.available_locales.clone(),
+        };
+        assert!(journal::settle(storage, pending, true, &Ok(record)).unwrap());
+        assert!(
+            journal::load(storage, pending.scope, pending.target)
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    let storage = MemoryStorage::default();
     let actor = auth(&fixture.tenant, Action::Create);
-    let body = json!({
-        "input": { "locale": "en", "title": "Draft" },
-        "idempotency_key": Uuid::new_v4(),
-    });
-    let first: WireRecord = fixture.checked_json("create-record", &fixture.tenant, actor.clone(), body.clone()).await;
-    let replay: WireRecord = fixture.checked_json("create-record", &fixture.tenant, actor.clone(), body.clone()).await;
-    assert_eq!(first, replay);
+    let scope = WriteScope {
+        actor_id: actor.user_id,
+        tenant_id: fixture.tenant.id,
+    };
+    let pending = journal::prepare(
+        &storage,
+        scope,
+        None,
+        Operation::Create(RecordTitle {
+            locale: "en".into(),
+            title: "Draft".into(),
+        }),
+        Uuid::new_v4(),
+    )
+    .unwrap();
+    let body = wire_body(&pending);
+    // Even a currently authorized different actor may not retarget this intent.
+    fixture
+        .checked_error(
+            "create-record",
+            &fixture.tenant,
+            Some(auth(&fixture.tenant, Action::Create)),
+            body.clone(),
+            "PERMISSION_DENIED",
+        )
+        .await;
+    let mut wrong_tenant = body.clone();
+    wrong_tenant["expected_scope"]["tenant_id"] = json!(fixture.foreign.id);
+    fixture
+        .checked_error(
+            "create-record",
+            &fixture.tenant,
+            Some(actor.clone()),
+            wrong_tenant,
+            "PERMISSION_DENIED",
+        )
+        .await;
+    let first: WireRecord = fixture
+        .checked_json(
+            "create-record",
+            &fixture.tenant,
+            actor.clone(),
+            body.clone(),
+        )
+        .await;
     assert_eq!(first.title, "Draft");
+
+    // First success is intentionally unobserved by the editor. Reconstruct
+    // the stored intent, deny the resumed request, then reauthorize it.
+    let restored = journal::load(&storage, scope, None).unwrap().unwrap();
+    assert_eq!(pending, restored);
+    let mut revoked = actor.clone();
+    revoked.permissions.clear();
+    fixture
+        .checked_error(
+            "create-record",
+            &fixture.tenant,
+            Some(revoked),
+            wire_body(&restored),
+            "PERMISSION_DENIED",
+        )
+        .await;
+    assert!(
+        !journal::settle(
+            &storage,
+            &restored,
+            true,
+            &Err(RequestFailure::Rejected(Rejection::Access))
+        )
+        .unwrap()
+    );
+    let restored = journal::load(&storage, scope, None).unwrap().unwrap();
+    let mut reauthenticated = actor.clone();
+    reauthenticated.session_id = Uuid::new_v4();
+    let replay: WireRecord = fixture
+        .checked_json(
+            "create-record",
+            &fixture.tenant,
+            reauthenticated,
+            wire_body(&restored),
+        )
+        .await;
+    assert_eq!(first, replay);
+    confirm(&storage, &restored, &replay);
     let id = first.id;
     let editor = auth(&fixture.tenant, Action::Manage);
-    let page: WirePage = fixture.checked_json("records", &fixture.tenant, editor.clone(), json!({"input":{"page":1,"order":"NEWEST_FIRST"}})).await;
+    let editor_scope = WriteScope {
+        actor_id: editor.user_id,
+        tenant_id: fixture.tenant.id,
+    };
+    let page: WirePage = fixture
+        .checked_json(
+            "records",
+            &fixture.tenant,
+            editor.clone(),
+            json!({"input":{"page":1,"order":"NEWEST_FIRST"}}),
+        )
+        .await;
     assert_eq!(page.total, 1);
     assert_eq!(page.items[0].id, id);
 
     let mut changed = body.clone();
     changed["input"]["title"] = json!("Changed intent");
-    fixture.checked_error("create-record", &fixture.tenant, Some(actor.clone()), changed, "CONFLICT").await;
-    let mut revoked = actor;
-    revoked.permissions.clear();
-    fixture.checked_error("create-record", &fixture.tenant, Some(revoked), body, "PERMISSION_DENIED").await;
+    fixture
+        .checked_error(
+            "create-record",
+            &fixture.tenant,
+            Some(actor.clone()),
+            changed,
+            "CONFLICT",
+        )
+        .await;
 
-    let edit = json!({"id":id,"expected_revision":"1","input":{"locale":"en","title":"Edited"},"idempotency_key":Uuid::new_v4()});
-    let edited: WireRecord = fixture.checked_json("save-record-title", &fixture.tenant, editor.clone(), edit.clone()).await;
-    let replay: WireRecord = fixture.checked_json("save-record-title", &fixture.tenant, editor.clone(), edit).await;
+    let edit = journal::prepare(
+        &storage,
+        editor_scope,
+        Some(id),
+        Operation::Save {
+            id,
+            revision: "1".into(),
+            copy: RecordTitle {
+                locale: "en".into(),
+                title: "Edited".into(),
+            },
+        },
+        Uuid::new_v4(),
+    )
+    .unwrap();
+    let edited: WireRecord = fixture
+        .checked_json(
+            "save-record-title",
+            &fixture.tenant,
+            editor.clone(),
+            wire_body(&edit),
+        )
+        .await;
+    let restored_edit = journal::load(&storage, editor_scope, Some(id))
+        .unwrap()
+        .unwrap();
+    let replay: WireRecord = fixture
+        .checked_json(
+            "save-record-title",
+            &fixture.tenant,
+            editor.clone(),
+            wire_body(&restored_edit),
+        )
+        .await;
     assert_eq!(edited, replay);
     assert_eq!(edited.revision, "2");
-    let publish = json!({"id":id,"expected_revision":"2","locale":"en","published":true,"idempotency_key":Uuid::new_v4()});
+    confirm(&storage, &restored_edit, &replay);
+
+    let publish = journal::prepare(
+        &storage,
+        editor_scope,
+        Some(id),
+        Operation::Publication {
+            id,
+            revision: "2".into(),
+            locale: "en".into(),
+            published: true,
+        },
+        Uuid::new_v4(),
+    )
+    .unwrap();
     let before = fixture.outbox_count().await;
-    let published: WireRecord = fixture.checked_json("set-record-publication", &fixture.tenant, editor.clone(), publish.clone()).await;
+    let published: WireRecord = fixture
+        .checked_json(
+            "set-record-publication",
+            &fixture.tenant,
+            editor.clone(),
+            wire_body(&publish),
+        )
+        .await;
     let after = fixture.outbox_count().await;
     assert_eq!(after, before + 1);
-    let replay: WireRecord = fixture.checked_json("set-record-publication", &fixture.tenant, editor.clone(), publish).await;
+    let restored_publish = journal::load(&storage, editor_scope, Some(id))
+        .unwrap()
+        .unwrap();
+    let replay: WireRecord = fixture
+        .checked_json(
+            "set-record-publication",
+            &fixture.tenant,
+            editor.clone(),
+            wire_body(&restored_publish),
+        )
+        .await;
     assert_eq!(published, replay);
+    confirm(&storage, &restored_publish, &replay);
     assert!(published.published);
     assert_eq!(published.revision, "3");
     assert_eq!(fixture.outbox_count().await, after);
-    let read: WireRecord = fixture.checked_json("record", &fixture.tenant, editor, json!({"id":id,"locale":"en"})).await;
+    let read: WireRecord = fixture
+        .checked_json(
+            "record",
+            &fixture.tenant,
+            editor,
+            json!({"id":id,"locale":"en"}),
+        )
+        .await;
     assert_eq!(read, published);
 }

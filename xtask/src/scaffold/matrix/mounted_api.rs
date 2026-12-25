@@ -7,6 +7,7 @@ const FBA: &str = "rustok-scaffold-matrix-mounted-fba-admin";
 const CONTRACT: &str = "tests::native::generated_mounted_http_contract";
 const REPLAY: &str =
     "tests::native::native_admin_reauthorizes_the_same_write_before_receipt_replay";
+const JOURNAL: &str = "transport::journal::tests::retained_journal_refuses_replacement_and_clears_only_matching_terminal_evidence";
 const POSTGRES_CONTRACT: &str = "tests::native::postgres_generated_mounted_http_contract";
 const POSTGRES_REPLAY: &str =
     "tests::native::postgres_native_admin_reauthorizes_the_same_write_before_receipt_replay";
@@ -102,6 +103,7 @@ pub(super) fn preview(offline: bool, postgres: bool) -> serde_json::Value {
         "dependency_graphs": [cargo("tree", tree_args(NATIVE)), cargo("tree", tree_args(FBA))],
         "feature_graphs": [cargo("tree", feature_args(NATIVE)), cargo("tree", feature_args(FBA))],
         "positive": [cargo("test", test_args(NATIVE, CONTRACT)), cargo("test", test_args(FBA, CONTRACT)), cargo("test", test_args(FBA, REPLAY))],
+        "journal_unit": cargo("test", test_args(FBA, JOURNAL)),
         "postgres_positive": if postgres { vec![cargo("test", postgres_args(NATIVE, POSTGRES_CONTRACT)), cargo("test", postgres_args(FBA, POSTGRES_CONTRACT)), cargo("test", postgres_args(FBA, POSTGRES_REPLAY))] } else { Vec::new() },
         "negative": { "mutation": "disposable native HTTP response mapping replaces title", "command": cargo("test", test_args(NATIVE, CONTRACT)), "expected_failure": "generated mounted create response title" }
     })
@@ -159,6 +161,7 @@ impl Matrix {
                 self.mounted_case(package, POSTGRES_CONTRACT, true)?;
             }
             if package == FBA {
+                self.mounted_case(package, JOURNAL, false)?;
                 self.mounted_case(package, REPLAY, false)?;
                 if postgres {
                     self.mounted_case(package, POSTGRES_REPLAY, true)?;

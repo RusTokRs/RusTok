@@ -46,6 +46,8 @@ record-uncertain = Запись изменений не подтверждена
 record-load-failed = Не удалось загрузить запись.
 record-unexpected-response = Ответ относится к другой записи или языку.
 
+__ADMIN_JOURNAL_MESSAGES_RU__
+
 settings-heading = Настройки
 settings-loading = Загрузка настроек
 settings-records = Записи

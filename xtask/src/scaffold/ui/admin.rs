@@ -16,7 +16,7 @@ pub(super) fn render(opts: &ScaffoldOptions, module_stem: &str) -> Vec<(PathBuf,
         .admin_resource
         .as_deref()
         .expect("validated admin resource");
-    [
+    let mut sources = vec![
         ("Cargo.toml", include_str!("admin/Cargo.toml.in")),
         ("README.md", include_str!("admin/README.md.in")),
         ("CRATE_API.md", include_str!("admin/CRATE_API.md.in")),
@@ -126,12 +126,28 @@ pub(super) fn render(opts: &ScaffoldOptions, module_stem: &str) -> Vec<(PathBuf,
             "src/tests/native/mounted.rs",
             include_str!("admin/src/tests/native/mounted.rs.in"),
         ),
-    ]
-    .into_iter()
+    ];
+    if opts.has_fba_admin() {
+        sources.extend([
+            (
+                "src/transport/journal.rs",
+                include_str!("admin/src/transport/journal.rs.in"),
+            ),
+            (
+                "src/ui/leptos/journal.rs",
+                include_str!("admin/src/ui/leptos/journal.rs.in"),
+            ),
+            (
+                "src/transport/journal/tests.rs",
+                include_str!("admin/src/transport/journal/tests.rs.in"),
+            ),
+        ]);
+    }
+    sources.into_iter()
     .map(|(path, source)| {
         (
             PathBuf::from("admin").join(path),
-            source
+            render_journal(source, opts.has_fba_admin())
                 .replace("__ADMIN_KEY_PARAM__", if opts.has_fba_admin() { ", idempotency_key: Uuid" } else { "" })
                 .replace("__ADMIN_EXEC_PARAM__", if opts.has_fba_admin() { ", idempotency_key: Uuid" } else { "" })
                 .replace("__ADMIN_KEY_VALUE__", if opts.has_fba_admin() { ", idempotency_key" } else { "" })
@@ -207,4 +223,161 @@ pub(super) fn render(opts: &ScaffoldOptions, module_stem: &str) -> Vec<(PathBuf,
         )
     })
     .collect()
+}
+
+fn render_journal(source: &str, fba: bool) -> String {
+    let mut result = source.to_owned();
+    for (marker, enabled, disabled) in [
+        (
+            "__ADMIN_JOURNAL_MESSAGES_EN__",
+            "record-journal-failed = The pending write could not be safely retained. Reload this page before writing.\nrecord-pending-write = An earlier write is unresolved. Retry only the retained operation.\nrecord-retry-write = Retry pending write",
+            "",
+        ),
+        (
+            "__ADMIN_JOURNAL_MESSAGES_RU__",
+            "record-journal-failed = Не удалось безопасно сохранить ожидающую операцию. Перезагрузите страницу перед записью.\nrecord-pending-write = Результат предыдущей записи не подтверждён. Повторите только сохранённую операцию.\nrecord-retry-write = Повторить ожидающую запись",
+            "",
+        ),
+        (
+            "__ADMIN_JOURNAL_DERIVE__",
+            "#[derive(serde::Serialize, serde::Deserialize)]\n#[serde(deny_unknown_fields)]",
+            "",
+        ),
+        ("__ADMIN_JOURNAL_MOD__", "pub(crate) mod journal;", ""),
+        (
+            "__ADMIN_JOURNAL_FIELD__",
+            "    retained_scope: Option<journal::WriteScope>,",
+            "",
+        ),
+        ("__ADMIN_JOURNAL_INIT__", ", retained_scope: None", ""),
+        ("__ADMIN_JOURNAL_ARG__", ", self.retained_scope", ""),
+        (
+            "__ADMIN_JOURNAL_BIND__",
+            r#"    pub(crate) fn with_retained_scope(mut self, scope: journal::WriteScope) -> Self {
+        self.retained_scope = Some(scope);
+        self
+    }
+"#,
+            "",
+        ),
+        (
+            "__ADMIN_JOURNAL_STORAGE_DEP__",
+            "[target.'cfg(target_arch = \"wasm32\")'.dependencies]\nweb-sys = { version = \"0.3\", features = [\"Window\", \"Storage\"] }\n",
+            "",
+        ),
+        ("__ADMIN_JOURNAL_UI_MOD__", "mod journal;", ""),
+        (
+            "__ADMIN_JOURNAL_UI_IMPORT__",
+            "use super::journal::{Dispatch, JournalUi, pending_description};",
+            "",
+        ),
+        (
+            "__ADMIN_JOURNAL_UI_STATE__",
+            "    let journal = JournalUi::new(id, editor);",
+            "",
+        ),
+        ("__ADMIN_JOURNAL_BLOCK__", " || journal.blocked()", ""),
+        (
+            "__ADMIN_JOURNAL_ACTION__",
+            r#"    let action = Action::new(move |request: &Dispatch| {
+        let request = request.clone();
+        let client = AdminClient::new(token.get_untracked(), tenant.get_untracked());
+        let current = journal.current(&request);
+        async move {
+            let result = if !current {
+                Err(RequestFailure::Rejected(Rejection::Access))
+            } else if let Some(pending) = &request.pending {
+                client.with_retained_scope(pending.scope)
+                    .execute(request.operation.clone(), pending.key).await
+            } else {
+                client.execute(request.operation.clone(), Uuid::new_v4()).await
+            };
+            (request, result)
+        }
+    });
+    let journal_error = move || form.set(FormState::with_form_error(copy(
+        "record-journal-failed", "The pending write could not be safely retained. Reload this page before writing."
+    )));
+    let dispatch = Callback::new(move |operation: Operation| {
+        if !busy.get_untracked() {
+            match journal.dispatch(operation) {
+                Ok(request) => {
+                    form.set(FormState::submitting());
+                    action.dispatch(request);
+                }
+                Err(_) => journal_error(),
+            }
+        }
+    });
+    let retry = move || {
+        if !busy.get_untracked() {
+            match journal.resume() {
+                Ok(request) => {
+                    form.set(FormState::submitting());
+                    action.dispatch(request);
+                }
+                Err(_) => journal_error(),
+            }
+        }
+    };
+"#,
+            r#"    let action = Action::new(move |operation: &Operation| {
+        let operation = operation.clone();
+        let client = AdminClient::new(token.get_untracked(), tenant.get_untracked());
+        async move {
+            let result = client.execute(operation.clone()).await;
+            (operation, result)
+        }
+    });
+    let dispatch = Callback::new(move |operation: Operation| {
+        if !busy.get_untracked() {
+            form.set(FormState::submitting());
+            action.dispatch(operation);
+        }
+    });
+"#,
+        ),
+        (
+            "__ADMIN_JOURNAL_RESULT__",
+            r#"        let Some((request, result)) = action.value().get() else {
+            return;
+        };
+        if !journal.current(&request) {
+            form.set(FormState::idle());
+            return;
+        }
+        if journal.settle(&request, &result).is_err() {
+            editor.update(Editor::require_reload);
+            journal_error();
+            return;
+        }
+        let operation = request.operation;"#,
+            r#"        let Some((operation, result)) = action.value().get() else {
+            return;
+        };"#,
+        ),
+        (
+            "__ADMIN_JOURNAL_NOTICE__",
+            r#"            <Show when=move || !journal.available()>
+                <Alert><p>{copy("record-journal-failed", "The pending write could not be safely retained. Reload this page before writing.")}</p></Alert>
+            </Show>
+            <Show when=move || journal.pending().is_some()>
+                <Alert>
+                    <p>{copy("record-pending-write", "An earlier write is unresolved. Retry only the retained operation.")}</p>
+                    <p>{move || journal.pending().as_ref().map(pending_description).unwrap_or_default()}</p>
+                    {move || journal.pending().and_then(|pending| match pending.operation {
+                        Operation::Publication { published, .. } => Some(if published {
+                            copy("record-publish", "Publish")
+                        } else { copy("record-withdraw", "Withdraw publication") }),
+                        _ => None,
+                    })}
+                </Alert>
+                <Button disabled=busy on_click=Box::new(retry)>{copy("record-retry-write", "Retry pending write")}</Button>
+            </Show>"#,
+            "",
+        ),
+    ] {
+        result = result.replace(marker, if fba { enabled } else { disabled });
+    }
+    result
 }

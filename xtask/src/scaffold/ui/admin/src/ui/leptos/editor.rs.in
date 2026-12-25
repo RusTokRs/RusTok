@@ -13,6 +13,7 @@ use crate::core::editor::{
 use crate::i18n::t;
 use crate::model::{Rejection, RequestFailure};
 use crate::transport::AdminClient;
+__ADMIN_JOURNAL_UI_IMPORT__
 
 #[component]
 pub(super) fn RecordEditor(
@@ -29,6 +30,7 @@ pub(super) fn RecordEditor(
     let tenant = use_tenant();
     let editor = RwSignal::new(Editor::new(id));
     let form = RwSignal::new(FormState::idle());
+__ADMIN_JOURNAL_UI_STATE__
     let dirty = RwSignal::new(DirtyTracker::new());
     let language = RwSignal::new(
         ui_locale
@@ -39,25 +41,12 @@ pub(super) fn RecordEditor(
     let is_new = Signal::derive(move || editor.with(Editor::is_draft));
     let busy = Signal::derive(move || form.with(|state| state.is_submitting));
     let title_dirty = Signal::derive(move || dirty.with(|dirty| dirty.is_dirty(TITLE)));
-    let disabled = Signal::derive(move || busy.get() || !editor.with(Editor::can_write));
+    let disabled = Signal::derive(move || busy.get() || !editor.with(Editor::can_write)__ADMIN_JOURNAL_BLOCK__);
     let title_disabled = Signal::derive(move || {
-        busy.get() || editor.with(|value| !value.is_draft() && value.record.is_none())
+        busy.get() || editor.with(|value| !value.is_draft() && value.record.is_none())__ADMIN_JOURNAL_BLOCK__
     });
 
-    let action = Action::new(move |operation: &Operation| {
-        let operation = operation.clone();
-        let client = AdminClient::new(token.get_untracked(), tenant.get_untracked());
-        async move {
-            let result = client.execute(operation.clone()__ADMIN_NEW_KEY__).await;
-            (operation, result)
-        }
-    });
-    let dispatch = Callback::new(move |operation: Operation| {
-        if !busy.get_untracked() {
-            form.set(FormState::submitting());
-            action.dispatch(operation);
-        }
-    });
+__ADMIN_JOURNAL_ACTION__
 
     let reload = Callback::new(move |()| {
         let locale = ui_locale.get_value();
@@ -68,9 +57,7 @@ pub(super) fn RecordEditor(
     Effect::new(move |_| reload.run(()));
 
     Effect::new(move |_| {
-        let Some((operation, result)) = action.value().get() else {
-            return;
-        };
+__ADMIN_JOURNAL_RESULT__
         let write = operation.is_write();
         match result {
             Ok(record) => {
@@ -183,6 +170,7 @@ pub(super) fn RecordEditor(
                     })}
                 }
             })}
+__ADMIN_JOURNAL_NOTICE__
             <Form state=form dirty_tracker=Some(dirty) auto_submitting=false on_submit=submit class="space-y-4">
                 <FormError />
                 <FormField name=LOCALE>
@@ -190,13 +178,13 @@ pub(super) fn RecordEditor(
                         if is_new.get() { copy("record-draft-locale", "Language of draft") }
                         else { copy("record-open-locale-label", "Language to open") }
                     }}</FormLabel>
-                    <FormInput value=language on_input=move |value| language.set(value) disabled=busy />
+                    <FormInput value=language on_input=move |value| language.set(value) disabled=Signal::derive(move || busy.get()__ADMIN_JOURNAL_BLOCK__) />
                     <FormMessage />
                 </FormField>
                 <Show when=move || !is_new.get()>
                     <div class="flex flex-wrap gap-2">
                         <Button
-                            disabled=Signal::derive(move || busy.get() || title_dirty.get())
+                            disabled=Signal::derive(move || busy.get() || title_dirty.get()__ADMIN_JOURNAL_BLOCK__)
                             on_click=Box::new(open_translation)
                         >{copy("record-open-locale", "Open language")}</Button>
                         <Button disabled=busy on_click=Box::new(move || reload.run(()))>

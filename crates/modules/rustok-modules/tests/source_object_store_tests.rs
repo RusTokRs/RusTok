@@ -39,6 +39,9 @@ async fn setup_test_db() -> DatabaseConnection {
     let db = Database::connect("sqlite::memory:")
         .await
         .expect("Failed to connect to in-memory SQLite");
+    migrations::install_sqlite_platform_state_fixture(&db)
+        .await
+        .expect("platform composition fixture");
 
     struct Migrator;
     #[async_trait::async_trait]

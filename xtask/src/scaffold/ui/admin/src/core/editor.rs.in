@@ -9,6 +9,7 @@ pub const TITLE: &str = "title";
 pub const LOCALE: &str = "locale";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+__ADMIN_JOURNAL_DERIVE__
 pub(crate) enum Operation {
     Load {
         id: Uuid,
@@ -33,7 +34,7 @@ impl Operation {
         !matches!(self, Self::Load { .. })
     }
 
-    fn accepts(&self, record: &Record) -> bool {
+    pub(crate) fn accepts(&self, record: &Record) -> bool {
         if record.id.is_nil() {
             return false;
         }

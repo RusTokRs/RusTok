@@ -170,18 +170,7 @@ pub(super) fn render(
         original: None,
         content: documents,
     });
-    let next_catalog = |locale: &str| -> Result<String> {
-        let mut catalog = source(&format!("admin/locales/{locale}.ftl"))?.to_owned();
-        if opts.has_fba_admin() {
-            catalog.push_str(match locale {
-                "en" => "\nrecord-journal-failed = The pending write could not be safely retained. Reload this page before writing.\nrecord-pending-write = An earlier write is unresolved. Retry only the retained operation.\nrecord-retry-write = Retry pending write\n",
-                "ru" => "\nrecord-journal-failed = Не удалось безопасно сохранить ожидающую операцию. Перезагрузите страницу перед записью.\nrecord-pending-write = Результат предыдущей записи не подтверждён. Повторите только сохранённую операцию.\nrecord-retry-write = Повторить ожидающую запись\n",
-                _ => unreachable!(),
-            });
-        }
-        Ok(catalog)
-    };
-    let english_catalog = next_catalog("en")?;
+    let english_catalog = source("admin/locales/en.ftl")?;
     let keys = |catalog: &str| -> Vec<String> {
         catalog
             .lines()
@@ -189,7 +178,7 @@ pub(super) fn render(
             .map(|(key, _)| key.to_owned())
             .collect()
     };
-    let english_keys = keys(&english_catalog);
+    let english_keys = keys(english_catalog);
     let message_keys = english_keys
         .iter()
         .map(|key| format!("  | {key:?}"))
@@ -202,9 +191,9 @@ pub(super) fn render(
     });
 
     for (locale, target) in ["en", "ru"].into_iter().zip(CATALOGS) {
-        let catalog = next_catalog(locale)?;
+        let catalog = source(&format!("admin/locales/{locale}.ftl"))?;
         ensure!(
-            keys(&catalog) == english_keys,
+            keys(catalog) == english_keys,
             "Generated admin catalog {locale} keys differ from English"
         );
         files.push(edit_host_file(root, target, |original| {
