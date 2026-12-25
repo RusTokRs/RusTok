@@ -10,7 +10,7 @@ pub(crate) async fn resolve_canonical_route(
     #[cfg(feature = "ssr")]
     {
         use leptos::prelude::expect_context;
-        use rustok_content::SharedCanonicalRouteResolver;
+        use rustok_content_ports::SharedCanonicalRouteResolver;
         use rustok_core::ModuleRuntimeExtensions;
 
         // Use the same middleware-resolved tenant as the storefront document and module policy.
@@ -37,6 +37,11 @@ pub(crate) async fn resolve_canonical_route(
             .resolve_route(tenant.id, locale.as_str(), route.as_str())
             .await
             .map_err(ServerFnError::new)?;
+        if let Some(value) = &resolved {
+            value
+                .validate_for_route(route.as_str())
+                .map_err(ServerFnError::new)?;
+        }
         Ok(resolved.map(|resolved| ResolvedCanonicalRoute {
             target_kind: resolved.target_kind,
             target_id: resolved.target_id.to_string(),

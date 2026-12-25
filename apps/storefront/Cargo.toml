@@ -69,7 +69,7 @@ ssr = [
   "leptos/ssr",
   "rustok-auth-ui/ssr",
   "dep:leptos_axum",
-  "dep:rustok-content",
+  "dep:rustok-content-ports",
   "dep:rustok-core",
   "dep:rustok-modules",
   "dep:rustok-seo",
@@ -142,7 +142,7 @@ futures = "0.3"
 rustok-core = { workspace = true, optional = true }
 rustok-api.workspace = true
 tracing = { workspace = true, optional = true }
-rustok-content = { workspace = true, optional = true }
+rustok-content-ports = { workspace = true, optional = true }
 rustok-seo = { workspace = true, optional = true, features = ["server"] }
 rustok-seo-storefront = { path = "../../crates/modules/rustok-seo/storefront", default-features = false, optional = true }
 rustok-calendar-storefront = { path = "../../crates/modules/rustok-calendar/storefront", default-features = false, optional = true }

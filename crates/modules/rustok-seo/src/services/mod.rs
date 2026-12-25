@@ -133,7 +133,7 @@ pub(crate) struct SeoService {
     registry: Arc<SeoTargetRegistry>,
     media_asset_read_port: Option<Arc<dyn MediaAssetReadPort>>,
     static_settings_reader: Option<SharedStaticModuleSettingsReader>,
-    canonical_routes: Option<Arc<dyn rustok_content::CanonicalRouteResolver>>,
+    canonical_routes: Option<Arc<dyn rustok_content_ports::CanonicalRouteResolver>>,
     tenant_read_port: Option<Arc<dyn TenantReadPort>>,
 }
 
@@ -210,7 +210,7 @@ impl SeoService {
     /// SEO never queries Blog or Forum route tables itself.
     pub fn with_canonical_route_resolver(
         mut self,
-        resolver: Arc<dyn rustok_content::CanonicalRouteResolver>,
+        resolver: Arc<dyn rustok_content_ports::CanonicalRouteResolver>,
     ) -> Self {
         self.canonical_routes = Some(resolver);
         self
@@ -218,7 +218,7 @@ impl SeoService {
 
     pub(crate) fn canonical_route_resolver(
         &self,
-    ) -> SeoResult<Arc<dyn rustok_content::CanonicalRouteResolver>> {
+    ) -> SeoResult<Arc<dyn rustok_content_ports::CanonicalRouteResolver>> {
         self.canonical_routes
             .clone()
             .ok_or_else(|| SeoError::configuration("Canonical route resolver is not injected"))
@@ -238,7 +238,7 @@ impl SeoService {
                 SeoError::configuration("SEO static settings reader is not initialized")
             })?;
         let canonical_routes = extensions
-            .get::<rustok_content::SharedCanonicalRouteResolver>()
+            .get::<rustok_content_ports::SharedCanonicalRouteResolver>()
             .cloned()
             .ok_or_else(|| {
                 SeoError::configuration("Canonical route resolver is not initialized")

@@ -14212,6 +14212,7 @@ dependencies = [
  "chrono",
  "proptest",
  "rustok-api",
+ "rustok-content-ports",
  "rustok-content-richtext",
  "rustok-core",
  "rustok-events",
@@ -14243,6 +14244,7 @@ dependencies = [
  "rustok-blog",
  "rustok-comments",
  "rustok-content",
+ "rustok-content-ports",
  "rustok-core",
  "rustok-forum",
  "rustok-outbox",
@@ -14269,6 +14271,15 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "rustok-content-ports"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "rustok-api",
  "uuid",
 ]
 
@@ -17901,8 +17912,8 @@ dependencies = [
  "rustok-api",
  "rustok-blog",
  "rustok-cache",
- "rustok-content",
  "rustok-content-orchestration",
+ "rustok-content-ports",
  "rustok-core",
  "rustok-forum",
  "rustok-media-ports",
@@ -18340,7 +18351,7 @@ dependencies = [
  "rustok-cart-storefront",
  "rustok-channel-ports",
  "rustok-commerce-storefront",
- "rustok-content",
+ "rustok-content-ports",
  "rustok-core",
  "rustok-forum-storefront",
  "rustok-fulfillment-storefront",

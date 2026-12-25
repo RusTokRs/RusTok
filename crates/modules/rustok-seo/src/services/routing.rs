@@ -21,6 +21,25 @@ use super::templates::render_generated_record;
 use super::{LoadedMeta, SeoService, TargetState};
 
 impl SeoService {
+    async fn resolve_selected_canonical_route(
+        &self,
+        tenant_id: Uuid,
+        locale: &str,
+        route: &str,
+    ) -> SeoResult<Option<rustok_content_ports::ResolvedContentRoute>> {
+        let resolved = self
+            .canonical_route_resolver()?
+            .resolve_route(tenant_id, locale, route)
+            .await
+            .map_err(map_canonical_route_error)?;
+        if let Some(value) = &resolved {
+            value
+                .validate_for_route(route)
+                .map_err(map_canonical_route_error)?;
+        }
+        Ok(resolved)
+    }
+
     pub async fn resolve_page_context(
         &self,
         tenant: &TenantContext,
@@ -150,10 +169,8 @@ impl SeoService {
             .await?
             .submodule_canonical_enabled
             && let Some(resolved) = self
-                .canonical_route_resolver()?
-                .resolve_route(tenant.id, locale, route)
-                .await
-                .map_err(|err| SeoError::validation(err.to_string()))?
+                .resolve_selected_canonical_route(tenant.id, locale, route)
+                .await?
             && let Ok(kind) = SeoTargetSlug::new(resolved.target_kind.as_str())
             && let Some(mut context) = self
                 .load_target_page_context(
@@ -218,10 +235,8 @@ impl SeoService {
             .await?
             .submodule_canonical_enabled
             && let Some(resolved) = self
-                .canonical_route_resolver()?
-                .resolve_route(tenant.id, locale, route)
-                .await
-                .map_err(|err| SeoError::validation(err.to_string()))?
+                .resolve_selected_canonical_route(tenant.id, locale, route)
+                .await?
             && let Ok(kind) = SeoTargetSlug::new(resolved.target_kind.as_str())
         {
             return self
@@ -1493,5 +1508,50 @@ mod tests {
             )
         );
         assert_eq!(with_channel.document.title, "Mobile release notes");
+    }
+}
+
+fn map_canonical_route_error(error: rustok_api::PortError) -> SeoError {
+    use rustok_api::PortErrorKind;
+    match error.kind {
+        PortErrorKind::Validation => SeoError::validation(error.message),
+        PortErrorKind::NotFound => SeoError::NotFound,
+        PortErrorKind::Forbidden => SeoError::PermissionDenied,
+        PortErrorKind::Unavailable | PortErrorKind::Timeout => SeoError::Database(
+            sea_orm::DbErr::Custom("Canonical route provider unavailable".into()),
+        ),
+        PortErrorKind::Conflict | PortErrorKind::InvariantViolation => {
+            SeoError::configuration("Canonical route projection contract rejected")
+        }
+    }
+}
+
+#[cfg(test)]
+mod canonical_route_port_error_tests {
+    use super::*;
+    use rustok_api::PortError;
+
+    #[test]
+    fn canonical_route_errors_preserve_retryability_without_native_details() {
+        let unavailable = map_canonical_route_error(PortError::unavailable(
+            "content.route_unavailable",
+            "private storage error",
+        ));
+        assert!(unavailable.is_retryable());
+        assert!(!unavailable.to_string().contains("private storage error"));
+        assert!(matches!(
+            map_canonical_route_error(PortError::validation(
+                "content.route_invalid",
+                "invalid path"
+            )),
+            SeoError::Validation(_)
+        ));
+        assert!(matches!(
+            map_canonical_route_error(PortError::invariant_violation(
+                "content.route_projection_invalid",
+                "invalid result"
+            )),
+            SeoError::Configuration(_)
+        ));
     }
 }

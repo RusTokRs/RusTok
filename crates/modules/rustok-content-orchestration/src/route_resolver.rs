@@ -1,4 +1,4 @@
-//! Implementation of the `rustok_content::CanonicalRouteResolver` port.
+//! Implementation of the selected portable Content canonical route port.
 //!
 //! The route namespace selects the owner. Blog and Forum keep their own redirect
 //! tables, and canonical routes are derived from owner identity. A route that no
@@ -6,13 +6,16 @@
 //! errors are returned, and the resolver never falls back to another owner.
 
 use async_trait::async_trait;
+#[cfg(any(feature = "mod-blog", feature = "mod-forum"))]
+use rustok_api::PortErrorKind;
+#[cfg(feature = "mod-forum")]
+use rustok_api::locale::resolve_by_locale;
+use rustok_api::{PortError, locale::normalize_locale_code};
 #[cfg(feature = "mod-blog")]
 use rustok_blog::{BLOG_ROUTE_PREFIX, BlogPostRouteOwner, CANONICAL_POST_ROUTE_LOCALE};
-#[cfg(feature = "mod-forum")]
-use rustok_content::resolve_by_locale;
-use rustok_content::{
-    CanonicalRouteResolver, ContentError, ContentResult, ResolvedContentRoute,
-    normalize_locale_code, normalize_route,
+use rustok_content::{ContentError, ContentResult};
+use rustok_content_ports::{
+    CanonicalRouteResolver, ContentRouteResult, ResolvedContentRoute, normalize_route,
 };
 #[cfg(feature = "mod-forum")]
 use rustok_forum::services::topic_routes::{
@@ -229,6 +232,79 @@ fn missing_target(target_kind: &str, target_id: Uuid) -> ContentResult<Option<St
     Ok(None)
 }
 
+#[cfg(any(feature = "mod-blog", feature = "mod-forum"))]
+fn route_provider_error(error: ContentError) -> PortError {
+    use rustok_core::Error as CoreError;
+    use rustok_core::error::ErrorKind;
+
+    let invalid = || {
+        PortError::validation(
+            "content.route_invalid",
+            "Canonical route request is invalid",
+        )
+    };
+    let forbidden =
+        || PortError::forbidden("content.route_forbidden", "Canonical route access denied");
+    let missing = || {
+        PortError::new(
+            PortErrorKind::NotFound,
+            "content.route_target_not_found",
+            "Canonical route target not found",
+            false,
+        )
+    };
+    let unavailable = || {
+        PortError::unavailable(
+            "content.route_unavailable",
+            "Canonical route provider unavailable",
+        )
+    };
+    let conflict =
+        || PortError::conflict("content.route_conflict", "Canonical route owner conflict");
+    let invariant = || {
+        PortError::invariant_violation(
+            "content.route_projection_invalid",
+            "Canonical route owner contract rejected",
+        )
+    };
+    match error {
+        ContentError::Validation(message) => {
+            PortError::validation("content.route_invalid", message)
+        }
+        ContentError::Forbidden(_) => forbidden(),
+        ContentError::NodeNotFound(_)
+        | ContentError::CategoryNotFound(_)
+        | ContentError::TranslationNotFound { .. } => missing(),
+        ContentError::Database(_) => unavailable(),
+        ContentError::DuplicateSlug { .. } | ContentError::ConcurrentModification { .. } => {
+            conflict()
+        }
+        ContentError::Core(error) => match error {
+            CoreError::Database(_) | CoreError::External(_) | CoreError::Cache(_) => unavailable(),
+            CoreError::Validation(_) | CoreError::InvalidIdFormat(_) => invalid(),
+            CoreError::Auth(_) | CoreError::Forbidden(_) => forbidden(),
+            CoreError::NotFound(_) => missing(),
+            CoreError::Serialization(_) | CoreError::Scripting(_) | CoreError::Internal(_) => {
+                invariant()
+            }
+        },
+        ContentError::Rich(error) => match error.kind {
+            ErrorKind::Validation | ErrorKind::BusinessLogic => invalid(),
+            ErrorKind::Unauthenticated | ErrorKind::Forbidden => forbidden(),
+            ErrorKind::NotFound => missing(),
+            ErrorKind::Conflict => conflict(),
+            ErrorKind::Database | ErrorKind::ExternalService | ErrorKind::RateLimited => {
+                unavailable()
+            }
+            ErrorKind::Timeout => PortError::timeout(
+                "content.route_timeout",
+                "Canonical route provider timed out",
+            ),
+            ErrorKind::Internal => invariant(),
+        },
+    }
+}
+
 #[async_trait]
 impl CanonicalRouteResolver for OwnerCanonicalRouteResolver {
     async fn resolve_route(
@@ -236,23 +312,46 @@ impl CanonicalRouteResolver for OwnerCanonicalRouteResolver {
         tenant_id: Uuid,
         locale: &str,
         route: &str,
-    ) -> ContentResult<Option<ResolvedContentRoute>> {
+    ) -> ContentRouteResult<Option<ResolvedContentRoute>> {
         if tenant_id.is_nil() {
-            return Err(ContentError::validation("tenant_id must not be nil"));
+            return Err(PortError::validation(
+                "content.route_invalid",
+                "tenant_id must not be nil",
+            ));
         }
-        let _effective_locale = normalize_locale_code(locale)
-            .ok_or_else(|| ContentError::validation("locale must not be empty"))?;
+        let _effective_locale = normalize_locale_code(locale).ok_or_else(|| {
+            PortError::validation(
+                "content.route_invalid",
+                if locale.trim().is_empty() {
+                    "locale must not be empty"
+                } else {
+                    "locale is invalid"
+                },
+            )
+        })?;
         let route = normalize_route(route)?;
 
         #[cfg(feature = "mod-blog")]
         if route.starts_with(BLOG_ROUTE_PREFIX) {
-            return self.resolve_blog(tenant_id, &route).await;
+            let resolved = self
+                .resolve_blog(tenant_id, &route)
+                .await
+                .map_err(route_provider_error)?;
+            if let Some(value) = &resolved {
+                value.validate_for_route(&route)?;
+            }
+            return Ok(resolved);
         }
         #[cfg(feature = "mod-forum")]
         if route.starts_with(FORUM_ROUTE_PREFIX) {
-            return self
+            let resolved = self
                 .resolve_forum(tenant_id, &_effective_locale, &route)
-                .await;
+                .await
+                .map_err(route_provider_error)?;
+            if let Some(value) = &resolved {
+                value.validate_for_route(&route)?;
+            }
+            return Ok(resolved);
         }
         Ok(None)
     }
@@ -286,5 +385,38 @@ mod sliced_tests {
                 .unwrap()
                 .is_none()
         );
+    }
+}
+
+#[cfg(all(test, feature = "mod-blog"))]
+mod portable_route_error_tests {
+    use super::*;
+
+    #[test]
+    fn portable_route_errors_do_not_retry_authorization_or_contract_failures() {
+        let denied = route_provider_error(ContentError::Core(rustok_core::Error::Forbidden(
+            "private detail".into(),
+        )));
+        assert_eq!(denied.kind, PortErrorKind::Forbidden);
+        assert!(!denied.retryable);
+        let invalid = route_provider_error(ContentError::Core(rustok_core::Error::Internal(
+            "private detail".into(),
+        )));
+        assert_eq!(invalid.kind, PortErrorKind::InvariantViolation);
+        assert!(!invalid.retryable);
+        assert!(!invalid.message.contains("private detail"));
+    }
+
+    #[tokio::test]
+    async fn missing_owner_tables_are_unavailable_and_never_fall_back() {
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        let resolver = OwnerCanonicalRouteResolver::new(db);
+        let error = resolver
+            .resolve_route(Uuid::from_u128(1), "en", "/modules/blog?slug=missing")
+            .await
+            .unwrap_err();
+        assert_eq!(error.kind, PortErrorKind::Unavailable);
+        assert!(error.retryable);
+        assert!(!error.message.contains("no such table"));
     }
 }

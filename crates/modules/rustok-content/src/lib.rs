@@ -76,9 +76,10 @@ pub use richtext::{
 #[cfg(feature = "server")]
 pub use services::{
     CanonicalRouteResolver, ContentOrchestrationBridge, ContentOrchestrationService,
-    DemotePostToTopicInput, DemotePostToTopicOutput, MergeTopicsInput, MergeTopicsOutput,
-    OrchestrationResult, PromoteTopicToPostInput, PromoteTopicToPostOutput, ResolvedContentRoute,
-    SharedCanonicalRouteResolver, SplitTopicInput, SplitTopicOutput, normalize_route,
+    ContentRouteResult, DemotePostToTopicInput, DemotePostToTopicOutput, MergeTopicsInput,
+    MergeTopicsOutput, OrchestrationResult, PromoteTopicToPostInput, PromoteTopicToPostOutput,
+    ResolvedContentRoute, SharedCanonicalRouteResolver, SplitTopicInput, SplitTopicOutput,
+    normalize_route,
 };
 #[cfg(feature = "server")]
 pub use state_machine::{Archived, ContentNode, Draft, Published, ToContentStatus};

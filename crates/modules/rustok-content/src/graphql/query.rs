@@ -1,11 +1,11 @@
 use std::time::Instant;
 
 use async_graphql::{Context, FieldError, Object, Result, SimpleObject};
-use rustok_api::{TenantContext, graphql::GraphQLError};
+use rustok_api::{PortError, PortErrorKind, TenantContext, graphql::GraphQLError};
 use rustok_telemetry::metrics;
 use uuid::Uuid;
 
-use crate::{ContentError, ResolvedContentRoute, SharedCanonicalRouteResolver};
+use rustok_content_ports::{ResolvedContentRoute, SharedCanonicalRouteResolver};
 
 #[derive(Default)]
 pub struct ContentQuery;
@@ -42,7 +42,10 @@ impl ContentQuery {
             .0
             .resolve_route(tenant.id, locale, route)
             .await
-            .map_err(map_content_error)?;
+            .map_err(map_route_error)?;
+        if let Some(value) = &resolved {
+            value.validate_for_route(route).map_err(map_route_error)?;
+        }
 
         metrics::record_read_path_query(
             "graphql",
@@ -79,24 +82,14 @@ impl From<ResolvedContentRoute> for ResolvedCanonicalRoute {
     }
 }
 
-fn map_content_error(err: ContentError) -> FieldError {
-    match err {
-        ContentError::Validation(message) | ContentError::Forbidden(message) => {
-            FieldError::new(message)
-        }
-        ContentError::NodeNotFound(_)
-        | ContentError::CategoryNotFound(_)
-        | ContentError::TranslationNotFound { .. }
-        | ContentError::DuplicateSlug { .. }
-        | ContentError::ConcurrentModification { .. } => FieldError::new(err.to_string()),
-        ContentError::Database(inner) => {
-            <FieldError as GraphQLError>::internal_error(&inner.to_string())
-        }
-        ContentError::Core(inner) => {
-            <FieldError as GraphQLError>::internal_error(&inner.to_string())
-        }
-        ContentError::Rich(inner) => {
-            <FieldError as GraphQLError>::internal_error(&inner.to_string())
+fn map_route_error(error: PortError) -> FieldError {
+    match error.kind {
+        PortErrorKind::Validation
+        | PortErrorKind::Forbidden
+        | PortErrorKind::NotFound
+        | PortErrorKind::Conflict => FieldError::new(error.message),
+        PortErrorKind::Unavailable | PortErrorKind::Timeout | PortErrorKind::InvariantViolation => {
+            <FieldError as GraphQLError>::internal_error("Canonical route lookup failed")
         }
     }
 }

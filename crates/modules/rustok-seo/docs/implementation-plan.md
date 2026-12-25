@@ -159,6 +159,21 @@ Locked workspace metadata now has 93 portable and 25 runtime declaration
 pairs; SEO has only Cache and Content root imports left to classify. This is
 not a claim of complete SEO FBA coverage.
 
+### Selected Content canonical route read — pass 2 (2026-12-25)
+
+SEO now imports `CanonicalRouteResolver` and its selected shared wrapper
+from `rustok-content-ports`, not the owner runtime. The existing Content
+orchestration implementation and host extension identity are retained.
+Both SEO canonical route operations use one selected helper and independently
+verify the exact returned relative route/redirect contract. Unavailable or
+timed-out provider errors remain retryable; invalid input or malformed
+projection is rejected instead of being mistaken for an ordinary missing
+route. The Content runtime is gone from SEO's normal/build tree, with Cache
+local primitives remaining as the last declared foreign runtime. The three portable and three native route
+tests, SQLite merge/demotion alias regressions, SEO error regression and
+selected server/storefront SSR builds passed; the SSR graph still contains
+Content through Pages, not the directly selected SEO/storefront route port.
+
 ## Next results
 
 1. **Execute the source-complete multi-replica redirect cache gate.** Run startup

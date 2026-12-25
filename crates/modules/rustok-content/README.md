@@ -57,7 +57,8 @@ the [central implementation plan](../../../docs/modules/rich-text-implementation
   `forum_topic_routes` (Forum, keyed by `(tenant_id, locale, source_route)`).
   Blog and Forum publish `CanonicalUrlChanged` and `UrlAliasPurged` through the
   Events writer in the transaction that changes their routes.
-- `rustok-content` owns the read port `CanonicalRouteResolver`.
+- `rustok-content` publishes the read port `CanonicalRouteResolver` in
+  `rustok-content-ports`.
   `rustok-content-orchestration` implements it over the owner tables.
   Consumers (SEO, storefront, GraphQL) receive the port as
   `SharedCanonicalRouteResolver`; `rustok-content` does not write owner tables.

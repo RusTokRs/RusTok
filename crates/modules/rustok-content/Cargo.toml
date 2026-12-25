@@ -14,6 +14,7 @@ rustdoc-args = ["--cfg", "docsrs"]
 
 
 [dependencies]
+rustok-content-ports.workspace = true
 rustok-api = { workspace = true, optional = true }
 rustok-content-richtext = { workspace = true, optional = true }
 async-graphql = { workspace = true, optional = true }

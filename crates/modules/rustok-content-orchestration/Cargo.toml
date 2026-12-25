@@ -24,6 +24,7 @@ rustok-api = { workspace = true, features = ["server"] }
 rustok-blog = { workspace = true, optional = true }
 rustok-comments = { workspace = true, features = ["server"], optional = true }
 rustok-content = { workspace = true, optional = true }
+rustok-content-ports = { workspace = true, optional = true }
 rustok-core.workspace = true
 rustok-forum = { workspace = true, optional = true }
 rustok-taxonomy = { workspace = true, optional = true }
@@ -39,7 +40,7 @@ sea-orm-migration.workspace = true
 
 [features]
 default = []
-mod-content = ["dep:rustok-content"]
+mod-content = ["dep:rustok-content", "dep:rustok-content-ports"]
 mod-blog = ["dep:rustok-blog", "dep:rustok-taxonomy"]
 mod-forum = ["dep:rustok-forum", "dep:rustok-taxonomy"]
 mod-comments = ["dep:rustok-comments"]

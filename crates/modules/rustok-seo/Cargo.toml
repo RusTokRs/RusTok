@@ -27,7 +27,7 @@ server = [
   "dep:rustok-cache",
   "dep:rustok-api",
   "rustok-api/server",
-  "dep:rustok-content",
+  "dep:rustok-content-ports",
   "dep:rustok-media-ports",
   "dep:rustok-tenant-ports",
   "dep:rustok-translation-targets",
@@ -60,7 +60,7 @@ uuid.workspace = true
 
 rustok-api = { workspace = true, optional = true }
 rustok-cache = { path = "../rustok-cache", default-features = false, optional = true }
-rustok-content = { workspace = true, optional = true }
+rustok-content-ports = { workspace = true, optional = true }
 rustok-core = { workspace = true, optional = true }
 rustok-media-ports = { workspace = true, optional = true }
 rustok-seo-targets.workspace = true

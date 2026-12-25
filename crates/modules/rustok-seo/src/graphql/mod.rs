@@ -801,9 +801,9 @@ mod tests {
 
     fn test_runtime_extensions(db: DatabaseConnection) -> Arc<ModuleRuntimeExtensions> {
         let mut extensions = crate::services::test_owner_runtime_extensions();
-        extensions.insert(rustok_content::SharedCanonicalRouteResolver(Arc::new(
-            rustok_content_orchestration::OwnerCanonicalRouteResolver::new(db.clone()),
-        )));
+        extensions.insert(rustok_content_ports::SharedCanonicalRouteResolver(
+            Arc::new(rustok_content_orchestration::OwnerCanonicalRouteResolver::new(db.clone())),
+        ));
         extensions.insert(SharedStaticModuleSettingsReader(Arc::new(
             TestStaticSettingsReader { db },
         )));
@@ -818,9 +818,9 @@ mod tests {
             .build_runtime_extensions()
             .unwrap();
         extensions.insert(Arc::new(crate::SeoTargetRegistry::default()));
-        extensions.insert(rustok_content::SharedCanonicalRouteResolver(Arc::new(
-            rustok_content_orchestration::OwnerCanonicalRouteResolver::new(db.clone()),
-        )));
+        extensions.insert(rustok_content_ports::SharedCanonicalRouteResolver(
+            Arc::new(rustok_content_orchestration::OwnerCanonicalRouteResolver::new(db.clone())),
+        ));
         extensions.insert(SharedStaticModuleSettingsReader(Arc::new(
             TestStaticSettingsReader { db },
         )));

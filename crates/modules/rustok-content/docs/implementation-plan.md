@@ -41,6 +41,42 @@ position-watermark, and versioned route-snapshot prerequisites. The richtext
 policy implementations and fixtures are unchanged byte-for-byte. No external
 provider deployment or full workspace test run is implied.
 
+### Published canonical route read — pass 2 (2026-12-25)
+
+The real selected `CanonicalRouteResolver`, its projected route DTO,
+`SharedCanonicalRouteResolver` extension key and bounded normalization are
+now published by co-located `rustok-content-ports`. The Content runtime
+re-exports the same types for compatibility; Content orchestration remains
+the sole production implementation over the existing Blog/Forum owner route
+tables. SEO and native storefront SSR directly consume the portable package,
+with no new resolver or owner-table bypass. The standalone SEO normal/build
+tree no longer contains Content runtime; storefront's direct Content edge is
+removed, while Pages and Pages storefront still bring Content transitively.
+
+The portable response checks exact normalized matched URL, non-nil target,
+bounded kind and locale, relative canonical path and redirect direction;
+protocol-relative paths, browser-ambiguous backslashes and self-redirect loops fail closed. The same result
+validation is applied by the owner and by the SEO, GraphQL and SSR consumers.
+Native database/provider failures are typed unavailable errors, while
+validation, permission and contract failures retain their appropriate classes.
+SEO no longer classifies every canonical provider failure as a validation
+error. Two refreshed CodeGraph structural passes resolved the canonical route trait
+(10 references, two implementations) and its validation method (four production
+callers and one test); source independently confirms the generic SEO/SSR
+wrapper lookups. Three portable tests, all 45 content orchestration source checks and the
+seven SEO hardening guards passed; Content strict FBA layout is green.
+Three native resolver tests passed (exact input, owner-table unavailable without
+fallback, and nonretryable authorization/invariant failure); actual SQLite
+merge and Blog-to-Forum demotion alias/route regressions passed 2/2; the
+SEO canonical-port error regression passed 1/1. The selected server
+(`--no-default-features --features mod-seo`) and storefront SSR
+(`--no-default-features --features ssr`) library checks passed. The SSR
+check reports only two unrelated section-navigation dead-code warnings.
+A fresh structural inventory now has 40 portable packages with 39 layout
+passes; the separately maintained Workflow owner remains the sole layout
+failure. Locked metadata has 94 portable and 24 runtime declaration pairs
+from 12 owners.
+
 The canonical URL guard already rejects cross-target canonical/alias conflicts
 before state or outbox mutations; aliases are resolved before canonical routes.
 The local README and runbook record the stable contract and incident recovery

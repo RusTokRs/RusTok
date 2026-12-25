@@ -5,7 +5,10 @@ const checks = [];
 const read = (path) => readFileSync(path, 'utf8');
 const service = read('crates/modules/rustok-content/src/services/content_orchestration_service.rs');
 const routeResolver = read('crates/modules/rustok-content-orchestration/src/route_resolver.rs');
-const routePort = read('crates/modules/rustok-content/src/services/canonical_route_resolver.rs');
+const routePort = read('crates/modules/rustok-content/ports/src/lib.rs');
+const seoRoute = read('crates/modules/rustok-seo/src/services/routing.rs');
+const seoRuntime = read('crates/modules/rustok-seo/src/services/mod.rs');
+const storefrontRoute = read('apps/storefront/src/shared/context/canonical_route_native_server_adapter.rs');
 const blogOrchestration = read('crates/modules/rustok-blog/src/services/orchestration.rs');
 const blogRoutesMigration = read('crates/modules/rustok-blog/src/migrations/m20261029_000001_create_blog_schema.rs');
 const forumRoutesMigration = read('crates/modules/rustok-forum/src/migrations/m20261008_000037_create_forum_topic_routes.rs');
@@ -175,7 +178,23 @@ check(
 check(
   'route resolver uses shared locale normalization and fallback',
   includesAll(routeResolver, ['normalize_locale_code', 'resolve_by_locale']),
-  'route resolver must use rustok-content locale helpers, not local copies',
+  'route resolver must use canonical portable locale helpers, not local copies',
+);
+check(
+  'selected canonical route contract stays portable and validates exact response paths',
+  includesAll(routePort, [
+    'type ContentRouteResult<T> = Result<T, PortError>',
+    'fn validate_for_route(',
+    'self.matched_url != requested',
+    'self.redirect_required != (self.canonical_url != self.matched_url)',
+    'route.starts_with("//")',
+  ]) && routePort.includes("route.contains('\\\\')") &&
+    !routePort.includes('ContentError') && !routePort.includes('DatabaseConnection') &&
+    includesAll(routeResolver, ['map_err(route_provider_error)', 'value.validate_for_route(&route)']) &&
+    includesAll(seoRuntime, ['rustok_content_ports::CanonicalRouteResolver', 'rustok_content_ports::SharedCanonicalRouteResolver']) &&
+    includesAll(seoRoute, ['map_err(map_canonical_route_error)', 'validate_for_route(route)', 'canonical_route_errors_preserve_retryability_without_native_details']) &&
+    includesAll(storefrontRoute, ['rustok_content_ports::SharedCanonicalRouteResolver', 'validate_for_route(route.as_str())']),
+  'Content route result validation, error classification and selected portable consumer imports must remain intact',
 );
 check(
   'route resolver is wired into server, GraphQL and storefront consumers',

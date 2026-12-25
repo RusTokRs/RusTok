@@ -2,7 +2,6 @@ use rustok_core::error::RichError;
 use rustok_core::module::{HealthStatus, ModuleKind, RusToKModule};
 use uuid::Uuid;
 
-use crate::ContentResult;
 use crate::entities::node::ContentStatus;
 use crate::error::ContentError;
 use crate::richtext::RichTextErrorCode;
@@ -153,7 +152,7 @@ impl CanonicalRouteResolver for DummyRouteResolver {
         _tenant_id: Uuid,
         _locale: &str,
         _route: &str,
-    ) -> ContentResult<Option<ResolvedContentRoute>> {
+    ) -> crate::ContentRouteResult<Option<ResolvedContentRoute>> {
         Ok(None)
     }
 }
