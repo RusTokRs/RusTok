@@ -20,6 +20,7 @@ migrations = ["dep:async-trait", "dep:rustok-core", "dep:sea-orm", "dep:sea-orm-
 server = [
     "dep:flex-ports",
     "dep:rustok-search-ports",
+    "dep:rustok-search-embedded",
     "migrations",
     "dep:anyhow",
     "dep:chrono",
@@ -49,7 +50,8 @@ anyhow = { workspace = true, optional = true }
 async-trait = { workspace = true, optional = true }
 chrono = { workspace = true, optional = true }
 rustok-core = { workspace = true, optional = true }
-rustok-search-ports = { workspace = true, features = ["embedded"], optional = true }
+rustok-search-ports = { workspace = true, optional = true }
+rustok-search-embedded = { workspace = true, optional = true }
 rustok-events = { workspace = true, optional = true }
 rustok-outbox-storage = { workspace = true, optional = true }
 rustok-seo-targets = { workspace = true, features = ["server"], optional = true }

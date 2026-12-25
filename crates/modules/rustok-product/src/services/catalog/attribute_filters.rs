@@ -1,4 +1,4 @@
-use rustok_search_ports::embedded::{
+use rustok_search_embedded::{
     MAX_PRODUCT_AXIS_FACET_OPTIONS, MAX_PRODUCT_AXIS_FACETS, MAX_PRODUCT_AXIS_READ_PRODUCTS,
     MAX_PRODUCT_AXIS_READ_VARIANTS, ProductAxisFacetAdmission, ProductAxisReadAdmission,
     ProductAxisReadScope, ProductAxisWitness,

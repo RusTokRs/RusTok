@@ -14,7 +14,7 @@
   - `SubscriptionService` & `UserStatsService` & `VoteService`: Forum engagement, subscription digest preferences, user statistics, and upvote/downvote operations.
   - `ForumAttachmentRelationService`: Media attachment relations with CAS revision fencing and hold reconciliation.
 - **Runtime Extensions & Capabilities**:
-  - Registers `ForumSearchProjectionSourceFactory` via `rustok-search-ports` with the `embedded` feature.
+  - Registers `ForumSearchProjectionSourceFactory` via `rustok-search-embedded`.
   - Registers `ForumCategorySeoTargetProvider` and `ForumTopicSeoTargetProvider` via `rustok-seo-targets`.
   - Registers `ForumReactionSubjectProviderFactory` via `rustok-reactions-embedded` and implements `rustok-reactions-ports`.
   - Registers `ForumModerationSubjectAdapterFactory` (topic and reply) via `rustok-moderation-api`.

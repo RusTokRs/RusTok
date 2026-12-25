@@ -39,7 +39,7 @@ pub mod search {
 
     use async_trait::async_trait;
     use rustok_core::{ModuleRuntimeExtensions, Result};
-    use rustok_search_ports::embedded::{
+    use rustok_search_embedded::{
         SearchProjectionDocument, SearchProjectionPage, SearchProjectionSource,
         SearchProjectionSourceFactory,
     };

@@ -83,7 +83,7 @@ impl WorkflowStep for HttpStep {
         let has_content_type = parsed
             .headers
             .iter()
-            .any(|(name, _)| name == &reqwest::header::CONTENT_TYPE);
+            .any(|(name, _)| name == reqwest::header::CONTENT_TYPE);
         for (name, value) in parsed.headers {
             request = request.header(name, value);
         }

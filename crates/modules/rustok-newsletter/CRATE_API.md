@@ -26,7 +26,7 @@
     parameter. The adapter requires a valid user and an effective Newsletter
     grant: CREATE for draft creation, UPDATE for schedule/cancel, READ for
     content. The host still needs to verify the tenant-bound principal and
-    supply current grants before dispatch. Resolve through `rustok_newsletter_ports::embedded::campaign_port_from_host`:
+    supply current grants before dispatch. Resolve through `rustok_newsletter_embedded::campaign_port_from_host`:
     it requires the Newsletter runtime extension and the host's effective
     module-policy reader. A disabled tenant is denied before service access.
     For content reads, the campaign and every registered source are checked
@@ -57,7 +57,7 @@
     work. A write timeout during commit does not prove rollback: retry the
     exact command with the same key and a fresh budget.
 - **Content Aggregation**:
-  - Native source modules use `NewsletterContentSources::register` in their
+  - Native source modules use `rustok_newsletter_embedded::NewsletterContentSources::register` in their
     standard module runtime-extension hook. The host records the module's
     identity and rejects duplicate source slugs during startup. Neither
     Newsletter nor the server needs a dependency on individual sources.

@@ -2,23 +2,25 @@
 
 Newsletter owns the `newsletter.campaign` contract. This package exposes the
 campaign trait and content-provider contract without loading the owner runtime
-or a database driver in the default build. It is not an installable module.
+or a database driver in any feature profile. It is not an installable module.
 
 A consumer accepts a `NewsletterCampaignPort` supplied by its host. An embedded
-host or trusted module can enable `embedded` to resolve the registered factory
-via `embedded::campaign_port_from_host`; this feature uses the platform host
-context, not the Newsletter implementation. The host constructs trusted
+host or trusted module depends on `rustok-newsletter-embedded` to resolve the
+registered factory via `rustok_newsletter_embedded::campaign_port_from_host`.
+The native support package uses the platform host context, not the Newsletter
+implementation. The host constructs trusted
 tenant-bound `PortContext` values with grants and a remaining deadline. Writes
 also require an idempotency key. See the [owner API](../CRATE_API.md) for behavior
 and the [registry](../contracts/newsletter-fba-registry.json) for evidence.
 
 ### Contributing content from a native module
 
-In your module's `register_runtime_extensions` hook, use the embedded feature
+In your module's `register_runtime_extensions` hook, use the separate native support package
 and call:
 
 ```rust,ignore
-use rustok_newsletter_ports::{ContentSourceSlug, embedded::NewsletterContentSources};
+use rustok_newsletter_ports::ContentSourceSlug;
+use rustok_newsletter_embedded::NewsletterContentSources;
 
 let slug = ContentSourceSlug::new("classifieds")
     .map_err(|error| rustok_core::Error::Internal(error.to_string()))?;
@@ -27,7 +29,7 @@ NewsletterContentSources::register(extensions, slug, make_classifieds_provider)
 
 The factory receives `&rustok_api::HostRuntimeContext` and returns
 `Option<Arc<dyn NewsletterContentProvider>>`. Return `None` if your provider's
-runtime dependencies are unavailable. Depend on the ports package, not on the
+runtime dependencies are unavailable. Depend on the ports and embedded support packages, not on the
 Newsletter implementation; the host collects this contribution automatically.
 The host derives the owning module from the registration hook. Two contributions
 cannot claim the same slug. Newsletter verifies the owner is enabled for the
@@ -54,7 +56,7 @@ API's locale types use the vendored Fluent crates.
 
 ## Verify an independent source
 
-Run `cargo test --locked -p rustok-newsletter-ports --features embedded --test native_source`.
+Run `cargo test --locked -p rustok-newsletter-embedded --test native_source`.
 The test is a separate Rust crate that registers a Classifieds source through
 `RusToKModule`, retrieves it by its source slug, and reads a localized item.
 It links the platform registration contract, but not the Newsletter

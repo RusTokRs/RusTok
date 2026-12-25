@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use rustok_core::events::TransactionalEventBus;
 use rustok_storage::StorageRuntime;
-use rustok_tenant::{TenantLocalePolicyPort, TenantService};
+use rustok_tenant_ports::TenantLocalePolicyPort;
 use rustok_translation_targets::TranslationTargetRegistry;
 use sea_orm::DatabaseConnection;
 
@@ -173,12 +173,7 @@ pub fn attach_schema_data(
         .ok_or_else(|| "transactional event bus is unavailable".to_string())?;
     let tenant_locale_policies = inputs
         .shared_get::<Arc<dyn TenantLocalePolicyPort>>()
-        .unwrap_or_else(|| {
-            Arc::new(TenantService::with_event_bus(
-                database.clone(),
-                event_bus.clone(),
-            ))
-        });
+        .ok_or_else(|| "Tenant locale policy provider is unavailable".to_string())?;
     let storage = inputs.shared_get::<StorageRuntime>();
     let (machine_port, machine_port_error_code) =
         match crate::machine_translation_port_from_context(inputs.host()) {

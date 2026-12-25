@@ -535,9 +535,9 @@ mod campaign_port_tests {
             ModuleEffectivePolicyView,
         },
     };
+    use rustok_newsletter_embedded::{NewsletterContentSources, campaign_port_from_host};
     use rustok_newsletter_ports::{
         ContentFetchRequest, NewsletterApiError, NewsletterContentProvider,
-        embedded::{NewsletterContentSources, campaign_port_from_host},
     };
 
     struct TestPolicy {

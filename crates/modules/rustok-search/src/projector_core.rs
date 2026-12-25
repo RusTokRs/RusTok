@@ -585,17 +585,17 @@ mod tests {
         product_only.rebuild_tenant(tenant_id).await.unwrap();
     }
 
-    struct FixtureOwner(Vec<rustok_search_ports::embedded::SearchConsistencyEntry>);
+    struct FixtureOwner(Vec<rustok_search_embedded::SearchConsistencyEntry>);
 
     #[async_trait::async_trait]
-    impl rustok_search_ports::embedded::SearchConsistencyReadPort for FixtureOwner {
+    impl rustok_search_embedded::SearchConsistencyReadPort for FixtureOwner {
         async fn page(
             &self,
             _transaction: &DatabaseTransaction,
             _tenant_id: Uuid,
-            after: Option<&rustok_search_ports::embedded::SearchConsistencyKey>,
+            after: Option<&rustok_search_embedded::SearchConsistencyKey>,
             limit: usize,
-        ) -> Result<Vec<rustok_search_ports::embedded::SearchConsistencyEntry>> {
+        ) -> Result<Vec<rustok_search_embedded::SearchConsistencyEntry>> {
             Ok(self
                 .0
                 .iter()
@@ -720,7 +720,7 @@ mod tests {
         .unwrap();
 
         use rustok_core::ModuleRuntimeExtensions;
-        use rustok_search_ports::embedded::{
+        use rustok_search_embedded::{
             ContentSearchConsistencyPort, ProductSearchConsistencyPort,
         };
         let mut extensions = ModuleRuntimeExtensions::default();
@@ -758,7 +758,7 @@ mod tests {
 
         // A legacy copy of the exact owner locale is still an orphan, not proof
         // that the registered Product writer materialized the current document.
-        let product_entry = rustok_search_ports::embedded::SearchConsistencyEntry {
+        let product_entry = rustok_search_embedded::SearchConsistencyEntry {
             document_id: id,
             locale: "en".into(),
             source_module: "commerce".into(),
@@ -888,7 +888,7 @@ mod tests {
         );
         // Include drafts and advance over more than one owner page.
         let draft_rows = (1..=101)
-            .map(|id| rustok_search_ports::embedded::SearchConsistencyEntry {
+            .map(|id| rustok_search_embedded::SearchConsistencyEntry {
                 document_id: Uuid::from_u128(id),
                 locale: "en".into(),
                 source_module: "content".into(),

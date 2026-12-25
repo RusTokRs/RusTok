@@ -558,17 +558,73 @@ struct ScannedFile {
     existing_findings: usize,
 }
 
+// The scan has already admitted every retained report result. Reuse the
+// first nonempty finding vector (all preceding files have no findings)
+// and reserve the exact remaining slots before transferring later items.
+fn aggregate_findings_storage(scanned: &mut [ScannedFile]) -> Result<Vec<Finding>, String> {
+    let total = scanned
+        .iter()
+        .try_fold(0usize, |count, file| count.checked_add(file.findings.len()))
+        .ok_or("report finding count exceeds platform capacity")?;
+    let mut findings = scanned
+        .iter_mut()
+        .find(|file| !file.findings.is_empty())
+        .map(|file| std::mem::take(&mut file.findings))
+        .unwrap_or_default();
+    findings
+        .try_reserve_exact(total - findings.len())
+        .map_err(|error| format!("cannot reserve aggregate report findings: {error}"))?;
+    Ok(findings)
+}
+
+// Preserve baseline-first report ordering while transferring each owned
+// error into one exactly reserved vector. Only an unadmitted current
+// source invalidates an imported compiler report.
+fn collect_ast_failures(
+    scanned: &mut [ScannedFile],
+) -> Result<(Vec<report::AstParseFailure>, bool), String> {
+    let total = scanned
+        .iter()
+        .map(|file| {
+            usize::from(file.ast_error.is_some()) + usize::from(file.baseline_error.is_some())
+        })
+        .try_fold(0usize, usize::checked_add)
+        .ok_or("report AST failure count exceeds platform capacity")?;
+    let mut failures = Vec::new();
+    failures
+        .try_reserve_exact(total)
+        .map_err(|error| format!("cannot reserve AST report failures: {error}"))?;
+    for file in &mut *scanned {
+        if let Some(failure) = file.baseline_error.take() {
+            failures.push(failure);
+        }
+    }
+    let mut unadmitted_current = false;
+    for file in scanned {
+        if let Some(failure) = file.ast_error.take() {
+            unadmitted_current |= failure.lexical_skipped;
+            failures.push(failure);
+        }
+    }
+    Ok((failures, unadmitted_current))
+}
+
 impl ScannedFile {
     fn accounted_bytes(&self, path: &Path) -> usize {
-        let mut bytes = std::mem::size_of::<(usize, Self)>();
+        // Each finding accounts its initialized slot and owned text.
+        // The vector can also own spare slots after filtering.
+        let spare = self.findings.capacity() - self.findings.len();
+        let mut bytes = std::mem::size_of::<(usize, Self)>()
+            .saturating_add(spare.saturating_mul(std::mem::size_of::<Finding>()));
         for finding in &self.findings {
             bytes = bytes.saturating_add(finding.accounted_bytes());
         }
         // These source snapshots are retained only when the advisory patch
-        // needs them. Account the path copied into the later patch map too.
+        // needs them. Transfer their allocated buffer charge from the
+        // read/wait reservation, and account the later patch-map path too.
         if let Some(source) = &self.source {
             bytes = bytes
-                .saturating_add(source.len())
+                .saturating_add(source.capacity())
                 .saturating_add(std::mem::size_of::<PathBuf>())
                 .saturating_add(path.as_os_str().len());
         }
@@ -577,8 +633,8 @@ impl ScannedFile {
             .flatten()
         {
             bytes = bytes
-                .saturating_add(failure.file.len())
-                .saturating_add(failure.message.len());
+                .saturating_add(failure.file.capacity())
+                .saturating_add(failure.message.capacity());
         }
         bytes
     }
@@ -685,7 +741,7 @@ fn scan_source_version<'a, 'b>(
 ) -> Result<(ScannedSource, Option<ScanPermit<'b>>), String> {
     // Reserve the bounded read envelope before opening the file or reading
     // a Git blob. A file may grow after a metadata estimate; don't rely on
-    // one for admission. Shrink the reservation to admitted source bytes.
+    // one for admission. Shrink the reservation to retained buffer capacity.
     let mut buffer = buffers.acquire(SOURCE_READ_RESERVATION)?;
     match reader.read_rust(target)? {
         discovery::Admission::Skipped(reason) => Ok((
@@ -697,7 +753,7 @@ fn scan_source_version<'a, 'b>(
             None,
         )),
         discovery::Admission::Admitted(source) => {
-            buffer.shrink_to(source.len())?;
+            buffer.shrink_to_source_capacity(&source)?;
             // The buffer reservation remains held throughout waiting and
             // lexical/AST work. The existing active-work budget is separate.
             let _permit = admission.acquire(source.len())?;
@@ -841,7 +897,7 @@ const ACTIVE_SOURCE_BUDGET: usize = 512 * 1024;
 const MIN_SOURCE_WEIGHT: usize = 16 * 1024;
 const SOURCE_READ_RESERVATION: usize = crate::source::MAX_RUST_SOURCE_BYTES as usize + 1;
 // Four maximum-size reads, with the extra byte used for rejecting growth.
-// Small successful reads release their unused reservation immediately.
+// Successful reads release only the reservation not backing their buffers.
 const BUFFERED_SOURCE_BUDGET: usize = 4 * SOURCE_READ_RESERVATION;
 
 struct ScanAdmission {
@@ -891,6 +947,12 @@ struct ScanPermit<'a> {
 }
 
 impl ScanPermit<'_> {
+    // A short read may retain a larger allocation after the file shrinks
+    // or a buffer grows. Do not release permits for that still-owned space.
+    fn shrink_to_source_capacity(&mut self, source: &String) -> Result<(), String> {
+        self.shrink_to(source.capacity())
+    }
+
     fn shrink_to(&mut self, bytes: usize) -> Result<(), String> {
         let weight = self.admission.weight(bytes);
         let released = self
@@ -1654,16 +1716,13 @@ fn execute(options: Options, stdout: &mut impl Write) -> Result<i32, String> {
     let threads = options
         .threads
         .unwrap_or_else(|| std::thread::available_parallelism().map_or(4, |value| value.get()));
-    let mut baseline_failures = Vec::new();
-    let mut current_failures = Vec::new();
     let staged_manifests = options
         .staged
         .then(|| discovery::staged_manifests(&root, &targets))
         .transpose()?;
     let mut existing_findings = 0;
-    let mut findings = Vec::new();
     let mut sources = BTreeMap::new();
-    for (index, scanned) in scan(
+    let mut scanned = scan(
         &root,
         &targets,
         threads,
@@ -1671,24 +1730,17 @@ fn execute(options: Options, stdout: &mut impl Write) -> Result<i32, String> {
         cargo_diagnostics.as_ref(),
         staged_manifests.as_ref(),
         baseline.as_ref(),
-    )?
-    .into_iter()
-    .enumerate()
-    {
+    )?;
+    let (mut ast_failures, unadmitted_current) = collect_ast_failures(&mut scanned)?;
+    let mut findings = aggregate_findings_storage(&mut scanned)?;
+    for (index, scanned) in scanned.into_iter().enumerate() {
         let ScannedFile {
             findings: items,
             source: content,
-            ast_error,
-            baseline_error,
             existing_findings: existing,
+            ..
         } = scanned;
         existing_findings += existing;
-        if let Some(failure) = baseline_error {
-            baseline_failures.push(failure);
-        }
-        if let Some(failure) = ast_error {
-            current_failures.push(failure);
-        }
         if let Some(content) = content {
             sources.insert(targets[index].path.clone(), content);
         }
@@ -1701,12 +1753,7 @@ fn execute(options: Options, stdout: &mut impl Write) -> Result<i32, String> {
     }
     // A Cargo report cannot be validated for a current source version
     // that was not admitted at all, even in non-gated report mode.
-    let incomplete_compiler_source = cargo_diagnostics.is_some()
-        && current_failures
-            .iter()
-            .any(|failure| failure.lexical_skipped);
-    let mut ast_failures = baseline_failures;
-    ast_failures.extend(current_failures);
+    let incomplete_compiler_source = cargo_diagnostics.is_some() && unadmitted_current;
     if options.security {
         for failure in &mut ast_failures {
             failure.file = security_display_path(&failure.file);
@@ -2059,6 +2106,116 @@ mod scan_worker_tests {
     }
 
     #[test]
+    fn ast_failures_preserve_baseline_first_order_and_current_admission_flag() {
+        use super::{ScannedFile, collect_ast_failures, report};
+        let failure = |file: &str, baseline, lexical_skipped| report::AstParseFailure {
+            file: file.to_owned(),
+            baseline,
+            lexical_skipped,
+            message: "failed".to_owned(),
+        };
+        let file = |baseline_error, ast_error| ScannedFile {
+            findings: Vec::new(),
+            source: None,
+            ast_error,
+            baseline_error,
+            existing_findings: 0,
+        };
+        let mut scanned = [
+            file(
+                Some(failure("a.rs", true, true)),
+                Some(failure("a.rs", false, false)),
+            ),
+            file(None, Some(failure("b.rs", false, false))),
+            file(Some(failure("c.rs", true, false)), None),
+        ];
+        let (errors, unadmitted_current) = collect_ast_failures(&mut scanned).unwrap();
+        assert!(!unadmitted_current);
+        assert_eq!(errors.len(), 4);
+        let order: Vec<_> = errors
+            .iter()
+            .map(|error| (error.file.as_str(), error.baseline))
+            .collect();
+        assert_eq!(order[0], ("a.rs", true));
+        assert_eq!(order[1], ("c.rs", true));
+        assert_eq!(order[2], ("a.rs", false));
+        assert_eq!(order[3], ("b.rs", false));
+        assert_eq!(
+            errors.capacity(),
+            Vec::<report::AstParseFailure>::with_capacity(4).capacity()
+        );
+        let all_transferred = scanned
+            .iter()
+            .all(|file| file.baseline_error.is_none() && file.ast_error.is_none());
+        assert!(all_transferred);
+
+        let mut current = [file(None, Some(failure("d.rs", false, true)))];
+        let (_, unadmitted_current) = collect_ast_failures(&mut current).unwrap();
+        assert!(unadmitted_current);
+        let (empty, unadmitted_current) = collect_ast_failures(&mut current).unwrap();
+        assert!(empty.is_empty());
+        assert!(!unadmitted_current);
+    }
+
+    #[test]
+    fn aggregate_findings_reuses_first_nonempty_storage_and_preserves_order() {
+        use super::{ScannedFile, aggregate_findings_storage};
+        use crate::{Confidence, Evidence, Finding, Severity};
+        let finding = |line| Finding {
+            pattern_id: "P-TEST",
+            rule_name: "Test",
+            severity: Severity::Medium,
+            confidence: Confidence::Heuristic,
+            file: "file.rs".to_owned(),
+            line,
+            content: String::new(),
+            message: String::new(),
+            suggested_fix: None,
+            evidence: Evidence::Ast,
+        };
+        let file = |findings| ScannedFile {
+            findings,
+            source: None,
+            ast_error: None,
+            baseline_error: None,
+            existing_findings: 0,
+        };
+        let mut first = Vec::with_capacity(4);
+        first.push(finding(1));
+        first.push(finding(2));
+        let pointer = first.as_ptr();
+        let mut scanned = [
+            file(Vec::new()),
+            file(first),
+            file(Vec::new()),
+            file(vec![finding(3), finding(4)]),
+        ];
+        let mut aggregate = aggregate_findings_storage(&mut scanned).unwrap();
+        assert_eq!(aggregate.as_ptr(), pointer);
+        assert_eq!(aggregate.len(), 2);
+        assert!(scanned[1].findings.is_empty());
+        for file in scanned {
+            aggregate.extend(file.findings);
+        }
+        assert_eq!(aggregate.as_ptr(), pointer);
+        let lines: Vec<_> = aggregate.iter().map(|finding| finding.line).collect();
+        assert_eq!(lines, [1, 2, 3, 4]);
+
+        let mut scanned = [file(vec![finding(1)]), file(vec![finding(2), finding(3)])];
+        let mut aggregate = aggregate_findings_storage(&mut scanned).unwrap();
+        let capacity = aggregate.capacity();
+        assert_eq!(capacity, Vec::<Finding>::with_capacity(3).capacity());
+        for file in scanned {
+            aggregate.extend(file.findings);
+        }
+        assert_eq!(aggregate.len(), 3);
+        assert_eq!(aggregate.capacity(), capacity);
+        let empty = aggregate_findings_storage(&mut [file(Vec::new())]).unwrap();
+        assert!(empty.is_empty());
+        assert_eq!(empty.capacity(), 0);
+    }
+
+    #[test]
     fn retained_report_budget_accepts_exact_concurrent_total_and_stays_exhausted() {
         use super::ReportRetention;
         let budget = ReportRetention::new(16);
@@ -2079,8 +2236,66 @@ mod scan_worker_tests {
     }
 
     #[test]
+    fn retained_report_accounts_spare_finding_slots_and_owned_text_capacity() {
+        use super::{ReportRetention, ScannedFile, report};
+        use crate::{Confidence, Evidence, Finding, Severity};
+        let owned = |value: &str| {
+            let mut text = String::with_capacity(128);
+            text.push_str(value);
+            text
+        };
+        let code = owned("clippy::test");
+        let code_capacity = code.capacity();
+        let finding = Finding {
+            pattern_id: "P-TEST",
+            rule_name: "Test",
+            severity: Severity::Medium,
+            confidence: Confidence::Heuristic,
+            file: owned("file.rs"),
+            line: 1,
+            content: owned("line"),
+            message: owned("message"),
+            suggested_fix: Some(owned("fix")),
+            evidence: Evidence::Clippy { code, column: 1 },
+        };
+        let text_capacity = finding.file.capacity()
+            + finding.content.capacity()
+            + finding.message.capacity()
+            + finding.suggested_fix.as_ref().unwrap().capacity()
+            + code_capacity;
+        assert_eq!(
+            finding.accounted_bytes(),
+            std::mem::size_of::<Finding>() + text_capacity
+        );
+        let mut findings = Vec::with_capacity(2);
+        findings.push(finding);
+        let failure = report::AstParseFailure {
+            file: owned("file.rs"),
+            baseline: false,
+            lexical_skipped: false,
+            message: owned("parse failed"),
+        };
+        let failure_capacity = failure.file.capacity() + failure.message.capacity();
+        let expected = std::mem::size_of::<(usize, ScannedFile)>()
+            + findings.capacity() * std::mem::size_of::<Finding>()
+            + text_capacity
+            + failure_capacity;
+        let item = ScannedFile {
+            findings,
+            source: None,
+            ast_error: Some(failure),
+            baseline_error: None,
+            existing_findings: 0,
+        };
+        let actual = item.accounted_bytes(std::path::Path::new("file.rs"));
+        assert_eq!(actual, expected);
+        assert!(ReportRetention::new(expected).admit(actual));
+        assert!(!ReportRetention::new(expected - 1).admit(actual));
+    }
+
+    #[test]
     fn retained_report_accounts_compiler_evidence_patch_source_and_failures() {
-        use super::{ScannedFile, report};
+        use super::{ReportRetention, ScannedFile, report};
         use crate::{Confidence, Evidence, Finding, Severity};
         let native = Finding {
             pattern_id: "P-TEST",
@@ -2115,7 +2330,10 @@ mod scan_worker_tests {
         };
         let original = item.accounted_bytes(path);
         let mut with_evidence = item;
-        with_evidence.source = Some("source".to_owned());
+        let mut source = String::with_capacity(256 * 1024);
+        source.push_str("source");
+        let source_capacity = source.capacity();
+        with_evidence.source = Some(source);
         with_evidence.ast_error = Some(report::AstParseFailure {
             file: "file.rs".to_owned(),
             baseline: false,
@@ -2128,16 +2346,24 @@ mod scan_worker_tests {
             lexical_skipped: false,
             message: "baseline failed".to_owned(),
         });
-        assert_eq!(
-            with_evidence.accounted_bytes(path),
-            original
-                + "source".len()
-                + std::mem::size_of::<std::path::PathBuf>()
-                + path.as_os_str().len()
-                + 2 * "file.rs".len()
-                + "parse failed".len()
-                + "baseline failed".len()
-        );
+        let accounted = with_evidence.accounted_bytes(path);
+        let expected = original
+            + source_capacity
+            + std::mem::size_of::<std::path::PathBuf>()
+            + path.as_os_str().len()
+            + 2 * "file.rs".len()
+            + "parse failed".len()
+            + "baseline failed".len();
+        assert_eq!(accounted, expected);
+
+        // A tiny patch source can own a much larger buffer after a short
+        // read. The aggregate admission must not release that charge early.
+        let exact = ReportRetention::new(expected);
+        assert!(exact.admit(accounted));
+        assert!(!exact.exhausted());
+        let insufficient = ReportRetention::new(expected - 1);
+        assert!(!insufficient.admit(accounted));
+        assert!(insufficient.exhausted());
     }
 
     #[test]
@@ -2186,6 +2412,28 @@ mod scan_worker_tests {
             worker.join().unwrap();
         });
         assert_eq!(*admission.used.lock().unwrap(), 0);
+    }
+
+    #[test]
+    fn buffered_source_admission_charges_retained_capacity_not_short_read_length() {
+        let buffers = ScanAdmission::new(BUFFERED_SOURCE_BUDGET);
+        let active = ScanAdmission::default();
+        let mut source = String::with_capacity(256 * 1024);
+        source.push_str("fn example() {}");
+        let mut buffer = buffers.acquire(SOURCE_READ_RESERVATION).unwrap();
+        buffer.shrink_to_source_capacity(&source).unwrap();
+        assert_eq!(*buffers.used.lock().unwrap(), source.capacity());
+
+        // Parsing work remains based on source length, not spare capacity.
+        let work = active.acquire(source.len()).unwrap();
+        assert_eq!(*active.used.lock().unwrap(), MIN_SOURCE_WEIGHT);
+        drop(work);
+        assert_eq!(*active.used.lock().unwrap(), 0);
+
+        // Once the allocation is actually released, so is its reservation.
+        drop(source);
+        drop(buffer);
+        assert_eq!(*buffers.used.lock().unwrap(), 0);
     }
 
     #[test]

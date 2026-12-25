@@ -118,7 +118,8 @@ machine-translation orchestration.
 ## Interactions
 
 - Depends on `rustok-translation-targets` for the neutral owner-provider SPI.
-- Consumes `rustok-tenant::TenantLocalePolicyPort`; it never queries
+- Consumes the host-selected `rustok-tenant-ports::TenantLocalePolicyPort`;
+  both transports reject a missing binding, and Translation never queries
   `tenant_locales` directly. Policy writes use tenant-scoped revision CAS,
   actor-bound durable idempotency receipts, and reject disabled locales. Reads
   expose stale policy plus its current CAS revision so an operator can rebase

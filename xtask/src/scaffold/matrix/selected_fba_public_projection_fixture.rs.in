@@ -88,9 +88,27 @@ async fn assert_contract(owner: PostgresDatabase, host_db: PostgresDatabase) {
         before, 4,
         "one sealed fact per publication, delivered to both engines"
     );
-    let mut seen = HashSet::new();
-    replay(&owner_db, &index, &search, &mut seen).await;
-    assert_eq!(seen.len(), 4);
+    let delivery = Delivery::new(&owner_db, &index, &search);
+    let originals = pending_envelopes(&owner_db, 4).await;
+    for envelope in &originals {
+        let payload = envelope.payload().unwrap();
+        for handlers in [&index, &search] {
+            assert_eq!(
+                handlers
+                    .iter()
+                    .filter(|handler| handler.handles_contract(payload))
+                    .count(),
+                1
+            );
+        }
+    }
+    // Failure of the actual remote reader must not acknowledge even one fact.
+    child.terminate().await.unwrap();
+    let retry = delivery.fail_one(&owner_db, &db).await;
+    let child = remote.start(&owner, [tenant, foreign]);
+    let writer = remote.ready(&child, tenant).await;
+    await_reader(&public, tenant, channel, a.id).await;
+    delivery.drain(&owner_db, 4, retry).await;
     let expected: BTreeMap<Uuid, String> = BTreeMap::from([
         (a.id, "Magnolia Alpha".into()),
         (b.id, "Magnolia Beta".into()),
@@ -260,8 +278,16 @@ async fn assert_contract(owner: PostgresDatabase, host_db: PostgresDatabase) {
         DETAIL,
     );
     assert_eq!(row.title, "Magnolia Updated");
-    replay(&owner_db, &index, &search, &mut seen).await;
-    assert_eq!(seen.len(), 6);
+    delivery.drain(&owner_db, 6, retry).await;
+    let settled_projection = projection_rows(&db).await;
+    // The old sealed facts may arrive a second time, including the now
+    // withdrawn record. Both actual handlers must acknowledge without
+    // restoring an obsolete projection or adding copies.
+    for envelope in originals {
+        delivery.target.publish_contract(envelope).await.unwrap();
+    }
+    assert_eq!(projection_rows(&db).await, settled_projection);
+    delivery.assert_settled(&owner_db, 6, retry).await;
     assert_eq!(edited.id, a.id);
     let refreshed = BTreeMap::from([(a.id, "Magnolia Updated".into()), (c.id, "Orchid".into())]);
     assert_eq!(
@@ -359,4 +385,5 @@ async fn assert_contract(owner: PostgresDatabase, host_db: PostgresDatabase) {
     discovery(&db, tenant, false).await;
     empty(success(public.execute(browse(25, None)).await, RECORDS));
     restarted.terminate().await.unwrap();
+    delivery.dispatcher.stop().await.unwrap();
 }

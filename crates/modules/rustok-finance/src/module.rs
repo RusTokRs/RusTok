@@ -56,7 +56,7 @@ impl RusToKModule for FinanceModule {
         &self,
         extensions: &mut ModuleRuntimeExtensions,
     ) -> rustok_core::Result<()> {
-        rustok_search_ports::embedded::register_search_projection_source(
+        rustok_search_embedded::register_search_projection_source(
             extensions,
             crate::integrations::search::FinanceSearchProjectionSourceFactory,
         )?;

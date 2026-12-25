@@ -7,9 +7,6 @@ use uuid::Uuid;
 
 pub use rustok_api::{PortActor, PortContext, PortError};
 
-#[cfg(feature = "embedded")]
-pub mod embedded;
-
 /// Typed port for campaign operations.
 ///
 /// The host must construct the context from an authenticated, tenant-bound

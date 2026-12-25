@@ -1,0 +1,23 @@
+[package]
+name = "rustok-newsletter-embedded"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+description = "Native host registration for Newsletter campaign and content providers"
+
+[dependencies]
+rustok-api = { workspace = true, features = ["runtime"] }
+rustok-core.workspace = true
+rustok-newsletter-ports.workspace = true
+
+[dev-dependencies]
+async-trait.workspace = true
+chrono.workspace = true
+rustok-core = { workspace = true, features = ["server"] }
+uuid.workspace = true
+
+[lints]
+workspace = true

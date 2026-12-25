@@ -12,7 +12,7 @@ use sea_orm::{
 use uuid::Uuid;
 
 use rustok_core::{Error, ModuleRuntimeExtensions, Result};
-use rustok_search_ports::embedded::{
+use rustok_search_embedded::{
     ContentSearchConsistencyPort, MAX_SEARCH_PROJECTION_PAGE_SIZE, ProductSearchConsistencyPort,
     SearchConsistencyEntry, SearchConsistencyKey, SearchConsistencyReadPort,
 };

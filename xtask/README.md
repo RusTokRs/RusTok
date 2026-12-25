@@ -460,14 +460,18 @@ supervised generated service on loopback owns one PostgreSQL database and
 the host Index/Search projections and Channel/settings own a second, with
 no generated owner table in the host. Record writes and exact owner reads
 use their distinct gRPC credentials. The real registered Index and Search
-listeners consume the same sealed persisted publication facts directly.
+listeners consume the same sealed persisted publication facts through the
+actual owner Outbox relay and acknowledged in-process dispatcher. Failure
+while the gRPC owner is stopped leaves the fact pending with a persisted
+retry; recovery settles it, and duplicate publication delivery after
+withdrawal cannot restore obsolete projection copies.
 The generated GraphQL and mounted JSON consumers check encrypted cursor
 continuations (tenant, Channel, locale and tamper boundaries), ranking,
 stale revisions and withdrawal, remote failure/restart and independent
 module allowance revocation. A disposable mounted title mutation must
 fail at its exact assertion. External PostgreSQL, selected gRPC service
 and explicit fixture policy/key material are visible in the dry run; this
-does not certify broker delivery or production host middleware.
+does not certify a separate broker deployment or production host middleware.
 
 Use `cargo xtask module verify-scaffold --generated-remote-port-api-tests-only --postgres`
 for the portable generated RecordPort consumer bound through its real

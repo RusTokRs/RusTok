@@ -385,7 +385,8 @@ rustok-automation = { workspace = true, optional = true }
 rustok-cache = { workspace = true, features = ["test-support"] }
 # Raw Redis access is only for explicit live fixture probes; runtime uses Cache.
 redis = { version = "1.2", features = ["tokio-comp", "connection-manager"] }
-rustok-search-ports = { workspace = true, features = ["embedded"] }
+rustok-search-ports.workspace = true
+rustok-search-embedded.workspace = true
 leptos.workspace = true
 leptos_axum.workspace = true
 rustok-index-admin = { path = "../../crates/modules/rustok-index/admin", default-features = false, features = ["ssr"] }

@@ -17,7 +17,7 @@ use rustok_api::{
 use rustok_core::events::TransactionalEventBus;
 use rustok_core::{PermissionScope, SecurityContext};
 use rustok_events::DomainEvent;
-use rustok_search_ports::embedded::SearchProjectionSource;
+use rustok_search_embedded::SearchProjectionSource;
 
 use crate::dto::{
     ApplyExactTaxonomyTranslationInput, CreateTaxonomyTermInput, ListTaxonomyTermsFilter,

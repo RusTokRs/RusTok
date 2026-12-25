@@ -8,7 +8,7 @@ export const files={
  manifest:p+"ports/Cargo.toml",
  port:p+"ports/src/search_projection.rs",
  pureSearch:"crates/modules/rustok-search/ports/src/lib.rs",
- nativeSearch:"crates/modules/rustok-search/ports/src/embedded.rs",
+ nativeSearch:"crates/modules/rustok-search/embedded/src/lib.rs",
  runtime:p+"src/runtime.rs",
  owner:p+"src/search_projection.rs",
  consumer:d+".rs",
@@ -23,7 +23,7 @@ export function verifyProductNamedSearchBoundary(s){
  const failures=[];
  const need=(key,marker)=>{if(!compact(s[key]).includes(compact(marker)))failures.push(key+": missing "+marker)};
  const forbid=(key,marker)=>{if(compact(s[key]).includes(compact(marker)))failures.push(key+": forbidden "+marker)};
- for(const marker of ["sea-orm","sqlx","rustok-core",'features = ["embedded"]'])forbid("manifest",marker);
+ for(const marker of ["sea-orm","sqlx","rustok-core","rustok-search-embedded",'features = ["embedded"]'])forbid("manifest",marker);
  need("manifest","rustok-search-ports.workspace = true");
  for(const marker of ["pub struct ProductAxisReadScope","pub struct ProductAxisReadAdmission","pub struct ProductAxisWitness"]) {
    need("pureSearch",marker);forbid("nativeSearch",marker);

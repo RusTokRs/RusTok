@@ -17,6 +17,8 @@ const manifests = {
   installer: 'crates/utils/rustok-installer-persistence/Cargo.toml',
   migrator: 'crates/utils/rustok-migrations/Cargo.toml',
   owner: owner + 'Cargo.toml',
+  portable: owner + 'ports/Cargo.toml',
+  embedded: owner + 'embedded/Cargo.toml',
 };
 
 function withFixture(mutate, check) {
@@ -34,7 +36,7 @@ function withFixture(mutate, check) {
     fixture.inventory = readRoot(inventoryPath);
     fixture.cargo = Object.fromEntries(Object.entries(manifests).map(([label, path]) => [label, readRoot(path)]));
     mutate(fixture);
-    for (const path of ['src/ports/mod.rs', 'src/lib.rs', 'ports/src/lib.rs', 'ports/src/embedded.rs']) write(owner + path, read(path));
+    for (const path of ['src/ports/mod.rs', 'src/lib.rs', 'ports/src/lib.rs', 'embedded/src/lib.rs']) write(owner + path, read(path));
     write(owner + 'src/module.rs', fixture.module);
     write(inventoryPath, fixture.inventory);
     write(owner + registryPath, JSON.stringify(fixture.registry));
@@ -61,7 +63,13 @@ for (const [label, mutate, expected] of [
     /Newsletter campaign registry does not match the owner port surface/],
   ['invented operation', ({ registry }) => { registry.ports[0].operations.push('send_campaign'); },
     /Newsletter campaign registry does not match the owner port surface/],
-  ['missing host registration', (fixture) => { fixture.module = fixture.module.replace('rustok_newsletter_ports::embedded::NewsletterCampaignFactory(', 'other_factory('); },
+  ['native host dependency in portable ports', (fixture) => { fixture.cargo.portable += '\nrustok-core.workspace = true\n'; },
+    /Newsletter portable package must not link native host registration/],
+  ['native API feature in portable ports', (fixture) => { fixture.cargo.portable = fixture.cargo.portable.replace('rustok-api.workspace = true', 'rustok-api = { workspace = true, features = ["runtime"] }'); },
+    /Newsletter portable package must not link native host registration/],
+  ['owner dependency in embedded bridge', (fixture) => { fixture.cargo.embedded += '\nrustok-newsletter.workspace = true\n'; },
+    /Newsletter native bridge must use portable contracts without owner runtime/],
+  ['missing host registration', (fixture) => { fixture.module = fixture.module.replace('rustok_newsletter_embedded::NewsletterCampaignFactory(', 'other_factory('); },
     /Newsletter campaign host registration drift/],
   ['unproven readiness', ({ registry }) => { registry.status = 'boundary_ready'; },
     /Newsletter campaign registry must not claim production readiness/],

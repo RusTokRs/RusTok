@@ -28,9 +28,11 @@ rustok-channel-ports = { workspace = true, features = ["embedded-write"], option
 rustok-comments-ports = { workspace = true, optional = true }
 rustok-content-richtext = { workspace = true, optional = true }
 rustok-core = { workspace = true, optional = true }
-rustok-search-ports = { workspace = true, features = ["embedded"], optional = true }
+rustok-search-ports = { workspace = true, optional = true }
+rustok-search-embedded = { workspace = true, optional = true }
 rustok-events = { workspace = true, optional = true }
-rustok-newsletter-ports = { workspace = true, features = ["embedded"], optional = true }
+rustok-newsletter-ports = { workspace = true, optional = true }
+rustok-newsletter-embedded = { workspace = true, optional = true }
 rustok-outbox-storage = { workspace = true, optional = true }
 rustok-profiles-ports = { workspace = true, optional = true }
 rustok-reactions-ports = { workspace = true, optional = true }
@@ -72,6 +74,7 @@ default = ["server"]
 migrations = ["dep:async-trait", "dep:rustok-core", "dep:sea-orm", "dep:sea-orm-migration"]
 server = [
     "dep:rustok-search-ports",
+    "dep:rustok-search-embedded",
     "migrations",
     "dep:async-graphql",
     "dep:axum",
@@ -85,6 +88,7 @@ server = [
     "dep:rustok-content-richtext",
     "dep:rustok-events",
     "dep:rustok-newsletter-ports",
+    "dep:rustok-newsletter-embedded",
     "dep:rustok-outbox-storage",
     "dep:rustok-profiles-ports",
     "dep:rustok-reactions-ports",

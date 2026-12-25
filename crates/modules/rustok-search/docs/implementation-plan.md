@@ -47,6 +47,42 @@ moving its test module without suppressions. The final owner tests and isolated
 PostgreSQL fixture passed again after that move; CodeGraph status remains
 current. No production or full Search layout claim.
 
+## Separate portable and native Search registration (pass 2)
+
+On base `3f88016b46`, CodeGraph returned 74 callers and 23 implementations
+of `SearchProjectionSource`; `SearchProjectionSourceFactory` had 22 callers
+and 175 impact symbols. The native registry, source factory and consistency
+ports previously shared a package with portable request/response types and an
+optional SeaORM/Core feature. Apply the established owner-local embedded
+support-package pattern: `rustok-search-embedded` owns native registration,
+co-located transaction types and consistency projections; `rustok-search-ports`
+contains only storage-free data and ranked query contracts in every feature
+profile. The new native package does not link the Search runtime. Eighteen
+manifests (17 native packages plus the server test fixture) select the same
+bridge explicitly; the generator, independent supplier, CI paths and source
+verifiers follow that single source definition. Nothing opens a new database,
+changes the projection lifecycle, or deploys a new module.
+
+Source review also found that a registered factory could return a different
+`source_module()` and the projection driver would validate and delete within
+that unrelated scope. Both registry materialization paths now reject any
+provider whose identity differs from the registered canonical source, before
+it can reach the driver. The ordinary matching provider remains available;
+registration normalization and duplicate checks remain intact. The new native
+fixture verifies both standalone and hosted matching/mismatched providers.
+
+Refreshed complete CodeGraph (11,596 files; 1,070,530 edges) returns 76 callers,
+24 direct implementations including the new fixture, 22 factory callers and
+178 affected factory symbols. Locked all-feature portable Cargo trees contain
+no Core/SeaORM/embedded bridge; the native tree contains no Search engine.
+The strict Search layout passes, 3 portable tests, 2 projection-driver tests,
+20 audience-security tests and 17 Product named Search source mutations passed;
+Search audience source checks passed. The historical Forum guard's unrelated
+missing files and markers remain open. Native registry, generated scaffold,
+Docs and the selected host compilation are still pending. No remote transport,
+live deployment or whole-rebuild deadline is claimed.
+
+
 ## Catalog search without retired Index tables
 
 **Query rewrite source-only, 2026-12-16; runtime gate open.** A clean

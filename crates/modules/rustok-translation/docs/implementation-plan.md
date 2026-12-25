@@ -523,6 +523,35 @@ selection.
 - `cargo test -p rustok-distribution --no-default-features --features ai-translation selected_ai_translation_bridge_publishes_factory_and_stays_optional_without_keyring`
 - `npm run verify:ai-translation:boundary`
 
+### Selected Tenant locale contract cutover (pass 1, 2026-12-25)
+
+Base `c5bc21e86f`: CodeGraph initially returned 35 callers and 63 affected
+symbols for `TenantLocalePolicyPort`. Source review found two runtime
+fallbacks (`graphql_runtime::attach_schema_data` and native Admin
+`execute_with_runtime`) which constructed a detached Tenant service when the
+selected binding was absent. Both consumers now import `rustok-tenant-ports`
+and require the identical shared selected provider. The host publishes it
+in `module_event_dispatcher.rs`; the GraphQL manifest supplies the dynamic
+factory reference which CodeGraph does not resolve. The ordinary owner,
+GraphQL, and native Admin fixture types use one canonical public trait.
+
+After reference resolution finished, CodeGraph traced 36 callers, 139 impact
+symbols, both GraphQL construction tests and native Admin dispatch; the
+factories no longer call a Tenant constructor. Locked offline normal/build
+Cargo trees for Translation `graphql` and Translation Admin `ssr` contain
+`rustok-tenant-ports` but not `rustok-tenant`. Both GraphQL tests passed
+(`cargo test --locked --offline -p rustok-translation --features graphql --lib graphql::tests`), including rejection of missing binding with Events present.
+Tenant FBA and AI Translation boundary source guards passed. The real native
+Admin SSR test also passed (1/1): `cargo test --locked --offline -p
+rustok-translation-admin --features ssr --lib
+native_runtime_rejects_invalid_context_and_missing_dependencies`. It rejects a
+missing selected binding before dispatch while existing fixture operations use
+the selected port. The independent Translation admin source guard still
+reports missing legacy UI paths/label and i18n parity, and the public-error
+source guard expects 88 variants while the unchanged owner has 89; these
+broader existing failures are not marked closed. No deployment or machine
+translation completeness claim.
+
 ### Phase FS-07 Deep Audit Verification (2026-10-30)
 - Remediated RBAC regression in `collaboration.rs` where job-level notes mistakenly required `Action::Manage`, restoring intended contributor `Action::Update` access and passing all 27 integration tests in `tests/workflow.rs`.
 - Reconciled `scripts/verify/verify-translation-public-error-safety.mjs` expected error count to 88 following the earlier removal of obsolete `MachineTranslationInProgress`.

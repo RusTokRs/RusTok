@@ -5716,6 +5716,217 @@ passed; Repository Ruleset Contract was still pending at verification.
 Concurrent owner changes were retained. No full package/workspace tests,
 Clippy, local build or external analyzer was manually initiated.
 
+### D09: account retained source buffer capacity — 2026-12-25
+
+Input main `edfaaba52619901b1af961c431e312fbb1553f5b`.
+After source admission the read/wait permit formerly shrank to the
+text length, even if a short read or buffer growth left additional
+allocated capacity. Shrink to the owned String capacity instead.
+Lexical/AST work remains weighted by admitted text length; the
+four-read admission envelope, floor, release order and findings
+remain unchanged. This is logical buffer accounting, not measured
+RSS or throughput.
+
+**Verification:** [Doctor Focused Tests run 51809445144](https://github.com/RusTokRs/RusTok/actions/runs/51809445144)
+(job 160170774421) on `393b6ba804b8e59e5ca839bcb8070214384e9d7c`
+passed Doctor formatting and exactly three tests with zero failures:
+`cli::scan_worker_tests::buffered_source_admission_charges_retained_capacity_not_short_read_length`,
+`cli::scan_worker_tests::buffered_source_admission_reserves_before_read_and_releases_unused_payload`,
+and `weighted_admission_preserves_heavy_index_and_baseline_reports`.
+The new control checks a short string with 256 KiB allocated capacity,
+the independent parsing floor, and reservation release. Existing
+wait/release and heavy staged/baseline report parity controls pass.
+Test commands took about 46 seconds including compilation, excluding
+runner queue time. Automatic Rust Formatting passed; Repository
+Ruleset Contract was cancelled. No full package/workspace tests,
+Clippy, local build or external analyzer was manually initiated.
+
+### D09: retain patch source buffer capacity in report accounting — 2026-12-25
+
+Input main `e416598c54557a790b49340d98537676c8e5d250`.
+Source buffers retained for advisory patch generation are moved from
+the read/wait permit to aggregate report retention. The report budget
+formerly charged only the text length, dropping the spare-capacity
+charge while the allocation was still owned. Account its String
+capacity and the existing copied path charge before releasing the
+read/wait reservation. Preserve findings, patch bytes and existing
+aggregate budget semantics. This is logical buffer accounting, not
+measured RSS or throughput.
+
+**Verification:** [Doctor Focused Tests run 51810423379](https://github.com/RusTokRs/RusTok/actions/runs/51810423379)
+(job 160173921463) on `27992c5d5d828c46650da22c06deadc75c484c0b`
+passed Doctor formatting and exactly three tests with zero failures:
+`cli::scan_worker_tests::retained_report_accounts_compiler_evidence_patch_source_and_failures`,
+`cli::scan_worker_tests::retained_report_budget_accepts_exact_concurrent_total_and_stays_exhausted`,
+and `parallel_only_new_preserves_baseline_counts_filters_and_patch_bytes`.
+The expanded unit control checks a short source with 256 KiB capacity,
+exact retained report budget admission and rejection at one byte less;
+existing compiler evidence, failure accounting, concurrent admission,
+baseline and patch parity controls pass. Test commands took about
+24 seconds including compilation. Automatic Rust Formatting and Repository
+Ruleset Contract passed. No full package/workspace tests, Clippy,
+local build or external analyzer was manually initiated.
+
+### D09: account retained finding slots and owned text capacities — 2026-12-25
+
+Input main `01eb6e06225bb820cb709e0a0d108e6f93994ab6`.
+Aggregate report retention formerly charged only initialized finding
+slots and text lengths. Charge spare vector slots after filtering, the
+owned capacity of finding strings (including optional fixes and compiler
+codes) and AST failure strings. The pre-materialization native/compiler
+finding estimates remain length-based; the aggregate limit and sticky
+rejection behavior remain unchanged. Preserve diagnostic content and
+report schemas. This is logical retained-buffer accounting, not measured
+RSS or throughput.
+
+**Verification:** [Doctor Focused Tests run 51811416870](https://github.com/RusTokRs/RusTok/actions/runs/51811416870)
+(job 160177073806) on `762781b616a093530ae0b686fca5c3ec2652fc62`
+passed Doctor formatting and exactly three tests with zero failures:
+`cli::scan_worker_tests::retained_report_accounts_spare_finding_slots_and_owned_text_capacity`,
+`cli::scan_worker_tests::retained_report_accounts_compiler_evidence_patch_source_and_failures`,
+and `parallel_only_new_preserves_baseline_counts_filters_and_patch_bytes`.
+The new control checks spare finding slots, strings including compiler
+code and failure details with excess capacity, exact budget acceptance
+and rejection one byte below. Existing patch source and evidence
+accounting, baseline/patch output parity pass. Test commands took about
+42 seconds including compilation. Automatic Rust Formatting and
+Repository Ruleset Contract passed. No full package/workspace tests,
+Clippy, local build or external analyzer was manually initiated.
+
+### D09: account retained Cargo observation capacities — 2026-12-25
+
+Input main `af92b4ba6c910c3f5e96b692347db6040c8a6216`.
+Charge the owned capacities of observation lint codes, retained source
+line strings and their vector slots, using saturating arithmetic.
+Observation identity remains content-based. The initial focused run
+(51811903719) on `653fbb0623080b63a38e550c062729de4ae6645c`
+passed formatting and the new capacity unit but the exact file-group
+budget control exposed spare slots inherited from the transient
+SpanLine vector. Allocate the retained String slots explicitly instead
+of reusing that larger temporary allocation. Preserve existing
+observation/file-group limits, duplicate/conflict identity and reports.
+No measured RSS or throughput improvement is claimed.
+
+**Verification:** [Doctor Focused Tests run 51812186979](https://github.com/RusTokRs/RusTok/actions/runs/51812186979)
+(job 160179542055) on `83076d996ad0115e429cb1bd2fa42dd90e63c0c9`
+passed Doctor formatting and exactly three tests with zero failures:
+`compiler::tests::cargo_import_accounts_for_retained_file_groups_once`,
+`compiler::tests::cargo_observation_evidence_charges_spare_slots_and_string_capacity`,
+and `cargo_diagnostics_join_selected_sources_and_existing_reports`.
+The controls check actual spare slots and string capacities without
+changing observation equality, exact file-group budget admission and
+compact retained line slots, and joined diagnostic reports.
+Test commands took about 16 seconds including compilation, excluding
+queue time. Repository Ruleset Contract passed; automatic workspace
+Rust Formatting was pending at verification. Concurrent owner changes
+were retained. No full package/workspace tests, Clippy, local build
+or external analyzer was manually initiated.
+
+### D09: reuse and reserve aggregate finding storage — 2026-12-25
+
+Input main `6c5d198c56b1fa5e7c84b45c9e69c6a8f16cbf0f`.
+The final report formerly appended per-file findings to an empty
+geometrically growing vector. Compute the admitted total with checked
+arithmetic, reuse the first nonempty per-file vector (earlier groups
+are empty), and fallibly reserve the exact remaining slots if needed.
+Preserve original report order, finding identity, error and patch
+source handling. No measured RSS or throughput improvement is claimed.
+
+**Verification:** [Doctor Focused Tests run 51813380912](https://github.com/RusTokRs/RusTok/actions/runs/51813380912)
+(job 160183333875) on `5f00900b5594083401e006515ede19888521890b`
+passed Doctor formatting and exactly three tests with zero failures:
+`cli::scan_worker_tests::aggregate_findings_reuses_first_nonempty_storage_and_preserves_order`,
+`cli::scan_worker_tests::retained_report_accounts_spare_finding_slots_and_owned_text_capacity`,
+and `parallel_only_new_preserves_baseline_counts_filters_and_patch_bytes`.
+The new unit checks leading empty groups, reuse of preallocated storage,
+reservation of remaining slots, an empty aggregate and stable ordering.
+Existing report-capacity and baseline/patch parity controls pass.
+Test commands took about 52 seconds including compilation, excluding
+runner queue time. Automatic workspace Rust Formatting failed on existing
+non-Doctor files in server, distribution and search; Repository Ruleset
+Contract was cancelled. No full package/workspace tests, Clippy,
+local build or external analyzer was manually initiated.
+
+### D09: collect AST failures in one reserved buffer — 2026-12-25
+
+Input main `e92662cc7538365abb8d051a77ab936993ac8925`.
+The CLI previously built separate baseline and current failure vectors,
+then extended one with the other. Count admitted failures, fallibly
+reserve their total slots, and move baseline failures first and current
+failures second, preserving each snapshot's target order. Track only
+unadmitted current sources for the imported Cargo report gate. Preserve
+failure messages, report schemas, exit semantics and patch handling.
+No measured RSS or throughput improvement is claimed.
+
+**Verification:** [Doctor Focused Tests run 51815871910](https://github.com/RusTokRs/RusTok/actions/runs/51815871910)
+(job 160191304741) on `7694e6f15d4c5ad069787ddf9e2b38372ea0a1a8`
+passed Doctor formatting and exactly three tests with zero failures:
+`cli::scan_worker_tests::ast_failures_preserve_baseline_first_order_and_current_admission_flag`,
+`delimiter_depth_failure_distinguishes_git_baseline_and_staged_source`,
+and `cargo_diagnostics_fail_closed_for_unadmitted_source`.
+The new control checks baseline-first order, exact reserved capacity,
+ownership transfer, no failures and the current-only admission flag.
+Existing staged/baseline differentiation and incomplete Cargo source
+controls pass. Test commands took about 25 seconds including
+compilation. Repository Ruleset Contract passed; automatic workspace
+Rust Formatting failed while scoped Doctor formatting passed. Concurrent
+owner changes were retained. No full package/workspace tests, Clippy,
+local build or external analyzer was manually initiated.
+
+### D09: share a compact patch suggestion index — 2026-12-25
+
+Input main `c767840905f3568ec36b89aab1605b71199e2f7b`.
+Patch preparation previously retained a map of separately grown
+per-file suggestion vectors. Build one fallibly reserved borrowed
+suggestion index, sort stably by file and line, and reference contiguous
+ranges from the prepared file records. Keep original order within
+equal locations, full preflight before report writes, working/staged
+path checks and the existing patch bytes. No measured RSS or
+throughput improvement is claimed.
+
+**Verification:** [Doctor Focused Tests run 51817145702](https://github.com/RusTokRs/RusTok/actions/runs/51817145702)
+(job 160195384526) on `9ca35dc67c7f8f395789a7f2d993e84f64986efb`
+passed Doctor formatting and exactly three tests with zero failures:
+`report::tests::patch_groups_share_index_and_preserve_interleaved_same_line_order`,
+`patch_rejects_working_tree_symlinks_but_preserves_staged_blob_semantics`,
+and `parallel_only_new_preserves_baseline_counts_filters_and_patch_bytes`.
+The new control checks interleaved files, tied lines, omission of a
+finding without a suggestion, shared index ranges and exact patch
+bytes. Existing working/staged preflight and baseline/patch parity
+controls pass. Test commands took about 16 seconds including
+compilation. Repository Ruleset Contract passed; automatic workspace
+Rust Formatting was still running at inspection. No full
+package/workspace tests, Clippy, local build or external analyzer was
+manually initiated.
+
+### D09: use one ordered Markdown finding index — 2026-12-25
+
+Input main `9e6ca7dd5002b886628b16476cda814d50195d62`.
+Markdown reports every finding and formerly built a separate owned
+reference vector for each pattern group. Reserve a single borrowed
+index and stably sort by the existing group key (pattern, severity,
+rule name). Write adjacent groups while preserving original row order
+within each group and exact occurrence counts. The text projection
+still retains only its ten displayed examples per group. No measured
+RSS or throughput improvement is claimed.
+
+**Verification:** [Doctor Focused Tests run 51817753583](https://github.com/RusTokRs/RusTok/actions/runs/51817753583)
+(job 160197320012) on `6cfec42eadb05f8685b0e5a9ab2ac4d4fda9a966`
+passed Doctor formatting and exactly three tests with zero failures:
+`report::tests::text_groups_retain_only_displayed_examples_and_exact_counts`,
+`report::tests::markdown_index_preserves_group_order_and_original_tied_rows`,
+and `markdown_and_csv_include_every_json_finding_in_a_dense_parallel_scan`.
+The new control compares the flat index with the previous grouping
+contract for interleaved patterns, severities and rule names, and
+verifies row ordering and occurrence counts. The dense 1,536-finding
+serial/parallel report parity and bounded text examples controls pass.
+Initial run 51817588139 stopped at rustfmt before compilation; the
+formatting-only correction repeated the exact set. Test commands
+took about 18 seconds including compilation. Repository Ruleset
+Contract passed; automatic workspace Rust Formatting failed while
+scoped Doctor formatting passed. No full package/workspace tests,
+Clippy, local build or external analyzer was manually initiated.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.

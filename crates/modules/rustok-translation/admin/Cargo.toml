@@ -31,7 +31,7 @@ ssr = [
   "dep:leptos_axum",
   "dep:rustok-core",
   "dep:rustok-storage",
-  "dep:rustok-tenant",
+  "dep:rustok-tenant-ports",
   "dep:rustok-translation",
   "dep:rustok-translation-targets",
   "dep:sea-orm",
@@ -48,7 +48,7 @@ rustok-api = { workspace = true, default-features = false }
 rustok-core = { workspace = true, optional = true }
 rustok-graphql.workspace = true
 rustok-storage = { workspace = true, optional = true }
-rustok-tenant = { workspace = true, optional = true }
+rustok-tenant-ports = { workspace = true, optional = true }
 rustok-translation = { workspace = true, optional = true, features = ["runtime"] }
 rustok-translation-targets = { workspace = true, optional = true }
 rustok-ui-core.workspace = true

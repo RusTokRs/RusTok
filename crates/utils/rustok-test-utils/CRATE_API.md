@@ -315,9 +315,12 @@ scoped results, not a claim of a workspace-wide defect-free state.
 A pinned Git-source consumer must resolve the utility and any direct public
 RusToK contracts from the same revision; the consumer-root Fluent patches use
 that revision as well. See the [consumer manifest recipes](README.md#independent-module-usage).
-Registry packaging remains blocked by the path-only SDK dependencies. A Git
-resolution is not evidence of published crates or unrestricted compatibility
-with newer registry dependencies.
+Registry packaging remains blocked by the path-only SDK dependencies. The
+fresh Git profile resolves with the SDK's declared minimum Rust version,
+resolver 3 and no seed lock; the seeded Git profile separately checks exact
+SDK-locked registry versions. Both use the generated consumer lock for
+runtime tests. A Git resolution is not evidence of published crates or
+unrestricted compatibility with newer registry dependencies.
 
 ## Minimum Contract Set
 

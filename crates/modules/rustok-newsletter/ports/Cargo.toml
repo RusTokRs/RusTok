@@ -8,15 +8,10 @@ repository.workspace = true
 description = "Storage-independent RusToK Newsletter campaign and content contracts"
 readme = "README.md"
 
-[features]
-default = []
-embedded = ["dep:rustok-core", "rustok-api/runtime"]
-
 [dependencies]
 async-trait.workspace = true
 chrono.workspace = true
 rustok-api.workspace = true
-rustok-core = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

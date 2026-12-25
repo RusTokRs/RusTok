@@ -62,8 +62,11 @@ fluent-bundle = { git = "https://github.com/RusTokRs/RusTok.git", rev = "<full-s
 fluent-syntax = { git = "https://github.com/RusTokRs/RusTok.git", rev = "<full-sdk-commit>" }
 ```
 
-Keep the consumer's own Cargo.lock after resolving its dependency graph.
-Do not mix Git and path identities of the same SDK contract: Rust treats
+For a new edition-2024 project, set its `rust-version` to at least the SDK
+revision's declared Rust version and use resolver 3 at the consumer workspace
+root. Run `cargo generate-lockfile` once from that consumer; keep its own
+`Cargo.lock` and run tests using `cargo test --locked`. The platform's lockfile
+is not required for an external project. Do not mix Git and path identities of the same SDK contract: Rust treats
 types from different package sources as different types. Cargo does not
 inherit `[patch.crates-io]` from a dependency's workspace; the patches
 belong at the consumer workspace root, even if the utility is dev-only.
@@ -123,9 +126,29 @@ dependencies on `rustok-api`, `rustok-core`, `rustok-events`, and optional
 registry package manifest. Versioned foundation packages and a locale
 distribution decision must precede registry publication. This does not
 prevent the Git dependency from resolving at a pinned repository revision.
-The independent Git-source check uses the SDK lock as a seed to constrain
-registry versions, then tests with the consumer's resolved lock; it is not
-an unrestricted latest-version compatibility promise. The supervised database guarantees
+The public boundary workflow checks three Git-source profiles: a seeded
+strict/default consumer and two fresh consumers with no initial lock, using
+declared version requirements and resolver 3. One fresh profile keeps the
+strict/default feature set; the other combines Translation, Axum, JWT key
+material and explicitly opted-in non-durable event mocks in one independent
+project. All direct SDK dependencies and locale patches use the same Git
+revision. Both fresh profiles retain their manifest, generated lock, checksum
+and integration tests as separate CI artifacts. Reproduce the combined profile
+with `cargo test --locked --features test-transport-fallback` in its extracted
+project; strict fixtures must still reject non-durable transactional writes.
+Successful fresh resolution is evidence for that revision and generated
+graph, not a promise about all future registry versions, subsets of optional
+features or runtime module composition.
+
+The public boundary workflow runs for main-branch changes to the utility,
+its resolved SDK foundation packages (including embedded locale assets),
+workspace manifest/lock, Cargo configuration, pinned toolchain and its
+verification inputs. It compares the exact trigger set against the union of
+the nine resolved consumer profiles. The consumer invocation uses the
+toolchain selected by the repository's `rust-toolchain.toml`, even outside
+the workspace. Registry-only changes do not cause a repository push;
+manually dispatch the same workflow to check fresh registry resolution.
+The supervised database guarantees
 assume a live runtime and explicitly disposable server, not whole-process
 failure recovery or arbitrary external administrator actions.
 

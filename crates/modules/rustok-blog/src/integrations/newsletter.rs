@@ -5,9 +5,10 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use rustok_api::HostRuntimeContext;
 use rustok_core::{ModuleRuntimeExtensions, events::TransactionalEventBus};
+use rustok_newsletter_embedded::NewsletterContentSources;
 use rustok_newsletter_ports::{
     ContentFetchRequest, ContentSourceSlug, NewsletterApiError, NewsletterContentItem,
-    NewsletterContentProvider, NewsletterStorefrontRoute, embedded::NewsletterContentSources,
+    NewsletterContentProvider, NewsletterStorefrontRoute,
 };
 use uuid::Uuid;
 

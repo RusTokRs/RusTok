@@ -211,13 +211,19 @@ struct ObservationKey {
 
 impl ObservationKey {
     fn evidence_bytes(&self) -> usize {
-        // Include empty span-line slots as well as their text, so a large
-        // vector of empty source snippets cannot evade the retained budget.
-        std::mem::size_of::<Self>()
-            + std::mem::size_of::<Lint>()
-            + self.code.len()
-            + self.text.len() * std::mem::size_of::<String>()
-            + self.text.iter().map(String::len).sum::<usize>()
+        // Charge owned capacity, including spare span-line slots and
+        // empty strings with allocated text. Identity still uses contents.
+        let slots = self
+            .text
+            .capacity()
+            .saturating_mul(std::mem::size_of::<String>());
+        let bytes = std::mem::size_of::<Self>()
+            .saturating_add(std::mem::size_of::<Lint>())
+            .saturating_add(self.code.capacity())
+            .saturating_add(slots);
+        self.text
+            .iter()
+            .fold(bytes, |total, line| total.saturating_add(line.capacity()))
     }
 }
 
@@ -652,16 +658,17 @@ impl CargoDiagnostics {
                         {
                             continue;
                         }
+                        // SpanLine also includes temporary highlight bounds.
+                        // Allocate only the retained String slots rather than
+                        // reusing its potentially larger Vec allocation.
+                        let mut text = Vec::with_capacity(span.text.len());
+                        text.extend(span.text.into_iter().map(|line| line.text.into_owned()));
                         let key = ObservationKey {
                             line_start: span.line_start,
                             column_start: span.column_start,
                             code: code.to_owned(),
                             line_end: span.line_end,
-                            text: span
-                                .text
-                                .into_iter()
-                                .map(|line| line.text.into_owned())
-                                .collect(),
+                            text,
                         };
                         // Borrow the existing file key for duplicate checks.
                         // Charge its owned path and map slot only on first use,
@@ -1182,6 +1189,41 @@ mod tests {
     }
 
     #[test]
+    fn cargo_observation_evidence_charges_spare_slots_and_string_capacity() {
+        let mut code = String::with_capacity(128);
+        code.push_str("let_underscore_lock");
+        let mut line = String::with_capacity(256);
+        line.push_str("let _ = lock;");
+        let empty = String::with_capacity(64);
+        let mut text = Vec::with_capacity(8);
+        text.push(line);
+        text.push(empty);
+        let expected = std::mem::size_of::<ObservationKey>()
+            + std::mem::size_of::<Lint>()
+            + code.capacity()
+            + text.capacity() * std::mem::size_of::<String>()
+            + text.iter().map(String::capacity).sum::<usize>();
+        let key = ObservationKey {
+            line_start: 1,
+            column_start: 1,
+            line_end: 2,
+            code,
+            text,
+        };
+        assert_eq!(key.evidence_bytes(), expected);
+
+        let compact = ObservationKey {
+            line_start: 1,
+            column_start: 1,
+            line_end: 2,
+            code: "let_underscore_lock".to_owned(),
+            text: vec!["let _ = lock;".to_owned(), String::new()],
+        };
+        assert!(key == compact);
+        assert!(key.evidence_bytes() > compact.evidence_bytes());
+    }
+
+    #[test]
     fn cargo_import_accounts_for_retained_file_groups_once() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
@@ -1236,6 +1278,9 @@ mod tests {
             CargoDiagnostics::read_with_limits(root, &path, &targets, limits).unwrap();
         assert_eq!(diagnostics.by_file.len(), 1);
         assert_eq!(diagnostics.by_file[&first].len(), 2);
+        for key in diagnostics.by_file[&first].keys() {
+            assert_eq!(key.text.capacity(), key.text.len());
+        }
 
         let below = ImportLimits {
             evidence_bytes: exact - 1,

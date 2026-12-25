@@ -56,7 +56,14 @@ and no-default-tenant invariants are unchanged. The consumer independently
 bounds the selected provider call to the same five-second deadline; rejects
 wrong or inactive identities before Workflow dispatch; and maps a provider
 invariant violation to unavailable, not caller validation failure.
-Focused provider/stall/mismatch and owner registration verification pending.
+Six focused webhook regressions and one Tenant owner registration test passed
+on the cutover working tree before its inclusion in `9b28613e23`. Automation's
+strict remediation gate passed after the HTTP header comparison correction;
+`verify-automation-owner-boundary.mjs` and Tenant library Clippy on refreshed
+`c5bc21e86f` also passed. CodeGraph now resolves the portable definition,
+owner registration and three selected-provider regression call sites. The
+Tenant all-targets gate is not green: its unrelated PostgreSQL migration test
+still has the pre-existing needless-borrow warning. This is not deployment proof.
 The Workflow ports runtime dependency, installation and actual webhook
 publication/deployment remain separate open operations.
 

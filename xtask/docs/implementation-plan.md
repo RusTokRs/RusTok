@@ -332,15 +332,22 @@ remote projection readers and FBA actual-provider composition remain separate.
 external selected Distribution profile with the actual gRPC owner
 entrypoint and two separately provisioned PostgreSQL databases. The
 production Remote localized Index binding registers the public reader and
-Search source; the same genuine owner publication envelope is delivered to
-both real consumers. Exercise the emitted GraphQL and mounted JSON
+Search source; the actual owner Outbox relay delivers the same genuine sealed
+publication envelope to both registered consumers using acknowledged in-process
+dispatch. Exercise the emitted GraphQL and mounted JSON
 contracts, encrypted continuation scope and tamper rejection, ranking,
 owner revision freshness, withdrawal, remote outage and recovery, and
 tenant allowance revocation without rewriting publication intent.
 `--generated-selected-fba-public-projection-api-tests-only --postgres`
 is dedicated to this case and a mounted response regression. It deliberately
-uses direct delivery, explicit effective-policy and cursor-key fixtures,
-not full host middleware or broker delivery. Native selected projection and
+uses explicit effective-policy and cursor-key fixtures, not full host middleware
+or a separate broker. The relay must leave a fact pending after the actual
+remote owner is stopped, persist a scheduled retry, settle it only after
+recovery, and drain all original and later edit/withdrawal facts. Redelivery
+of original sealed publication facts after withdrawal must leave stored Index
+revisions/tombstones and Search copies unchanged; GraphQL and mounted HTTP
+still enforce current owner authority. This is an acknowledged relay/API
+contract, not a separate broker deployment. Native selected projection and
 existing database settings fixtures use the current control-plane grants
 and intent-generation migrations instead of an outdated tenant_modules shape.
 

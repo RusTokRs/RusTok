@@ -23,6 +23,7 @@ const FIXTURE: &[&str] = &[
 ];
 const SOURCE: &str = include_str!("selected_fba_public_projection_fixture.rs.in");
 const SUPPORT: &str = include_str!("selected_fba_public_projection_support.rs.in");
+const DELIVERY: &str = include_str!("selected_fba_public_projection_delivery.rs.in");
 const EXPECTED_FAILURE: &str = "generated actual FBA mounted Index title";
 const WRONG_TITLE: &str = "wrong selected FBA provider title";
 
@@ -51,7 +52,7 @@ pub(super) fn preview(offline: bool, postgres: bool) -> serde_json::Value {
         "postgres_selected": postgres,
         "external_services": [format!("two separately created PostgreSQL databases, pg_trgm, via {GENERATED_POSTGRES_URL}"), "supervised generated owner gRPC service on isolated loopback, distinct record and Index credentials"],
         "providers": ["selected Distribution FBA Remote LocalizedIndex binding", "actual PostgreSQL Index/Search, encrypted scoped cursor codec and Channel", "actual generated owner service and durable owner envelopes", "explicit fixture effective policy and key material"],
-        "delivery": "direct persisted sealed fact replay to both registered consumers; not broker/relay or default host evidence",
+        "delivery": "real owner Outbox relay, acknowledged in-process dispatch to both registered listeners, downtime retry and duplicate redelivery; not a separate broker or default host",
         "lock_resolution_graph": cargo("tree", &port_api::external_graph(manifest)[1..]),
         "feature_graph": cargo("tree", &shared::features_args(manifest)),
         "positive": positive,
@@ -102,6 +103,7 @@ impl Matrix {
         fs::write(harness.join("src/lib.rs"), "")?;
         fs::write(harness.join("tests/public_transport.rs"), SOURCE)?;
         fs::write(harness.join("tests/support/projection.rs"), SUPPORT)?;
+        fs::write(harness.join("tests/support/delivery.rs"), DELIVERY)?;
         fs::write(harness.join("tests/support/wire.rs"), shared::WIRE)?;
         fs::write(harness.join("tests/support/control.rs"), shared::CONTROL)?;
         let workspace: Value =
@@ -133,6 +135,7 @@ impl Matrix {
             "rustok-index",
             "rustok-search",
             "rustok-channel",
+            "rustok-outbox",
         ] {
             ensure!(
                 graph
@@ -258,5 +261,14 @@ mod tests {
         assert_eq!(plan["positive"], plan["negative"]["command"]);
         syn::parse_file(SOURCE).unwrap();
         syn::parse_file(SUPPORT).unwrap();
+        syn::parse_file(DELIVERY).unwrap();
+        assert!(manifest["dependencies"].get("rustok-outbox").is_some());
+        assert!(plan["delivery"].as_str().unwrap().contains("acknowledged"));
+        assert!(
+            plan["delivery"]
+                .as_str()
+                .unwrap()
+                .contains("not a separate broker")
+        );
     }
 }

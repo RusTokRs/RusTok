@@ -1,6 +1,6 @@
 use async_trait::async_trait;
 use rustok_core::{Error, Result};
-use rustok_search_ports::embedded::{
+use rustok_search_embedded::{
     SearchConsistencyEntry, SearchConsistencyKey, SearchConsistencyReadPort,
 };
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbBackend, FromQueryResult, Statement};

@@ -6,7 +6,7 @@ use rustok_api::SharedStaticModuleSettingsReader;
 use rustok_core::events::TransactionalEventBus;
 use rustok_core::{Error, ModuleRuntimeExtensions, Result};
 use rustok_profiles_ports::ProfileSummaryReader;
-use rustok_search_ports::embedded::{
+use rustok_search_embedded::{
     MAX_SEARCH_PROJECTION_PAGE_SIZE, SearchProjectionDocument, SearchProjectionPage,
     SearchProjectionRefreshScope, SearchProjectionSource, SearchProjectionSourceFactory,
 };

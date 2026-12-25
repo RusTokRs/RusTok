@@ -33,7 +33,7 @@ TOML
 cd -- "$repo"
 producer="$pilot/data/classifieds-projection/Cargo.toml"
 cargo tree --manifest-path "$producer" --edges normal --prefix none > "$pilot/producer-tree.txt"
-if grep -E '^(rustok-(core|api|search|ui-i18n)|sea-orm(-migration)?|sqlx(-[^ ]+)?|fluent-(bundle|syntax)) v' "$pilot/producer-tree.txt"; then
+if grep -E '^(rustok-(core|api|search|search-embedded|ui-i18n)|sea-orm(-migration)?|sqlx(-[^ ]+)?|fluent-(bundle|syntax)) v' "$pilot/producer-tree.txt"; then
     echo 'The independent projection producer links a host dependency.' >&2
     exit 1
 fi
@@ -70,7 +70,8 @@ publish = false
 
 [dependencies]
 classifieds-projection = { path = "../data/classifieds-projection" }
-rustok-search-ports = { path = "$module_root/ports", features = ["embedded"] }
+rustok-search-ports = { path = "$module_root/ports" }
+rustok-search-embedded = { path = "$module_root/embedded" }
 rustok-core = { path = "$repo/crates/libs/rustok-core" }
 rustok-api = { path = "$repo/crates/libs/rustok-api", features = ["server"] }
 chrono = "0.4"

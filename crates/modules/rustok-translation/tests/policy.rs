@@ -2,7 +2,7 @@ use std::{collections::BTreeMap, sync::Arc, time::Duration};
 
 use async_trait::async_trait;
 use rustok_api::{PortActor, PortContext, PortError, TenantLocale};
-use rustok_tenant::{
+use rustok_tenant_ports::{
     TenantLocalePolicyEntry, TenantLocalePolicyPort, TenantLocalePolicyProjection,
 };
 use rustok_translation::{

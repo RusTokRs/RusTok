@@ -12,7 +12,7 @@ use uuid::Uuid;
 use rustok_api::PLATFORM_FALLBACK_LOCALE;
 use rustok_core::{Error, ModuleRuntimeExtensions, Result};
 use rustok_profiles_ports::{ProfileSummaryAudience, ProfileSummaryReader};
-use rustok_search_ports::embedded::{
+use rustok_search_embedded::{
     MAX_SEARCH_PROJECTION_PAGE_SIZE, SearchProjectionDocument, SearchProjectionPage,
     SearchProjectionSource, SearchProjectionSourceFactory,
 };

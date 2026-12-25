@@ -13220,6 +13220,7 @@ dependencies = [
  "chrono",
  "rustok-api",
  "rustok-core",
+ "rustok-search-embedded",
  "rustok-search-ports",
  "sea-orm",
  "sea-orm-migration",
@@ -13283,6 +13284,7 @@ dependencies = [
  "rustok-events",
  "rustok-migrations",
  "rustok-modules",
+ "rustok-newsletter-embedded",
  "rustok-newsletter-ports",
  "rustok-outbox",
  "rustok-outbox-storage",
@@ -13290,6 +13292,7 @@ dependencies = [
  "rustok-reactions-embedded",
  "rustok-reactions-ports",
  "rustok-runtime",
+ "rustok-search-embedded",
  "rustok-search-ports",
  "rustok-seo-targets",
  "rustok-taxonomy",
@@ -13597,6 +13600,7 @@ dependencies = [
  "chrono",
  "rustok-api",
  "rustok-core",
+ "rustok-search-embedded",
  "rustok-search-ports",
  "sea-orm",
  "sea-orm-migration",
@@ -13668,6 +13672,7 @@ dependencies = [
  "chrono",
  "rustok-api",
  "rustok-core",
+ "rustok-search-embedded",
  "rustok-search-ports",
  "sea-orm",
  "sea-orm-migration",
@@ -14211,6 +14216,7 @@ dependencies = [
  "rustok-core",
  "rustok-events",
  "rustok-outbox",
+ "rustok-search-embedded",
  "rustok-search-ports",
  "rustok-telemetry",
  "rustok-web",
@@ -14382,6 +14388,7 @@ dependencies = [
  "chrono",
  "rustok-api",
  "rustok-core",
+ "rustok-search-embedded",
  "rustok-search-ports",
  "sea-orm",
  "sea-orm-migration",
@@ -14601,6 +14608,7 @@ dependencies = [
  "rustok-region",
  "rustok-runtime",
  "rustok-search",
+ "rustok-search-embedded",
  "rustok-search-ports",
  "rustok-security",
  "rustok-seo",
@@ -14642,6 +14650,7 @@ dependencies = [
  "loro",
  "rustok-api",
  "rustok-core",
+ "rustok-search-embedded",
  "rustok-search-ports",
  "rustok-web",
  "sea-orm",
@@ -14805,6 +14814,7 @@ dependencies = [
  "chrono",
  "rustok-api",
  "rustok-core",
+ "rustok-search-embedded",
  "rustok-search-ports",
  "sea-orm",
  "sea-orm-migration",
@@ -14930,6 +14940,7 @@ dependencies = [
  "rustok-profiles-ports",
  "rustok-reactions-embedded",
  "rustok-reactions-ports",
+ "rustok-search-embedded",
  "rustok-search-ports",
  "rustok-seo-targets",
  "rustok-storage",
@@ -16319,6 +16330,7 @@ dependencies = [
  "rustok-api",
  "rustok-core",
  "rustok-events",
+ "rustok-newsletter-embedded",
  "rustok-newsletter-ports",
  "rustok-outbox-storage",
  "sea-orm",
@@ -16334,13 +16346,24 @@ dependencies = [
 ]
 
 [[package]]
-name = "rustok-newsletter-ports"
+name = "rustok-newsletter-embedded"
 version = "0.1.0"
 dependencies = [
  "async-trait",
  "chrono",
  "rustok-api",
  "rustok-core",
+ "rustok-newsletter-ports",
+ "uuid",
+]
+
+[[package]]
+name = "rustok-newsletter-ports"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "rustok-api",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -16637,6 +16660,7 @@ dependencies = [
  "rustok-outbox-storage",
  "rustok-page-builder",
  "rustok-runtime",
+ "rustok-search-embedded",
  "rustok-search-ports",
  "rustok-seo-targets",
  "rustok-telemetry",
@@ -16739,6 +16763,7 @@ dependencies = [
  "rust_decimal",
  "rustok-api",
  "rustok-core",
+ "rustok-search-embedded",
  "rustok-search-ports",
  "sea-orm",
  "sea-orm-migration",
@@ -17000,6 +17025,7 @@ dependencies = [
  "rustok-outbox-storage",
  "rustok-pricing-ports",
  "rustok-product-ports",
+ "rustok-search-embedded",
  "rustok-search-ports",
  "rustok-seo-targets",
  "rustok-taxonomy",
@@ -17679,6 +17705,7 @@ dependencies = [
  "rustok-forum",
  "rustok-outbox",
  "rustok-profiles-ports",
+ "rustok-search-embedded",
  "rustok-search-ports",
  "rustok-taxonomy",
  "rustok-telemetry",
@@ -17719,14 +17746,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "rustok-search-embedded"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "rustok-core",
+ "rustok-search-ports",
+ "sea-orm",
+ "uuid",
+]
+
+[[package]]
 name = "rustok-search-ports"
 version = "0.1.0"
 dependencies = [
  "async-trait",
  "chrono",
  "rustok-api",
- "rustok-core",
- "sea-orm",
  "serde",
  "serde_json",
  "uuid",
@@ -17789,6 +17826,7 @@ dependencies = [
  "rustok-api",
  "rustok-cache",
  "rustok-core",
+ "rustok-search-embedded",
  "rustok-search-ports",
  "sea-orm",
  "sea-orm-migration",
@@ -18066,6 +18104,7 @@ dependencies = [
  "rustok-sandbox",
  "rustok-sandbox-transport",
  "rustok-search",
+ "rustok-search-embedded",
  "rustok-search-ports",
  "rustok-secrets",
  "rustok-seo",
@@ -18325,6 +18364,7 @@ dependencies = [
  "chrono",
  "rustok-api",
  "rustok-core",
+ "rustok-search-embedded",
  "rustok-search-ports",
  "sea-orm",
  "sea-orm-migration",
@@ -18406,6 +18446,7 @@ dependencies = [
  "rustok-events",
  "rustok-outbox-storage",
  "rustok-product",
+ "rustok-search-embedded",
  "rustok-search-ports",
  "rustok-seo-targets",
  "rustok-taxonomy-ports",
@@ -18557,7 +18598,7 @@ dependencies = [
  "rustok-runtime",
  "rustok-storage",
  "rustok-telemetry",
- "rustok-tenant",
+ "rustok-tenant-ports",
  "rustok-translation-targets",
  "sea-orm",
  "sea-orm-migration",
@@ -18591,7 +18632,7 @@ dependencies = [
  "rustok-grid-leptos",
  "rustok-outbox",
  "rustok-storage",
- "rustok-tenant",
+ "rustok-tenant-ports",
  "rustok-translation",
  "rustok-translation-targets",
  "rustok-ui-core",

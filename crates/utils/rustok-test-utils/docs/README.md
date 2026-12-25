@@ -11,8 +11,25 @@ See the [independent Cargo setup](../README.md#independent-module-usage)
 for pinned Git and local path recipes. Use one Git revision for the utility,
 any direct SDK contract dependencies, and both consumer-root locale patches.
 The independent test graph must not depend on a stock module implementation
-or on the platform checkout being adjacent to the consumer. Registry
-publication requires separate foundation packaging work.
+or on the platform checkout being adjacent to the consumer. For a new
+edition-2024 consumer, use resolver 3 and the SDK's declared minimum Rust
+version; generate its own lock, then run `cargo test --locked`. The
+public-boundary workflow includes strict/default and combined-opt-in
+fresh-resolution profiles. Each retains its independently resolved manifest,
+lock, checksum and tests as a separate artifact. Run the combined consumer
+with `cargo test --locked --features test-transport-fallback` to select its
+explicit mock fallback; the same graph must preserve strict fixture rejection.
+This proves joint availability of the public adapters without a built-in
+module implementation, not production registration or durability.
+Registry publication requires separate foundation packaging work.
+
+The [public boundary workflow](../../../../.github/workflows/test-utils-public-boundary.yml)
+uses the union of its resolved external consumer graphs to verify its main
+push path filters. Foundation changes, root Cargo inputs and the canonical
+toolchain trigger the same scoped proof. The utility's plan-only evidence
+edits do not recursively trigger those tests. Manual dispatch remains the
+entry point for checking registry drift without a repository change.
+
 
 Use it from test/dev dependencies for database, event/outbox, tenancy/RBAC, and
 common fixture setup. The active migration and contract work is recorded in the

@@ -4,17 +4,20 @@ Search owns the transport- and storage-independent projection document, page,
 refresh scope, ranked Product axis request/witness/admission DTOs, and input bounds here. A source can construct projection data
 without Core, SeaORM, the Search engine, or workspace patches.
 
-The default feature set has no host dependencies. Ranked Product axis DTOs live in the default feature set and retain compatibility re-exports from the embedded module; an owner can publish a generic borrowed-transaction contract without depending on Core or SeaORM. Native providers inside the
-same server enable `features = ["embedded"]` and import registration and
-source factories from `rustok_search_ports::embedded`. That adapter uses the
-host's Core runtime extensions and SeaORM transaction; there is no Search
-registry or re-export in Core. The projection data does
+The default feature set has no host dependencies, and all features remain
+free of Core and storage drivers. Ranked Product axis DTOs live in the default
+feature set and are re-exported from the separate native bridge; an owner can
+publish a generic borrowed-transaction contract without Core or SeaORM. Native
+providers inside the same server depend on [`rustok-search-embedded`](../embedded/README.md)
+and import registration and source factories from `rustok_search_embedded`.
+That bridge uses the existing Core runtime extensions and SeaORM transaction;
+there is no Search registry or re-export in Core. The projection data does
 not grant public admission: the host still applies tenant, channel, and live
 publication policy at query time. This package is not a module installer.
 
 A selected trusted native owner whose indexed documents do not require a live
 audience policy can explicitly register source names through
-`embedded::register_public_search_sources`. Search consumes these declarations
+`rustok_search_embedded::register_public_search_sources`. Search consumes these declarations
 without a host-maintained module list. Gated owners must register publication
 policies instead; unknown sources remain denied. This embedded declaration is
 not a grant for untrusted portable or dynamic modules.

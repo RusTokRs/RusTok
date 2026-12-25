@@ -509,7 +509,7 @@ fn candidate_pages(
                 CandidateRead::Rebuild => (None, MAX_PRODUCT_CHANNEL_REFRESH_BATCH),
                 CandidateRead::Ranked => (
                     Some(scope.channel_slug.as_str()),
-                    rustok_search_ports::embedded::MAX_PRODUCT_AXIS_READ_PRODUCTS,
+                    rustok_search_embedded::MAX_PRODUCT_AXIS_READ_PRODUCTS,
                 ),
                 CandidateRead::PilotEnrollment => (
                     Some(scope.channel_slug.as_str()),

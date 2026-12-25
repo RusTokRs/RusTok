@@ -6,7 +6,7 @@ use rustok_api::{
     manifest_hash::hash_manifest,
 };
 use rustok_core::{PermissionScope, SecurityContext, generate_id};
-use rustok_tenant::{TenantLocalePolicyPort, TenantLocalePolicyProjection};
+use rustok_tenant_ports::{TenantLocalePolicyPort, TenantLocalePolicyProjection};
 use sea_orm::{
     ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, Set, TransactionTrait,
     sea_query::{Expr, OnConflict},

@@ -1,6 +1,6 @@
 use __OWNER__::{__ENTITY__Service, __MODULE__, RecordError};
 use rustok_api::{Action, Permission, PortError, Resource, SharedStaticModuleSettingsReader, StaticModuleSettingsReader, StaticModuleSettingsSnapshot, TenantLocale};
-use rustok_search_ports::embedded::{
+use rustok_search_embedded::{
     SOURCE_REINDEX_TARGET_PREFIX, search_projection_source_registry_from_extensions,
 };
 use rustok_core::{

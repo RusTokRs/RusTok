@@ -24,7 +24,10 @@ use rustok_api::{
 };
 use rustok_core::{
     MigrationSource, ModuleEventListenerContext, ModuleEventListenerRegistry, RusToKModule,
-    events::EventHandler,
+    events::{
+        AcknowledgedModuleDelivery, EventBus, EventDispatcher, EventHandler, EventTransport,
+        RunningDispatcher,
+    },
 };
 use rustok_events::{ContractEventEnvelope, LOCALIZED_INDEX_REFRESH_EVENT_TYPE};
 use rustok_index::{
@@ -34,6 +37,7 @@ use rustok_index::{
     materialize_postgres_index_sources,
 };
 use rustok_modules::{DatabaseStaticModuleSettingsReader, ModulesModule};
+use rustok_outbox::{OutboxRelay, entity::SysEventStatus};
 use rustok_outbox_storage::{SysEvents, SysEventsMigration};
 use rustok_scaffold_matrix_fba_projection_api::{
     ScaffoldMatrixFbaProjectionApiModule,
@@ -55,11 +59,7 @@ use sea_orm::{
 use sea_orm_migration::{MigrationTrait, SchemaManager};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{
-    collections::{BTreeMap, HashSet},
-    sync::Arc,
-    time::Duration,
-};
+use std::{collections::BTreeMap, sync::Arc, time::Duration};
 use tokio::process::Command;
 use uuid::Uuid;
 
@@ -261,36 +261,7 @@ impl Remote {
     }
 }
 
-// This delivers the same sealed owner fact to two real
-// registered consumers. Neither a synthetic Search event nor owner row is
-// inserted in the projection database.
-async fn replay(
-    owner: &DatabaseConnection,
-    index: &[Arc<dyn EventHandler>],
-    search: &[Arc<dyn EventHandler>],
-    seen: &mut HashSet<Uuid>,
-) {
-    for row in SysEvents::find().all(owner).await.unwrap() {
-        if !seen.insert(row.id) {
-            continue;
-        }
-        assert_eq!(row.event_type, LOCALIZED_INDEX_REFRESH_EVENT_TYPE);
-        let envelope: ContractEventEnvelope = serde_json::from_value(row.payload).unwrap();
-        let payload = envelope.payload().unwrap();
-        for handlers in [index, search] {
-            let matched = handlers
-                .iter()
-                .filter(|handler| handler.handles_contract(payload))
-                .collect::<Vec<_>>();
-            assert_eq!(
-                matched.len(),
-                1,
-                "one actual listener for this sealed owner fact per engine"
-            );
-            matched[0].handle_contract(&envelope).await.unwrap();
-        }
-    }
-}
+include!("delivery.rs");
 
 async fn compose(
     db: &DatabaseConnection,

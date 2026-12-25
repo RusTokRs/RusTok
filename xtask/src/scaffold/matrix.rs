@@ -1112,6 +1112,9 @@ impl Matrix {
             owner
                 .lines()
                 .any(|line| line.starts_with("rustok-search-ports "))
+                && owner
+                    .lines()
+                    .any(|line| line.starts_with("rustok-search-embedded "))
                 && !owner
                     .lines()
                     .chain(storefront.lines())

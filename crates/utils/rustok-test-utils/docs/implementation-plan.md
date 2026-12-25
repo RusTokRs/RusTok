@@ -2361,7 +2361,7 @@ out of scope.
   locked registry versions and reject local package substitutions.
 - [x] Document one-revision Git and path usage, the consumer-root patch
   requirement, and concrete registry packaging blockers.
-- [ ] Execute the Git-only external consumer profile through the targeted public
+- [x] Execute the Git-only external consumer profile through the targeted public
   boundary GitHub Actions workflow, confirm the resolved source identities,
   owner-neutral package graph and all six exact runtime test invocations, and
   record the tested revision and result.
@@ -2384,6 +2384,195 @@ publication requires a coordinated foundation release and compatible locale
 distribution; neither version-only manifest edits nor a publish command are
 part of this follow-up.
 
+The targeted [public boundary run 51806454408](https://github.com/RusTokRs/RusTok/actions/runs/51806454408)
+on `d02a4238b60f0a6c6621ddfb268952aeb474cc8a` passed **193 Rust
+test invocations**, zero failed or ignored. All seven independently resolved
+Cargo profiles passed, including the six exact Git-only cases:
+
+- default transaction fallback rejection;
+- recorder diagnostic redaction;
+- dispatch fence rejection and cancellation;
+- malformed envelope rejection;
+- strict fixture transaction fallback rejection;
+- caller-owned private schema, typed requests, rollback and response evidence.
+
+The job log confirmed the utility, Core, Events, API and both Fluent patches
+resolved and compiled from the exact pinned Git source, no stock module
+implementation or unapproved registry version entered the graph, and both
+Core and utility fallback features were disabled. Scoped formatting, seven
+Python architecture regressions, dependency and feature graphs, doctests
+and all-feature library Clippy passed. [Workflow Quality](https://github.com/RusTokRs/RusTok/actions/runs/51806454394)
+passed; the separate [repository ruleset run](https://github.com/RusTokRs/RusTok/actions/runs/51806454382)
+was cancelled, not counted as verified. The original 105-item plan and all
+three distribution follow-up items are complete (108 checked items).
+Registry publication and other untested integration scopes remain separate.
+This final plan update is documentation only; the runtime evidence refers to
+the code revision above.
+
+## Follow-up: first-time Git dependency resolution (2026-12-25)
+
+The 108 completed implementation and pinned-distribution checks are retained.
+The additional scope is a new edition-2024 external project that has none of
+the SDK's resolved dependency versions. Registry publication remains separate.
+
+- [x] Resolve a new consumer manifest with resolver 3 and the SDK's declared
+  minimum Rust version, without copying or rewriting the platform Cargo.lock.
+  Inspect the selected Git source and both foundational locale patches.
+- [x] Extend the targeted public-boundary workflow with a separate
+  `git-fresh` profile, keeping the seeded profile's exact registry version
+  guard intact, and provide a consumer lock/manifest/test artifact for
+  reproducibility. Document the first-use recipe and limits.
+- [x] Verify the fresh profile's six exact runtime cases through GitHub
+  Actions, unchanged lock checksum after all six tests, uploaded reproducible
+  consumer and all existing public profiles. Record the tested revision,
+  fresh lock identity and counts.
+
+Local fresh metadata resolution at `edfaaba52619901b1af961c431e312fbb1553f5b`
+selected 458 lockfile packages (398 host-resolved packages), with 63 registry
+package/version pairs not present in the platform lock. This is real
+resolution evidence for an independent project, not a successful compilation
+or runtime claim. The fresh profile consumes the manifest's semver
+requirements, asserts lock absence before resolution, admits the exact Git
+source and crates.io checksummed packages, verifies the owner-neutral host
+dependency graph and strict/default feature selection, then runs with
+`--locked`. The generated manifest, lock, lock checksum and public integration
+test sources are retained as an Actions artifact with 14 days requested
+(subject to GitHub's actual retention). The source
+workflow still preserves locked-version admission in the seven seeded
+profiles. No registry package has been published, no new dependency versions have
+been forcibly pinned for third-party consumers, and no future registry
+compatibility or full feature-matrix claim follows from a single fresh graph.
+
+The [public boundary run 51809891782](https://github.com/RusTokRs/RusTok/actions/runs/51809891782)
+on `a197faea9973cef323058806294304fc98fa7214` passed **199 Rust test
+invocations**, zero failed or ignored, including the seven seeded profiles
+and all six exact fresh Git cases. The job confirmed an absent initial lock,
+458 resolved lock entries, the exact pinned Git source including both Fluent
+patches, owner-neutral host dependency closure, and strict/default features
+with both utility and Core fallback disabled. All five event probes and the
+private-schema/typed request/rollback/response case passed on the freshly
+resolved graph. The generated consumer lock's SHA-256 was
+`a682354a75aca9258966b887f8021d2dabcbe63fe7b5782c4a52d41b9fe3530c`;
+the checksum check passed after the tests.
+
+The [reproducible consumer ZIP](https://github.com/RusTokRs/RusTok/actions/runs/51809891782/artifacts/17859380008)
+(artifact ID `17859380008`) uploaded five files successfully: Cargo.toml,
+Cargo.lock, lock.sha256 and the two integration test sources. Artifact ZIP
+SHA-256: `542c9d19b72a109b4efa0a5b34e4f02eda0f34a71b6fc0c383dd7b734b0d0da8`.
+Although the workflow requests 14 days, GitHub reports that this specific
+artifact expires at 2026-12-28 15:50:27 UTC. It is temporary evidence and
+a reproducible example, not a permanent release.
+
+Scoped formatting, seven Python architecture regressions, dependency/feature
+guards, doctests and all-feature library Clippy passed.
+[Workflow Quality](https://github.com/RusTokRs/RusTok/actions/runs/51809891664)
+and the [repository ruleset contract](https://github.com/RusTokRs/RusTok/actions/runs/51809891634)
+also passed. All 111 plan checklist items are closed for the scoped work.
+Registry publication and untested integration/feature scopes remain separate.
+This last plan update is documentation only; the runtime evidence refers to
+the exact revision above.
+
+## Follow-up: public SDK CI trigger coverage (2026-12-25)
+
+The previous 111 implementation, verification and distribution items remain
+complete. This follow-up covers automatic scheduling of the existing scoped
+public verification when its own source inputs change, not every repository
+workflow or a registry release.
+
+- [x] Compare the utility's transitive local SDK dependency closure with the
+  public boundary workflow's push paths; include workspace manifest/lock,
+  toolchain/config, both Fluent patch packages, all resolved foundation package
+  directories, public contract source and relevant verification inputs.
+- [x] Remove the duplicate hard-coded workflow toolchain selection, derive it
+  from `rust-toolchain.toml`, pass it explicitly in detached consumers, and
+  add the six positive/negative regression cases for the trigger contract.
+- [x] Confirm the eight actual resolved consumer profiles cover exactly the
+  intended push paths, the six trigger regressions and 199 scoped Rust test
+  invocations pass, and record the exact GitHub Actions evidence.
+
+The prior trigger list named only parts of Core plus utility source/tests and
+some checks. It could miss a foundation manifest, source or embedded locale
+change, a root dependency update, or a toolchain change. The new trigger
+guard derives the exact directory union from actual Cargo metadata across
+all eight detached profiles rather than assuming all packages in the
+workspace are SDK dependencies. In particular, only the published Cache port
+is included, not its owner's implementation or other module runtimes. It
+fails on missing or unjustified paths, including broad module globs and
+plan-only evidence paths that would recursively trigger this workflow.
+The utility's `CRATE_API.md` is included because the contract test reads it.
+The other SDK roots have directory-wide patterns so build scripts and embedded
+assets are not lost; workspace lock changes deliberately trigger the seeded
+version checks. Toolchain selection is now sourced from the exact checked-out
+file and explicitly applied outside the checkout.
+
+Local static manifest traversal identified ten SDK package directories
+(including the utility) and 24 exact trigger paths; all six new Python
+regressions, seven architecture regressions, canonical toolchain extraction
+and workflow shell syntax passed. The local manifest traversal is not actual
+Cargo-resolved graph or GitHub dispatch evidence. A workflow-file push
+naturally launches the affected scoped job; the trigger contract verifies
+matching dependency paths without making artificial production-source commits.
+Registry-only changes still require manual dispatch; the job does not promise
+continuous registry drift polling or all-platform runtime coverage.
+
+The [public boundary run 51813714511](https://github.com/RusTokRs/RusTok/actions/runs/51813714511)
+at `c34460293602ba388dc30f85510758dc8735a669` passed **199 Rust test
+invocations**, zero failed or ignored, six trigger-contract and seven
+architecture Python regressions, the dependency/feature checks, formatting,
+doctests and all-feature library Clippy. The actual metadata union reported
+`Public SDK trigger coverage: 24 exact paths across 8 resolved consumer profiles.`
+The pinned toolchain was Rust 1.100.1; the fresh consumer started without a
+lock, generated 458 lock entries and passed the post-test checksum check
+(SHA-256 `eabac18e4bcd19d5db855e10a637b77550cc999a005e6e703801ec756dbed25d`).
+Its [artifact](https://github.com/RusTokRs/RusTok/actions/runs/51813714511/artifacts/17859488482)
+(ID `17859488482`, 33,900 bytes, ZIP SHA-256
+`3a4b418beea3ce853561010680e07183dec23bb009c51af7ac35fcbd4aa64b9c`)
+is retained until 2026-12-28 16:21:19 UTC according to GitHub.
+[Workflow Quality](https://github.com/RusTokRs/RusTok/actions/runs/51813714566)
+and the [repository ruleset contract](https://github.com/RusTokRs/RusTok/actions/runs/51813714529)
+passed. All 114 plan items are now closed at this scope. This evidence update
+is documentation only; the tests ran on the exact code revision above.
+
+## Follow-up: fresh combined Git consumer (2026-12-25)
+
+The earlier 114 items remain complete. Individually verified opt-ins and a
+fresh default Git resolution do not prove that a third-party project can
+activate every optional adapter on a single independently resolved graph.
+
+- [x] Add a ninth detached profile, `git-fresh-all`, with resolver 3,
+  the declared Rust minimum, semver requirements, the exact remote SDK
+  source and both locale patches. Require all four public opt-ins and
+  reject unintended feature/source identities, concrete owner dependencies
+  and compare the prior eight generated manifests and lock seeds unchanged.
+- [x] Configure all 28 existing external contract cases to execute on that one graph:
+  13 Translation, three Axum, two RSA/JOSE, nine event contracts (including
+  explicit fallback acceptance and strict fixture rejection), and one
+  owner-private schema/typed request/rollback/response case. Require exact
+  per-target counts and lock checksum stability; retain a separate artifact.
+- [ ] Verify the nine-profile graph union, all 28 combined cases and the
+  entire scoped workflow on GitHub Actions, including the separate artifact
+  and existing strict/default and seeded profiles. Record exact evidence.
+
+The combined consumer is test-only, with no inherited Cargo.lock or local
+SDK paths. The local consumer feature explicitly forwards
+`test-transport-fallback` so its event tests exercise the opt-in branch.
+The workflow validates the utility's complete feature set and checks the
+optional adapter edges, including the Git identity of the Translation
+contract. The other eight profiles remain independent; enabling fallback in
+this ninth graph must not weaken the strict fixture's semantics. No new
+production dependency, public fixture type or module-specific schema is
+introduced. Local source verification confirmed the eight prior manifests
+and lock seeds were byte-identical to their previous generated versions.
+The ninth manifest generated without a lock and declared all intended
+same-revision Git dependencies, patches and mapped features. Workflow YAML,
+shell and Python syntax, the six trigger-contract and seven architecture
+regressions, locked workspace metadata, architecture dependency guard and
+staged remediation gate (without local Rust tests) passed. Actual combined
+resolution and execution remain pending GitHub Actions.
+This is one pinned Git revision and one fresh combined graph,
+not an exhaustive feature powerset, registry publication or a real broker
+integration.
+
 ## Verification
 
 Run focused Rust checks through GitHub Actions at the exact tested checkout;
@@ -2401,7 +2590,7 @@ corresponding check open.
 | Digital Keys | `cargo test --locked -p rustok-digital-key --lib bridge_router_bounds_receipt_and_delivery_to_the_authenticated_oauth_client` plus the new replay cases |
 | PostgreSQL fixture | `cargo test --locked -p rustok-test-utils --test postgres_fixture -- --ignored` and the serial `--test postgres_acquisition -- --ignored --test-threads=1` on an explicitly disposable job-local server only. |
 | Child process fixture | `cargo test --locked -p rustok-test-utils --lib postgres_fixture::child::tests::` in the targeted child-output workflow. |
-| Public adapter profile | Use `test-utils-public-boundary.yml` for separately resolved path and pinned Git consumers and exact default/opt-in Translation, RSA and Axum targets. |
+| Public adapter profile | Use `test-utils-public-boundary.yml` for separately resolved path, seeded Git and fresh Git consumers and exact default/opt-in Translation, RSA and Axum targets. |
 | Transaction evidence | `cargo test --locked -p rustok-outbox --test transactional_events_integration_test` in a separate invocation. Confirm the rejection case actually runs: `cargo test --locked -p rustok-outbox --no-default-features --test transactional_events_integration_test test_transactional_publish_rejects_non_transactional_transport -- --exact`. |
 
 Use `cargo metadata --locked --no-deps --format-version 1` to check every

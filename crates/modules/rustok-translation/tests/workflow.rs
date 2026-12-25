@@ -23,7 +23,7 @@ use rustok_storage::{
     LocalStorageConfig, StorageRuntime,
     object_store::{ObjectStoreExt, PutMode, path::Path},
 };
-use rustok_tenant::{
+use rustok_tenant_ports::{
     TenantLocalePolicyEntry, TenantLocalePolicyPort, TenantLocalePolicyProjection,
 };
 use rustok_translation::{

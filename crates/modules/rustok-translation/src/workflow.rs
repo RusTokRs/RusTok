@@ -8,7 +8,7 @@ use rustok_api::{
 use rustok_core::events::TransactionalEventBus;
 use rustok_core::{PermissionScope, SecurityContext, generate_id};
 use rustok_events::TranslationWorkflowEvent;
-use rustok_tenant::TenantLocalePolicyPort;
+use rustok_tenant_ports::TenantLocalePolicyPort;
 use rustok_translation_targets::{
     FieldKey, OpaqueRevision, ReadTranslationResourceRequest, TranslationApplicationReceipt,
     TranslationFieldPatch, TranslationPatchIssue, TranslationPatchIssueSeverity,

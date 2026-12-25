@@ -481,7 +481,7 @@ impl super::CatalogService {
             load_search_category_ids_in, load_search_direct_category_ids_batch,
         };
         use crate::search_projection::{SEARCH_PROJECTION_PROFILE_TARGET, SearchProjectionTimer};
-        use rustok_search_ports::embedded::MAX_PRODUCT_AXIS_READ_PRODUCTS;
+        use rustok_search_embedded::MAX_PRODUCT_AXIS_READ_PRODUCTS;
 
         if tenant_id.is_nil()
             || product_ids.len() > MAX_PRODUCT_AXIS_READ_PRODUCTS

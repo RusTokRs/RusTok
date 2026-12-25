@@ -9,9 +9,10 @@ RusToK.
 ## Projection data contract
 
 Producers construct documents and pages with [`rustok-search-ports`](ports/README.md).
-The embedded host and native providers use the `embedded` feature of that
-same package to register and invoke sources. The adapter preserves
-transaction-aware reads; data-only producers do not enable it. Projection data alone neither registers a module nor
+The embedded host and native providers use the separate
+[`rustok-search-embedded`](embedded/README.md) package to register and invoke
+sources. The adapter preserves transaction-aware reads; data-only producers
+do not depend on it. Projection data alone neither registers a module nor
 grants public discovery. The [external source smoke test](scripts/README.md#external-native-projection-smoke-test)
 checks the independent producer and the embedded integration separately.
 
@@ -203,7 +204,7 @@ Every source module that writes `search_documents` must be declared exactly once
 
 - `SearchAudienceRegistry::declare_public_modules([...])` declares public discovery
   modules. Selected native owners supply these declarations through
-  `rustok_search_ports::embedded::register_public_search_sources`.
+  `rustok_search_embedded::register_public_search_sources`.
 - `SearchAudienceRegistry::register(policy)` declares a gated module and registers its
   `SearchAudiencePolicyPort`.
 

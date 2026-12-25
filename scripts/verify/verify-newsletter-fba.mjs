@@ -88,11 +88,22 @@ export function verifyNewsletterFba({ root = new URL('../../', import.meta.url) 
   }
   const source = maskRustNonCode(read('ports/src/lib.rs'));
   const implementation = maskRustNonCode(read('src/ports/mod.rs'));
-  const embedded = maskRustNonCode(read('ports/src/embedded.rs'));
+  const embedded = maskRustNonCode(read('embedded/src/lib.rs'));
+  const portableCargo = read('ports/Cargo.toml');
+  const nativeCargo = read('embedded/Cargo.toml');
+  if (/^\s*(rustok-core|sea-orm|rustok-newsletter-embedded)\s*[.=]/m.test(portableCargo) ||
+      /rustok-api\/runtime|features\s*=\s*\[[^\]]*"(?:runtime|server)"/.test(portableCargo) ||
+      /\bmod\s+embedded\b/.test(source)) {
+    throw new Error('Newsletter portable package must not link native host registration');
+  }
+  if (!/^rustok-newsletter-ports\s*[.=]/m.test(nativeCargo) ||
+      /^rustok-newsletter\s*[.=]/m.test(nativeCargo)) {
+    throw new Error('Newsletter native bridge must use portable contracts without owner runtime');
+  }
   const trait = /pub trait NewsletterCampaignPort\b[^{}]*\{([^{}]+)\}/.exec(source)?.[1] ?? '';
   const operations = [...trait.matchAll(/\basync\s+fn\s+(\w+)\s*\(/g)].map(([, name]) => name);
   const module = maskRustNonCode(read('src/module.rs'));
-  if (!/extensions\s*\.\s*insert\s*\(\s*rustok_newsletter_ports::embedded::NewsletterCampaignFactory\s*\(/.test(module) ||
+  if (!/extensions\s*\.\s*insert\s*\(\s*rustok_newsletter_embedded::NewsletterCampaignFactory\s*\(/.test(module) ||
       !/pub fn campaign_port_from_host\s*\(/.test(embedded) ||
       !implementation.includes('shared_get::<SharedModuleEffectivePolicyReader>()?')) {
     throw new Error('Newsletter campaign host registration drift');

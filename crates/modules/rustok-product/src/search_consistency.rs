@@ -3,7 +3,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use async_trait::async_trait;
 use rustok_core::{Error, Result};
-use rustok_search_ports::embedded::{
+use rustok_search_embedded::{
     SearchConsistencyEntry, SearchConsistencyKey, SearchConsistencyReadPort,
 };
 use rustok_taxonomy_ports::{MAX_PRODUCT_CATEGORY_PARENT_IDS, MAX_TAXONOMY_CATEGORY_DEPTH};
@@ -40,7 +40,7 @@ pub(crate) async fn load_search_direct_category_ids_batch<C: ConnectionTrait>(
     tenant_id: Uuid,
     product_ids: &[Uuid],
 ) -> CommerceResult<HashMap<Uuid, Vec<Uuid>>> {
-    use rustok_search_ports::embedded::MAX_PRODUCT_AXIS_READ_PRODUCTS;
+    use rustok_search_embedded::MAX_PRODUCT_AXIS_READ_PRODUCTS;
 
     if product_ids.is_empty() {
         return Ok(HashMap::new());

@@ -88,9 +88,9 @@ pub struct Finding {
     pub evidence: Evidence,
 }
 
-// Use the same retained-payload accounting before native materialization
-// and after CLI selection. Record slots include the inline String/Option
-// handles; only the dynamically owned text is charged separately.
+// Before materialization, charge the record slot and the text lengths
+// that will be copied. Once selected findings own their Strings, account
+// their allocated capacity separately from this preflight estimate.
 pub(crate) fn finding_bytes(file: &str, content: &str, message: &str, fix: Option<&str>) -> usize {
     std::mem::size_of::<Finding>()
         .saturating_add(file.len())
@@ -103,15 +103,15 @@ impl Finding {
     pub(crate) fn accounted_bytes(&self) -> usize {
         let code_bytes = match &self.evidence {
             Evidence::Lexical | Evidence::Ast => 0,
-            Evidence::Rustc { code, .. } | Evidence::Clippy { code, .. } => code.len(),
+            Evidence::Rustc { code, .. } | Evidence::Clippy { code, .. } => code.capacity(),
         };
-        finding_bytes(
-            &self.file,
-            &self.content,
-            &self.message,
-            self.suggested_fix.as_deref(),
-        )
-        .saturating_add(code_bytes)
+        let fix_bytes = self.suggested_fix.as_ref().map_or(0, String::capacity);
+        std::mem::size_of::<Self>()
+            .saturating_add(self.file.capacity())
+            .saturating_add(self.content.capacity())
+            .saturating_add(self.message.capacity())
+            .saturating_add(fix_bytes)
+            .saturating_add(code_bytes)
     }
 }
 

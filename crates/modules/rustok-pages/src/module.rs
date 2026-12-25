@@ -87,8 +87,8 @@ impl RusToKModule for PagesModule {
         extensions: &mut ModuleRuntimeExtensions,
     ) -> rustok_core::Result<()> {
         crate::translation_target::declare_translation_target_factory(extensions)?;
-        rustok_search_ports::embedded::register_public_search_sources(extensions, [self.slug()])?;
-        rustok_search_ports::embedded::register_search_projection_source(
+        rustok_search_embedded::register_public_search_sources(extensions, [self.slug()])?;
+        rustok_search_embedded::register_search_projection_source(
             extensions,
             search_projection::PageSearchProjectionSourceFactory,
         )

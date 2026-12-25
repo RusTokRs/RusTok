@@ -157,6 +157,10 @@ pub(super) fn harness_manifest(
     }
     if fba {
         deps.insert(
+            "rustok-outbox".into(),
+            dependency(workspace, "rustok-outbox", &[])?,
+        );
+        deps.insert(
             ports,
             path_dependency(owner, "/ports", &["grpc-client", "grpc-server"]),
         );

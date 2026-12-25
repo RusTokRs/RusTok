@@ -25,14 +25,17 @@ Newsletter is NOT a sub-feature of any source module:
 
 Both the Newsletter runtime and native source modules depend on the
 [`rustok-newsletter-ports` package](../ports/README.md).
-A source registers its provider factory through
-`NewsletterContentSources::register` in the standard module hook.
+Native sources and the owner also depend on the separate
+[`rustok-newsletter-embedded` bridge](../embedded/README.md). A source registers
+its provider factory through `NewsletterContentSources::register` in the
+standard module hook.
 The server does not need to know the source's implementation.
 
 ### Dependencies
 
 - Email remains a module installation dependency, not a Rust dependency on the Email engine.
-- `rustok-newsletter-ports` — cross-boundary contracts
+- `rustok-newsletter-ports` — portable cross-boundary contracts
+- `rustok-newsletter-embedded` — native-only factory registration
 
 ## Database Schema
 

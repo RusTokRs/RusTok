@@ -9,7 +9,7 @@ use rustok_api::{
     manifest_hash::hash_manifest,
 };
 use rustok_core::{PermissionScope, SecurityContext, generate_id};
-use rustok_tenant::TenantLocalePolicyPort;
+use rustok_tenant_ports::TenantLocalePolicyPort;
 use rustok_translation_targets::{
     FieldKey, OpaqueCursor, OwnerSlug, ResourceKind, TranslationFieldPatch,
     TranslationResourceSnapshot, TranslationTargetCapability, TranslationTargetProgressFacts,
