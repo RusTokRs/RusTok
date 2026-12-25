@@ -560,7 +560,11 @@ struct ScannedFile {
 
 impl ScannedFile {
     fn accounted_bytes(&self, path: &Path) -> usize {
-        let mut bytes = std::mem::size_of::<(usize, Self)>();
+        // Each finding accounts its initialized slot and owned text.
+        // The vector can also own spare slots after filtering.
+        let spare = self.findings.capacity() - self.findings.len();
+        let mut bytes = std::mem::size_of::<(usize, Self)>()
+            .saturating_add(spare.saturating_mul(std::mem::size_of::<Finding>()));
         for finding in &self.findings {
             bytes = bytes.saturating_add(finding.accounted_bytes());
         }
@@ -578,8 +582,8 @@ impl ScannedFile {
             .flatten()
         {
             bytes = bytes
-                .saturating_add(failure.file.len())
-                .saturating_add(failure.message.len());
+                .saturating_add(failure.file.capacity())
+                .saturating_add(failure.message.capacity());
         }
         bytes
     }
@@ -2083,6 +2087,64 @@ mod scan_worker_tests {
         let oversized = ReportRetention::new(16);
         assert!(!oversized.admit(usize::MAX));
         assert!(oversized.exhausted());
+    }
+
+    #[test]
+    fn retained_report_accounts_spare_finding_slots_and_owned_text_capacity() {
+        use super::{ReportRetention, ScannedFile, report};
+        use crate::{Confidence, Evidence, Finding, Severity};
+        let owned = |value: &str| {
+            let mut text = String::with_capacity(128);
+            text.push_str(value);
+            text
+        };
+        let code = owned("clippy::test");
+        let code_capacity = code.capacity();
+        let finding = Finding {
+            pattern_id: "P-TEST",
+            rule_name: "Test",
+            severity: Severity::Medium,
+            confidence: Confidence::Heuristic,
+            file: owned("file.rs"),
+            line: 1,
+            content: owned("line"),
+            message: owned("message"),
+            suggested_fix: Some(owned("fix")),
+            evidence: Evidence::Clippy { code, column: 1 },
+        };
+        let text_capacity = finding.file.capacity()
+            + finding.content.capacity()
+            + finding.message.capacity()
+            + finding.suggested_fix.as_ref().unwrap().capacity()
+            + code_capacity;
+        assert_eq!(
+            finding.accounted_bytes(),
+            std::mem::size_of::<Finding>() + text_capacity
+        );
+        let mut findings = Vec::with_capacity(2);
+        findings.push(finding);
+        let failure = report::AstParseFailure {
+            file: owned("file.rs"),
+            baseline: false,
+            lexical_skipped: false,
+            message: owned("parse failed"),
+        };
+        let failure_capacity = failure.file.capacity() + failure.message.capacity();
+        let expected = std::mem::size_of::<(usize, ScannedFile)>()
+            + findings.capacity() * std::mem::size_of::<Finding>()
+            + text_capacity
+            + failure_capacity;
+        let item = ScannedFile {
+            findings,
+            source: None,
+            ast_error: Some(failure),
+            baseline_error: None,
+            existing_findings: 0,
+        };
+        let actual = item.accounted_bytes(std::path::Path::new("file.rs"));
+        assert_eq!(actual, expected);
+        assert!(ReportRetention::new(expected).admit(actual));
+        assert!(!ReportRetention::new(expected - 1).admit(actual));
     }
 
     #[test]
