@@ -6302,6 +6302,29 @@ automatic workspace Rust Formatting was queued at verification.
 No full package/workspace tests, Clippy, local build or external analyzer
 was manually initiated.
 
+### D09: standalone reacceptance after maintenance — 2026-12-25
+
+At the maintainer's request, freeze speculative and isolated polish and
+verify the shipped quality-scope acceptance again. The one-time
+[Doctor Acceptance run 51830690829](https://github.com/RusTokRs/RusTok/actions/runs/51830690829)
+(job 160238594438) on `3d05109ea9b1c1cb8e97bd515fdfa5be434e99c4`
+passed scoped formatting but stopped at strict Clippy:
+`clippy::byte_char_slices` in `report.rs`'s DiffPath separator.
+Full package, corpus, PR-base and catalog steps were skipped, so this
+run is not fresh acceptance evidence.
+
+The correction `586dbeeda56b827940d290f3e86658b28fab5450` uses the
+suggested equivalent byte string without suppressing the lint or
+changing patch output. [Doctor Focused Tests run 51830980051](https://github.com/RusTokRs/RusTok/actions/runs/51830980051)
+(job 160239497751) passed scoped formatting and exactly two tests:
+`report::tests::patch_path_formatter_preserves_plain_and_octal_quoted_bytes`
+and `patch_streams_quoted_unicode_paths_that_git_can_read`, both
+one passed and zero failed. Test commands took about 41 seconds
+including compilation. Repository Ruleset Contract passed; automatic
+workspace Rust Formatting failed while Doctor formatting passed.
+Strict Clippy and the full acceptance packet remain to be rerun with
+maintainer approval. No workspace build or general CI was dispatched.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.
