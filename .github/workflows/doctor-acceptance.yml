@@ -3,7 +3,8 @@ name: RusToK Doctor Acceptance
 on:
   # Verify changes to this workflow itself, not ordinary source commits.
   # 2026-12-25: maintainer-requested standalone reacceptance of the Doctor
-  # after the post-MVP maintenance tranche; keep all existing checks enabled.
+  # after the post-MVP maintenance tranche; retry after the Clippy correction.
+  # Keep all existing checks enabled.
   push:
     branches: [main]
     paths:
