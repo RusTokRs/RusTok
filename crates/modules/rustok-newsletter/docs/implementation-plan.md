@@ -67,6 +67,29 @@ The migration uses the same name and SQL as the module registry. The server buil
 server build through installer persistence to the migrator and its
 migration-only Newsletter owner.
 
+## Public contract response validation (pass 1)
+
+On base `9a73848649`, CodeGraph traced `NewsletterContentProvider`,
+`NewsletterCampaignFactory`, `campaign_port_from_host`, and `ContentSourceSlug`
+from the external Blog registration and portable contract into the owner
+preview and independent native-source test. The slug's derived deserializer
+previously bypassed its constructor; it now uses the same validator without
+changing valid string wire representations. The selected preview validates
+provider length, exact source, unique non-nil item identities and canonical
+effective locale through the portable request validator before returning
+content. Invalid results are rejected as a typed invariant violation; a valid
+empty result and canonical fallback remain supported. The embedded feature's
+runtime/API dependency remains a distinct layout finding, not resolved by
+this change. Verification: locked offline portable tests 8/8, selected owner SQLite
+`host_campaign_port_preserves_tenant_and_fails_closed` 1/1, independent
+`native_source` 1/1, and scoped strict remediation gate passed. Refreshed
+CodeGraph (11,578 files; index current): `callers ContentSourceSlug`,
+`callers validate_response`, `callees fetch_for_sources`, and
+`impact NewsletterContentProvider` confirm the owner preview calls the
+portable validator; Blog and the independent fixture remain real providers.
+The broad `affected` query is conservative; full owner inventory,
+PostgreSQL and delivery verification remain open.
+
 ## Release and Data Rollback Readiness
 
 | Field | Value |

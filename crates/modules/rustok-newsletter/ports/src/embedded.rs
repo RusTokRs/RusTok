@@ -62,12 +62,6 @@ impl NewsletterContentSources {
         let owner = extensions.registering_module_slug().ok_or_else(|| {
             Error::Internal("Newsletter content source requires module registration".into())
         })?;
-        // Revalidate at the boundary: a slug can also come from deserialization.
-        let slug = ContentSourceSlug::new(slug.as_str()).map_err(|error| {
-            Error::Internal(format!(
-                "invalid Newsletter content source for {owner}: {error}"
-            ))
-        })?;
         let sources = extensions.get_or_insert_with(Self::default);
         match Arc::make_mut(&mut sources.0).entry(slug) {
             Entry::Vacant(entry) => {

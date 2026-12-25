@@ -84,29 +84,38 @@ pub trait NewsletterContentProvider: Send + Sync {
 ///
 /// Rules: non-empty, lowercase ASCII alphanumeric + hyphens, 1..63 chars.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String")]
 pub struct ContentSourceSlug(String);
 
 impl ContentSourceSlug {
     pub fn new(value: impl Into<String>) -> Result<Self, NewsletterApiError> {
         let value = value.into();
         if value.is_empty() || value.len() > 63 {
-            return Err(NewsletterApiError::InvalidSlug(format!(
-                "content source slug must be 1-63 characters, got {value:?}"
-            )));
+            return Err(NewsletterApiError::InvalidSlug(
+                "content source slug must be 1-63 characters".into(),
+            ));
         }
         if !value
             .chars()
             .all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '-')
         {
-            return Err(NewsletterApiError::InvalidSlug(format!(
-                "content source slug must be lowercase ASCII alphanumeric + hyphens, got {value:?}"
-            )));
+            return Err(NewsletterApiError::InvalidSlug(
+                "content source slug must be lowercase ASCII alphanumeric + hyphens".into(),
+            ));
         }
         Ok(Self(value))
     }
 
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+}
+
+impl TryFrom<String> for ContentSourceSlug {
+    type Error = NewsletterApiError;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        Self::new(value)
     }
 }
 
@@ -258,6 +267,36 @@ pub struct ContentFetchRequest {
     pub limit: usize,
 }
 
+impl ContentFetchRequest {
+    /// Check the response against the selected source's public identity, item
+    /// budget and effective locale before any result can be rendered.
+    pub fn validate_response(
+        &self,
+        items: &[NewsletterContentItem],
+    ) -> Result<(), NewsletterApiError> {
+        let invalid = || {
+            NewsletterApiError::ContentFetchFailed(
+                "Content source returned an invalid response".into(),
+            )
+        };
+        if items.len() > self.limit {
+            return Err(invalid());
+        }
+        let mut seen = std::collections::HashSet::with_capacity(items.len());
+        for item in items {
+            if item.source_slug != self.source_slug
+                || item.source_id.is_nil()
+                || !seen.insert(item.source_id)
+                || !rustok_api::RuntimeLocale::new(&item.locale)
+                    .is_ok_and(|locale| locale.as_str() == item.locale)
+            {
+                return Err(invalid());
+            }
+        }
+        Ok(())
+    }
+}
+
 /// API-level errors for newsletter contracts.
 #[derive(Debug, Clone, thiserror::Error)]
 pub enum NewsletterApiError {
@@ -375,9 +414,84 @@ mod tests {
 
     #[test]
     fn content_source_slug_rejects_invalid_values() {
-        assert!(ContentSourceSlug::new("").is_err());
-        assert!(ContentSourceSlug::new("Blog").is_err());
-        assert!(ContentSourceSlug::new(" blog").is_err());
-        assert!(ContentSourceSlug::new("blog/extra").is_err());
+        for value in ["", "Blog", " blog", "blog/extra", "blog\n", &"a".repeat(64)] {
+            assert!(ContentSourceSlug::new(value).is_err());
+            assert!(serde_json::from_value::<ContentSourceSlug>(serde_json::json!(value)).is_err());
+        }
+    }
+
+    #[test]
+    fn content_source_slug_wire_round_trip_preserves_type_and_format() {
+        for value in ["blog", "partner-classifieds", &"a".repeat(63)] {
+            let slug = ContentSourceSlug::new(value).unwrap();
+            let wire = serde_json::to_value(&slug).unwrap();
+            assert_eq!(wire, serde_json::json!(value));
+            assert_eq!(
+                serde_json::from_value::<ContentSourceSlug>(wire).unwrap(),
+                slug
+            );
+        }
+    }
+
+    #[test]
+    fn content_response_rejects_invalid_identity_locale_and_budget() {
+        let request = ContentFetchRequest {
+            tenant_id: Uuid::from_u128(1),
+            source_slug: ContentSourceSlug::new("blog").unwrap(),
+            locale: Some("fr-CA".into()),
+            since: None,
+            limit: 2,
+        };
+        let item = NewsletterContentItem {
+            source_id: Uuid::from_u128(2),
+            source_slug: request.source_slug.clone(),
+            title: "Title".into(),
+            summary: None,
+            url: None,
+            storefront_route: None,
+            image_url: None,
+            published_at: DateTime::UNIX_EPOCH,
+            locale: "fr".into(),
+            metadata: None,
+        };
+        assert!(request.validate_response(&[]).is_ok());
+        assert!(
+            request
+                .validate_response(std::slice::from_ref(&item))
+                .is_ok()
+        );
+        assert!(
+            request
+                .validate_response(&[item.clone(), item.clone()])
+                .is_err()
+        );
+        for invalid in [
+            NewsletterContentItem {
+                source_id: Uuid::nil(),
+                ..item.clone()
+            },
+            NewsletterContentItem {
+                source_slug: ContentSourceSlug::new("other").unwrap(),
+                ..item.clone()
+            },
+            NewsletterContentItem {
+                locale: "und".into(),
+                ..item.clone()
+            },
+            NewsletterContentItem {
+                locale: "FR-ca".into(),
+                ..item.clone()
+            },
+        ] {
+            assert!(request.validate_response(&[invalid]).is_err());
+        }
+        assert!(
+            ContentFetchRequest {
+                limit: 0,
+                ..request
+            }
+            .validate_response(&[item])
+            .is_err()
+        );
     }
 }
