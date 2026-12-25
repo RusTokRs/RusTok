@@ -45,6 +45,12 @@ come from Blog’s bounded public category directory, not from the current post
 page. Page order and copy stay on the Pages artifact; search and filters go to
 the archive.
 Without an assigned editorial layout, the normal Blog list is still available.
+Archive, category and tag link construction belongs to the shared routing
+core; it is available to the default non-island storefront as well as SSR.
+Only the editorial feed selection and presentation remain SSR-gated. The
+[scoped Blog check workflow](../../../../.github/workflows/xtask-blog-check-evidence.yml)
+checks the default storefront package separately from the backend/Admin and
+runs the three exact localized archive-link routing cases.
 
 ## Entry Points
 

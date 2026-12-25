@@ -8,6 +8,10 @@ on:
       - 'scripts/ci/verify-blog-package-check.py'
       - 'scripts/ci/test_verify_blog_package_check.py'
       - 'scripts/ci/cargo_artifact_evidence.py'
+      - 'crates/modules/rustok-blog/storefront/src/core/routing.rs'
+      - 'crates/modules/rustok-blog/storefront/src/core/editorial.rs'
+      - 'crates/modules/rustok-blog/storefront/src/ui/leptos/selected_post_card.rs'
+      - 'crates/modules/rustok-blog/storefront/src/ui/leptos/editorial.rs'
   workflow_dispatch:
 
 permissions:
@@ -54,6 +58,19 @@ jobs:
           python3 scripts/ci/verify-blog-package-check.py \
             --package "$CHECK_PACKAGE" --plan "$RUNNER_TEMP/blog-check-plan.json" \
             --output "$RUNNER_TEMP/blog-check-report.json"
+      - name: Verify archive routing with the default storefront feature set
+        if: ${{ matrix.package == 'rustok-blog-storefront' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for test_name in \
+            core::routing::archive_link_tests::archive_link_bypasses_the_editorial_home_on_a_localized_route \
+            core::routing::archive_link_tests::tag_filter_preserves_the_localized_archive_and_encodes_the_slug \
+            core::routing::archive_link_tests::category_link_preserves_the_localized_archive
+          do
+            cargo test --locked -p rustok-blog-storefront --no-default-features --lib "$test_name" -- --exact | tee "$RUNNER_TEMP/blog-routing-test.log"
+            grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/blog-routing-test.log"
+          done
       - name: Upload graph and observed check evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

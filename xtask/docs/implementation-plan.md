@@ -344,7 +344,21 @@ passed their complete scoped checks on the same revision.
   existing declared default feature sets on the host target; this is not
   CSR/SSR/hydrate or WASM acceptance, a linked release artifact, mounted
   client evidence, or a comparison of timings across identical machines.
-  Exact check evidence and broader release profiles remain pending.
+  [Run 51849644793](https://github.com/RusTokRs/RusTok/actions/runs/51849644793)
+  on `967a875e6f8a32bdd05bc70fcfa3881b302035f5` passed the backend and
+  Admin checks and all independent parser/refusal cases, without tests or
+  forbidden host/sibling UI packages. Their observed compiler-artifact
+  records were all nonfresh: backend 509 records, 414 package IDs and 423
+  feature variants (graph 416/424; root `default,migrations,server`);
+  Admin 465 records, 353 IDs and 364 variants (graph 353/364; root
+  `default`). The separate Storefront check failed with E0433 because its
+  normal selected-post card called an SSR-gated editorial archive link.
+  Move the pure archive/category/tag link builders and their tests to the
+  feature-neutral storefront routing core, leaving the owner feed and
+  editorial presentation SSR-only. The workflow rechecks each exact
+  package and separately runs three localized routing cases on the default
+  Storefront feature set. Storefront acceptance remains pending; broader
+  release profiles are still open.
 
 ### Generated API tests
 

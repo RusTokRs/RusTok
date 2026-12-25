@@ -306,8 +306,9 @@ for exact prerequisites and pending comparative profiles.
 observes the three planned Blog backend/Admin/Storefront package checks
 separately, with a fresh target, locked graph and shared normalized Cargo
 artifact reader. The workflow refuses platform hosts and sibling UI
-packages, and never executes the default plan's library tests. These
-default-feature host-target checks are not linked binaries, WASM or
+packages, and never executes the default plan's library tests. The Storefront
+job separately executes only three named routing unit cases with no default
+features. These default-feature host-target checks are not linked binaries, WASM or
 mounted client evidence.
 
 Dependency-specific checks on manifest/lockfile changes, release workflows,
