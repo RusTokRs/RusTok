@@ -256,12 +256,38 @@ pub async fn expect_rejected(
     Ok(())
 }
 
-/// Require the exact PostgreSQL composite foreign-key diagnosis. Generic SQL
-/// failures (including missing tables/columns) are not integrity evidence.
+/// Explicit PostgreSQL owner rejection, distinct from a generic query failure.
+#[derive(Clone, Copy, Debug)]
+pub enum PostgresRejection<'a> {
+    ForeignKey(&'a str),
+    Trigger(&'a str),
+}
+
+impl PostgresRejection<'_> {
+    fn sqlstate(self) -> &'static str {
+        match self {
+            Self::ForeignKey(_) => "23503",
+            Self::Trigger(_) => "P0001",
+        }
+    }
+}
+
+/// Require the exact composite foreign-key diagnosis. Generic SQL failures
+/// (including missing tables/columns) are not integrity evidence.
 pub async fn expect_foreign_key_rejected(
     db: &DatabaseConnection,
     sql: impl AsRef<str>,
     constraint: &str,
+) -> TestResult<()> {
+    expect_postgres_rejected(db, sql, PostgresRejection::ForeignKey(constraint)).await
+}
+
+/// Match a named foreign key or the exact owner trigger diagnosis. A trigger
+/// may reject an invalid row before PostgreSQL evaluates its foreign keys.
+pub async fn expect_postgres_rejected(
+    db: &DatabaseConnection,
+    sql: impl AsRef<str>,
+    expected: PostgresRejection<'_>,
 ) -> TestResult<()> {
     use sea_orm::{DbErr, RuntimeErr};
 
@@ -271,13 +297,18 @@ pub async fn expect_foreign_key_rejected(
             | DbErr::Query(RuntimeErr::SqlxError(driver)),
         ) => {
             let error = driver.as_database_error();
-            if error.and_then(|error| error.code()).as_deref() == Some("23503")
-                && error.and_then(|error| error.constraint()) == Some(constraint)
-            {
+            let exact = error.is_some_and(|error| {
+                error.code().as_deref() == Some(expected.sqlstate())
+                    && match expected {
+                        PostgresRejection::ForeignKey(name) => error.constraint() == Some(name),
+                        PostgresRejection::Trigger(message) => error.message() == message,
+                    }
+            });
+            if exact {
                 Ok(())
             } else {
                 Err(test_error(format!(
-                    "expected foreign-key constraint {constraint}; got SQLSTATE {:?}, constraint {:?}",
+                    "expected PostgreSQL {expected:?}; got SQLSTATE {:?}, constraint {:?}",
                     error.and_then(|error| error.code()),
                     error.and_then(|error| error.constraint()),
                 )))
@@ -285,7 +316,7 @@ pub async fn expect_foreign_key_rejected(
         }
         Err(error) => Err(error.into()),
         Ok(_) => Err(test_error(format!(
-            "expected foreign-key constraint {constraint} to reject the row"
+            "expected PostgreSQL {expected:?} to reject the row"
         ))),
     }
 }

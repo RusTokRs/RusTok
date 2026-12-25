@@ -184,7 +184,14 @@ The PostgreSQL tenant-child integrity target requires an explicitly disposable
 -- --ignored --exact postgres_rejects_cross_tenant_forum_child_rows`.
 It owns a physical template0 database, checks the exact composite foreign-key
 SQLSTATE and constraint for translation, reply body and channel access, and
-inserts the same rows with the valid tenant. No production schema changes.
+inserts the same rows with the valid tenant. The independently supervised
+relation target uses the same explicit disposable URL; run `cargo test --locked
+-p rustok-forum --no-default-features --features server --test
+tenant_relation_integrity_postgres -- --ignored --exact
+postgres_rejects_cross_tenant_forum_relation_rows`. It verifies exact FK
+violations for votes, subscriptions and tags, the preceding named owner trigger
+diagnoses for invalid solutions, unchanged outbox count and no leaked relation
+rows, followed by valid same-tenant inserts. No production schema changes.
 
 ## Related documents
 

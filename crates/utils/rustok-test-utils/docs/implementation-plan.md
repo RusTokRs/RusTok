@@ -992,6 +992,27 @@ metadata (31 direct dev-only consumers), architecture dependency and diff
 guards, Forum baseline source validation, all 21 scope selector regressions,
 workflow YAML/shell syntax passed. Rust execution remains CI evidence.
 
+## Forum tenant-relation fixture ownership (2026-12-25)
+
+- [x] Migrate the existing vote, subscription, solution and taxonomy-tag
+  relation test to an independent, explicitly admitted template0 fixture.
+  Seed real tenant/user identifiers, reply authors and current Taxonomy term
+  revision (not the removed status column). Preserve all eight denial cases
+  and all six valid relation inserts; isolate the topic and term FK probes.
+- [x] Check exact `23503` named foreign keys and `P0001` owner trigger
+  diagnostics for solutions, which refuse before FK evaluation. Verify denied
+  rows leave all six relation tables and the Outbox unchanged. Generic SQL
+  execution failure is not evidence. Keep the child assertion wrapper intact.
+- [ ] Execute both exact tenant child/relation targets in the scoped Forum
+  owner CI job. Record evidence separately from the previous child-only run.
+
+The general Forum core constraint and other legacy Forum fixtures remain
+open. Base `940febd961df020445d5862eb1afecab89ef52f9`; no production migrations
+or runtime contracts changed. The prior child-only run remains independent.
+Pinned rustfmt, locked Cargo metadata (31 dev-only consumers), architecture
+checker, diff guards, Forum baseline source check, 21 routing tests, YAML and
+shell syntax passed locally. Rust execution remains exact CI evidence.
+
 ## Verification
 
 Run in the agent's checkout. Record revision, features, command, executed

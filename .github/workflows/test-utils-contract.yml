@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - "crates/modules/rustok-forum/tests/tenant_child_integrity_postgres.rs"
+      - "crates/modules/rustok-forum/tests/tenant_relation_integrity_postgres.rs"
       - "crates/modules/rustok-forum/tests/support/postgres.rs"
   pull_request:
     paths:
@@ -43,6 +44,7 @@ on:
       - "crates/modules/rustok-distribution/src/inventory_index/tests/**"
       - "crates/modules/rustok-forum/Cargo.toml"
       - "crates/modules/rustok-forum/tests/tenant_child_integrity_postgres.rs"
+      - "crates/modules/rustok-forum/tests/tenant_relation_integrity_postgres.rs"
       - "crates/modules/rustok-forum/tests/moderation_revision_migration_contract.rs"
       - "crates/modules/rustok-forum/tests/moderation_revision_concurrency_postgres.rs"
       - "crates/modules/rustok-forum/tests/moderation_terminal_concurrency_postgres.rs"
@@ -94,7 +96,7 @@ permissions:
   contents: read
 
 # Keep scoped verification independent of general push CI. Only the exact
-# tenant-child owner job is selected by this workflow on a main push.
+# tenant-integrity owner job is selected by this workflow on a main push.
 concurrency:
   group: test-utils-contract-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: false
@@ -728,7 +730,7 @@ jobs:
   forum-tenant-child-postgres:
     needs: scope
     if: ${{ always() && !cancelled() && (github.event_name == 'push' || needs.scope.outputs.forum_moderation_postgres == 'true') }}
-    name: Forum tenant child foreign-key integrity
+    name: Forum tenant child and relation integrity
     runs-on: ubuntu-latest
     timeout-minutes: 30
     services:
@@ -762,13 +764,18 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
           shared-key: test-utils-forum-moderation-postgres
-      - name: Execute exact disposable PostgreSQL tenant-child contract
+      - name: Execute exact disposable PostgreSQL tenant-child and relation contracts
         shell: bash
         run: |
           set -euo pipefail
-          rustfmt --edition 2024 --config skip_children=true --check crates/modules/rustok-forum/tests/{tenant_child_integrity_postgres.rs,support/postgres.rs}
+          rustfmt --edition 2024 --config skip_children=true --check crates/modules/rustok-forum/tests/{tenant_child_integrity_postgres.rs,tenant_relation_integrity_postgres.rs,support/postgres.rs}
           cargo test --locked -p rustok-forum --no-default-features --features server \
             --test tenant_child_integrity_postgres postgres_rejects_cross_tenant_forum_child_rows \
             -- --ignored --exact | tee "$RUNNER_TEMP/forum-tenant-child.log"
           grep -F 'test postgres_rejects_cross_tenant_forum_child_rows ... ok' "$RUNNER_TEMP/forum-tenant-child.log"
           grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/forum-tenant-child.log"
+          cargo test --locked -p rustok-forum --no-default-features --features server \
+            --test tenant_relation_integrity_postgres postgres_rejects_cross_tenant_forum_relation_rows \
+            -- --ignored --exact | tee "$RUNNER_TEMP/forum-tenant-relation.log"
+          grep -F 'test postgres_rejects_cross_tenant_forum_relation_rows ... ok' "$RUNNER_TEMP/forum-tenant-relation.log"
+          grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/forum-tenant-relation.log"
