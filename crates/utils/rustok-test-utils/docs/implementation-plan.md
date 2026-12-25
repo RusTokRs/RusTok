@@ -1400,10 +1400,50 @@ Rust runtime tests are reserved for the scoped GitHub Actions run.
 - [x] Add a regression rejecting any nonempty public default feature set.
   Use independently resolved Cargo default, Translation and explicitly
   fallback-enabled manifests, preserving the SDK lock and public graph.
-- [ ] Record exact public boundary and targeted owner checks: Order create,
+- [x] Record exact public boundary and targeted owner checks: Order create,
   Pages non-durable publication and unpublished edit, Taxonomy remote read
   fixture, real Outbox commit, rollback and nontransactional rejection.
   Full owner/host integration remains separate evidence.
+
+Initial exact [public run 51756510234](https://github.com/RusTokRs/RusTok/actions/runs/51756510234)
+on `cf09b40fe008e73dacb049a238edc613b1a55045` succeeded: 104 Rust
+cases passed (61 strict, seven opt-in Translation, two independent default
+cases, seven independent Translation, one independent explicit fallback,
+one workspace default and one opt-in fallback, 24 doctests); zero failed
+or ignored. Seven Python guard cases, feature closure and the 11 explicit
+owner dev selections, three independent locked profiles, formatting and
+all-feature Clippy passed. The separate
+[owner run 51756510052](https://github.com/RusTokRs/RusTok/actions/runs/51756510052)
+executed five exact passing tests (Pages, Taxonomy and three Outbox cases);
+Order failed at compilation before its selected test because
+`HostRuntimeContext` is gated by `rustok-api/runtime`. Fix the owning
+Order `server` feature rather than adding a dependency to the shared
+utility or enabling an unrelated API web server. The retry checks the
+Order normal/build feature graph and the migration-only profile as well
+as the original exact owner tests.
+
+Corrected exact [owner run 51758562164](https://github.com/RusTokRs/RusTok/actions/runs/51758562164)
+on `9e04e9938965010c2be65d9ef010a2bf35bfc705` succeeded across all
+four jobs: six separately filtered tests, each 1 passed, 0 failed,
+0 ignored (Order create/persist snapshot and total, Pages unpublished
+save/restore, Taxonomy published tenant read, real Outbox rejection,
+commit and rollback). The actual feature trees confirmed the Core mock
+fallback only in Order/Pages test graphs, not Taxonomy/Outbox. Order's
+normal/build server graph selected the API runtime without the API web
+server; its migration-only graph rejected the runtime feature. This
+fixes the owner specification without changing the public utility.
+Workflow Quality ([51758562087](https://github.com/RusTokRs/RusTok/actions/runs/51758562087))
+and ruleset ([51758562070](https://github.com/RusTokRs/RusTok/actions/runs/51758562070))
+passed. The retry's repository-wide formatting
+([51758562067](https://github.com/RusTokRs/RusTok/actions/runs/51758562067))
+failed on formatting-only changes in concurrently edited
+`rustok-modules/src/settings.rs` and `rustok-doctor/src/discovery.rs`,
+outside the affected Order and test-utility files; the original scoped
+public run's formatting passed. Locked metadata, seven architecture guard
+regressions, remediation gates and workflow syntax passed locally for the
+Order fix. No full owner or host suites were run. The evidence for this
+slice is 104 public Rust passes and six exact owner Rust passes, not
+workspace-wide or production admission.
 
 Cargo features are additive within a resolved test graph, so a strict
 rejection/commit proof must not use any fallback-enabled dependency.

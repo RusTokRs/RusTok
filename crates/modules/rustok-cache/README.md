@@ -178,6 +178,28 @@ resolution for deployment input. Client redaction drops malformed URLs
 rather than returning unverified raw credentials. The selected runtime
 target is not changed by redaction. URL parse diagnostics omit raw input.
 
+## Managed typed snapshots
+
+Use `CacheService::snapshot_cache` for bounded decoded values that depend on
+the running service. A caller creates a handle once and shares its clones.
+Each handle has a byte budget and TTL. Cache checks the supplied absolute
+deadline on hits and fills. For decoded envelopes use the original
+`hard_expires_at_unix_ms` and account for `encoded_len` in the weight.
+The service scopes keys to its current activation, rejects reads under
+quiescence or retirement and discards superseded results. A source loader
+may call the same service. Concurrent misses share a single attempt.
+`SnapshotError` distinguishes admission or expiry failures from loader errors.
+
+The caller includes the owner generation in the key and verifies it after
+the operation. A generation rotation makes earlier fills unreachable.
+Eviction alone cannot make a stale owner read safe. Snapshots are for
+bounded-staleness data under this contract. Distributed coordination and
+reads that require a fresh primary response must use their respective APIs.
+
+Tenant resolution uses one such handle across all profiles. Locale policy
+uses the same service with its own TTL and per-tenant invalidation token.
+See [host behavior](../../../apps/server/docs/CACHE_STAMPEDE_PROTECTION.md).
+
 ## Typed local value storage
 
 Use `LocalCache<K, V>` for bounded process-local typed values that do not
@@ -199,7 +221,7 @@ for values that require Redis/Moka backend selection, shared namespace
 generations, and degraded-mode recovery. Use distributed coordination APIs
 where the shared primary is authoritative; do not substitute LocalCache.
 
-Locale, Channel, Flex field definitions, RBAC permission snapshots and
+Channel, Flex field definitions, RBAC permission snapshots and
 Marketplace registry catalog/detail caches in the server use this API. Synchronous owner invalidation boundaries can
 call `invalidate_all_now` after rotating their admission fence;
 `invalidate_all` also awaits pending maintenance. Neither operation drains

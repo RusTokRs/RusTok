@@ -64,6 +64,7 @@ use std::collections::HashMap;
 
 pub mod attached_values;
 mod definitions;
+pub mod generation;
 mod validation;
 
 use validation::compile_field_pattern;

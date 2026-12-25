@@ -145,10 +145,10 @@ Artifact installation selection resolves tenant/platform precedence per slug
 before comparing release identity and rejects an ambiguous winning scope. The
 batched read does not provide a repeatable-read snapshot across chunks.
 Artifact binding admission and runtime revalidation require an owner policy with
-matching artifact release and installation facts. The current server resolver
-constructs a static-only policy, so it fails closed for these bindings until
-artifact-aware policy composition is wired. A same-slug static module is not
-a substitute. This does not apply to the separate lifecycle-hook admission path.
+matching artifact release and installation facts. The [server resolver](../../../apps/server/src/services/artifact_runtime.rs)
+uses [artifact serving policy](../../../apps/server/src/services/effective_module_policy.rs)
+and checks the exact installation before node readiness. A same-slug static
+module cannot confer that authority. Lifecycle hooks have separate admission.
 
 ## Entry points
 
@@ -199,15 +199,23 @@ digests and cannot change the active composition or an existing intake record.
 
 ## Known Limitations / Pending Implementation
 
-- Artifact dependency resolution is not yet composed into a production
-  admission path. The PubGrub adapter and provider port exist, but repository
-  source has no production implementation of `ModuleResolutionProvider` and
-  no non-test caller of `resolve_module_dependencies`. Admission accepts a
-  precomputed lock graph. Its owner validation rejects malformed release
-  identities and graphs that select their own root, but this is not proof
-  of a current trusted catalog selection. Complete the owner-backed provider,
-  exact reviewed selection and admission wiring before claiming dynamic
-  marketplace installation readiness (see consolidation plan §3.2).
+- The Modules owner now resolves reviewed dependencies through
+  `ModuleControlPlane::review_artifact_dependencies` against a consistent
+  snapshot of the exact installation scope. Only active, registered and
+  currently trusted artifact releases are eligible; native slug collisions,
+  yanked/quarantined/revoked releases, stale policy, and incompatible ABI or
+  platform version are denied. The review binds exact immutable identities,
+  their already frozen dependency closures, selection/admission/security/
+  registry revisions, and the active composition revision/hash. The installer
+  requires the review digest for new dependency-bearing admissions; the
+  transaction re-solves and checks that digest under the active composition
+  and sorted slug fences before persisting the graph, evidence and outbox.
+  Exact committed replay still precedes current dependency checks. The
+  `ModuleControlPlane::artifact_installer` factory composes the durable store
+  with the host's registry, CAS, trust verifier and RBAC owner port. The
+  authenticated server initial-install entry, trusted registry/policy/grant
+  selection, PostgreSQL concurrency proof and observed activation remain
+  open (see consolidation plan §3.2).
 
 - Registry validation gates require exact stage-owned pass events; stale generic remote attempts are retired under the request revision fence. Existing historical pass rows without that proof are not accepted as proof. The upload boundary exposes the exact current attachment generation from the immutable receipt, including same-digest reuploads (migration 000345). All three staging owners and their publication, validation, admission and promotion readers now require the latest committed stage of that exact generation. Author-signature evidence now binds its immutable fingerprint and replay receipt to the exact attachment generation (migration 000346); historical signatures without a generation cannot satisfy current validation, publication or contract assembly. Build-service attestation and platform admission now require the exact attachment and stage revisions, matching immutable OCI identities and receipt fingerprints (migration 000347). Prior admissions remain immutable and published releases select the admitted contract by its recorded evidence digest. Owner-stage pass events and marketplace approval now bind the exact attachment and committed stage revision; a stale or unbound pass projects as blocked and cannot implicitly waive review. Migration 000348 protects immutable staging receipts and the transaction-local approval. Review replay checks current authority and the original approval digest; historical releases remain readable without treating unbound approvals as fresh receipts. Validation job claim/terminal replay identity and runner-download authority still require review.
 
@@ -407,9 +415,9 @@ production readiness. The documented implementation and operational gaps include
   current comparison and schema guard need execution.
 - Static settings writes conservatively reject detected unresolved transitions
   with a predecessor, but exact release schemas and an atomic fence covering
-  static rollouts are missing. Installer seed enables fail closed because they
-  cannot yet compose release-bound settings schemas, and recovery and retry
-  paths need production evidence.
+  static rollouts are missing. Installer seed enables use compiled schemas
+  from the selected distribution and fail closed on missing evidence.
+  Recovery and retry paths need production evidence.
 - Server-composed `platform.data.objects` now uses the SQL capability effect
   fence for object metadata, receipts, upload-session/chunk transitions and
   replay paths; object-read output is revalidated after storage fetch, and
@@ -438,9 +446,9 @@ production readiness. The documented implementation and operational gaps include
   replicas; Allow permits concurrent claims. Forbid also prevents additional
   materialization while durable work is active. None of these guarantees
   physical execution has stopped after lease expiry. UTC-ordered bounded time
-  pages preserve repeated-hour slots and omit nonexistent local times. The
-  current host still lacks artifact-aware policy composition for production
-  guest dispatch.
+  pages preserve repeated-hour slots and omit nonexistent local times.
+  Verify guest dispatch and revocation with production workers separately
+  from server policy composition.
 - Maintenance verification RPCs have bounded client deadlines and do not
   serialize readiness behind verification. A tick can still process several
   slow candidates sequentially. Current-policy reverification trusts the

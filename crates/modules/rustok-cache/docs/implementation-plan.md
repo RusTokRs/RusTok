@@ -221,6 +221,51 @@ The detailed active-cache contract is maintained in
 - [x] Keep host ownership and cross-replica consistency decisions documented in owner plans instead
   of duplicating domain policy here.
 
+## Settings read performance
+
+Work for the [settings plan](../../../../docs/architecture/settings.md#settings-implementation-plan).
+Keep the [shared library](../../../../docs/architecture/settings-library-plan.md)
+free of cache clients. Each owner consumes the existing Cache capability.
+
+- [ ] Record an uncached baseline before adding a cache. Classify every read
+  as deployment state, authoritative transaction input or a projection with
+  a documented staleness budget. Reuse values within one operation. Cache only
+  measured repeated reads in the last category. Keep bootstrap independent
+  of settings reads, including Cache's own deployment selection.
+- [ ] For bounded local projections, verify the [managed snapshot contract](../../../../DECISIONS/2026-12-12-managed-value-cache-lifecycle.md#managed-snapshots-2026-12-25)
+  on the implementation revision. Reuse one handle per owner with explicit
+  byte budget, hard expiry and coalesced loads. Include tenant, owner, value
+  identity, relevant locale/channel and owner generation. Recheck generation
+  after a fill. Never use a snapshot to authorize access or validate a write.
+- [ ] Separate owner settings changes from lifecycle and grant transitions.
+  Trace [platform settings events](../../../../apps/server/src/services/tenant_cache_generation.rs)
+  before narrowing invalidations. Verify no eviction of unrelated tenant
+  state on a read or audit-only change. Test rollback, an edit during a fill,
+  duplicate and missed events, cold restart, lost backend and reconnect.
+  For multiple replicas prove convergence within the declared budget or
+  bypass caching for that operation. Local memory alone cannot invalidate peers.
+- [ ] Reconcile the [manifest](../rustok-module.toml), active deployment
+  projection and audit mirror with the Cache screens. Show source, active
+  backend and restart behavior. Eliminate ineffective credential and target
+  edits. Review retained secrets and rotation. Keep any justified audit write
+  explicit, credential-free and revision checked. This work does not activate
+  [administrative switching](#administrative-backend-switching-proposed-not-implemented).
+- [ ] Test both Admin clients against native and GraphQL authority rules.
+  Separate diagnostics from editing. Surface invalid JSON and unavailable
+  data without manufacturing defaults or enabling save.
+
+Record the same build, load, tenant cardinality and time window before and
+after each adoption. Run single-tenant and multi-tenant cases with memory
+only first. Run the configured shared backend separately. Capture SQL, cache
+and RPC counts, hit rate, p50/p95 latency, evictions and invalidation delay.
+
+| Scenario | Acceptance |
+| --- | --- |
+| Idle, login, unrelated route and sidebar | Zero additional settings polling, per-module loads or additional tenant selection calls from the feature |
+| Cold owner read and concurrent misses | One bounded load per key and generation within the process. No query per field |
+| Eligible warm local hit | Zero settings SQL and zero remote settings calls, with current access checks still enforced |
+| Update and grant withdrawal | Stale fills cannot restore earlier state. Unaffected tenants remain usable |
+
 ## Milestones
 
 ### P0. Compiled verification
@@ -346,13 +391,13 @@ None of these are claimed as compiled or live verified until the P0 evidence ste
   error instead of substituting defaults. The port and admin transports carry the persisted
   `schema_version` in both directions and send `expected_schema_version` on save, so concurrent
   admin edits fail with a conflict instead of last-write-wins.
-- [x] One authority rule for the cache admin surface: `rustok_api::authorizes_host_or_permission`
-  accepts a permission snapshot with the required settings permission **or** the matching
-  host-global authority, and the request-scoped host authority itself now lives in `rustok-api`
-  (`with_host_authority_scope`/`current_host_authority`) instead of the host binary. GraphQL
-  `cacheHealth` and all three native server functions evaluate it; previously the native read
-  paths demanded `settings:manage` while the GraphQL read path was host-only, so neither
-  transport admitted a tenant administrator reading diagnostics.
+- [ ] Reconcile the [native Cache operations](../admin/src/transport.rs) and
+  GraphQL settings [read](../../../../apps/server/src/graphql/settings/query.rs)
+  and [write](../../../../apps/server/src/graphql/settings/mutation.rs) checks.
+  Native operations use `rustok_api::authorizes_host_or_permission` with
+  tenant scope checks. The generic GraphQL operations require the effective
+  tenant settings permission. Keep `cacheHealth` evidence separate and test
+  both positive and denied cases before declaring parity.
 - [x] One instrumentation wrapper (`src/instrumentation.rs`): the three near-identical copies
   reported different `stats()`. Counting is now defined once — `hits`/`misses` are the calls the
   wrapper observed (no adding inner counters, which double counted every hit), `evictions` are

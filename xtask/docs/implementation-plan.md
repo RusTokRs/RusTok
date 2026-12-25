@@ -152,6 +152,44 @@ policy providers without reading the actual connection URL. This profile is
 native schema evidence only, not mounted HTTP, external provider or FBA
 receipt replay evidence. Record execution results separately.
 
+**Native GraphQL PostgreSQL evidence, 2026-12-25.** On PR
+[#4946](https://github.com/RusTokRs/RusTok/pull/4946) code head
+`174e5362335b10d4a4ab001f03128152039d7d91`, the targeted
+`cargo xtask module verify-scaffold --generated-api-tests-only --postgres`
+exited 0 (snapshot
+`026a88bd60479a2ffead321898def6aa57066c076084039818095575f32e70c1`).
+All four unchanged SQLite/PostgreSQL 18.7 cases and the intentional
+response-title failure passed; three filtered xtask unit tests and dry-run
+passed. The PR integrated as `fcd3a82173ae1da72ad72dd3c90cebe6baa08ae6`.
+
+**Generated FBA admin GraphQL increment.** Generate an integration test
+only for the wired FBA admin profile. It uses actual module registration,
+the embedded owner port, explicit fixture-local host delegation and static
+settings, independent typed response shapes from generated documents, and
+the owner receipt observation API to check create/edit/publication replay,
+revocation, foreign tenant denial and exact Outbox effects. A dedicated
+`--generated-fba-api-tests-only` profile previews and runs the named SQLite
+case and, only with explicit `--postgres`, the same case against a supervised
+PostgreSQL fixture. Its negative control changes a disposable response title
+mapping; the graph excludes host, UI and unrelated owners. This does not
+claim mounted HTTP, real host RBAC/middleware, remote gRPC or public Index
+read evidence. The embedded graph also checks the generated owner and ports
+feature selection: Tonic is legitimately linked by the platform telemetry
+stack, so a package-name ban would reject the embedded profile even without
+the generated gRPC client/server. Record executable acceptance separately.
+
+**Generated FBA admin GraphQL evidence, 2026-12-25.** On PR
+[#4947](https://github.com/RusTokRs/RusTok/pull/4947) head
+`4676f40781c1be4875a4d147600d2c1826dba669`,
+`cargo xtask module verify-scaffold --generated-fba-api-tests-only --postgres`
+exited 0: two SQLite/PostgreSQL 18.7 cases passed and the disposable title
+regression failed at the intended assertion. The prior native GraphQL
+SQLite profile also passed both unchanged cases and its negative control.
+Both used source snapshot
+`84fee72f26269e8f27884497759ba89f005d1c33401d240c3fdb164d57d64651`.
+Five focused renderer/preview unit tests passed. The PR merged as
+`f2d9be9d5caa5f1cbb727471d41d203793d4cfa1`.
+
 **Generated mounted native HTTP increment.** The generated Leptos admin
 SSR tests use the registered server function handler, real owner migrations,
 explicit injected fixture tenant and actor, and the shared bounded Axum
@@ -200,6 +238,51 @@ verify the shared helpers, extend the current scaffold and integration profile.
    sections. Show conflicts and refuse ambiguous, stale or overlapping edits
    before writing. Prove preservation of handwritten code, interruption
    recovery and an empty repeat diff. Never regenerate over an owner.
+
+## Owner-managed settings
+
+Follow the [settings rollout](../../docs/architecture/settings.md#delivery-order-and-acceptance-gates)
+and [library plan](../../docs/architecture/settings-library-plan.md).
+This work concerns the settings generated for real native owners.
+`rustok-settings` is a foundation package and has no module scaffold,
+Core registration, runtime feature or standalone service.
+
+The [current fixture](../src/scaffold/persistence/tests/settings.rs.in) uses
+Modules normalization, revision checks and replay. The
+[generated reader](../src/scaffold/persistence/settings.rs.in) and
+[Admin gateway](../src/scaffold/fba/admin_gateway.rs.in) consume a shared
+static reader. The [page list](../src/scaffold/ui.rs) already supplies
+Settings and record settings routes. Keep these baselines until the
+[ownership proposal](../../DECISIONS/2026-12-25-tenant-module-settings.md)
+is accepted and the corresponding hand-written operation has passed.
+
+- [ ] During library extraction update imports, schema parsing and fixtures
+  with the shared implementation. Keep the same persistence behavior.
+  Compare the generated schema with the compiled distribution and both
+  installers. Reject unknown keys and unavailable schema evidence.
+- [ ] After the Blog pilot, generate settings only for a selected profile
+  with declared fields and a real consumer. Use the same validated inputs
+  for both command aliases. Generate typed values, owner migration and
+  constraints, service operations, receipts, change facts and cache use
+  where justified. Add external ports only for actual cross-owner operations.
+  Register the native owner once through existing composition.
+- [ ] Move page size and public discovery to the generated owner's read
+  path. Preserve explicit enablement and effective policy checks on cold
+  and warm reads. Test denial, withdrawal and isolation in local and
+  supported independent profiles. Neither adapter may require a second
+  settings RPC to perform an owner-local read.
+- [ ] Project approved placement metadata to both Admin hosts. Cover a
+  General Settings contribution, an owner submenu and no UI. Emit localized
+  labels, permissions, routes, form validation and transport tests together.
+  Avoid duplicate contextual links and hidden unauthorized direct routes.
+  Emit no table, dependency or UI for an owner without settings.
+- [ ] Rehearse preview, apply, lint, validation and interrupted recovery in
+  disposable checkouts. Assert no unexpected edits outside the diff. Run
+  `cargo test -p xtask --bin xtask scaffold` and scoped generated-owner tests.
+  Prove a save changes the list or discovery result, replay is stable,
+  stale saves conflict, disable retains values and a second tenant is
+  unchanged. Record PostgreSQL, SQLite, both browser and transport evidence
+  separately under the [existing verification gates](#verification-and-evidence).
 
 ## Current implementation and review findings
 

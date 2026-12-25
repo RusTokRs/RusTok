@@ -291,6 +291,10 @@ pub struct ArtifactAdmissionCommand {
     pub reference: OciArtifactReference,
     pub scope: ModuleInstallationScope,
     pub dependency_lock: ModuleDependencyLockGraph,
+    /// Exact host platform release used for the dependency review.
+    pub platform_version: String,
+    /// Owner-derived catalog proof. Required for a dependency-bearing graph.
+    pub dependency_review_digest: Option<String>,
     /// Host-selected sandbox grants and limits. Descriptor declarations are
     /// validated against this policy but cannot create grants themselves.
     pub sandbox_policy: SandboxPolicy,
@@ -317,6 +321,20 @@ impl ArtifactAdmissionCommand {
         self.dependency_lock
             .validate()
             .map_err(|error| ModuleInstallationError::DependencyLock(error.to_string()))?;
+        semver::Version::parse(&self.platform_version).map_err(|error| {
+            ModuleInstallationError::DependencyLock(format!(
+                "invalid admission platform version: {error}"
+            ))
+        })?;
+        if self
+            .dependency_review_digest
+            .as_deref()
+            .is_some_and(|digest| !crate::trust::valid_digest(digest))
+        {
+            return Err(ModuleInstallationError::DependencyLock(
+                "dependency review digest must be a canonical SHA-256 digest".into(),
+            ));
+        }
         Ok(())
     }
 
@@ -329,6 +347,10 @@ impl ArtifactAdmissionCommand {
             reference: &'a OciArtifactReference,
             scope: &'a ModuleInstallationScope,
             dependency_lock: &'a ModuleDependencyLockGraph,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            platform_version: Option<&'a str>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            dependency_review_digest: Option<&'a str>,
             sandbox_policy: &'a SandboxPolicy,
         }
 
@@ -336,6 +358,14 @@ impl ArtifactAdmissionCommand {
             reference: &self.reference,
             scope: &self.scope,
             dependency_lock: &self.dependency_lock,
+            // An existing receipt without a review remains exactly replayable.
+            // New dependency-bearing writes always require a review; the
+            // review binds the platform version as part of command identity.
+            platform_version: self
+                .dependency_review_digest
+                .as_ref()
+                .map(|_| self.platform_version.as_str()),
+            dependency_review_digest: self.dependency_review_digest.as_deref(),
             sandbox_policy: &self.sandbox_policy,
         })
         .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;

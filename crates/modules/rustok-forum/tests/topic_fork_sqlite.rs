@@ -1,3 +1,5 @@
+#[path = "support/derived_topic_flex.rs"]
+mod derived_topic_flex;
 #[path = "support/posting_cooldown.rs"]
 mod posting_cooldown;
 
@@ -45,6 +47,7 @@ async fn setup() -> TestResult<(DatabaseConnection, TransactionalEventBus)> {
     for migration in TaxonomyModule.migrations() {
         migration.up(&schema).await?;
     }
+    flex::cache_generation::create_field_definition_cache_generation_table(&schema).await?;
     for migration in ForumModule.migrations() {
         migration.up(&schema).await?;
     }
@@ -338,6 +341,24 @@ async fn reply_branch_fork_is_atomic_idempotent_and_preserves_provenance() -> Te
     let source_last_reply_before: Option<String> = source_before.try_get("", "last_reply_at")?;
     let source_updated_before: String = source_before.try_get("", "updated_at")?;
 
+    // Body-edit triggers now append real historical revisions. Snapshot the
+    // complete source branch before the fork rather than assuming only the
+    // manually inserted fixture revision exists.
+    let source_reply_revision_count = count(&db,
+        "SELECT COUNT(*) AS value FROM forum_reply_revisions WHERE tenant_id = ? AND reply_id IN (?, ?)",
+        vec![tenant_id.into(), branch_root_id.into(), branch_child_id.into()],
+    ).await?;
+    // Unlike body history, the fork contract deliberately copies only the
+    // latest relation projection for each current body locale.
+    let source_relation_revision_count = count(&db,
+        "SELECT COUNT(*) AS value FROM forum_reply_bodies body WHERE body.tenant_id = ? AND body.reply_id IN (?, ?)
+         AND EXISTS (SELECT 1 FROM forum_relation_revisions revision WHERE revision.tenant_id = body.tenant_id
+                     AND revision.target_kind = 'reply' AND revision.target_id = body.reply_id AND revision.locale = body.locale)",
+        vec![tenant_id.into(), branch_root_id.into(), branch_child_id.into()],
+    ).await?;
+    assert!(source_reply_revision_count >= 1);
+    assert!(source_relation_revision_count >= 2);
+
     let operation_id = Uuid::new_v4();
     let target_topic_id = Uuid::new_v4();
     let input = ForkForumReplyBranchInput {
@@ -349,7 +370,26 @@ async fn reply_branch_fork_is_atomic_idempotent_and_preserves_provenance() -> Te
         slug: Some("Forked branch".to_string()),
         reason: "Preserve the original while continuing separately".to_string(),
     };
-    let service = ForumTopicForkService::new(db.clone(), event_bus);
+    derived_topic_flex::install_defaults(&db, tenant_id).await;
+    let detached = ForumTopicForkService::new(db.clone(), event_bus.clone());
+    let denied = detached
+        .fork_reply_branch(tenant_id, source_topic_id, admin.clone(), input.clone())
+        .await;
+    assert!(matches!(
+        denied,
+        Err(rustok_forum::ForumError::CapabilityUnavailable { .. })
+    ));
+    assert!(
+        db.query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "SELECT id FROM forum_topics WHERE id = ?",
+            [target_topic_id.into()]
+        ))
+        .await?
+        .is_none()
+    );
+    let service = ForumTopicForkService::new(db.clone(), event_bus.clone())
+        .with_flex_runtime(Some(derived_topic_flex::runtime()));
     let first = service
         .fork_reply_branch(tenant_id, source_topic_id, admin.clone(), input.clone())
         .await?;
@@ -357,12 +397,38 @@ async fn reply_branch_fork_is_atomic_idempotent_and_preserves_provenance() -> Te
         .fork_reply_branch(tenant_id, source_topic_id, admin.clone(), input.clone())
         .await?;
 
+    derived_topic_flex::assert_defaults(&db, tenant_id, source_topic_id, target_topic_id).await;
     assert_eq!(first, replay);
     assert_eq!(first.copied_reply_count, 2);
     assert_eq!(first.copied_published_reply_count, 2);
     assert_eq!(first.copied_body_count, 2);
-    assert_eq!(first.copied_reply_revision_count, 1);
-    assert_eq!(first.copied_relation_revision_count, 2);
+    assert_eq!(
+        i64::from(first.copied_reply_revision_count),
+        source_reply_revision_count
+    );
+    assert_eq!(
+        i64::from(first.copied_relation_revision_count),
+        source_relation_revision_count
+    );
+    assert_eq!(count(&db,
+        "SELECT COUNT(*) AS value FROM forum_topic_fork_revision_items item
+         JOIN forum_reply_revisions source ON source.tenant_id = item.tenant_id AND source.id = item.source_revision_id AND source.reply_id = item.source_reply_id
+         JOIN forum_reply_revisions target ON target.tenant_id = item.tenant_id AND target.id = item.target_revision_id AND target.reply_id = item.target_reply_id
+         WHERE item.tenant_id = ? AND item.operation_id = ? AND item.revision_kind = 'reply'
+           AND target.locale = source.locale AND target.body = source.body AND target.revision_reason = source.revision_reason",
+        vec![tenant_id.into(), operation_id.into()],
+    ).await?, source_reply_revision_count);
+    assert_eq!(count(&db,
+        "SELECT COUNT(*) AS value FROM forum_topic_fork_revision_items item
+         JOIN forum_relation_revisions source ON source.tenant_id = item.tenant_id AND source.revision_id = item.source_revision_id AND source.target_id = item.source_reply_id
+         JOIN forum_relation_revisions target ON target.tenant_id = item.tenant_id AND target.revision_id = item.target_revision_id AND target.target_id = item.target_reply_id
+         WHERE item.tenant_id = ? AND item.operation_id = ? AND item.revision_kind = 'relation'
+           AND target.locale = source.locale
+           AND source.revision_id = (SELECT MAX(latest.revision_id) FROM forum_relation_revisions latest
+               WHERE latest.tenant_id = source.tenant_id AND latest.target_kind = source.target_kind
+                 AND latest.target_id = source.target_id AND latest.locale = source.locale)",
+        vec![tenant_id.into(), operation_id.into()],
+    ).await?, source_relation_revision_count);
     assert_eq!(first.copied_mention_count, 2);
     assert_eq!(first.copied_quote_count, 1);
 
@@ -493,8 +559,8 @@ async fn reply_branch_fork_is_atomic_idempotent_and_preserves_provenance() -> Te
 
     let reply_revision_map = row(
         &db,
-        "SELECT source_revision_id, target_revision_id FROM forum_topic_fork_revision_items WHERE tenant_id = ? AND operation_id = ? AND revision_kind = 'reply'",
-        vec![tenant_id.into(), operation_id.into()],
+        "SELECT source_revision_id, target_revision_id FROM forum_topic_fork_revision_items WHERE tenant_id = ? AND operation_id = ? AND revision_kind = 'reply' AND source_revision_id = ?",
+        vec![tenant_id.into(), operation_id.into(), source_reply_revision_id.into()],
     )
     .await?;
     assert_eq!(

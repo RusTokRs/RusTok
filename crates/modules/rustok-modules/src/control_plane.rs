@@ -372,6 +372,41 @@ impl ModuleControlPlane {
         )
     }
 
+    /// Owner-backed dependency review. Host authorization and policy selection
+    /// precede this read; the reviewed digest is revalidated during admission.
+    pub async fn review_artifact_dependencies(
+        &self,
+        request: crate::ArtifactDependencyReviewRequest,
+    ) -> Result<crate::ArtifactDependencyReview, crate::ModuleInstallationError> {
+        self.installation().review_dependencies(request).await
+    }
+
+    /// Composes initial admission with the canonical owner store and the
+    /// supplied host registry, CAS, verifier and RBAC owner port.
+    pub fn artifact_installer<R, B, P>(
+        &self,
+        registry: R,
+        blobs: B,
+        verifier: Arc<dyn TrustVerifier>,
+        trust_policy: crate::TrustPolicyRevision,
+        permission_registrar: P,
+    ) -> crate::ModuleInstaller<R, SeaOrmArtifactInstallationStore, B, P>
+    where
+        R: ArtifactRegistry,
+        B: DurableArtifactBlobStore,
+        P: rustok_api::ArtifactPermissionRegistrationPort,
+    {
+        crate::ModuleInstaller::new(
+            registry,
+            self.installation(),
+            blobs,
+            verifier,
+            trust_policy,
+            permission_registrar,
+        )
+        .with_infrastructure(self.infrastructure.clone())
+    }
+
     /// Returns the owner-run reverification boundary bound to the isolated
     /// verifier and the policy revisions currently selected by the host.
     /// Admission evidence is never accepted through this factory or its

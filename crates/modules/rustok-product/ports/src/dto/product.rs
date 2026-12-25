@@ -132,7 +132,7 @@ pub struct ProductAttributeValueBatch {
     pub patches: Vec<ProductAttributeValuePatch>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default, ToSchema, Validate)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema, Validate)]
 pub struct CreateProductInput {
     #[serde(default)]
     pub attribute_values: Vec<ProductAttributeValueBatch>,
@@ -170,10 +170,33 @@ pub struct CreateProductInput {
     pub brands: Vec<ProductBrandInput>,
     #[serde(default)]
     pub tags: Vec<String>,
-    #[serde(default)]
+    #[serde(default = "empty_product_metadata")]
     pub metadata: serde_json::Value,
     #[serde(default)]
     pub publish: bool,
+}
+fn empty_product_metadata() -> serde_json::Value {
+    serde_json::Value::Object(serde_json::Map::new())
+}
+
+impl Default for CreateProductInput {
+    fn default() -> Self {
+        Self {
+            attribute_values: Vec::new(),
+            translations: Vec::new(),
+            variant_axes: Vec::new(),
+            variants: Vec::new(),
+            seller_id: None,
+            vendor: None,
+            product_type: None,
+            shipping_profile_slug: None,
+            primary_category_id: None,
+            brands: Vec::new(),
+            tags: Vec::new(),
+            metadata: empty_product_metadata(),
+            publish: false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema, Validate)]
@@ -520,6 +543,29 @@ mod tests {
             position: 0,
             allowed_option_ids: vec![Uuid::new_v4()],
         }
+    }
+
+    #[test]
+    fn create_product_omitted_metadata_is_an_empty_object_not_explicit_null() {
+        assert_eq!(
+            CreateProductInput::default().metadata,
+            serde_json::json!({})
+        );
+        let mut wire = serde_json::to_value(valid_product_input()).unwrap();
+        wire.as_object_mut().unwrap().remove("metadata");
+        assert_eq!(
+            serde_json::from_value::<CreateProductInput>(wire.clone())
+                .unwrap()
+                .metadata,
+            serde_json::json!({})
+        );
+        wire["metadata"] = serde_json::Value::Null;
+        assert_eq!(
+            serde_json::from_value::<CreateProductInput>(wire)
+                .unwrap()
+                .metadata,
+            serde_json::Value::Null
+        );
     }
 
     fn valid_product_input() -> CreateProductInput {

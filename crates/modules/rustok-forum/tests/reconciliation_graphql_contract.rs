@@ -153,6 +153,9 @@ async fn setup_test_db() -> DatabaseConnection {
     )
     .await
     .expect("tenant_modules fixture should apply");
+    flex::cache_generation::create_field_definition_cache_generation_table(&manager)
+        .await
+        .expect("Flex generation prerequisite");
     for migration in ForumModule.migrations() {
         migration
             .up(&manager)

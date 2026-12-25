@@ -558,11 +558,48 @@ cache workflow passes its compiled and PostgreSQL jobs on one revision.
    Other ignored PostgreSQL suites outside this Flex scope and the full mounted
    server suite were not executed in this batch; no full second-pass
    certification or complete owner-local evolution claim is made.
-   **Outstanding:** owner-local checked evolution needs owner-provided complete
-   stored-value proof under the same schema-generation fence as all writers.
-   Product shared/projected schema, Order and Forum ordinary and explicit writes
-   still require a selected generation-fence review before enabling that proof;
-   do not relax the present fail-closed behavior or claim full conformity.
+   **Owner write fencing (2026-12-25):** historical Product, Order and Forum
+   ordinary and explicit Flex writes (including both Forum aggregate import
+   entrypoints, reply-branch Fork and Split) observe the shared native
+   generation before loading the active schema and verify it under a shared
+   fence at the end of their transaction.
+   The same reusable native core primitive implements Flex's exclusive
+   definition mutation lock; no runtime Flex dependency is added to historical
+   owners. Unlike globally locking before admission, the optimistic strategy
+   avoids reversing tenant, category, policy and aggregate lock order and allows
+   concurrent value writers to confirm together. Stale writes fail closed and
+   all values, revisions and outbox effects roll back. Product's projected
+   profile verifies the local projection revision in the same way, not remote
+   atomicity. The definition generation singleton is required even when there
+   are no active definitions; detached fixtures install the prerequisite.
+   Fork/Split create their own schema defaults, refuse missing required
+   values or unavailable localized providers, and never implicitly copy the
+   source's custom field values. Exact operation replay retains its previous
+   receipt. Omitted Product and Forum create metadata now defaults to an empty
+   object while explicit malformed values remain rejected.
+   **Executed evidence:** 1,587 library tests, 67 distinct owner/contract
+   integration tests (including the isolated native PostgreSQL regressions)
+   and one downstream Payment/Order consumer regression passed, for 1,655
+   distinct runtime tests in this batch. Eleven actual PostgreSQL test
+   functions passed, including witnessed concurrent schema changes in Order,
+   Forum, Product shared and projected profiles, and parallel shared commit
+   fences blocking an exclusive schema editor. Product uses the real owner
+   migrations, receipts and outbox. Forum Fork/Split tests prove default
+   persistence, missing-provider rollback, and unchanged source values.
+   The fork audit compares exact source body history and latest relation
+   mappings, not outdated hard-coded revision counts. Twelve source guards,
+   documentation/ADR/contract checks and the FBA inventory table passed.
+   Detached Forum, Commerce and Payment fixtures now install the native
+   generation prerequisite; only the selected regression targets were run,
+   not the entire workspace or all mounted server profiles. No new business
+   dependency edges were added.
+   **Outstanding:** owner-local checked evolution still needs owner-provided
+   complete stored-value proof under the same schema-generation fence as all
+   writers, including archived and exact-language values. Cross-database Product
+   evolution needs an explicit distributed policy; neither the local projection
+   fence nor a generic value scan can certify remote values. Keep unsupported
+   checked evolution fail closed. Review the historical active-schema read
+   limits and complete retained-value coverage before enabling that proof.
    **Follow-up:** owner-local verification and intentional type/scope migration
    remain separate work, plus mounted runtime validation and UI parity for
    all existing donor clients. No central

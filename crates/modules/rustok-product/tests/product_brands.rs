@@ -413,6 +413,13 @@ async fn setup_database() -> TestResult<DatabaseConnection> {
         .await?;
     rustok_core::field_schema::create_field_definitions_table(&manager, "product", "products")
         .await?;
+    flex::cache_generation::create_field_definition_cache_generation_table(&manager).await?;
+    flex::cache_generation::create_field_definition_cache_generation_trigger(
+        &manager,
+        "product_field_definitions",
+        "flex_product_test_generation",
+    )
+    .await?;
     // Exercise up migration
     m20261104_000039_create_product_brands::Migration
         .up(&manager)

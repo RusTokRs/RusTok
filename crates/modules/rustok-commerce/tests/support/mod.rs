@@ -747,6 +747,10 @@ async fn ensure_tenant_tables(db: &DatabaseConnection) {
 }
 
 async fn ensure_field_definition_tables(db: &DatabaseConnection) {
+    let manager = SchemaManager::new(db);
+    flex::cache_generation::create_field_definition_cache_generation_table(&manager)
+        .await
+        .expect("install shared Flex generation prerequisite");
     for prefix in ["product", "order"] {
         for sql in [
             format!(
@@ -780,6 +784,13 @@ async fn ensure_field_definition_tables(db: &DatabaseConnection) {
                 .await
                 .expect("failed to create field definitions test table");
         }
+        flex::cache_generation::create_field_definition_cache_generation_trigger(
+            &manager,
+            &format!("{prefix}_field_definitions"),
+            &format!("flex_{prefix}_fixture_generation"),
+        )
+        .await
+        .expect("install transactional Flex definition trigger");
     }
 
     for sql in [

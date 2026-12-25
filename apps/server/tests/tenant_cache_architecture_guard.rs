@@ -18,6 +18,17 @@ fn source(relative: &str) -> String {
 fn tenant_cache_uses_weighted_shared_client_backends() {
     let tenant = source("apps/server/src/middleware/tenant.rs");
     assert!(tenant.contains(".backend_weighted("));
+    assert!(tenant.contains("snapshots: cache_service.snapshot_cache("));
+    assert!(!tenant.contains("LocalCache::"));
+    let init = tenant
+        .split_once("pub async fn init_tenant_cache_infrastructure")
+        .unwrap()
+        .1
+        .split_once("fn tenant_infra(")
+        .unwrap()
+        .0;
+    assert!(!init.contains(".profile"));
+    assert!(tenant.contains("(generation.generation, identifier.clone())"));
     assert!(!tenant.contains(".backend(\n"));
     assert!(tenant.contains("TENANT_CACHE_MAX_WEIGHT_BYTES"));
     assert!(tenant.contains("TENANT_NEGATIVE_CACHE_MAX_WEIGHT_BYTES"));

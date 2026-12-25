@@ -499,7 +499,12 @@ mod tests {
             let source = content(&files, "admin/src/tests/native.rs");
             assert!(syn::parse_file(source).is_ok());
             assert!(source.contains("generated_mounted_http_contract"));
-            assert!(source.contains("response::axum::collect"));
+            let mounted = content(&files, "admin/src/tests/native/mounted.rs");
+            assert!(syn::parse_file(mounted).is_ok());
+            assert!(mounted.contains("response::axum::collect"));
+            assert_eq!(mounted.contains("assert_fba_receipt_replay"), delegated);
+            assert!(source.len() < 40 * 1024);
+            assert!(mounted.len() < 40 * 1024);
             assert_eq!(
                 source.contains("native_admin_reauthorizes_the_same_write_before_receipt_replay"),
                 delegated

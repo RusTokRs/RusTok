@@ -1,5 +1,75 @@
 # Implementation Plan for `rustok-modules`
 
+## Tenant assignment and native settings
+
+The [coordination plan](../../../../docs/architecture/settings.md#settings-implementation-plan)
+tracks owner migration. The [proposed decision](../../../../DECISIONS/2026-12-25-tenant-module-settings.md)
+requires acceptance before splitting the current [lifecycle aggregate](../../../../DECISIONS/2026-08-20-static-module-lifecycle-revision.md).
+
+### Registration and grants
+
+- [ ] Reuse the composition, registry and tenant policy contracts. Join
+  `StaticInstalledModuleView`, `StaticModuleRegistryView` and
+  `ModuleEffectivePolicyView` by canonical identity for the authorized scope.
+  Demonstrate a newly registered module appears in the Root inventory without
+  a second registration or a pre-created assignment per tenant. Preserve
+  pagination and consistent revisions. Return only permitted entries to
+  customer administration.
+- [ ] Extend the existing tenant/module association through a Modules command
+  for the [Tenant workspace](../../rustok-tenant/docs/implementation-plan.md#tenant-workspace).
+  Define `allowed` independently of nullable `enabled`. Preserve the unique
+  tenant/slug key and inherited intent. Protect mandatory Core membership.
+  Inventory existing installations before choosing grant defaults. Require
+  explicit policy for new customer grants. Deny an unauthorized self-grant.
+- [ ] Include grant changes in [effective policy](../../../../DECISIONS/2026-07-22-effective-module-policy-decision.md)
+  decisions, reasons, revisions and transactional invalidations. Test grant
+  removal during a toggle, pending job and warm read. Reject stale work across
+  APIs and workers. A restored grant must recheck dependencies, readiness,
+  current settings and actor permissions before serving.
+- [ ] Apply tenant extension policy in addition to artifact admission, exact
+  installation identity, capability grants and sandbox checks. Exercise two
+  tenant-scoped installations of the same release and revoke only one.
+  Separate installation permission from continued execution. Keep native
+  build admission outside customer uploads.
+
+### Native owner cutover
+
+- [ ] Run the [library extraction](../../../../docs/architecture/settings-library-plan.md)
+  against the existing normalized writer, reviewed edits, installer, localized
+  values, recovery and translation paths. Preserve replay before fresh command
+  validation and the [numeric boundary](#numeric-setting-boundary-follow-up).
+- [ ] Establish a passing localization baseline. At `45f14bc330` the
+  [Translation prerequisite check](../../../../scripts/verify/verify-translation-settings-localization-prerequisite.mjs)
+  expects the revision increment on one line. The [adapter](../src/translation.rs)
+  splits the expression before `.checked_add(1)`. Make the check insensitive
+  to whitespace while retaining overflow rejection and deterministic ordering.
+- [ ] Pilot Blog with the [existing writer](../src/lifecycle_writer.rs) as
+  the baseline. Map `tenant_modules.settings`, localized rows, source locale,
+  schema and receipt evidence to Blog-owned state. Keep assignment, nullable
+  intent and lifecycle revision with Modules. Preserve historical operation
+  identities. Block unresolved receipts from re-execution.
+- [ ] Before changing storage, prove a single admission boundary between
+  settings edits, grant changes, enablement and hooks. Test first use,
+  inherited state, dormant edit, disable, compensation, stale review, post-hook
+  retry and process loss between validation and activation. Reject serving
+  until the exact owner settings and active release agree. Prove N/N+1 and
+  rollback under real rollout races. Keep transactional participants together
+  until a replacement meets the same guarantees.
+- [ ] Migrate all readers and writers for each owner in one cutover, including
+  generated consumers and [PostgreSQL discovery](../src/static_settings_reader.rs)
+  that filters opt-ins directly in the settings document. Preserve the operator revision and idempotency
+  guarantees in the replacement commands. Remove the displaced value column
+  and shared paths only after the last native consumer and migration evidence
+  have been reconciled. Keep dynamic settings recovery and purge independent.
+
+**Evidence.** Run scoped `rustok-modules` settings, lifecycle and policy tests.
+Exercise SQLite and PostgreSQL races, mounted GraphQL and native Admin reads,
+cross-tenant withdrawal and missing owner bindings. Update the
+[write path guard](../../../../scripts/verify/verify-module-control-plane-write-path.mjs)
+and the [Blog](../../../../scripts/verify/verify-blog-comments-port-boundary.mjs)
+and [Forum](../../../../scripts/verify/verify-forum-edit-policy.mjs) guards
+alongside the operations they verify.
+
 ## Operation diagnostics
 
 - [ ] For [Digital Case](../../../../docs/roadmaps/platform-delivery.md#functional-mvp),
@@ -283,9 +353,11 @@ lookup, so failures in that earlier work can still prevent a lifecycle replay.
 The host co-requisite loader also substitutes an empty set when a package
 manifest is missing; release-owned policy evidence is needed before that
 effective-policy projection can be considered safe in those images.
-Installer seed toggles still need release-bound schema composition. A fresh
-seed enable now fails before journal admission while that evidence is absent;
-this blocks installations that require a new module enable. Disable and exact
+Both [server](../../../../apps/server/src/installer_execution.rs) and
+[CLI](../../../utils/rustok-installer-cli/src/lib.rs) installers supply
+[compiled schemas](../../rustok-distribution/src/static_settings.rs) for the
+selected composition. A fresh seed enable fails before journal admission on
+missing evidence. Disable and exact
 completed-command replay do not need a new schema. Deterministic replay
 recovers the original command revision from the owner journal, handles a
 concurrent same-key admission, and checks that the persisted enablement intent
@@ -294,7 +366,7 @@ closed. This post-replay read is not a fence against subsequent writes.
 Dated claims below that describe the schema guard as delivered do not
 establish those guarantees. Completion requires immutable schema evidence in
 the build and release, a rollout-owned transactional fence shared by all static
-settings and lifecycle writers, installer schema composition, and
+settings and lifecycle writers, installer upgrade and replay evidence, and
 PostgreSQL race and recovery tests. Post-hook retry binds the source operation
 and compares the current settings with the digest recorded with the original
 state commit; absent historical evidence blocks retry, and the original failure
@@ -2522,9 +2594,11 @@ second event journal is allowed.
 Artifact admission accepts only an explicit `ArtifactAdmissionCommand`, never
 an ambient timestamp or caller-owned installation identity. Its complete
 scope-matched `ModuleCommandContext` is persisted with the actor, trace,
-correlation, and idempotency evidence, while its canonical request digest covers
-that context plus the immutable OCI reference, scope, dependency lock, and
-sandbox policy. The store reserves that identity before inserting installation
+correlation, and idempotency evidence. The receipt partitions actor, scope
+and idempotency key; its semantic request digest covers the immutable OCI
+reference, scope, dependency lock, sandbox policy, and any exact dependency
+review digest and platform version. Trace and correlation are audit evidence,
+not semantic replay identity. The store reserves that identity before inserting installation
 state and binds it before committing the outbox fact. Successful retries return
 the same installation identity; a permission-registration retry reads the
 stored immutable descriptor and durable registration state so it can replay
@@ -2801,17 +2875,44 @@ were intentionally not run.
   malformed release identities, non-persistable graph revisions, and root
   re-entry through transitive dependencies. Graph hash validity is not catalog
   authorization.
-- Complete production candidate-provider composition and bind the reviewed
-  resolution to admission. In the current repository, both the provider
-  implementation and solver invocation exist only in tests; no production
-  caller constructs the admission command from the solver output. The
-  owner exposes an existing-admission reverification factory, and the host
-  composes the gRPC trust verifier for maintenance; it does not construct
-  `ModuleInstaller` or an initial `ArtifactAdmissionCommand` in production.
-  Wiring only a solver provider would therefore not complete initial
-  admission. Use the remaining owner work defined in
+- The owner now provides the canonical dependency review and installer
+  factory. Preview solves against a scoped database snapshot. The admission
+  transaction locks the active composition and the root/selected slugs in
+  deterministic order, rejects native collisions and non-current release
+  eligibility, re-solves the reviewed graph and checks its digest against
+  composition, installation, selection, tenant lifecycle, registry, security,
+  policy and immutable graph witnesses. It checks the selected dependencies'
+  own frozen transitive graphs rather than silently rewiring them. A missing
+  review cannot authorize a new dependency-bearing write; old committed
+  receipts without review can still replay exactly for permission repair.
+  New verified admission rejects an incompatible platform version, blank
+  signer or zero trust/policy/grant revision. The private byte-publication
+  helper is no longer an external admission API.
+- Complete the server-host initial admission entry: select authorized OCI
+  source, exact platform and trust/capability revisions, RBAC authority and
+  explicit sandbox grants, then use the reviewed owner command. Host only
+  composes the isolated gRPC verifier for maintenance today; no live initial
+  installation transport invokes this factory. Do not declare production
+  readiness until PostgreSQL race and live admission/activation evidence
+  exist. Use the remaining work defined in
   [consolidation plan §3.2](../../../../docs/modules/module-control-plane-consolidation-plan.md#32-dependency-resolution-and-lock-graph).
-  Do not mark M4 complete on the source-only adapter.
+  Do not mark M4 complete on the owner-only adapter. A plain serving
+  activation can still select a dependency whose frozen transitive lock no
+  longer matches the current serving closure; new dependency review denies
+  such a selection. Revalidate the complete dependency closure at activation
+  under the release/serving fences and prove recovery before exposing a live
+  initial-install command.
+  Owner review follow-up (2026-12-25, base `ee8374c5`): 62 targeted
+  installation, dependency-lock, resolver and registry authority tests passed;
+  one PostgreSQL selection-generation test was ignored because the disposable
+  PostgreSQL fixture was unavailable. The six new M4 regressions cover
+  transitive resolution, stale serving/catalog review, real scoped
+  admission/replay, quarantine, native collision, conflicting listed digest,
+  signer/policy bounds and the historical request fingerprint. The strict
+  remediation gate passed for rustok-modules on `ee8374c5` and again after
+  integration with `9e04e993`. The targeted direct test-binary run used the
+  repository's configured `RUST_MIN_STACK`. PostgreSQL race proof and live
+  host entry/activation are not established.
   Focused local evidence on 2026-12-25 (base `4ce1d37f`, Rust 1.100.1):
   6 dependency-lock tests, 15 solver tests, 2 root re-entry admission/runtime
   regressions, and 2 SQLite scope/serving-closure resolution regressions passed.

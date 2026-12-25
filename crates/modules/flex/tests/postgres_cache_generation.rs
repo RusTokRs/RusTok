@@ -227,3 +227,93 @@ async fn postgres_flex_generation_is_transactional_concurrent_and_replay_safe() 
             .expect("owner table should drop");
     }
 }
+
+#[tokio::test]
+#[ignore = "requires an isolated PostgreSQL database (RUSTOK_FLEX_TEST_POSTGRES_URL)"]
+async fn postgres_owner_schema_commit_fence_serializes_mutations_without_serializing_value_writers()
+{
+    use rustok_core::field_schema::generation::FieldSchemaGeneration;
+    let url = std::env::var("RUSTOK_FLEX_TEST_POSTGRES_URL").unwrap();
+    let db = connect_postgres(&url).await;
+    reset_fixture(&db).await;
+    install_generation_contract(&db).await;
+    db.execute_unprepared(
+        "CREATE TABLE IF NOT EXISTS flex_owner_fence_probe (id BIGINT PRIMARY KEY)",
+    )
+    .await
+    .unwrap();
+    db.execute_unprepared("DELETE FROM flex_owner_fence_probe")
+        .await
+        .unwrap();
+
+    // The schema can advance while an owner has uncommitted values. Its final
+    // check must reject those values, not let the old validation commit.
+    let owner = db.begin().await.unwrap();
+    let observed = FieldSchemaGeneration::observe_in_tx(&owner).await.unwrap();
+    owner
+        .execute_unprepared("INSERT INTO flex_owner_fence_probe VALUES (1)")
+        .await
+        .unwrap();
+    let edit = db.begin().await.unwrap();
+    flex::lock_field_definition_generation_in_tx(&edit)
+        .await
+        .unwrap();
+    edit.execute_unprepared("INSERT INTO order_field_definitions VALUES (1, 0, TRUE)")
+        .await
+        .unwrap();
+    edit.commit().await.unwrap();
+    assert!(
+        observed
+            .verify_before_commit(&owner)
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("schema changed")
+    );
+    owner.rollback().await.unwrap();
+    assert!(
+        db.query_one_raw(Statement::from_string(
+            db.get_database_backend(),
+            "SELECT id FROM flex_owner_fence_probe WHERE id = 1"
+        ))
+        .await
+        .unwrap()
+        .is_none()
+    );
+
+    // Two value writers can hold their final shared fence concurrently. An
+    // exclusive schema mutation must wait for both until they commit.
+    let first = db.begin().await.unwrap();
+    let second = db.begin().await.unwrap();
+    for tx in [&first, &second] {
+        let observed = FieldSchemaGeneration::observe_in_tx(tx).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(2), observed.verify_before_commit(tx))
+            .await
+            .unwrap()
+            .unwrap();
+    }
+    let peer = db.clone();
+    let edit = peer.begin().await.unwrap();
+    let mut edit_fence = Box::pin(flex::lock_field_definition_generation_in_tx(&edit));
+    assert!(
+        tokio::time::timeout(Duration::from_millis(100), &mut edit_fence)
+            .await
+            .is_err()
+    );
+    first.commit().await.unwrap();
+    assert!(
+        tokio::time::timeout(Duration::from_millis(100), &mut edit_fence)
+            .await
+            .is_err()
+    );
+    second.commit().await.unwrap();
+    tokio::time::timeout(Duration::from_secs(5), &mut edit_fence)
+        .await
+        .unwrap()
+        .unwrap();
+    drop(edit_fence);
+    edit.rollback().await.unwrap();
+    db.execute_unprepared("DROP TABLE flex_owner_fence_probe")
+        .await
+        .unwrap();
+}

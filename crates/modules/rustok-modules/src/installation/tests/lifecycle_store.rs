@@ -54,7 +54,7 @@ async fn sea_orm_store_persists_scoped_digest_pinned_installation() {
         .await
         .expect("outbox migration");
     let module = crate::ModulesModule;
-    crate::migrations::install_sqlite_platform_state_fixture(&database)
+    install_admission_platform_fixture(&database)
         .await
         .expect("platform composition fixture");
     for migration in module.migrations() {
@@ -83,6 +83,8 @@ async fn sea_orm_store_persists_scoped_digest_pinned_installation() {
         reference,
         scope: ModuleInstallationScope::Tenant { tenant_id },
         dependency_lock: expected_lock.clone(),
+        platform_version: env!("CARGO_PKG_VERSION").into(),
+        dependency_review_digest: None,
         sandbox_policy: SandboxPolicy::default(),
         context: lifecycle_context(Some(tenant_id)),
     };
@@ -94,6 +96,8 @@ async fn sea_orm_store_persists_scoped_digest_pinned_installation() {
         },
         scope: command.scope.clone(),
         dependency_lock: command.dependency_lock.clone(),
+        platform_version: env!("CARGO_PKG_VERSION").into(),
+        dependency_review_digest: None,
         sandbox_policy: command.sandbox_policy.clone(),
         context: command.context.clone(),
     };

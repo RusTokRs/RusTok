@@ -17,7 +17,7 @@ use rustok_api::{
     PLATFORM_FALLBACK_LOCALE, PortActor, PortContext, locale::RuntimeLocalePreferences,
     request::resolve_request_locale_with_preferences,
 };
-use rustok_cache::LocalCache;
+use rustok_cache::{CacheLoadSource, CacheService, SnapshotCache};
 use rustok_core::i18n::Locale;
 use rustok_tenant_ports::{TenantLocalePolicyPort, TenantLocalePolicyProjection};
 use rustok_web::HttpError;
@@ -76,7 +76,7 @@ struct TenantLocaleCacheKey {
 
 #[derive(Clone)]
 struct TenantLocaleCache {
-    cache: LocalCache<TenantLocaleCacheKey, Arc<TenantLocaleSnapshot>>,
+    cache: SnapshotCache<TenantLocaleCacheKey, Arc<TenantLocaleSnapshot>>,
     versions: TenantCacheVersions,
     hits: Arc<AtomicU64>,
     misses: Arc<AtomicU64>,
@@ -85,20 +85,25 @@ struct TenantLocaleCache {
 }
 
 impl TenantLocaleCache {
-    fn new() -> Self {
-        Self::with_max_weight(TENANT_LOCALE_CACHE_MAX_WEIGHT_BYTES)
+    fn new(service: &CacheService) -> Self {
+        Self::with_limits(
+            service,
+            TENANT_LOCALE_CACHE_MAX_WEIGHT_BYTES,
+            TENANT_LOCALE_CACHE_MAX_TENANT_VERSIONS,
+        )
     }
 
-    fn with_max_weight(max_weight_bytes: u64) -> Self {
-        Self::with_limits(max_weight_bytes, TENANT_LOCALE_CACHE_MAX_TENANT_VERSIONS)
-    }
-
-    fn with_limits(max_weight_bytes: u64, max_tenant_versions: usize) -> Self {
+    fn with_limits(
+        service: &CacheService,
+        max_weight_bytes: u64,
+        max_tenant_versions: usize,
+    ) -> Self {
         Self {
-            cache: LocalCache::weighted(
+            cache: service.snapshot_cache(
                 TENANT_LOCALE_CACHE_TTL,
                 max_weight_bytes,
                 tenant_locale_entry_weight,
+                |_| None,
             ),
             hits: Arc::new(AtomicU64::new(0)),
             misses: Arc::new(AtomicU64::new(0)),
@@ -114,23 +119,6 @@ impl TenantLocaleCache {
 
     fn cache_key(&self, tenant_id: Uuid, version: u64) -> TenantLocaleCacheKey {
         TenantLocaleCacheKey { tenant_id, version }
-    }
-
-    async fn get(&self, tenant_id: Uuid) -> Option<Arc<TenantLocaleSnapshot>> {
-        let Some(version) = self.tenant_version(tenant_id) else {
-            self.misses.fetch_add(1, Ordering::Relaxed);
-            return None;
-        };
-        let cached = self.cache.get(&self.cache_key(tenant_id, version)).await;
-        // An invalidation may have advanced the token while the cache lookup
-        // was pending. A hit is only admissible under its original token.
-        let cached = cached.filter(|_| self.tenant_version(tenant_id) == Some(version));
-        if cached.is_some() {
-            self.hits.fetch_add(1, Ordering::Relaxed);
-        } else {
-            self.misses.fetch_add(1, Ordering::Relaxed);
-        }
-        cached
     }
 
     async fn get_or_load(
@@ -164,26 +152,27 @@ impl TenantLocaleCache {
             let cached_version = before.filter(|_| cache_usable());
 
             let result = if let Some(version) = cached_version {
-                if let Some(locales) = self.get(tenant_id).await {
-                    if self.tenant_version(tenant_id) == before && cache_usable() {
-                        return Ok(locales);
-                    }
-                    continue;
-                }
-
-                // Do not start a cache fill after observing a lost fence.
-                if self.tenant_version(tenant_id) != before || !cache_usable() {
-                    continue;
-                }
-                self.cache
+                let loaded = self
+                    .cache
                     .try_get_with(self.cache_key(tenant_id, version), async {
+                        // Never start an owner read under an already invalidated token.
+                        if self.tenant_version(tenant_id) != before || !cache_usable() {
+                            return Err(sea_orm::DbErr::Custom(
+                                "locale cache generation changed".into(),
+                            ));
+                        }
                         self.record_db_query();
                         load().await.map(Arc::new)
                     })
-                    .await
-                    .map_err(|error| {
-                        sea_orm::DbErr::Custom(format!("tenant locale cache load failed: {error}"))
-                    })
+                    .await;
+                if matches!(&loaded, Ok((_, CacheLoadSource::Hit))) {
+                    self.hits.fetch_add(1, Ordering::Relaxed);
+                } else {
+                    self.misses.fetch_add(1, Ordering::Relaxed);
+                }
+                loaded.map(|(value, _)| value).map_err(|error| {
+                    sea_orm::DbErr::Custom(format!("tenant locale cache load failed: {error}"))
+                })
             } else {
                 // A registered but unready listener, or exhausted versions,
                 // cannot vouch for a cached snapshot. Read the owner directly
@@ -292,16 +281,10 @@ fn tenant_locale_entry_weight(
 
 fn tenant_locale_cache(ctx: &ServerRuntimeContext) -> Arc<TenantLocaleCache> {
     if let Some(existing) = ctx.shared_get::<Arc<TenantLocaleCache>>() {
-        existing
-    } else {
-        let candidate = Arc::new(TenantLocaleCache::new());
-        if ctx.shared_insert_if_absent(candidate.clone()) {
-            candidate
-        } else {
-            ctx.shared_get::<Arc<TenantLocaleCache>>()
-                .unwrap_or(candidate)
-        }
+        return existing;
     }
+    let service = crate::services::cache_runtime::ensure_cache_service(ctx);
+    ctx.shared_get_or_insert_with(|| Arc::new(TenantLocaleCache::new(&service)))
 }
 
 pub async fn resolve_locale(
@@ -864,6 +847,7 @@ mod tests {
         tenant_locale_entry_weight,
     };
     use rustok_api::{locale::RuntimeLocalePreferences, request::ResolvedRequestLocale};
+    use rustok_cache::CacheService;
     use std::sync::Arc;
     use uuid::Uuid;
 
@@ -934,83 +918,71 @@ mod tests {
         assert!(tenant_locale_entry_weight(&key, &long) > tenant_locale_entry_weight(&key, &short));
     }
 
+    async fn load_default(cache: &TenantLocaleCache, tenant_id: Uuid, default: &str) -> String {
+        cache
+            .get_or_load_with(
+                tenant_id,
+                || true,
+                || async {
+                    Ok(TenantLocaleSnapshot {
+                        publication: None,
+                        default_locale: default.to_owned(),
+                        locales: Vec::new(),
+                    })
+                },
+            )
+            .await
+            .unwrap()
+            .default_locale
+            .clone()
+    }
+
     #[tokio::test]
     async fn tenant_locale_cache_tracks_hits_misses_and_invalidations() {
-        let cache = TenantLocaleCache::new();
+        let service = CacheService::from_url(None);
+        let cache = TenantLocaleCache::new(&service);
         let tenant_id = Uuid::new_v4();
-
-        assert!(cache.get(tenant_id).await.is_none());
-        cache.record_db_query();
-        let version = cache
-            .tenant_version(tenant_id)
-            .expect("cache should be enabled");
-        cache
-            .cache
-            .insert(
-                cache.cache_key(tenant_id, version),
-                Arc::new(TenantLocaleSnapshot {
-                    publication: None,
-                    default_locale: "en".into(),
-                    locales: vec![TenantLocaleRecord {
-                        locale: "en".to_string(),
-                        is_enabled: true,
-                        is_default: true,
-                        fallback_locale: None,
-                    }],
-                }),
-            )
-            .await;
-
-        assert!(cache.get(tenant_id).await.is_some());
+        assert_eq!(load_default(&cache, tenant_id, "en").await, "en");
+        assert_eq!(load_default(&cache, tenant_id, "fr").await, "en");
         cache.invalidate(tenant_id).await;
-        assert!(cache.get(tenant_id).await.is_none());
+        assert_eq!(load_default(&cache, tenant_id, "fr").await, "fr");
 
         let stats = cache.stats();
         assert_eq!(stats.hits, 1);
         assert_eq!(stats.misses, 2);
-        assert_eq!(stats.db_queries, 1);
+        assert_eq!(stats.db_queries, 2);
         assert_eq!(stats.invalidations, 1);
+
+        service.retire_value_backends();
+        assert!(
+            cache
+                .get_or_load_with(
+                    tenant_id,
+                    || true,
+                    || async { panic!("retired cache must not start a fill") }
+                )
+                .await
+                .is_err()
+        );
     }
 
     #[tokio::test]
     async fn tenant_cache_version_rotates_on_tenant_invalidation() {
-        let cache = TenantLocaleCache::with_max_weight(1024 * 1024);
+        let cache = TenantLocaleCache::new(&CacheService::from_url(None));
         let tenant_id = Uuid::new_v4();
-        let initial = cache
-            .tenant_version(tenant_id)
-            .expect("cache should be enabled");
-        let key = cache.cache_key(tenant_id, initial);
-
-        cache
-            .cache
-            .insert(
-                key.clone(),
-                Arc::new(TenantLocaleSnapshot {
-                    publication: None,
-                    default_locale: "en".into(),
-                    locales: vec![TenantLocaleRecord {
-                        locale: "en".to_string(),
-                        is_enabled: true,
-                        is_default: true,
-                        fallback_locale: None,
-                    }],
-                }),
-            )
-            .await;
-        assert!(cache.get(tenant_id).await.is_some());
-
+        let other_id = Uuid::new_v4();
+        let initial = cache.tenant_version(tenant_id).unwrap();
+        assert_eq!(load_default(&cache, tenant_id, "en").await, "en");
+        assert_eq!(load_default(&cache, other_id, "de").await, "de");
         cache.invalidate(tenant_id).await;
-
-        let next = cache
-            .tenant_version(tenant_id)
-            .expect("cache should remain enabled");
-        assert_ne!(initial, next);
-        assert!(cache.get(tenant_id).await.is_none());
+        assert_ne!(initial, cache.tenant_version(tenant_id).unwrap());
+        assert_eq!(load_default(&cache, tenant_id, "fr").await, "fr");
+        assert_eq!(load_default(&cache, other_id, "fr").await, "de");
     }
 
     #[tokio::test]
     async fn tenant_cache_version_registry_is_bounded_and_fails_closed_on_exhaustion() {
-        let cache = TenantLocaleCache::with_limits(1024 * 1024, 2);
+        let cache = TenantLocaleCache::with_limits(&CacheService::from_url(None), 1024 * 1024, 2);
         let first = Uuid::new_v4();
         let second = Uuid::new_v4();
         let third = Uuid::new_v4();
@@ -1032,7 +1004,7 @@ mod tests {
 
     #[tokio::test]
     async fn tenant_locale_cache_retries_a_load_invalidated_before_completion() {
-        let cache = TenantLocaleCache::new();
+        let cache = TenantLocaleCache::new(&CacheService::from_url(None));
         let tenant_id = Uuid::new_v4();
         let calls = std::sync::atomic::AtomicUsize::new(0);
         let policy = cache
@@ -1059,19 +1031,12 @@ mod tests {
 
         assert_eq!(policy.default_locale, "fr");
         assert_eq!(cache.stats().db_queries, 2);
-        assert_eq!(
-            cache
-                .get(tenant_id)
-                .await
-                .expect("current cache hit")
-                .default_locale,
-            "fr"
-        );
+        assert_eq!(load_default(&cache, tenant_id, "en").await, "fr");
     }
 
     #[tokio::test]
     async fn tenant_locale_cache_rejects_continuous_generation_churn() {
-        let cache = TenantLocaleCache::new();
+        let cache = TenantLocaleCache::new(&CacheService::from_url(None));
         let tenant_id = Uuid::new_v4();
         let result = cache
             .get_or_load_with(
@@ -1097,7 +1062,7 @@ mod tests {
 
     #[tokio::test]
     async fn tenant_locale_cache_bypasses_existing_entries_when_listener_is_unready() {
-        let cache = TenantLocaleCache::new();
+        let cache = TenantLocaleCache::new(&CacheService::from_url(None));
         let tenant_id = Uuid::new_v4();
         let cached = cache
             .get_or_load_with(
@@ -1133,12 +1098,12 @@ mod tests {
             assert_eq!(policy.default_locale, expected);
         }
         assert_eq!(cache.stats().db_queries, 3);
-        assert_eq!(cache.get(tenant_id).await.unwrap().default_locale, "en");
+        assert_eq!(load_default(&cache, tenant_id, "fr").await, "en");
     }
 
     #[tokio::test]
     async fn tenant_locale_cache_retries_when_listener_fails_during_fill() {
-        let cache = TenantLocaleCache::new();
+        let cache = TenantLocaleCache::new(&CacheService::from_url(None));
         let tenant_id = Uuid::new_v4();
         let ready = std::sync::atomic::AtomicBool::new(true);
         let policy = cache

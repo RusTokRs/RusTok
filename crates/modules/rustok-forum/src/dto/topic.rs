@@ -12,6 +12,10 @@ use super::{ForumQuoteReferenceInput, ForumSavedQuoteReference};
 use crate::error::{ForumError, ForumResult};
 use crate::state_machine::TopicStatus;
 
+fn empty_topic_metadata() -> Value {
+    Value::Object(serde_json::Map::new())
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct CreateTopicInput {
     pub locale: String,
@@ -19,7 +23,7 @@ pub struct CreateTopicInput {
     pub title: String,
     pub slug: Option<String>,
     pub body: RichTextDocument,
-    #[serde(default)]
+    #[serde(default = "empty_topic_metadata")]
     pub metadata: Value,
     pub tags: Vec<String>,
     pub channel_slugs: Option<Vec<String>>,
@@ -32,7 +36,7 @@ pub struct CreateTopicCommandInput {
     pub title: String,
     pub slug: Option<String>,
     pub body: RichTextDocument,
-    #[serde(default)]
+    #[serde(default = "empty_topic_metadata")]
     pub metadata: Value,
     pub tags: Vec<String>,
     pub channel_slugs: Option<Vec<String>>,
@@ -578,5 +582,44 @@ mod tests {
         assert!(v.get("content_json").is_none());
         let d: TopicResponse = serde_json::from_value(v).expect("deserialize");
         assert_eq!(d.body.document, RichTextDocument::single_paragraph("plain"));
+    }
+}
+
+#[cfg(test)]
+mod flex_metadata_defaults {
+    use super::*;
+    #[test]
+    fn absent_topic_metadata_defaults_to_an_object_and_explicit_null_is_distinct() {
+        let input = CreateTopicInput {
+            locale: "en".into(),
+            category_id: Uuid::new_v4(),
+            title: "Topic".into(),
+            slug: None,
+            body: RichTextDocument::single_paragraph("Body"),
+            metadata: serde_json::json!({}),
+            tags: vec![],
+            channel_slugs: None,
+        };
+        let mut wire = serde_json::to_value(input).unwrap();
+        wire.as_object_mut().unwrap().remove("metadata");
+        assert_eq!(
+            serde_json::from_value::<CreateTopicInput>(wire.clone())
+                .unwrap()
+                .metadata,
+            serde_json::json!({})
+        );
+        assert_eq!(
+            serde_json::from_value::<CreateTopicCommandInput>(wire.clone())
+                .unwrap()
+                .metadata,
+            serde_json::json!({})
+        );
+        wire["metadata"] = Value::Null;
+        assert_eq!(
+            serde_json::from_value::<CreateTopicInput>(wire)
+                .unwrap()
+                .metadata,
+            Value::Null
+        );
     }
 }

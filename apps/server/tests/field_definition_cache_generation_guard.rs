@@ -1,6 +1,11 @@
 #[test]
 fn field_definition_cache_uses_one_transactional_generation_and_fail_closed_recovery() {
     let helper = include_str!("../../../crates/modules/flex/src/cache_generation.rs");
+    let shared_fence =
+        include_str!("../../../crates/libs/rustok-core/src/field_schema/generation.rs");
+    assert!(shared_fence.contains("flex_field_definition_cache_generation"));
+    assert!(shared_fence.contains(" FOR SHARE"));
+    assert!(shared_fence.contains(" FOR UPDATE"));
     let wrapper = include_str!("../src/services/field_definition_cache.rs");
     let base = include_str!("../src/services/field_definition_cache_base.rs");
     let reconciler = include_str!("../src/services/field_definition_cache_reconciliation.rs");
@@ -9,7 +14,6 @@ fn field_definition_cache_uses_one_transactional_generation_and_fail_closed_reco
 
     for required in [
         "pub const FIELD_DEFINITION_CACHE_GENERATION_TABLE",
-        "flex_field_definition_cache_generation",
         "generation = generation + 1",
         "AFTER INSERT OR UPDATE OR DELETE",
         "FOR EACH STATEMENT",

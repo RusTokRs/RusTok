@@ -20,6 +20,9 @@ pub struct TypedCacheLoadResult<T> {
     pub source: CacheLoadSource,
     pub freshness: CacheEnvelopeFreshness,
     pub generated_at_unix_ms: u64,
+    /// Original absolute deadline and serialized size for bounded decoded snapshots.
+    pub hard_expires_at_unix_ms: Option<u64>,
+    pub encoded_len: usize,
     pub source_revision: Option<String>,
 }
 
@@ -94,7 +97,12 @@ impl CacheService {
                 max_encoded_bytes,
             ) {
                 Ok(envelope) if !envelope.is_hard_expired(now_unix_ms) => {
-                    return Ok(typed_result(envelope, CacheLoadSource::Hit, now_unix_ms));
+                    return Ok(typed_result(
+                        envelope,
+                        CacheLoadSource::Hit,
+                        now_unix_ms,
+                        bytes.len(),
+                    ));
                 }
                 Ok(_) => {
                     tracing::debug!(key, "Invalidating hard-expired cache envelope");
@@ -159,7 +167,12 @@ impl CacheService {
             ));
         }
 
-        Ok(typed_result(envelope, result.source, now_unix_ms))
+        Ok(typed_result(
+            envelope,
+            result.source,
+            now_unix_ms,
+            result.value.len(),
+        ))
     }
 }
 
@@ -198,15 +211,18 @@ fn validate_typed_cache_key(key: &str) -> rustok_core::Result<()> {
     Ok(())
 }
 
-fn typed_result<T>(
+pub(crate) fn typed_result<T>(
     envelope: CacheEnvelope<T>,
     source: CacheLoadSource,
     now_unix_ms: u64,
+    encoded_len: usize,
 ) -> TypedCacheLoadResult<T> {
     let freshness = envelope.freshness(now_unix_ms);
     let generated_at_unix_ms = envelope.generated_at_unix_ms();
     let source_revision = envelope.source_revision().map(ToOwned::to_owned);
     TypedCacheLoadResult {
+        hard_expires_at_unix_ms: envelope.hard_expires_at_unix_ms(),
+        encoded_len,
         value: envelope.into_payload(),
         source,
         freshness,
@@ -354,6 +370,7 @@ mod tests {
             .unwrap()
             .encode()
             .unwrap();
+        let encoded_len = stale.len();
         backend.set("stale".to_string(), stale).await.unwrap();
 
         let stale_result = service
@@ -374,6 +391,8 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(stale_result.value, "stale");
+        assert_eq!(stale_result.encoded_len, encoded_len);
+        assert_eq!(stale_result.hard_expires_at_unix_ms, Some(3_000));
         assert_eq!(stale_result.freshness, CacheEnvelopeFreshness::Stale);
         assert_eq!(stale_result.source, CacheLoadSource::Hit);
     }

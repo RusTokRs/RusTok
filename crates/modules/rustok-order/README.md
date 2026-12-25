@@ -20,7 +20,10 @@ are unrun. This read is not shipment/cancellation movement provenance or stock a
 ## Build features
 
 The default `server` feature enables the Order runtime and includes the owner
-migrations. The global installer migrator selects only `migrations` and reads
+migrations. It explicitly enables `rustok-api/runtime` for the embedded
+tenant Order status reader's `HostRuntimeContext`; it does not require the
+API GraphQL/HTTP server feature. The global installer migrator selects only
+`migrations` and reads
 the same historical schema through `OrderMigrationSource`, without linking
 the Order service or AI connector. This does not admit live Order removal.
 

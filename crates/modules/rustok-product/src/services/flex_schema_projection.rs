@@ -4,9 +4,12 @@ use flex_ports::{
 use rustok_api::{PortContext, PortError};
 use rustok_core::{
     error::Error as CoreError,
-    field_schema::{CustomFieldsSchema, is_valid_field_key},
+    field_schema::{CustomFieldsSchema, generation::FieldSchemaGeneration, is_valid_field_key},
 };
-use sea_orm::{ConnectionTrait, DatabaseConnection, Statement, TransactionTrait};
+use sea_orm::{
+    ConnectionTrait, DatabaseBackend, DatabaseConnection, DatabaseTransaction, DbErr, Statement,
+    TransactionTrait,
+};
 use serde_json::Value;
 use uuid::Uuid;
 
@@ -101,7 +104,90 @@ pub(crate) enum ProductFlexSchemaSource {
     Projection,
 }
 
+/// The co-located generation and standalone projection revision are separate
+/// authorities. Both are rechecked under a write-blocking lock at commit.
+pub(crate) enum ProductFlexWriteFence {
+    Shared(FieldSchemaGeneration),
+    Projection { tenant_id: Uuid, revision: i64 },
+}
+
+impl ProductFlexWriteFence {
+    pub(crate) async fn verify_before_commit(self, tx: &DatabaseTransaction) -> CommerceResult<()> {
+        match self {
+            Self::Shared(generation) => generation.verify_before_commit(tx).await?,
+            Self::Projection {
+                tenant_id,
+                revision,
+            } => {
+                if projected_revision_in_tx(tx, tenant_id, true).await? != revision {
+                    return Err(DbErr::Custom("Product Flex schema projection changed during owner write; retry the operation".into()).into());
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+async fn projected_revision_in_tx(
+    tx: &DatabaseTransaction,
+    tenant_id: Uuid,
+    lock: bool,
+) -> Result<i64, DbErr> {
+    let backend = tx.get_database_backend();
+    if lock && backend == DatabaseBackend::Sqlite {
+        tx.execute_raw(Statement::from_sql_and_values(
+            backend,
+            "UPDATE product_flex_schema_projections SET revision = revision WHERE tenant_id = $1",
+            [tenant_id.into()],
+        ))
+        .await?;
+    }
+    let suffix = match (lock, backend) {
+        (false, _) | (_, DatabaseBackend::Sqlite) => "",
+        (_, DatabaseBackend::Postgres) => " FOR SHARE",
+        (_, DatabaseBackend::MySql) => " LOCK IN SHARE MODE",
+        (true, _) => {
+            return Err(DbErr::Custom(
+                "Unsupported Product Flex projection fence backend".into(),
+            ));
+        }
+    };
+    let row = tx
+        .query_one_raw(Statement::from_sql_and_values(
+            backend,
+            format!(
+                "SELECT revision FROM product_flex_schema_projections WHERE tenant_id = $1{suffix}"
+            ),
+            [tenant_id.into()],
+        ))
+        .await?
+        .ok_or_else(|| DbErr::Custom("Product Flex schema projection is not seeded".into()))?;
+    let revision: i64 = row.try_get("", "revision")?;
+    if revision < 0 {
+        return Err(DbErr::Custom(
+            "Product Flex schema projection revision is invalid".into(),
+        ));
+    }
+    Ok(revision)
+}
+
 impl ProductFlexSchemaSource {
+    pub(crate) async fn observe_write_in_tx(
+        self,
+        tx: &DatabaseTransaction,
+        tenant_id: Uuid,
+    ) -> CommerceResult<ProductFlexWriteFence> {
+        Ok(match self {
+            Self::Shared => {
+                ProductFlexWriteFence::Shared(FieldSchemaGeneration::observe_in_tx(tx).await?)
+            }
+            Self::Projection => ProductFlexWriteFence::Projection {
+                tenant_id,
+                revision: projected_revision_in_tx(tx, tenant_id, false).await?,
+            },
+        })
+    }
+
     pub(crate) async fn load(
         self,
         db: &impl ConnectionTrait,

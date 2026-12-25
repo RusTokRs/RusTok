@@ -950,6 +950,53 @@ fn invalid_value(
 mod tests {
     use super::*;
 
+    #[test]
+    fn settings_baseline_preserves_normalization_and_error_paths() {
+        let cases: Vec<serde_json::Value> =
+            serde_json::from_str(include_str!("../tests/fixtures/settings.json")).unwrap();
+        for case in cases {
+            let schema = serde_json::from_value(case["schema"].clone());
+            if case["error"] == "parse" {
+                assert!(schema.is_err());
+                continue;
+            }
+            let result = normalize_module_settings("fixture", &schema.unwrap(), case["input"].clone());
+            let (kind, key) = match result {
+                Ok(value) => {
+                    assert_eq!(value, case["normalized"]);
+                    continue;
+                }
+                Err(ModuleSettingsValidationError::InvalidKey { key, .. }) => ("key", key),
+                Err(ModuleSettingsValidationError::InvalidSchema { key, .. }) => ("schema", key),
+                Err(ModuleSettingsValidationError::InvalidValue { key, .. }) => ("value", key),
+            };
+            assert_eq!(case["error"], kind);
+            assert_eq!(case["key"], key);
+        }
+    }
+
+    #[test]
+    fn settings_baseline_distinguishes_json_and_owner_limits() {
+        let mut spec = ModuleSettingSpec { value_type: "integer".into(), ..Default::default() };
+        for bound in [f64::INFINITY, f64::NEG_INFINITY, f64::NAN, -9_007_199_254_740_992.0] {
+            spec.min = Some(bound);
+            let schema = HashMap::from([("limit".into(), spec.clone())]);
+            assert!(matches!(validate_module_settings_schema("fixture", &schema),
+                Err(ModuleSettingsValidationError::InvalidSchema { .. })));
+        }
+        for raw in ["NaN", "Infinity", "1e999"] {
+            assert!(serde_json::from_str::<serde_json::Value>(raw).is_err());
+        }
+        let schema = HashMap::from([("data".into(), ModuleSettingSpec {
+            value_type: "json".into(), ..Default::default()
+        })]);
+        let large = serde_json::json!({"data": "x".repeat(1024 * 1024)});
+        assert_eq!(normalize_module_settings("fixture", &schema, large.clone()).unwrap(), large);
+        let nested = |depth| format!(r#"{{"data":{}0{}}}"#, "[".repeat(depth), "]".repeat(depth));
+        assert!(serde_json::from_str::<serde_json::Value>(&nested(126)).is_ok());
+        assert!(serde_json::from_str::<serde_json::Value>(&nested(127)).is_err());
+    }
+
     fn string_spec() -> ModuleSettingSpec {
         ModuleSettingSpec {
             value_type: "string".to_string(),

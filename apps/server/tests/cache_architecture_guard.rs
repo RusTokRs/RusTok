@@ -46,7 +46,6 @@ fn variable_payload_caches_use_weighted_capacity() {
     let weighted_caches = [
         "apps/server/src/services/field_definition_cache_base.rs",
         "apps/server/src/services/rbac_runtime.rs",
-        "apps/server/src/middleware/locale.rs",
         "apps/server/src/middleware/channel.rs",
         "apps/server/src/services/marketplace_catalog_cache_base.rs",
     ];
@@ -58,15 +57,26 @@ fn variable_payload_caches_use_weighted_capacity() {
             "variable-size host cache must use the Cache-owned weighted factory: {relative}"
         );
     }
+    for middleware in ["tenant", "locale"] {
+        let host = source(&format!("apps/server/src/middleware/{middleware}.rs"));
+        assert!(host.contains(".snapshot_cache("));
+        assert!(!host.contains("LocalCache::"));
+    }
     let owner = source("crates/modules/rustok-cache/src/local.rs");
+    assert!(owner.contains("values: LocalCache::weighted("));
     assert!(owner.contains(".weigher(move |key, value| weigher(key, value).max(1))"));
     assert!(owner.contains(".max_capacity(local_capacity(max_weight_bytes))"));
-    assert!(source("crates/modules/rustok-seo/src/services/mod.rs").contains(".weigher("));
+    let redirects = source("crates/modules/rustok-seo/src/services/redirects.rs");
+    assert!(redirects.contains("models: LocalCache::weighted("));
+    assert!(redirects.contains("lookups: LocalCache::weighted("));
+    assert!(redirects.contains("redirect_cache_entry_weight(&key.0, entry)"));
+    assert!(redirects.contains("redirect_lookup_cache_entry_weight(&key.0, lookup)"));
 }
 
 #[test]
 fn database_backed_hot_misses_are_coalesced() {
     for relative in [
+        "apps/server/src/middleware/tenant.rs",
         "apps/server/src/middleware/locale.rs",
         "apps/server/src/middleware/channel.rs",
         "crates/modules/rustok-seo/src/services/redirects.rs",
@@ -777,9 +787,15 @@ fn memory_activation_uses_the_single_factory_and_keeps_cross_target_switch_close
     let shared = source("crates/modules/rustok-cache/src/shared_backend.rs");
     let lifecycle = source("crates/modules/rustok-cache/src/backend_lifecycle.rs");
     assert!(service.contains("only explicit memory-to-memory cache activation is supported"));
-    assert!(
-        service.contains("candidate.matches(&registry.admission, registry.activation_revision)")
-    );
+    let compact = service
+        .split_whitespace()
+        .collect::<String>()
+        .replace(",)", ")");
+    assert!(compact.contains(
+        "candidate.matches(&registry.admission,registry.admission.activation_revision())"
+    ));
+    assert!(service.contains("barrier.publish_activation(revision)"));
+    assert!(lifecycle.contains("fn activation_revision(&self) -> u64"));
     assert!(service.contains("self.build_shared_value_backend(&key).await"));
     assert!(shared.contains("self.build_shared_value_backend(&key).await"));
     assert!(lifecycle.contains("replace_quiesced_target("));

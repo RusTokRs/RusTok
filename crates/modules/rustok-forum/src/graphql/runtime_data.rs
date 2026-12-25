@@ -144,6 +144,10 @@ impl ForumGraphqlRuntimeData {
         .with_avatar_provider(self.public_images.clone())
     }
 
+    pub(crate) fn flex_runtime(&self) -> Option<crate::ForumTopicFlexRuntime> {
+        self.flex_runtime.clone()
+    }
+
     pub(crate) fn taxonomy_port(&self) -> Arc<dyn ForumTaxonomyPort> {
         self.taxonomy_port
             .clone()

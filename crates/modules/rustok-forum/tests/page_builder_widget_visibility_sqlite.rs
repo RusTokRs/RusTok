@@ -44,6 +44,9 @@ CREATE TABLE users (
             .await
             .expect("Taxonomy migration should apply");
     }
+    flex::cache_generation::create_field_definition_cache_generation_table(&manager)
+        .await
+        .expect("Flex generation prerequisite");
     for migration in ForumModule.migrations() {
         migration
             .up(&manager)
