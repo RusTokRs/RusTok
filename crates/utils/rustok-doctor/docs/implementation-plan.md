@@ -6228,6 +6228,31 @@ Repository Ruleset Contract passed; automatic workspace Rust Formatting
 failed while Doctor formatting passed. No full package/workspace tests,
 Clippy, local build or external analyzer was manually initiated.
 
+### D09: skip classification for lower-ranked hotspot path ties — 2026-12-25
+
+Input main `3256020b2635b50686b15d8b25d0bf9e599a061f`.
+Hotspots already rejects strictly shorter candidates before rendering
+their paths. After path rendering, compare the first two ranking keys
+(line count and reported path) before source/test classification. Only
+a strictly worse pair can be rejected; exact ties still reach the full
+tuple comparison. Preserve complete source validation before ranking,
+exclusion counts and exact JSON/text ordering. No measured RSS or
+throughput improvement is claimed.
+
+**Verification:** [Doctor Focused Tests run 51826506209](https://github.com/RusTokRs/RusTok/actions/runs/51826506209)
+(job 160225213446) on `aaa1e4c6cdcdda0d49a233337ad7f74cfad51130`
+passed Doctor formatting and exactly three tests with zero failures:
+`hotspots::tests::top_rank_prefilter_preserves_ties_and_unfilled_heaps`,
+`hotspots_keeps_only_the_requested_prefix_with_stable_ties`,
+and `hotspots_json_keeps_the_existing_pretty_report_bytes`.
+The extended unit control covers shorter and longer entries, earlier,
+equal and later paths, unfilled and zero-sized heaps. Existing CLI
+ranking and exact JSON bytes pass. Test commands took about 24 seconds
+including compilation. Automatic workspace Rust Formatting failed while
+Doctor formatting passed; Repository Ruleset Contract was queued at
+verification. No full package/workspace tests, Clippy, local build or
+external analyzer was manually initiated.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.
