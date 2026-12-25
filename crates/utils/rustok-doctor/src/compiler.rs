@@ -126,6 +126,13 @@ impl ObservationKey {
     }
 }
 
+// A file group owns its path and map slot independently of its span keys.
+fn file_evidence_bytes(path: &Path) -> usize {
+    std::mem::size_of::<PathBuf>()
+        .saturating_add(std::mem::size_of::<BTreeMap<ObservationKey, Lint>>())
+        .saturating_add(path.as_os_str().len())
+}
+
 #[derive(Clone, Copy)]
 struct Lint {
     rule: Rule,
@@ -518,20 +525,28 @@ impl CargoDiagnostics {
                             line_end: span.line_end,
                             text: span.text.into_iter().map(|line| line.text).collect(),
                         };
-                        let bytes = key.evidence_bytes();
-                        if let std::collections::btree_map::Entry::Vacant(entry) =
-                            by_file.entry(target.clone()).or_default().entry(key)
+                        // Borrow the existing file key for duplicate checks.
+                        // Charge its owned path and map slot only on first use,
+                        // before allocating either the file group or observation.
+                        let file_bytes = match by_file.get(target) {
+                            Some(observations) if observations.contains_key(&key) => continue,
+                            Some(_) => 0,
+                            None => file_evidence_bytes(target),
+                        };
+                        let bytes = key.evidence_bytes().saturating_add(file_bytes);
+                        if retained_observations == limits.observations
+                            || bytes > limits.evidence_bytes - retained_evidence_bytes
                         {
-                            if retained_observations == limits.observations
-                                || bytes > limits.evidence_bytes - retained_evidence_bytes
-                            {
-                                return Err(invalid(
-                                    &"Cargo retained diagnostic evidence exceeds import budget",
-                                ));
-                            }
-                            retained_observations += 1;
-                            retained_evidence_bytes += bytes;
-                            entry.insert(lint);
+                            return Err(invalid(
+                                &"Cargo retained diagnostic evidence exceeds import budget",
+                            ));
+                        }
+                        retained_observations += 1;
+                        retained_evidence_bytes += bytes;
+                        if let Some(observations) = by_file.get_mut(target) {
+                            observations.insert(key, lint);
+                        } else {
+                            by_file.insert(target.clone(), BTreeMap::from([(key, lint)]));
                         }
                     }
                 }
@@ -702,6 +717,89 @@ mod tests {
             .unwrap()
             .contains("capture.jsonl:4: Cargo capture exceeds")
         );
+    }
+
+    #[test]
+    fn cargo_import_accounts_for_retained_file_groups_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let path = root.join("capture.jsonl");
+        let first = PathBuf::from("first.rs");
+        let second = PathBuf::from("another.rs");
+        let text = "// example";
+        let code = "clippy::cast_possible_truncation";
+        for source in [&first, &second] {
+            std::fs::write(root.join(source), text).unwrap();
+        }
+        let targets = [&first, &second].map(|path| Target {
+            path: path.clone(),
+            blob: None,
+        });
+        let record = |file: &Path, column: usize| {
+            serde_json::json!({
+                "reason": "compiler-message",
+                "message": {
+                    "code": {"code": code},
+                    "level": "warning",
+                    "spans": [{"file_name":file,"line_start":1,"line_end":1,
+                        "column_start":column,"is_primary":true,"text":[{"text":text}]}]
+                }
+            })
+        };
+        let write_capture = |records: &[serde_json::Value]| {
+            let mut lines: Vec<_> = records.iter().map(ToString::to_string).collect();
+            lines.push(r#"{"reason":"build-finished","success":true}"#.to_owned());
+            std::fs::write(&path, lines.join("\n")).unwrap();
+        };
+        let key_bytes = ObservationKey {
+            line_start: 1,
+            column_start: 1,
+            line_end: 1,
+            code: code.to_owned(),
+            text: vec![text.to_owned()],
+        }
+        .evidence_bytes();
+        let group_bytes = |path: &Path| {
+            std::mem::size_of::<PathBuf>()
+                + std::mem::size_of::<BTreeMap<ObservationKey, Lint>>()
+                + path.as_os_str().len()
+        };
+        let exact = 2 * key_bytes + group_bytes(&first);
+        let limits = ImportLimits {
+            evidence_bytes: exact,
+            ..IMPORT_LIMITS
+        };
+        write_capture(&[record(&first, 1), record(&first, 1), record(&first, 2)]);
+        let diagnostics = CargoDiagnostics::read_with_limits(root, &path, &targets, limits).unwrap();
+        assert_eq!(diagnostics.by_file.len(), 1);
+        assert_eq!(diagnostics.by_file[&first].len(), 2);
+
+        let below = ImportLimits {
+            evidence_bytes: exact - 1,
+            ..limits
+        };
+        assert!(
+            CargoDiagnostics::read_with_limits(root, &path, &targets, below)
+                .err()
+                .unwrap()
+                .contains("retained diagnostic evidence")
+        );
+
+        write_capture(&[record(&first, 1), record(&second, 2)]);
+        assert!(
+            CargoDiagnostics::read_with_limits(root, &path, &targets, limits)
+                .err()
+                .unwrap()
+                .contains("retained diagnostic evidence")
+        );
+        let both = ImportLimits {
+            evidence_bytes: exact + group_bytes(&second),
+            ..limits
+        };
+        let diagnostics = CargoDiagnostics::read_with_limits(root, &path, &targets, both).unwrap();
+        assert_eq!(diagnostics.by_file.len(), 2);
+        assert_eq!(diagnostics.by_file[&first].len(), 1);
+        assert_eq!(diagnostics.by_file[&second].len(), 1);
     }
 
     #[test]

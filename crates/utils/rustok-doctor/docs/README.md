@@ -944,7 +944,9 @@ selected-source verification witnesses (normalized path, lint, span range,
 column and text) are deduplicated before retention, so repeated build-target
 messages do not multiply memory. Conflicting text/ranges are still retained
 and checked. The retained evidence budget is 100,000 observations and 32 MiB
-of accounted observation/text storage; alias caching is bounded to 4,096
+of accounted observation/text storage plus the owned path and map slot of
+each retained file group. A group's storage is charged once, before insertion;
+duplicate witnesses do not create extra file keys. Alias caching is bounded to 4,096
 paths and 1 MiB of path bytes, with uncached resolution still available.
 Each selected source also admits at most 32 MiB of expanded compiler finding
 records using the same accounted payload model as native findings, plus the

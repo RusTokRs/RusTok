@@ -4390,6 +4390,23 @@ including compilation. Repository Ruleset Contract and automatic Rust
 Formatting passed. No full package/workspace tests, Clippy, local
 build or external analyzer was run.
 
+### D09: account for retained Cargo file groups — 2026-12-25
+
+Input main `54379420f356d9d198fe27ced79be3e49314115f`.
+The complete capture and per-observation budgets were bounded, but
+the retained observation map also owns one path and map slot per
+file. Include that separate storage in the existing 32 MiB
+accounted evidence budget, once per file before insertion.
+Borrow existing file keys during duplicate checks to avoid allocating
+a new path for every repeated build-target diagnostic. Preserve
+conflicting span verification and the separate expanded finding
+and alias-cache budgets. This is accounting, not a hard RSS cap.
+
+Focused regression controls exercise two observations in one file
+(including a duplicate), exact and one-byte-below admission, and
+two distinct file groups, plus the existing import budgets and
+CLI integration. Exact-revision CI evidence is pending.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.
