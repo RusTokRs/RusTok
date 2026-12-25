@@ -5348,6 +5348,31 @@ index semantics and patch applicability. Test commands took about
 Repository Ruleset Contract passed. No full package/workspace tests,
 Clippy, local build or external analyzer was manually initiated.
 
+### D09: serialize CSV numeric fields without temporary strings — 2026-12-25
+
+Input main `f38fba091558e77168767cf8bb680afa87f26b06`.
+CSV output previously converted the line and optional compiler column
+to owned decimal strings for every finding. Serialize the ordered row
+directly using the existing CSV writer's numeric and optional field
+support. Keep the explicit header even for an empty result, field order,
+snippet trimming, quoting, absent-column representation and output
+error propagation. No measured RSS or throughput improvement is claimed.
+
+**Verification:** [Doctor Focused Tests run 51791006077](https://github.com/RusTokRs/RusTok/actions/runs/51791006077)
+(job 160112118239) on `a478bfb301cb0ee665b2bf55e90d96bcd331b525`
+passed Doctor formatting and exactly three tests with zero failures:
+`report::tests::csv_numeric_fields_preserve_existing_record_bytes`,
+`report::tests::csv_preserves_the_empty_header_and_reports_flush_errors`,
+and `cargo_diagnostics_join_selected_sources_and_existing_reports`.
+The new unit control compares the direct serializer to the prior
+record-writing contract with absent and present columns, platform-maximum
+line/column values, Unicode, quoted commas, newline and snippet trimming.
+Existing empty-header, output-flush and compiler report parity controls
+pass. Test commands took about 17 seconds including compilation. Automatic
+Rust Formatting and Repository Ruleset Contract passed. Concurrent owner
+changes were retained. No full package/workspace tests, Clippy, local
+build or external analyzer was manually initiated.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.
