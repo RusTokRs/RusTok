@@ -4,8 +4,6 @@ use rustok_core::{MigrationDependencyDescriptor, ModuleRuntimeExtensions};
 use sea_orm_migration::MigrationTrait;
 
 #[cfg(feature = "index")]
-use crate::index;
-#[cfg(feature = "index")]
 use crate::index_source;
 use crate::migrations;
 
@@ -84,18 +82,6 @@ impl RusToKModule for SocialGraphModule {
     ) -> rustok_core::Result<()> {
         #[cfg(feature = "index")]
         {
-            let schema = index::social_graph_relation_index_schema().map_err(|error| {
-                rustok_core::Error::Validation(format!(
-                    "Social Graph Index schema construction failed: {error}"
-                ))
-            })?;
-            rustok_index::register_index_schema_source(extensions, self.slug(), schema).map_err(
-                |error| {
-                    rustok_core::Error::Validation(format!(
-                        "Social Graph Index schema source registration failed: {error}"
-                    ))
-                },
-            )?;
             index_source::register_social_graph_index_source_contracts(extensions).map_err(
                 |error| {
                     rustok_core::Error::Validation(format!(

@@ -222,3 +222,5 @@ mod tests {
 }
 
 pub use mutation_projection::in_process_index_mutation_projection;
+
+pub(crate) use source_factory::register_selected_index_source;

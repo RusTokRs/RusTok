@@ -1,12 +1,17 @@
 use std::{collections::BTreeMap, fmt, sync::Arc};
 
 use rustok_core::ModuleRuntimeExtensions;
+use rustok_index_ports::{
+    IndexSourceConstructor, IndexSourcePublication, IndexSourcePublicationError, SchemaRef,
+};
 use sea_orm::DatabaseConnection;
 use thiserror::Error;
 
 use crate::{
-    DomainError, IndexMutationEventError, IndexSourceAbsenceError, IndexSourceCatalog,
-    IndexSourceError, SharedIndexMutationEventRegistry, materialize_index_mutation_event_registry,
+    DomainError, IndexMutationEventCatalog, IndexMutationEventError, IndexSchemaSourceCatalog,
+    IndexSourceAbsenceError, IndexSourceCatalog, IndexSourceError,
+    SharedIndexMutationEventRegistry, SharedIndexSchemaRegistry,
+    materialize_index_mutation_event_registry,
 };
 
 const MAX_FACTORY_ID_BYTES: usize = 128;
@@ -205,6 +210,93 @@ where
         .register(owner_module.into(), factory_name.into(), factory)
 }
 
+struct SelectedIndexSourceFactory {
+    owner: String,
+    source: String,
+    schema: SchemaRef,
+    constructor: IndexSourceConstructor<DatabaseConnection>,
+}
+
+impl PostgresIndexSourceFactory for SelectedIndexSourceFactory {
+    fn register_source(
+        &self,
+        extensions: &mut ModuleRuntimeExtensions,
+        db: DatabaseConnection,
+    ) -> Result<(), IndexSourceRegistrationError> {
+        let source = (self.constructor)(db)
+            .map_err(|error| IndexSourceRegistrationError::custom(error.to_string()))?;
+        // Preserve the canonical 30-second scan/load timeout wrapper.
+        crate::register_index_source(
+            extensions,
+            self.owner.clone(),
+            self.source.clone(),
+            [self.schema.clone()],
+            source,
+        )?;
+        Ok(())
+    }
+}
+
+/// Atomically publish one exact schema, source factory and incremental route.
+/// The registration hook identity is provided by ModuleRegistry, not the caller.
+pub(crate) fn register_selected_index_source(
+    extensions: &mut ModuleRuntimeExtensions,
+    publication: IndexSourcePublication<DatabaseConnection>,
+) -> Result<(), IndexSourcePublicationError> {
+    let owner = extensions
+        .registering_module_slug()
+        .ok_or(IndexSourcePublicationError::MissingOwnerScope)?
+        .to_owned();
+    if extensions.contains::<PostgresIndexSourcesMaterialized>()
+        || extensions.contains::<SharedIndexMutationEventRegistry>()
+        || extensions.contains::<SharedIndexSchemaRegistry>()
+    {
+        return Err(IndexSourcePublicationError::AlreadyMaterialized);
+    }
+    let schema = publication.schema.reference.clone();
+    // Stage the three owned catalogs independently. A plain extensions clone
+    // would share Arc entries and cannot be mutated via get_or_insert_with.
+    let mut schemas = extensions
+        .get::<IndexSchemaSourceCatalog>()
+        .cloned()
+        .unwrap_or_default();
+    let mut factories = extensions
+        .get::<PostgresIndexSourceFactoryCatalog>()
+        .cloned()
+        .unwrap_or_default();
+    let mut routes = extensions
+        .get::<IndexMutationEventCatalog>()
+        .cloned()
+        .unwrap_or_default();
+    schemas
+        .register(owner.clone(), publication.schema)
+        .map_err(|error| IndexSourcePublicationError::Schema(error.to_string()))?;
+    factories
+        .register(
+            owner.clone(),
+            publication.factory_name,
+            SelectedIndexSourceFactory {
+                owner: owner.clone(),
+                source: publication.source_name.clone(),
+                schema: schema.clone(),
+                constructor: publication.constructor,
+            },
+        )
+        .map_err(|error| IndexSourcePublicationError::Factory(error.to_string()))?;
+    routes
+        .register(
+            owner,
+            publication.event_domain,
+            publication.source_name,
+            schema,
+        )
+        .map_err(|error| IndexSourcePublicationError::EventRoute(error.to_string()))?;
+    extensions.insert(schemas);
+    extensions.insert(factories);
+    extensions.insert(routes);
+    Ok(())
+}
+
 /// Constructs every selected PostgreSQL replay source and commits the source/event catalogs
 /// atomically.
 ///
@@ -320,6 +412,149 @@ mod tests {
             entity: crate::EntityName::new("item").unwrap(),
             version: crate::SchemaVersion::INITIAL,
         }
+    }
+
+    fn noop_constructor(_: DatabaseConnection) -> Result<Arc<dyn IndexSource>, IndexSourceFailure> {
+        Ok(Arc::new(NoopSource))
+    }
+
+    fn publication(
+        entity: &str,
+        name: &str,
+        event: &str,
+    ) -> IndexSourcePublication<DatabaseConnection> {
+        let mut reference = factory_schema();
+        reference.entity = crate::EntityName::new(entity).unwrap();
+        IndexSourcePublication {
+            schema: crate::IndexSchema {
+                reference,
+                locale_mode: crate::LocaleMode::None,
+                fields: vec![crate::IndexField {
+                    name: crate::FieldName::new("id").unwrap(),
+                    value_type: crate::IndexValueType::Uuid,
+                    cardinality: crate::FieldCardinality::One,
+                    nullable: false,
+                    selectable: true,
+                    filterable: true,
+                    sortable: true,
+                }],
+                links: Vec::new(),
+            },
+            factory_name: name.into(),
+            source_name: name.into(),
+            event_domain: event.into(),
+            constructor: noop_constructor,
+        }
+    }
+
+    struct PublicationFixture;
+
+    impl rustok_core::MigrationSource for PublicationFixture {
+        fn migrations(&self) -> Vec<Box<dyn sea_orm_migration::MigrationTrait>> {
+            Vec::new()
+        }
+    }
+
+    #[async_trait]
+    impl rustok_core::RusToKModule for PublicationFixture {
+        fn slug(&self) -> &'static str {
+            "publication-fixture"
+        }
+        fn name(&self) -> &'static str {
+            "Publication Fixture"
+        }
+        fn description(&self) -> &'static str {
+            "Selected publication test fixture"
+        }
+        fn version(&self) -> &'static str {
+            "1"
+        }
+
+        fn register_runtime_extensions(
+            &self,
+            extensions: &mut ModuleRuntimeExtensions,
+        ) -> rustok_core::Result<()> {
+            type Registrar = rustok_index_ports::IndexSourcePublicationRegistrar<
+                ModuleRuntimeExtensions,
+                DatabaseConnection,
+            >;
+            let registrar = *extensions.get::<Registrar>().unwrap();
+            (registrar.0)(
+                extensions,
+                publication("item", "item-source", "item.changed"),
+            )
+            .unwrap();
+            // A distinct schema and factory reach the route conflict; none may leak from the staged catalogs.
+            assert!(matches!(
+                (registrar.0)(
+                    extensions,
+                    publication("other", "other-source", "item.changed")
+                ),
+                Err(IndexSourcePublicationError::EventRoute(_))
+            ));
+            assert_eq!(
+                extensions.get::<IndexSchemaSourceCatalog>().unwrap().len(),
+                1
+            );
+            assert_eq!(
+                extensions
+                    .get::<PostgresIndexSourceFactoryCatalog>()
+                    .unwrap()
+                    .len(),
+                1
+            );
+            assert_eq!(
+                extensions.get::<IndexMutationEventCatalog>().unwrap().len(),
+                1
+            );
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn selected_publication_is_atomic_and_materializes_scoped_owner() {
+        let mut extensions = rustok_core::ModuleRegistry::new()
+            .register(crate::IndexModule)
+            .register(PublicationFixture)
+            .build_runtime_extensions()
+            .unwrap();
+        assert_eq!(
+            extensions
+                .get::<IndexSchemaSourceCatalog>()
+                .unwrap()
+                .get(&factory_schema())
+                .unwrap()
+                .owner_module,
+            "publication-fixture"
+        );
+        assert_eq!(
+            materialize_postgres_index_sources(&mut extensions, connection().await).unwrap(),
+            1
+        );
+        let sources = extensions.get::<IndexSourceCatalog>().unwrap();
+        let source = sources.get("item-source").unwrap();
+        assert_eq!(source.owner_module(), "publication-fixture");
+        assert_eq!(source.schemas(), &[factory_schema()]);
+        let routes = extensions
+            .get::<SharedIndexMutationEventRegistry>()
+            .unwrap();
+        assert_eq!(
+            routes.get("item.changed").unwrap().owner_module(),
+            "publication-fixture"
+        );
+    }
+
+    #[test]
+    fn selected_publication_requires_trusted_registration_scope() {
+        let mut extensions = ModuleRuntimeExtensions::default();
+        assert!(matches!(
+            register_selected_index_source(
+                &mut extensions,
+                publication("item", "item-source", "item.changed")
+            ),
+            Err(IndexSourcePublicationError::MissingOwnerScope)
+        ));
+        assert!(!extensions.contains::<IndexSchemaSourceCatalog>());
     }
 
     struct NoopFactory;

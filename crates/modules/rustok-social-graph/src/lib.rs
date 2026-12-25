@@ -101,8 +101,6 @@ mod contract_tests;
 #[cfg(test)]
 #[cfg(feature = "server")]
 mod tests {
-    #[cfg(feature = "index")]
-    use rustok_core::ModuleRuntimeExtensions;
     use rustok_core::{MigrationSource, RusToKModule};
 
     use super::SocialGraphModule;
@@ -122,9 +120,10 @@ mod tests {
     #[cfg(feature = "index")]
     #[test]
     fn module_publishes_complete_index_source_contracts() {
-        let mut extensions = ModuleRuntimeExtensions::default();
-        SocialGraphModule
-            .register_runtime_extensions(&mut extensions)
+        let extensions = rustok_core::ModuleRegistry::new()
+            .register(rustok_index::IndexModule)
+            .register(SocialGraphModule)
+            .build_runtime_extensions()
             .expect("Social Graph Index contracts should register");
 
         let catalog = extensions

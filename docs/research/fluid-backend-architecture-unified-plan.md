@@ -825,7 +825,7 @@ counting and paging. Include a missing eligible row in the comparison.
 | [`reactions`](../../crates/modules/rustok-reactions/docs/implementation-plan.md) [ports](../../crates/modules/rustok-reactions/ports/Cargo.toml) | [`ReactionWritePort`](../../crates/modules/rustok-reactions/ports/src/provider.rs) | events | — | Pass | Native tests | 621 scoped tests including portable, Blog/Forum and PostgreSQL/host evidence. Terminal Blog and reversible Forum deletion preserved. Independent transport still separate. |
 | [`region`](../../crates/modules/rustok-region/docs/implementation-plan.md) [ports](../../crates/modules/rustok-region/ports/Cargo.toml) | [`RegionReadPort`, `RegionTaxPolicyReadPort`](../../crates/modules/rustok-region/ports/src/lib.rs) | — | — | Pass | Native tests | Portable Region reads and tax-policy projection; Cart retains the selected native transaction snapshot. 132 scoped tests including PostgreSQL and two actual host cases. Remote adoption not claimed. |
 | [`seo`](../../crates/modules/rustok-seo/docs/implementation-plan.md) | [`SeoMediaAssetReadProvider`](../../crates/modules/rustok-seo/src/services/mod.rs) | content | **P** media / **R** cache, content, tenant | No package | Review | Build without the Media runtime and test missing-image fallback. |
-| [`social_graph`](../../crates/modules/rustok-social-graph/docs/implementation-plan.md) [ports](../../crates/modules/rustok-social-graph/ports/Cargo.toml) | [`SocialGraphPrivacyReadPort`](../../crates/modules/rustok-social-graph/ports/src/lib.rs) | events, index | **P** index / **R** index | Blocked | Partial | [Native consumer and receipt boundary](../../crates/modules/rustok-social-graph/docs/implementation-plan.md#native-consumer-and-receipt-boundary-pass-2-2026-12-25): Events/Outbox runtime roots removed; 57 owner, 21 host, 17 native tests, 13 focused reruns and real PostgreSQL guard passed. The [selected Index mutation projection](../../crates/modules/rustok-social-graph/docs/implementation-plan.md#selected-index-mutation-projection--pass-2-2026-12-25) eliminates direct mutation/schema stores from the live consumer (10 focused tests, real selected factory, same-transaction rollback); the [selected structured privacy read](../../crates/modules/rustok-social-graph/docs/implementation-plan.md#selected-structured-index-privacy-read--pass-2-2026-12-25) removes the privacy query runtime type and verifies exact projected identities (20 focused tests); only schema/replay registration remains a strict runtime blocker. |
+| [`social_graph`](../../crates/modules/rustok-social-graph/docs/implementation-plan.md) [ports](../../crates/modules/rustok-social-graph/ports/Cargo.toml) | [`SocialGraphPrivacyReadPort`](../../crates/modules/rustok-social-graph/ports/src/lib.rs) | events, index | **P** index / native Events, Outbox | Pass | Partial | [Native consumer and receipt boundary](../../crates/modules/rustok-social-graph/docs/implementation-plan.md#native-consumer-and-receipt-boundary-pass-2-2026-12-25): Events/Outbox runtime roots removed; 57 owner, 21 host, 17 native tests, 13 focused reruns and real PostgreSQL guard passed. The [selected Index mutation projection](../../crates/modules/rustok-social-graph/docs/implementation-plan.md#selected-index-mutation-projection--pass-2-2026-12-25) eliminates direct mutation/schema stores from the live consumer (10 focused tests, real selected factory, same-transaction rollback); the [selected structured privacy read](../../crates/modules/rustok-social-graph/docs/implementation-plan.md#selected-structured-index-privacy-read--pass-2-2026-12-25) removes the privacy query runtime type and verifies exact projected identities (20 focused tests); the [selected schema and replay publication](../../crates/modules/rustok-social-graph/docs/implementation-plan.md#selected-schema-and-replay-publication--pass-2-2026-12-25) removes the final normal/build Index root, with 61 Social Graph and 8 native Index tests and strict layout passing. Broker/independent deployment evidence remains separate. |
 | [`tasks`](../../crates/modules/rustok-tasks/docs/implementation-plan.md) | [`TasksSearchProjectionSource`](../../crates/modules/rustok-tasks/src/integrations/mod.rs) | — | **P** search | No package | Empty source | Decide whether task records may enter public Search. Verify the approved scope or exclusion. |
 | [`tax`](../../crates/modules/rustok-tax/docs/implementation-plan.md) [ports](../../crates/modules/rustok-tax/ports/Cargo.toml) | [`TaxCalculationPort`](../../crates/modules/rustok-tax/ports/src/lib.rs) | — | — | Pass | Native tests | Portable Tax calculation/request/result validation; Cart selects the owner port, fails closed and rolls back. 133 scoped tests including two host cases. Embedded Commerce compatibility explicitly composes native Tax. |
 | [`taxonomy`](../../crates/modules/rustok-taxonomy/docs/implementation-plan.md) [ports](../../crates/modules/rustok-taxonomy/ports/Cargo.toml) | [`EmbeddedTaxonomyOwnerPort`](../../crates/modules/rustok-taxonomy/src/embedded_owner.rs) | events | **P** flex, search | Pass | Partial | [Product path](#product-and-groups--taxonomy): portable locale fallback and embedded SQLite tag transactions verified. Groups scope and direct tag-port reuse/rollback are verified on SQLite; cross-path tag locking is verified on PostgreSQL. Embedded Category hierarchy contention passed on PostgreSQL, and the focused host factory test passed. Independent and remote evidence remains separate. [Flex CodeGraph inventory](../../crates/modules/flex/docs/implementation-plan.md#cross-owner-flex-inventory--2026-12-24-codegraph-investigation): selected native Category identity/revision and generic Flex values/cleanup now cover global, Product leaf and Blog module deletes; both generic global and module term deletion refuse Category. SQLite/PostgreSQL rollback and tombstone scenarios passed. Taxonomy declares its selected Flex donor via flex-ports. Translation reads/locks use selected Taxonomy revision; shared definition/Tenant authority remains open. |
@@ -882,12 +882,15 @@ publisher cutover on base `c729990154` plus its worktree now reports **37/39**
 layout passes, leaving Social Graph and the separate Workflow owner. The three Search native traits (`SearchProjectionSource`,
 `SearchConsistencyReadPort`, `SearchProjectionSourceFactory`) are reclassified
 out of the portable package rather than deleted: 154 public traits remain in
-the 39 ports packages, with these three in the native bridge.
+the 39 ports packages, with these three in the native bridge. The selected Index mutation and structured-read contracts
+add two portable traits (156); the selected schema/replay registrar is a typed
+function capability. A fresh run on base `0fd1a02159` plus the Social Graph
+publication worktree reports **38/39** layout passes; Workflow remains the
+only first layout failure.
 
 | Current result | Owners | Next action |
 | --- | --- | --- |
-| Pass (37) | accounting, auth, blog, brand, cache, cart, channel, comments, customer, email, flex, fulfillment, index, inventory, marketplace, marketplace_allocation, marketplace_balance, marketplace_commission, marketplace_listing, marketplace_payout, marketplace_seller, media, newsletter, order, payment, pricing, product, product_bundles, product_relations, profiles, rbac, reactions, region, search, tax, taxonomy, tenant | Retain actual selected-provider tests and classify remaining incoming/outgoing operations; layout alone is not deployment evidence. |
-| Foreign runtime (1 reported first) | Social Graph → Index | Events/Outbox roots removed. The selected Index write projection retains the caller transaction; the selected privacy read is portable too; migrate replay/schema catalogs before claiming the layout passes. |
+| Pass (38) | accounting, auth, blog, brand, cache, cart, channel, comments, customer, email, flex, fulfillment, index, inventory, marketplace, marketplace_allocation, marketplace_balance, marketplace_commission, marketplace_listing, marketplace_payout, marketplace_seller, media, newsletter, order, payment, pricing, product, product_bundles, product_relations, profiles, rbac, reactions, region, search, social_graph, tax, taxonomy, tenant | Retain actual selected-provider tests and classify remaining incoming/outgoing operations; layout alone is not deployment evidence. |
 | Runtime API feature in ports (1) | Workflow | Separate embedded registration and factory dependencies from portable contracts. |
 | No linked/nested package (31) | See module rows | Check actual consumers before publishing; no empty contract packages. |
 
@@ -1049,7 +1052,11 @@ packages, 91 portable and 31 foreign runtime pairs from 14 owners. The native
 Events publisher cutover removes the Product and Modules owner-runtime
 declarations: 91 portable and 29 foreign runtime pairs from 13 owners. The Social Graph
 consumer/Outbox cutover and portable Index DTO import now give 92 portable
-and 27 foreign runtime pairs from the same 13 owners.
+and 27 foreign runtime pairs from the same 13 owners. The subsequent selected
+Index mutation, structured read and schema/replay publication cutovers remove
+Social Graph’s final runtime root: the same locked metadata algorithm now
+reports **92 portable and 26 runtime declaration pairs from 12 owners**. The
+Social Graph normal/build tree has no foreign runtime owner.
 
 On base `40f0b56582` plus the Newsletter split, a separate second structural
 CodeGraph pass ran against a fully resolved 11,596-file / 1,070,469-edge graph.
@@ -1066,6 +1073,22 @@ misresolves one generic `build` method to Distribution; the actual source
 registry and typed factory call establish the correct owner. Structural graph
 coverage is repeated, but generic and dynamic bindings require source, selected
 feature and integration tests before an individual operation can close.
+
+After the Social Graph selected Index source publication, two additional
+complete structural CodeGraph runs on the up-to-date graph used an explicit
+file filter and exact trait-kind matching for every definition in the 39
+portable packages. Both independently resolved **156/156** trait definitions,
+**328** direct implementation edges, **39** zero-edge traits and **118**
+traits with non-owner caller files. The counts are identical across these
+two runs. They are not directly comparable to the earlier unqualified 157
+trait inventory (three Search native traits moved out, two Index portable
+traits were added, and exact file filtering avoids ambiguous definitions).
+The Index mutation transaction trait has zero graph edges despite its
+compiled owner implementation and tested real caller; the generic Arc source
+implementation and typed publication registrar lookup also require source
+inspection. The selected Distribution source publication test (1/1), Social
+Graph (61/61), Index factory tests (8/8), selected server and all-targets
+checks corroborate the actual Social Graph operation paths.
 
 This is preliminary discovery, not completion of the first-pass guarantees
 or mandatory second-round owner review. Source registry/host dynamic

@@ -194,6 +194,40 @@ fn empty_source_catalog_does_not_publish_false_query_registry() {
     assert!(!extensions.contains::<SharedIndexSchemaRegistry>());
 }
 
+#[cfg(feature = "mod-social_graph")]
+#[tokio::test]
+async fn selected_social_graph_publication_materializes_schema_replay_and_event_route() {
+    let registry = super::build_registry();
+    let mut extensions = super::build_runtime_extensions(&registry)
+        .expect("selected Social Graph Index contribution should compose");
+    let schema = rustok_social_graph::index::social_graph_relation_index_schema()
+        .unwrap()
+        .reference;
+    let shared = extensions.get::<SharedIndexSchemaRegistry>().unwrap();
+    assert!(shared.registry().get(&schema).is_some());
+    let connection = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+    assert!(
+        rustok_index::materialize_postgres_index_sources(&mut extensions, connection).unwrap() >= 1
+    );
+    let sources = extensions
+        .get::<rustok_index::IndexSourceCatalog>()
+        .unwrap();
+    let source = sources.source_for_schema(&schema).unwrap();
+    assert_eq!(source.owner_module(), "social_graph");
+    assert_eq!(
+        source.source_name(),
+        rustok_social_graph::index_source::SOCIAL_GRAPH_RELATION_INDEX_SOURCE
+    );
+    let events = extensions
+        .get::<rustok_index::SharedIndexMutationEventRegistry>()
+        .unwrap();
+    let route = events
+        .get(rustok_social_graph::index_source::SOCIAL_GRAPH_RELATION_INDEX_EVENT_DOMAIN)
+        .unwrap();
+    assert_eq!(route.schema(), &schema);
+    assert_eq!(route.source_name(), source.source_name());
+}
+
 #[cfg(feature = "mod-product")]
 #[test]
 fn selected_product_bridge_publishes_schema_and_source_factory() {

@@ -1,27 +1,30 @@
 use async_trait::async_trait;
 use rustok_core::ModuleRuntimeExtensions;
 use rustok_events::SocialGraphRelationEvent;
-use rustok_index::{
-    DomainError, IndexMutation, IndexMutationEventError, IndexSource, IndexSourceCursor,
-    IndexSourceFailure, IndexSourceLoadBatch, IndexSourceLoadRequest, IndexSourcePage,
-    IndexSourceRegistrationError, IndexSourceScanRequest, PostgresIndexSourceFactory,
-    PostgresIndexSourceFactoryError, SchemaRef, derive_index_source_event_id,
-    register_index_mutation_event, register_index_source, register_postgres_index_source_factory,
+use rustok_index_ports::{
+    DomainError, IndexMutation, IndexSource, IndexSourceCursor, IndexSourceFailure,
+    IndexSourceLoadBatch, IndexSourceLoadRequest, IndexSourcePage, IndexSourcePublication,
+    IndexSourcePublicationError, IndexSourcePublicationRegistrar, IndexSourceScanRequest,
+    SchemaRef, derive_index_source_event_id,
 };
 use sea_orm::{
     ColumnTrait, DatabaseConnection, DbBackend, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
 };
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 use thiserror::Error;
 use uuid::Uuid;
 
 use crate::entities::relation;
-use crate::index::{SocialGraphIndexError, social_graph_relation_index_mutation};
+use crate::index::{
+    SocialGraphIndexError, social_graph_relation_index_mutation, social_graph_relation_index_schema,
+};
 
 pub const SOCIAL_GRAPH_RELATION_INDEX_SOURCE: &str = "social_graph.relation.state_changed.v1";
 pub const SOCIAL_GRAPH_RELATION_INDEX_EVENT_DOMAIN: &str = "social_graph.relation.state_changed.v1";
 pub const SOCIAL_GRAPH_RELATION_INDEX_SOURCE_FACTORY: &str = "social-graph-relation-index-source";
 
+#[cfg(test)]
 const SOCIAL_GRAPH_INDEX_OWNER: &str = "social_graph";
 const SOCIAL_GRAPH_RELATION_REPLAY_EVENT_DOMAIN: &str = "rustok-social-graph.relation-replay-v1";
 
@@ -29,61 +32,44 @@ const SOCIAL_GRAPH_RELATION_REPLAY_EVENT_DOMAIN: &str = "rustok-social-graph.rel
 pub enum SocialGraphIndexSourceRegistrationError {
     #[error("Social Graph Index schema construction failed")]
     Schema(#[source] SocialGraphIndexError),
-    #[error("Social Graph PostgreSQL Index source factory registration failed")]
-    Factory(#[source] PostgresIndexSourceFactoryError),
-    #[error("Social Graph Index mutation event route registration failed")]
-    EventRoute(#[source] IndexMutationEventError),
+    #[error("Selected Index source publication registrar is unavailable")]
+    MissingProvider,
+    #[error(transparent)]
+    Publication(#[from] IndexSourcePublicationError),
 }
 
-/// Registers the database-aware replay source constructor and the exact incremental event route.
-///
-/// The source and live consumer intentionally share one inbox source identity. Full replay uses a
-/// separate deterministic event-id domain, while live deliveries retain the owner event UUID.
-/// Both paths therefore converge through the same schema and monotonic source-version contract.
+pub type SocialGraphIndexSourceRegistrar =
+    IndexSourcePublicationRegistrar<ModuleRuntimeExtensions, DatabaseConnection>;
+
+/// Publish the schema, replay constructor and exact incremental event route
+/// together through the selected Index owner. Live and replay deliveries retain
+/// one inbox source identity and separate deterministic event-ID domains.
 pub fn register_social_graph_index_source_contracts(
     extensions: &mut ModuleRuntimeExtensions,
 ) -> Result<(), SocialGraphIndexSourceRegistrationError> {
-    let schema = relation_schema_ref()
-        .map_err(SocialGraphIndexError::from)
+    let registrar = extensions
+        .get::<SocialGraphIndexSourceRegistrar>()
+        .copied()
+        .ok_or(SocialGraphIndexSourceRegistrationError::MissingProvider)?;
+    let schema = social_graph_relation_index_schema()
         .map_err(SocialGraphIndexSourceRegistrationError::Schema)?;
-
-    register_postgres_index_source_factory(
+    (registrar.0)(
         extensions,
-        SOCIAL_GRAPH_INDEX_OWNER,
-        SOCIAL_GRAPH_RELATION_INDEX_SOURCE_FACTORY,
-        SocialGraphRelationPostgresIndexSourceFactory,
-    )
-    .map_err(SocialGraphIndexSourceRegistrationError::Factory)?;
-
-    register_index_mutation_event(
-        extensions,
-        SOCIAL_GRAPH_INDEX_OWNER,
-        SOCIAL_GRAPH_RELATION_INDEX_EVENT_DOMAIN,
-        SOCIAL_GRAPH_RELATION_INDEX_SOURCE,
-        schema,
-    )
-    .map_err(SocialGraphIndexSourceRegistrationError::EventRoute)
+        IndexSourcePublication {
+            schema,
+            factory_name: SOCIAL_GRAPH_RELATION_INDEX_SOURCE_FACTORY.into(),
+            source_name: SOCIAL_GRAPH_RELATION_INDEX_SOURCE.into(),
+            event_domain: SOCIAL_GRAPH_RELATION_INDEX_EVENT_DOMAIN.into(),
+            constructor: social_graph_relation_index_source,
+        },
+    )?;
+    Ok(())
 }
 
-#[derive(Clone, Copy, Debug)]
-struct SocialGraphRelationPostgresIndexSourceFactory;
-
-impl PostgresIndexSourceFactory for SocialGraphRelationPostgresIndexSourceFactory {
-    fn register_source(
-        &self,
-        extensions: &mut ModuleRuntimeExtensions,
-        db: DatabaseConnection,
-    ) -> Result<(), IndexSourceRegistrationError> {
-        let schema = relation_schema_ref()?;
-        register_index_source(
-            extensions,
-            SOCIAL_GRAPH_INDEX_OWNER,
-            SOCIAL_GRAPH_RELATION_INDEX_SOURCE,
-            [schema],
-            SocialGraphRelationPostgresIndexSource { db },
-        )?;
-        Ok(())
-    }
+fn social_graph_relation_index_source(
+    db: DatabaseConnection,
+) -> Result<Arc<dyn IndexSource>, IndexSourceFailure> {
+    Ok(Arc::new(SocialGraphRelationPostgresIndexSource { db }))
 }
 
 #[derive(Clone, Debug)]
@@ -277,8 +263,11 @@ mod tests {
 
     #[test]
     fn source_contracts_register_one_factory_and_exact_event_route() {
-        let mut extensions = ModuleRuntimeExtensions::default();
-        register_social_graph_index_source_contracts(&mut extensions).unwrap();
+        let mut extensions = rustok_core::ModuleRegistry::new()
+            .register(rustok_index::IndexModule)
+            .register(crate::SocialGraphModule)
+            .build_runtime_extensions()
+            .unwrap();
 
         let factories = extensions
             .get::<PostgresIndexSourceFactoryCatalog>()
@@ -300,6 +289,55 @@ mod tests {
         assert_eq!(route.owner_module(), SOCIAL_GRAPH_INDEX_OWNER);
         assert_eq!(route.source_name(), SOCIAL_GRAPH_RELATION_INDEX_SOURCE);
         assert_eq!(route.schema(), &relation_schema_ref().unwrap());
+        assert_eq!(
+            rustok_index::materialize_postgres_index_sources(
+                &mut extensions,
+                DatabaseConnection::default()
+            )
+            .unwrap(),
+            1
+        );
+        let sources = extensions
+            .get::<rustok_index::IndexSourceCatalog>()
+            .unwrap();
+        let source = sources.get(SOCIAL_GRAPH_RELATION_INDEX_SOURCE).unwrap();
+        assert_eq!(source.owner_module(), SOCIAL_GRAPH_INDEX_OWNER);
+        assert_eq!(source.schemas(), &[relation_schema_ref().unwrap()]);
+        let routes = extensions
+            .get::<rustok_index::SharedIndexMutationEventRegistry>()
+            .unwrap();
+        assert_eq!(
+            routes
+                .get(SOCIAL_GRAPH_RELATION_INDEX_EVENT_DOMAIN)
+                .unwrap()
+                .schema(),
+            &relation_schema_ref().unwrap()
+        );
+    }
+
+    #[test]
+    fn source_publication_fails_closed_without_selected_provider_or_owner_scope() {
+        use rustok_core::RusToKModule;
+        let mut extensions = ModuleRuntimeExtensions::default();
+        assert!(matches!(
+            register_social_graph_index_source_contracts(&mut extensions),
+            Err(SocialGraphIndexSourceRegistrationError::MissingProvider)
+        ));
+        rustok_index::IndexModule
+            .register_runtime_extensions(&mut extensions)
+            .unwrap();
+        assert!(matches!(
+            register_social_graph_index_source_contracts(&mut extensions),
+            Err(SocialGraphIndexSourceRegistrationError::Publication(
+                IndexSourcePublicationError::MissingOwnerScope
+            ))
+        ));
+        assert!(
+            extensions
+                .get::<PostgresIndexSourceFactoryCatalog>()
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]

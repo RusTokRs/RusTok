@@ -21,7 +21,6 @@ rustok-social-graph-ports = { workspace = true, optional = true }
 rustok-core = { workspace = true, optional = true }
 rustok-events = { workspace = true, optional = true }
 rustok-events-embedded = { workspace = true, optional = true, features = ["iggy-consumer", "profile-read"] }
-rustok-index = { workspace = true, optional = true }
 rustok-index-ports = { workspace = true, optional = true }
 rustok-outbox-storage = { workspace = true, optional = true }
 sea-orm = { workspace = true, optional = true }
@@ -52,10 +51,12 @@ server = [
     "dep:uuid",
 ]
 graphql = ["server", "dep:async-graphql", "rustok-api/server"]
-index = ["server", "dep:rustok-index", "dep:rustok-index-ports"]
+index = ["server", "dep:rustok-index-ports"]
 index-consumer = ["index", "dep:rustok-events-embedded", "dep:rustok-outbox-storage"]
 
 [dev-dependencies]
+# Index native implementation is used only by selected-host contract fixtures.
+rustok-index.workspace = true
 # The whole Events coordinator is a host-side journal rebind test fixture only.
 rustok-events-module = { workspace = true, features = ["iggy-worker", "profile-read"] }
 iggy.workspace = true

@@ -9,7 +9,11 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const read = (relativePath) => fs.readFileSync(path.join(root, relativePath), 'utf8');
 
 const source = read('crates/modules/rustok-social-graph/src/index_source.rs');
-const moduleSource = read('crates/modules/rustok-social-graph/src/lib.rs');
+const moduleSource = read('crates/modules/rustok-social-graph/src/module.rs');
+const moduleLib = read('crates/modules/rustok-social-graph/src/lib.rs');
+const host = read('apps/server/src/services/social_graph_index_worker.rs');
+const portable = read('crates/modules/rustok-index/ports/src/source_publication.rs');
+const owner = read('crates/modules/rustok-index/src/module.rs');
 const liveConsumer = read('crates/modules/rustok-social-graph/src/index_consumer.rs');
 const sourceFactory = read('crates/modules/rustok-index/src/infrastructure/postgres/source_factory.rs');
 const contract = read('crates/modules/rustok-index/docs/m5-social-graph-mutation-route.md');
@@ -21,11 +25,13 @@ for (const marker of [
   'pub const SOCIAL_GRAPH_RELATION_INDEX_EVENT_DOMAIN: &str =',
   'pub const SOCIAL_GRAPH_RELATION_INDEX_SOURCE_FACTORY: &str =',
   '"social-graph-relation-index-source"',
-  'impl PostgresIndexSourceFactory for SocialGraphRelationPostgresIndexSourceFactory',
+  'get::<SocialGraphIndexSourceRegistrar>()',
+  '(registrar.0)(',
+  'IndexSourcePublication {',
+  'constructor: social_graph_relation_index_source',
   'impl IndexSource for SocialGraphRelationPostgresIndexSource',
-  'register_postgres_index_source_factory(',
-  'register_index_mutation_event(',
-  'register_index_source(',
+  'social_graph_relation_index_schema()',
+  'fn social_graph_relation_index_source(',
   'derive_index_source_event_id(',
   'SOCIAL_GRAPH_RELATION_REPLAY_EVENT_DOMAIN',
   '.filter(relation::Column::TenantId.eq(request.tenant_id()))',
@@ -40,10 +46,10 @@ for (const marker of [
 }
 
 assert.ok(
-  moduleSource.includes('pub mod index_source;') &&
+  moduleLib.includes('pub mod index_source;') &&
     moduleSource.includes('register_social_graph_index_source_contracts(extensions)') &&
-    moduleSource.includes('PostgresIndexSourceFactoryCatalog') &&
-    moduleSource.includes('IndexMutationEventCatalog'),
+    owner.includes('extensions.insert(rustok_index_ports::IndexSourcePublicationRegistrar(') &&
+    portable.includes('pub struct IndexSourcePublicationRegistrar<E, C>'),
   'SocialGraphModule must publish schema, replay factory, and mutation route together',
 );
 
@@ -62,16 +68,42 @@ assert.equal(
 );
 for (const marker of [
   'social_graph_relation_index_mutation(',
-  'MutationDelivery::from_event(SOCIAL_GRAPH_INDEX_SOURCE, mutation)',
-  'pub async fn acknowledge_consumed(',
-  '.acknowledge(consumed)',
-  'self.acknowledge_consumed(&consumed).await?',
+  'MutationDelivery::from_event(',
+  'pub async fn acknowledge_consumed<F, Fut>(',
+  'has_terminal_receipt(consumed.envelope())',
+  'SocialGraphIndexConsumerError::MissingTerminalReceipt',
+  'acknowledge(consumed.clone())',
 ]) {
   assert.ok(
     liveConsumer.includes(marker),
     `live Social Graph consumer is missing canonical projection/ack marker ${marker}`,
   );
 }
+
+const productionSource = source.split('#[cfg(test)]\nmod tests')[0];
+assert.doesNotMatch(productionSource, /use rustok_index::|PostgresIndexSourceFactory|register_index_source\(/);
+assert.match(liveConsumer, /MutationDelivery::from_event\(\s*SOCIAL_GRAPH_INDEX_SOURCE,\s*mutation,?\s*\)/);
+const projectionStart = host.indexOf('match consumer.project_consumed(consumed).await');
+assert.ok(projectionStart >= 0 && host.indexOf('return acknowledge_terminal_result(', projectionStart) > projectionStart);
+assert.ok(host.includes('.acknowledge_consumed(consumed, move |delivery| {'));
+assert.ok(host.includes('group.acknowledge(&delivery).await'));
+const ackStart = liveConsumer.indexOf('pub async fn acknowledge_consumed<F, Fut>');
+assert.ok(liveConsumer.indexOf('SocialGraphIndexConsumerError::MissingTerminalReceipt', ackStart)
+  < liveConsumer.indexOf('acknowledge(consumed.clone())', ackStart));
+for (const marker of [
+  '.registering_module_slug()',
+  '.register(owner.clone(), publication.schema)',
+  'SelectedIndexSourceFactory {',
+  '.register(',
+  'extensions.insert(schemas);',
+  'extensions.insert(factories);',
+  'extensions.insert(routes);',
+  'crate::register_index_source(',
+  'selected_publication_is_atomic_and_materializes_scoped_owner',
+]) assert.ok(sourceFactory.includes(marker), 'Selected Index publication missing ' + marker);
+const scope = sourceFactory.indexOf('pub(crate) fn register_selected_index_source(');
+const route = sourceFactory.indexOf('.map_err(|error| IndexSourcePublicationError::EventRoute(', scope);
+assert.ok(scope >= 0 && route > scope && route < sourceFactory.indexOf('extensions.insert(schemas);', scope));
 
 for (const marker of [
   'materialize_index_mutation_event_registry(&staged)',

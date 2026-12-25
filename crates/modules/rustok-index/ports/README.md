@@ -52,3 +52,16 @@ readiness, storage and budget failures map to bounded typed categories,
 with all remaining planner or result-contract failures classified as
 invalid contracts. The host remains responsible for caller authorization,
 operation admission and deadlines. This is not a new public network endpoint.
+
+
+## Selected source publication
+
+`IndexSourcePublication<C>` contributes one exact schema, bounded replay
+constructor, and incremental event route through the selected
+`IndexSourcePublicationRegistrar<E, C>`. Index obtains the owner from the
+trusted module registration context and validates all three catalog entries
+before committing any of them. The host materializes the source through the
+existing canonical bounded call-timeout adapter and validates the immutable
+event registry against the staged source catalog. Constructors do not execute
+SQL or start workers; publication without a selected registrar or trusted
+owner scope fails closed.

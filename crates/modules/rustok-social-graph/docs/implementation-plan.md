@@ -349,6 +349,50 @@ localized query, aggregate ordering, text filter and privacy source guards
 passed; the latter now runs in Index CI. The remaining Index runtime import
 is the source/schema registration path, not the privacy reader.
 
+### Selected schema and replay publication — pass 2 (2026-12-25)
+
+`IndexSourcePublicationRegistrar<E, C>` now binds the existing Index schema,
+replay factory and event route catalogs through one typed selected publication.
+The caller supplies the exact schema, source, event domain and source
+constructor; the canonical Index owner derives the owner slug from
+`ModuleRuntimeExtensions::registering_module_slug`. Three independent staged
+catalog values are committed only after every registration succeeds. A
+missing provider, missing trusted scope or already-materialized runtime fails
+closed. Native source materialization uses the existing canonical bounded
+scan/load timeout and exact event registry validation. The original tenant
+filter, stable source/replay identity and keyset pagination are unchanged.
+
+Social Graph's normal/build Cargo tree now has no Index, Events or Outbox
+runtime owner, only their portable/native selected capabilities (Index ports,
+Events embedded and Outbox storage). Index runtime remains a dev-only test
+fixture. Strict FBA layout passes for Social Graph, and a fresh 39-owner
+structural inventory reports 38 passes with only the separately maintained
+Workflow layout failing. Locked metadata across 70 owners reports 92 distinct
+portable and 26 runtime declaration pairs from 12 owners; none originate from
+Social Graph. This is not a declaration that all cross-owner operations or
+deployment profiles are verified.
+
+Two final CodeGraph traversals on an up-to-date index show three registrar
+references, three native registration references, two owner registration
+callers (module hook and fail-closed test), one selected source-constructor
+caller and one canonical native factory implementation. Generic alias
+lookup and the `Arc<dyn IndexSource>` implementation are not fully resolved
+by CodeGraph; both were independently checked in source and executed tests.
+A manual sync briefly reported a database lock; the existing daemon
+subsequently resolved every pending change without resetting the index.
+
+All 61 Social Graph library tests and 8 native Index factory tests passed,
+plus the selected Distribution schema/replay/event materialization regression
+(1/1) and selected server library and Social Graph all-targets checks.
+Locked normal/build trees were inspected independently for `server`, `index`
+and `index-consumer`.
+A duplicate event route after a candidate schema/factory registration is
+proven not to leak either staged entry; the exact host-derived owner survives
+source/event materialization. The previous stale mutation-route guard has
+been updated to check the real selected publication and host-owned
+commit-before-ack chain and now passes, along with schema registry, call
+timeout, privacy and Index CI guards.
+
 ## Remaining Social Graph scope
 
 1. Execute and retain the PostgreSQL neutral receipt harness, including server version,

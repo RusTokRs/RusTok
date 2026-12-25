@@ -388,6 +388,23 @@ pub trait IndexSource: Send + Sync {
     ) -> Result<IndexSourceLoadBatch, IndexSourceFailure>;
 }
 
+#[async_trait]
+impl IndexSource for std::sync::Arc<dyn IndexSource> {
+    async fn scan(
+        &self,
+        request: IndexSourceScanRequest,
+    ) -> Result<IndexSourcePage, IndexSourceFailure> {
+        self.as_ref().scan(request).await
+    }
+
+    async fn load(
+        &self,
+        request: IndexSourceLoadRequest,
+    ) -> Result<IndexSourceLoadBatch, IndexSourceFailure> {
+        self.as_ref().load(request).await
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum IndexSourceError {
     #[error("Index source owner module is invalid: {0}")]

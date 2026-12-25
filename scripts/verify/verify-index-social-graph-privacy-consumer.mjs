@@ -211,7 +211,7 @@ requireMarkers('crates/modules/rustok-social-graph/src/lib.rs', [
 ]);
 const socialCargoPath = 'crates/modules/rustok-social-graph/Cargo.toml';
 const socialCargo = requireMarkers(socialCargoPath, [
-  'index = ["server", "dep:rustok-index", "dep:rustok-index-ports"]',
+  'index = ["server", "dep:rustok-index-ports"]',
   'tokio = { workspace = true, optional = true }',
 ]);
 const socialServerFeatures = socialCargo.match(/^server\s*=\s*\[([^\]]+)\]/m)?.[1] ?? '';

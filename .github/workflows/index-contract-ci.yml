@@ -68,6 +68,7 @@ on:
       - "scripts/verify/verify-index-product-refresh-host-consumer.mjs"
       - "scripts/verify/verify-index-selected-mutation-projection.mjs"
       - "scripts/verify/verify-index-social-graph-privacy-consumer.mjs"
+      - "scripts/verify/verify-index-social-graph-mutation-route.mjs"
       - "scripts/verify/verify-index-product-refresh-redelivery-evidence.mjs"
       - "scripts/verify/verify-index-product-current-schema-promotion-evidence.mjs"
       - "scripts/ci/index-check.sh"
@@ -157,6 +158,7 @@ on:
       - "scripts/verify/verify-index-product-refresh-host-consumer.mjs"
       - "scripts/verify/verify-index-selected-mutation-projection.mjs"
       - "scripts/verify/verify-index-social-graph-privacy-consumer.mjs"
+      - "scripts/verify/verify-index-social-graph-mutation-route.mjs"
       - "scripts/verify/verify-index-product-refresh-redelivery-evidence.mjs"
       - "scripts/verify/verify-index-product-current-schema-promotion-evidence.mjs"
       - "scripts/ci/index-check.sh"
@@ -229,6 +231,8 @@ jobs:
         run: node scripts/verify/verify-index-selected-mutation-projection.mjs
       - name: Verify selected Social Graph Index privacy read
         run: node scripts/verify/verify-index-social-graph-privacy-consumer.mjs
+      - name: Verify selected Social Graph schema and replay publication
+        run: node scripts/verify/verify-index-social-graph-mutation-route.mjs
       - name: Verify Product Index refresh redelivery evidence source
         run: node scripts/verify/verify-index-product-refresh-redelivery-evidence.mjs
       - name: Verify Product current-schema promotion evidence runner

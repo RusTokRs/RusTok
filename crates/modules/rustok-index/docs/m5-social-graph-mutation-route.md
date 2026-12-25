@@ -68,6 +68,17 @@ revisioned tombstones through the existing owner conversion function.
 The source adapter rejects non-PostgreSQL execution. Factory registration itself performs no SQL and
 starts no task.
 
+## Selected source publication (2026-12-25)
+
+Social Graph now publishes the exact schema, replay factory and event route
+through the selected `IndexSourcePublicationRegistrar` in
+`rustok-index-ports`. The Index owner derives the module slug from the
+trusted registration hook and stages the three catalogs independently:
+a duplicate or invalid route cannot leave a partial schema or factory.
+Native source materialization still uses the canonical `register_index_source`
+timeout wrapper and the existing immutable event-registry transaction.
+Social Graph has no production dependency on the Index runtime.
+
 ## Atomic source and route materialization
 
 `materialize_postgres_index_sources` now stages both boundaries together:

@@ -78,9 +78,20 @@ const socialGraph = requireMarkers('crates/modules/rustok-social-graph/src/lib.r
 const socialGraphModulePath = 'crates/modules/rustok-social-graph/src/module.rs';
 const socialGraphModule = requireMarkers(socialGraphModulePath, [
   'fn register_runtime_extensions(',
-  'index::social_graph_relation_index_schema()',
-  'rustok_index::register_index_schema_source(extensions, self.slug(), schema)',
   'index_source::register_social_graph_index_source_contracts(extensions)',
+]);
+requireMarkers('crates/modules/rustok-social-graph/src/index_source.rs', [
+  'social_graph_relation_index_schema()',
+  'get::<SocialGraphIndexSourceRegistrar>()',
+  '(registrar.0)(',
+  'IndexSourcePublication {',
+]);
+requireMarkers('crates/modules/rustok-index/src/infrastructure/postgres/source_factory.rs', [
+  'pub(crate) fn register_selected_index_source(',
+  '.registering_module_slug()',
+  'let mut schemas = extensions',
+  '.register(owner.clone(), publication.schema)',
+  'extensions.insert(schemas);',
 ]);
 const productionSocialGraphModule = socialGraphModule.split('#[cfg(test)]')[0];
 const socialGraphDependencies = productionSocialGraphModule
