@@ -5873,6 +5873,32 @@ Rust Formatting failed while scoped Doctor formatting passed. Concurrent
 owner changes were retained. No full package/workspace tests, Clippy,
 local build or external analyzer was manually initiated.
 
+### D09: share a compact patch suggestion index — 2026-12-25
+
+Input main `c767840905f3568ec36b89aab1605b71199e2f7b`.
+Patch preparation previously retained a map of separately grown
+per-file suggestion vectors. Build one fallibly reserved borrowed
+suggestion index, sort stably by file and line, and reference contiguous
+ranges from the prepared file records. Keep original order within
+equal locations, full preflight before report writes, working/staged
+path checks and the existing patch bytes. No measured RSS or
+throughput improvement is claimed.
+
+**Verification:** [Doctor Focused Tests run 51817145702](https://github.com/RusTokRs/RusTok/actions/runs/51817145702)
+(job 160195384526) on `9ca35dc67c7f8f395789a7f2d993e84f64986efb`
+passed Doctor formatting and exactly three tests with zero failures:
+`report::tests::patch_groups_share_index_and_preserve_interleaved_same_line_order`,
+`patch_rejects_working_tree_symlinks_but_preserves_staged_blob_semantics`,
+and `parallel_only_new_preserves_baseline_counts_filters_and_patch_bytes`.
+The new control checks interleaved files, tied lines, omission of a
+finding without a suggestion, shared index ranges and exact patch
+bytes. Existing working/staged preflight and baseline/patch parity
+controls pass. Test commands took about 16 seconds including
+compilation. Repository Ruleset Contract passed; automatic workspace
+Rust Formatting was still running at inspection. No full
+package/workspace tests, Clippy, local build or external analyzer was
+manually initiated.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.
