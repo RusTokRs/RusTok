@@ -111,6 +111,15 @@ contracts; do not generate the earlier illustrative fluent wrapper.
 The separate generator implementation and its acceptance runs remain with
 the scaffold owner.
 
+Native admin GraphQL increment: the generated migrated record test adopts
+`GraphqlCheck` with independent, typed response shapes and verifies denied and
+foreign writes, stale-revision replay rejection, unchanged record/outbox
+effects and publication. The dedicated `--generated-api-tests-only` matrix
+runs that named SQLite case unchanged, excludes the platform host graph and
+requires a deliberate disposable response regression to fail at its title
+assertion. This is not mounted HTTP, FBA receipt replay or PostgreSQL evidence;
+those gates remain open. Record execution results separately.
+
 After [two consumers](../../crates/utils/rustok-test-utils/docs/implementation-plan.md#mounted-consumer-tests)
 verify the shared helpers, extend the current scaffold and integration profile.
 

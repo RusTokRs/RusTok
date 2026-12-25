@@ -10,7 +10,7 @@ use std::process::{Command, Output};
 
 mod fixtures;
 
-pub(crate) const USAGE: &str = "cargo xtask module verify-scaffold [--offline] [--record-ports-only | --flex-donor-only | --public-index-only | --public-search-only | --public-cache-only | --public-events-only | --standalone-outbox-only | --standalone-projections-only | --composition-only | --admin-clients-only | --storefront-browser-only]";
+pub(crate) const USAGE: &str = "cargo xtask module verify-scaffold [--offline] [--generated-api-tests-only | --record-ports-only | --flex-donor-only | --public-index-only | --public-search-only | --public-cache-only | --public-events-only | --standalone-outbox-only | --standalone-projections-only | --composition-only | --admin-clients-only | --storefront-browser-only]";
 
 const MODES: [(&str, &str, &[&str]); 4] = [
     ("headless", "Headless", &["--no-ui"]),
@@ -29,7 +29,8 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
     for arg in args {
         match arg.as_str() {
             "--offline" if !offline => offline = true,
-            "--record-ports-only"
+            "--generated-api-tests-only"
+            | "--record-ports-only"
             | "--flex-donor-only"
             | "--public-index-only"
             | "--public-search-only"
@@ -111,7 +112,12 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
         cli.success(),
         "Disposable scaffold CLI build exited with {cli}"
     );
-    if profile == Some("--record-ports-only") {
+    if profile == Some("--generated-api-tests-only") {
+        matrix.generated_api_tests()?;
+        println!(
+            "Generated native admin GraphQL contract and response regression check passed (SQLite)."
+        );
+    } else if profile == Some("--record-ports-only") {
         matrix.record_ports(&scratch.root, record_postgres)?;
         if record_postgres {
             println!(
@@ -658,6 +664,108 @@ pub fn new_record(_: &dyn RecordPort) -> RecordOperation {
             "Scaffold dry-run changed files"
         );
         self.xtask(&[&["module", "new"], options].concat())
+    }
+
+    fn generated_api_tests(&self) -> Result<()> {
+        const OWNER: &str = "rustok-scaffold-matrix-localized";
+        const TEST: &str = "graphql::admin_graphql_uses_the_tenant_settings_and_owner_commands";
+        println!("Generated API test: {OWNER} --test record {TEST} (graphql feature)");
+        println!(
+            "Fixtures: migrated in-memory SQLite, tenant modules/settings, two tenants, explicit actor and transactional Outbox writer; no external service."
+        );
+        self.generate_public_fixture("scaffold_matrix_localized", false)?;
+        // Resolve the complete test graph, including development dependencies,
+        // before locking it for execution. A generated UI is not a test host.
+        let graph = self
+            .cargo_process("tree")
+            .args([
+                "-p",
+                OWNER,
+                "--no-default-features",
+                "--features",
+                "graphql",
+                "--edges",
+                "normal,build,dev",
+                "--prefix",
+                "none",
+                "--format",
+                "{p}",
+            ])
+            .output()?;
+        ensure!(
+            graph.status.success(),
+            "Generated test graph failed: {}",
+            String::from_utf8_lossy(&graph.stderr)
+        );
+        let dependencies = String::from_utf8(graph.stdout)?;
+        for forbidden in [
+            "rustok-server",
+            "rustok-distribution",
+            "rustok-admin",
+            "rustok-storefront",
+        ] {
+            ensure!(
+                !dependencies
+                    .lines()
+                    .any(|line| line.split_whitespace().next() == Some(forbidden)),
+                "Generated API test unexpectedly selects {forbidden}"
+            );
+        }
+        let args = [
+            "--locked",
+            "-p",
+            OWNER,
+            "--no-default-features",
+            "--features",
+            "graphql",
+            "--test",
+            "record",
+            TEST,
+            "--",
+            "--exact",
+        ];
+        self.cargo("test", &args)?;
+
+        // Prove the actual generated consumer detects a changed response, not
+        // just a failed build or arbitrary nonzero command. The positive case
+        // above runs unchanged; this mutation is confined to the disposable
+        // scaffold checkout and never changes a handwritten owner.
+        let types = self
+            .source
+            .join("crates/modules")
+            .join(OWNER)
+            .join("src/graphql/types.rs");
+        let original = fs::read_to_string(&types)?;
+        let marker = "title: view.title,";
+        ensure!(
+            original.matches(marker).count() == 1,
+            "Expected one generated GraphQL title mapping"
+        );
+        fs::write(
+            &types,
+            original.replace(
+                marker,
+                "title: String::from(\"wrong scaffold response title\"),",
+            ),
+        )?;
+        let broken = self.cargo_process("test").args(args).output();
+        fs::write(&types, original)?;
+        let broken = broken?;
+        let combined = format!(
+            "{}\n{}",
+            String::from_utf8_lossy(&broken.stdout),
+            String::from_utf8_lossy(&broken.stderr)
+        );
+        ensure!(
+            !broken.status.success()
+                && combined.contains("generated create response title")
+                && combined.contains("wrong scaffold response title"),
+            "Expected the generated title assertion to fail, not another error:\n{combined}"
+        );
+        println!(
+            "Disposable response regression rejected by the generated create response title assertion."
+        );
+        Ok(())
     }
 
     fn public_index(&self) -> Result<()> {

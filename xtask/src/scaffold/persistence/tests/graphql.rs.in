@@ -1,6 +1,4 @@
-use __OWNER__::graphql::{
-    __MODULE_STEM__AdminMutation, __MODULE_STEM__Query, attach_schema_data,
-};
+use __OWNER__::graphql::{__MODULE_STEM__AdminMutation, __MODULE_STEM__Query, attach_schema_data};
 use async_graphql::{EmptySubscription, Request, Response, Schema, Variables};
 use rustok_api::{
     Action, AuthContext, HostRuntimeContext, Permission, Resource, TenantContext,
@@ -8,12 +6,15 @@ use rustok_api::{
 };
 use rustok_core::MigrationSource;
 use rustok_modules::{DatabaseStaticModuleSettingsReader, ModulesModule};
+use rustok_outbox_storage::SysEvents;
+use rustok_test_utils::response::GraphqlCheck;
 use sea_orm::{
-    ConnectionTrait, DatabaseConnection,
+    ConnectionTrait, DatabaseConnection, EntityTrait, PaginatorTrait,
     sea_query::{Alias, Expr, Query},
 };
 use sea_orm_migration::SchemaManager;
-use serde_json::{Value, json};
+use serde::{Deserialize, de::DeserializeOwned};
+use serde_json::json;
 use uuid::Uuid;
 
 use super::fixtures::seed;
@@ -30,8 +31,7 @@ macro_rules! document {
 }
 
 const LIST: &str = "__MODULE_STEM__AdminRecords";
-type AdminSchema =
-    Schema<__MODULE_STEM__Query, __MODULE_STEM__AdminMutation, EmptySubscription>;
+type AdminSchema = Schema<__MODULE_STEM__Query, __MODULE_STEM__AdminMutation, EmptySubscription>;
 
 async fn setup(db: &DatabaseConnection, enabled_tenant: Uuid) -> AdminSchema {
     let migration = ModulesModule
@@ -49,7 +49,8 @@ async fn setup(db: &DatabaseConnection, enabled_tenant: Uuid) -> AdminSchema {
 
     let host = HostRuntimeContext::new(db.clone());
     assert!(attach_schema_data(&GraphqlRuntimeInputs::new(host.clone())).is_err());
-    let host = host.with_shared_value(DatabaseStaticModuleSettingsReader::shared(db.clone()))
+    let host = host
+        .with_shared_value(DatabaseStaticModuleSettingsReader::shared(db.clone()))
         .with_shared_value(super::fixtures::event_writer(db));
     let runtime = attach_schema_data(&GraphqlRuntimeInputs::new(host)).unwrap();
     Schema::build(
@@ -115,22 +116,47 @@ fn auth(tenant_id: Uuid, action: Action) -> AuthContext {
     }
 }
 
-fn success(response: Response) -> Value {
-    assert!(response.errors.is_empty(), "{:?}", response.errors);
-    response.data.into_json().unwrap()
+// These are consumer-side response contracts, independent of the owner DTO.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Record {
+    id: Uuid,
+    revision: String,
+    published: bool,
+    title: String,
+    requested_locale: String,
+    effective_locale: String,
+    available_locales: Vec<String>,
 }
 
-fn error_code(response: Response, expected: &str) {
-    let [error] = response.errors.as_slice() else {
-        panic!("expected one GraphQL error, got {:?}", response.errors);
-    };
-    assert_eq!(
-        error
-            .extensions
-            .as_ref()
-            .and_then(|extensions| extensions.get("code")),
-        Some(&async_graphql::Value::String(expected.to_owned()))
-    );
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Page {
+    items: Vec<Record>,
+    total: u64,
+    page: u32,
+    per_page: u16,
+}
+
+fn success<T: DeserializeOwned>(response: Response, path: &'static str) -> T {
+    let envelope = serde_json::to_value(response).unwrap();
+    GraphqlCheck::new(path, &envelope)
+        .unwrap()
+        .assert_no_errors()
+        .unwrap()
+        .data_at(path)
+        .unwrap()
+}
+
+fn error_code(response: Response, path: &'static str, expected: &str) {
+    let envelope = serde_json::to_value(response).unwrap();
+    let check = GraphqlCheck::new(path, &envelope).unwrap();
+    check.assert_error_count(1).unwrap();
+    check.error_code(0, expected).unwrap();
+    check
+        .error_path(0, &[json!(path.strip_prefix('/').unwrap())])
+        .unwrap();
+    check.data_missing(path).unwrap();
 }
 
 #[tokio::test]
@@ -141,50 +167,66 @@ async fn admin_graphql_uses_the_tenant_settings_and_owner_commands() {
 }
 
 pub(super) async fn assert_graphql_contract(db: DatabaseConnection, tenant: Uuid, foreign: Uuid) {
+    const LIST_PATH: &str = "/__MODULE_FIELD__AdminRecords";
+    const READ_PATH: &str = "/__MODULE_FIELD__AdminRecord";
+    const CREATE_PATH: &str = "/__MODULE_FIELD__CreateAdminRecord";
+    const EDIT_PATH: &str = "/__MODULE_FIELD__SaveAdminRecordTitle";
+    const PUBLISH_PATH: &str = "/__MODULE_FIELD__SetAdminRecordPublication";
     let schema = setup(&db, tenant).await;
     let manager = auth(tenant, Action::Manage);
     error_code(
         schema.execute(request(LIST, tenant, None)).await,
+        LIST_PATH,
         "UNAUTHENTICATED",
     );
     error_code(
         schema
             .execute(request(LIST, tenant, Some(auth(foreign, Action::Manage))))
             .await,
+        LIST_PATH,
         "PERMISSION_DENIED",
     );
     error_code(
         schema
             .execute(request(LIST, tenant, Some(auth(tenant, Action::Read))))
             .await,
+        LIST_PATH,
         "PERMISSION_DENIED",
     );
     error_code(
         schema
             .execute(request(LIST, foreign, Some(auth(foreign, Action::Manage))))
             .await,
+        LIST_PATH,
         "MODULE_NOT_ENABLED",
     );
 
     let admin = |operation, variables| {
         request(operation, tenant, Some(manager.clone())).variables(Variables::from_json(variables))
     };
-    let initial = success(schema.execute(admin(LIST, json!({}))).await);
-    assert_eq!(initial["__MODULE_FIELD__AdminRecords"]["perPage"], 1);
-    assert_eq!(initial["__MODULE_FIELD__AdminRecords"]["total"], 0);
+    let initial: Page = success(schema.execute(admin(LIST, json!({}))).await, LIST_PATH);
+    assert_eq!(initial.per_page, 1);
+    assert_eq!(initial.page, 1);
+    assert_eq!(initial.total, 0);
+    assert!(initial.items.is_empty());
 
-    let created = success(
+    let created: Record = success(
         schema
             .execute(admin(
                 "__MODULE_STEM__CreateAdminRecord",
                 json!({ "input": { "locale": "en", "title": "Sample" } }),
             ))
             .await,
+        CREATE_PATH,
     );
-    let created = &created["__MODULE_FIELD__CreateAdminRecord"];
-    let id = created["id"].as_str().unwrap();
-    assert_eq!(created["revision"], "1");
-    assert_eq!(created["published"], false);
+    let id = created.id;
+    assert!(!id.is_nil());
+    assert_eq!(created.title, "Sample", "generated create response title");
+    assert_eq!(created.revision, "1");
+    assert!(!created.published);
+    assert_eq!(created.requested_locale, "en");
+    assert_eq!(created.effective_locale, "en");
+    assert_eq!(created.available_locales, ["en"]);
     enable_module(&db, foreign).await;
     let foreign_read = request(
         "__MODULE_STEM__AdminRecord",
@@ -192,42 +234,63 @@ pub(super) async fn assert_graphql_contract(db: DatabaseConnection, tenant: Uuid
         Some(auth(foreign, Action::Manage)),
     )
     .variables(Variables::from_json(json!({ "id": id })));
-    error_code(schema.execute(foreign_read).await, "NOT_FOUND");
+    error_code(schema.execute(foreign_read).await, READ_PATH, "NOT_FOUND");
 
-    let translation = || {
+    let patch = json!({ "id": id, "expectedRevision": "1", "input": { "locale": "ru", "title": "Пример" } });
+    let edit = |tenant, actor| {
+        request("__MODULE_STEM__SaveAdminRecordTitle", tenant, Some(actor))
+            .variables(Variables::from_json(patch.clone()))
+    };
+    let read = |locale| {
         admin(
-            "__MODULE_STEM__SaveAdminRecordTitle",
-            json!({ "id": id, "expectedRevision": "1", "input": { "locale": "ru", "title": "Пример" } }),
+            "__MODULE_STEM__AdminRecord",
+            json!({ "id": id, "locale": locale }),
         )
     };
-    let edited = success(schema.execute(translation()).await);
-    assert_eq!(
-        edited["__MODULE_FIELD__SaveAdminRecordTitle"]["revision"],
-        "2"
-    );
-    assert_eq!(
-        edited["__MODULE_FIELD__SaveAdminRecordTitle"]["effectiveLocale"],
-        "ru"
-    );
-    error_code(schema.execute(translation()).await, "CONFLICT");
-
-    let loaded = success(
+    let events_before = SysEvents::find().count(&db).await.unwrap();
+    error_code(
         schema
-            .execute(admin(
-                "__MODULE_STEM__AdminRecord",
-                json!({ "id": id, "locale": "fr" }),
-            ))
+            .execute(edit(tenant, auth(tenant, Action::Read)))
             .await,
+        EDIT_PATH,
+        "PERMISSION_DENIED",
     );
-    assert_eq!(
-        loaded["__MODULE_FIELD__AdminRecord"]["requestedLocale"],
-        "fr"
+    error_code(
+        schema
+            .execute(edit(foreign, auth(foreign, Action::Manage)))
+            .await,
+        EDIT_PATH,
+        "NOT_FOUND",
     );
-    assert_eq!(
-        loaded["__MODULE_FIELD__AdminRecord"]["effectiveLocale"],
-        "en"
+    let unchanged: Record = success(schema.execute(read("en")).await, READ_PATH);
+    assert_eq!(unchanged, created);
+    assert_eq!(SysEvents::find().count(&db).await.unwrap(), events_before);
+
+    let edited: Record = success(
+        schema.execute(edit(tenant, manager.clone())).await,
+        EDIT_PATH,
     );
-    assert_eq!(loaded["__MODULE_FIELD__AdminRecord"]["title"], "Sample");
+    assert_eq!(edited.id, id);
+    assert_eq!(edited.revision, "2");
+    assert_eq!(edited.title, "Пример");
+    assert_eq!(edited.effective_locale, "ru");
+    let events_after = SysEvents::find().count(&db).await.unwrap();
+    // This native revision-CAS contract rejects repeated writes. Receipt replay
+    // is tested separately by the generated FBA port/service profiles.
+    error_code(
+        schema.execute(edit(tenant, manager.clone())).await,
+        EDIT_PATH,
+        "CONFLICT",
+    );
+    let persisted: Record = success(schema.execute(read("ru")).await, READ_PATH);
+    assert_eq!(persisted, edited);
+    assert_eq!(SysEvents::find().count(&db).await.unwrap(), events_after);
+
+    let loaded: Record = success(schema.execute(read("fr")).await, READ_PATH);
+    assert_eq!(loaded.requested_locale, "fr");
+    assert_eq!(loaded.effective_locale, "en");
+    assert_eq!(loaded.title, "Sample");
+    assert_eq!(loaded.revision, "2");
 
     let publish = |revision: &str, published: bool| {
         admin(
@@ -235,11 +298,9 @@ pub(super) async fn assert_graphql_contract(db: DatabaseConnection, tenant: Uuid
             json!({ "id": id, "expectedRevision": revision, "published": published, "locale": "ru" }),
         )
     };
-    let published = success(schema.execute(publish("2", true)).await);
-    assert_eq!(
-        published["__MODULE_FIELD__SetAdminRecordPublication"]["published"],
-        true
-    );
+    let published: Record = success(schema.execute(publish("2", true)).await, PUBLISH_PATH);
+    assert!(published.published);
+    assert_eq!(published.revision, "3");
     let filtered = || {
         admin(
             LIST,
@@ -248,18 +309,29 @@ pub(super) async fn assert_graphql_contract(db: DatabaseConnection, tenant: Uuid
             }),
         )
     };
-    let result = success(schema.execute(filtered()).await);
-    assert_eq!(result["__MODULE_FIELD__AdminRecords"]["total"], 1);
-    assert_eq!(
-        result["__MODULE_FIELD__AdminRecords"]["items"][0]["title"],
-        "Пример"
+    let result: Page = success(schema.execute(filtered()).await, LIST_PATH);
+    assert_eq!(result.total, 1);
+    assert_eq!(result.items, [published.clone()]);
+    let events_after_publish = SysEvents::find().count(&db).await.unwrap();
+    assert!(
+        events_after_publish > events_after,
+        "publication appends refresh effects"
     );
-    error_code(schema.execute(publish("03", false)).await, "BAD_USER_INPUT");
-    let withdrawn = success(schema.execute(publish("3", false)).await);
-    assert_eq!(
-        withdrawn["__MODULE_FIELD__SetAdminRecordPublication"]["published"],
-        false
+    error_code(
+        schema.execute(publish("03", false)).await,
+        PUBLISH_PATH,
+        "BAD_USER_INPUT",
     );
-    let result = success(schema.execute(filtered()).await);
-    assert_eq!(result["__MODULE_FIELD__AdminRecords"]["total"], 0);
+    let persisted: Record = success(schema.execute(read("ru")).await, READ_PATH);
+    assert_eq!(persisted, published);
+    assert_eq!(
+        SysEvents::find().count(&db).await.unwrap(),
+        events_after_publish
+    );
+    let withdrawn: Record = success(schema.execute(publish("3", false)).await, PUBLISH_PATH);
+    assert!(!withdrawn.published);
+    assert_eq!(withdrawn.revision, "4");
+    let result: Page = success(schema.execute(filtered()).await, LIST_PATH);
+    assert_eq!(result.total, 0);
+    assert!(result.items.is_empty());
 }

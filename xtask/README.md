@@ -339,6 +339,18 @@ and run `cargo test -p rustok-knowledge-base --test record
 lifecycle::postgres_localized_publication_reaches_search -- --ignored --exact`. The test
 creates and drops its private database.
 
+For the generated native admin GraphQL contract only, run
+`cargo xtask module verify-scaffold --generated-api-tests-only`. This creates a
+disposable generated owner, resolves the selected test dependency graph and
+executes only its named `record` integration case with `graphql` enabled.
+The fixture uses in-memory SQLite, two tenant identities, module settings and
+an explicit transactional Outbox writer. It checks the typed response,
+denial, cross-tenant reads and writes, revision-CAS replay rejection and
+persisted effects, then changes the disposable response title mapping and
+requires the same test to fail at the expected assertion. No server, UI host
+or external service is needed. This is native schema execution with supplied
+authority, not HTTP authentication middleware or FBA receipt replay evidence.
+
 To verify the generated, embedded Index browse profile separately, set
 `RUSTOK_SCAFFOLD_TEST_POSTGRES_URL` to a disposable PostgreSQL role/database
 that can create a test database, then run

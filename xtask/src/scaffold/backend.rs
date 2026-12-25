@@ -1038,6 +1038,14 @@ mod tests {
         assert!(file("src/services/record/admin.rs").contains("Resource::Posts"));
         assert!(file("src/lib.rs").contains("#[cfg(feature = \"graphql\")]"));
         assert!(file("src/module.rs").contains("Permission::new(Resource::Posts, Action::List)"));
+        let test = file("tests/record/graphql.rs");
+        assert!(test.contains("rustok_test_utils::response::GraphqlCheck"));
+        assert!(test.contains("generated create response title"));
+        assert!(test.contains("data_missing(path)"));
+        assert!(test.contains("SysEvents::find().count(&db)"));
+        let cargo: toml::Table = toml::from_str(file("Cargo.toml")).unwrap();
+        assert!(cargo["dev-dependencies"].get("rustok-test-utils").is_some());
+        assert!(cargo["dependencies"].get("rustok-test-utils").is_none());
         let manifest: toml::Table = toml::from_str(file("rustok-module.toml")).unwrap();
         let graphql = &manifest["provides"]["graphql"];
         assert_eq!(graphql["query"].as_str(), Some("graphql::ExampleQuery"));
