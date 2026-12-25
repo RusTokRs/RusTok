@@ -1014,17 +1014,30 @@ fn size_limit(limit: u64) -> String {
     format!("source exceeds {limit} byte limit")
 }
 
+// Reject non-regular inputs before opening them, then validate the opened
+// handle as well. This is a file-type preflight, not a filesystem lock.
+// Following explicit paths to regular files retains existing semantics.
+fn open_working_source(path: &Path) -> io::Result<(fs::File, fs::Metadata)> {
+    let regular = |metadata: fs::Metadata| {
+        if metadata.is_file() {
+            Ok(metadata)
+        } else {
+            Err(io::Error::new(
+                ErrorKind::InvalidInput,
+                "expected a regular source file",
+            ))
+        }
+    };
+    regular(fs::metadata(path)?)?;
+    let file = fs::File::open(path)?;
+    let metadata = regular(file.metadata()?)?;
+    Ok((file, metadata))
+}
+
 // Keep filesystem errors typed throughout admission and convert once at the
 // SourceReader's existing operator-report boundary.
 fn read_working_bounded(path: &Path, limit: u64) -> io::Result<Admission<Vec<u8>>> {
-    let file = fs::File::open(path)?;
-    let metadata = file.metadata()?;
-    if !metadata.is_file() {
-        return Err(io::Error::new(
-            ErrorKind::InvalidInput,
-            "expected a regular source file",
-        ));
-    }
+    let (file, metadata) = open_working_source(path)?;
     if metadata.len() > limit {
         return Ok(Admission::Skipped(size_limit(limit)));
     }
@@ -1116,8 +1129,8 @@ impl<'a> SourceReader<'a> {
         let result = if let Some(blob) = &target.blob {
             self.read_blob(blob, consume)
         } else {
-            fs::File::open(self.root.join(&target.path))
-                .and_then(|file| consume(&mut BufReader::new(file)))
+            open_working_source(&self.root.join(&target.path))
+                .and_then(|(file, _)| consume(&mut BufReader::new(file)))
                 .map_err(|error| error.to_string())
         };
         self.finish_read(target, result)
@@ -1304,6 +1317,56 @@ impl Drop for GitBlobBatch {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn working_readers_require_regular_files_before_consuming() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("source.rs");
+        fs::write(&path, "fn example() {}\n").unwrap();
+        let target = Target {
+            path: PathBuf::from("source.rs"),
+            blob: None,
+        };
+        let mut reader = SourceReader::new(dir.path());
+        assert_eq!(reader.read(&target).unwrap(), "fn example() {}\n");
+        assert_eq!(
+            reader
+                .with_source(&target, |input| {
+                    let mut text = String::new();
+                    input.read_to_string(&mut text)?;
+                    Ok(text)
+                })
+                .unwrap(),
+            "fn example() {}\n"
+        );
+
+        fs::remove_file(&path).unwrap();
+        fs::create_dir(&path).unwrap();
+        let check = |reader: &mut SourceReader<'_>| {
+            let error = reader.read(&target).unwrap_err();
+            assert!(error.contains("expected a regular source file"), "{error}");
+            let error = reader
+                .with_source::<()>(&target, |_| panic!("must not consume a non-regular file"))
+                .unwrap_err();
+            assert!(error.contains("expected a regular source file"), "{error}");
+        };
+        check(&mut reader);
+
+        #[cfg(unix)]
+        {
+            fs::remove_dir(&path).unwrap();
+            let socket = std::os::unix::net::UnixListener::bind(&path).unwrap();
+            check(&mut reader);
+            drop(socket);
+            fs::remove_file(&path).unwrap();
+
+            // Explicit symlinks to regular files retain their prior behavior.
+            fs::write(dir.path().join("regular.rs"), "fn example() {}\n").unwrap();
+            std::os::unix::fs::symlink("regular.rs", &path).unwrap();
+            assert_eq!(reader.read(&target).unwrap(), "fn example() {}\n");
+        }
+        reader.finish().unwrap();
+    }
 
     #[test]
     fn baseline_manifest_map_accounts_only_retained_entries_and_supports_release() {

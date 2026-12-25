@@ -495,7 +495,10 @@ limit and cannot establish dependency context when over limit. A malformed
 or over-limit historical manifest in a current-only comparison still
 selects affected sources for review. Hotspots uses its separate streaming
 source reader without the hygiene full-source cap; only the retained
-generated-file header is byte-bounded.
+generated-file header is byte-bounded. Both working-tree readers check for
+a regular file before opening it and validate the opened handle. This
+preflight preserves explicit paths to regular files and does not lock
+the filesystem against concurrent replacements.
 
 The required manifest context cache admits at most 32 MiB of accounted
 records and owned text across current and baseline loading. Charge each
