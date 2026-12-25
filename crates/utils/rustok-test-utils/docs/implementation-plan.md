@@ -1171,7 +1171,7 @@ graph index. No local runtime test suite or production database was used.
 - [x] Update the existing machine contract, source verifier and Forum owner
   documentation instead of preserving the skip-on-missing-URL proof. Wire the
   explicit ignored tests into the owner Actions job and PostgreSQL baseline.
-- [ ] Record executed exact GitHub Actions counts and JSON plan evidence.
+- [x] Record executed exact GitHub Actions counts and JSON plan evidence.
 
 Initial [run 51741460568](https://github.com/RusTokRs/RusTok/actions/runs/51741460568)
 passed 11 exact cases including the independent-device high-water proof; the
@@ -1201,6 +1201,33 @@ stale Taxonomy/Content source guard was corrected in
 `a0e18d9e0b79b3a6690add3bf850ef3b39336793`
 and [run 51745067626](https://github.com/RusTokRs/RusTok/actions/runs/51745067626)
 passed its current owner-port source job.
+
+Final exact [run 51746468290](https://github.com/RusTokRs/RusTok/actions/runs/51746468290)
+on `2523bd029d9838f4576936afb935a449e06b3025` passed all 12 separately
+filtered owner integration invocations (each 1 passed, 0 failed, 0 ignored)
+and both dialect-binding unit cases (2 passed, 0 failed, 0 ignored), for
+14 executed Rust cases in total. The two new read-state cases took 1.23 s
+and 4.06 s respectively. Eight unrelated jobs were skipped, not executed.
+The exact natural JSON plan has root Actual Rows 100, all four required
+relations (topics, replies, topic revisions, topic read states), no SubPlan.
+The forced broad index plan recorded the tenant-level reply, revision,
+category/topical and tenant/user read-state indexes; the three actual
+selective JSON probes each returned one row using:
+
+- `forum_topic_read_states_pkey`: tenant/topic/user Index Cond;
+- `uq_forum_replies_tenant_topic_position`: tenant/topic/position
+  (position > 63) Index Cond;
+- `idx_forum_topic_revisions_tenant_topic_created`: tenant/topic/id
+  (id > 0) Index Cond.
+
+The distinct plans establish bounded aggregate cardinality and selective
+access capability without assuming the planner must choose narrow indexes
+for a broad aggregate. Exact checked-out SHA, formatting
+([51746468317](https://github.com/RusTokRs/RusTok/actions/runs/51746468317)),
+workflow quality ([51746468306](https://github.com/RusTokRs/RusTok/actions/runs/51746468306))
+and ruleset ([51746468262](https://github.com/RusTokRs/RusTok/actions/runs/51746468262))
+passed. This is targeted owner PostgreSQL/SQLite fixture evidence, not
+host or production admission.
 
 Base `63459fb65ace39f92dcea836da21be23f87b83a5`: pinned rustfmt,
 locked metadata, Forum read-state proof verifier, Forum baseline source
