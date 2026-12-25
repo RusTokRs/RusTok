@@ -4901,6 +4901,29 @@ Repository Ruleset Contract passed; automatic workspace formatting
 failed separately. No full package/workspace tests, Clippy, local build
 or external analyzer ran.
 
+### D09: validate tracked-output Git metadata framing — 2026-12-25
+
+Input main `259e721ff25877148c377d908928a6549491a711`.
+Use the same complete NUL-record framing validator for the bounded
+tracked-file listing in report-output preflight as for source selection.
+A complete empty response remains valid, a valid tracked path produces
+the existing conflict diagnostic, and malformed metadata produces an
+operational error before report output. Preserve literal path handling,
+output identity checks and existing report selection semantics.
+
+**Verification:** [Doctor Focused Tests run 51768158784](https://github.com/RusTokRs/RusTok/actions/runs/51768158784)
+(job 160038940735) on `ebd78285bb81cb0d66d82af1bbc1bd5cac62ce41`
+passed Doctor formatting and exactly three tests with zero failures:
+`cli::scan_worker_tests::tracked_output_listing_requires_complete_git_records`,
+`report_outputs_cannot_replace_tracked_non_rust_files`, and
+`report_outputs_cannot_replace_tracked_files_through_aliases`.
+The unit control covers valid and incomplete metadata, and both
+existing CLI controls preserve report-output behavior. Test commands
+took about 39 seconds including compilation. Repository Ruleset
+Contract passed; automatic workspace formatting failed separately.
+No full package/workspace tests, Clippy, local build or external
+analyzer ran.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.
