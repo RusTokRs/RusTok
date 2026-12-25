@@ -319,12 +319,13 @@ pub(crate) fn changed(root: &Path, reference: Option<&str>) -> Result<Vec<Target
     reject_unmerged(root)?;
     let commit = commit_at(root, reference.unwrap_or("HEAD"))?;
     let mut selected = PathSelection::git();
+    let mut probe = WorkingFileProbe::new(root);
     // Consume each response independently: the per-command byte cap is
     // not a cap on concatenated output or retained unique paths.
     let mut admit = |files: Vec<u8>| -> Result<(), String> {
         for bytes in nul_records(&files)? {
             let path = borrowed_git_path(bytes)?;
-            if is_rust_file(path) && is_working_file(root, path)? {
+            if is_rust_file(path) && probe.is_file(path)? {
                 selected.insert(path)?;
             }
         }
@@ -392,6 +393,7 @@ fn select_working(
         ],
     )?;
     let mut selected = PathSelection::git();
+    let mut probe = WorkingFileProbe::new(root);
     let mut previous_paths = Vec::new();
     let mut manifests = BTreeSet::new();
 
@@ -417,7 +419,7 @@ fn select_working(
             if status == b"U" {
                 return Err(format!("Unmerged Rust file: {}", current.display()));
             }
-            if !is_working_file(root, current)? {
+            if !probe.is_file(current)? {
                 continue;
             }
             selected.insert(current)?;
@@ -440,7 +442,7 @@ fn select_working(
                 selected.insert_metadata_path(&mut manifests, path)?;
                 continue;
             }
-            if is_rust_file(path) && is_working_file(root, path)? {
+            if is_rust_file(path) && probe.is_file(path)? {
                 let newly_selected = selected.insert(path)?;
                 // A path removed from the index can be untracked again
                 // while still having a source in the comparison commit.
@@ -508,7 +510,7 @@ fn select_working(
         for path in baseline_manifests.keys() {
             if let Some(dir) = path.parent()
                 && is_nested_unaffected_dir(dir, &affected)
-                && is_working_file(root, path)?
+                && probe.is_file(path)?
                 && !boundaries.contains(dir)
             {
                 selected.reserve(std::mem::size_of::<&Path>())?;
@@ -538,7 +540,7 @@ fn select_working(
                 .skip(1)
                 .find(|dir| affected.contains(*dir) || boundaries.contains(dir))
                 .is_some_and(|dir| affected.contains(dir))
-            && is_working_file(root, path)?
+            && probe.is_file(path)?
         {
             selected.insert(path)?;
             if compare_findings {
@@ -781,8 +783,24 @@ fn is_rust_file(path: &Path) -> bool {
     path.extension().is_some_and(|extension| extension == "rs")
 }
 
-fn is_working_file(root: &Path, path: &Path) -> Result<bool, String> {
-    is_working_file_at(&root.join(path))
+// Reuse only the transient joined path, never the filesystem metadata.
+// Every selection check still inspects the current working snapshot.
+struct WorkingFileProbe<'a> {
+    root: &'a Path,
+    scratch: PathBuf,
+}
+
+impl<'a> WorkingFileProbe<'a> {
+    fn new(root: &'a Path) -> Self {
+        Self {
+            root,
+            scratch: PathBuf::new(),
+        }
+    }
+
+    fn is_file(&mut self, path: &Path) -> Result<bool, String> {
+        is_working_file_at(join_path_in(&mut self.scratch, self.root, path))
+    }
 }
 
 fn is_working_file_at(file: &Path) -> Result<bool, String> {
@@ -1662,6 +1680,44 @@ mod tests {
         };
         assert!(bytes.is_empty());
         assert_eq!(bytes.capacity(), 0);
+    }
+
+    #[test]
+    fn working_file_probe_reuses_paths_without_caching_file_state() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let first = Path::new("nested/longer-file.rs");
+        let second = Path::new("short.rs");
+        fs::create_dir(root.join("nested")).unwrap();
+        fs::write(root.join(first), "").unwrap();
+        fs::write(root.join(second), "").unwrap();
+
+        let mut probe = WorkingFileProbe::new(root);
+        assert!(probe.is_file(first).unwrap());
+        assert_eq!(probe.scratch, root.join(first));
+        let pointer = probe.scratch.as_os_str().as_encoded_bytes().as_ptr();
+        assert!(probe.is_file(second).unwrap());
+        assert_eq!(probe.scratch, root.join(second));
+        let reused = probe.scratch.as_os_str().as_encoded_bytes().as_ptr();
+        assert_eq!(reused, pointer);
+        assert!(!probe.is_file(Path::new("missing.rs")).unwrap());
+        assert!(!probe.is_file(Path::new("nested")).unwrap());
+        assert!(probe.is_file(&root.join(first)).unwrap());
+
+        fs::remove_file(root.join(second)).unwrap();
+        assert!(!probe.is_file(second).unwrap());
+        fs::create_dir(root.join(second)).unwrap();
+        assert!(!probe.is_file(second).unwrap());
+        fs::remove_dir(root.join(second)).unwrap();
+        fs::write(root.join(second), "").unwrap();
+        assert!(!probe.is_file(Path::new("short.rs/child.rs")).unwrap());
+        assert!(probe.is_file(second).unwrap());
+        #[cfg(unix)]
+        {
+            fs::remove_file(root.join(second)).unwrap();
+            std::os::unix::fs::symlink(first, root.join(second)).unwrap();
+            assert!(!probe.is_file(second).unwrap());
+        }
     }
 
     #[test]
