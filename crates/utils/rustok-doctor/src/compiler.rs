@@ -499,46 +499,13 @@ fn lint(code: &str, message: &Diagnostic<'_>) -> Option<Lint> {
     })
 }
 
-// The extra byte detects an over-limit physical record but is not part
-// of the retained JSON buffer. Preserve newline framing, including an
-// exact-size unterminated final record followed by EOF.
 fn read_cargo_record(
     input: &mut impl BufRead,
     record: &mut Vec<u8>,
     limit: usize,
 ) -> io::Result<usize> {
     record.clear();
-    loop {
-        let available = match input.fill_buf() {
-            Ok([]) => return Ok(record.len()),
-            Ok(available) => available,
-            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-            Err(error) => return Err(error),
-        };
-        let remaining = limit - record.len();
-        let available = &available[..available.len().min(remaining.saturating_add(1))];
-        let count = available
-            .iter()
-            .position(|&byte| byte == b'\n')
-            .map_or(available.len(), |index| index + 1);
-        let complete = available[count - 1] == b'\n';
-        let retained = count.min(remaining);
-        let needed = record.len() + retained;
-        if needed > record.capacity() {
-            let capacity = needed.max(record.capacity().saturating_mul(2)).min(limit);
-            record
-                .try_reserve_exact(capacity - record.len())
-                .map_err(io::Error::other)?;
-        }
-        record.extend_from_slice(&available[..retained]);
-        input.consume(count);
-        if count > retained {
-            return Ok(record.len() + 1);
-        }
-        if complete {
-            return Ok(record.len());
-        }
-    }
+    crate::discovery::append_bounded_line(input, record, limit)
 }
 
 impl CargoDiagnostics {

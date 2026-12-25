@@ -41,6 +41,51 @@ impl CommandFailure {
     }
 }
 
+// Append one physical line while bounding the total retained buffer.
+// Consume and report a single extra byte on overflow without retaining
+// it. The returned count is relative to this call, not the whole buffer.
+pub(crate) fn append_bounded_line(
+    input: &mut (impl BufRead + ?Sized),
+    record: &mut Vec<u8>,
+    limit: usize,
+) -> io::Result<usize> {
+    let start = record.len();
+    if start > limit {
+        return Err(io::Error::other("line buffer already exceeds byte limit"));
+    }
+    loop {
+        let available = match input.fill_buf() {
+            Ok([]) => return Ok(record.len() - start),
+            Ok(available) => available,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error),
+        };
+        let remaining = limit - record.len();
+        let available = &available[..available.len().min(remaining.saturating_add(1))];
+        let count = available
+            .iter()
+            .position(|&byte| byte == b'\n')
+            .map_or(available.len(), |index| index + 1);
+        let complete = available[count - 1] == b'\n';
+        let retained = count.min(remaining);
+        let needed = record.len() + retained;
+        if needed > record.capacity() {
+            let capacity = needed.max(record.capacity().saturating_mul(2)).min(limit);
+            record
+                .try_reserve_exact(capacity - record.len())
+                .map_err(io::Error::other)?;
+        }
+        record.extend_from_slice(&available[..retained]);
+        input.consume(count);
+        if count > retained {
+            return Ok(record.len() - start + 1);
+        }
+        if complete {
+            return Ok(record.len() - start);
+        }
+    }
+}
+
 fn bounded_command_stream(
     mut input: impl Read,
     label: &str,

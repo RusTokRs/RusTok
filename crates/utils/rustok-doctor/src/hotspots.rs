@@ -1,7 +1,7 @@
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 use std::ffi::OsStr;
-use std::io::{self, BufRead, Read, Write};
+use std::io::{self, BufRead, Write};
 use std::path::Path;
 
 use serde::{Serialize, Serializer};
@@ -58,20 +58,22 @@ fn generated_header(source: &str) -> bool {
 fn measure_source(reader: &mut dyn BufRead, header: &mut Vec<u8>) -> io::Result<(usize, bool)> {
     // The generated-file decision needs the complete lexical header, not
     // a truncated prefix. Bound only this retained portion of the source.
-    let limit = crate::source::MAX_RUST_SOURCE_BYTES;
+    let limit = crate::source::MAX_RUST_SOURCE_BYTES as usize;
     header.clear();
     let mut lines = 0usize;
-    {
-        let mut bounded = (&mut *reader).take(limit + 1);
-        while lines < GENERATED_HEADER_LINES && bounded.read_until(b'\n', header)? != 0 {
-            if header.len() as u64 > limit {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    format!("hotspots generated header exceeds {limit} byte limit"),
-                ));
-            }
-            lines += 1;
+    while lines < GENERATED_HEADER_LINES {
+        let remaining = limit - header.len();
+        let bytes = discovery::append_bounded_line(reader, header, limit)?;
+        if bytes == 0 {
+            break;
         }
+        if bytes > remaining {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("hotspots generated header exceeds {limit} byte limit"),
+            ));
+        }
+        lines += 1;
     }
     let generated = generated_header(std::str::from_utf8(header).map_err(invalid_utf8)?);
     // Reuse ordinary header capacity, but release larger allocations
@@ -498,5 +500,18 @@ mod tests {
                 .to_string()
                 .contains("hotspots generated header exceeds")
         );
+        assert_eq!(header.len(), limit);
+        assert!(header.capacity() <= limit);
+        assert_eq!(cursor.position(), limit as u64 + 1);
+
+        // The twentieth newline completes an exact-size header. A larger
+        // whole file remains admissible and its body is still validated.
+        let mut twenty = "\n".repeat(19);
+        twenty.push_str(&" ".repeat(limit - 20));
+        twenty.push('\n');
+        twenty.push_str("body\n");
+        let measured = measure_source(&mut Cursor::new(twenty.as_bytes()), &mut header);
+        assert_eq!(measured.unwrap(), (21, false));
+        assert_eq!(header.capacity(), 0);
     }
 }
