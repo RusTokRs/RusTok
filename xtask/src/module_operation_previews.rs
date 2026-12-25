@@ -62,6 +62,8 @@ pub(crate) struct ModuleTestPlanPreview {
     pub(crate) version: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) scope: Option<ModuleTestScopePreview>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) unit_case: Option<String>,
     pub(crate) commands: Vec<ModuleCommandPreview>,
 }
 

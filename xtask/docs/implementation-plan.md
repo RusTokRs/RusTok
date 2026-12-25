@@ -107,7 +107,8 @@ not execute them. Resolve two failures before relying on these checks.
   without materialization. The focused Product and mixed-source controls are
   CI [run 51826227187](https://github.com/RusTokRs/RusTok/actions/runs/51826227187)
   passed all six exact regressions and explicit/stock CLI checks; the
-  formatting correction is pending its rerun. See the [profile results](../../docs/modules/module-presets-plan.md#module-interaction-review).
+  formatting correction subsequently passed via the scoped planner CI
+  [run 51827846120](https://github.com/RusTokRs/RusTok/actions/runs/51827846120). See the [profile results](../../docs/modules/module-presets-plan.md#module-interaction-review).
 
 ### Extend the planner
 
@@ -124,7 +125,7 @@ not execute them. Resolve two failures before relying on these checks.
   the resolved Cargo graph, test-specific services, migration execution
   and mounted UI/WASM are still unresolved. The execution path derives
   the same scope before starting commands. The Accounting/Blog focused
-  CLI evidence is pending.
+  CLI evidence passed in [run 51826930769](https://github.com/RusTokRs/RusTok/actions/runs/51826930769), both exact tests and both dry runs. The formatting-only correction is in `405521f136ff14cd577ece5973b5c400b2b818ce`; [rerun 51827846120](https://github.com/RusTokRs/RusTok/actions/runs/51827846120) passed both exact tests, the Accounting/Blog previews and scoped formatting.
 - [ ] Implement explicit profiles in this order. These names describe intended
   coverage, with CLI spelling still open.
 
@@ -135,6 +136,15 @@ not execute them. Resolve two failures before relying on these checks.
 | Database | Create a disposable PostgreSQL database, run the selected migrations and exercise commit, rollback and replay. Verify cleanup on failure. |
 | Browser | Start a selected host with real login and one requested client, Leptos or Next.js. Exercise an allowed and denied action. |
 | Platform | Require explicit full composition and separate CI or maintainer execution. No implicit escalation from a narrower profile. |
+
+The first explicit unit profile uses `--profile unit --case <exact>` and the
+owner's Cargo metadata reviewed-case list. Accounting's in-memory balanced
+and unbalanced postings call the portable checked validator without storage
+or services. The unit plan targets only the selected owner, not the deployable
+owner closure; no UI checks, migration execution or host startup. Default
+Cargo features are still compiled and their resolved graph remains open.
+Unknown, partial, combined integration and stale zero-test selections fail.
+The focused CLI execution evidence is pending.
 
 - [ ] Compare clean and incremental elapsed time, peak memory and package
   counts on the same machine and revision. Inspect [server features](../../apps/server/Cargo.toml),

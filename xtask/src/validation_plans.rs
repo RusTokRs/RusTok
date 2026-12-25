@@ -43,6 +43,7 @@ pub(crate) fn build_module_test_plan(
         slug: preview.slug.clone(),
         version: preview.version.clone(),
         scope: None,
+        unit_case: None,
         commands,
     }
 }
@@ -159,18 +160,7 @@ pub(crate) fn build_module_test_scope(
         let root = path
             .parent()
             .context("Required owner package has no directory")?;
-        let mut migration_sources = Vec::new();
-        for relative in ["src/migrations.rs", "src/migrations/mod.rs"] {
-            let source = root.join(relative);
-            if source.try_exists()? {
-                anyhow::ensure!(
-                    source.is_file(),
-                    "Migration source is not a file: {}",
-                    source.display()
-                );
-                migration_sources.push(source.display().to_string());
-            }
-        }
+        let migration_sources = module_test_migration_sources(root)?;
         owners.push(ModuleTestOwnerPreview {
             slug: slug.clone(),
             crate_name: spec.crate_name.clone(),
@@ -190,34 +180,10 @@ pub(crate) fn build_module_test_scope(
         ))
     });
 
-    let mut cargo_targets = Vec::new();
-    for (role, package, path) in module_test_package_targets(preview) {
-        let cargo = load_toml_value(&path)?;
-        let default = cargo
-            .get("features")
-            .and_then(|features| features.get("default"))
-            .map(|features| {
-                features
-                    .as_array()
-                    .context("Cargo default features must be an array")?
-                    .iter()
-                    .map(|feature| {
-                        feature
-                            .as_str()
-                            .map(str::to_owned)
-                            .context("Cargo default feature must be a string")
-                    })
-                    .collect::<Result<Vec<_>>>()
-            })
-            .transpose()?
-            .unwrap_or_default();
-        cargo_targets.push(ModuleTestCargoTarget {
-            package: package.to_owned(),
-            role: role.to_owned(),
-            manifest_path: path.display().to_string(),
-            declared_default_features: default,
-        });
-    }
+    let cargo_targets = module_test_package_targets(preview)
+        .into_iter()
+        .map(|(role, package, path)| module_test_cargo_target(role, package, &path))
+        .collect::<Result<Vec<_>>>()?;
 
     Ok(ModuleTestScopePreview {
         selected_owners: owners,
@@ -232,6 +198,147 @@ pub(crate) fn build_module_test_scope(
             "executed_migrations",
             "mounted_ui_and_wasm_execution",
         ],
+    })
+}
+
+fn module_test_migration_sources(root: &Path) -> Result<Vec<String>> {
+    let mut migration_sources = Vec::new();
+    for relative in ["src/migrations.rs", "src/migrations/mod.rs"] {
+        let source = root.join(relative);
+        if source.try_exists()? {
+            anyhow::ensure!(
+                source.is_file(),
+                "Migration source is not a file: {}",
+                source.display()
+            );
+            migration_sources.push(source.display().to_string());
+        }
+    }
+    Ok(migration_sources)
+}
+
+fn module_test_cargo_target(
+    role: &str,
+    package: &str,
+    path: &Path,
+) -> Result<ModuleTestCargoTarget> {
+    let cargo = load_toml_value(path)?;
+    let default = cargo
+        .get("features")
+        .and_then(|features| features.get("default"))
+        .map(|features| {
+            features
+                .as_array()
+                .context("Cargo default features must be an array")?
+                .iter()
+                .map(|feature| {
+                    feature
+                        .as_str()
+                        .map(str::to_owned)
+                        .context("Cargo default feature must be a string")
+                })
+                .collect::<Result<Vec<_>>>()
+        })
+        .transpose()?
+        .unwrap_or_default();
+    Ok(ModuleTestCargoTarget {
+        package: package.to_owned(),
+        role: role.to_owned(),
+        manifest_path: path.display().to_string(),
+        declared_default_features: default,
+    })
+}
+
+fn valid_exact_unit_case(case: &str) -> bool {
+    case.contains("::")
+        && case.split("::").all(|segment| {
+            !segment.is_empty()
+                && segment
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+        })
+}
+
+/// Unit selection is deliberately independent of the deployable owner closure.
+/// An exact case must be explicitly reviewed in the selected owner's Cargo metadata.
+pub(crate) fn build_module_unit_test_plan(
+    manifest_path: &Path,
+    slug: &str,
+    spec: &ModuleSpec,
+    workspace: &TomlValue,
+    case: &str,
+) -> Result<ModuleTestPlanPreview> {
+    anyhow::ensure!(
+        valid_exact_unit_case(case),
+        "Unit case must be a fully qualified test name"
+    );
+    let package_path = module_package_manifest_path(manifest_path, spec)
+        .context("Unit profile requires a local path owner")?;
+    let owner = load_module_package_manifest(&package_path)?;
+    let cargo_path = package_path.with_file_name("Cargo.toml");
+    let package = load_resolved_cargo_package(&cargo_path, workspace)?;
+    anyhow::ensure!(
+        owner.module.slug == slug
+            && package.name == spec.crate_name
+            && owner.module.version == package.version,
+        "Unit owner package identity or version mismatch for '{slug}'"
+    );
+    let cargo = load_toml_value(&cargo_path)?;
+    let cases = cargo
+        .get("package")
+        .and_then(|package| package.get("metadata"))
+        .and_then(|metadata| metadata.get("rustok"))
+        .and_then(|rustok| rustok.get("unit-cases"))
+        .and_then(TomlValue::as_array)
+        .with_context(|| format!("Owner '{slug}' has no reviewed unit cases"))?;
+    let mut reviewed = BTreeSet::new();
+    for item in cases {
+        let name = item.as_str().context("Unit case must be a string")?;
+        anyhow::ensure!(
+            valid_exact_unit_case(name) && reviewed.insert(name),
+            "Invalid or duplicated reviewed unit case '{name}'"
+        );
+    }
+    anyhow::ensure!(
+        reviewed.contains(case),
+        "Unit case '{case}' is not reviewed for owner '{slug}'"
+    );
+    let target = module_test_cargo_target("module crate", &package.name, &cargo_path)?;
+    let scope = ModuleTestScopePreview {
+        selected_owners: vec![ModuleTestOwnerPreview {
+            slug: slug.to_owned(),
+            crate_name: package.name.clone(),
+            version: package.version.clone(),
+            migration_sources: module_test_migration_sources(
+                package_path.parent().context("Unit owner has no package directory")?,
+            )?,
+        }],
+        required_edges: Vec::new(),
+        cargo_targets: vec![target],
+        starts_host: false,
+        starts_services: false,
+        explicit_wasm_target: false,
+        unresolved: vec!["resolved_transitive_cargo_packages_and_features"],
+    };
+    Ok(ModuleTestPlanPreview {
+        slug: slug.to_owned(),
+        version: package.version,
+        scope: Some(scope),
+        unit_case: Some(case.to_owned()),
+        commands: vec![ModuleCommandPreview {
+            label: "reviewed exact owner unit case".to_owned(),
+            argv: vec![
+                "cargo".into(),
+                "test".into(),
+                "--locked".into(),
+                "-p".into(),
+                package.name,
+                "--lib".into(),
+                case.to_owned(),
+                "--".into(),
+                "--exact".into(),
+            ],
+        }],
     })
 }
 
@@ -284,6 +391,47 @@ fn package_check_command(label: &str, package: &str) -> ModuleCommandPreview {
 #[cfg(test)]
 mod module_scope_tests {
     use super::*;
+
+    #[test]
+    fn reviewed_accounting_unit_plan_runs_only_exact_owner_case() {
+        let path = workspace_root().join("modules.toml");
+        let manifest = load_manifest_from(&path).unwrap();
+        let workspace = load_workspace_manifest().unwrap();
+        let case = "domain::posting::tests::test_balanced_transaction";
+        let plan = build_module_unit_test_plan(
+            &path,
+            "accounting",
+            &manifest.modules["accounting"],
+            &workspace,
+            case,
+        )
+        .unwrap();
+        assert_eq!(plan.unit_case.as_deref(), Some(case));
+        assert_eq!(plan.commands.len(), 1);
+        assert_eq!(
+            plan.commands[0].argv.join(" "),
+            format!("cargo test --locked -p rustok-accounting --lib {case} -- --exact")
+        );
+        let scope = plan.scope.unwrap();
+        assert_eq!(scope.selected_owners.len(), 1);
+        assert_eq!(scope.cargo_targets.len(), 1);
+        assert!(!scope.starts_host && !scope.starts_services && !scope.explicit_wasm_target);
+        for unreviewed in [
+            "test_balanced_transaction",
+            "domain::posting::tests::missing_case",
+        ] {
+            assert!(
+                build_module_unit_test_plan(
+                    &path,
+                    "accounting",
+                    &manifest.modules["accounting"],
+                    &workspace,
+                    unreviewed,
+                )
+                .is_err()
+            );
+        }
+    }
 
     #[test]
     fn isolated_blog_scope_refuses_missing_selected_owner_before_commands() {

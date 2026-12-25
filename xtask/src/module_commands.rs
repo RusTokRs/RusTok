@@ -1,7 +1,7 @@
 use super::*;
 use crate::manifest_validation::module_validate_command;
 
-const MODULE_TEST_USAGE: &str = "cargo xtask module test <slug> [--test <target>] [--dry-run]";
+const MODULE_TEST_USAGE: &str = "cargo xtask module test <slug> [--test <target> | --profile unit --case <exact-case>] [--dry-run]";
 
 pub(crate) fn module_command(args: &[String]) -> Result<()> {
     if args.is_empty() {
@@ -129,10 +129,26 @@ pub(crate) fn module_test_command(args: &[String]) -> Result<()> {
     );
     let mut dry_run = false;
     let mut integration_test = None;
+    let mut unit_profile = false;
+    let mut unit_case = None;
     let mut options = options.iter().map(String::as_str);
     while let Some(option) = options.next() {
         match option {
             "--dry-run" if !dry_run => dry_run = true,
+            "--profile" if !unit_profile => {
+                anyhow::ensure!(
+                    options.next() == Some("unit"),
+                    "Only the unit profile is available"
+                );
+                unit_profile = true;
+            }
+            "--case" if unit_case.is_none() => {
+                unit_case = Some(
+                    options
+                        .next()
+                        .context("--case requires an exact library test name")?,
+                );
+            }
             "--test" if integration_test.is_none() => {
                 integration_test = Some(
                     options
@@ -144,6 +160,10 @@ pub(crate) fn module_test_command(args: &[String]) -> Result<()> {
             _ => anyhow::bail!("Usage: {MODULE_TEST_USAGE}"),
         }
     }
+    anyhow::ensure!(
+        unit_profile == unit_case.is_some() && !(unit_profile && integration_test.is_some()),
+        "Use --profile unit with exactly one --case and without --test"
+    );
     let manifest_path = manifest_path();
     let manifest = load_manifest_from(&manifest_path)?;
     let workspace_manifest = load_workspace_manifest()?;
@@ -151,13 +171,18 @@ pub(crate) fn module_test_command(args: &[String]) -> Result<()> {
         .modules
         .get(slug.as_str())
         .with_context(|| format!("Unknown module slug '{slug}'"))?;
-    let preview = build_module_publish_preview(&manifest_path, slug, spec, &workspace_manifest)?;
-    let mut plan = build_module_test_plan(&preview, integration_test);
-    plan.scope = Some(build_module_test_scope(
-        &manifest_path,
-        &manifest,
-        &preview,
-    )?);
+    let plan = if let Some(case) = unit_case {
+        build_module_unit_test_plan(&manifest_path, slug, spec, &workspace_manifest, case)?
+    } else {
+        let preview = build_module_publish_preview(&manifest_path, slug, spec, &workspace_manifest)?;
+        let mut plan = build_module_test_plan(&preview, integration_test);
+        plan.scope = Some(build_module_test_scope(
+            &manifest_path,
+            &manifest,
+            &preview,
+        )?);
+        plan
+    };
 
     if dry_run {
         let payload = serde_json::to_string_pretty(&plan)?;
@@ -167,11 +192,15 @@ pub(crate) fn module_test_command(args: &[String]) -> Result<()> {
 
     println!(
         "Running local checks and tests for {slug} v{}...",
-        preview.version
+        plan.version
     );
     for command in &plan.commands {
         println!("  > {}", command.argv.join(" "));
-        run_command(command)?;
+        if let Some(case) = &plan.unit_case {
+            run_exact_unit_case(command, case)?;
+        } else {
+            run_command(command)?;
+        }
     }
 
     Ok(())
