@@ -7,7 +7,7 @@ use std::{
 use async_trait::async_trait;
 use chrono::Utc;
 use rustok_api::{PortActor, PortContext, PortError, TenantLocale};
-use rustok_tenant::{
+use rustok_tenant_ports::{
     TenantLocalePolicyEntry, TenantLocalePolicyPort, TenantLocalePolicyProjection,
 };
 use rustok_translation::{

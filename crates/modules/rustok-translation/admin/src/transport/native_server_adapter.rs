@@ -68,7 +68,7 @@ async fn execute_with_runtime(
     use std::sync::Arc;
 
     use rustok_core::events::TransactionalEventBus;
-    use rustok_tenant::{TenantLocalePolicyPort, TenantService};
+    use rustok_tenant_ports::TenantLocalePolicyPort;
     use rustok_translation_targets::TranslationTargetRegistry;
 
     if auth.tenant_id != tenant.id || request.tenant_id != tenant.id {
@@ -86,7 +86,7 @@ async fn execute_with_runtime(
         .ok_or_else(|| ServerFnError::new("Translation runtime is unavailable"))?;
     let tenant_locale_policies = runtime
         .shared_get::<Arc<dyn TenantLocalePolicyPort>>()
-        .unwrap_or_else(|| Arc::new(TenantService::new(database.clone())));
+        .ok_or_else(|| ServerFnError::new("Tenant locale policy provider is unavailable"))?;
     let storage = runtime.shared_get::<rustok_storage::StorageRuntime>();
     let mut context = port_context(auth, request, operation.idempotency_key())?;
     if matches!(
@@ -162,7 +162,7 @@ fn port_context(
 struct TranslationNativeDependencies {
     database: sea_orm::DatabaseConnection,
     providers: std::sync::Arc<rustok_translation_targets::TranslationTargetRegistry>,
-    tenant_locale_policies: std::sync::Arc<dyn rustok_tenant::TenantLocalePolicyPort>,
+    tenant_locale_policies: std::sync::Arc<dyn rustok_tenant_ports::TenantLocalePolicyPort>,
     event_bus: rustok_core::events::TransactionalEventBus,
     machine_port: Option<std::sync::Arc<dyn rustok_translation::MachineTranslationPort>>,
     storage: Option<rustok_storage::StorageRuntime>,
@@ -1999,7 +1999,7 @@ mod tests {
     };
     use rustok_outbox::{OutboxTransport, SysEventsMigration, TransactionalEventBus};
     use rustok_storage::{LocalStorageConfig, StorageRuntime};
-    use rustok_tenant::{
+    use rustok_tenant_ports::{
         TenantLocalePolicyEntry, TenantLocalePolicyPort, TenantLocalePolicyProjection,
     };
     use rustok_translation::{
@@ -4336,6 +4336,27 @@ mod tests {
             unavailable
                 .to_string()
                 .contains("Translation runtime is unavailable")
+        );
+
+        let without_locale_provider = HostRuntimeContext::new(runtime.db_clone())
+            .with_shared_value(
+                runtime
+                    .shared_get::<TransactionalEventBus>()
+                    .expect("event bus"),
+            );
+        let unavailable = execute_with_runtime(
+            TranslationAdminOperation::ReadPolicy,
+            &auth,
+            &tenant,
+            &request,
+            &without_locale_provider,
+        )
+        .await
+        .expect_err("missing selected Tenant locale provider must fail");
+        assert!(
+            unavailable
+                .to_string()
+                .contains("Tenant locale policy provider is unavailable")
         );
     }
 }

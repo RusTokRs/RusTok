@@ -777,7 +777,7 @@ counting and paging. Include a missing eligible row in the comparison.
 | [`iggy_connector`](../../crates/modules/rustok-iggy-connector/docs/implementation-plan.md) | [`MessageSubscriber`](../../crates/modules/rustok-iggy-connector/src/lib.rs) | — | — | No package | Review | Reject an acknowledgement outside its stream, topic or partition. |
 | [`tenant`](../../crates/modules/rustok-tenant/docs/implementation-plan.md) [ports](../../crates/modules/rustok-tenant/ports/Cargo.toml) | [`TenantStorefrontReadBinding`](../../crates/modules/rustok-tenant/ports/src/lib.rs) | — | — | Pass | Partial | Portable admission and locale-policy contract; strict layout passes. Commerce consumes the selected pair, validates exact tenant and revisioned locale policy and bounds both waits. Strict FBA and 54 Tenant owner tests passed; scoped selected Commerce and PostgreSQL evidence recorded. |
 | [`rbac`](../../crates/modules/rustok-rbac/docs/implementation-plan.md) [ports](../../crates/modules/rustok-rbac/ports/Cargo.toml) | [`PersistedUserAuthorityReader`](../../crates/libs/rustok-api/src/tenant_rbac.rs) | — | — | Pass | Queued | Revoke a grant between AI admission and persistence. Verify zero owner writes. |
-| [`translation`](../../crates/modules/rustok-translation/docs/implementation-plan.md) | [`MachineTranslationPort`](../../crates/modules/rustok-translation/src/machine.rs) | — | **R** tenant | No package | Review | Disable the provider and preserve human translations and owner approval. |
+| [`translation`](../../crates/modules/rustok-translation/docs/implementation-plan.md) | [`MachineTranslationPort`](../../crates/modules/rustok-translation/src/machine.rs) | — | **P** tenant | No package | Partial | [Selected Tenant locale contract](../../crates/modules/rustok-translation/docs/implementation-plan.md#selected-tenant-locale-contract-cutover-pass-1-2026-12-25): both transports require the host binding; locked Cargo trees, two GraphQL regressions, one native Admin SSR regression, Tenant FBA and refreshed graph pass; unrelated admin UI/public-error source guards remain open. Disable the machine provider and preserve human translations and owner approval separately. |
 
 #### Stock Optional
 
@@ -1027,7 +1027,11 @@ Messenger, Pages, Product, SEO, Social Graph and Security). Counts exclude
 dev dependencies and include optional normal/build declarations; they are
 not evidence that a feature is active or a declaration is an illicit bypass.
 The actual operations, migration-only exceptions and composition roots must
-be classified separately with selected features.
+be classified separately with selected features. After the selected Automation → Tenant and
+Translation → Tenant cutovers, the same locked metadata counting algorithm
+(excluding each owner's own port package and dev dependencies) reports 91
+portable foreign-owner pairs and 31 runtime pairs from 14 owners. The remaining
+pairs are still declarations to classify, not 31 proven runtime violations.
 
 This is preliminary discovery, not completion of the first-pass guarantees
 or mandatory second-round owner review. Source registry/host dynamic
