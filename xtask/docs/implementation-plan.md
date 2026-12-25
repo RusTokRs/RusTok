@@ -80,7 +80,7 @@ not execute them. Resolve two failures before relying on these checks.
   on `0b3305a571c090b761e1dc4a5b8756f847017248` passed all three exact
   regressions and scoped xtask formatting. The same metadata CI also passed
   `validate-manifest`. This does not establish build or runtime acceptance.
-- [ ] Exercise [module semantics](../src/module_semantics.rs) with each
+- [x] Exercise [module semantics](../src/module_semantics.rs) with each
   checked-in project manifest. [Manifest loading](../src/manifest_io.rs)
   defaults to stock. The inventory also reads browser-smoke, Digital Case,
   runtime-local and the example. Include Content and Marketplace. Check
@@ -97,8 +97,10 @@ not execute them. Resolve two failures before relying on these checks.
   `cargo xtask validate-manifest --manifest modules.local.toml` now checks
   only the explicitly named project's graph, local package semantics and
   provider versions; the default inventory still ignores local overrides.
-  The [focused CI](../../../.github/workflows/xtask-inventory.yml) local
-  override control is pending. See the [profile results](../../docs/modules/module-presets-plan.md#module-interaction-review).
+  [Run 51822828333](https://github.com/RusTokRs/RusTok/actions/runs/51822828333)
+  on `06a3b0dcf6c80fd50dad4723e3d673e4d4a0f063` passed all four exact
+  tests, explicit valid/invalid local override controls, the default stock
+  validation with an invalid ignored override, and scoped xtask formatting. See the [profile results](../../docs/modules/module-presets-plan.md#module-interaction-review).
 
 ### Extend the planner
 
