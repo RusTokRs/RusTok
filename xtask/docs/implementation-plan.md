@@ -148,7 +148,8 @@ Unknown, partial, combined integration and stale zero-test selections fail.
 passed four exact xtask tests, the original Accounting/Blog previews,
 unknown/mixed/implicit rejection controls, and both named Accounting unit
 cases through the actual CLI (one passed each, 39 filtered out). Only
-scoped formatting failed; the format-only correction is pending rerun.
+scoped formatting failed; the [format-only rerun 51829310998](https://github.com/RusTokRs/RusTok/actions/runs/51829310998)
+passed all exact tests, previews, CLI cases and scoped formatting.
 
 The first explicit Integration profile accepts a separate reviewed owner
 case with a named transport, fixture database, migration owner, provider
@@ -157,7 +158,12 @@ case uses in-memory SQLite, owner migrations, one tenant and injected
 principal/policy fixtures. The profile refuses unsupported databases,
 external services and migration owners before execution, and refuses
 a transport case in the Unit profile. It does not mount a platform host
-or prove production authentication. Exact CLI evidence is pending.
+or prove production authentication. [Run 51829632445](https://github.com/RusTokRs/RusTok/actions/runs/51829632445)
+passed all five exact xtask regressions, both original previews, both Unit
+cases, the mounted Integration case (one passed, 39 filtered out), and the
+explicit profile/fixture refusal controls. Only scoped formatting failed;
+the format-only correction `6e8d73afc31b74c15e27c5e431d8546bf0edf9b3`
+is pending rerun.
 
 - [ ] Compare clean and incremental elapsed time, peak memory and package
   counts on the same machine and revision. Inspect [server features](../../apps/server/Cargo.toml),
