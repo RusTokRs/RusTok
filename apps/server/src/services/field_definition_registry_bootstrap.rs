@@ -470,6 +470,7 @@ mod tests {
                         validation: None,
                         position: None,
                         is_active: Some(false),
+                        verify_existing_values: false,
                     },
                 )
                 .await;

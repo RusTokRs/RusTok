@@ -122,13 +122,12 @@ impl ArtifactChannelAuthority {
         {
             return Err(denied());
         }
-        if let Some(detail) = decision.detail {
-            if detail.channel.tenant_id != tenant_id
+        if let Some(detail) = decision.detail
+            && (detail.channel.tenant_id != tenant_id
                 || detail.channel.id.is_nil()
-                || !detail.channel.is_active
-            {
-                return Err(denied());
-            }
+                || !detail.channel.is_active)
+        {
+            return Err(denied());
         }
         Ok(Some(Self {
             tenant_id,
