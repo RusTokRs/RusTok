@@ -1039,7 +1039,7 @@ run is recorded above; this is the combined exact-head execution.
   infrastructure. Clean upgrades retain rows, dirty upgrades refuse without
   rewriting data. PostgreSQL composite FKs and SQLite equivalent guards plus
   entity relation parity prevent mismatched identity while retaining cascades.
-- [ ] Verify the exact Forum child/relation/core targets and both Taxonomy
+- [x] Verify the exact Forum child/relation/core targets and both Taxonomy
   minimal localized-schema upgrade contracts (SQLite and disposable PostgreSQL)
   in CI; the Forum target uses the full owner schema.
   Record exact-head execution counts and failures. Other legacy fixtures and
@@ -1051,7 +1051,29 @@ require reviewed data reconciliation if an installation already has mismatches.
 Base `54379420f356d9d198fe27ced79be3e49314115f`: pinned rustfmt, locked
 metadata (31 direct dev-only consumers), architecture dependency guard,
 diff checks, Forum baseline source validation, 21 routing tests and
-workflow YAML/shell syntax passed. Rust execution is pending CI.
+workflow YAML/shell syntax passed. Exact [run 51708410762](https://github.com/RusTokRs/RusTok/actions/runs/51708410762)
+on `6bb8ef911c6f3bae92e0baaf8624a7e17733bdc6` passed all five filtered
+invocations (each 1 passed, 0 failed, 0 ignored):
+
+| Target | Filtered out | Runtime |
+| --- | ---: | ---: |
+| Forum tenant-child FK contract | 0 | 0.47 s |
+| Forum tenant-relation contract | 0 | 0.48 s |
+| Taxonomy localized tenant upgrade on SQLite | 1 | 0.00 s |
+| Taxonomy localized tenant upgrade on disposable PostgreSQL | 1 | 0.16 s |
+| Forum core tenant-integrity contract (full owner schema) | 0 | 0.59 s |
+
+The strict storage rejection and positive-row controls, dirty/clean upgrade,
+retained data, referenced-term identity guard and deletion cascade witnesses
+passed. Checkout, rustfmt and disposable PostgreSQL lifecycle succeeded;
+eight unrelated jobs were skipped. Automatically triggered
+[Taxonomy lookup](https://github.com/RusTokRs/RusTok/actions/runs/51708410870),
+[ownership boundary](https://github.com/RusTokRs/RusTok/actions/runs/51708410804),
+[formatting](https://github.com/RusTokRs/RusTok/actions/runs/51708411001), and
+[workflow quality](https://github.com/RusTokRs/RusTok/actions/runs/51708410846)
+jobs also passed. [Taxonomy source evidence](https://github.com/RusTokRs/RusTok/actions/runs/51708410810)
+passed its source job; its separate PostgreSQL runtime/gate jobs were skipped.
+These results do not certify a full workspace or production deployment.
 
 ## Verification
 
