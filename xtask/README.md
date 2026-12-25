@@ -339,19 +339,21 @@ and run `cargo test -p rustok-knowledge-base --test record
 lifecycle::postgres_localized_publication_reaches_search -- --ignored --exact`. The test
 creates and drops its private database.
 
-For the generated native admin GraphQL contract only, run
+For the generated native admin and public GraphQL contracts only, run
 `cargo xtask module verify-scaffold --generated-api-tests-only`. This creates a
 disposable generated owner, resolves the selected test dependency graph and
-executes only its named `record` integration case with `graphql` enabled.
+executes only two named `record` GraphQL integration cases with `graphql` enabled.
 The fixture uses in-memory SQLite, two tenant identities, module settings and
 an explicit transactional Outbox writer. It checks the typed response,
 denial, cross-tenant reads and writes, revision-CAS replay rejection and
-persisted effects, then changes the disposable response title mapping and
-requires the same test to fail at the expected assertion. No server, UI host
+persisted effects. The public case checks active Channel identity and host
+effective module policy independently, including absent and mismatched
+providers. The matrix then changes the disposable response title mapping and
+requires the admin case to fail at the expected assertion. No server, UI host
 or external service is needed. This is native schema execution with supplied
 authority, not HTTP authentication middleware or FBA receipt replay evidence.
 Append `--dry-run` to print the fixture, provider and service requirements,
-dependency-graph command, named positive test and expected negative assertion
+dependency-graph command, named positive tests and expected negative assertion
 without creating a disposable checkout or building the generated packages.
 
 To verify the generated, embedded Index browse profile separately, set

@@ -72,7 +72,7 @@ async fn enable_module(db: &DatabaseConnection, tenant_id: Uuid) {
             Expr::value(tenant_id),
             Expr::value("__SLUG__"),
             Expr::value(true),
-            Expr::value(json!({ "__PAGE_SIZE_KEY__": 1 })),
+            Expr::value(json!({ "__PAGE_SIZE_KEY__": 1, "__PUBLIC_DISCOVERY_KEY__": true })),
         ])
         .to_owned();
     db.execute_raw(db.get_database_backend().build(&row))
@@ -334,4 +334,167 @@ pub(super) async fn assert_graphql_contract(db: DatabaseConnection, tenant: Uuid
     let result: Page = success(schema.execute(filtered()).await, LIST_PATH);
     assert_eq!(result.total, 0);
     assert!(result.items.is_empty());
+}
+
+#[tokio::test]
+async fn public_graphql_requires_active_channel_and_effective_policy() {
+    use super::search::{FixtureChannel, PUBLIC_CHANNEL, fixture_policy};
+    use rustok_api::{
+        RequestContext,
+        module_policy::{
+            ModuleEffectivePolicyReader, ModuleEffectivePolicyReaderError,
+            ModuleEffectivePolicyView, SharedModuleEffectivePolicyReader,
+        },
+    };
+    use rustok_channel_ports::ActiveChannelSelectionPort;
+    use std::sync::Arc;
+
+    struct DeniedPolicy;
+    #[async_trait::async_trait]
+    impl ModuleEffectivePolicyReader for DeniedPolicy {
+        async fn resolve(
+            &self,
+            _: Uuid,
+        ) -> Result<ModuleEffectivePolicyView, ModuleEffectivePolicyReaderError> {
+            Ok(ModuleEffectivePolicyView {
+                policy_revision: "denied".into(),
+                decisions: vec![],
+            })
+        }
+    }
+
+    #[derive(Debug, Deserialize, PartialEq, Eq)]
+    #[serde(deny_unknown_fields)]
+    struct PublicRecord {
+        id: Uuid,
+        title: String,
+    }
+
+    const PATH: &str = "/storefront__MODULE_STEM__Record";
+    let db = rustok_test_utils::db::setup_test_db().await;
+    let (tenant, foreign) = seed(&db).await;
+    let admin = setup(&db, tenant).await;
+    enable_module(&db, foreign).await;
+    let manager = auth(tenant, Action::Manage);
+    let created: Record = success(
+        admin
+            .execute(
+                request(
+                    "__MODULE_STEM__CreateAdminRecord",
+                    tenant,
+                    Some(manager.clone()),
+                )
+                .variables(Variables::from_json(
+                    json!({"input": {"locale": "en", "title": "Published"}}),
+                )),
+            )
+            .await,
+        "/__MODULE_FIELD__CreateAdminRecord",
+    );
+    let _: Record = success(
+        admin.execute(request("__MODULE_STEM__SetAdminRecordPublication", tenant, Some(manager))
+            .variables(Variables::from_json(json!({"id": created.id, "expectedRevision": "1", "locale": "en", "published": true})))).await,
+        "/__MODULE_FIELD__SetAdminRecordPublication",
+    );
+
+    let settings = DatabaseStaticModuleSettingsReader::shared(db.clone());
+    let channel: Arc<dyn ActiveChannelSelectionPort> =
+        Arc::new(FixtureChannel(vec![(tenant, PUBLIC_CHANNEL)]));
+    let host = HostRuntimeContext::new(db.clone())
+        .with_shared_value(settings.clone())
+        .with_shared_value(channel);
+    let schema = |host: HostRuntimeContext| {
+        Schema::build(
+            __MODULE_STEM__Query::default(),
+            __MODULE_STEM__AdminMutation,
+            EmptySubscription,
+        )
+        .data(db.clone())
+        .data(attach_schema_data(&GraphqlRuntimeInputs::new(host)).unwrap())
+        .finish()
+    };
+    let allowed = schema(
+        host.clone()
+            .with_shared_value(fixture_policy(settings.clone())),
+    );
+    let public = |tenant: Uuid, channel_id: Option<Uuid>, slug: Option<&str>| {
+        Request::new(include_str!(
+            "../../contracts/graphql/storefront_record.graphql"
+        ))
+        .variables(Variables::from_json(
+            json!({"id": created.id, "locale": "en"}),
+        ))
+        .data(TenantContext {
+            id: tenant,
+            name: "Fixture".into(),
+            slug: tenant.to_string(),
+            domain: None,
+            settings: json!({}),
+            default_locale: "en".into(),
+            is_active: true,
+        })
+        .data(RequestContext {
+            tenant_id: tenant,
+            user_id: None,
+            channel_id,
+            channel_slug: slug.map(str::to_owned),
+            channel_resolution_source: None,
+            locale: "en".into(),
+            correlation_id: Uuid::new_v4().to_string(),
+        })
+    };
+    let record: PublicRecord = success(
+        allowed
+            .execute(public(tenant, Some(PUBLIC_CHANNEL), Some("main")))
+            .await,
+        PATH,
+    );
+    assert_eq!(
+        record,
+        PublicRecord {
+            id: created.id,
+            title: "Published".into()
+        }
+    );
+
+    for req in [
+        public(tenant, Some(PUBLIC_CHANNEL), Some("wrong")),
+        public(tenant, Some(Uuid::new_v4()), Some("main")),
+        public(tenant, Some(PUBLIC_CHANNEL), None),
+        public(foreign, Some(PUBLIC_CHANNEL), Some("main")),
+    ] {
+        let envelope = serde_json::to_value(allowed.execute(req).await).unwrap();
+        GraphqlCheck::new(PATH, &envelope)
+            .unwrap()
+            .assert_no_errors()
+            .unwrap()
+            .data_null(PATH)
+            .unwrap();
+    }
+    let denied = schema(
+        host.clone()
+            .with_shared_value(SharedModuleEffectivePolicyReader(Arc::new(DeniedPolicy))),
+    );
+    let envelope = serde_json::to_value(
+        denied
+            .execute(public(tenant, Some(PUBLIC_CHANNEL), Some("main")))
+            .await,
+    )
+    .unwrap();
+    GraphqlCheck::new(PATH, &envelope)
+        .unwrap()
+        .assert_no_errors()
+        .unwrap()
+        .data_null(PATH)
+        .unwrap();
+    let missing = schema(host)
+        .execute(public(tenant, Some(PUBLIC_CHANNEL), Some("main")))
+        .await;
+    let envelope = serde_json::to_value(missing).unwrap();
+    let check = GraphqlCheck::new(PATH, &envelope).unwrap();
+    check.assert_error_count(1).unwrap();
+    check
+        .error_path(0, &[json!("storefront__MODULE_STEM__Record")])
+        .unwrap();
+    check.data_null(PATH).unwrap();
 }

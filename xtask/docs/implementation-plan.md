@@ -115,10 +115,15 @@ Native admin GraphQL increment: the generated migrated record test adopts
 `GraphqlCheck` with independent, typed response shapes and verifies denied and
 foreign writes, stale-revision replay rejection, unchanged record/outbox
 effects and publication. The dedicated `--generated-api-tests-only` matrix
-runs that named SQLite case unchanged, excludes the platform host graph and
+runs the named admin and public SQLite cases unchanged, excludes the platform host graph and
 requires a deliberate disposable response regression to fail at its title
 assertion. Its non-mutating `--dry-run` previews the same named commands,
 explicit fixtures, providers and lack of external services before execution.
+The first generated-owner build exposed the retired Channel module-admission
+port in the native public reader and fixtures. Follow the current Channel
+active identity selection contract plus the host's effective module policy
+and owner discovery settings; do not recreate the retired Channel module
+binding. The fixture-local policy is explicit and is not host policy evidence.
 This is not mounted HTTP, FBA receipt replay or PostgreSQL evidence; those
 gates remain open. Record execution results separately.
 

@@ -3,11 +3,12 @@ use std::{sync::Arc, time::Duration};
 use rustok_api::{
     HostRuntimeContext, PortActor, PortContext, PortError, PortErrorKind, RequestContext,
     SharedStaticModuleSettingsReader, TenantContext,
+    module_policy::SharedModuleEffectivePolicyReader,
 };
 use rustok_cache_ports::public_record::SharedPublicRecordCachePort;
 use rustok_channel_ports::{
-    CHANNEL_PUBLIC_MODULE_READ_CLAIM, ChannelPublicModuleReadPort, ChannelPublicModuleSelector,
-    ReadChannelPublicModule,
+    ActiveChannelSelectionPort, CHANNEL_ACTIVE_SELECTION_CLAIM, ChannelSelection,
+    resolve_verified_active_selection,
 };
 use rustok_index_ports::{
     EntityName, LocaleKey, ModuleName, SchemaRef, SchemaVersion,
@@ -30,7 +31,8 @@ const USE_HOST_CACHE: bool = __PUBLIC_CACHE_ENABLED__;
 pub struct PublicRecordReader {
     runtime: HostRuntimeContext,
     settings: SharedStaticModuleSettingsReader,
-    channel: Option<Arc<dyn ChannelPublicModuleReadPort>>,
+    channel: Option<Arc<dyn ActiveChannelSelectionPort>>,
+    policy: Option<SharedModuleEffectivePolicyReader>,
     index: Option<SharedPublicLocalizedBrowsePort>,
     search: Option<SharedPublicRankedSearchPort>,
     cache: Option<SharedPublicRecordCachePort>,
@@ -44,7 +46,10 @@ impl PublicRecordReader {
         Self {
             runtime: runtime.clone(),
             settings,
-            channel: runtime.shared_get(),
+            channel: runtime
+                .shared_get::<Option<Arc<dyn ActiveChannelSelectionPort>>>()
+                .unwrap_or_else(|| runtime.shared_get()),
+            policy: runtime.shared_get(),
             index: runtime.shared_get(),
             search: runtime.shared_get(),
             cache: if USE_HOST_CACHE {
@@ -217,10 +222,27 @@ impl PublicRecordReader {
                 "Invalid public request authority",
             ));
         }
-        let Some(channel_id) = request.channel_id else {
+        let (Some(channel_id), Some(channel_slug)) =
+            (request.channel_id, request.channel_slug.as_deref())
+        else {
             return Ok(false);
         };
-        if !self.channel_allowed(request, channel_id).await? {
+        let policy = self.policy.as_ref().ok_or_else(unavailable)?;
+        let view = tokio::time::timeout(Duration::from_secs(2), policy.0.resolve(tenant.id))
+            .await
+            .map_err(|_| unavailable())?
+            .map_err(operation_error)?;
+        if !view
+            .decisions
+            .iter()
+            .any(|decision| decision.module_slug == MODULE && decision.enabled)
+        {
+            return Ok(false);
+        }
+        if !self
+            .channel_allowed(request, channel_id, channel_slug)
+            .await?
+        {
             return Ok(false);
         }
         resolve_public_discovery(Some(&self.settings), tenant.id)
@@ -232,6 +254,7 @@ impl PublicRecordReader {
         &self,
         request: &RequestContext,
         channel_id: Uuid,
+        channel_slug: &str,
     ) -> Result<bool, PortError> {
         let port = self.channel.as_ref().ok_or_else(unavailable)?;
         let context = PortContext::new(
@@ -240,21 +263,33 @@ impl PublicRecordReader {
             request.locale.clone(),
             request.correlation_id.clone(),
         )
-        .with_claim(CHANNEL_PUBLIC_MODULE_READ_CLAIM)
+        .with_claim(CHANNEL_ACTIVE_SELECTION_CLAIM)
         .with_deadline(Duration::from_secs(2));
 
-        match port
-            .is_public_module_available(
+        match tokio::time::timeout(
+            Duration::from_secs(2),
+            resolve_verified_active_selection(
+                port.as_ref(),
                 context,
-                ReadChannelPublicModule {
-                    channel: ChannelPublicModuleSelector::Id(channel_id),
-                    module_slug: MODULE.into(),
+                request.tenant_id,
+                ChannelSelection::IdAndSlug {
+                    id: channel_id,
+                    slug: channel_slug.into(),
                 },
-            )
-            .await
+            ),
+        )
+        .await
+        .map_err(|_| unavailable())?
         {
-            Ok(allowed) => Ok(allowed),
-            Err(error) if error.kind == PortErrorKind::NotFound => Ok(false),
+            Ok(_) => Ok(true),
+            Err(error)
+                if matches!(
+                    error.kind,
+                    PortErrorKind::NotFound | PortErrorKind::Validation
+                ) =>
+            {
+                Ok(false)
+            }
             Err(error) => Err(operation_error(error)),
         }
     }

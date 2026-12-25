@@ -72,11 +72,11 @@ pub(crate) fn render_backend(
     };
     let (graphql_dependency, graphql_feature) = if opts.has_record_graphql() {
         (
-            "async-graphql = { workspace = true, optional = true }\nrustok-channel-ports = { workspace = true, optional = true }\nrustok-index-ports = { workspace = true, optional = true }\n",
+            "async-graphql = { workspace = true, optional = true }\nrustok-channel-ports = { workspace = true, optional = true }\nrustok-index-ports = { workspace = true, optional = true }\ntokio = { workspace = true, optional = true }\n",
             if opts.admin_resource.is_some() {
-                "admin = [\"rustok-api/server\"]\nstorefront = [\"rustok-api/server\", \"dep:rustok-channel-ports\", \"dep:rustok-index-ports\"]\ngraphql = [\"dep:async-graphql\", \"storefront\", \"admin\"]\n"
+                "admin = [\"rustok-api/server\"]\nstorefront = [\"rustok-api/server\", \"dep:rustok-channel-ports\", \"dep:rustok-index-ports\", \"dep:tokio\"]\ngraphql = [\"dep:async-graphql\", \"storefront\", \"admin\"]\n"
             } else {
-                "storefront = [\"rustok-api/server\", \"dep:rustok-channel-ports\", \"dep:rustok-index-ports\"]\ngraphql = [\"dep:async-graphql\", \"storefront\"]\n"
+                "storefront = [\"rustok-api/server\", \"dep:rustok-channel-ports\", \"dep:rustok-index-ports\", \"dep:tokio\"]\ngraphql = [\"dep:async-graphql\", \"storefront\"]\n"
             },
         )
     } else if opts.has_fba_public_graphql() {
@@ -1039,6 +1039,10 @@ mod tests {
         assert!(file("src/lib.rs").contains("#[cfg(feature = \"graphql\")]"));
         assert!(file("src/module.rs").contains("Permission::new(Resource::Posts, Action::List)"));
         let test = file("tests/record/graphql.rs");
+        let public = file("src/services/record/public_list.rs");
+        assert!(public.contains("resolve_verified_active_selection"));
+        assert!(public.contains("SharedModuleEffectivePolicyReader"));
+        assert!(!public.contains("ChannelPublicModuleReadPort"));
         assert!(test.contains("rustok_test_utils::response::GraphqlCheck"));
         assert!(test.contains("generated create response title"));
         assert!(test.contains("data_missing(path)"));

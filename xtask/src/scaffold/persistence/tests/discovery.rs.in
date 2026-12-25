@@ -72,7 +72,7 @@ pub(super) async fn assert_public_discovery_policy(
             .register_runtime_extensions(&mut extensions)
             .unwrap();
         extensions.insert(settings);
-        Some(SearchFixture::after_migrations(db, &extensions))
+        Some(SearchFixture::after_migrations(db, &extensions, tenant))
     } else {
         None
     };
@@ -211,16 +211,17 @@ async fn assert_storefront_cache(db: &DatabaseConnection, tenant_id: Uuid, id: U
     use __OWNER__::{PublicRecordReader, graphql::{__MODULE_STEM__Query, attach_schema_data}};
     use async_graphql::{EmptyMutation, EmptySubscription, Schema};
     use rustok_api::{HostRuntimeContext, RequestContext, TenantContext, graphql::GraphqlRuntimeInputs};
-    use rustok_channel_ports::ChannelPublicModuleReadPort;
+    use rustok_channel_ports::ActiveChannelSelectionPort;
     use std::sync::Arc;
 
-    use super::search::{FixtureChannel, PUBLIC_CHANNEL};
+    use super::search::{FixtureChannel, PUBLIC_CHANNEL, fixture_policy};
 
-    let channel: Arc<dyn ChannelPublicModuleReadPort> = Arc::new(FixtureChannel);
+    let channel: Arc<dyn ActiveChannelSelectionPort> = Arc::new(FixtureChannel(vec![(tenant_id, PUBLIC_CHANNEL)]));
     let (cache, cache_backend) = super::fixtures::public_cache("scaffold-route-test").await;
     let settings = DatabaseStaticModuleSettingsReader::shared(db.clone());
     let host = HostRuntimeContext::new(db.clone())
         .with_shared_value(settings.clone())
+        .with_shared_value(fixture_policy(settings.clone()))
         .with_shared_value(channel)
         .with_shared_value(cache);
     let tenant = TenantContext {
@@ -232,7 +233,8 @@ async fn assert_storefront_cache(db: &DatabaseConnection, tenant_id: Uuid, id: U
         channel_resolution_source: None, locale: "en".into(), correlation_id: Uuid::new_v4().to_string(),
     };
     let without_cache = HostRuntimeContext::new(db.clone())
-        .with_shared_value(host.shared_get::<Arc<dyn ChannelPublicModuleReadPort>>().unwrap());
+        .with_shared_value(fixture_policy(settings.clone()))
+        .with_shared_value(host.shared_get::<Arc<dyn ActiveChannelSelectionPort>>().unwrap());
     assert_eq!(
         PublicRecordReader::from_runtime(&without_cache, settings.clone())
             .get(&tenant, &request, id).await.unwrap().unwrap().title,

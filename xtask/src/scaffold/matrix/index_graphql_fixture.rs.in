@@ -1,7 +1,13 @@
 mod index_graphql {
     use async_graphql::{EmptySubscription, Request, Response, Schema, Variables};
     use rustok_api::{
-        HostRuntimeContext, RequestContext, TenantContext, graphql::GraphqlRuntimeInputs,
+        HostRuntimeContext, RequestContext, SharedStaticModuleSettingsReader, TenantContext,
+        graphql::GraphqlRuntimeInputs,
+        module_policy::{
+            ModuleEffectivePolicyDecisionView, ModuleEffectivePolicyReader,
+            ModuleEffectivePolicyReaderError, ModuleEffectivePolicySelectionSource,
+            ModuleEffectivePolicyView, SharedModuleEffectivePolicyReader,
+        },
     };
     use rustok_core::MigrationSource;
     use rustok_index::public_localized_browse::SharedPublicLocalizedBrowsePort;
@@ -25,11 +31,37 @@ mod index_graphql {
         EmptySubscription,
     >;
 
+    struct FixturePolicy(SharedStaticModuleSettingsReader);
+
+    #[async_trait::async_trait]
+    impl ModuleEffectivePolicyReader for FixturePolicy {
+        async fn resolve(
+            &self,
+            tenant: Uuid,
+        ) -> Result<ModuleEffectivePolicyView, ModuleEffectivePolicyReaderError> {
+            let enabled = self
+                .0
+                .settings(tenant, MODULE)
+                .await
+                .map_err(|_| ModuleEffectivePolicyReaderError::Unavailable)?
+                .is_some_and(|snapshot| snapshot.enabled == Some(true));
+            Ok(ModuleEffectivePolicyView {
+                policy_revision: "fixture".into(),
+                decisions: vec![ModuleEffectivePolicyDecisionView {
+                    module_slug: MODULE.into(),
+                    enabled,
+                    selection_source: ModuleEffectivePolicySelectionSource::TenantOverride,
+                    policy_revision: "fixture".into(),
+                    denial_reasons: vec![],
+                }],
+            })
+        }
+    }
+
     pub(super) async fn migrate_channels(manager: &SchemaManager<'_>) {
         let mut migrations = rustok_channel::ChannelModule.migrations();
         for name in [
             "m20260325_000001_create_channels",
-            "m20260325_000003_create_channel_module_bindings",
             "m20260730_000010_add_channel_index_revision",
         ] {
             let at = migrations
@@ -120,9 +152,8 @@ mod index_graphql {
 
         db.execute_raw(Statement::from_sql_and_values(
             db.get_database_backend(),
-            "INSERT INTO channel_module_bindings (id, channel_id, module_slug, is_enabled)
-             VALUES ($1, $2, $3, false)",
-            [Uuid::new_v4().into(), allowed.into(), MODULE.into()],
+            "UPDATE channels SET is_active = false WHERE id = $1 AND tenant_id = $2",
+            [allowed.into(), tenant.into()],
         ))
         .await
         .unwrap();
@@ -161,13 +192,17 @@ mod index_graphql {
         index: Option<&SharedPublicLocalizedBrowsePort>,
         with_channel: bool,
     ) -> PublicSchema {
+        let settings = DatabaseStaticModuleSettingsReader::shared(db.clone());
         let mut host = HostRuntimeContext::new(db.clone())
-            .with_shared_value(DatabaseStaticModuleSettingsReader::shared(db.clone()));
+            .with_shared_value(SharedModuleEffectivePolicyReader(std::sync::Arc::new(
+                FixturePolicy(settings.clone()),
+            )))
+            .with_shared_value(settings);
         if let Some(index) = index {
             host = host.with_shared_value(index.clone());
         }
         if with_channel {
-            host = host.with_shared_value(rustok_channel::in_process_public_module_read_port(
+            host = host.with_shared_value(rustok_channel::ports::in_process_active_selection_port(
                 db.clone(),
             ));
         }
@@ -197,7 +232,7 @@ mod index_graphql {
                 tenant_id: request_tenant,
                 user_id: None,
                 channel_id: channel,
-                channel_slug: None,
+                channel_slug: channel.map(|id| id.to_string()),
                 channel_resolution_source: None,
                 locale: locale.into(),
                 correlation_id: Uuid::new_v4().to_string(),

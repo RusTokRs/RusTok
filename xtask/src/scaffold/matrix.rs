@@ -15,6 +15,8 @@ pub(crate) const USAGE: &str = "cargo xtask module verify-scaffold [--offline] [
 const GENERATED_API_OWNER: &str = "rustok-scaffold-matrix-localized";
 const GENERATED_API_TEST: &str =
     "graphql::admin_graphql_uses_the_tenant_settings_and_owner_commands";
+const GENERATED_PUBLIC_TEST: &str =
+    "graphql::public_graphql_requires_active_channel_and_effective_policy";
 const GENERATED_API_FIXTURE: &[&str] = &[
     "scaffold_matrix_localized",
     "--with-db",
@@ -52,6 +54,19 @@ const GENERATED_API_TEST_ARGS: &[&str] = &[
     "--exact",
 ];
 
+fn generated_public_test_args() -> Vec<&'static str> {
+    GENERATED_API_TEST_ARGS
+        .iter()
+        .map(|arg| {
+            if *arg == GENERATED_API_TEST {
+                GENERATED_PUBLIC_TEST
+            } else {
+                *arg
+            }
+        })
+        .collect()
+}
+
 fn generated_api_preview(offline: bool) -> serde_json::Value {
     let cargo = |command: &str, args: &[&str]| {
         let mut argv = vec!["cargo".to_owned(), command.to_owned()];
@@ -73,6 +88,7 @@ fn generated_api_preview(offline: bool) -> serde_json::Value {
         "external_services": [],
         "dependency_graph": cargo("tree", GENERATED_API_TREE_ARGS),
         "positive": cargo("test", GENERATED_API_TEST_ARGS),
+        "public_positive": cargo("test", &generated_public_test_args()),
         "negative": {
             "mutation": "replace generated GraphQL response title mapping in disposable source",
             "command": cargo("test", GENERATED_API_TEST_ARGS),
@@ -787,22 +803,25 @@ pub fn new_record(_: &dyn RecordPort) -> RecordOperation {
                 "Generated API test unexpectedly selects {forbidden}"
             );
         }
-        let positive = self
-            .cargo_process("test")
-            .args(GENERATED_API_TEST_ARGS)
-            .output()?;
-        let positive_log = format!(
-            "{}\n{}",
-            String::from_utf8_lossy(&positive.stdout),
-            String::from_utf8_lossy(&positive.stderr)
-        );
-        ensure!(
-            positive.status.success()
-                && positive_log.contains(format!("test {GENERATED_API_TEST} ... ok").as_str())
-                && positive_log.contains("test result: ok. 1 passed; 0 failed"),
-            "Expected one successful generated GraphQL test:\n{positive_log}"
-        );
-        println!("Generated API contract: 1 passed, 0 failed.");
+        let public_args = generated_public_test_args();
+        for (args, name) in [
+            (GENERATED_API_TEST_ARGS, GENERATED_API_TEST),
+            (public_args.as_slice(), GENERATED_PUBLIC_TEST),
+        ] {
+            let positive = self.cargo_process("test").args(args).output()?;
+            let positive_log = format!(
+                "{}\n{}",
+                String::from_utf8_lossy(&positive.stdout),
+                String::from_utf8_lossy(&positive.stderr)
+            );
+            ensure!(
+                positive.status.success()
+                    && positive_log.contains(format!("test {name} ... ok").as_str())
+                    && positive_log.contains("test result: ok. 1 passed; 0 failed"),
+                "Expected one successful generated GraphQL test:\n{positive_log}"
+            );
+            println!("Generated API contract {name}: 1 passed, 0 failed.");
+        }
 
         // Prove the actual generated consumer detects a changed response, not
         // just a failed build or arbitrary nonzero command. The positive case
@@ -1425,6 +1444,24 @@ mod generated_api_tests {
         assert_eq!(online["positive"], online["negative"]["command"]);
         assert_eq!(offline["positive"], offline["negative"]["command"]);
         assert_eq!(online["external_services"], serde_json::json!([]));
+        assert_eq!(
+            online["public_positive"],
+            serde_json::json!([
+                "cargo",
+                "test",
+                "--locked",
+                "-p",
+                GENERATED_API_OWNER,
+                "--no-default-features",
+                "--features",
+                "graphql",
+                "--test",
+                "record",
+                GENERATED_PUBLIC_TEST,
+                "--",
+                "--exact"
+            ])
+        );
         assert_eq!(
             online["positive"],
             serde_json::json!([
