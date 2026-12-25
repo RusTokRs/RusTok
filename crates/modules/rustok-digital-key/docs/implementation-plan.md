@@ -116,9 +116,13 @@ See the [measurement boundary](../../../libs/rustok-telemetry/docs/implementatio
 [Run 51858474911](https://github.com/RusTokRs/RusTok/actions/runs/51858474911)
 passed the exact case on `74b6ae5`: one successful query per read, both
 for one and for 100 rows, first and repeat. The same exact PostgreSQL fixture
-requires a fresh, explicitly opted-in CI service; its result is pending. HTTP
-admission, mounted client requests and installed PostgreSQL performance are
-not inferred.
+requires a fresh, explicitly opted-in CI service.
+[Run 51860562494](https://github.com/RusTokRs/RusTok/actions/runs/51860562494)
+passed both exact backend cases at `acd9613`, including one PostgreSQL
+query and zero failures for every read of one or 100 rows. The repeat
+100-row lookup observed 1530 µs driver SQL time and 1979 µs owner wall
+time. HTTP admission, mounted client requests and installed PostgreSQL
+performance are not inferred.
 
 ## Installed operator scenario
 

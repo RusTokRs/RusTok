@@ -193,9 +193,26 @@ bounded evidence and passed their scoped format checks.
 | Accounting | 2 references and links | 544 / 665 | 488 / 627 |
 | Accounting | 200 references and links | 4946 / 5867 | 4539 / 5353 |
 
-The SQLite result is an isolated owner-service baseline, with setup outside
-the timings and first/repeat reads on an already initialized fixture. The
-new disposable PostgreSQL cases await CI evidence. Neither measures cold
+[Run 51860562494](https://github.com/RusTokRs/RusTok/actions/runs/51860562494)
+on `acd96130e25bf2a84cd2a1b74e9799778277bc1c` passed all four exact
+cases (one passed, zero failed and zero ignored per invocation), both
+bounded evidence uploads and scoped formatting. All sixteen observations
+reported one executed query and zero failures, now including disposable
+PostgreSQL 16 with the same actual owner fixtures.
+
+| Backend / owner read | Workload | First SQL / wall (µs) | Repeat SQL / wall (µs) |
+| --- | ---: | ---: | ---: |
+| SQLite / Digital Keys | 1 row | 159 / 236 | 107 / 197 |
+| SQLite / Digital Keys | 100 rows | 517 / 1067 | 434 / 970 |
+| SQLite / Accounting | 2 references and links | 605 / 759 | 559 / 700 |
+| SQLite / Accounting | 200 references and links | 5269 / 6332 | 4543 / 5434 |
+| PostgreSQL / Digital Keys | 1 row | 689 / 836 | 261 / 433 |
+| PostgreSQL / Digital Keys | 100 rows | 1549 / 2034 | 1530 / 1979 |
+| PostgreSQL / Accounting | 2 references and links | 1478 / 1806 | 771 / 1300 |
+| PostgreSQL / Accounting | 200 references and links | 9726 / 10734 | 8798 / 9758 |
+
+These are isolated owner-service baselines, with setup outside the timings
+and first/repeat reads on already initialized fixtures. Neither measures cold
 connections, authorization, external network, mounted UI,
 cross-request attribution, pool pressure or lock waits. The two jobs are
 separate fixtures, not a combined request latency or a p95 estimate.

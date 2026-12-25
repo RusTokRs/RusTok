@@ -329,8 +329,11 @@ callbacks record only bounded query counts, errors and timings.
 passed both exact SQLite cases on `74b6ae5`: one successful query on every first
 and repeat read, for one and 100 rows or two and 200 journal links. This is
 owner-service evidence. PostgreSQL verification uses a fresh fixed CI-only
-loopback database with explicit fixture opt-in; its result is pending.
-Neither claims mounted or installed PostgreSQL performance.
+loopback database with explicit fixture opt-in.
+[Run 51860562494](https://github.com/RusTokRs/RusTok/actions/runs/51860562494)
+passed the four exact SQLite/PostgreSQL cases on `acd9613`: all sixteen
+observations reported one query and zero failures. Neither claims mounted
+or installed PostgreSQL performance.
 
 Dependency-specific checks on manifest/lockfile changes, release workflows,
 and required repository approval evaluators retain their own triggers.

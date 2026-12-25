@@ -68,8 +68,11 @@ time without SQL or values. See the [measurement boundary](../../../libs/rustok-
 passed the exact case on `74b6ae5`: one successful query per read, both for
 two and for 200 journal references, first and repeat. The same exact
 PostgreSQL read fixture requires a fresh, explicitly opted-in CI service;
-its result is pending. Installed PostgreSQL and mounted client evidence are
-separate.
+[Run 51860562494](https://github.com/RusTokRs/RusTok/actions/runs/51860562494)
+passed both exact backend cases at `acd9613`, including one PostgreSQL
+query and zero failures for every read of two or 200 references. The
+repeat 200-link lookup observed 8798 µs driver SQL time and 9758 µs owner
+wall time. Installed PostgreSQL and mounted client evidence are separate.
 
 ## Flexible document annotations
 
