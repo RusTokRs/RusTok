@@ -58,11 +58,15 @@ jobs:
             echo "::error::public utility activated a concrete runtime adapter"
             exit 1
           fi
-          cargo tree --locked -p rustok-test-utils --no-default-features -e features -i rustok-core > "$RUNNER_TEMP/strict-features.txt"
-          if grep -F 'feature "test-transport-fallback"' "$RUNNER_TEMP/strict-features.txt"; then
-            echo "::error::strict public utility activated the fallback"
-            exit 1
-          fi
+          for profile in default strict; do
+            flags=()
+            if test "$profile" = strict; then flags=(--no-default-features); fi
+            cargo tree --locked -p rustok-test-utils "${flags[@]}" -e features -i rustok-core > "$RUNNER_TEMP/$profile-features.txt"
+            if grep -F 'feature "test-transport-fallback"' "$RUNNER_TEMP/$profile-features.txt"; then
+              echo "::error::$profile public utility activated the fallback"
+              exit 1
+            fi
+          done
           cargo tree --locked -p rustok-test-utils --no-default-features --features test-transport-fallback -e features -i rustok-core > "$RUNNER_TEMP/opt-in-features.txt"
           grep -F 'rustok-core feature "test-transport-fallback"' "$RUNNER_TEMP/opt-in-features.txt"
           for profile in default strict; do
@@ -100,7 +104,23 @@ jobs:
                   dependencies = [d for d in package["dependencies"] if d["name"] == "rustok-test-utils"]
                   assert len(dependencies) == 1 and dependencies[0]["kind"] == "dev" and "translation" in dependencies[0]["features"], package["name"]
           print("All owner translation helper imports select the dev-only feature.")
+          selected = sorted(p["name"] for p in packages if any(
+              d["name"] == "rustok-test-utils" and d["kind"] == "dev"
+              and "test-transport-fallback" in d["features"] for d in p["dependencies"]
+          ))
+          assert selected, "expected intentionally opted-in mock consumers"
+          pathlib.Path(sys.argv[1]).with_name("fallback-consumers.txt").write_text("\n".join(selected) + "\n")
+          print("Explicit dev-only fallback consumers:", ", ".join(selected))
           PY
+          while IFS= read -r package; do
+            cargo tree --locked -p "$package" -e normal,build,features --prefix none > "$RUNNER_TEMP/$package-runtime-features.txt"
+            if grep -E 'rustok-test-utils v|rustok-core feature "test-transport-fallback"' "$RUNNER_TEMP/$package-runtime-features.txt"; then
+              echo "::error::$package activates test infrastructure at runtime"
+              exit 1
+            fi
+            cargo tree --locked -p "$package" -e normal,build,dev,features -i rustok-core > "$RUNNER_TEMP/$package-test-features.txt"
+            grep -F 'rustok-core feature "test-transport-fallback"' "$RUNNER_TEMP/$package-test-features.txt"
+          done < "$RUNNER_TEMP/fallback-consumers.txt"
       - name: Strict public utility contracts and independent consumer
         shell: bash
         run: |
@@ -118,15 +138,22 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for profile in minimal translation; do
+          for profile in minimal translation fallback; do
+          feature_flags=()
+          if test "$profile" = fallback; then feature_flags=(--features test-transport-fallback); fi
           fixture="$(mktemp -d "$RUNNER_TEMP/independent-consumer.XXXXXX")"
           mkdir -p "$fixture/tests"
           if test "$profile" = translation; then
             target=translation_contract
+          elif test "$profile" = fallback; then
+            target=events
           else
             target=independent_consumer
           fi
           cp "crates/utils/rustok-test-utils/tests/$target.rs" "$fixture/tests/$target.rs"
+          if test "$profile" = minimal; then
+            cp crates/utils/rustok-test-utils/tests/events.rs "$fixture/tests/events.rs"
+          fi
           cp Cargo.lock "$fixture/Cargo.lock"
           python3 - "$fixture" "$profile" <<'PY'
           import json
@@ -145,16 +172,20 @@ jobs:
           # Cargo ignores [patch] in dependency workspaces. Replicate the
           # two SDK foundation patches used by rustok-api's locale contract.
           patches = tomllib.loads((root / "Cargo.toml").read_text())["patch"]["crates-io"]
-          feature = ', features = ["translation"]' if translation else ""
+          feature = ', default-features = false, features = ["translation"]' if translation else ""
+          local_features = '[features]\ntest-transport-fallback = ["rustok-test-utils/test-transport-fallback"]\n'
           extra = (
               f'rustok-api = {{ path = {json.dumps(str(root / "crates/libs/rustok-api"))} }}\n'
               f'rustok-translation-targets = {{ path = {json.dumps(str(root / "crates/libs/rustok-translation-targets"))} }}\n'
               f'async-trait = "{pinned("async-trait")}"\n'
-          ) if translation else ""
+          ) if translation else (
+              f'rustok-core = {{ path = {json.dumps(str(root / "crates/libs/rustok-core"))} }}\n'
+              f'rustok-events = {{ path = {json.dumps(str(root / "crates/libs/rustok-events"))} }}\n'
+          )
           (fixture / "Cargo.toml").write_text(
               '[package]\nname = "independent-observatory-fixture"\nversion = "0.0.0"\nedition = "2024"\npublish = false\n'
-              '[workspace]\n[dev-dependencies]\n'
-              f'rustok-test-utils = {{ path = {json.dumps(str(root / "crates/utils/rustok-test-utils"))}, default-features = false{feature} }}\n'
+              '[workspace]\n' + local_features + '[dev-dependencies]\n'
+              f'rustok-test-utils = {{ path = {json.dumps(str(root / "crates/utils/rustok-test-utils"))}{feature} }}\n'
               f'sea-orm = {{ version = "{pinned("sea-orm")}", default-features = false, features = ["sqlx-sqlite", "runtime-tokio-rustls"] }}\n'
               f'tokio = {{ version = "{pinned("tokio")}", features = ["macros", "rt"] }}\n'
               f'uuid = {{ version = "{pinned("uuid")}", features = ["v4", "serde"] }}\n'
@@ -167,7 +198,7 @@ jobs:
           # A new package must resolve once, using the copied SDK lock. Do not
           # require a warm registry index; verify the resolved lock before testing.
           host="$(rustc -vV | sed -n 's/^host: //p')"
-          cargo metadata --filter-platform "$host" --format-version 1 --manifest-path "$fixture/Cargo.toml" > "$fixture/metadata.json"
+          cargo metadata --filter-platform "$host" --format-version 1 --manifest-path "$fixture/Cargo.toml" "${feature_flags[@]}" > "$fixture/metadata.json"
           # Reject every new registry version or local owner implementation.
           python3 - "$fixture" "$profile" <<'PY'
           import pathlib
@@ -177,6 +208,7 @@ jobs:
           root = pathlib.Path.cwd()
           fixture = pathlib.Path(sys.argv[1])
           translation = sys.argv[2] == "translation"
+          fallback = sys.argv[2] == "fallback"
           def entries(path):
               return tomllib.loads(path.read_text())["package"]
           allowed = {(p["name"], p["version"], p.get("source")) for p in entries(root / "Cargo.lock")}
@@ -186,6 +218,11 @@ jobs:
           graph = json.loads((fixture / "metadata.json").read_text())
           names = {package["name"] for package in graph["packages"]}
           assert ("rustok-translation-targets" in names) == translation, names
+          nodes = {node["id"]: node["features"] for node in graph["resolve"]["nodes"]}
+          for package in graph["packages"]:
+              if package["name"] in {"rustok-test-utils", "rustok-core"}:
+                  assert ("test-transport-fallback" in nodes[package["id"]]) == fallback, package["name"]
+          print(f"Independent selected profile: {sys.argv[2]}; Core fallback={fallback}.")
           for package in graph["packages"]:
               path = pathlib.Path(package["manifest_path"])
               try:
@@ -200,7 +237,12 @@ jobs:
           if test "$profile" = translation; then
             CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target" cargo test --locked --manifest-path "$fixture/Cargo.toml" --test translation_contract | tee "$RUNNER_TEMP/independent-translation.log"
             grep -Eq '^test result: ok\. 7 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/independent-translation.log"
+          elif test "$profile" = fallback; then
+            CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target" cargo test --locked --manifest-path "$fixture/Cargo.toml" "${feature_flags[@]}" --test events mock_transactional_fallback_matches_requested_feature -- --exact | tee "$RUNNER_TEMP/independent-fallback.log"
+            grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/independent-fallback.log"
           else
+            CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target" cargo test --locked --manifest-path "$fixture/Cargo.toml" --test events mock_transactional_fallback_matches_requested_feature -- --exact | tee "$RUNNER_TEMP/independent-default-events.log"
+            grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/independent-default-events.log"
             CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target" cargo test --locked --manifest-path "$fixture/Cargo.toml" --test independent_consumer -- --exact independent_consumer_supplies_its_own_schema_requests_and_expectations | tee "$RUNNER_TEMP/independent-consumer.log"
             grep -F 'test independent_consumer_supplies_its_own_schema_requests_and_expectations ... ok' "$RUNNER_TEMP/independent-consumer.log"
             grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/independent-consumer.log"

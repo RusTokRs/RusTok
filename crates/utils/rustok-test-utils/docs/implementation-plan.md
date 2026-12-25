@@ -1384,6 +1384,45 @@ Shared APIs and affected owners were compared against refreshed main
 `3f8f4ad74a7ec8f4f1bb75ee630db70c54196f67`; no overlapping changes.
 Rust runtime tests are reserved for the scoped GitHub Actions run.
 
+## Strict public event profile by default (2026-12-25)
+
+- [x] Make the public default feature set empty and keep the workspace
+  declaration strict. The explicit compatibility feature forwards to Core
+  only; existing non-durable publication consumers select it in dev
+  dependencies, not in production or in generated public module recipes.
+  Read-only/database-only users remain strict. Inventory all direct
+  consumers and require separate runtime/test feature graphs in CI.
+- [x] Make the in-memory recorder report its actual reliability rather than
+  Outbox capability. Keep the Taxonomy read-only consumer fixture read-only.
+  Exercise root and contract publication, recorded envelope identities,
+  strict append/root/write-once refusals, and the fact that an opt-in
+  in-memory record is not undone by database rollback.
+- [x] Add a regression rejecting any nonempty public default feature set.
+  Use independently resolved Cargo default, Translation and explicitly
+  fallback-enabled manifests, preserving the SDK lock and public graph.
+- [ ] Record exact public boundary and targeted owner checks: Order create,
+  Pages non-durable publication and unpublished edit, Taxonomy remote read
+  fixture, real Outbox commit, rollback and nontransactional rejection.
+  Full owner/host integration remains separate evidence.
+
+Cargo features are additive within a resolved test graph, so a strict
+rejection/commit proof must not use any fallback-enabled dependency.
+The 11 explicit opt-ins retain existing non-durable fixture use in the
+host and commerce, Blog, Distribution, Order, Pages, Payment, Pricing,
+Pricing Admin, Product and migration tests, without enabling fallback
+for other direct consumers. The shared utility still owns no module
+identities or durable storage adapter.
+
+Base `ee8374c5e8da47934447c7901ffb1e08c512580b`: direct dev-consumer
+source inventory and transaction-transport call paths inspected. Pinned
+rustfmt, locked no-deps metadata, seven Python architecture regressions,
+architecture and remediation dependency/diff gates, workflow YAML,
+shell and Python syntax, generated external manifests and a local
+dependency-only feature-resolution witness passed. No local Rust runtime
+suites were run; runtime evidence remains in the targeted CI jobs.
+Refreshed main `43e4b8b52488bae37aa12b5fbc7bf2e8e7ffccf3` had no
+overlap with the affected dependency, owner, workflow or contract files.
+
 ## Verification
 
 Run in the agent's checkout. Record revision, features, command, executed

@@ -77,12 +77,14 @@ supervisor, with only the fixed template changed.
 Do not use this helper against a production server. A whole-process or runtime
 shutdown may leave database recovery to the maintainer.
 
-Existing consumers retain the default `test-transport-fallback` feature,
-forwarded directly to the canonical Core event bus, with no Outbox dependency.
-An independent owner should explicitly disable
-defaults on this same package. In that profile a non-transactional event
-transport is rejected by the canonical writer; no in-memory publication is
-accepted as transactional proof. The scoped CI verifies both profiles.
+Use the empty default feature set for ordinary public fixtures. The mock
+transport reports `InMemory` and no transactional-write capability. Owners
+that deliberately test the non-durable publish-in-transaction fallback must
+opt in on their dev dependency, forwarded to canonical Core (not Outbox).
+The explicit fallback may leave records after rollback; strict append, root
+writer and write-once still refuse the mock. Cargo feature unification can
+enable Core fallback through another dependency; use a separate, inspected
+feature graph for strict rejection and commit/rollback proofs.
 
 The opt-in `jwt` feature provides `jwt::RsaKeyPairFixture::generate()` for
 fresh RSA-2048 PEM pairs. It returns a redacted `KeyGenerationError` rather

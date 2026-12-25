@@ -154,6 +154,19 @@ class FbaContractInventoryTests(unittest.TestCase):
         check_test_utils_boundary(self.metadata, errors, self.root)
         self.assertTrue(any("rustok-core -> rustok-example" in err for err in errors))
 
+    def test_public_test_utils_default_features_are_strict(self):
+        utility = self.package(self.root / "crates/utils/rustok-test-utils", "rustok-test-utils")
+        utility["features"] = {"default": [], "test-transport-fallback": ["rustok-core/test-transport-fallback"]}
+        errors = []
+        check_test_utils_boundary(self.metadata, errors, self.root)
+        self.assertEqual(errors, [])
+        for default in (["test-transport-fallback"], ["alias"]):
+            utility["features"]["default"] = default
+            errors = []
+            check_test_utils_boundary(self.metadata, errors, self.root)
+            self.assertEqual(len(errors), 1)
+            self.assertIn("empty default feature set", errors[0])
+
     def test_duplicate_slugs_and_missing_workspace_ports_are_refused(self):
         self.owner("same")
         self.owner("same", folder="different")

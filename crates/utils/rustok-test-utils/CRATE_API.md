@@ -81,15 +81,18 @@
   and ignored unmatched calls fail at teardown. Repeated identical inputs
   consume expectations in order. Never treats a matched call as a durable
   effect or intercepts clients that were not injected with the recorder.
-- The default feature `test-transport-fallback` preserves existing mock event
-  fixtures. Owners that only need database/process helpers can depend on this
-  same crate with `default-features = false`, keeping canonical transactional
-  capability rejection. Do not activate the fallback in a test whose purpose
-  is real commit/rollback or rejection evidence.
+- The default feature set is empty. Unsupported transactional writes reject
+  by default. The explicit `test-transport-fallback` feature forwards to Core
+  only for deliberately non-durable mock publication; a recorded envelope
+  can survive transaction rollback. Strict append, root writer and write-once
+  methods always reject a nontransactional transport. Cargo unifies features
+  across a selected graph; verify no Core fallback activation for actual
+  commit/rollback or rejection evidence, in separate invocations.
 - `events`: Event bus mocking and assertion helpers.
-  - `MockEventTransport`: Implements `rustok_core::EventTransport`.
-  - `MockEventBus`: Implements `rustok_core::EventBus`.
-  - `mock_event_bus() -> Arc<MockEventBus>`
+  - `MockEventTransport`: Implements `rustok_core::EventTransport` with
+    `ReliabilityLevel::InMemory` and no transactional-write capability.
+  - `MockEventBus`: Wraps the canonical in-memory `rustok_core::EventBus`.
+  - `mock_event_bus() -> MockEventBus`
   - `mock_transactional_event_bus() -> TransactionalEventBus`
 - `response::ResponseCheck`: dependency-neutral HTTP response assertions. Supply
   the expected and actual status, content type, bounded body collection result

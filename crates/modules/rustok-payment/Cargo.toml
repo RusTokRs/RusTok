@@ -65,4 +65,4 @@ validator = { workspace = true, optional = true }
 [dev-dependencies]
 tokio.workspace = true
 rustok-order = { workspace = true, features = ["server"] }
-rustok-test-utils.workspace = true
+rustok-test-utils = { workspace = true, features = ["test-transport-fallback"] }

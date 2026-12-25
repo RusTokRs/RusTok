@@ -63,7 +63,7 @@ validator = { workspace = true, optional = true }
 flex = { workspace = true, features = ["attached"] }
 rustok-outbox.workspace = true
 tokio.workspace = true
-rustok-test-utils.workspace = true
+rustok-test-utils = { workspace = true, features = ["test-transport-fallback"] }
 
 [[test]]
 name = "checkout_completion_port"

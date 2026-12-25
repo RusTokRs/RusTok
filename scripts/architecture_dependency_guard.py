@@ -118,6 +118,8 @@ def check_test_utils_boundary(metadata: dict, errors: list[str], root: Path = RO
     if utility is None:
         errors.append("The public rustok-test-utils package is missing.")
         return
+    if utility.get("features", {}).get("default", []):
+        errors.append("Public rustok-test-utils must have an empty default feature set; test adapters require explicit opt-in.")
     allowed_direct = {"rustok-api", "rustok-core", "rustok-events", "rustok-translation-targets"}
     for dep in utility.get("dependencies", []):
         name = dep["name"]

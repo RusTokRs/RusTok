@@ -36,8 +36,8 @@ impl EventTransport for MockEventTransport {
     }
 
     fn reliability_level(&self) -> ReliabilityLevel {
-        // Preserve the existing test adapter profile, not a durability guarantee.
-        ReliabilityLevel::Outbox
+        // Recording in memory is not a durable delivery or transaction capability.
+        ReliabilityLevel::InMemory
     }
 
     fn as_any(&self) -> &dyn Any {
@@ -138,10 +138,13 @@ impl MockEventTransport {
 ///
 /// This is a convenience function for creating a TransactionalEventBus
 /// that records events without requiring a real database.
-/// The default `test-transport-fallback` feature allows the mock transport
-/// to accept the compatibility publish-in-transaction path; this does not
-/// prove durable commit. With defaults disabled, unsupported transactional
-/// transport writes are rejected by the canonical event bus.
+/// Unsupported transactional writes are rejected by default. Explicitly
+/// enabling the `test-transport-fallback` feature on the resolved Core graph
+/// permits non-durable publication via the legacy publish-in-transaction
+/// methods, even if the transaction rolls back. This is never commit proof.
+/// Strict append/write-once methods still reject the in-memory transport.
+/// Cargo features are additive: isolate strict tests from fallback-enabled
+/// dependencies.
 ///
 /// # Example
 ///

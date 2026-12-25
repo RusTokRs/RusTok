@@ -1,0 +1,91 @@
+name: Test utility event profile
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "crates/utils/rustok-test-utils/Cargo.toml"
+      - "crates/utils/rustok-test-utils/src/events.rs"
+      - "crates/utils/rustok-test-utils/tests/events.rs"
+      - "crates/modules/rustok-order/Cargo.toml"
+      - "crates/modules/rustok-pages/Cargo.toml"
+      - "crates/modules/rustok-taxonomy/tests/owner_read.rs"
+      - ".github/workflows/test-utils-event-profile.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-utils-event-profile-${{ github.sha }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+  SQLX_OFFLINE: true
+  RUSTFLAGS: "-Dwarnings"
+  RUST_TOOLCHAIN: "1.100.1"
+
+jobs:
+  owner-event-profile:
+    name: Exact owner event profile (${{ matrix.package }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - package: rustok-order
+            target: order_service_test
+            tests: create_order_persists_snapshot_and_total
+            flags: ""
+          - package: rustok-pages
+            target: page_body_draft_and_history_sqlite
+            tests: unpublished_document_save_and_restore_do_not_publish_events
+            flags: ""
+          - package: rustok-taxonomy
+            target: owner_read
+            tests: published_term_names_port_enforces_tenant_capability_and_bounds
+            flags: ""
+          - package: rustok-outbox
+            target: transactional_events_integration_test
+            tests: test_transactional_publish_rejects_non_transactional_transport test_transactional_event_publishing_commit test_transactional_event_publishing_rollback
+            flags: --no-default-features
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Assert exact checked-out SHA
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          shared-key: test-utils-contract-owner-event-${{ matrix.package }}
+      - name: Execute selected owner contract only
+        shell: bash
+        env:
+          PACKAGE: ${{ matrix.package }}
+          TARGET: ${{ matrix.target }}
+          TESTS: ${{ matrix.tests }}
+          FLAGS: ${{ matrix.flags }}
+        run: |
+          set -euo pipefail
+          cargo tree --locked -p "$PACKAGE" $FLAGS -e normal,build,dev,features -i rustok-core > "$RUNNER_TEMP/owner-event-features.txt"
+          case "$PACKAGE" in
+            rustok-order|rustok-pages)
+              grep -F 'rustok-core feature "test-transport-fallback"' "$RUNNER_TEMP/owner-event-features.txt" ;;
+            *)
+              if grep -F 'rustok-core feature "test-transport-fallback"' "$RUNNER_TEMP/owner-event-features.txt"; then
+                echo "::error::strict owner proof activated the fallback"
+                exit 1
+              fi ;;
+          esac
+          for test in $TESTS; do
+            cargo test --locked -p "$PACKAGE" $FLAGS --test "$TARGET" "$test" -- --exact | tee "$RUNNER_TEMP/$test.log"
+            grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/$test.log"
+          done

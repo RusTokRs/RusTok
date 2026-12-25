@@ -44,7 +44,7 @@ Cargo does not inherit `[patch.crates-io]` from a dependency's workspace.
 
 ```toml
 [dev-dependencies]
-rustok-test-utils = { path = "../RusTok/crates/utils/rustok-test-utils", default-features = false }
+rustok-test-utils = { path = "../RusTok/crates/utils/rustok-test-utils" }
 
 [patch.crates-io]
 fluent-bundle = { path = "../RusTok/crates/utils/fluent-bundle-vendored" }
@@ -58,8 +58,13 @@ Enable `translation` only for a fixture testing the public
 `TranslationTargetProvider` contract. Neither default nor strict fixture
 profiles activate the Translation target contract. The caller provides
 its own resource identities, journal and patch-validation responses.
-The caller defines its own key purposes and document format. The mock
-transaction fallback is a test-only compatibility choice, not commit proof.
+The caller defines its own key purposes and document format. Defaults reject
+unsupported transaction writes. The mock reports `InMemory`, never Outbox or
+a transactional writer. Only a test deliberately exercising non-durable
+publication should add `features = ["test-transport-fallback"]`. A fallback
+record can survive rollback; it is not evidence of committed delivery. Cargo
+features unify across a test graph, so keep real commit/rejection proofs in
+separate invocations and check that Core has no fallback feature enabled.
 This external-project SDK checkout recipe is distinct from publishing separate
 registry packages. The two locale patches are foundation dependencies, not
 stock module implementations; registry packaging/standalone distribution
