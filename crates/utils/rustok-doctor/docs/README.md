@@ -887,6 +887,8 @@ group but retains references only to its first ten displayed examples.
 Markdown continues to include all findings. Human-readable AST
 incompleteness details are formatted one line at a time without retaining
 a second list of rendered failure messages.
+Markdown borrows values that require no escaping and clips snippets at 60
+Unicode characters before escaping, without materializing a separate snippet.
 Markdown includes the diagnostic message separately from its recommendation,
 with prose escaped for literal display. Text and Markdown use the same control,
 Unicode line/paragraph separator and bidirectional character classification as
