@@ -5373,6 +5373,30 @@ Rust Formatting and Repository Ruleset Contract passed. Concurrent owner
 changes were retained. No full package/workspace tests, Clippy, local
 build or external analyzer was manually initiated.
 
+### D09: format optional report columns directly — 2026-12-25
+
+Input main `091ab61fba8505c1db10d5b10466e72eb189250f`.
+Text, Markdown and GitHub annotations previously materialized decimal
+strings for compiler columns. Format the optional number directly into
+each destination, using the corresponding prefix only when present.
+Preserve absent source-only columns, severity, ordering, existing
+escaping and the complete CSV/JSON schema. No measured RSS or throughput
+improvement is claimed.
+
+**Verification:** [Doctor Focused Tests run 51793483813](https://github.com/RusTokRs/RusTok/actions/runs/51793483813)
+(job 160120024920) on `e1da3098e943f76c8b1338071bed1f740a9f1491`
+passed Doctor formatting and exactly three tests with zero failures:
+`report::tests::report_columns_preserve_absence_and_format_specific_prefixes`,
+`report::tests::annotations_escape_values_in_one_pass_and_preserve_suggestions`,
+and `cargo_diagnostics_join_selected_sources_and_existing_reports`.
+The unit control checks source-only and compiler rows with a maximum
+platform-sized column in all three writers. Existing annotations and
+compiler report integration controls pass. Test commands took about
+42 seconds including compilation, excluding queue and cache cleanup.
+Repository Ruleset Contract passed; automatic Rust Formatting was
+still running at last inspection. No full package/workspace tests,
+Clippy, local build or external analyzer was manually initiated.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.
