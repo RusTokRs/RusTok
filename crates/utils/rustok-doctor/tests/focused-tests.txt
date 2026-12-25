@@ -1,3 +1,3 @@
-lib source::tests::report_path_cow_borrows_and_preserves_platform_separators
+lib hotspots::tests::top_rank_prefilter_preserves_ties_and_unfilled_heaps
 cli hotspots_keeps_only_the_requested_prefix_with_stable_ties
 cli hotspots_json_keeps_the_existing_pretty_report_bytes
