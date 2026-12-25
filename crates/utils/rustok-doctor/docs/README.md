@@ -517,7 +517,9 @@ per snapshot; charge borrowed directory-reference slots for missing
 working-tree ancestors while the negative cache is live. The ancestor
 path bytes already belong to the selected targets and are not cloned
 into the cache. Release its reservations before loading the other
-snapshot. Staged manifest discovery checks actual Git manifest records
+snapshot. Execution takes ownership of the accounted current baseline
+selection rather than cloning it; historical manifest loading borrows
+target records directly from the baseline map. Staged manifest discovery checks actual Git manifest records
 against sorted borrowed target paths, using component-wise descendant ranges
 rather than expanding an owned ancestor path for each source. The staged
 and baseline maps already establish absence without extra filesystem I/O,

@@ -455,9 +455,9 @@ fn manifest_context_bytes(path: &Path, dependencies: &BTreeSet<String>) -> usize
     )
 }
 
-fn load_dev_only_crates_by_manifest(
+fn load_dev_only_crates_by_manifest<'a>(
     root: &Path,
-    targets: &[discovery::Target],
+    targets: impl IntoIterator<Item = &'a discovery::Target>,
     manifest_blobs: Option<&BTreeMap<PathBuf, discovery::Target>>,
     budget: &mut ManifestContextBudget,
 ) -> Result<BTreeMap<PathBuf, BTreeSet<String>>, String> {
@@ -940,10 +940,10 @@ fn scan(
     let manifests =
         load_dev_only_crates_by_manifest(root, targets, manifest_blobs, &mut manifest_budget)?;
     let baseline_manifests = if let Some(base) = baseline {
-        let previous_targets: Vec<_> = base.previous.values().cloned().collect();
+        // The baseline map already owns these target records and paths.
         load_dev_only_crates_by_manifest(
             root,
-            &previous_targets,
+            base.previous.values(),
             Some(&base.manifests),
             &mut manifest_budget,
         )?
@@ -1576,13 +1576,15 @@ fn validate_outputs(
 
 fn execute(options: Options, stdout: &mut impl Write) -> Result<i32, String> {
     let root = root()?;
-    let baseline = options
+    let mut baseline = options
         .only_new
         .then(|| discovery::baseline(&root, options.diff.as_deref()))
         .transpose()?;
-    let (targets, mut description) = match &baseline {
+    // Transfer the already-accounted current selection into execution;
+    // the baseline lookup retains only the previous and manifest maps.
+    let (targets, mut description) = match &mut baseline {
         Some(base) => (
-            base.current.clone(),
+            std::mem::take(&mut base.current),
             format!("new findings since {}", base.commit),
         ),
         None => targets(&root, &options)?,
@@ -1906,15 +1908,27 @@ mod scan_worker_tests {
                 blob: None,
             },
         )]);
-        let previous =
-            load_dev_only_crates_by_manifest(root, &targets, Some(&baseline_blobs), &mut budget)
-                .unwrap();
+        let previous_targets: BTreeMap<_, _> = targets
+            .iter()
+            .map(|target| (target.path.clone(), target.clone()))
+            .collect();
+        let previous = load_dev_only_crates_by_manifest(
+            root,
+            previous_targets.values(),
+            Some(&baseline_blobs),
+            &mut budget,
+        )
+        .unwrap();
         assert_eq!(previous, current);
         assert_eq!(budget.remaining, negative);
         let mut exact = ManifestContextBudget::new(positive);
-        let snapshot =
-            load_dev_only_crates_by_manifest(root, &targets, Some(&baseline_blobs), &mut exact)
-                .unwrap();
+        let snapshot = load_dev_only_crates_by_manifest(
+            root,
+            previous_targets.values(),
+            Some(&baseline_blobs),
+            &mut exact,
+        )
+        .unwrap();
         assert_eq!(snapshot, current);
         assert_eq!(exact.remaining, 0);
         assert!(
