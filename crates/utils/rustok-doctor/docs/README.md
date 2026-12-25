@@ -1073,6 +1073,8 @@ literal or a marker after line 20 does not count. The check uses the selected
 snapshot, including index blobs for `--staged`. Classification requires the
 complete first 20 physical lines (or EOF if shorter) within 2 MiB. An
 over-limit header is an operational exit 2, not a guessed classification.
+Header buffer capacity is reused across files up to 64 KiB; larger
+successful header allocations are released before body streaming.
 The body is streamed in fixed 8 KiB chunks, carrying at most three pending
 UTF-8 bytes across chunks, and has no full-source byte or line cap. Physical
 line counts include a nonempty unterminated last line, and invalid UTF-8

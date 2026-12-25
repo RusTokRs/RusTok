@@ -9,6 +9,8 @@ use serde::{Serialize, Serializer};
 use crate::{discovery, report};
 
 const GENERATED_HEADER_LINES: usize = 20;
+// Avoid carrying an unusually large header's capacity across files.
+const MAX_REUSABLE_HEADER_BYTES: usize = 64 * 1024;
 
 fn generated_marker(comment: &str) -> bool {
     // ASCII case folding does not require allocating another copy of the
@@ -53,15 +55,15 @@ fn generated_header(source: &str) -> bool {
     crate::source::any_leading_comment(header, generated_marker)
 }
 
-fn measure_source(reader: &mut dyn BufRead) -> io::Result<(usize, bool)> {
+fn measure_source(reader: &mut dyn BufRead, header: &mut Vec<u8>) -> io::Result<(usize, bool)> {
     // The generated-file decision needs the complete lexical header, not
     // a truncated prefix. Bound only this retained portion of the source.
     let limit = crate::source::MAX_RUST_SOURCE_BYTES;
-    let mut header = Vec::new();
+    header.clear();
     let mut lines = 0usize;
     {
         let mut bounded = (&mut *reader).take(limit + 1);
-        while lines < GENERATED_HEADER_LINES && bounded.read_until(b'\n', &mut header)? != 0 {
+        while lines < GENERATED_HEADER_LINES && bounded.read_until(b'\n', header)? != 0 {
             if header.len() as u64 > limit {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
@@ -71,8 +73,14 @@ fn measure_source(reader: &mut dyn BufRead) -> io::Result<(usize, bool)> {
             lines += 1;
         }
     }
-    let header = std::str::from_utf8(&header).map_err(invalid_utf8)?;
-    let generated = generated_header(header);
+    let generated = generated_header(std::str::from_utf8(header).map_err(invalid_utf8)?);
+    // Reuse ordinary header capacity, but release larger allocations
+    // before streaming the body or advancing to the next selected file.
+    if header.capacity() > MAX_REUSABLE_HEADER_BYTES {
+        *header = Vec::new();
+    } else {
+        header.clear();
+    }
     // Validate the entire body even for generated files. An individual
     // physical line can be arbitrarily large, so read fixed-size chunks.
     let body_lines = count_body_lines(reader)?;
@@ -193,6 +201,7 @@ pub(crate) fn run(
     stdout: &mut impl Write,
 ) -> Result<i32, String> {
     let mut source_reader = discovery::SourceReader::new(root);
+    let mut header = Vec::new();
     // Rank by descending line count and ascending path. The heap keeps
     // the worst retained entry at its root, ready to be replaced.
     let keep_all = top >= targets.len();
@@ -210,7 +219,8 @@ pub(crate) fn run(
             excluded_vendor += 1;
             continue;
         }
-        let (lines, generated) = source_reader.with_source(target, measure_source)?;
+        let (lines, generated) =
+            source_reader.with_source(target, |reader| measure_source(reader, &mut header))?;
         if generated {
             excluded_generated += 1;
             continue;
@@ -296,8 +306,8 @@ pub(crate) fn run(
 #[cfg(test)]
 mod tests {
     use super::{
-        RankedFile, can_enter_top, count_body_lines, generated_header, generated_marker,
-        measure_source, vendored_component,
+        MAX_REUSABLE_HEADER_BYTES, RankedFile, can_enter_top, count_body_lines, generated_header,
+        generated_marker, measure_source, vendored_component,
     };
     use std::cmp::Reverse;
     use std::collections::BinaryHeap;
@@ -437,16 +447,51 @@ mod tests {
     }
 
     #[test]
+    fn header_scratch_reuses_small_capacity_and_releases_large_headers() {
+        let mut header = Vec::new();
+        let generated = b"// @generated\r\nfn f() {}\n";
+        let measured = measure_source(&mut Cursor::new(generated), &mut header);
+        assert_eq!(measured.unwrap(), (2, true));
+        assert!(header.is_empty());
+        let capacity = header.capacity();
+        assert!(capacity >= generated.len());
+        let pointer = header.as_ptr();
+
+        for (source, expected) in [
+            (&b"fn f() {}"[..], (1, false)),
+            (&b""[..], (0, false)),
+            (&b"// do not edit\n"[..], (1, true)),
+        ] {
+            let measured = measure_source(&mut Cursor::new(source), &mut header);
+            assert_eq!(measured.unwrap(), expected);
+            assert!(header.is_empty());
+            assert_eq!(header.capacity(), capacity);
+            assert_eq!(header.as_ptr(), pointer);
+        }
+
+        let large = "x".repeat(MAX_REUSABLE_HEADER_BYTES + 1);
+        let measured = measure_source(&mut Cursor::new(large.as_bytes()), &mut header);
+        assert_eq!(measured.unwrap(), (1, false));
+        assert_eq!(header.capacity(), 0);
+
+        let measured = measure_source(&mut Cursor::new(b"// normal\n"), &mut header);
+        assert_eq!(measured.unwrap(), (1, false));
+        assert!(header.is_empty());
+    }
+
+    #[test]
     fn complete_generated_header_is_required_within_byte_limit() {
         let limit = crate::source::MAX_RUST_SOURCE_BYTES as usize;
         let marker = "// @generated";
         let mut exact = format!("{}{marker}", " ".repeat(limit - marker.len()));
+        let mut header = Vec::new();
         assert_eq!(
-            measure_source(&mut Cursor::new(exact.as_bytes())).unwrap(),
+            measure_source(&mut Cursor::new(exact.as_bytes()), &mut header).unwrap(),
             (1, true)
         );
         exact.push(' ');
-        let error = measure_source(&mut Cursor::new(exact.as_bytes())).unwrap_err();
+        let mut cursor = Cursor::new(exact.as_bytes());
+        let error = measure_source(&mut cursor, &mut header).unwrap_err();
         assert_eq!(error.kind(), ErrorKind::InvalidData);
         assert!(
             error
