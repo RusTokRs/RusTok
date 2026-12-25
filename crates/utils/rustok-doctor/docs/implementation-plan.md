@@ -5716,6 +5716,31 @@ passed; Repository Ruleset Contract was still pending at verification.
 Concurrent owner changes were retained. No full package/workspace tests,
 Clippy, local build or external analyzer was manually initiated.
 
+### D09: account retained source buffer capacity — 2026-12-25
+
+Input main `edfaaba52619901b1af961c431e312fbb1553f5b`.
+After source admission the read/wait permit formerly shrank to the
+text length, even if a short read or buffer growth left additional
+allocated capacity. Shrink to the owned String capacity instead.
+Lexical/AST work remains weighted by admitted text length; the
+four-read admission envelope, floor, release order and findings
+remain unchanged. This is logical buffer accounting, not measured
+RSS or throughput.
+
+**Verification:** [Doctor Focused Tests run 51809445144](https://github.com/RusTokRs/RusTok/actions/runs/51809445144)
+(job 160170774421) on `393b6ba804b8e59e5ca839bcb8070214384e9d7c`
+passed Doctor formatting and exactly three tests with zero failures:
+`cli::scan_worker_tests::buffered_source_admission_charges_retained_capacity_not_short_read_length`,
+`cli::scan_worker_tests::buffered_source_admission_reserves_before_read_and_releases_unused_payload`,
+and `weighted_admission_preserves_heavy_index_and_baseline_reports`.
+The new control checks a short string with 256 KiB allocated capacity,
+the independent parsing floor, and reservation release. Existing
+wait/release and heavy staged/baseline report parity controls pass.
+Test commands took about 46 seconds including compilation, excluding
+runner queue time. Automatic Rust Formatting passed; Repository
+Ruleset Contract was cancelled. No full package/workspace tests,
+Clippy, local build or external analyzer was manually initiated.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.
