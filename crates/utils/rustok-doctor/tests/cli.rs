@@ -116,6 +116,57 @@ fn stderr_failure_does_not_panic_while_reporting_an_error() {
 }
 
 #[test]
+fn coverage_catalog_admission_is_bounded_for_both_projections() {
+    const LIMIT: usize = 8 * 1024 * 1024;
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let catalog_path = "docs/standards/logic-hygiene-patterns.md";
+    let mut source = fs::read(root.join(catalog_path)).unwrap();
+    assert!(source.len() < LIMIT);
+    source.push(b'\n');
+    source.resize(LIMIT, b' ');
+
+    let checkout = TempDir::new().unwrap();
+    let catalog = checkout.path().join(catalog_path);
+    fs::create_dir_all(catalog.parent().unwrap()).unwrap();
+    fs::write(&catalog, source).unwrap();
+    for args in [
+        &["coverage", "--json"][..],
+        &["coverage", "--security", "--json"][..],
+    ] {
+        let output = doctor(checkout.path(), args);
+        assert!(output.status.success(), "{output:?}");
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert!(!report["patterns"].as_object().unwrap().is_empty());
+    }
+
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&catalog)
+        .unwrap()
+        .set_len(LIMIT as u64 + 1)
+        .unwrap();
+    for args in [
+        &["coverage", "--json"][..],
+        &["coverage", "--security", "--json"][..],
+    ] {
+        let output = doctor(checkout.path(), args);
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        assert!(output.stdout.is_empty(), "{output:?}");
+        assert!(String::from_utf8_lossy(&output.stderr).contains("8388608 byte limit"));
+    }
+
+    fs::write(&catalog, [0xff]).unwrap();
+    for args in [
+        &["coverage", "--json"][..],
+        &["coverage", "--security", "--json"][..],
+    ] {
+        let output = doctor(checkout.path(), args);
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        assert!(output.stdout.is_empty(), "{output:?}");
+    }
+}
+
+#[test]
 fn coverage_reports_the_repository_catalog_and_detects_missing_documentation() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
     let output = doctor(&root, &["coverage", "--json"]);
@@ -328,6 +379,24 @@ fn coverage_reports_the_repository_catalog_and_detects_missing_documentation() {
     let output = doctor(checkout.path(), &["coverage", "--json"]);
     assert_eq!(output.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&output.stderr).contains("P-LINT-SUPPRESSION"));
+    headings.push_str(concat!(
+        "````markdown\n",
+        "### P-LINT-SUPPRESSION\n",
+        "```\n",
+        "| `P-LINT-SUPPRESSION` | Example only |\n",
+        "````\n",
+    ));
+    fs::write(&catalog, &headings).unwrap();
+    for args in [
+        &["coverage", "--json"][..],
+        &["coverage", "--security", "--json"][..],
+    ] {
+        let output = doctor(checkout.path(), args);
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        assert!(output.stdout.is_empty(), "{output:?}");
+        assert!(String::from_utf8_lossy(&output.stderr).contains("P-LINT-SUPPRESSION"));
+    }
+
     headings.push_str("| `P-LINT-SUPPRESSION` | Documented rule |\n");
     fs::write(catalog, headings).unwrap();
     assert!(
@@ -7459,6 +7528,31 @@ fn admission(scope: PermissionScope) -> bool {
     assert_eq!(
         incomplete["ast_parse_failures"].as_array().unwrap().len(),
         1
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn security_report_keeps_distinct_display_locations() {
+    use std::collections::BTreeSet;
+
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    for name in ["arc\nive.rs", r"arc\nive.rs", "=name.rs", "'=name.rs"] {
+        fs::write(root.join(name), "fn incomplete(").unwrap();
+    }
+    let output = doctor(root, &["security", "--path", ".", "--strict", "--json"]);
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let failures = report["ast_parse_failures"].as_array().unwrap();
+    assert_eq!(failures.len(), 4);
+    let paths = failures
+        .iter()
+        .map(|failure| failure["file"].as_str().unwrap())
+        .collect::<BTreeSet<_>>();
+    assert_eq!(
+        paths,
+        BTreeSet::from([r"arc\nive.rs", r"arc\\nive.rs", "'=name.rs", r"\'=name.rs"])
     );
 }
 

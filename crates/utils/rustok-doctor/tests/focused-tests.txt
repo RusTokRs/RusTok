@@ -1,0 +1,3 @@
+lib compiler::tests::cargo_import_accounts_for_retained_file_groups_once
+lib compiler::tests::cargo_import_budgets_unique_evidence_without_losing_conflicts
+cli cargo_diagnostics_join_selected_sources_and_existing_reports

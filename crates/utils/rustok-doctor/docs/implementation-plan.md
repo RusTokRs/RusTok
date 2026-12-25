@@ -4283,6 +4283,130 @@ Repository Ruleset Contract and automatic Rust Formatting checks passed.
 No full package/workspace test suite, Clippy, corpus run, local build or
 external analyzer run is claimed. No general CI gate or scanner changed.
 
+### D06.5: distinguish security report locations — 2026-12-25
+
+Input main `4ce1d37f9df41302044131c528cbd4ad8e21721f`, refreshed
+through `fa3f4dbd665efbcaa597c2a1f34b1cb94190d587`; concurrent changes
+are outside the Doctor boundary and retained.
+Security display uses escape markers and a leading spreadsheet
+text prefix. Source names containing these literal markers could
+previously collapse to the displayed location of a different file.
+Escape literal backslashes and leading apostrophes before applying
+the existing prefix policy. This only changes display metadata for
+affected names; matching, rule selection, source evidence redaction,
+ordinary report identity and gate semantics are unchanged.
+
+The existing focused workflow now reads a small tracked selection file
+(`tests/focused-tests.txt`) on push. It admits only one to three exact
+library or CLI test names; manual dispatch still admits one. This keeps
+per-slice verification short without repeatedly editing workflow code.
+No general CI trigger or gate is changed.
+
+**Verification:** [Doctor Focused Tests run 51703030744](https://github.com/RusTokRs/RusTok/actions/runs/51703030744)
+on `bbcf333642bc4c462b7abbf5943fa207ac90816d` passed Doctor
+formatting and exactly three tests: `cli::security_display_tests::security_display_path_escapes_controls_and_formula_prefixes`,
+`security_report_keeps_distinct_display_locations`, and
+`security_projection_compiler_and_baseline_identity`. Workflow Quality
+and Rust Formatting passed; the separate Repository Ruleset Contract run
+was cancelled. No full suite, local build, general CI or external tool
+execution is claimed.
+
+### D07.10/D09: bounded catalog coverage input — 2026-12-25
+
+Input main `940febd961df020445d5862eb1afecab89ef52f9`.
+The live hygiene catalog is approximately 0.96 MB and growing, but
+both coverage projections formerly read its entire contents without
+the input admission contract used by other Doctor readers. Use that
+existing reader with an explicit 8 MiB catalog budget, leaving
+headroom for the current document. Reject over-limit or invalid UTF-8
+before parsing or writing any inventory. Ordinary coverage JSON now
+streams through the same serializer entry point used by security
+coverage, retaining its schema and formatting.
+
+**Verification:** [Doctor Focused Tests run 51705138108](https://github.com/RusTokRs/RusTok/actions/runs/51705138108)
+(job 159835636385) on `24c00797a6c820675174d3789b21142a87039564`
+passed Doctor formatting and exactly three CLI tests, one test per
+invocation and zero failures:
+`coverage_catalog_admission_is_bounded_for_both_projections`,
+`coverage_reports_the_repository_catalog_and_detects_missing_documentation`,
+and `security_coverage_reconciles_every_rule_with_family_and_full_catalog`.
+The three test commands completed in approximately 12 seconds, including
+compilation. Repository Ruleset Contract passed; the separate automatic
+Rust Formatting run was cancelled. No full package/workspace test suite,
+local build, Clippy or external analyzer was run. No new diagnostic, rule
+semantics, external tool integration, general CI trigger or scanner gate
+is introduced.
+
+### D07.10: catalog entries exclude fenced examples — 2026-12-25
+
+Input main `60c6ea122c05cb99b4109f48688b734a19c76660`.
+The catalog's existing line matcher treated heading-shaped and
+first-column table-shaped examples inside fenced code as actual
+inventory declarations. Track top-level backtick and tilde fences
+before matching the same entry shapes, retaining their deliberate
+duplicate-ID deduplication. Recognize matching closing delimiters
+only; an unclosed fence remains example content to end of document.
+No general Markdown parser, new diagnostic or gate is introduced.
+
+A static comparison on the current catalog produced the same 866
+distinct IDs before and after exclusion, with no change in membership.
+**Verification:** [Doctor Focused Tests run 51706590857](https://github.com/RusTokRs/RusTok/actions/runs/51706590857)
+(job 159840349548) on `acbe860f3eafd3abb2dbb7e7f98125570781e28a`
+passed Doctor formatting and exactly three tests with zero failures:
+`catalog::tests::catalog_entries_ignore_fenced_examples`,
+`coverage_reports_the_repository_catalog_and_detects_missing_documentation`,
+and `security_coverage_reconciles_every_rule_with_family_and_full_catalog`.
+The tests cover fence width and delimiter kind, unclosed examples,
+a missing active rule mentioned only inside a fence, and both
+inventories. The three exact test commands took approximately 23 seconds
+including compilation. Repository Ruleset Contract passed. No full test
+suite, Clippy, local build or external analyzer was run.
+
+### D09: bound complete Cargo diagnostic captures — 2026-12-25
+
+Input main `71823686e57e719aaa030fd2ed658f0a824990d7`.
+The optional Cargo importer bounded individual records and retained
+unique witnesses, but did not bound the total number or bytes of
+records it consumed. Even ignored or duplicate build-target records
+still required input work. Admit at most 512 MiB and 1,000,000 physical
+records to a capture, independently of existing per-record and
+retention limits. Use regular-file metadata for early rejection and
+enforce the remaining byte budget during reads. Blank and ignored
+records count; a complete capture at the exact boundary is valid.
+This is a bounded-input correctness change, not a new diagnostic or
+external analyzer integration.
+
+**Verification:** [Doctor Focused Tests run 51707443862](https://github.com/RusTokRs/RusTok/actions/runs/51707443862)
+(job 159843209699) on `db33ec4651cadce9cba2a80dc20407acf7625dfb`
+passed Doctor formatting and exactly three tests with zero failures:
+`compiler::tests::cargo_import_caps_total_bytes_and_physical_records`,
+`compiler::tests::cargo_import_budgets_unique_evidence_without_losing_conflicts`,
+and `cargo_diagnostics_join_selected_sources_and_existing_reports`.
+The new unit test covers exact admission, blank and ignored records,
+regular-file preflight and streaming byte rejection independently.
+The other controls verify retained-evidence deduplication and real CLI
+provider integration. The three commands took approximately 25 seconds
+including compilation. Repository Ruleset Contract and automatic Rust
+Formatting passed. No full package/workspace tests, Clippy, local
+build or external analyzer was run.
+
+### D09: account for retained Cargo file groups — 2026-12-25
+
+Input main `54379420f356d9d198fe27ced79be3e49314115f`.
+The complete capture and per-observation budgets were bounded, but
+the retained observation map also owns one path and map slot per
+file. Include that separate storage in the existing 32 MiB
+accounted evidence budget, once per file before insertion.
+Borrow existing file keys during duplicate checks to avoid allocating
+a new path for every repeated build-target diagnostic. Preserve
+conflicting span verification and the separate expanded finding
+and alias-cache budgets. This is accounting, not a hard RSS cap.
+
+Focused regression controls exercise two observations in one file
+(including a duplicate), exact and one-byte-below admission, and
+two distinct file groups, plus the existing import budgets and
+CLI integration. Exact-revision CI evidence is pending.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.

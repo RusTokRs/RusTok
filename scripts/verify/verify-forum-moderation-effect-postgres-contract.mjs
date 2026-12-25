@@ -45,6 +45,32 @@ export function inspectEffects(adapter, publication) {
   return failures;
 }
 
+export function inspectEffectOwnership(source) {
+  const failures = [];
+  const normalized = spaced(source);
+  for (const [entry, fixture, scenario] of [
+    ["postgres_reject_publication_accounts_once_and_replays", "effect_reject", "reject_publication_accounts_once_and_replays"],
+    ["postgres_removed_solution_tombstones_once_and_replays", "effect_remove", "removed_solution_reply_tombstones_once_and_replays"],
+    ["postgres_unpublished_visibility_fails_closed_without_mutation", "effect_unpublished", "unpublished_visibility_fails_closed_without_forum_mutation"],
+  ]) {
+    const contract = spaced(`#[tokio::test]
+      #[ignore = "requires an explicitly disposable PostgreSQL admin database"]
+      async fn ${entry}() -> TestResult<()> {
+        with_owned_postgres_forum_db("${fixture}", |database| async move {
+          ${scenario}(&database.db).await
+        }).await
+      }`);
+    if (!normalized.includes(contract)) failures.push(`missing supervised effect entrypoint: ${entry}`);
+  }
+  for (const forbidden of ["PostgresForumTestDb::setup", ".cleanup()", "payload->>'tenant_id'"]) {
+    if (normalized.includes(forbidden)) failures.push(`legacy fixture/event path: ${forbidden}`);
+  }
+  if (!normalized.includes("assert!(transport.supports_transactional_writes())")) {
+    failures.push("real transactional Outbox must be admitted");
+  }
+  return failures;
+}
+
 function verify() {
 
   const test = fs.readFileSync(
@@ -75,7 +101,11 @@ function verify() {
   }
 
   for (const marker of [
-    "postgres_moderation_effects_preserve_accounting_tombstones_and_unpublished_boundary",
+    "postgres_reject_publication_accounts_once_and_replays",
+    "postgres_removed_solution_tombstones_once_and_replays",
+    "postgres_unpublished_visibility_fails_closed_without_mutation",
+    "with_owned_postgres_forum_db",
+    "transport.supports_transactional_writes()",
     "reject_publication_accounts_once_and_replays",
     "removed_solution_reply_tombstones_once_and_replays",
     "unpublished_visibility_fails_closed_without_forum_mutation",
@@ -140,7 +170,7 @@ function verify() {
   ]) {
     requireText(matrix, marker, `Forum shared effects matrix is missing ${marker}`);
   }
-  const failures = inspectEffects(adapter, publication);
+  const failures = [...inspectEffects(adapter, publication), ...inspectEffectOwnership(test)];
   if (failures.length) throw new Error(failures.join("\n"));
   console.log("Forum moderation effects source guard passed; Rust execution remains required");
 }

@@ -24,9 +24,14 @@ Run `cargo xtask doctor coverage` from the repository. Use `--json` for
 a mapping by pattern ID and counts for source checks, Cargo diagnostics, and
 owner review. Coverage reads the working-tree hygiene catalog and reports
 whether every implemented diagnostic has a heading or a first-column pattern
-ID in a catalog table; a prose reference alone is not an entry. A missing catalog entry
-for an active rule returns exit code 2. Source and compiler findings still
-require the evidence applicable to their actual scope.
+ID in a catalog table; a prose reference alone is not an entry. Headings and
+table rows inside top-level fenced code examples do not register entries.
+This is a narrow catalog convention, not a general Markdown parser. A missing catalog entry
+for an active rule returns exit code 2. Both ordinary and security coverage
+admit at most 8 MiB of working-tree catalog text through Doctor's bounded
+regular-file reader. An oversized or invalid UTF-8 catalog returns exit 2
+before report output; no truncated inventory is reported. Source and compiler
+findings still require the evidence applicable to their actual scope.
 
 The [verified compiler overlap register](../../../../docs/standards/logic-hygiene-patterns.md#verified-compiler-overlap)
 records which source shapes Clippy or rustc already check and links to the
@@ -85,8 +90,10 @@ by the distinct IDs in the final filtered findings (empty when none);
 the values match the profiles in `coverage --security --json`.
 Ordinary hygiene and coverage JSON omit these new fields. Displayed
 paths keep location metadata while escaping control/bidirectional
-characters and spreadsheet formula prefixes; incomplete analysis
-messages are also redacted. Execution failures do not echo potentially
+characters and spreadsheet formula prefixes. Literal backslashes and
+leading apostrophes are escaped too, so different source names do not
+collapse to the same displayed location; incomplete analysis messages
+are also redacted. Execution failures do not echo potentially
 sensitive scanner details in security mode. No raw source excerpts,
 compiler message strings or patches are emitted by this projection.
 Paths are still location metadata, so protect reports appropriately.
@@ -926,12 +933,20 @@ against the current selection, resolving existing filesystem path aliases when
 an exact path does not match. It checks reported lines against current source and
 deduplicates the same lint at the same file, line, and column across build targets.
 Individual JSON records are admitted up to 4 MiB (including line ending);
-oversized records are rejected without deserializing a prefix. Exact
+oversized records are rejected without deserializing a prefix. The complete
+capture also admits at most 512 MiB and 1,000,000 physical records, including
+blank, ignored and duplicate records. Exceeding either limit fails the import
+before any report output. Regular files larger than the byte budget are
+rejected before streaming, and reads enforce the remaining budget even if a
+file grows. These are input processing limits, not a hard runtime or RSS cap.
+Exact
 selected-source verification witnesses (normalized path, lint, span range,
 column and text) are deduplicated before retention, so repeated build-target
 messages do not multiply memory. Conflicting text/ranges are still retained
 and checked. The retained evidence budget is 100,000 observations and 32 MiB
-of accounted observation/text storage; alias caching is bounded to 4,096
+of accounted observation/text storage plus the owned path and map slot of
+each retained file group. A group's storage is charged once, before insertion;
+duplicate witnesses do not create extra file keys. Alias caching is bounded to 4,096
 paths and 1 MiB of path bytes, with uncached resolution still available.
 Each selected source also admits at most 32 MiB of expanded compiler finding
 records using the same accounted payload model as native findings, plus the

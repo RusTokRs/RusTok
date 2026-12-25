@@ -2772,6 +2772,31 @@ were intentionally not run.
   `rustok-verification-transport` crate provides the tonic gRPC client/server
   adapter; worker or transport failures reject admission without a fallback.
 - Resolve and persist exact dependency graphs with a maintained solver adapter.
+  The pure PubGrub adapter and persistent graph validation are implemented.
+  Creation, candidate filtering and persisted installation decoding now reject
+  malformed release identities, non-persistable graph revisions, and root
+  re-entry through transitive dependencies. Graph hash validity is not catalog
+  authorization.
+- Complete production candidate-provider composition and bind the reviewed
+  resolution to admission. In the current repository, both the provider
+  implementation and solver invocation exist only in tests; no production
+  caller constructs the admission command from the solver output. Use the
+  remaining owner work defined in
+  [consolidation plan §3.2](../../../../docs/modules/module-control-plane-consolidation-plan.md#32-dependency-resolution-and-lock-graph).
+  Do not mark M4 complete on the source-only adapter.
+  Focused local evidence on 2026-12-25 (base `4ce1d37f`, Rust 1.100.1):
+  6 dependency-lock tests, 15 solver tests, 2 root re-entry admission/runtime
+  regressions, and 2 SQLite scope/serving-closure resolution regressions passed.
+  A separate 16-test selection passed across preset selection, policy,
+  governance authorization/staging, composition CAS and SQLite rollout fences.
+  The Next Admin module refresh, settings JSON, and module API unit suites
+  passed 35 tests. Source guards for control-plane writes, lifecycle bypass,
+  registry freshness, build-worker isolation/deployment, OCI transport, and
+  artifact RBAC tenant integrity/outbox passed. The remediation gate passed
+  strict all-target Clippy for `rustok-modules` and the architecture guard.
+  Rustfmt and diff checks also passed. These checks do not establish
+  production registry composition, PostgreSQL multi-replica behavior or live
+  rollout readiness.
 - Copy admitted payloads into platform content-addressed storage and execute
   from CAS rather than the external registry.
 - Add brokered tenant/module namespaced data and JSON-Schema validation;

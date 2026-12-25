@@ -63,6 +63,7 @@ rustok-media.workspace = true
 tracing.workspace = true
 rustok-outbox.workspace = true
 rustok-taxonomy.workspace = true
+rustok-test-utils = { workspace = true, default-features = false }
 rustok-notifications = { workspace = true, features = ["server"] }
 rustok-storage.workspace = true
 rustok-tenant.workspace = true

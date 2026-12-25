@@ -96,7 +96,7 @@ a reply, and rechecks the parent after the subject/revision lock. Exact revision
 and target-locale presence validation remain unchanged. The PostgreSQL
 moderation-concurrency regression holds the category and parent row independently,
 requires a lock timeout and unchanged revision for each attempt, then applies
-the same proposal after release. Run `cargo test -p rustok-forum --test moderation_revision_concurrency_postgres`
+the same proposal after release. With an explicit disposable `RUSTOK_FORUM_TEST_DATABASE_URL`, run `cargo test --locked -p rustok-forum --test moderation_revision_concurrency_postgres -- --ignored`
 (with `RUSTOK_FORUM_TEST_DATABASE_URL`) and `cargo test -p rustok-forum --lib ugc_translation_apply`.
 Neither was executed in this session.
 
@@ -556,8 +556,8 @@ npm run verify:forum:moderation-effects
 npm run test:verify:forum:moderation-effects
 cargo test -p rustok-forum --test logic_review_remediation_sqlite trusted_moderation_effects
 cargo test -p rustok-forum --test moderation_effect_contract_postgres
-cargo test -p rustok-forum --test moderation_revision_concurrency_postgres
-cargo test -p rustok-forum --test moderation_terminal_concurrency_postgres
+cargo test --locked -p rustok-forum --test moderation_revision_concurrency_postgres -- --ignored
+cargo test --locked -p rustok-forum --test moderation_terminal_concurrency_postgres -- --ignored
 ```
 
 ### Fresh recheck — 2026-11-26
@@ -1287,8 +1287,8 @@ Maintainer verification before merge:
 - `cargo test --locked -p rustok-forum --test topic_sort_settings`
 - `cargo test --locked -p rustok-forum --test topic_publication_lifecycle_sqlite`
 - `cargo test --locked -p rustok-forum --test moderation_semantics_sqlite`
-- `cargo test --locked -p rustok-forum --test moderation_semantics_postgres`
-- `cargo test --locked -p rustok-forum --test moderation_revision_concurrency_postgres`
+- `RUSTOK_FORUM_TEST_DATABASE_URL="<disposable PostgreSQL admin URL>" cargo test --locked -p rustok-forum --test moderation_semantics_postgres -- --ignored`
+- `cargo test --locked -p rustok-forum --test moderation_revision_concurrency_postgres -- --ignored`
 - `cargo test --locked -p rustok-forum --test votes`
 - `cargo test --locked -p rustok-forum --test vote_subscription_audience_concurrency_postgres`
 - `cargo test --locked -p rustok-forum --test graphql_stats_and_vote_tenant_scope_sqlite`
@@ -3654,9 +3654,9 @@ cargo test -p rustok-forum posting_policy
 cargo test -p rustok-forum posting_policy_approved_facts -- --nocapture
 cargo test -p rustok-forum posting_policy_create_window_facts -- --nocapture
 cargo test -p rustok-forum --test approved_posts_index_sqlite -- --nocapture
-cargo test -p rustok-forum --test approved_posts_index_postgres -- --nocapture --test-threads=1
+RUSTOK_FORUM_TEST_DATABASE_URL="<disposable PostgreSQL admin URL>" cargo test -p rustok-forum --test approved_posts_index_postgres -- --ignored --nocapture --test-threads=1
 cargo test -p rustok-forum --test create_window_facts_index_sqlite -- --nocapture
-cargo test -p rustok-forum --test create_window_facts_index_postgres -- --nocapture --test-threads=1
+RUSTOK_FORUM_TEST_DATABASE_URL="<disposable PostgreSQL admin URL>" cargo test -p rustok-forum --test create_window_facts_index_postgres -- --ignored --nocapture --test-threads=1
 node scripts/verify/verify-forum-posting-policy-facts.mjs
 node scripts/verify/verify-forum-topic-reading-posting-facts.mjs
 node scripts/verify/verify-forum-approved-posts-posting-facts.mjs

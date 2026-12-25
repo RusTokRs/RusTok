@@ -6,7 +6,7 @@ Status: **source-ready / maintainer execution pending**
 
 `crates/modules/rustok-moderation/tests/postgres_application_operation_contract.rs` is an opt-in PostgreSQL integration target for the durable application-operation queue/lease invariants in the Moderation implementation plan.
 
-It runs the production Moderation migrations in a unique temporary PostgreSQL schema and covers four database-backed contracts:
+It runs the production Moderation migrations in a unique, exclusively created PostgreSQL database and covers four database-backed contracts:
 
 1. **bounded ordered due reads** — pending operations are returned by `next_attempt_at` order, future rows stay hidden, a zero requested limit is bounded to one, and the exported production maximum remains 100;
 2. **concurrent claim convergence** — two independent PostgreSQL connections race to claim the same pending immutable decision and exactly one wins the owner CAS; storage records one application-attempt event and one first-claim case transition;
@@ -17,9 +17,9 @@ The harness uses direct SQL only as a clock fixture to place `next_attempt_at` o
 
 ## Database isolation
 
-The target reads `RUSTOK_MODERATION_TEST_DATABASE_URL`, falling back to `DATABASE_URL` only when it is a PostgreSQL URL. Without PostgreSQL it exits successfully with a skip message.
+Set `RUSTOK_MODERATION_TEST_DATABASE_URL` to an explicitly disposable PostgreSQL admin database with CREATE DATABASE privileges. PostgreSQL tests are ignored by default and fail if explicitly selected without valid configuration; SQLite tests remain independent.
 
-Each invocation creates `rustok_moderation_application_<uuid>`, applies the four real Moderation migrations under that `search_path`, uses separate single-connection SeaORM pools for claim races, and drops the schema with `CASCADE` during cleanup.
+Each invocation exclusively acquires a UUID-named `template0` database, applies the four real Moderation migrations, registers separate single-session pools for concurrent claims, and cleans only its owned database after all work settles.
 
 ## Maintainer commands
 
@@ -27,7 +27,7 @@ Intentionally not run while preparing this slice:
 
 ```bash
 RUSTOK_MODERATION_TEST_DATABASE_URL=postgres://... \
-  cargo test -p rustok-moderation --test postgres_application_operation_contract -- --nocapture
+  cargo test -p rustok-moderation --test postgres_application_operation_contract -- --include-ignored --nocapture
 
 node scripts/verify/verify-moderation-postgres-application-operation-contract.mjs
 ```
@@ -52,4 +52,4 @@ A passing PostgreSQL run demonstrates the database-specific application queue se
 
 This target deliberately does not claim adapter invocation, dispatcher error classification, lost-response domain replay, shared scheduler stop behavior, or multi-host domain-call convergence. Those are the next retained runtime/dispatcher evidence slices.
 
-No tests, Cargo commands, Node verifiers, formatting, migrations against a real database, workflows or CI were executed while preparing this file.
+The original source slice did not claim runtime execution. The new supervised fixture is exercised by the focused Test utilities CI; see its exact run for fresh evidence.

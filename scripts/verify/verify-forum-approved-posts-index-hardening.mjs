@@ -95,19 +95,28 @@ for (const marker of [
 }
 for (const marker of [
   "EXPLAIN (COSTS OFF, FORMAT JSON)",
-  "SET enable_seqscan = off",
-  "RESET enable_seqscan",
+  "with_owned_postgres_forum_db",
+  '#[ignore = "requires an explicitly disposable PostgreSQL admin database"]',
+  "SET LOCAL enable_seqscan = off",
+  "explain_json(&txn, &sql)",
+  "txn.rollback().await?",
+  "seqscan_setting(&context.db).await?, before",
   "pg_indexes",
   "approved_posts_aggregate_uses_partial_author_indexes_on_postgres",
 ]) {
   requireText(postgresProof, marker, `PostgreSQL proof is missing ${marker}`);
+}
+for (const forbidden of ["PostgresForumTestDb::setup", ".cleanup()", "SET enable_seqscan = off", "RESET enable_seqscan"]) {
+  if (postgresProof.includes(forbidden)) failures.push(`PostgreSQL proof retains unsafe fixture/scan setting: ${forbidden}`);
 }
 
 for (const marker of [
   "CREATE TABLE users",
   "id UUID NOT NULL PRIMARY KEY",
   "tenant_id UUID NOT NULL",
-  "Forum trust-state migrations reference the platform-owned users table",
+  "install_forum_schema(&db)",
+  "with_postgres_databases_from_template0",
+  "ForumModule.migrations()",
 ]) {
   requireText(postgresBootstrap, marker, `PostgreSQL Forum bootstrap repair is missing ${marker}`);
 }

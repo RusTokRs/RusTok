@@ -1,9 +1,17 @@
 name: Test utilities contract
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - "crates/modules/rustok-forum/tests/tenant_child_integrity_postgres.rs"
+      - "crates/modules/rustok-forum/tests/tenant_relation_integrity_postgres.rs"
+      - "crates/modules/rustok-forum/tests/support/postgres.rs"
   pull_request:
     paths:
       - ".github/workflows/test-utils-contract.yml"
+      - "scripts/verify/select-test-utils-scope.py"
+      - "scripts/tests/test_select_test_utils_scope.py"
       - "Cargo.toml"
       - "Cargo.lock"
       - "crates/utils/rustok-test-utils/**"
@@ -11,6 +19,11 @@ on:
       - "crates/modules/rustok-blog/src/services/post/tests/admin_list_filters.rs"
       - "crates/modules/rustok-blog/src/services/scheduler/scheduled_publish_worker_tests.rs"
       - "crates/modules/rustok-blog/Cargo.toml"
+      - "crates/modules/rustok-moderation/Cargo.toml"
+      - "crates/modules/rustok-moderation/tests/**"
+      - "crates/modules/rustok-moderation/src/migrations/**"
+      - "scripts/verify/verify-moderation-postgres-*-contract.mjs"
+      - "scripts/verify/verify-moderation-application-operation-migration-contract.mjs"
       - "crates/modules/rustok-digital-key/src/controllers/tests.rs"
       - "crates/modules/rustok-digital-key/src/controllers/tests/**"
       - "crates/modules/rustok-digital-key/Cargo.toml"
@@ -29,6 +42,44 @@ on:
       - "crates/modules/rustok-distribution/src/product_index/storefront_federation_postgres.rs"
       - "crates/modules/rustok-distribution/src/product_index/variant_replay_postgres_tests.rs"
       - "crates/modules/rustok-distribution/src/inventory_index/tests/**"
+      - "crates/modules/rustok-forum/Cargo.toml"
+      - "crates/modules/rustok-forum/tests/tenant_child_integrity_postgres.rs"
+      - "crates/modules/rustok-forum/tests/tenant_relation_integrity_postgres.rs"
+      - "crates/modules/rustok-forum/tests/moderation_revision_migration_contract.rs"
+      - "crates/modules/rustok-forum/tests/moderation_revision_concurrency_postgres.rs"
+      - "crates/modules/rustok-forum/tests/moderation_terminal_concurrency_postgres.rs"
+      - "crates/modules/rustok-forum/tests/moderation_effect_contract_postgres.rs"
+      - "crates/modules/rustok-forum/tests/moderation_semantics_postgres.rs"
+      - "crates/modules/rustok-forum/tests/approved_posts_index_postgres.rs"
+      - "crates/modules/rustok-forum/tests/create_window_facts_index_postgres.rs"
+      - "crates/modules/rustok-forum/contracts/forum-approved-posts-index-hardening.json"
+      - "crates/modules/rustok-forum/contracts/forum-create-window-posting-facts.json"
+      - "scripts/verify/verify-forum-approved-posts-index-hardening.mjs"
+      - "scripts/verify/verify-forum-create-window-posting-facts.mjs"
+      - "scripts/verify/verify-forum-runtime-baseline.mjs"
+      - "scripts/verify/verify-forum-moderation-effect-postgres-contract.mjs"
+      - "scripts/verify/verify-forum-moderation-effect-postgres-contract.test.mjs"
+      - "crates/modules/rustok-forum/tests/support/postgres.rs"
+      - "crates/modules/rustok-forum/tests/support/taxonomy_reads.rs"
+      - "crates/modules/rustok-forum/docs/forum-moderation-revision-concurrency-contract.md"
+      - "crates/modules/rustok-forum/docs/forum-moderation-terminal-concurrency-contract.md"
+      - "crates/modules/rustok-forum/docs/forum-moderation-effect-postgres-contract.md"
+      - "scripts/verify/verify-forum-moderation-revision-concurrency-postgres.mjs"
+      - "scripts/verify/verify-forum-moderation-terminal-concurrency-postgres.mjs"
+      - "crates/modules/rustok-forum/src/migrations/mod.rs"
+      - "crates/modules/rustok-forum/src/migrations/m20261225_000052_repair_forum_relation_revision_copy_aliases.rs"
+      - "crates/modules/rustok-forum/src/migrations/README.md"
+      - "crates/modules/rustok-forum/docs/forum-moderation-revision-migration-contract.md"
+      - "scripts/verify/verify-forum-moderation-revision-migration-contract.mjs"
+      - "scripts/verify/verify-forum-taxonomy-category-binding.mjs"
+      - "scripts/verify/verify-forum-taxonomy-category-binding.test.mjs"
+      - "scripts/verify/verify-forum-mention-persistence.mjs"
+      - "scripts/verify/verify-forum-mention-persistence.test.mjs"
+      - ".github/workflows/forum-taxonomy-category-binding.yml"
+      - "crates/modules/rustok-distribution/tests/forum_moderation_lost_response_postgres.rs"
+      - "crates/modules/rustok-moderation/docs/forum-lost-response-postgres-contract.md"
+      - "scripts/verify/verify-forum-moderation-lost-response-postgres.mjs"
+      - "scripts/verify/verify-forum-moderation-lost-response-postgres.test.mjs"
       - "crates/modules/rustok-distribution/tests/product_linked_target_availability_equivalence_postgres.rs"
       - "crates/modules/rustok-distribution/tests/product_linked_target_availability_equivalence_postgres/federated*.rs"
       - "crates/utils/rustok-migrations/src/execution.rs"
@@ -44,8 +95,8 @@ on:
 permissions:
   contents: read
 
-# Keep this verification independent of main push CI. Do not interrupt a
-# running scoped verification just because a newer PR commit is published.
+# Keep scoped verification independent of general push CI. Only the exact
+# tenant-integrity owner job is selected by this workflow on a main push.
 concurrency:
   group: test-utils-contract-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: false
@@ -60,14 +111,50 @@ env:
   RUST_TOOLCHAIN: "1.100.1"
 
 jobs:
+  scope:
+    if: github.event_name != 'push'
+    name: Select Test utilities owner scopes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run_contracts: ${{ steps.select.outputs.run_contracts }}
+      profiles: ${{ steps.select.outputs.profiles }}
+      disposable_postgres: ${{ steps.select.outputs.disposable_postgres }}
+      distribution_postgres: ${{ steps.select.outputs.distribution_postgres }}
+      forum_moderation_postgres: ${{ steps.select.outputs.forum_moderation_postgres }}
+      installer_persistence: ${{ steps.select.outputs.installer_persistence }}
+      blog_postgres: ${{ steps.select.outputs.blog_postgres }}
+      moderation_postgres: ${{ steps.select.outputs.moderation_postgres }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify owner scope routing
+        run: python3 -m unittest discover -s scripts/tests -p test_select_test_utils_scope.py
+      - name: Select changed owner jobs from the exact PR diff
+        id: select
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || '' }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/verify/select-test-utils-scope.py \
+            --event "$EVENT_NAME" --base "$BASE_SHA" --head "$HEAD_SHA" --output "$GITHUB_OUTPUT"
+
   contracts:
+    needs: scope
+    if: needs.scope.outputs.run_contracts == 'true'
     name: Scoped contracts (${{ matrix.profile }})
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        profile: [shared, blog, digital-key, outbox]
+        profile: ${{ fromJSON(needs.scope.outputs.profiles) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -191,6 +278,8 @@ jobs:
           cargo check --locked -p rustok-outbox --no-default-features --features service --test service_iggy
 
   disposable-postgres:
+    needs: scope
+    if: needs.scope.outputs.disposable_postgres == 'true'
     name: Disposable PostgreSQL fixture ownership
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -337,6 +426,8 @@ jobs:
           done
 
   distribution-postgres:
+    needs: scope
+    if: needs.scope.outputs.distribution_postgres == 'true'
     name: Independent Distribution PostgreSQL ownership
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -382,6 +473,8 @@ jobs:
         run: cargo check --locked -p rustok-distribution --features mod-inventory,mod-pricing,mod-region,mod-marketplace_listing --test product_linked_target_availability_equivalence_postgres
 
   installer-persistence-typecheck:
+    needs: scope
+    if: needs.scope.outputs.installer_persistence == 'true'
     name: Supervised Installer fixture type-check
     runs-on: ubuntu-latest
     timeout-minutes: 35
@@ -400,6 +493,8 @@ jobs:
         run: cargo check --locked -p rustok-installer-persistence --test postgres_base_distribution_import --no-default-features
 
   blog-postgres:
+    needs: scope
+    if: needs.scope.outputs.blog_postgres == 'true'
     name: Blog owner PostgreSQL contracts
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -463,3 +558,224 @@ jobs:
           cargo test --locked -p rustok-blog --features runtime --lib services::scheduler::scheduled_publish_worker_tests::postgres_cursor_cas_between_worker_connections -- --ignored --exact | tee blog-scheduler-lib.log
           grep -Eq '^running 1 test$' blog-scheduler-lib.log
           grep -Eq 'test result: ok\. 1 passed; 0 failed; 0 ignored' blog-scheduler-lib.log
+
+
+  moderation-postgres:
+    needs: scope
+    if: needs.scope.outputs.moderation_postgres == 'true'
+    name: Moderation owner PostgreSQL contracts
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      RUSTOK_MODERATION_TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          shared-key: test-utils-moderation-postgres
+      - name: Verify independent owner sources and strict fixture graph
+        shell: bash
+        run: |
+          set -euo pipefail
+          for guard in postgres-application-operation postgres-dispatch postgres-owner postgres-recovery postgres-scheduler application-operation-migration; do
+            node "scripts/verify/verify-moderation-$guard-contract.mjs"
+          done
+          cargo tree --locked -p rustok-moderation -e features -i rustok-core > moderation-core-features.txt
+          if grep -F 'feature "test-transport-fallback"' moderation-core-features.txt; then
+            echo "::error::Moderation owner evidence must not enable the test transport fallback"
+            exit 1
+          fi
+      - name: Execute all six PostgreSQL owner contracts and three local controls
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked -p rustok-moderation \
+            --test application_operation_migration_contract \
+            --test postgres_application_operation_contract \
+            --test postgres_dispatch_contract \
+            --test postgres_owner_contract \
+            --test postgres_recovery_contract \
+            --test postgres_scheduler_contract -- --include-ignored --test-threads=1 | tee moderation-owner.log
+          test "$(grep -cE 'test result: ok\. 1 passed; 0 failed; 0 ignored' moderation-owner.log)" -eq 5
+          test "$(grep -cE 'test result: ok\. 4 passed; 0 failed; 0 ignored' moderation-owner.log)" -eq 1
+          for contract in \
+            postgres_clean_and_upgrade_application_operation_migration_contract \
+            postgres_application_operation_contract_preserves_due_claim_and_lease_fences \
+            postgres_dispatch_contract_preserves_exact_routing_cas_and_fail_closed_outcomes \
+            postgres_owner_contract_preserves_dedup_effect_enqueue_and_revision_cas \
+            postgres_recovery_contract_preserves_requeue_denial_and_legacy_reconciliation \
+            postgres_scheduler_contract_preserves_multi_host_stop_and_crash_recovery; do
+            grep -F "test $contract ... ok" moderation-owner.log
+          done
+
+  forum-moderation-postgres:
+    needs: scope
+    if: needs.scope.outputs.forum_moderation_postgres == 'true'
+    name: Forum Moderation receipt replay PostgreSQL
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      RUSTOK_FORUM_TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          shared-key: test-utils-forum-moderation-postgres
+      - name: Verify cross-owner sources and selected feature graph
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/verify/verify-forum-moderation-lost-response-postgres.mjs
+          node --test scripts/verify/verify-forum-moderation-lost-response-postgres.test.mjs
+          node scripts/verify/verify-forum-moderation-revision-migration-contract.mjs
+          node scripts/verify/verify-forum-moderation-revision-concurrency-postgres.mjs
+          node scripts/verify/verify-forum-moderation-terminal-concurrency-postgres.mjs
+          node scripts/verify/verify-forum-runtime-baseline.mjs --static-only
+          node scripts/verify/verify-forum-approved-posts-index-hardening.mjs
+          node scripts/verify/verify-forum-create-window-posting-facts.mjs
+          node scripts/verify/verify-forum-moderation-effect-postgres-contract.mjs
+          node --test scripts/verify/verify-forum-moderation-effect-postgres-contract.test.mjs
+          node scripts/verify/verify-forum-taxonomy-category-binding.mjs
+          node --test scripts/verify/verify-forum-taxonomy-category-binding.test.mjs
+          node scripts/verify/verify-forum-mention-persistence.mjs
+          node --test scripts/verify/verify-forum-mention-persistence.test.mjs
+          cargo tree --locked -p rustok-distribution -p rustok-forum --no-default-features --features rustok-distribution/mod-forum,rustok-distribution/mod-moderation,rustok-forum/server --prefix none --format '{p}' > forum-owner-graph.txt
+          grep -E '^rustok-forum v' forum-owner-graph.txt
+          grep -E '^rustok-moderation v' forum-owner-graph.txt
+          if grep -E '^rustok-(product|cart|checkout|order|payment|fulfillment|inventory|pricing|marketplace|commerce|digital-key) v' forum-owner-graph.txt; then
+            echo "::error::Unexpected unrelated domain owner in Forum/Moderation test graph"
+            exit 1
+          fi
+          # Other Distribution tests depend on the mock fallback feature.
+          # The targeted Rust contract asserts both actual Outbox writers
+          # support transactional writes, so this path cannot use it.
+      - name: Execute exact receipt replay and explicit database admission
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked -p rustok-distribution -p rustok-forum --no-default-features \
+            --features rustok-distribution/mod-forum,rustok-distribution/mod-moderation,rustok-forum/server \
+            --test forum_moderation_lost_response_postgres --test moderation_revision_migration_contract \
+            --test moderation_revision_concurrency_postgres --test moderation_terminal_concurrency_postgres \
+            --test moderation_effect_contract_postgres --test moderation_semantics_postgres \
+            --test approved_posts_index_postgres --test create_window_facts_index_postgres \
+            -- --include-ignored --test-threads=1 | tee forum-moderation-owner.log
+          grep -F 'test forum_receipt_replays_after_lost_response_before_stale_revision_check ... ok' forum-moderation-owner.log
+          grep -F 'test postgres_admission_requires_explicit_disposable_url ... ok' forum-moderation-owner.log
+          grep -F 'test postgres_native_forum_category_binding_uses_taxonomy_placement ... ok' forum-moderation-owner.log
+          test "$(grep -cE 'test result: ok\. 3 passed; 0 failed; 0 ignored' forum-moderation-owner.log)" -eq 2
+          for contract in \
+            sqlite_moderation_revision_migration_backfills_and_tracks_owner_changes \
+            sqlite_clean_install_initializes_moderation_revision_clocks \
+            postgres_moderation_revision_migration_clean_upgrade_and_trigger_contract \
+            postgres_revision_admission_requires_explicit_disposable_url; do
+            grep -F "test $contract ... ok" forum-moderation-owner.log
+          done
+          grep -Eq 'test result: ok\. 4 passed; 0 failed; 0 ignored' forum-moderation-owner.log
+          grep -F 'test postgres_concurrent_content_edits_fence_topic_lock_and_reply_hide ... ok' forum-moderation-owner.log
+          grep -F 'test postgres_concurrent_reply_edits_fence_reject_and_remove ... ok' forum-moderation-owner.log
+          test "$(grep -cE 'test result: ok\. 1 passed; 0 failed; 0 ignored' forum-moderation-owner.log)" -eq 4
+          for contract in \
+            postgres_reject_publication_accounts_once_and_replays \
+            postgres_removed_solution_tombstones_once_and_replays \
+            postgres_unpublished_visibility_fails_closed_without_mutation; do
+            grep -F "test $contract ... ok" forum-moderation-owner.log
+          done
+          grep -F 'test postgres_locked_topic_rejects_reply_without_side_effects ... ok' forum-moderation-owner.log
+          grep -F 'test postgres_pending_reply_publication_and_reappearance_account_once ... ok' forum-moderation-owner.log
+          grep -Eq 'test result: ok\. 2 passed; 0 failed; 0 ignored' forum-moderation-owner.log
+          grep -F 'test approved_posts_aggregate_uses_partial_author_indexes_on_postgres ... ok' forum-moderation-owner.log
+          grep -F 'test create_window_queries_use_author_time_indexes_on_postgres ... ok' forum-moderation-owner.log
+
+  forum-tenant-child-postgres:
+    needs: scope
+    if: ${{ always() && !cancelled() && (github.event_name == 'push' || needs.scope.outputs.forum_moderation_postgres == 'true') }}
+    name: Forum tenant child and relation integrity
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      RUSTOK_FORUM_TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
+      TARGET_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Assert exact checked-out SHA
+        run: test "$(git rev-parse HEAD)" = "$TARGET_SHA"
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+          components: rustfmt
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          shared-key: test-utils-forum-moderation-postgres
+      - name: Execute exact disposable PostgreSQL tenant-child and relation contracts
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustfmt --edition 2024 --config skip_children=true --check crates/modules/rustok-forum/tests/{tenant_child_integrity_postgres.rs,tenant_relation_integrity_postgres.rs,support/postgres.rs}
+          cargo test --locked -p rustok-forum --no-default-features --features server \
+            --test tenant_child_integrity_postgres postgres_rejects_cross_tenant_forum_child_rows \
+            -- --ignored --exact | tee "$RUNNER_TEMP/forum-tenant-child.log"
+          grep -F 'test postgres_rejects_cross_tenant_forum_child_rows ... ok' "$RUNNER_TEMP/forum-tenant-child.log"
+          grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/forum-tenant-child.log"
+          cargo test --locked -p rustok-forum --no-default-features --features server \
+            --test tenant_relation_integrity_postgres postgres_rejects_cross_tenant_forum_relation_rows \
+            -- --ignored --exact | tee "$RUNNER_TEMP/forum-tenant-relation.log"
+          grep -F 'test postgres_rejects_cross_tenant_forum_relation_rows ... ok' "$RUNNER_TEMP/forum-tenant-relation.log"
+          grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/forum-tenant-relation.log"

@@ -1654,6 +1654,21 @@ rollback without relying on workspace source composition.
   provider kind, runtime ABI, and platform compatibility before PubGrub.
 - [x] Persist the complete selected graph with exact semantic versions,
   manifest/payload digests, and a graph revision/hash.
+  Both creation and persisted graph validation now check every node's
+  canonical slug, semantic version, payload digest and manifest digest; a
+  self-consistent hash alone does not establish a valid release identity.
+  Graph revisions must fit the positive signed integer database range.
+  The solver skips malformed identities before inserting candidates, and
+  installation validation rejects the installed root anywhere in its own
+  dependency closure, including on persisted installation decoding.
+- [ ] Wire the production owner-backed `ModuleResolutionProvider` and
+  `resolve_module_dependencies` call into artifact admission. The adapter is
+  only called by tests in the current checkout; the existing admission
+  command accepts the precomputed graph. Bind catalog revision, trust and
+  exact selected identities to the reviewed admission and recheck them under
+  the owner fence. Verify the real entry path, stale or revoked selections,
+  transitive resolution and cross-scope denial before declaring this chain
+  production-ready.
 - [x] Produce stable human/machine conflict explanations without exposing
   library-specific types as the public API. The owner error returns a canonical
   `DEPENDENCY_CONFLICT` code, stable message, and sorted involved root slugs;

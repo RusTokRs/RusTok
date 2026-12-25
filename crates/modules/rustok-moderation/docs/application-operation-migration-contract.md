@@ -10,14 +10,14 @@ This slice is intentionally migration-focused. Runtime enqueue, due ordering, cl
 
 ## Clean install
 
-The clean path applies all four Moderation migrations to a new database/schema and requires:
+The clean path applies all four Moderation migrations to a new database and requires:
 
 - all four migration ledger entries are present;
 - `moderation_application_operations` exposes the complete production column surface;
 - both owner indexes exist: `idx_moderation_application_operations_due` and `idx_moderation_application_operations_case`;
 - the application queue is empty when there are no historical decisions.
 
-SQLite uses an in-memory database with foreign keys enabled. PostgreSQL uses an isolated `rustok_moderation_migration_clean_<uuid>` schema and the production migration list.
+SQLite uses an in-memory database with foreign keys enabled. PostgreSQL uses an isolated UUID-named database and the production migration list.
 
 ## Upgrade fixture
 
@@ -47,9 +47,9 @@ The same assertion helper is used for SQLite and PostgreSQL so backend-specific 
 
 ## PostgreSQL isolation
 
-The PostgreSQL target reads `RUSTOK_MODERATION_TEST_DATABASE_URL`, falling back to a PostgreSQL `DATABASE_URL`. Without a PostgreSQL URL the PostgreSQL portion exits successfully with a skip message; the SQLite migration tests remain available independently.
+Set `RUSTOK_MODERATION_TEST_DATABASE_URL` to an explicitly disposable PostgreSQL admin database with CREATE DATABASE privileges. PostgreSQL tests are ignored by default and fail if explicitly selected without valid configuration; SQLite tests remain independent.
 
-A control connection creates separate clean and upgrade schemas, every data connection sets `search_path`, and each schema is dropped with `CASCADE` after its scenario.
+The shared supervisor acquires two independent `template0` databases for clean and upgrade scenarios before running either; all one-session pools are registered and both owned databases are cleaned together.
 
 ## Maintainer commands
 
@@ -59,9 +59,9 @@ Intentionally not run while preparing this slice:
 cargo test -p rustok-moderation --test application_operation_migration_contract -- --nocapture
 
 RUSTOK_MODERATION_TEST_DATABASE_URL=postgres://... \
-  cargo test -p rustok-moderation --test application_operation_migration_contract -- --nocapture
+  cargo test -p rustok-moderation --test application_operation_migration_contract -- --include-ignored --nocapture
 
 node scripts/verify/verify-moderation-application-operation-migration-contract.mjs
 ```
 
-No tests, Cargo commands, Node verifiers, formatters, real PostgreSQL migrations, workflows or CI were executed while preparing this file.
+The original source slice did not claim runtime execution. The new supervised fixture is exercised by the focused Test utilities CI; see its exact run for fresh evidence.

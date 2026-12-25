@@ -32,6 +32,10 @@ the locking and removal-effects core with the public delete command.
 
 `tests/moderation_effect_contract_postgres.rs` retains rejected ordinary reply,
 removed solution reply, replay/no-op and unsupported Unpublished coverage.
+Each contract owns its own physical template0 database through the shared
+Forum supervisor. The three PostgreSQL entrypoints are ignored by default;
+explicit execution requires a disposable admin URL and a real transactional
+Outbox transport, with no implicit database fallback.
 
 `tests/support/moderation_effects.rs`, mounted by
 `tests/logic_review_remediation_sqlite.rs`, adds a shared matrix on both backends:
@@ -67,9 +71,9 @@ python scripts/verify/verify-forum-topic-repair.py
 # Set RUSTOK_FORUM_TEST_DATABASE_URL and install pg8000 in a test environment.
 python scripts/verify/verify-forum-topic-repair.py --postgres
 cargo test -p rustok-forum --test logic_review_remediation_sqlite trusted_moderation_effects
-cargo test -p rustok-forum --test moderation_effect_contract_postgres
-cargo test -p rustok-forum --test moderation_revision_concurrency_postgres
-cargo test -p rustok-forum --test moderation_terminal_concurrency_postgres
+RUSTOK_FORUM_TEST_DATABASE_URL="<disposable PostgreSQL admin URL>" cargo test -p rustok-forum --test moderation_effect_contract_postgres -- --ignored
+RUSTOK_FORUM_TEST_DATABASE_URL="<disposable PostgreSQL admin URL>" cargo test --locked -p rustok-forum --test moderation_revision_concurrency_postgres -- --ignored
+RUSTOK_FORUM_TEST_DATABASE_URL="<disposable PostgreSQL admin URL>" cargo test --locked -p rustok-forum --test moderation_terminal_concurrency_postgres -- --ignored
 ```
 
 Cargo/rustc are absent in the remediation environment. WASM rustfmt parsing is not

@@ -11,3 +11,11 @@ The historical topic-field cache-generation trigger uses the public
 generation-table migration remains in the composed inventory. Removing this
 trigger on rollback preserves the shared table and other owners' triggers.
 Forum's attached-field runtime integration is unchanged.
+
+The PostgreSQL relation-revision copy trigger originally used SQL alias
+`old`, which collides with the implicit PL/pgSQL trigger record. The
+forward `m20261225_000052_repair_forum_relation_revision_copy_aliases` step
+replaces only the function definition, preserving every copy predicate and
+retained evidence. It does not change SQLite or rewrite historical DDL.
+The correction runs transactionally during maintenance; downgrade restores
+the historical definition without deleting relation evidence.

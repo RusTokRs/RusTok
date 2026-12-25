@@ -1,31 +1,29 @@
 mod support;
 
-use sea_orm::{ConnectionTrait, DatabaseBackend, Statement};
+use sea_orm::{ConnectionTrait, DatabaseBackend, Statement, TransactionTrait};
 use serde_json::Value;
 use uuid::Uuid;
 
-use support::postgres::{PostgresForumTestDb, execute};
+use support::postgres::with_owned_postgres_forum_db;
 use support::{TestResult, test_error};
 
 const TOPIC_INDEX: &str = "idx_forum_topics_tenant_author_retained";
 const REPLY_INDEX: &str = "idx_forum_replies_tenant_author_approved_retained";
 
 #[tokio::test]
+#[ignore = "requires an explicitly disposable PostgreSQL admin database"]
 async fn approved_posts_aggregate_uses_partial_author_indexes_on_postgres() -> TestResult<()> {
-    let Some(context) = PostgresForumTestDb::setup("approved_posts_index").await? else {
-        return Ok(());
-    };
-
-    let outcome = async {
+    with_owned_postgres_forum_db("approved_posts_index", |context| async move {
         let tenant_id = Uuid::new_v4();
         let user_id = Uuid::new_v4();
         let sql = approved_posts_proof_sql(tenant_id, user_id);
 
-        execute(&context.db, "SET enable_seqscan = off").await?;
-        let plan_result = explain_json(&context.db, &sql).await;
-        let reset_result = execute(&context.db, "RESET enable_seqscan").await;
-        let plan = plan_result?;
-        reset_result?;
+        let before = seqscan_setting(&context.db).await?;
+        let txn = context.db.begin().await?;
+        txn.execute_unprepared("SET LOCAL enable_seqscan = off")
+            .await?;
+        assert_eq!(seqscan_setting(&txn).await?, "off");
+        let plan = explain_json(&txn, &sql).await?;
 
         let root = plan
             .as_array()
@@ -48,7 +46,7 @@ async fn approved_posts_aggregate_uses_partial_author_indexes_on_postgres() -> T
         }
 
         assert_index_definition(
-            &context.db,
+            &txn,
             TOPIC_INDEX,
             &[
                 "tenant_id",
@@ -59,7 +57,7 @@ async fn approved_posts_aggregate_uses_partial_author_indexes_on_postgres() -> T
         )
         .await?;
         assert_index_definition(
-            &context.db,
+            &txn,
             REPLY_INDEX,
             &[
                 "tenant_id",
@@ -72,12 +70,13 @@ async fn approved_posts_aggregate_uses_partial_author_indexes_on_postgres() -> T
         )
         .await?;
 
+        // The forced scan preference is transaction-local, never a pool-wide
+        // setting that survives this proof.
+        txn.rollback().await?;
+        assert_eq!(seqscan_setting(&context.db).await?, before);
         Ok(())
-    }
-    .await;
-
-    context.cleanup().await?;
-    outcome
+    })
+    .await
 }
 
 /// Proof-only mirror of the owner aggregate in
@@ -109,7 +108,18 @@ SELECT
     )
 }
 
-async fn explain_json(db: &sea_orm::DatabaseConnection, sql: &str) -> TestResult<Value> {
+async fn seqscan_setting(db: &impl ConnectionTrait) -> TestResult<String> {
+    let row = db
+        .query_one_raw(Statement::from_string(
+            DatabaseBackend::Postgres,
+            "SHOW enable_seqscan".to_owned(),
+        ))
+        .await?
+        .ok_or_else(|| test_error("PostgreSQL scan setting returned no row"))?;
+    Ok(row.try_get("", "enable_seqscan")?)
+}
+
+async fn explain_json(db: &impl ConnectionTrait, sql: &str) -> TestResult<Value> {
     let row = db
         .query_one_raw(Statement::from_string(
             DatabaseBackend::Postgres,
@@ -121,7 +131,7 @@ async fn explain_json(db: &sea_orm::DatabaseConnection, sql: &str) -> TestResult
 }
 
 async fn assert_index_definition(
-    db: &sea_orm::DatabaseConnection,
+    db: &impl ConnectionTrait,
     index_name: &str,
     required_fragments: &[&str],
 ) -> TestResult<()> {

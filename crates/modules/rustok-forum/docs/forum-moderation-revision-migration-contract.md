@@ -1,6 +1,6 @@
 # Forum moderation revision migration contract
 
-Status: **source-ready / maintainer execution pending**
+Status: **supervised / forward PostgreSQL trigger correction pending CI**
 
 ## Scope
 
@@ -10,7 +10,7 @@ These rows are current-state fencing clocks only. They do not replace Forum life
 
 ## Upgrade / backfill
 
-The upgrade scenarios install the ordinary Forum prerequisites, take the production `ForumModule::migrations()` list, hold back its current final migration, apply every earlier Forum migration, and seed one existing topic plus one existing reply. The held production migration object is then applied without duplicating its SQL in the test.
+The upgrade scenarios install the ordinary Forum prerequisites, take the production `ForumModule::migrations()` list, locate the moderation revision migration by name, apply every Forum migration preceding it, and seed one existing topic plus one existing reply. The held production migration object is then applied without duplicating its SQL in the test.
 
 Both backends must backfill exactly one revision row for each pre-existing subject, starting at revision `1`:
 
@@ -27,7 +27,13 @@ The upgrade scenario also creates a second topic/reply after the migration and r
 
 ## Trigger parity
 
-After upgrade, the same assertion sequence is used on both backends.
+After the original revision migration, both backends verify exact backfill.
+SQLite checks the historical triggers immediately; PostgreSQL advances through
+the remaining actual owner migrations, including the forward repair for an
+older relation-copy SQL alias that collides with the implicit PL/pgSQL OLD
+record. The historical migration remains unchanged. The same full assertion
+sequence is then used on the corrected PostgreSQL runtime and historical
+SQLite schema; no assertion is dropped.
 
 For topics, the clock must advance for:
 
@@ -52,25 +58,36 @@ This protects the central fencing property: content or lifecycle facts that can 
 
 ## Prerequisites and isolation
 
-The harness mirrors the existing Forum PostgreSQL regression bootstrap: a minimal platform `users` table, production Outbox and Taxonomy migrations, the shared Flex field-definition cache-generation prerequisite, then Forum migrations.
+The harness mirrors the existing Forum PostgreSQL regression bootstrap: minimal platform `tenants` and `users` tables, production Outbox and Taxonomy migrations, the shared Flex field-definition cache-generation prerequisite, then Forum migrations.
 
-SQLite uses a fresh in-memory database with foreign keys enabled for each scenario. PostgreSQL reads `RUSTOK_FORUM_TEST_DATABASE_URL`, falling back to a PostgreSQL `DATABASE_URL`, and creates separate isolated `rustok_forum_moderation_revision_<scenario>_<uuid>` schemas which are dropped with `CASCADE`.
+SQLite uses a fresh single-connection in-memory database with foreign keys
+enabled for each scenario. PostgreSQL requires the explicit disposable admin
+URL `RUSTOK_FORUM_TEST_DATABASE_URL`; selecting the ignored contract without
+that URL fails. The shared supervisor acquires clean and upgrade physical
+databases from pristine template0 together, registers their separate
+single-session pools, and owns cleanup on success, error, panic or cancellation.
+The clean database stays alive while the historical upgrade runs; the test
+rechecks its two original clocks and exact row counts afterwards. Historical
+raw subject writes intentionally exercise the production trigger contracts,
+not application-service policy.
 
 ## Boundary with concurrency evidence
 
 This contract proves schema/backfill/trigger parity only. It deliberately does not claim that a concurrent content edit and moderation application have been exercised. The separate concurrency slice must drive the real Forum moderation adapter against independent PostgreSQL connections and prove that the revision fence produces either one exact application or a stale-review conflict, never silent retargeting.
 
-## Maintainer commands
-
-Intentionally not run while preparing this slice:
+## Scoped verification
 
 ```bash
-cargo test -p rustok-forum --test moderation_revision_migration_contract -- --nocapture
+cargo test --locked -p rustok-forum --test moderation_revision_migration_contract
 
 RUSTOK_FORUM_TEST_DATABASE_URL=postgres://... \
-  cargo test -p rustok-forum --test moderation_revision_migration_contract -- --nocapture
+  cargo test --locked -p rustok-forum --test moderation_revision_migration_contract -- --include-ignored
 
 node scripts/verify/verify-forum-moderation-revision-migration-contract.mjs
 ```
 
-No tests, Cargo commands, Node verifiers, formatters, real PostgreSQL migrations, workflows or CI were executed while preparing this file.
+The targeted Forum/Moderation workflow includes this migration contract with
+the existing real receipt replay case. It requires four passing cases:
+two SQLite, one real grouped PostgreSQL and one explicit admission negative.
+No historical migration source was changed. The wide runtime concurrency
+suite remains separate.

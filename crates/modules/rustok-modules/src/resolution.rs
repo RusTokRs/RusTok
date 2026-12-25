@@ -506,11 +506,10 @@ fn candidate_version(
 }
 
 fn validate_candidate(candidate: &ModuleResolutionCandidate) -> Result<(), ModuleResolutionError> {
-    if candidate.node.slug == ROOT_PACKAGE || candidate.node.slug.trim().is_empty() {
-        return Err(ModuleResolutionError::InvalidCandidate(
-            "reserved or empty module slug".into(),
-        ));
-    }
+    candidate
+        .node
+        .validate_identity()
+        .map_err(|error| ModuleResolutionError::InvalidCandidate(error.to_string()))?;
     let declared = candidate
         .dependencies
         .iter()
@@ -546,9 +545,9 @@ fn validate_candidate(candidate: &ModuleResolutionCandidate) -> Result<(), Modul
 fn validate_constraint(
     constraint: &ModuleDependencyConstraint,
 ) -> Result<VersionReq, ModuleResolutionError> {
-    if constraint.slug.trim().is_empty() || constraint.slug == ROOT_PACKAGE {
+    if !rustok_api::is_valid_module_slug(&constraint.slug) {
         return Err(ModuleResolutionError::InvalidCandidate(
-            "reserved or empty dependency slug".into(),
+            "invalid dependency slug".into(),
         ));
     }
     let requirement =
@@ -929,6 +928,38 @@ mod tests {
         assert!(result.conflicts.iter().any(|diagnostic| {
             diagnostic.code == "INVALID_CANDIDATE" && diagnostic.involved_slugs == vec!["app"]
         }));
+    }
+
+    #[tokio::test]
+    async fn malformed_digest_candidate_does_not_poison_valid_release() {
+        let mut invalid = candidate("app", "2.0.0", &[]);
+        invalid.node.manifest_digest = "latest".into();
+        let mut catalog = Catalog::default();
+        catalog
+            .0
+            .insert("app".into(), vec![invalid, candidate("app", "1.0.0", &[])]);
+
+        let result = resolve_module_dependencies(&catalog, request(&[("app", "*")]))
+            .await
+            .expect("valid release remains resolvable");
+        assert_eq!(result.lock_graph.nodes[0].version, "1.0.0");
+        assert!(result.conflicts.iter().any(|diagnostic| {
+            diagnostic.code == "INVALID_CANDIDATE" && diagnostic.involved_slugs == vec!["app"]
+        }));
+    }
+
+    #[test]
+    fn invalid_dependency_slug_is_rejected_before_catalog_access() {
+        for slug in ["", " app", "App", "__rustok_module_root__", "a/b"] {
+            let constraint = ModuleDependencyConstraint {
+                slug: slug.into(),
+                version_requirement: "*".into(),
+            };
+            assert!(matches!(
+                validate_constraint(&constraint),
+                Err(ModuleResolutionError::InvalidCandidate(_))
+            ));
+        }
     }
 
     #[test]
