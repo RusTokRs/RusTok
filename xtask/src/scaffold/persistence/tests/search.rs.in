@@ -22,10 +22,7 @@ use uuid::Uuid;
 
 pub(super) const PUBLIC_CHANNEL: Uuid = Uuid::from_u128(123);
 
-#[path = "public_policy.rs"]
-mod public_policy;
-
-pub(super) use public_policy::{FixtureChannel, fixture_policy};
+pub(super) use super::public_policy::{FixtureChannel, fixture_policy};
 
 pub(super) struct SearchFixture {
     db: DatabaseConnection,
