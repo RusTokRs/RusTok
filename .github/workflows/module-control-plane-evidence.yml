@@ -16,6 +16,7 @@ on:
           - owner
           - dynamic-build
           - static-distribution
+          - operator-cli
   push:
     branches: [main]
     paths:
@@ -213,6 +214,9 @@ jobs:
             completion_rejects_rewritten_terminal_row_before_publishing_event \
             sqlite_module_build_settlement_guards_exact_transfer \
             postgres_module_build_settlement_guards_exact_transfer \
+            build_obligation_pages_are_bounded_and_exact_lookup_never_proves_settlement \
+            build_obligation_diagnostic_survives_history_above_total_budget \
+            postgres_build_obligation_diagnostics_refuse_rls_filtered_visibility \
             relay_dead_letters_incomplete_projection_instead_of_dispatching
           do
             grep -Eq "test .*::$test \.\.\. ok$" "$RUNNER_TEMP/modules-owner.log"
@@ -225,6 +229,49 @@ jobs:
       - name: Strict owner Clippy including integration test targets
         if: ${{ !cancelled() && (steps.owner_tests.outcome == 'success' || steps.owner_tests.outcome == 'failure') }}
         run: cargo clippy --locked -p rustok-modules --all-targets --no-deps -- -D warnings
+
+  operator-cli:
+    if: >-
+      (github.event_name == 'workflow_dispatch' && (inputs.suite == 'all' || inputs.suite == 'operator-cli'))
+      || (github.event_name == 'push' && contains(github.event.head_commit.message, '[evidence:operator-cli]'))
+    name: Module build operator diagnostic CLI
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Assert exact checked-out SHA
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: "1.100.1"
+          components: clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          shared-key: module-control-plane-operator-cli
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 22
+      - name: Verify CLI owner boundary
+        run: node scripts/verify/verify-module-authoring-cli.mjs
+      - name: Targeted diagnostic CLI entrypoint regressions
+        id: diagnostic_cli
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked -p rustok-modules-cli --test build_obligations -- --test-threads=1 \
+            | tee "$RUNNER_TEMP/module-diagnostic-cli.log"
+          for test in \
+            diagnostic_cli_reads_bounded_owner_page_and_exact_request_without_payload \
+            diagnostic_cli_refuses_ambiguous_selectors_bad_limits_and_missing_database
+          do
+            grep -Eq "test (.*::)?$test \.\.\. ok$" "$RUNNER_TEMP/module-diagnostic-cli.log"
+          done
+      - name: Strict operator CLI Clippy
+        if: ${{ !cancelled() && (steps.diagnostic_cli.outcome == 'success' || steps.diagnostic_cli.outcome == 'failure') }}
+        run: cargo clippy --locked -p rustok-modules-cli --all-targets --no-deps -- -D warnings
 
   static-distribution:
     if: >-

@@ -323,3 +323,23 @@ claim UUID or payload. An unresolved running claim still permits read-only
 recovery only. This is not proof that the physical provider job stopped;
 missing remote outcomes still require independently verified reconciliation.
 Drain old dispatcher writers before migrating.
+
+## Bounded operator diagnostics (2026-12-25)
+
+Immutable build history eventually exceeds the bounded global settlement
+inventory. The diagnostic operator must still be able to inspect a known
+tenant/request or traverse a bounded request-ID keyset page. Each diagnostic
+query uses its own current, complete-visibility read snapshot; continuation
+is not a cross-page snapshot or a settlement proof. Invalid evidence is not
+presented as a completed claim. The separate transaction-bound settlement
+check still rejects an inventory above its explicit budget.
+
+The selected distribution exposes `rustok-cli module build-obligations`
+through the module-local CLI adapter. It uses the typed owner read path with
+a trusted maintenance database role; RLS-limited visibility is refused.
+Only the request/tenant, revision, attempt and observed lifecycle timestamps,
+classification and diagnostic execution fence digest are disclosed. No
+request/result payload, raw claim UUID, worker credentials, execution,
+broker acknowledgement or mutation is available from this command. Missing
+receipt or provider quiescence still requires separate audited reconciliation;
+neither an expired lease nor a diagnostic page grants replay authority.

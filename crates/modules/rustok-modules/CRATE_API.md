@@ -782,3 +782,12 @@ certify a claim replay. Diagnostic `ModuleBuildObligation.execution_fence_digest
 correlates live, expired and known completed fences without exposing their
 private UUID or granting execution authority. Owner loading and transaction-
 bound promotion share the completed lifecycle/evidence decoder.
+
+
+`inspect_build_obligation_page(after_request_id, max_rows)` returns an
+independent bounded snapshot and optional next request-ID cursor.
+`inspect_build_obligation(tenant_id, request_id)` reads an exact owner row
+under the same complete-visibility maintenance requirement. Valid records
+expose the observed attempt and lifecycle times; invalid records do not
+certify those values. Neither result grants settlement authority, and the
+complete fenced settlement read continues to fail above its total budget.

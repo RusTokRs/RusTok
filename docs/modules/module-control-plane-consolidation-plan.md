@@ -4897,3 +4897,12 @@ the exact fence digest without granting authority. Historical completed rows
 remain readable without inventing lost claim evidence. Promotion uses the
 same completed lifecycle check. Physical provider settlement and audited
 operator reconciliation remain open.
+
+
+Bounded operator diagnosis continuation (2026-12-25): immutable build
+history can exceed the total settlement row budget. The owner now offers
+independent bounded request-ID pages and exact tenant/request lookup through
+the selected module operations CLI without exposing raw claim identity or
+payloads. PostgreSQL RLS-limited views are refused; the separate complete
+settlement fence still rejects overflow. Missing provider receipt resolution
+and any larger-budget rebind remain unproven.

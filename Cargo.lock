@@ -16239,6 +16239,8 @@ dependencies = [
  "rustok-modules",
  "rustok-runtime",
  "rustok-sandbox",
+ "sea-orm",
+ "sea-orm-migration",
  "semver",
  "serde",
  "serde_json",

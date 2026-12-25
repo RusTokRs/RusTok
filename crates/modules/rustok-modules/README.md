@@ -600,7 +600,7 @@ The owner exposes a trusted read-only global obligation inventory with explicit
 queued, live-claim, expired-claim, completed and invalid-evidence classifications.
 It refuses partial visibility under PostgreSQL RLS and refuses a truncated
 result (caller budget 1..=4096 rows). The inventory exposes the matching execution fence digest when available, never the claim token or payload.
-The diagnostic is point-in-time only. The separate trusted owner entry point
+The diagnostic is point-in-time only. Separate request-ID keyset pages and exact tenant/request lookup remain available once immutable history exceeds the total settlement budget; the selected operations CLI exposes these reads without worker or broker authority. The separate trusted owner entry point
 `verify_global_settlement_in_tx` checks the same exact inventory under a
 transaction-bound write fence: PostgreSQL EXCLUSIVE NOWAIT relation admission
 excludes row-locking readers and writers, then checks READ COMMITTED and full

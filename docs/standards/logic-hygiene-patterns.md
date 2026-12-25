@@ -7547,6 +7547,20 @@ Verify with terminal_receipt_rejects_aliases_permissions_and_attempt_root_replac
   sqlite_module_build_settlement_guards_exact_transfer,
   postgres_module_build_settlement_guards_exact_transfer.
 
+### P-BUILD-BOUNDED-DIAGNOSTICS — a settlement budget must not hide history
+
+- **Observed defect:** The only global build inventory rejects more than
+  4096 rows, including immutable completed history; operators could not
+  inspect a single outstanding claim once that total was reached.
+- **Remediation:** Use the same exact owner decoder for bounded request-ID
+  keyset diagnostics and exact tenant/request lookup. Require complete
+  visibility for each independent snapshot and distinguish invalid evidence.
+  A continuation is not a complete proof; preserve the separate fenced
+  settlement total budget. Do not expose private claim or payloads.
+- **Verification:** build_obligation_pages_are_bounded_and_exact_lookup_never_proves_settlement,
+  postgres_build_obligation_diagnostics_refuse_rls_filtered_visibility,
+  diagnostic_cli_reads_bounded_owner_page_and_exact_request_without_payload.
+
 ### P-BUILD-COLD-CARGO-CACHE — resolved identities do not verify cached source
 
 - **Observed defect:** A shared/materialized Cargo home could contain modified
