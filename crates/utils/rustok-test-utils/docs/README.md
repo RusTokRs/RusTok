@@ -18,6 +18,14 @@ public-boundary workflow includes a fresh-resolution profile and retains
 its independently resolved manifest, lock, checksum and tests as an artifact.
 Registry publication requires separate foundation packaging work.
 
+The [public boundary workflow](../../../../.github/workflows/test-utils-public-boundary.yml)
+uses the union of its resolved external consumer graphs to verify its main
+push path filters. Foundation changes, root Cargo inputs and the canonical
+toolchain trigger the same scoped proof. The utility's plan-only evidence
+edits do not recursively trigger those tests. Manual dispatch remains the
+entry point for checking registry drift without a repository change.
+
+
 Use it from test/dev dependencies for database, event/outbox, tenancy/RBAC, and
 common fixture setup. The active migration and contract work is recorded in the
 [implementation plan](./implementation-plan.md). The [HTTP and GraphQL test interface](./implementation-plan.md#mounted-consumer-tests)

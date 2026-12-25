@@ -133,7 +133,17 @@ consumer with its own resolved lock. The fresh profile retains the exact
 manifest, generated lock, checksum and integration tests as a CI artifact.
 A successful fresh resolution is evidence for that revision and generated
 graph, not a promise about all future registry versions or optional feature
-combinations. The supervised database guarantees
+combinations.
+
+The public boundary workflow runs for main-branch changes to the utility,
+its resolved SDK foundation packages (including embedded locale assets),
+workspace manifest/lock, Cargo configuration, pinned toolchain and its
+verification inputs. It compares the exact trigger set against the union of
+the eight resolved consumer profiles. The consumer invocation uses the
+toolchain selected by the repository's `rust-toolchain.toml`, even outside
+the workspace. Registry-only changes do not cause a repository push;
+manually dispatch the same workflow to check fresh registry resolution.
+The supervised database guarantees
 assume a live runtime and explicitly disposable server, not whole-process
 failure recovery or arbitrary external administrator actions.
 

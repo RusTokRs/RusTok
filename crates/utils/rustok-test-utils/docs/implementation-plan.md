@@ -2472,6 +2472,49 @@ Registry publication and untested integration/feature scopes remain separate.
 This last plan update is documentation only; the runtime evidence refers to
 the exact revision above.
 
+## Follow-up: public SDK CI trigger coverage (2026-12-25)
+
+The previous 111 implementation, verification and distribution items remain
+complete. This follow-up covers automatic scheduling of the existing scoped
+public verification when its own source inputs change, not every repository
+workflow or a registry release.
+
+- [x] Compare the utility's transitive local SDK dependency closure with the
+  public boundary workflow's push paths; include workspace manifest/lock,
+  toolchain/config, both Fluent patch packages, all resolved foundation package
+  directories, public contract source and relevant verification inputs.
+- [x] Remove the duplicate hard-coded workflow toolchain selection, derive it
+  from `rust-toolchain.toml`, pass it explicitly in detached consumers, and
+  add the six positive/negative regression cases for the trigger contract.
+- [ ] Confirm the eight actual resolved consumer profiles cover exactly the
+  intended push paths, the six trigger regressions and 199 scoped Rust test
+  invocations pass, and record the exact GitHub Actions evidence.
+
+The prior trigger list named only parts of Core plus utility source/tests and
+some checks. It could miss a foundation manifest, source or embedded locale
+change, a root dependency update, or a toolchain change. The new trigger
+guard derives the exact directory union from actual Cargo metadata across
+all eight detached profiles rather than assuming all packages in the
+workspace are SDK dependencies. In particular, only the published Cache port
+is included, not its owner's implementation or other module runtimes. It
+fails on missing or unjustified paths, including broad module globs and
+plan-only evidence paths that would recursively trigger this workflow.
+The utility's `CRATE_API.md` is included because the contract test reads it.
+The other SDK roots have directory-wide patterns so build scripts and embedded
+assets are not lost; workspace lock changes deliberately trigger the seeded
+version checks. Toolchain selection is now sourced from the exact checked-out
+file and explicitly applied outside the checkout.
+
+Local static manifest traversal identified ten SDK package directories
+(including the utility) and 24 exact trigger paths; all six new Python
+regressions, seven architecture regressions, canonical toolchain extraction
+and workflow shell syntax passed. The local manifest traversal is not actual
+Cargo-resolved graph or GitHub dispatch evidence. A workflow-file push
+naturally launches the affected scoped job; the trigger contract verifies
+matching dependency paths without making artificial production-source commits.
+Registry-only changes still require manual dispatch; the job does not promise
+continuous registry drift polling or all-platform runtime coverage.
+
 ## Verification
 
 Run focused Rust checks through GitHub Actions at the exact tested checkout;

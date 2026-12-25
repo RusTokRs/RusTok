@@ -4,13 +4,31 @@ on:
   push:
     branches: [main]
     paths:
+      # Workspace inputs and the union of independently resolved SDK packages.
+      # The graph guard below rejects missing or unjustified trigger paths.
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - ".cargo/config.toml"
       - "crates/utils/rustok-test-utils/Cargo.toml"
+      - "crates/utils/rustok-test-utils/CRATE_API.md"
+      - "crates/utils/rustok-test-utils/build.rs"
       - "crates/utils/rustok-test-utils/src/**"
       - "crates/utils/rustok-test-utils/tests/**"
-      - "crates/libs/rustok-core/src/events/bus.rs"
-      - "crates/libs/rustok-core/src/events/transactional.rs"
+      - "crates/libs/rustok-core/**"
+      - "crates/libs/rustok-api/**"
+      - "crates/libs/rustok-events/**"
+      - "crates/libs/rustok-telemetry/**"
+      - "crates/libs/rustok-translation-targets/**"
+      - "crates/modules/rustok-cache/ports/**"
+      - "crates/ui/rustok-ui-i18n/**"
+      - "crates/utils/fluent-bundle-vendored/**"
+      - "crates/utils/fluent-syntax-vendored/**"
       - "scripts/architecture_dependency_guard.py"
+      - "scripts/architecture_rules.toml"
       - "scripts/tests/test_fba_contract_inventory.py"
+      - "scripts/verify/verify-test-utils-public-triggers.py"
+      - "scripts/tests/test_public_sdk_trigger_contract.py"
       - ".github/workflows/test-utils-public-boundary.yml"
   workflow_dispatch:
 
@@ -27,7 +45,6 @@ env:
   CARGO_PROFILE_TEST_DEBUG: 0
   SQLX_OFFLINE: true
   RUSTFLAGS: "-Dwarnings"
-  RUST_TOOLCHAIN: "1.100.1"
 
 jobs:
   public-boundary:
@@ -41,9 +58,22 @@ jobs:
           persist-credentials: false
       - name: Assert exact checked-out SHA
         run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Read the canonical pinned Rust toolchain
+        id: sdk-toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import re
+          import tomllib
+          with open("rust-toolchain.toml", "rb") as source:
+              channel = tomllib.load(source)["toolchain"]["channel"]
+          assert re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", channel), "SDK verification requires an exact Rust toolchain"
+          print(f"channel={channel}")
+          PY
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
         with:
-          toolchain: ${{ env.RUST_TOOLCHAIN }}
+          toolchain: ${{ steps.sdk-toolchain.outputs.channel }}
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
@@ -55,6 +85,7 @@ jobs:
           cargo fmt -p rustok-test-utils -- --check
           rustfmt --edition 2024 --check crates/utils/rustok-test-utils/tests/external/*.rs
           python3 -m unittest discover -s scripts/tests -p test_fba_contract_inventory.py
+          python3 -m unittest discover -s scripts/tests -p test_public_sdk_trigger_contract.py
           python3 scripts/architecture_dependency_guard.py
           # Guard the removed module-schema fixture at its former boundary.
           if grep -REn 'seed_sqlite_field_generation_fixture|FIELD_DEFINITION_CACHE_GENERATION_TABLE|flex_field_definition_cache_generation' crates/utils/rustok-test-utils/src; then
@@ -216,8 +247,11 @@ jobs:
           grep -F 'test generated_rsa_pair_round_trips_pkcs8_spki_and_rejects_invalid_private_material ... ok' "$RUNNER_TEMP/jwt-contract.log"
       - name: Run as an independent Cargo project outside the workspace
         shell: bash
+        env:
+          SDK_RUST_TOOLCHAIN: ${{ steps.sdk-toolchain.outputs.channel }}
         run: |
           set -euo pipefail
+          consumer_graphs=()
           for profile in minimal translation fallback axum jwt mixed-core git-minimal git-fresh; do
           feature_flags=()
           if test "$profile" = fallback; then feature_flags=(--features test-transport-fallback); fi
@@ -359,15 +393,16 @@ jobs:
           PY
           # Resolve once, using the SDK lock seed except for the fresh profile.
           # The fresh profile must generate its own lock before any test executes.
-          host="$(rustc -vV | sed -n 's/^host: //p')"
+          host="$(rustc "+$SDK_RUST_TOOLCHAIN" -vV | sed -n 's/^host: //p')"
           consumer_cargo() {
-            (cd "$fixture" && CARGO_NET_GIT_FETCH_WITH_CLI=true CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target" cargo "$@")
+            (cd "$fixture" && CARGO_NET_GIT_FETCH_WITH_CLI=true CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target" cargo "+$SDK_RUST_TOOLCHAIN" "$@")
           }
           if test "$profile" = git-fresh; then
             test ! -e "$fixture/Cargo.lock"
             echo "Fresh Git consumer starts without Cargo.lock."
           fi
           consumer_cargo metadata --filter-platform "$host" --format-version 1 "${feature_flags[@]}" > "$fixture/metadata.json"
+          consumer_graphs+=("$fixture/metadata.json")
           # Reject local owner implementations in every profile; preserve exact
           # registry versions in the seeded profiles only.
           python3 - "$fixture" "$profile" <<'PY'
@@ -507,6 +542,7 @@ jobs:
             (cd "$fixture" && sha256sum -c lock.sha256)
           fi
           done
+          python3 scripts/verify/verify-test-utils-public-triggers.py "${consumer_graphs[@]}"
       - name: Retain the reproducible fresh external consumer
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
