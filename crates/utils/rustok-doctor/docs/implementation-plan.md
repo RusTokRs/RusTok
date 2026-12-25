@@ -5529,6 +5529,33 @@ compilation. Repository Ruleset Contract passed; automatic workspace
 Rust Formatting was cancelled. No full package/workspace tests, Clippy,
 local build or external analyzer was manually initiated.
 
+### D09: borrow Cargo diagnostic classification strings — 2026-12-25
+
+Input main `97c8368abde971e237cb8dc8aec301c6ce736216`.
+After borrowing span strings, the diagnostic decoder still owned the
+message, severity level, lint code and child messages for each record,
+including diagnostics discarded during classification. Borrow plain
+strings from the current JSON record, decode escaped strings into
+owned text, and preserve the owned exact lint code in retained
+observation keys. Missing optional/defaulted fields, complete JSON
+validation, typed matching, import limits and report schemas remain
+unchanged. No measured RSS or throughput improvement is claimed.
+
+**Verification:** [Doctor Focused Tests run 51799680413](https://github.com/RusTokRs/RusTok/actions/runs/51799680413)
+(job 160139749997) on `e7c285e001d90170eedc692c3e2113942591e724`
+passed Doctor formatting and exactly three tests with zero failures:
+`compiler::tests::cargo_message_borrows_classification_strings_and_preserves_defaults`,
+`compiler::tests::cargo_message_borrows_plain_span_strings_and_decodes_escaped_strings`,
+and `cargo_diagnostics_join_selected_sources_and_existing_reports`.
+The new control checks borrowed and escaped classification strings,
+identical typed E0631 matching, absent optional/defaulted fields and
+malformed field-type rejection. Existing span lifetime and report
+integration controls pass. Test commands took about 24 seconds
+including compilation. Automatic Rust Formatting and Repository
+Ruleset Contract passed. Concurrent owner changes were retained.
+No full package/workspace tests, Clippy, local build or external analyzer
+was manually initiated.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.
