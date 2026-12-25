@@ -5822,6 +5822,31 @@ Rust Formatting was pending at verification. Concurrent owner changes
 were retained. No full package/workspace tests, Clippy, local build
 or external analyzer was manually initiated.
 
+### D09: reuse and reserve aggregate finding storage — 2026-12-25
+
+Input main `6c5d198c56b1fa5e7c84b45c9e69c6a8f16cbf0f`.
+The final report formerly appended per-file findings to an empty
+geometrically growing vector. Compute the admitted total with checked
+arithmetic, reuse the first nonempty per-file vector (earlier groups
+are empty), and fallibly reserve the exact remaining slots if needed.
+Preserve original report order, finding identity, error and patch
+source handling. No measured RSS or throughput improvement is claimed.
+
+**Verification:** [Doctor Focused Tests run 51813380912](https://github.com/RusTokRs/RusTok/actions/runs/51813380912)
+(job 160183333875) on `5f00900b5594083401e006515ede19888521890b`
+passed Doctor formatting and exactly three tests with zero failures:
+`cli::scan_worker_tests::aggregate_findings_reuses_first_nonempty_storage_and_preserves_order`,
+`cli::scan_worker_tests::retained_report_accounts_spare_finding_slots_and_owned_text_capacity`,
+and `parallel_only_new_preserves_baseline_counts_filters_and_patch_bytes`.
+The new unit checks leading empty groups, reuse of preallocated storage,
+reservation of remaining slots, an empty aggregate and stable ordering.
+Existing report-capacity and baseline/patch parity controls pass.
+Test commands took about 52 seconds including compilation, excluding
+runner queue time. Automatic workspace Rust Formatting failed on existing
+non-Doctor files in server, distribution and search; Repository Ruleset
+Contract was cancelled. No full package/workspace tests, Clippy,
+local build or external analyzer was manually initiated.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.
