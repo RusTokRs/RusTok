@@ -5,8 +5,8 @@ const transport = new URL('./packages/scaffold-matrix-fba-projection-api/src/tra
 const model = new URL('./packages/scaffold-matrix-fba-projection-api/src/model.ts', import.meta.url);
 registerHooks({
   resolve(specifier, context, nextResolve) {
-    if (context.parentURL === transport.href && specifier === './operations') {
-      return nextResolve(new URL('./operations.ts', transport).href, context);
+    if (context.parentURL === transport.href && (specifier === './operations' || specifier === './model')) {
+      return nextResolve(new URL(specifier + '.ts', transport).href, context);
     }
     return nextResolve(specifier, context);
   }
