@@ -660,7 +660,9 @@ mod tests {
                 validate_modules_manifest(&selection).unwrap();
                 let features = reviewed_server_features(cargo, installed, false, false).unwrap();
                 assert_eq!(
-                    features.iter().any(|feature| feature == "mod-digiseller_connector"),
+                    features
+                        .iter()
+                        .any(|feature| feature == "mod-digiseller_connector"),
                     installed("digiseller_connector")
                 );
                 assert_eq!(
