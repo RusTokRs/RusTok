@@ -5027,6 +5027,35 @@ Repository Ruleset Contract and automatic Rust Formatting passed.
 Concurrent owner module changes were retained. No full package/workspace
 tests, Clippy, local build or external analyzer ran.
 
+### D09: emit verified compiler findings in existing observation order — 2026-12-25
+
+Input main `18cf560b18af0c1234e73daefd193dc94a82dda0`.
+The retained observation key already sorts by line, column and lint
+code before range/text identity. Emit verified findings directly into
+their final order, deduplicating adjacent report-location keys instead
+of retaining a second ordered map. Keep validation of every observation
+(including conflicting duplicates and observations after budget
+exhaustion), distinct lint-code identity and exact evidence admission.
+No changes to diagnostic classification, report schema or budgets.
+No measured RSS or throughput improvement is claimed.
+
+**Verification:** [Doctor Focused Tests run 51777348810](https://github.com/RusTokRs/RusTok/actions/runs/51777348810)
+([job 160068465784](https://github.com/RusTokRs/RusTok/actions/runs/51777348810/job/160068465784))
+on `5fbb044cd9f61220277d0122a327a820953cfefb` concluded successfully.
+The exact-commit workflow and selection file require Doctor formatting
+and one passing test for each of:
+`compiler::tests::imported_finding_budget_charges_rendered_path_and_deduplicates_verified_spans`,
+`compiler::tests::cargo_import_budgets_unique_evidence_without_losing_conflicts`,
+and `cargo_diagnostics_join_selected_sources_and_existing_reports`.
+The updated unit control covers multiple lint codes and columns in the
+same sorted location series plus stale-span and budget controls.
+The successful check ran for 51 seconds wall time, including setup and
+cleanup; the job logs endpoint returned 404, so separate compilation/test
+timings and individual log lines are unavailable. Repository Ruleset
+Contract and automatic workspace Rust Formatting passed.
+No full package/workspace test, Clippy, local build or external analyzer
+was manually initiated.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.
