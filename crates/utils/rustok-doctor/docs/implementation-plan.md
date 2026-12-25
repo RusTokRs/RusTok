@@ -5269,6 +5269,32 @@ including compilation. Automatic Rust Formatting and Repository Ruleset
 Contract passed. No full package/workspace tests, Clippy, local build
 or external analyzer was manually initiated.
 
+### D09: classify vendored path components without string copies — 2026-12-25
+
+Input main `7caa175fa56c0da26a5c89fddc0164ff9d1202e4`.
+Hotspots previously allocated a lowercase string for each examined
+path component, using a lossy conversion for non-UTF-8 names. Compare the
+native encoded bytes directly under the existing ASCII-only folding
+policy. Preserve the four accepted forms (vendor, vendored, vendored-
+and vendored_), suffix handling, exclusion counts, ranked-file ordering
+and generated classification. No measured RSS or throughput improvement
+is claimed.
+
+**Verification:** [Doctor Focused Tests run 51786389293](https://github.com/RusTokRs/RusTok/actions/runs/51786389293)
+(job 160097386962) on `27059f948f2cabfdd07fcdf683d93688aceb82e8`
+passed Doctor formatting and exactly three tests with zero failures:
+`hotspots::tests::vendor_component_matches_ascii_case_without_lossy_copy`,
+`hotspots_rank_selected_files_and_exclude_generated_and_vendored`,
+and `hotspots_json_keeps_the_existing_pretty_report_bytes`.
+The unit control compares old and new classifications for exact,
+mixed-case, prefixed, near-miss, Unicode and native non-UTF-8 component
+names. The expanded CLI fixture checks upper-case and underscore
+exclusions alongside an ordinarily ranked near-miss; exact pretty JSON
+remains unchanged. Test commands took about 21 seconds including
+compilation. Automatic Rust Formatting and Repository Ruleset Contract
+passed. No full package/workspace tests, Clippy, local build or external
+analyzer was manually initiated.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.
