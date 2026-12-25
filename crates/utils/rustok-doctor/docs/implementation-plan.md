@@ -5451,6 +5451,32 @@ including compilation. Automatic Rust Formatting and Repository Ruleset
 Contract passed. No full package/workspace tests, Clippy, local build
 or external analyzer was manually initiated.
 
+### D09: borrow unescaped Cargo package metadata fields — 2026-12-25
+
+Input main `b27e9d84aa6402a9012146e97d0cc7b19f8964c2`.
+The bounded package-sequence decoder formerly allocated a temporary name
+and manifest PathBuf for each record before inventory admission.
+Borrow unescaped JSON strings from the bounded metadata capture; escaped
+strings decode into owned text for the current record only. Resolve
+manifest parent paths from the decoded string and retain only admitted
+directory/name records. Preserve the shared inventory budget, duplicate
+and conflict rules, path interpretation and full JSON validation.
+No measured RSS or throughput improvement is claimed.
+
+**Verification:** [Doctor Focused Tests run 51796495856](https://github.com/RusTokRs/RusTok/actions/runs/51796495856)
+(job 160129615210) on `55a74a55d78089fe79916f99051b9a7e84905469`
+passed Doctor formatting and exactly three tests with zero failures:
+`discovery::tests::cargo_metadata_fields_borrow_plain_strings_and_decode_escaped_strings`,
+`discovery::tests::cargo_metadata_admits_packages_during_sequence_decoding`,
+and `crate_selection_uses_package_names_and_rejects_non_packages`.
+The new control verifies borrowed plain names and paths, owned escaped
+strings, equivalent decoded identities charging one inventory slot, and
+malformed field-type rejection. Existing exact budget and crate selection
+controls pass. Test commands took about 23 seconds including compilation.
+Automatic Rust Formatting and Repository Ruleset Contract passed.
+Concurrent owner changes were retained. No full package/workspace tests,
+Clippy, local build or external analyzer was manually initiated.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.
