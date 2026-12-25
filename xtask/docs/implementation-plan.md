@@ -272,7 +272,14 @@ Next rerun reached HTTP 200 on logout, then failed the receipt JSON
 read/assertion. The existing browser fixture now observes the exact real
 fetch response before UI navigation can release the Playwright response
 body and preserves the same status, receipt, expiration and both-tab
-sign-out assertions. Mounted Next runtime acceptance is still open.
+sign-out assertions. [Run 51851591118](https://github.com/RusTokRs/RusTok/actions/runs/51851591118)
+on `16cb7af0a81117c7cce99169553d3c0d9b49d9eb` passed the three
+exact planner/refusal tests and scoped formatting. The separate external
+Next job (160306643522) applied the exact Core migrations, built and
+started the selected monolith, and completed the reviewed Chromium case:
+1 passed, 0 failed, 0 skipped. The job uploaded bounded outcome evidence
+and cleaned up the disposable credentials, database and role. This closes
+the selected mounted two-tab recovery case, not the broader Auth suite.
 The independent Leptos job in
 [run 51843452665](https://github.com/RusTokRs/RusTok/actions/runs/51843452665)
 completed one passing Chromium case with zero failures/skips on

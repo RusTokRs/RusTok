@@ -389,9 +389,13 @@ original unmodified response to the UI. It retains only the bounded status
 and receipt classification plus the Set-Cookie names/count, never cookie
 values or raw bodies. It still requires explicit `status: ok`, the expected
 expirations, confirmed sign-in navigation and signed-out state in both
-tabs; no synthetic logout or bypass is introduced. The exact browser
-confirmation is pending after this observation change; the rest of the
-suite remains authored but unverified here.
+tabs; no synthetic logout or bypass is introduced.
+[Run 51851591118](https://github.com/RusTokRs/RusTok/actions/runs/51851591118)
+on `16cb7af0a81117c7cce99169553d3c0d9b49d9eb` completed the exact
+external Next Admin Core case (job 160306643522): 1 passed, 0 failed,
+0 skipped. The checked real response, cookie expirations and both-tab
+sign-out were confirmed; the disposable resources were cleaned up.
+The rest of the suite remains authored but unverified here.
 These scenarios use one owner instance and do not cover cross-replica timing,
 a refresh response arriving after logout, or failure during local cookie cleanup.
 

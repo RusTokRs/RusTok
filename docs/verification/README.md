@@ -283,7 +283,10 @@ uses the same reusable fixture lifecycle with explicit Core client/case
 pairs. It first verifies both exact CLI plans, then runs separate job-local
 PostgreSQL/host fixtures: embedded Leptos Admin authentication, or external
 Next Admin two-tab session recovery with the embedded surfaces omitted.
-Each invocation runs one named real-browser case. The broad Rust-host suite
+Each invocation runs one named real-browser case. The external Next job in
+[run 51851591118](https://github.com/RusTokRs/RusTok/actions/runs/51851591118)
+passed the exact two-tab response-loss and confirmed logout case
+(1 passed, 0 failed, 0 skipped) on `16cb7af`. The broad Rust-host suite
 remains a separate scheduled/manual workflow; no installed production release
 is implied. [Next Admin Logout Cookie](../../.github/workflows/next-admin-logout-cookie.yml)
 checks the exact host cookie-expiration staging boundary using locked Next
