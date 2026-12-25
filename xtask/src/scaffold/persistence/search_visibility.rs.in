@@ -1,12 +1,17 @@
-use std::sync::Arc;
+use std::{collections::HashMap, sync::Arc};
 
 use async_trait::async_trait;
-use rustok_api::search_publication::{TenantSearchPublication, TenantSearchPublicationSource};
-use rustok_api::{PortError, SharedStaticModuleSettingsReader};
-use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QuerySelect};
+use rustok_api::{
+    PortError, SharedStaticModuleSettingsReader,
+    localized_index::{LocalizedIndexKey, LocalizedIndexReader, MAX_LOCALIZED_INDEX_LOAD},
+    search_publication::{
+        SearchPublicationCopy, TenantSearchPublication, TenantSearchPublicationSource,
+    },
+};
+use sea_orm::DatabaseConnection;
 use uuid::Uuid;
 
-use crate::{entities::record, services::resolve_public_discovery};
+use crate::{integrations::index::reader::RecordIndexReader, services::resolve_public_discovery};
 
 pub(super) fn source() -> TenantSearchPublicationSource {
     TenantSearchPublicationSource {
@@ -23,6 +28,12 @@ struct PublicationVisibility {
 
 #[async_trait]
 impl TenantSearchPublication for PublicationVisibility {
+    // Native and remote generated localized owners must both fence stale
+    // projection copies by exact locale, owner revision and published title.
+    fn requires_exact_copy(&self) -> bool {
+        true
+    }
+
     async fn public_discovery_allowed(&self, tenant_id: Uuid) -> Result<bool, PortError> {
         resolve_public_discovery(Some(&self.settings), tenant_id)
             .await
@@ -35,30 +46,58 @@ impl TenantSearchPublication for PublicationVisibility {
             })
     }
 
-    async fn filter_published_ids(
+    async fn filter_published_ids(&self, _: Uuid, _: Vec<Uuid>) -> Result<Vec<Uuid>, PortError> {
+        // An ID alone cannot prove that the returned projection copy is current.
+        Ok(Vec::new())
+    }
+
+    async fn filter_published_copies(
         &self,
         tenant_id: Uuid,
-        ids: Vec<Uuid>,
+        copies: Vec<SearchPublicationCopy>,
     ) -> Result<Vec<Uuid>, PortError> {
-        if ids.is_empty() || !self.public_discovery_allowed(tenant_id).await? {
+        if copies.is_empty() || !self.public_discovery_allowed(tenant_id).await? {
             return Ok(Vec::new());
         }
-
-        record::Entity::find()
-            .select_only()
-            .column(record::Column::Id)
-            .filter(record::Column::TenantId.eq(tenant_id))
-            .filter(record::Column::Id.is_in(ids))
-            .filter(record::Column::PublishedAt.is_not_null())
-            .into_tuple::<Uuid>()
-            .all(&self.db)
-            .await
-            .map_err(|error| {
-                tracing::error!(%tenant_id, %error, "Search publication state unavailable");
-                PortError::unavailable(
-                    "__SLUG__.search.publication_state_unavailable",
-                    "Search publication state is temporarily unavailable",
-                )
-            })
+        let reader = RecordIndexReader::new(self.db.clone());
+        let scope_error = || {
+            PortError::invariant_violation(
+                "__SLUG__.search.publication_scope",
+                "Invalid Search owner publication scope",
+            )
+        };
+        let mut requested = HashMap::new();
+        for copy in copies {
+            let key = LocalizedIndexKey {
+                id: copy.id,
+                locale: copy.locale.clone(),
+            };
+            if requested.insert(key, copy).is_some() {
+                return Err(scope_error());
+            }
+        }
+        // Match the same bounded exact owner reader used by Index. Missing
+        // copies, withdrawal and any revision/title mismatch fail closed.
+        let keys: Vec<_> = requested.keys().cloned().collect();
+        let mut accepted = Vec::new();
+        for batch in keys.chunks(MAX_LOCALIZED_INDEX_LOAD) {
+            for row in reader.load(tenant_id, batch.to_vec()).await? {
+                let copy = requested
+                    .remove(&row.key)
+                    .filter(|_| row.tenant_id == tenant_id)
+                    .ok_or_else(scope_error)?;
+                if row.revision == copy.revision
+                    && row.published_title.as_deref() == Some(copy.title.as_str())
+                {
+                    accepted.push(copy.id);
+                }
+            }
+        }
+        if !accepted.is_empty() && !self.public_discovery_allowed(tenant_id).await? {
+            return Ok(Vec::new());
+        }
+        accepted.sort_unstable();
+        accepted.dedup();
+        Ok(accepted)
     }
 }

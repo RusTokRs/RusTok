@@ -1,7 +1,7 @@
 use rustok_cli_core::{CliCoreError, CommandRequest};
 use rustok_runtime::RuntimeComposition;
 use sea_orm::{
-    ConnectionTrait, Statement,
+    ConnectionTrait, Statement, TransactionTrait,
     sea_query::{Alias, Expr, Query},
 };
 use sea_orm_migration::SchemaManager;
@@ -24,16 +24,24 @@ fn request(id: Uuid) -> CommandRequest {
 async fn reads_current_discovery_from_the_owner() {
     let db = rustok_test_utils::db::setup_test_db().await;
     let manager = SchemaManager::new(&db);
-    let settings = rustok_modules::migrations::migrations()
-        .into_iter()
-        .find(|migration| migration.name() == "m20250101_000060_create_tenant_modules")
-        .unwrap();
-    for migration in rustok_migrations::identity::migrations()
-        .into_iter()
-        .chain([settings])
-    {
+    for migration in rustok_migrations::identity::migrations() {
         migration.up(&manager).await.unwrap();
     }
+    let transaction = db.begin().await.unwrap();
+    let settings = SchemaManager::new(&transaction);
+    let mut migrations = rustok_modules::migrations::migrations();
+    for name in [
+        "m20250101_000060_create_tenant_modules",
+        "m20261127_000105_static_intent_authority_generation",
+        "m20261225_000354_native_module_grants",
+    ] {
+        let at = migrations
+            .iter()
+            .position(|migration| migration.name() == name)
+            .unwrap();
+        migrations.remove(at).up(&settings).await.unwrap();
+    }
+    transaction.commit().await.unwrap();
     db.execute_unprepared(
         "CREATE VIEW IF NOT EXISTS tenant_identity_keys AS SELECT id FROM tenants",
     )

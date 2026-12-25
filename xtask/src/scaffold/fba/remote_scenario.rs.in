@@ -1,0 +1,103 @@
+#[path = "record/port_fixture.rs"]
+mod port_fixture;
+#[path = "record/remote_consumer.rs"]
+mod remote_consumer;
+
+use __OWNER___ports::{RecordOperation, RecordPort, RecordView};
+use rustok_api::PortErrorKind;
+use rustok_outbox_storage::{
+    SysEvents, idempotency::{OwnerOperationScope, ReceiptObservation, observe_receipt, scoped_caller_idempotency_key},
+};
+use rustok_test_utils::{
+    db::unique_postgres_database_name,
+    postgres_fixture::{PostgresChild, PostgresDatabase, with_postgres_database},
+};
+use sea_orm::{ConnectionTrait, EntityTrait, PaginatorTrait};
+use std::{net::TcpListener, time::Duration};
+use tokio::process::Command;
+use uuid::Uuid;
+
+const TOKEN: &str = "record-generated-remote-fixture-credential-0123456789";
+
+fn start(fixture: &PostgresDatabase, address: &str, actor: Uuid, tenants: [Uuid; 2]) -> PostgresChild {
+    let mut command = Command::new(env!("CARGO_BIN_EXE___PACKAGE__-service"));
+    command
+        .env("__ENV___DATABASE_URL", fixture.url())
+        .env("__ENV___GRPC_BIND", address)
+        .env("__ENV___GRPC_ACTOR", actor.to_string())
+        .env("__ENV___GRPC_TENANTS", format!("{},{}", tenants[0], tenants[1]))
+        .env("__ENV___GRPC_TOKEN", TOKEN)
+        .env("__ENV___ALLOW_INSECURE_LOOPBACK", "true")
+        .env_remove("__ENV___TLS_CERT")
+        .env_remove("__ENV___TLS_KEY")
+        .env_remove("__ENV___INDEX_TOKEN")
+        .env_remove("__ENV___ADMIN_TOKEN");
+    fixture.spawn_child(&mut command).expect("start the supervised generated service")
+}
+
+async fn ready(provider: &dyn RecordPort, child: &PostgresChild, actor: Uuid, tenant: Uuid) {
+    for _ in 0..60 {
+        assert!(child.try_wait().await.unwrap().is_none(), "generated service exited during startup");
+        let probe = provider.execute(
+            port_fixture::context(actor, tenant, Uuid::new_v4()).with_deadline(Duration::from_millis(150)),
+            port_fixture::read(Uuid::new_v4()),
+        ).await;
+        if probe.is_err_and(|error| error.kind == PortErrorKind::NotFound) {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("generated remote provider did not become ready");
+}
+
+#[tokio::test]
+#[ignore = "requires an explicitly disposable RUSTOK_SCAFFOLD_TEST_POSTGRES_URL with CREATE DATABASE and loopback sockets"]
+async fn postgres_generated_remote_record_port_contract() {
+    let url = std::env::var("RUSTOK_SCAFFOLD_TEST_POSTGRES_URL")
+        .expect("set an explicitly disposable PostgreSQL fixture URL");
+    let name = unique_postgres_database_name("scaffold_remote_port");
+    with_postgres_database(&url, &name, |fixture| async move {
+        let db = fixture.connection();
+        let (tenant, foreign) = port_fixture::prepare_tenants(&db).await;
+        let actor = Uuid::new_v4();
+        let address = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().to_string();
+        let child = start(&fixture, &address, actor, [tenant, foreign]);
+        let client = remote_consumer::connect_loopback(&address, actor, TOKEN).unwrap();
+        ready(client.as_ref(), &child, actor, tenant).await;
+
+        // The identical independent portable contract executes through actual gRPC.
+        let (id, create) = port_fixture::scenario(client.as_ref(), actor, tenant).await;
+        port_fixture::consumer::assert_foreign_record_isolation(client.as_ref(), actor, foreign, id).await;
+        let lookup = port_fixture::context(actor, tenant, Uuid::new_v4());
+        let wrong = remote_consumer::connect_loopback(&address, actor, &"x".repeat(32)).unwrap();
+        assert_eq!(wrong.execute(lookup.clone(), port_fixture::read(id)).await.unwrap_err().kind, PortErrorKind::Forbidden);
+
+        child.terminate().await.unwrap();
+        let unavailable = remote_consumer::connect_loopback(&address, actor, TOKEN).unwrap()
+            .execute(lookup.clone(), port_fixture::read(id)).await.unwrap_err();
+        assert!(matches!(unavailable.kind, PortErrorKind::Unavailable | PortErrorKind::Timeout));
+
+        // A fresh process may only replay a durable owner receipt, not a client cache.
+        let restarted = start(&fixture, &address, actor, [tenant, foreign]);
+        let client = remote_consumer::connect_loopback(&address, actor, TOKEN).unwrap();
+        ready(client.as_ref(), &restarted, actor, tenant).await;
+        let stored = client.execute(lookup, port_fixture::read(id)).await.unwrap();
+        assert_eq!((stored.revision, stored.title.as_str()), (2, "Modifié"));
+        let replay = client.execute(create.clone(), RecordOperation::Create(port_fixture::title("en", "Original"))).await.unwrap();
+        assert_eq!((replay.id, replay.revision, replay.title.as_str()), (id, 1, "Original"));
+
+        let rows = db.query_all_raw(sea_orm::Statement::from_string(db.get_database_backend(),
+            "SELECT revision FROM __SLUG___records".to_owned())).await.unwrap();
+        assert_eq!(rows.len(), 1, "remote retry must not allocate a duplicate owner record");
+        assert_eq!(rows[0].try_get::<i64>("", "revision").unwrap(), 2);
+        let key = scoped_caller_idempotency_key("__SLUG__", tenant, actor, "create", None, create.idempotency_key.as_deref().unwrap());
+        let receipt = observe_receipt(&db, OwnerOperationScope::Tenant(tenant), "__SLUG__", &key,
+            "create", &RecordOperation::Create(port_fixture::title("en", "Original"))).await.unwrap();
+        let ReceiptObservation::Completed(value) = receipt else { panic!("expected durable remote owner receipt"); };
+        let original: RecordView = serde_json::from_value(value).unwrap();
+        assert_eq!(original, replay);
+        assert_eq!(SysEvents::find().count(&db).await.unwrap(), 0, "draft-only port contract must not emit publication");
+        restarted.terminate().await.unwrap();
+        Ok::<_, sea_orm::DbErr>(())
+    }).await.unwrap();
+}

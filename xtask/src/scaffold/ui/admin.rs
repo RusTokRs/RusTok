@@ -143,6 +143,9 @@ pub(super) fn render(opts: &ScaffoldOptions, module_stem: &str) -> Vec<(PathBuf,
                 .replace("__ADMIN_RETRY__", if opts.has_fba_admin() {
                     "if operation.is_write() {\n            let first = self.execute_once(operation.clone(), idempotency_key).await;\n            if !matches!(&first, Err(RequestFailure::Transport(_))) {\n                return first;\n            }\n        }"
                 } else { "" })
+                .replace("__ADMIN_FBA_POSTGRES_README__", if opts.has_fba_admin() {
+                    "For the separate FBA reauthorization and receipt replay contract, use the same URL and run `cargo test -p __CRATE__-admin --no-default-features --features ssr --lib tests::native::postgres_native_admin_reauthorizes_the_same_write_before_receipt_replay -- --exact --ignored`."
+                } else { "" })
                 .replace("__ADMIN_MOUNTED_FBA_TEST__", if opts.has_fba_admin() {
                     include_str!("admin/src/tests/native/fba_mounted.rs.in")
                 } else { "" })

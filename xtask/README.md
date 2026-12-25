@@ -414,6 +414,126 @@ registered Leptos server functions are exercised through their HTTP handler with
 The independent JSON and typed rejection checks cover tenant isolation,
 revision conflicts, publication effects and embedded FBA receipt replay.
 A disposable native title mapping must fail at its named assertion.
+Add `--postgres` with an explicitly disposable
+`RUSTOK_SCAFFOLD_TEST_POSTGRES_URL` with CREATE DATABASE; the matrix then runs
+the same native mounted, FBA mounted and FBA replay contracts against three
+independently supervised PostgreSQL databases. The dry-run lists these
+ignored cases only when explicitly selected and never reads the URL.
+
+For a native public SSR storefront run
+`cargo xtask module verify-scaffold --generated-public-mounted-api-tests-only`.
+It sends an independent JSON detail request through the registered
+Leptos handler and checks the exact wire response, publication visibility,
+locale fallback, tenant isolation, Channel selection and effective policy
+denials, missing authority and the absence of read-side Outbox writes. The
+real owner command produces the publication; no Index or Search runtime,
+host or unrelated owner is selected for this detail-only fixture.
+Use `--postgres` for the same contract on an explicitly disposable
+supervised PostgreSQL database, or `--dry-run` to preview the named
+commands. The existing named public GraphQL admission case also runs to verify the shared fixture extraction. A disposable storefront response title mutation must fail at its
+named assertion. FBA storefront, real browse/search provider and production
+host middleware evidence are separate gates.
+
+For the FBA storefront use
+`cargo xtask module verify-scaffold --generated-fba-public-mounted-api-tests-only`.
+The real HTTP detail request exercises the owner’s registered exact localized
+Index reader through an explicit fixture-local public reader and real
+RecordPort publication/withdrawal commands; wrong tenant, Channel or policy,
+unavailable reader, exact locale and no read-side Outbox writes are checked.
+Add `--postgres` for the same ignored case on supervised PostgreSQL.
+The profile excludes the Distribution, real browse/Search and remote service
+runtime and must reject a disposable FBA storefront title regression.
+
+Use `cargo xtask module verify-scaffold --generated-fba-public-collection-api-tests-only`
+for generated FBA public GraphQL and mounted HTTP detail/browse/search wire
+contracts. Add `--postgres` for the two new named supervised database cases.
+The fixture uses actual owner publication and exact localized Index reads
+for every selected candidate; its continuation and ranked candidates are
+explicit fixture witnesses, not production Index/Search evidence. Assert
+opaque cursor forwarding, search term/page/limit/transport, quota denial
+before provider dispatch, tenant/Channel/policy denial and no read-side
+Outbox writes. Two disposable title-response regressions must fail at the
+named GraphQL and HTTP consumer assertions.
+Both storefront server functions explicitly select the JSON input codec:
+the default form codec serializes `Browse { after: None }` without a route,
+so a fresh browse could fail before dispatch. The focused matrix also runs
+the two affected detail/codec cases once on SQLite, not the general suite.
+
+For real selected native public projections use
+`cargo xtask module verify-scaffold --generated-selected-public-projection-api-tests-only --postgres`.
+This creates an external integration crate with the generated owner selected
+in the actual Distribution and its native storefront SSR, not the default
+host. It uses actual PostgreSQL Index, Search and Channel query providers
+and delivers the persisted owner publication facts to their registered
+listeners directly. The named GraphQL and mounted JSON contract covers
+real continuation, ranked pages, tenant/Channel admission, stale projection
+visibility, withdrawal and replay, with explicit fixture effective policy.
+The native generated Search source carries the owner revision and verifies
+locale, revision and title through its exact owner reader before exposing a
+projection hit; ID-only candidates cannot establish visibility.
+The dependency graph excludes unrelated owners and non-durable test fallback.
+The negative control changes the generated mounted title mapping.
+Use `--dry-run` to inspect the exact test, dependency graph and disposable
+PostgreSQL requirements (`pg_trgm`). This does not test broker
+delivery, host middleware or remote projection providers.
+
+Use `cargo xtask module verify-scaffold --generated-selected-fba-public-projection-api-tests-only --postgres`
+for the actual selected **remote FBA** public projection composition. A
+supervised generated service on loopback owns one PostgreSQL database and
+the host Index/Search projections and Channel/settings own a second, with
+no generated owner table in the host. Record writes and exact owner reads
+use their distinct gRPC credentials. The real registered Index and Search
+listeners consume the same sealed persisted publication facts through the
+actual owner Outbox relay and acknowledged in-process dispatcher. Failure
+while the gRPC owner is stopped leaves the fact pending with a persisted
+retry; recovery settles it, and duplicate publication delivery after
+withdrawal cannot restore obsolete projection copies.
+The generated GraphQL and mounted JSON consumers check encrypted cursor
+continuations (tenant, Channel, locale and tamper boundaries), ranking,
+stale revisions and withdrawal, remote failure/restart and independent
+module allowance revocation. A disposable mounted title mutation must
+fail at its exact assertion. External PostgreSQL, selected gRPC service
+and explicit fixture policy/key material are visible in the dry run; this
+does not certify a separate broker deployment or production host middleware.
+
+Use `cargo xtask module verify-scaffold --generated-selected-fba-admin-api-tests-only --postgres`
+for actual generated remote FBA administration through GraphQL and mounted
+JSON. Two separately provisioned PostgreSQL databases and a supervised
+generated gRPC service keep owner data outside the selected host. A shared
+operation UUID must replay across transports, preserve the delegated user
+in the durable receipt and publication fact, and recheck current allowance
+and permissions. The isolated service also exercises credential boundaries,
+conflicts and restart; dependencies exclude the default host and unrelated
+owners. Fixture delegation is not production RBAC or middleware.
+
+Use `cargo xtask module verify-scaffold --generated-remote-port-api-tests-only --postgres`
+for the portable generated RecordPort consumer bound through its real
+published gRPC client, using an independently acquired disposable PostgreSQL
+database and a supervised generated service on loopback only. Set
+`RUSTOK_SCAFFOLD_TEST_POSTGRES_URL` with CREATE DATABASE permission.
+The owner receipt survives service termination and restart, and wrong credentials,
+actor and tenant, including an admitted foreign tenant, cannot access or mutate
+the record. The independent client builds without owner, storage or host
+dependencies and with client, not server, features. A deliberate gRPC decoded
+title mutation must fail at the portable consumer assertion.
+`--dry-run` shows commands and external requirements without reading secrets.
+
+Use `cargo xtask module verify-scaffold --generated-port-api-tests-only`
+for an embedded **port-only** profile without an HTTP or GraphQL surface.
+The portable generated `tests/record/port_consumer.rs` is compiled unchanged
+as an independent crate using only the published ports package and its
+foundational argument types; the actual generated owner integration test
+calls that same consumer through the real embedded `RecordPort` against
+migrated SQLite. It checks typed replies, actor and foreign tenant refusal,
+stale revision, receipt replay, persisted copies and zero publication facts
+for this local-only owner. The matrix excludes unrelated owners and verifies
+that the independent graph contains no host, owner, database or network
+adapters. A deliberate disposable owner-title regression must fail at the
+consumer assertion. Append `--dry-run` to preview the exact named commands,
+fixture, providers and absence of external services by default. Add
+`--postgres` with the same disposable test URL to run the identical
+embedded consumer/receipt/state assertions against a supervised PostgreSQL
+database. The independent consumer dependency contract remains unchanged.
 
 To verify the generated, embedded Index browse profile separately, set
 `RUSTOK_SCAFFOLD_TEST_POSTGRES_URL` to a disposable PostgreSQL role/database

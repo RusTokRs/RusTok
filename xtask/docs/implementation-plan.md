@@ -293,6 +293,166 @@ title mutation fails at its intended assertion. This is owner transport
 evidence, not production host credential/RBAC middleware, browser,
 PostgreSQL or remote service evidence. Record execution evidence separately.
 
+**Generated mounted native HTTP evidence, 2026-12-25.** PR
+[#4948](https://github.com/RusTokRs/RusTok/pull/4948) head
+`bfb07ed9cda9ce854d0848329eeaf969d7b26050` (tree
+`9a35f32def8502ec15a5a8b558fb2d272f9fc39e`) passed
+`cargo xtask module verify-scaffold --generated-mounted-api-tests-only`
+on snapshot
+`9971d984e0b437c8c6d8547b5a2c7e244ad14caa4217cd779d63adf1003e88d0`.
+All three named SQLite cases passed: native mounted HTTP, embedded FBA
+mounted HTTP and FBA receipt replay/reauthorization. The intentional native
+title regression failed at the intended assertion. Both aliases, native
+lint, publish metadata, dependency and strict feature checks passed;
+six filtered xtask unit tests and both selected dry runs passed.
+The PR merged as `d7e5e575c3972c9633a98b05430bf3962fc7d365`.
+No PostgreSQL or real host middleware evidence is claimed.
+
+**Generated port-only API increment.** The existing independent ports-only
+build merely constructed an operation without invoking the port. Extract
+the actual consumer scenario into a generated portable source file that
+uses only the published `RecordPort` and foundational context and identity
+types. Compile that exact source in the independent graph and execute it
+unchanged against the embedded migrated owner in the named integration
+test. Observe the durable owner create receipt, exact stored revision and
+localized copies, and the absence of publication events for a local-only
+owner, after replay and denied writes. The dedicated
+`--generated-port-api-tests-only` preview/matrix excludes HTTP/GraphQL
+registration, external services, default host and unrelated owner crates;
+a disposable title-response regression must fail at the consumer's exact
+assertion. The existing record-ports matrix uses the same consumer instead
+of a separate compile-only DTO constructor. Record actual acceptance
+separately; no remote/network or PostgreSQL evidence follows from this
+SQLite run.
+
+**Mounted and port-only PostgreSQL increment.** Both dedicated profiles
+accept explicit `--postgres` using the same disposable
+`RUSTOK_SCAFFOLD_TEST_POSTGRES_URL` with CREATE DATABASE permission. Native
+mounted HTTP, embedded FBA mounted HTTP, FBA replay/reauthorization and the
+portable RecordPort consumer execute the exact existing contract functions
+with owner migrations on independently acquired PostgreSQL databases. Use
+the canonical Rustok Test Utils supervisor for exclusive acquisition,
+worker completion and cleanup; no credentials enter previews. Each
+ignored test is named individually; default execution and negative controls
+remain SQLite, and no server/remote service is selected. Record executable
+acceptance separately; do not infer PostgreSQL coverage from SQLite.
+
+**Generated native public mounted detail increment.** Generate a storefront
+SSR test for the native embedded-publication profile. It invokes the actual
+registered server function with its form-encoded request, independently
+decodes the public wire response, and uses real owner migrations and
+publication/withdrawal commands. Deliberately provide valid independent
+tenant/Channel authorities, then verify foreign isolation, missing and
+wrong Channel, denied effective policy, missing trusted context, locale
+fallback and no read-side Outbox effects. Reuse the existing explicit
+fixture-local Channel selection and effective policy helpers from native
+GraphQL/Search, now emitted in a shared test-only file. The dedicated
+`--generated-public-mounted-api-tests-only` matrix verifies graph isolation,
+named SQLite and opt-in supervised PostgreSQL cases, the existing exact
+public GraphQL admission case for the shared fixture, and a disposable
+title-response regression. It is detail-only, not FBA storefront,
+remote Index/Search or production host policy/middleware evidence. Record
+actual acceptance separately.
+
+**Generated FBA public mounted and independent remote increments.** The
+generated FBA storefront SSR detail case invokes the real Leptos server
+function and verifies exact localized response, publication/withdrawal,
+missing trusted scope/provider, independent tenant and Channel admission,
+effective policy and read-side Outbox invariance. It resolves the owner’s
+actual registered embedded localized Index reader through a deliberately
+detail-only fixture-local public reader. This does not certify production
+Distribution, Index/Search runtime or public FBA remote binding. A dedicated
+`--generated-fba-public-mounted-api-tests-only` profile selects only the
+named SQLite and explicit PostgreSQL cases plus a disposable title regression.
+
+The remote RecordPort profile
+`--generated-remote-port-api-tests-only --postgres` uses the published
+gRPC client binding and unchanged portable scenario, independently compiles
+both consumer sources with client-only features, provisions an exclusively
+created PostgreSQL database and runs the actual generated service as a
+supervised child on loopback. It checks separate-process authority and
+tenant isolation, revision conflicts, transport errors, restart recovery,
+durable owner receipt and no duplicate record; the deliberately wrong
+decoded gRPC title must fail at the portable consumer. This does not claim
+TLS deployment or remote publication projection evidence. Preview and
+execution explicitly distinguish this profile’s required disposable PostgreSQL
+and service from the default embedded profiles.
+
+**FBA public GraphQL and collection transport increment.** Generate the
+public GraphQL consumer from the emitted detail/list documents and the
+mounted HTTP browse/search consumer using one shared test-only FBA owner
+fixture. The owner executes real publication commands and the registered
+exact Index reader resolves every fixture-selected candidate; fixture cursor
+windows and ranked candidates only witness the public adapter contract.
+Verify first/continuation, term and page forwarding, exact locale and
+transport, tenant and effective policy, GraphQL quota before dispatch,
+missing provider, drafts and no read-side Outbox effects. Use explicit JSON
+for both generated storefront server functions: the Leptos default PostUrl
+codec with serde_qs 0.15 omits the empty `Browse { after: None }` variant
+entirely (reproduced as `locale=fr` with missing route). This corrects the
+first-page transport rather than masking it in the fixture. The dedicated
+`--generated-fba-public-collection-api-tests-only` profile selects only
+the two new SQLite and opt-in PostgreSQL contracts, two affected SQLite
+detail/codec regressions and independent GraphQL/HTTP title mutations.
+Actual production Index and Search relevance, cursor signing, remote
+projection readers and host admission remain distinct acceptance gates.
+
+**Selected native public projection transport increment.** Compose the
+generated native owner through the actual selected Distribution in an
+external PostgreSQL integration crate, without the default host or
+Distribution dev-dependencies. Use real Index and Search projection
+providers and their registered listeners with the genuine persisted owner
+publication facts, actual Channel and database settings. Assert the emitted
+GraphQL documents and mounted JSON consumer agree on visible localized
+rows and continuation, ranked search pagination, tenant and channel
+boundaries, stale projection exclusion, withdrawal and refreshed visibility.
+Native generated Search now records the owner revision in its projection
+payload and uses the same exact localized owner reader as Index to reject
+stale revision/title copies. ID-only candidates cannot grant read authority,
+matching the existing remote localized Search contract.
+The profile `--generated-selected-public-projection-api-tests-only --postgres`
+previews and executes only this contract and its mounted title negative
+control. Fixture effective policy and direct delivery of durable envelopes
+are explicit boundaries: broker acknowledgement/retry, full host middleware,
+remote projection readers and FBA actual-provider composition remain separate.
+
+**Selected remote FBA administration increment.** The dedicated
+`--generated-selected-fba-admin-api-tests-only --postgres` profile compiles
+an external selected Distribution and the actual generated owner service,
+with separate disposable host and owner PostgreSQL databases. GraphQL and
+mounted JSON share the production Remote AdminGateway. Write in one protocol
+and replay the same UUID through the other; the owner must persist one
+delegated receipt per operation and exactly one sealed publication fact with
+the delegated user, not the service identity. Check live tenant allowance
+and permissions before replay, foreign tenant denial, revision conflicts,
+credential separation, exact list settings, and process outage/restart.
+The fixture uses actual database settings and explicit fixture delegation
+and request authority; does not claim production authentication middleware.
+The mounted title mutation is an independent negative control.
+
+**Selected remote FBA projection transport increment.** Generate an
+external selected Distribution profile with the actual gRPC owner
+entrypoint and two separately provisioned PostgreSQL databases. The
+production Remote localized Index binding registers the public reader and
+Search source; the actual owner Outbox relay delivers the same genuine sealed
+publication envelope to both registered consumers using acknowledged in-process
+dispatch. Exercise the emitted GraphQL and mounted JSON
+contracts, encrypted continuation scope and tamper rejection, ranking,
+owner revision freshness, withdrawal, remote outage and recovery, and
+tenant allowance revocation without rewriting publication intent.
+`--generated-selected-fba-public-projection-api-tests-only --postgres`
+is dedicated to this case and a mounted response regression. It deliberately
+uses explicit effective-policy and cursor-key fixtures, not full host middleware
+or a separate broker. The relay must leave a fact pending after the actual
+remote owner is stopped, persist a scheduled retry, settle it only after
+recovery, and drain all original and later edit/withdrawal facts. Redelivery
+of original sealed publication facts after withdrawal must leave stored Index
+revisions/tombstones and Search copies unchanged; GraphQL and mounted HTTP
+still enforce current owner authority. This is an acknowledged relay/API
+contract, not a separate broker deployment. Native selected projection and
+existing database settings fixtures use the current control-plane grants
+and intent-generation migrations instead of an outdated tenant_modules shape.
+
 After [two consumers](../../crates/utils/rustok-test-utils/docs/implementation-plan.md#mounted-consumer-tests)
 verify the shared helpers, extend the current scaffold and integration profile.
 

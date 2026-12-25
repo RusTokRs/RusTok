@@ -1,15 +1,8 @@
 use rustok_api::{
-    AuthContext, PortContext, PortError, RequestContext, SharedStaticModuleSettingsReader,
-    module_policy::{
-        ModuleEffectivePolicyDecisionView, ModuleEffectivePolicyReader,
-        ModuleEffectivePolicyReaderError, ModuleEffectivePolicySelectionSource,
-        ModuleEffectivePolicyView, SharedModuleEffectivePolicyReader,
-    },
+    AuthContext, RequestContext, SharedStaticModuleSettingsReader,
+    module_policy::SharedModuleEffectivePolicyReader,
 };
-use rustok_channel_ports::{
-    ActiveChannelSelection, ActiveChannelSelectionPort, CHANNEL_ACTIVE_SELECTION_CLAIM,
-    ChannelSelection,
-};
+use rustok_channel_ports::ActiveChannelSelectionPort;
 use rustok_core::events::EventHandler;
 use rustok_core::{
     MigrationSource, ModuleEventListenerContext, ModuleEventListenerRegistry,
@@ -29,78 +22,7 @@ use uuid::Uuid;
 
 pub(super) const PUBLIC_CHANNEL: Uuid = Uuid::from_u128(123);
 
-pub(super) struct FixtureChannel(pub Vec<(Uuid, Uuid)>);
-
-#[async_trait::async_trait]
-impl ActiveChannelSelectionPort for FixtureChannel {
-    async fn resolve_active_selection(
-        &self,
-        context: PortContext,
-        input: ChannelSelection,
-    ) -> Result<ActiveChannelSelection, PortError> {
-        assert!(
-            context
-                .claims
-                .iter()
-                .any(|claim| claim == CHANNEL_ACTIVE_SELECTION_CLAIM)
-        );
-        let tenant_id = context.tenant_id.parse::<Uuid>().unwrap();
-        let id = self
-            .0
-            .iter()
-            .find_map(|(tenant, id)| {
-                (*tenant == tenant_id
-                    && input
-                        == (ChannelSelection::IdAndSlug {
-                            id: *id,
-                            slug: "main".into(),
-                        }))
-                .then_some(*id)
-            })
-            .ok_or_else(|| PortError::not_found("fixture.channel", "Channel not found"))?;
-        Ok(ActiveChannelSelection {
-            tenant_id,
-            id,
-            slug: "main".into(),
-        })
-    }
-}
-
-// Explicit fixture-local effective policy, not a substitute for the host's
-// actual composition resolver. The fixture controls enablement through its
-// supplied settings reader and never grants an unknown tenant or module.
-struct FixturePolicy(SharedStaticModuleSettingsReader);
-
-#[async_trait::async_trait]
-impl ModuleEffectivePolicyReader for FixturePolicy {
-    async fn resolve(
-        &self,
-        tenant: Uuid,
-    ) -> Result<ModuleEffectivePolicyView, ModuleEffectivePolicyReaderError> {
-        let enabled = self
-            .0
-            .settings(tenant, "__SLUG__")
-            .await
-            .map_err(|_| ModuleEffectivePolicyReaderError::Unavailable)?
-            .is_some_and(|snapshot| snapshot.enabled == Some(true));
-        Ok(ModuleEffectivePolicyView {
-            policy_revision: "fixture".into(),
-            decisions: vec![ModuleEffectivePolicyDecisionView {
-                module_slug: "__SLUG__".into(),
-                enabled,
-                selection_source: ModuleEffectivePolicySelectionSource::TenantOverride,
-                policy_revision: "fixture".into(),
-                denial_reasons: vec![],
-            }],
-        })
-    }
-}
-
-pub(super) fn fixture_policy(
-    settings: SharedStaticModuleSettingsReader,
-) -> SharedModuleEffectivePolicyReader {
-    SharedModuleEffectivePolicyReader(std::sync::Arc::new(FixturePolicy(settings)))
-}
+pub(super) use super::public_policy::{FixtureChannel, fixture_policy};
 
 pub(super) struct SearchFixture {
     db: DatabaseConnection,

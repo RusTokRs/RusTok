@@ -1,0 +1,84 @@
+//! Portable consumer: only the published RecordPort and foundational context types.
+use std::time::Duration;
+use __OWNER___ports::{RecordOperation, RecordPort, SaveTitle};
+use rustok_api::{PortActor, PortContext, PortErrorKind};
+use uuid::Uuid;
+
+pub fn title(locale: &str, title: &str) -> SaveTitle {
+    SaveTitle { locale: locale.to_owned(), title: title.to_owned() }
+}
+
+pub fn context(actor: Uuid, tenant: Uuid, key: Uuid) -> PortContext {
+    PortContext::new(tenant.to_string(), PortActor::service(actor.to_string()), "fr", "scaffold-fba")
+        .with_deadline(Duration::from_secs(3))
+        .with_idempotency_key(key.to_string())
+}
+
+pub fn read(id: Uuid) -> RecordOperation {
+    RecordOperation::Get { id, fallback_locale: Some("en".into()) }
+}
+
+pub async fn scenario(provider: &dyn RecordPort, actor: Uuid, tenant: Uuid) -> (Uuid, PortContext) {
+    let creation = RecordOperation::Create(title("en", "Original"));
+    let create = context(actor, tenant, Uuid::new_v4());
+    let record = provider.execute(create.clone(), creation.clone()).await.unwrap();
+    assert_eq!(record.title, "Original", "generated RecordPort create response title");
+    assert_eq!(record.revision, 1);
+    assert_eq!(provider.execute(create.clone(), creation.clone()).await.unwrap(), record);
+    assert_eq!(
+        provider.execute(create.clone(), RecordOperation::Create(title("en", "Different")))
+            .await.unwrap_err().kind,
+        PortErrorKind::Conflict,
+    );
+    let query = context(actor, tenant, Uuid::new_v4());
+    let fallback = provider.execute(query.clone(), read(record.id)).await.unwrap();
+    assert_eq!((fallback.requested_locale.as_str(), fallback.effective_locale.as_str()), ("fr", "en"));
+    assert_eq!(fallback.title, "Original");
+
+    let update = RecordOperation::SaveTitle {
+        id: record.id, revision: 1, input: title("fr", "Modifié"),
+    };
+    let edit = context(actor, tenant, Uuid::new_v4());
+    let revised = provider.execute(edit.clone(), update.clone()).await.unwrap();
+    assert_eq!(revised.available_locales, ["en", "fr"]);
+    assert_eq!(revised.title, "Modifié");
+    assert_eq!(revised.revision, 2);
+    assert_eq!(provider.execute(edit, update.clone()).await.unwrap(), revised);
+    assert_eq!(provider.execute(context(actor, tenant, Uuid::new_v4()), update).await.unwrap_err().kind, PortErrorKind::Conflict);
+    assert_eq!(provider.execute(context(actor, Uuid::new_v4(), Uuid::new_v4()), read(record.id))
+        .await.unwrap_err().kind, PortErrorKind::Forbidden);
+    assert_eq!(provider.execute(context(Uuid::new_v4(), tenant, Uuid::new_v4()), read(record.id))
+        .await.unwrap_err().kind, PortErrorKind::Forbidden);
+    assert_eq!(provider.execute(query.with_deadline(Duration::ZERO), read(record.id))
+        .await.unwrap_err().kind, PortErrorKind::Timeout);
+    let denied = RecordOperation::SaveTitle {
+        id: record.id, revision: 2, input: title("fr", "Denied"),
+    };
+    for (denied_actor, denied_tenant) in [(Uuid::new_v4(), tenant), (actor, Uuid::new_v4())] {
+        assert_eq!(
+            provider.execute(context(denied_actor, denied_tenant, Uuid::new_v4()), denied.clone())
+                .await.unwrap_err().kind, PortErrorKind::Forbidden,
+        );
+    }
+    let unchanged = provider.execute(context(actor, tenant, Uuid::new_v4()), read(record.id)).await.unwrap();
+    assert_eq!(unchanged, revised, "denied writes and stale revisions must not change the owner record");
+    (record.id, create)
+}
+
+/// A provider admitted to both real tenants still cannot address another
+/// tenant's record by guessing its aggregate identity.
+pub async fn assert_foreign_record_isolation(
+    provider: &dyn RecordPort, actor: Uuid, foreign: Uuid, id: Uuid,
+) {
+    assert_eq!(
+        provider.execute(context(actor, foreign, Uuid::new_v4()), read(id))
+            .await.unwrap_err().kind, PortErrorKind::NotFound,
+    );
+    let edit = RecordOperation::SaveTitle {
+        id, revision: 2, input: title("fr", "Cross-tenant"),
+    };
+    assert_eq!(
+        provider.execute(context(actor, foreign, Uuid::new_v4()), edit)
+            .await.unwrap_err().kind, PortErrorKind::NotFound,
+    );
+}

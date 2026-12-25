@@ -11,7 +11,7 @@ use rustok_test_utils::db::unique_postgres_database_name;
 use rustok_test_utils::postgres_fixture::with_postgres_database;
 use rustok_test_utils::response::GraphqlCheck;
 use sea_orm::{
-    ConnectionTrait, DatabaseConnection, EntityTrait, PaginatorTrait,
+    ConnectionTrait, DatabaseConnection, EntityTrait, PaginatorTrait, TransactionTrait,
     sea_query::{Alias, Expr, Query},
 };
 use sea_orm_migration::SchemaManager;
@@ -36,12 +36,18 @@ const LIST: &str = "__MODULE_STEM__AdminRecords";
 type AdminSchema = Schema<__MODULE_STEM__Query, __MODULE_STEM__AdminMutation, EmptySubscription>;
 
 async fn setup(db: &DatabaseConnection, enabled_tenant: Uuid) -> AdminSchema {
-    let migration = ModulesModule
-        .migrations()
-        .into_iter()
-        .find(|migration| migration.name() == "m20250101_000060_create_tenant_modules")
-        .expect("canonical native module lifecycle migration");
-    migration.up(&SchemaManager::new(db)).await.unwrap();
+    let transaction = db.begin().await.unwrap();
+    let manager = SchemaManager::new(&transaction);
+    let mut migrations = ModulesModule.migrations();
+    for name in [
+        "m20250101_000060_create_tenant_modules",
+        "m20261127_000105_static_intent_authority_generation",
+        "m20261225_000354_native_module_grants",
+    ] {
+        let at = migrations.iter().position(|migration| migration.name() == name).expect("canonical tenant module migration");
+        migrations.remove(at).up(&manager).await.unwrap();
+    }
+    transaction.commit().await.unwrap();
     if db.get_database_backend() == sea_orm::DbBackend::Sqlite {
         db.execute_unprepared("CREATE VIEW tenant_identity_keys AS SELECT id FROM tenants")
             .await

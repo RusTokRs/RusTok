@@ -8,10 +8,18 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+mod fba_public_collection_api;
+mod fba_public_mounted_api;
 mod fixtures;
 mod mounted_api;
+mod port_api;
+mod public_mounted_api;
+mod remote_port_api;
+mod selected_fba_admin_api;
+mod selected_fba_public_projection_api;
+mod selected_public_projection_api;
 
-pub(crate) const USAGE: &str = "cargo xtask module verify-scaffold [--offline] [--generated-api-tests-only | --generated-fba-api-tests-only | --generated-mounted-api-tests-only | --record-ports-only | --flex-donor-only | --public-index-only | --public-search-only | --public-cache-only | --public-events-only | --standalone-outbox-only | --standalone-projections-only | --composition-only | --admin-clients-only | --storefront-browser-only] [--postgres (generated API tests only)] [--dry-run (generated API tests only)]";
+pub(crate) const USAGE: &str = "cargo xtask module verify-scaffold [--offline] [--generated-api-tests-only | --generated-fba-api-tests-only | --generated-mounted-api-tests-only | --generated-public-mounted-api-tests-only | --generated-fba-public-mounted-api-tests-only | --generated-fba-public-collection-api-tests-only | --generated-port-api-tests-only | --generated-remote-port-api-tests-only | --generated-selected-public-projection-api-tests-only | --generated-selected-fba-public-projection-api-tests-only | --generated-selected-fba-admin-api-tests-only | --record-ports-only | --flex-donor-only | --public-index-only | --public-search-only | --public-cache-only | --public-events-only | --standalone-outbox-only | --standalone-projections-only | --composition-only | --admin-clients-only | --storefront-browser-only] [--postgres (generated API tests only)] [--dry-run (generated API tests only)]";
 
 const GENERATED_FBA_API_OWNER: &str = "rustok-scaffold-matrix-fba-api";
 const GENERATED_FBA_API_TEST: &str = "generated_fba_admin_graphql_receipts";
@@ -249,6 +257,14 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
             "--generated-api-tests-only"
             | "--generated-fba-api-tests-only"
             | "--generated-mounted-api-tests-only"
+            | "--generated-public-mounted-api-tests-only"
+            | "--generated-fba-public-mounted-api-tests-only"
+            | "--generated-fba-public-collection-api-tests-only"
+            | "--generated-port-api-tests-only"
+            | "--generated-remote-port-api-tests-only"
+            | "--generated-selected-public-projection-api-tests-only"
+            | "--generated-selected-fba-public-projection-api-tests-only"
+            | "--generated-selected-fba-admin-api-tests-only"
             | "--record-ports-only"
             | "--flex-donor-only"
             | "--public-index-only"
@@ -272,13 +288,60 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
         Some("--generated-api-tests-only" | "--generated-fba-api-tests-only")
     );
     let mounted_api = profile == Some("--generated-mounted-api-tests-only");
+    let port_api = profile == Some("--generated-port-api-tests-only");
+    let public_mounted_api = profile == Some("--generated-public-mounted-api-tests-only");
+    let remote_port_api = profile == Some("--generated-remote-port-api-tests-only");
+    let fba_public_mounted_api = profile == Some("--generated-fba-public-mounted-api-tests-only");
+    let fba_public_collection_api =
+        profile == Some("--generated-fba-public-collection-api-tests-only");
+    let selected_projection_api =
+        profile == Some("--generated-selected-public-projection-api-tests-only");
+    let selected_fba_projection_api =
+        profile == Some("--generated-selected-fba-public-projection-api-tests-only");
+    let selected_fba_admin_api = profile == Some("--generated-selected-fba-admin-api-tests-only");
+    let explicit_api = generated_api
+        || mounted_api
+        || public_mounted_api
+        || port_api
+        || remote_port_api
+        || fba_public_mounted_api
+        || fba_public_collection_api
+        || selected_projection_api
+        || selected_fba_projection_api
+        || selected_fba_admin_api;
     ensure!(
-        (!generated_postgres || generated_api) && (!dry_run || generated_api || mounted_api),
+        !remote_port_api || generated_postgres || dry_run,
+        "Remote RecordPort requires explicit --postgres and a disposable PostgreSQL fixture"
+    );
+    ensure!(
+        !(selected_projection_api || selected_fba_projection_api || selected_fba_admin_api)
+            || generated_postgres
+            || dry_run,
+        "Selected remote or public projection API requires explicit --postgres and a disposable PostgreSQL fixture"
+    );
+    ensure!(
+        (!generated_postgres && !dry_run) || explicit_api,
         "Usage: {USAGE}"
     );
     let preview = || {
         if mounted_api {
-            mounted_api::preview(offline)
+            mounted_api::preview(offline, generated_postgres)
+        } else if selected_fba_admin_api {
+            selected_fba_admin_api::preview(offline, generated_postgres)
+        } else if selected_fba_projection_api {
+            selected_fba_public_projection_api::preview(offline, generated_postgres)
+        } else if selected_projection_api {
+            selected_public_projection_api::preview(offline, generated_postgres)
+        } else if fba_public_collection_api {
+            fba_public_collection_api::preview(offline, generated_postgres)
+        } else if fba_public_mounted_api {
+            fba_public_mounted_api::preview(offline, generated_postgres)
+        } else if public_mounted_api {
+            public_mounted_api::preview(offline, generated_postgres)
+        } else if remote_port_api {
+            remote_port_api::preview(offline, generated_postgres)
+        } else if port_api {
+            port_api::preview(offline, generated_postgres)
         } else if profile == Some("--generated-fba-api-tests-only") {
             generated_fba_api_preview(offline, generated_postgres)
         } else {
@@ -297,7 +360,7 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
             "--postgres requires an explicitly disposable {GENERATED_POSTGRES_URL} with CREATE DATABASE"
         );
     }
-    if generated_api || mounted_api {
+    if explicit_api {
         println!("{}", serde_json::to_string_pretty(&preview())?);
     }
     ensure!(
@@ -381,7 +444,23 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
             "Generated FBA admin GraphQL receipt contract passed; disposable response regression rejected."
         );
     } else if mounted_api {
-        matrix.generated_mounted_api_tests()?;
+        matrix.generated_mounted_api_tests(generated_postgres)?;
+    } else if selected_fba_admin_api {
+        matrix.generated_selected_fba_admin_api_tests(&scratch.root)?;
+    } else if selected_fba_projection_api {
+        matrix.generated_selected_fba_public_projection_api_tests(&scratch.root)?;
+    } else if selected_projection_api {
+        matrix.generated_selected_public_projection_api_tests(&scratch.root)?;
+    } else if fba_public_collection_api {
+        matrix.generated_fba_public_collection_api_tests(generated_postgres)?;
+    } else if fba_public_mounted_api {
+        matrix.generated_fba_public_mounted_api_tests(generated_postgres)?;
+    } else if public_mounted_api {
+        matrix.generated_public_mounted_api_tests(generated_postgres)?;
+    } else if remote_port_api {
+        matrix.generated_remote_port_api_tests(&scratch.root)?;
+    } else if port_api {
+        matrix.generated_port_api_tests(&scratch.root, generated_postgres)?;
     } else if profile == Some("--record-ports-only") {
         matrix.record_ports(&scratch.root, record_postgres)?;
         if record_postgres {
@@ -742,90 +821,7 @@ impl Matrix {
         self.cargo("test", &["-p", PRIVATE, "-p", EMBEDDED])?;
         self.test_record_service(SERVICE, "service,grpc-client", postgres)?;
 
-        let consumer = scratch.join("portable-consumer");
-        fs::create_dir(&consumer)?;
-        fs::create_dir(consumer.join("src"))?;
-        fs::copy(self.source.join("Cargo.lock"), consumer.join("Cargo.lock"))?;
-        let mut consumer_manifest = format!(
-            "[workspace]\n[package]\nname = \"scaffold-port-consumer\"\nversion = \"0.0.0\"\nedition = \"2024\"\n[dependencies]\n{PORTS} = {{ path = \"../ws/crates/modules/{EMBEDDED}/ports\" }}\n"
-        );
-        // Cargo ignores patches declared by a path dependency's workspace.
-        // Keep the host's pinned Fluent implementations, without adding any
-        // new direct dependency to the independent consumer.
-        let workspace: toml::Value =
-            toml::from_str(&fs::read_to_string(self.source.join("Cargo.toml"))?)?;
-        if let Some(patches) = workspace
-            .get("patch")
-            .and_then(|patch| patch.get("crates-io"))
-        {
-            for name in ["fluent-bundle", "fluent-syntax"] {
-                if let Some(path) = patches
-                    .get(name)
-                    .and_then(|entry| entry.get("path"))
-                    .and_then(toml::Value::as_str)
-                {
-                    if !consumer_manifest.contains("[patch.crates-io]") {
-                        consumer_manifest.push_str("\n[patch.crates-io]\n");
-                    }
-                    let path = toml::Value::String(format!("../ws/{path}"));
-                    consumer_manifest.push_str(&format!("{name} = {{ path = {path} }}\n"));
-                }
-            }
-        }
-        fs::write(consumer.join("Cargo.toml"), consumer_manifest)?;
-        fs::write(
-            consumer.join("src/lib.rs"),
-            r#"use rustok_scaffold_matrix_embedded_records_ports::{RecordOperation, RecordPort, SaveTitle};
-
-pub fn new_record(_: &dyn RecordPort) -> RecordOperation {
-    RecordOperation::Create(SaveTitle { locale: "en".into(), title: "Consumer".into() })
-}
-"#,
-        )?;
-        let manifest = consumer.join("Cargo.toml");
-        let manifest = manifest
-            .to_str()
-            .context("Consumer manifest path is not UTF-8")?;
-        self.cargo("check", &["--manifest-path", manifest])?;
-        let tree = self
-            .cargo_process("tree")
-            .args([
-                "--locked",
-                "--manifest-path",
-                manifest,
-                "--edges",
-                "normal,build",
-                "--prefix",
-                "none",
-                "--format",
-                "{p}",
-            ])
-            .output()?;
-        ensure!(
-            tree.status.success(),
-            "Cannot resolve consumer dependencies: {}",
-            String::from_utf8_lossy(&tree.stderr)
-        );
-        let packages = String::from_utf8(tree.stdout)?;
-        for forbidden in [
-            EMBEDDED,
-            "sea-orm",
-            "sqlx",
-            "sqlx-core",
-            "tonic",
-            "prost",
-            "rustok-core",
-            "rustok-runtime",
-            "rustok-outbox-storage",
-        ] {
-            ensure!(
-                !packages
-                    .lines()
-                    .any(|line| line.split_whitespace().next() == Some(forbidden)),
-                "Portable consumer resolved forbidden dependency {forbidden}"
-            );
-        }
-        Ok(())
+        self.check_generated_port_consumer(scratch, EMBEDDED, PORTS)
     }
 
     fn attach_cli(&self, scratch: &Path) -> Result<()> {
@@ -975,7 +971,7 @@ pub fn new_record(_: &dyn RecordPort) -> RecordOperation {
             positive.status.success()
                 && positive_log.contains(format!("test {name} ... ok").as_str())
                 && positive_log.contains("test result: ok. 1 passed; 0 failed"),
-            "Expected one successful generated GraphQL test:\n{positive_log}"
+            "Expected one successful generated API test:\n{positive_log}"
         );
         println!("Generated API contract {name}: 1 passed, 0 failed.");
         Ok(())

@@ -2,14 +2,59 @@
 mod port_fixture;
 
 use __OWNER__::EmbeddedRecords;
-use sea_orm::Database;
+use __OWNER___ports::{RecordOperation, RecordView};
+use rustok_outbox_storage::{SysEvents, idempotency::{OwnerOperationScope, ReceiptObservation, observe_receipt, scoped_caller_idempotency_key}};
+use rustok_test_utils::{db::{setup_test_db, unique_postgres_database_name}, postgres_fixture::with_postgres_database};
+use sea_orm::{ConnectionTrait, DatabaseConnection, EntityTrait, PaginatorTrait};
 use uuid::Uuid;
 
 #[tokio::test]
 async fn embedded_record_port_preserves_authority_revision_and_replay() {
+    assert_embedded_record_port_contract(setup_test_db().await).await;
+}
+
+#[tokio::test]
+#[ignore = "requires an explicitly disposable RUSTOK_SCAFFOLD_TEST_POSTGRES_URL with CREATE DATABASE"]
+async fn postgres_embedded_record_port_preserves_authority_revision_and_replay() {
+    let url = std::env::var("RUSTOK_SCAFFOLD_TEST_POSTGRES_URL")
+        .expect("set the dedicated test PostgreSQL URL");
+    let name = unique_postgres_database_name("scaffold_port");
+    with_postgres_database(&url, &name, |fixture| async move {
+        assert_embedded_record_port_contract(fixture.connection()).await;
+        Ok::<_, sea_orm::DbErr>(())
+    }).await.unwrap();
+}
+
+async fn assert_embedded_record_port_contract(db: DatabaseConnection) {
     let actor = Uuid::new_v4();
-    let db = Database::connect("sqlite::memory:").await.unwrap();
-    let tenant = port_fixture::prepare(&db).await;
-    let provider = EmbeddedRecords::new(db, actor, vec![tenant]).unwrap();
-    port_fixture::scenario(&provider, actor, tenant).await;
+    let (tenant, foreign) = port_fixture::prepare_tenants(&db).await;
+    let provider = EmbeddedRecords::new(db.clone(), actor, vec![tenant]).unwrap();
+    let (record, create) = port_fixture::scenario(&provider, actor, tenant).await;
+
+    let both = EmbeddedRecords::new(db.clone(), actor, vec![tenant, foreign]).unwrap();
+    port_fixture::consumer::assert_foreign_record_isolation(&both, actor, foreign, record).await;
+
+    // Observe actual durable state independently of the port response.
+    let rows = db.query_all_raw(sea_orm::Statement::from_string(db.get_database_backend(),
+        "SELECT revision FROM __SLUG___records".to_owned())).await.unwrap();
+    assert_eq!(rows.len(), 1, "create replay must not allocate another record");
+    assert_eq!(rows[0].try_get::<i64>("", "revision").unwrap(), 2);
+    let copies = db.query_all_raw(sea_orm::Statement::from_string(db.get_database_backend(),
+        "SELECT locale, title FROM __SLUG___record_translations ORDER BY locale".to_owned())).await.unwrap();
+    assert_eq!(copies.len(), 2);
+    assert_eq!(copies[0].try_get::<String>("", "locale").unwrap(), "en");
+    assert_eq!(copies[0].try_get::<String>("", "title").unwrap(), "Original");
+    assert_eq!(copies[1].try_get::<String>("", "locale").unwrap(), "fr");
+    assert_eq!(copies[1].try_get::<String>("", "title").unwrap(), "Modifié");
+    let key = scoped_caller_idempotency_key("__SLUG__", tenant, actor, "create", None,
+        create.idempotency_key.as_deref().unwrap());
+    let receipt = observe_receipt(&db, OwnerOperationScope::Tenant(tenant), "__SLUG__", &key,
+        "create", &RecordOperation::Create(port_fixture::title("en", "Original"))).await.unwrap();
+    let ReceiptObservation::Completed(value) = receipt else { panic!("expected durable create receipt"); };
+    let stored: RecordView = serde_json::from_value(value).unwrap();
+    assert_eq!(stored.id, record);
+    assert_eq!(stored.revision, 1);
+    assert_eq!(stored.title, "Original");
+    // Local record profile does not declare publication, so no event may be emitted.
+    assert_eq!(SysEvents::find().count(&db).await.unwrap(), 0);
 }

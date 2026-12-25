@@ -1,7 +1,8 @@
 use crate::model::{Route, View};
 use leptos::prelude::*;
 
-#[server(name = Load__MODULE_STEM__PublicRecords, prefix = "/api", endpoint = "__SLUG__/storefront-records")]
+// JSON preserves enum variants with no fields, including Browse { after: None }.
+#[server(name = Load__MODULE_STEM__PublicRecords, prefix = "/api", endpoint = "__SLUG__/storefront-records", input = leptos::server_fn::codec::Json)]
 pub(super) async fn load_public_records(
     route: Route,
     locale: Option<String>,

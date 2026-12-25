@@ -1,0 +1,338 @@
+// Actual selected Distribution with the generated remote owner service and
+// separate owner/host databases. The test never reads owner tables via host.
+use async_graphql::{
+    EmptyMutation, EmptySubscription, FieldError, Request as GraphqlRequest,
+    Response as GraphqlResponse, Schema, Variables,
+};
+use axum::{
+    body::Body,
+    http::{Request, StatusCode},
+    response::IntoResponse,
+};
+use leptos::prelude::provide_context;
+use rustok_api::{
+    ChannelContext, ChannelContextExtension, ChannelResolutionSource, HostRuntimeContext,
+    PortActor, PortContext, PortErrorKind, RequestContext, ResolvedRequestLocale,
+    SharedStaticModuleSettingsReader, TenantContext, TenantContextExtension,
+    graphql::{GraphqlRuntimeInputs, PublicSearchGuard},
+    localized_index::{LocalizedIndexBinding, LocalizedIndexPublicReaders, LocalizedIndexSources},
+    module_policy::{
+        ModuleEffectivePolicyDecisionView, ModuleEffectivePolicyReader,
+        ModuleEffectivePolicyReaderError, ModuleEffectivePolicySelectionSource,
+        ModuleEffectivePolicyView, SharedModuleEffectivePolicyReader,
+    },
+};
+use rustok_core::{
+    MigrationSource, ModuleEventListenerContext, ModuleEventListenerRegistry, RusToKModule,
+    events::{
+        AcknowledgedModuleDelivery, EventBus, EventDispatcher, EventHandler, EventTransport,
+        RunningDispatcher,
+    },
+};
+use rustok_events::{ContractEventEnvelope, LOCALIZED_INDEX_REFRESH_EVENT_TYPE};
+use rustok_index::{
+    IndexBrowseContinuation, IndexBrowseContinuationProvider, IndexModule,
+    IndexSourceContinuationCodec, SharedIndexBrowseContinuationProvider, SharedIndexSchemaRegistry,
+    materialize_index_source_registry, materialize_postgres_index_query_runtime,
+    materialize_postgres_index_sources,
+};
+use rustok_modules::{DatabaseStaticModuleSettingsReader, ModulesModule};
+use rustok_outbox::{OutboxRelay, entity::SysEventStatus};
+use rustok_outbox_storage::{SysEvents, SysEventsMigration};
+use rustok_scaffold_matrix_fba_projection_api::{
+    ScaffoldMatrixFbaProjectionApiModule,
+    graphql::{ScaffoldMatrixFbaProjectionApiQuery, attach_schema_data},
+};
+use rustok_scaffold_matrix_fba_projection_api_ports::{
+    RecordOperation, RecordPort, RecordView, SaveTitle, grpc::GrpcRecords,
+};
+use rustok_scaffold_matrix_fba_projection_api_storefront as _;
+use rustok_search::{SearchAudienceClass, SearchAudienceRegistry, SearchModule};
+use rustok_test_utils::{
+    db::unique_postgres_database_name,
+    postgres_fixture::{PostgresChild, PostgresDatabase, with_postgres_databases},
+    response::{GraphqlCheck, axum::collect},
+};
+use sea_orm::{
+    ConnectionTrait, DatabaseConnection, EntityTrait, PaginatorTrait, Statement, TransactionTrait,
+};
+use sea_orm_migration::{MigrationTrait, SchemaManager};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::{collections::BTreeMap, sync::Arc, time::Duration};
+use tokio::process::Command;
+use uuid::Uuid;
+
+const MODULE: &str = "scaffold_matrix_fba_projection_api";
+const ENDPOINT: &str = "/api/scaffold_matrix_fba_projection_api/storefront-records";
+const RECORDS: &str = "/storefrontScaffoldMatrixFbaProjectionApiRecords";
+const DETAIL: &str = "/storefrontScaffoldMatrixFbaProjectionApiRecord";
+const LIST_DOCUMENT: &str = include_str!(
+    "../../../ws/crates/modules/rustok-scaffold-matrix-fba-projection-api/contracts/graphql/storefront_records.graphql"
+);
+const DETAIL_DOCUMENT: &str = include_str!(
+    "../../../ws/crates/modules/rustok-scaffold-matrix-fba-projection-api/contracts/graphql/storefront_record.graphql"
+);
+type PublicSchema = Schema<ScaffoldMatrixFbaProjectionApiQuery, EmptyMutation, EmptySubscription>;
+// The shared wire parser expects the selected query constructor.
+use rustok_scaffold_matrix_fba_projection_api::graphql::ScaffoldMatrixFbaProjectionApiQuery as PublicQuery;
+
+include!("wire.rs");
+include!("control.rs");
+
+struct FixtureContinuation(IndexSourceContinuationCodec);
+#[async_trait::async_trait]
+impl IndexBrowseContinuationProvider for FixtureContinuation {
+    async fn resolve(&self) -> rustok_core::Result<IndexBrowseContinuation> {
+        Ok(IndexBrowseContinuation::new(
+            self.0.clone(),
+            Duration::from_secs(120),
+        ))
+    }
+}
+
+async fn migrate_owner(db: &DatabaseConnection) {
+    let manager = SchemaManager::new(db);
+    SysEventsMigration.up(&manager).await.unwrap();
+    for migration in rustok_migrations::identity::migrations()
+        .into_iter()
+        .chain(ScaffoldMatrixFbaProjectionApiModule.migrations())
+    {
+        migration
+            .up(&manager)
+            .await
+            .unwrap_or_else(|error| panic!("{}: {error}", migration.name()));
+    }
+}
+
+async fn migrate_host(db: &DatabaseConnection) {
+    let manager = SchemaManager::new(db);
+    for migration in rustok_migrations::identity::migrations()
+        .into_iter()
+        .chain(IndexModule.migrations())
+        .chain(SearchModule.migrations())
+    {
+        migration
+            .up(&manager)
+            .await
+            .unwrap_or_else(|error| panic!("{}: {error}", migration.name()));
+    }
+    migrate_control(db).await;
+    assert!(
+        !manager
+            .has_table("scaffold_matrix_fba_projection_api_records")
+            .await
+            .unwrap()
+    );
+}
+
+struct Remote {
+    actor: Uuid,
+    address: String,
+    record_token: String,
+    index_token: String,
+}
+
+impl Remote {
+    fn selected() -> Self {
+        Self {
+            actor: std::env::var("SCAFFOLD_MATRIX_FBA_PROJECTION_API_GRPC_ACTOR")
+                .unwrap()
+                .parse()
+                .unwrap(),
+            address: std::env::var("RUSTOK_SELECTED_FBA_LOOPBACK").unwrap(),
+            record_token: std::env::var("SCAFFOLD_MATRIX_FBA_PROJECTION_API_GRPC_TOKEN").unwrap(),
+            index_token: std::env::var("SCAFFOLD_MATRIX_FBA_PROJECTION_API_INDEX_TOKEN").unwrap(),
+        }
+    }
+    fn start(&self, owner: &PostgresDatabase, tenants: [Uuid; 2]) -> PostgresChild {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_generated-fba-owner-service"));
+        command
+            .env(
+                "SCAFFOLD_MATRIX_FBA_PROJECTION_API_DATABASE_URL",
+                owner.url(),
+            )
+            .env(
+                "SCAFFOLD_MATRIX_FBA_PROJECTION_API_GRPC_BIND",
+                &self.address,
+            )
+            .env(
+                "SCAFFOLD_MATRIX_FBA_PROJECTION_API_GRPC_ACTOR",
+                self.actor.to_string(),
+            )
+            .env(
+                "SCAFFOLD_MATRIX_FBA_PROJECTION_API_GRPC_TENANTS",
+                format!("{},{}", tenants[0], tenants[1]),
+            )
+            .env(
+                "SCAFFOLD_MATRIX_FBA_PROJECTION_API_GRPC_TOKEN",
+                &self.record_token,
+            )
+            .env(
+                "SCAFFOLD_MATRIX_FBA_PROJECTION_API_INDEX_TOKEN",
+                &self.index_token,
+            )
+            .env(
+                "SCAFFOLD_MATRIX_FBA_PROJECTION_API_ALLOW_INSECURE_LOOPBACK",
+                "true",
+            )
+            .env_remove("SCAFFOLD_MATRIX_FBA_PROJECTION_API_TLS_CERT")
+            .env_remove("SCAFFOLD_MATRIX_FBA_PROJECTION_API_TLS_KEY")
+            .env_remove("SCAFFOLD_MATRIX_FBA_PROJECTION_API_ADMIN_TOKEN");
+        owner
+            .spawn_child(&mut command)
+            .expect("supervised actual generated FBA service")
+    }
+    fn writer(&self) -> GrpcRecords {
+        GrpcRecords::connect_lazy(
+            format!("http://{}", self.address),
+            &self.record_token,
+            self.actor,
+            None,
+            true,
+        )
+        .unwrap()
+    }
+    fn context(&self, tenant: Uuid) -> PortContext {
+        PortContext::new(
+            tenant.to_string(),
+            PortActor::service(self.actor.to_string()),
+            "fr",
+            "selected-fba-public",
+        )
+        .with_deadline(Duration::from_secs(3))
+        .with_idempotency_key(Uuid::new_v4().to_string())
+    }
+    async fn ready(&self, child: &PostgresChild, tenant: Uuid) -> GrpcRecords {
+        let writer = self.writer();
+        for _ in 0..60 {
+            assert!(
+                child.try_wait().await.unwrap().is_none(),
+                "generated FBA service exited"
+            );
+            let probe = writer
+                .execute(
+                    self.context(tenant)
+                        .with_deadline(Duration::from_millis(150)),
+                    RecordOperation::Get {
+                        id: Uuid::new_v4(),
+                        fallback_locale: None,
+                    },
+                )
+                .await;
+            if probe.is_err_and(|error| error.kind == PortErrorKind::NotFound) {
+                return writer;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        panic!("generated FBA service failed readiness");
+    }
+    async fn create(&self, writer: &GrpcRecords, tenant: Uuid, title: &str) -> RecordView {
+        writer
+            .execute(
+                self.context(tenant),
+                RecordOperation::Create(SaveTitle {
+                    locale: "fr".into(),
+                    title: title.into(),
+                }),
+            )
+            .await
+            .unwrap()
+    }
+    async fn publish(
+        &self,
+        writer: &GrpcRecords,
+        tenant: Uuid,
+        record: &RecordView,
+        published: bool,
+    ) -> RecordView {
+        writer
+            .execute(
+                self.context(tenant),
+                RecordOperation::SetPublication {
+                    id: record.id,
+                    revision: record.revision,
+                    published,
+                    locale: "fr".into(),
+                },
+            )
+            .await
+            .unwrap()
+    }
+}
+
+include!("delivery.rs");
+
+async fn compose(
+    db: &DatabaseConnection,
+) -> (
+    HostRuntimeContext,
+    Vec<Arc<dyn EventHandler>>,
+    Vec<Arc<dyn EventHandler>>,
+) {
+    let registry = rustok_distribution::build_registry();
+    assert!(registry.contains(MODULE));
+    let mut extensions = rustok_distribution::build_runtime_extensions(&registry).unwrap();
+    let sources = extensions.get::<LocalizedIndexSources>().unwrap();
+    assert!(
+        sources
+            .sources()
+            .iter()
+            .any(|source| source.module_slug == MODULE
+                && matches!(&source.binding, LocalizedIndexBinding::Remote { .. }))
+    );
+    materialize_postgres_index_query_runtime(&mut extensions, db.clone())
+        .unwrap()
+        .unwrap();
+    materialize_postgres_index_sources(&mut extensions, db.clone()).unwrap();
+    let source_registry = materialize_index_source_registry(&extensions)
+        .unwrap()
+        .unwrap();
+    let schemas = extensions
+        .get::<SharedIndexSchemaRegistry>()
+        .unwrap()
+        .clone();
+    let readers = extensions
+        .get::<LocalizedIndexPublicReaders>()
+        .unwrap()
+        .clone();
+    assert!(readers.get(MODULE).is_some());
+    let settings = DatabaseStaticModuleSettingsReader::shared(db.clone());
+    let policy = SharedModuleEffectivePolicyReader(Arc::new(FixturePolicy(settings.clone())));
+    let channels = rustok_channel::ports::in_process_active_selection_port(db.clone());
+    extensions.insert(settings.clone());
+    extensions.insert(policy.clone());
+    extensions.insert(channels.clone());
+    let mut audience = SearchAudienceRegistry::new();
+    audience
+        .register_publication_sources(db, &extensions)
+        .unwrap();
+    assert_eq!(
+        audience.audience_class(MODULE),
+        Some(SearchAudienceClass::Gated)
+    );
+    let codec = IndexSourceContinuationCodec::new(
+        "fixture",
+        BTreeMap::from([("fixture".into(), [23; 32])]),
+    )
+    .unwrap();
+    let continuation = SharedIndexBrowseContinuationProvider(Arc::new(FixtureContinuation(codec)));
+    let context = ModuleEventListenerContext {
+        db: db.clone(),
+        extensions: &extensions,
+    };
+    let mut index = ModuleEventListenerRegistry::new();
+    IndexModule.register_event_listeners(&mut index, &context);
+    let mut search = ModuleEventListenerRegistry::new();
+    SearchModule.register_event_listeners(&mut search, &context);
+    let host = HostRuntimeContext::new(db.clone())
+        .with_shared_value(settings)
+        .with_shared_value(policy)
+        .with_shared_value(channels)
+        .with_shared_value(source_registry)
+        .with_shared_value(schemas)
+        .with_shared_value(readers)
+        .with_shared_value(audience)
+        .with_shared_value(continuation);
+    (host, index.into_handlers(), search.into_handlers())
+}

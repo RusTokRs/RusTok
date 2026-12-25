@@ -49,6 +49,8 @@ pub(super) async fn assert_settings_contract(db: &DatabaseConnection, tenant: Uu
         "m20261027_000084_module_operation_result_snapshot",
         "m20261030_000089_lifecycle_hook_settings",
         "m20261117_000093_settings_claim_fences",
+        "m20261127_000105_static_intent_authority_generation",
+        "m20261225_000354_native_module_grants",
     ] {
         if name == "m20250101_000060_create_tenant_modules"
             && manager.has_table("tenant_modules").await.unwrap()

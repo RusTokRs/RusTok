@@ -499,6 +499,14 @@ mod tests {
             let source = content(&files, "admin/src/tests/native.rs");
             assert!(syn::parse_file(source).is_ok());
             assert!(source.contains("generated_mounted_http_contract"));
+            assert!(source.contains("postgres_generated_mounted_http_contract"));
+            assert!(source.contains("with_postgres_database"));
+            assert_eq!(
+                source.contains(
+                    "postgres_native_admin_reauthorizes_the_same_write_before_receipt_replay"
+                ),
+                delegated
+            );
             let mounted = content(&files, "admin/src/tests/native/mounted.rs");
             assert!(syn::parse_file(mounted).is_ok());
             assert!(mounted.contains("response::axum::collect"));
@@ -510,6 +518,73 @@ mod tests {
                 delegated
             );
         }
+    }
+
+    #[test]
+    fn public_mounted_detail_selects_native_or_fba_storefront() {
+        let mut request = options(ScaffoldUi::Storefront);
+        request.with_db = true;
+        request.entity = Some("product".into());
+        let files = render_ui_templates(&request, "ModuleExample");
+        let source = content(&files, "storefront/src/tests/native.rs");
+        assert!(syn::parse_file(source).is_ok());
+        assert!(source.contains("generated_public_mounted_detail_contract"));
+        assert!(source.contains("with_postgres_database"));
+        assert!(source.contains("ProductService"));
+        assert!(source.contains("public_policy.rs"));
+        assert!(source.contains("application/json"));
+        assert!(
+            content(&files, "storefront/src/transport/native_server_adapter.rs")
+                .contains("input = leptos::server_fn::codec::Json")
+        );
+        let manifest: toml::Table =
+            toml::from_str(content(&files, "storefront/Cargo.toml")).unwrap();
+        assert!(
+            manifest["dev-dependencies"]
+                .get("rustok-test-utils")
+                .is_some()
+        );
+        assert!(manifest["dependencies"].get("rustok-test-utils").is_none());
+        request.fba_resource = Some("Posts".into());
+        let files = render_ui_templates(&request, "ModuleExample");
+        assert!(
+            !files
+                .iter()
+                .any(|(path, _)| path.ends_with("src/tests/native.rs"))
+        );
+        let manifest: toml::Table =
+            toml::from_str(content(&files, "storefront/Cargo.toml")).unwrap();
+        assert!(
+            manifest["dev-dependencies"]
+                .get("rustok-test-utils")
+                .is_some()
+        );
+        let port = format!("{}-ports", request.crate_name());
+        assert_eq!(
+            manifest["dev-dependencies"][&port]["default-features"].as_bool(),
+            Some(false)
+        );
+        assert!(manifest["dependencies"].get(&port).is_none());
+        let fba = content(&files, "storefront/src/tests/fba.rs");
+        assert!(syn::parse_file(fba).is_ok());
+        assert!(fba.contains("postgres_generated_fba_public_mounted_detail_contract"));
+        assert!(fba.contains("fba_public_fixture.rs"));
+        assert_eq!(fba.matches("mod fixture;").count(), 1);
+        assert!(fba.contains("generated_fba_public_mounted_collection_contract"));
+        assert!(
+            content(&files, "storefront/src/transport/native_server_adapter.rs")
+                .contains("input = leptos::server_fn::codec::Json")
+        );
+        let owner = super::super::fba::render(&request, "ModuleExample");
+        let support = content(&owner, "tests/record/fba_public_fixture.rs");
+        assert!(syn::parse_file(support).is_ok());
+        assert!(support.contains("LocalizedIndexSources"));
+        assert!(support.contains("EmbeddedRecords"));
+        assert!(support.contains("ObservedCall"));
+        let graphql = content(&owner, "tests/fba_public_graphql.rs");
+        assert!(syn::parse_file(graphql).is_ok());
+        assert!(graphql.contains("PublicSearchGuard"));
+        assert!(graphql.contains("postgres_generated_fba_public_graphql_contract"));
     }
 
     #[test]

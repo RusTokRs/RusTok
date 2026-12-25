@@ -1,0 +1,170 @@
+#[path = "../../../tests/record/fba_public_fixture.rs"]
+mod fixture;
+
+use axum::{body::Body, http::{Request, StatusCode}, response::IntoResponse};
+use fixture::{Fixture, ObservedCall, WirePage, WireRecord, CURSOR, FIRST_TITLE, SECOND_TITLE, TERM};
+use leptos::prelude::provide_context;
+use rustok_api::{
+    ChannelContext, ChannelContextExtension, ChannelResolutionSource, HostRuntimeContext,
+    ResolvedRequestLocale, TenantContext, TenantContextExtension,
+};
+use rustok_test_utils::{
+    db::{setup_test_db, unique_postgres_database_name},
+    postgres_fixture::with_postgres_database,
+    response::axum::collect,
+};
+use sea_orm::DatabaseConnection;
+use serde::Deserialize;
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+const ENDPOINT: &str = "/api/__SLUG__/storefront-records";
+
+fn channel(tenant_id: Uuid, id: Uuid, slug: &str) -> ChannelContext {
+    ChannelContext {
+        id, tenant_id, slug: slug.into(), name: "Fixture".into(),
+        is_active: true, status: "active".into(), target_type: None, target_value: None,
+        settings: json!({}), resolution_source: ChannelResolutionSource::Host, resolution_trace: Vec::new(),
+    }
+}
+
+#[derive(Debug, Deserialize, PartialEq, Eq)]
+enum WireView { Record(Option<WireRecord>), List(WirePage) }
+
+async fn response(host: HostRuntimeContext, tenant: Option<&TenantContext>, channel: Option<ChannelContext>, route: Value)
+    -> axum::response::Response {
+    // Explicit JSON is the generated server function's actual codec. PostUrl
+    // loses Browse { after: None } entirely when serializing the empty variant.
+    let mut request = Request::post(ENDPOINT)
+        .header("content-type", "application/json")
+        .header("accept", "application/json")
+        .body(Body::from(json!({"route":route,"locale":"fr"}).to_string())).unwrap();
+    if let Some(tenant) = tenant { request.extensions_mut().insert(TenantContextExtension(tenant.clone())); }
+    if let Some(channel) = channel { request.extensions_mut().insert(ChannelContextExtension(channel)); }
+    request.extensions_mut().insert(ResolvedRequestLocale {
+        requested_locale: Some("en".into()), effective_locale: "en".into(),
+    });
+    leptos_axum::handle_server_fns_with_context(move || provide_context(host.clone()), request).await.into_response()
+}
+
+async fn view(host: HostRuntimeContext, tenant: &TenantContext, channel: Option<ChannelContext>, route: Value) -> WireView {
+    collect(ENDPOINT, StatusCode::OK, response(host, Some(tenant), channel, route).await, 64 * 1024)
+        .await.unwrap().check().json().unwrap()
+}
+
+async fn assert_unavailable(response: axum::response::Response) {
+    let checked = collect(ENDPOINT, StatusCode::INTERNAL_SERVER_ERROR, response, 64 * 1024).await.unwrap();
+    checked.header(axum::http::HeaderName::from_static("serverfnerror"), ENDPOINT).unwrap();
+    assert_eq!(checked.check().text("text/plain").unwrap(), "ServerError|Public records are temporarily unavailable");
+}
+
+async fn assert_fba_public_mounted_detail(db: DatabaseConnection) {
+    let fixture = Fixture::new(db).await;
+    let hosts = fixture.hosts(None);
+    let record = fixture.create(fixture.own.id, "en", "English copy").await;
+    let id = record.id;
+    let revised = fixture.edit(fixture.own.id, &record, "fr", "FBA mounted title").await;
+    let own_scope = || Some(channel(fixture.own.id, fixture.own_channel, "main"));
+    let detail = || json!({"Detail":id});
+    assert_eq!(view(hosts.allowed.clone(), &fixture.own, own_scope(), detail()).await, WireView::Record(None));
+    let published = fixture.publish(fixture.own.id, &revised, true).await;
+    let before = fixture.outbox_count().await;
+    assert_eq!(before, 1, "publication must commit one refresh effect");
+    let WireView::Record(Some(found)) = view(hosts.allowed.clone(), &fixture.own, own_scope(), detail()).await else {
+        panic!("published exact locale missing from mounted FBA storefront");
+    };
+    assert_eq!(found.id, id);
+    assert_eq!(found.title, "FBA mounted title", "generated FBA mounted public title");
+    for scope in [None, Some(channel(fixture.own.id, Uuid::new_v4(), "main")),
+        Some(channel(fixture.own.id, fixture.own_channel, "wrong"))] {
+        assert_eq!(view(hosts.allowed.clone(), &fixture.own, scope, detail()).await, WireView::Record(None));
+    }
+    assert_eq!(view(hosts.allowed.clone(), &fixture.foreign, Some(channel(fixture.foreign.id, fixture.foreign_channel, "main")), detail()).await, WireView::Record(None));
+    assert_eq!(view(hosts.denied, &fixture.own, own_scope(), detail()).await, WireView::Record(None));
+    assert_eq!(view(hosts.allowed.clone(), &fixture.own, own_scope(), json!({"Detail":Uuid::new_v4()})).await, WireView::Record(None));
+    for rejected in [
+        response(hosts.without_reader, Some(&fixture.own), own_scope(), detail()).await,
+        response(hosts.allowed.clone(), None, None, detail()).await,
+        response(hosts.allowed.clone(), Some(&fixture.own), Some(channel(fixture.foreign.id, fixture.foreign_channel, "main")), detail()).await,
+    ] { assert_unavailable(rejected).await; }
+    assert_eq!(fixture.outbox_count().await, before, "public reads cannot write Outbox facts");
+    fixture.publish(fixture.own.id, &published, false).await;
+    assert_eq!(view(hosts.allowed, &fixture.own, own_scope(), detail()).await, WireView::Record(None));
+}
+
+fn empty(view: WireView) {
+    assert_eq!(view, WireView::List(WirePage { items: Vec::new(), has_more: false, next_cursor: None }));
+}
+
+async fn assert_fba_public_mounted_collection(db: DatabaseConnection) {
+    let fixture = Fixture::new(db).await;
+    let catalog = fixture.catalog().await;
+    let hosts = fixture.hosts(Some(catalog));
+    let scope = || Some(channel(fixture.own.id, fixture.own_channel, "main"));
+    let browse = |after: Option<&str>| json!({"Browse":{"after":after}});
+    let search = |page:u32| json!({"Search":{"term":TERM,"page":page}});
+    let before = fixture.outbox_count().await;
+    assert_eq!(before, 3);
+
+    let WireView::List(first) = view(hosts.allowed.clone(), &fixture.own, scope(), browse(None)).await else {
+        panic!("expected mounted browse page from JSON route with absent cursor");
+    };
+    assert_eq!(first.items.len(), 1);
+    assert_eq!(first.items[0].id, catalog.first);
+    assert_eq!(first.items[0].title, FIRST_TITLE, "generated FBA mounted collection title");
+    assert!(first.has_more);
+    assert_eq!(first.next_cursor.as_deref(), Some(CURSOR));
+    assert_eq!(view(hosts.allowed.clone(), &fixture.own, scope(), browse(Some(CURSOR))).await,
+       WireView::List(WirePage { items: vec![WireRecord {id:catalog.second,title:SECOND_TITLE.into()}], has_more:false,next_cursor:None }));
+    assert_eq!(view(hosts.allowed.clone(), &fixture.own, scope(), search(1)).await,
+       WireView::List(WirePage { items: vec![WireRecord {id:catalog.first,title:FIRST_TITLE.into()}], has_more:true,next_cursor:None }));
+    assert_eq!(view(hosts.allowed.clone(), &fixture.own, scope(), search(2)).await,
+       WireView::List(WirePage { items: vec![WireRecord {id:catalog.second,title:SECOND_TITLE.into()}], has_more:false,next_cursor:None }));
+    assert_eq!(*hosts.calls.lock().unwrap(), [
+        ObservedCall::Browse { tenant:fixture.own.id, locale:"fr".into(), first:25, after:None },
+        ObservedCall::Browse { tenant:fixture.own.id, locale:"fr".into(), first:25, after:Some(CURSOR.into()) },
+        ObservedCall::Search { tenant:fixture.own.id, locale:"fr".into(), term:TERM.into(), first:25, page:Some(1), transport:"native" },
+        ObservedCall::Search { tenant:fixture.own.id, locale:"fr".into(), term:TERM.into(), first:25, page:Some(2), transport:"native" },
+    ]);
+    for route in [browse(None), search(1)] {
+        empty(view(hosts.allowed.clone(), &fixture.own, None, route.clone()).await);
+        empty(view(hosts.allowed.clone(), &fixture.own, Some(channel(fixture.own.id, fixture.own_channel, "wrong")), route.clone()).await);
+        empty(view(hosts.allowed.clone(), &fixture.foreign, Some(channel(fixture.foreign.id, fixture.foreign_channel, "main")), route.clone()).await);
+        empty(view(hosts.denied.clone(), &fixture.own, scope(), route.clone()).await);
+        assert_unavailable(response(hosts.without_reader.clone(), Some(&fixture.own), scope(), route).await).await;
+    }
+    assert_unavailable(response(hosts.allowed.clone(), Some(&fixture.own), scope(), browse(Some("invalid"))).await).await;
+    assert_eq!(fixture.outbox_count().await, before, "public collections cannot write owner effects");
+}
+
+#[tokio::test]
+async fn generated_fba_public_mounted_detail_contract() {
+    assert_fba_public_mounted_detail(setup_test_db().await).await;
+}
+
+#[tokio::test]
+#[ignore = "requires an explicitly disposable RUSTOK_SCAFFOLD_TEST_POSTGRES_URL with CREATE DATABASE"]
+async fn postgres_generated_fba_public_mounted_detail_contract() {
+    let url = std::env::var("RUSTOK_SCAFFOLD_TEST_POSTGRES_URL").expect("set the dedicated PostgreSQL test URL");
+    let name = unique_postgres_database_name("scaffold_fba_public_mounted");
+    with_postgres_database(&url, &name, |fixture| async move {
+        assert_fba_public_mounted_detail(fixture.connection()).await;
+        Ok::<_, sea_orm::DbErr>(())
+    }).await.unwrap();
+}
+
+#[tokio::test]
+async fn generated_fba_public_mounted_collection_contract() {
+    assert_fba_public_mounted_collection(setup_test_db().await).await;
+}
+
+#[tokio::test]
+#[ignore = "requires an explicitly disposable RUSTOK_SCAFFOLD_TEST_POSTGRES_URL with CREATE DATABASE"]
+async fn postgres_generated_fba_public_mounted_collection_contract() {
+    let url = std::env::var("RUSTOK_SCAFFOLD_TEST_POSTGRES_URL").expect("set the dedicated PostgreSQL test URL");
+    let name = unique_postgres_database_name("scaffold_fba_public_collection");
+    with_postgres_database(&url, &name, |fixture| async move {
+        assert_fba_public_mounted_collection(fixture.connection()).await;
+        Ok::<_, sea_orm::DbErr>(())
+    }).await.unwrap();
+}

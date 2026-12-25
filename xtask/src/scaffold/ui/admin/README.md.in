@@ -80,6 +80,16 @@ explicit fixture-injected actor, tenant and admission; it checks exact
 HTTP status, success JSON and rejection media/header/envelope, independent
 wire DTOs, revision conflicts and real transactional Outbox effects. This
 is not production host authentication middleware or browser evidence.
+For the same test contract on PostgreSQL, set an explicitly disposable
+`RUSTOK_SCAFFOLD_TEST_POSTGRES_URL` with CREATE DATABASE permission and run:
+
+```sh
+cargo test -p __CRATE__-admin --no-default-features --features ssr --lib tests::native::postgres_generated_mounted_http_contract -- --exact --ignored
+```
+
+The shared fixture exclusively acquires and cleans up the test database.
+PostgreSQL never runs implicitly as part of the default test profile.
+__ADMIN_FBA_POSTGRES_README__
 
 - cargo test -p __CRATE__-admin --features ssr --lib
 - cargo check -p __CRATE__-admin --features csr --target wasm32-unknown-unknown

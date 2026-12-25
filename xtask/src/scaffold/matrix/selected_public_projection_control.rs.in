@@ -1,0 +1,78 @@
+async fn migrate_control(db: &DatabaseConnection) {
+    let manager = SchemaManager::new(db);
+    let tx = db.begin().await.unwrap();
+    let control = SchemaManager::new(&tx);
+    let mut migrations = ModulesModule.migrations();
+    for name in [
+        "m20250101_000060_create_tenant_modules",
+        "m20261127_000105_static_intent_authority_generation",
+        "m20261225_000354_native_module_grants",
+    ] {
+        let at = migrations
+            .iter()
+            .position(|migration| migration.name() == name)
+            .unwrap();
+        migrations.remove(at).up(&control).await.unwrap();
+    }
+    tx.commit().await.unwrap();
+    let mut channels = rustok_channel::ChannelModule.migrations();
+    for name in [
+        "m20260325_000001_create_channels",
+        "m20260730_000010_add_channel_index_revision",
+    ] {
+        let at = channels
+            .iter()
+            .position(|migration| migration.name() == name)
+            .unwrap();
+        channels.remove(at).up(&manager).await.unwrap();
+    }
+}
+
+async fn seed_tenant(db: &DatabaseConnection, tenant: Uuid) {
+    db.execute_raw(Statement::from_sql_and_values(
+        db.get_database_backend(),
+        "INSERT INTO tenants (id,name,slug) VALUES ($1,$2,$3)",
+        [
+            tenant.into(),
+            "Projection fixture".into(),
+            tenant.to_string().into(),
+        ],
+    ))
+    .await
+    .unwrap();
+}
+
+async fn seed_scope(db: &DatabaseConnection, tenant: Uuid) -> Uuid {
+    seed_tenant(db, tenant).await;
+    db.execute_raw(Statement::from_sql_and_values(db.get_database_backend(),
+        "INSERT INTO tenant_modules (id,tenant_id,module_slug,enabled,settings) VALUES ($1,$2,$3,true,$4)",
+        [Uuid::new_v4().into(),tenant.into(),MODULE.into(),json!({"public_discovery_enabled":true}).into()])).await.unwrap();
+    seed_channel(db, tenant).await
+}
+
+async fn seed_channel(db: &DatabaseConnection, tenant: Uuid) -> Uuid {
+    let id = Uuid::new_v4();
+    db.execute_raw(Statement::from_sql_and_values(
+        db.get_database_backend(),
+        "INSERT INTO channels (id,tenant_id,slug,name,is_active) VALUES ($1,$2,$3,'Fixture',true)",
+        [id.into(), tenant.into(), id.to_string().into()],
+    ))
+    .await
+    .unwrap();
+    id
+}
+
+async fn discovery(db: &DatabaseConnection, tenant: Uuid, enabled: bool) {
+    db.execute_raw(Statement::from_sql_and_values(
+        db.get_database_backend(),
+        "UPDATE tenant_modules SET enabled=$1,settings=$2 WHERE tenant_id=$3 AND module_slug=$4",
+        [
+            enabled.into(),
+            json!({"public_discovery_enabled":enabled}).into(),
+            tenant.into(),
+            MODULE.into(),
+        ],
+    ))
+    .await
+    .unwrap();
+}

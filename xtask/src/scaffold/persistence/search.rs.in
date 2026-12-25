@@ -78,7 +78,7 @@ fn project(
         body: String::new(),
         keywords_text: String::new(),
         facets: serde_json::json!({}),
-        payload: serde_json::json!({ "module_record": { "route": route } }),
+        payload: serde_json::json!({ "module_record": { "revision": row.revision, "route": route } }),
         published_at: Some(published_at.to_utc()),
         created_at: row.created_at.to_utc(),
         updated_at: row.updated_at.to_utc(),

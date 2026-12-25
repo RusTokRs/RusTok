@@ -1,0 +1,382 @@
+include!("support/admin.rs");
+
+#[tokio::test]
+#[ignore = "explicit disposable PostgreSQL and supervised generated owner"]
+async fn postgres_selected_remote_admin_transport() {
+    let url = std::env::var("RUSTOK_SCAFFOLD_TEST_POSTGRES_URL").unwrap();
+    let owner = unique_postgres_database_name("scaffold_remote_admin_owner");
+    let host = unique_postgres_database_name("scaffold_remote_admin_host");
+    with_postgres_databases(&url, [&owner, &host], |[owner, host]| async move {
+        contract(owner, host).await;
+        Ok::<_, sea_orm::DbErr>(())
+    })
+    .await
+    .unwrap();
+}
+
+async fn contract(owner: PostgresDatabase, host_db: PostgresDatabase) {
+    let _ = any_spawner::Executor::init_tokio();
+    let db = owner.connection();
+    let host_db = host_db.connection();
+    let primary = Uuid::new_v4();
+    let foreign = Uuid::new_v4();
+    let tenants = [primary, foreign];
+    prepare(&db, &host_db, tenants).await;
+    let actor = auth(primary);
+    let outsider = auth(foreign);
+    let mut revoked = actor.clone();
+    revoked.permissions.clear();
+    let service = start(&owner, tenants);
+    ready(&service, &actor).await;
+    // Replay/record credentials cannot attest delegated user authority.
+    for token in ["GRPC_TOKEN", "INDEX_TOKEN"] {
+        credential_denied(&actor, &setting(token)).await;
+    }
+    let host = composition(&host_db);
+    let graphql = schema(host.clone());
+
+    let create_key = Uuid::new_v4();
+    let create =
+        |title: &str| json!({"input":{"locale":"en","title":title},"idempotencyKey":create_key});
+    let wire_create =
+        |title: &str| json!({"input":{"locale":"en","title":title},"idempotency_key":create_key});
+    let create_request = |auth: Option<&AuthContext>, title| {
+        request(
+            document!("create_admin_record"),
+            create(title),
+            primary,
+            auth,
+        )
+    };
+    rejected(
+        graphql.execute(create_request(None, "Draft")).await,
+        CREATE,
+        "UNAUTHENTICATED",
+    );
+    rejected(
+        graphql
+            .execute(create_request(Some(&outsider), "Draft"))
+            .await,
+        CREATE,
+        "PERMISSION_DENIED",
+    );
+    blocked(
+        &host,
+        "create-record",
+        primary,
+        Some(&revoked),
+        wire_create("Draft"),
+        "PERMISSION_DENIED",
+    )
+    .await;
+    assert_eq!(receipt_count(&db).await, 0);
+    let created: Record = success(
+        graphql.execute(create_request(Some(&actor), "Draft")).await,
+        CREATE,
+    );
+    assert_eq!(
+        (
+            created.title.as_str(),
+            created.revision.as_str(),
+            created.published
+        ),
+        ("Draft", "1", false)
+    );
+    let replay: Record = mounted(
+        &host,
+        "create-record",
+        primary,
+        &actor,
+        wire_create("Draft"),
+    )
+    .await;
+    assert_eq!(
+        replay.title, "Draft",
+        "generated remote admin mounted title"
+    );
+    assert_eq!(replay, created);
+    let intent = RecordOperation::Create(SaveTitle {
+        locale: "en".into(),
+        title: "Draft".into(),
+    });
+    receipt(&db, &actor, create_key, "create", None, &intent, &created).await;
+    blocked(
+        &host,
+        "create-record",
+        primary,
+        Some(&actor),
+        wire_create("Conflict"),
+        "CONFLICT",
+    )
+    .await;
+    rejected(
+        graphql
+            .execute(create_request(Some(&revoked), "Draft"))
+            .await,
+        CREATE,
+        "PERMISSION_DENIED",
+    );
+    assert_eq!(receipt_count(&db).await, 1);
+
+    let get = |tenant, actor: &AuthContext| {
+        request(
+            document!("admin_record"),
+            json!({"id":created.id,"locale":"en"}),
+            tenant,
+            Some(actor),
+        )
+    };
+    rejected(
+        graphql.execute(get(foreign, &outsider)).await,
+        GET,
+        "NOT_FOUND",
+    );
+    blocked(
+        &host,
+        "record",
+        foreign,
+        Some(&outsider),
+        json!({"id":created.id,"locale":"en"}),
+        "NOT_FOUND",
+    )
+    .await;
+    let list: Page = success(
+        graphql
+            .execute(request(
+                document!("admin_records"),
+                json!({"locale":"en"}),
+                primary,
+                Some(&actor),
+            ))
+            .await,
+        LIST,
+    );
+    let wire_list: Page = mounted(
+        &host,
+        "records",
+        primary,
+        &actor,
+        json!({"input":{"page":1,"order":"NEWEST_FIRST"},"locale":"en"}),
+    )
+    .await;
+    assert_eq!(wire_list, list);
+    assert_eq!((list.total, list.page, list.per_page), (1, 1, 1));
+    assert_eq!(list.items.as_slice(), std::slice::from_ref(&created));
+
+    let edit_key = Uuid::new_v4();
+    let edit = |key| json!({"id":created.id,"expectedRevision":"1","input":{"locale":"fr","title":"Révisé"},"idempotencyKey":key});
+    let wire_edit = json!({"id":created.id,"expected_revision":"1","input":{"locale":"fr","title":"Révisé"},"idempotency_key":edit_key});
+    let edited: Record = mounted(
+        &host,
+        "save-record-title",
+        primary,
+        &actor,
+        wire_edit.clone(),
+    )
+    .await;
+    assert_eq!(
+        (edited.revision.as_str(), edited.title.as_str()),
+        ("2", "Révisé")
+    );
+    assert_eq!(edited.available_locales, ["en", "fr"]);
+    let replay: Record = success(
+        graphql
+            .execute(request(
+                document!("save_admin_record_title"),
+                edit(edit_key),
+                primary,
+                Some(&actor),
+            ))
+            .await,
+        EDIT,
+    );
+    assert_eq!(edited, replay);
+    receipt(
+        &db,
+        &actor,
+        edit_key,
+        "save_title",
+        Some(edited.id),
+        &RecordOperation::SaveTitle {
+            id: edited.id,
+            revision: 1,
+            input: SaveTitle {
+                locale: "fr".into(),
+                title: "Révisé".into(),
+            },
+        },
+        &edited,
+    )
+    .await;
+    let stale_key = Uuid::new_v4();
+    rejected(
+        graphql
+            .execute(request(
+                document!("save_admin_record_title"),
+                edit(stale_key),
+                primary,
+                Some(&actor),
+            ))
+            .await,
+        EDIT,
+        "CONFLICT",
+    );
+    // A freshly admitted stale revision has a terminal failed receipt.
+    // Replaying the exact failed intent over HTTP must replay the conflict,
+    // unlike reusing a successful key with a different payload.
+    let stale_intent = RecordOperation::SaveTitle {
+        id: edited.id,
+        revision: 1,
+        input: SaveTitle {
+            locale: "fr".into(),
+            title: "Révisé".into(),
+        },
+    };
+    let mut stale_wire = wire_edit.clone();
+    stale_wire["idempotency_key"] = json!(stale_key);
+    blocked(
+        &host,
+        "save-record-title",
+        primary,
+        Some(&actor),
+        stale_wire,
+        "CONFLICT",
+    )
+    .await;
+    failed_receipt(&db, &actor, stale_key, edited.id, &stale_intent).await;
+    assert_eq!(receipt_count(&db).await, 3);
+    let unchanged: Record = mounted(
+        &host,
+        "record",
+        primary,
+        &actor,
+        json!({"id":edited.id,"locale":"fr"}),
+    )
+    .await;
+    assert_eq!(unchanged, edited);
+    assert!(SysEvents::find().all(&db).await.unwrap().is_empty());
+
+    let publish_key = Uuid::new_v4();
+    let publish = |actor: &AuthContext| {
+        request(
+            document!("set_admin_record_publication"),
+            json!({"id":edited.id,"expectedRevision":"2","published":true,"locale":"fr","idempotencyKey":publish_key}),
+            primary,
+            Some(actor),
+        )
+    };
+    let wire_publish = json!({"id":edited.id,"expected_revision":"2","published":true,"locale":"fr","idempotency_key":publish_key});
+    let published: Record = success(graphql.execute(publish(&actor)).await, PUBLISH);
+    assert_eq!(
+        (published.revision.as_str(), published.published),
+        ("3", true)
+    );
+    let replay: Record = mounted(
+        &host,
+        "set-record-publication",
+        primary,
+        &actor,
+        wire_publish.clone(),
+    )
+    .await;
+    assert_eq!(replay, published);
+    receipt(
+        &db,
+        &actor,
+        publish_key,
+        "set_publication",
+        Some(edited.id),
+        &RecordOperation::SetPublication {
+            id: edited.id,
+            revision: 2,
+            published: true,
+            locale: "fr".into(),
+        },
+        &published,
+    )
+    .await;
+    let facts = SysEvents::find().all(&db).await.unwrap();
+    assert_eq!(facts.len(), 1);
+    let envelope: rustok_events::ContractEventEnvelope =
+        serde_json::from_value(facts[0].payload.clone()).unwrap();
+    assert_eq!(envelope.actor_id(), Some(actor.user_id));
+    assert_eq!(envelope.tenant_id(), primary);
+    let rustok_events::ContractEventPayload::LocalizedIndexRefresh(fact) =
+        envelope.payload().unwrap()
+    else {
+        panic!("expected sealed Index refresh")
+    };
+    assert_eq!((fact.record_id, fact.source_version), (edited.id, 3));
+
+    // Both browser APIs must reauthorize a replay against the CURRENT host grant.
+    grant(&host_db, primary, false).await;
+    rejected(
+        graphql.execute(publish(&actor)).await,
+        PUBLISH,
+        "PERMISSION_DENIED",
+    );
+    blocked(
+        &host,
+        "set-record-publication",
+        primary,
+        Some(&actor),
+        wire_publish.clone(),
+        "MODULE_NOT_ENABLED",
+    )
+    .await;
+    grant(&host_db, primary, true).await;
+    blocked(
+        &host,
+        "set-record-publication",
+        primary,
+        Some(&revoked),
+        wire_publish.clone(),
+        "PERMISSION_DENIED",
+    )
+    .await;
+    assert_eq!(receipt_count(&db).await, 4);
+    assert_eq!(SysEvents::find().all(&db).await.unwrap()[0].id, facts[0].id);
+
+    service.terminate().await.unwrap();
+    rejected(
+        graphql.execute(publish(&actor)).await,
+        PUBLISH,
+        "INTERNAL_ERROR",
+    );
+    blocked(
+        &host,
+        "set-record-publication",
+        primary,
+        Some(&actor),
+        wire_publish.clone(),
+        "INTERNAL_SERVER_ERROR",
+    )
+    .await;
+    let service = start(&owner, tenants);
+    ready(&service, &actor).await;
+    // Recreate the host provider after a restart, not the owner or its DB.
+    let recovered = composition(&host_db);
+    let replay: Record = mounted(
+        &recovered,
+        "set-record-publication",
+        primary,
+        &actor,
+        wire_publish,
+    )
+    .await;
+    assert_eq!(replay, published);
+    let read: Record = mounted(
+        &recovered,
+        "record",
+        primary,
+        &actor,
+        json!({"id":edited.id,"locale":"fr"}),
+    )
+    .await;
+    assert_eq!(read, published);
+    assert_eq!(receipt_count(&db).await, 4);
+    let after = SysEvents::find().all(&db).await.unwrap();
+    assert_eq!(after.len(), 1);
+    assert_eq!(after[0].id, facts[0].id);
+    service.terminate().await.unwrap();
+}
