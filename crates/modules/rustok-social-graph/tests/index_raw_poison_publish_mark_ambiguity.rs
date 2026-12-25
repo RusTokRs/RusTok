@@ -7,7 +7,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use iggy::prelude::{Client, Identifier, IggyClient, TopicClient};
-use rustok_events_module::{ContractDecodeFailure, ContractDelivery, open_contract_consumer};
+use rustok_events_embedded::{ContractDecodeFailure, ContractDelivery};
+#[path = "fixtures/index_consumer_cursor.rs"]
+mod index_consumer_cursor;
+use index_consumer_cursor::{FixtureConsumer, open_standalone_consumer};
 use rustok_iggy::{
     ExternalConfig, IggyConfig, IggyMode, IggyTransport, SerializationFormat, TopologyConfig,
     TopologyManager,
@@ -17,9 +20,7 @@ use rustok_iggy_connector::migrations::{
     ConsumerPoisonReceiptState, ConsumerPoisonReceiptStore,
 };
 use rustok_iggy_connector::{ConnectorConfig, ExternalConnector, IggyConnector, PublishRequest};
-use rustok_social_graph::index_consumer::{
-    SOCIAL_GRAPH_INDEX_CONSUMER_GROUP, SOCIAL_GRAPH_INDEX_TOPIC, SocialGraphIndexConsumer,
-};
+use rustok_social_graph::index_consumer::SOCIAL_GRAPH_INDEX_CONSUMER_GROUP;
 use sea_orm::{ConnectOptions, ConnectionTrait, Database, DatabaseConnection};
 use sea_orm_migration::SchemaManager;
 use tokio::time::timeout;
@@ -307,27 +308,7 @@ async fn publish_fixture(
     Ok(())
 }
 
-async fn open_standalone_consumer(
-    transport: &Arc<IggyTransport>,
-    db: DatabaseConnection,
-) -> TestResult<SocialGraphIndexConsumer> {
-    let (_stop_tx, stop_rx) = tokio::sync::watch::channel(false);
-    let preparation = SocialGraphIndexConsumer::prepare_standalone(db).await?;
-    let cursor = open_contract_consumer(
-        transport,
-        SOCIAL_GRAPH_INDEX_CONSUMER_GROUP,
-        SOCIAL_GRAPH_INDEX_TOPIC,
-        &stop_rx,
-    )
-    .await
-    .map_err(|error| invalid_data(error.to_string()))?
-    .ok_or_else(|| invalid_data("expected open Social Graph cursor"))?;
-    Ok(preparation.attach_cursor(cursor))
-}
-
-async fn receive_decode_failure(
-    consumer: &SocialGraphIndexConsumer,
-) -> TestResult<ContractDecodeFailure> {
+async fn receive_decode_failure(consumer: &FixtureConsumer) -> TestResult<ContractDecodeFailure> {
     let delivery = timeout(RECEIVE_TIMEOUT, consumer.receive_delivery())
         .await
         .map_err(|_| invalid_data("timed out waiting for publish/mark ambiguity delivery"))??

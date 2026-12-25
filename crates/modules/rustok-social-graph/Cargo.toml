@@ -20,9 +20,10 @@ rustok-api = { workspace = true, optional = true }
 rustok-social-graph-ports = { workspace = true, optional = true }
 rustok-core = { workspace = true, optional = true }
 rustok-events = { workspace = true, optional = true }
-rustok-events-module = { workspace = true, optional = true, features = ["iggy-worker", "profile-read"] }
+rustok-events-embedded = { workspace = true, optional = true, features = ["iggy-consumer", "profile-read"] }
 rustok-index = { workspace = true, optional = true }
-rustok-outbox = { workspace = true, optional = true }
+rustok-index-ports = { workspace = true, optional = true }
+rustok-outbox-storage = { workspace = true, optional = true }
 sea-orm = { workspace = true, optional = true }
 sea-orm-migration = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }
@@ -51,10 +52,12 @@ server = [
     "dep:uuid",
 ]
 graphql = ["server", "dep:async-graphql", "rustok-api/server"]
-index = ["server", "dep:rustok-index"]
-index-consumer = ["index", "dep:rustok-events-module", "dep:rustok-outbox"]
+index = ["server", "dep:rustok-index", "dep:rustok-index-ports"]
+index-consumer = ["index", "dep:rustok-events-embedded", "dep:rustok-outbox-storage"]
 
 [dev-dependencies]
+# The whole Events coordinator is a host-side journal rebind test fixture only.
+rustok-events-module = { workspace = true, features = ["iggy-worker", "profile-read"] }
 iggy.workspace = true
 rustok-iggy.workspace = true
 rustok-iggy-connector = { workspace = true, features = ["migrations"] }

@@ -243,6 +243,47 @@ The opt-in `consumer_poison_receipt_postgres` target:
 Direct test SQL is limited to deterministic lease expiry and read-only diagnostics.
 The harness and source guard are source-complete; no PostgreSQL run has been executed.
 
+## Native consumer and receipt boundary (pass 2, 2026-12-25)
+
+Base `cfb9768633`: the Events-owned sealed contract delivery, exact-byte poison,
+retry settings, cursor lifecycle and read-only offline observer now live in
+`rustok-events-embedded`. Host Events still owns profile mutation, global
+retirement/release and worker admission. The owner wrapper delegates the same
+native observer and callback traits; no public constructor for delivery/ACK
+tokens was added. Host worker availability is independent of a native
+consumer feature. Social Graph uses the native Events capability and the
+existing `rustok-outbox-storage` receipt primitives, not the Events or Outbox
+module runtime. The Index mutation schema DTOs now import `rustok-index-ports`;
+Index runtime query, registration and mutation composition still need separate
+operation-level migration. The server and Social Graph owner interfaces keep
+their existing sealed cursor authority and CLI.
+
+Refreshed CodeGraph shows 47 delivery callers, 19 offline owner settlement
+callers, 5 subscription settlement callers, 9 native observer callers, 5 host
+wrapper callers and the four admitted cursor call sites. The locked normal and
+build dependency graph contains `rustok-events-embedded` and
+`rustok-outbox-storage`, not `rustok-events-module` or `rustok-outbox`. Strict
+layout now reports the remaining Index runtime rather than Events.
+
+Full Events `profile-control` library check, Social Graph `--features
+index-consumer --all-targets` check, 57 Social Graph library tests, 21 Events
+host runtime tests, 16 native consumer tests and the new native-worker profile
+regression passed; native all-features/all-targets Clippy is green. The two
+stale live-broker fixture sources now compile using the real cursor and owner
+processor with retained claim/mark/ACK ordering (no broker test execution is
+claimed). Host storage/retention and Product refresh source guards pass. The
+Iggy poison and Forum semantic-poison source guards retain exactly their
+pre-existing failures, confirmed against HEAD source before this work.
+
+The real isolated PostgreSQL 16.13 poison-choice fixture first exposed an
+existing typed fail-closed ordering defect: a reserved or closed successor
+queried the global journal release tables before checking local activation.
+`bind_physical_route` now rejects an absent/closed/non-generation-2 local
+successor before any global query; the exact global release check remains
+mandatory for an activated candidate. The original PostgreSQL fixture then
+passed 1/1, and 13 focused owner receipt regressions plus the all-targets check
+passed again. No live Iggy broker/rebind or production readiness is claimed.
+
 ## Remaining Social Graph scope
 
 1. Execute and retain the PostgreSQL neutral receipt harness, including server version,

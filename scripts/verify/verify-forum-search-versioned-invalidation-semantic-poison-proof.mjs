@@ -156,7 +156,7 @@ const ingressCall = worker.indexOf("ingress.ingest(consumed.envelope())", ownerE
 assert.ok(ownerEntry >= 0 && poisonRecovery > ownerEntry && ingressCall > poisonRecovery,
   "Forum Search must recover the durable poison decision before owner ingress");
 
-const deliveryBoundary = read("crates/modules/rustok-events-module/src/contract_consumer.rs");
+const deliveryBoundary = read("crates/modules/rustok-events-module/embedded/src/contract_consumer.rs");
 requireAll(
   deliveryBoundary,
   [

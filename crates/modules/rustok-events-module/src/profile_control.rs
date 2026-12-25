@@ -18,8 +18,8 @@ use crate::{
     IggyConnectorSettingsService, IggyJournalSettings,
 };
 
-use crate::profile_read::{EventDeliverySettingsError, SINGLETON_ID, desired_profile};
 use crate::verify_outbox_drain_for_iggy;
+use rustok_events_embedded::{EventDeliverySettingsError, SINGLETON_ID, desired_profile};
 
 /// Host-provided values for one requested profile change.
 pub struct ProfileChange {

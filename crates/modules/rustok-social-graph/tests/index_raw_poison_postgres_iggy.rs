@@ -9,7 +9,10 @@ use std::time::Duration;
 use rustok_core::MigrationSource;
 use rustok_core::events::EventTransport;
 use rustok_events::{ContractEventEnvelope, SocialGraphRelationEvent};
-use rustok_events_module::{ContractDecodeFailure, ContractDelivery, open_contract_consumer};
+use rustok_events_embedded::{ContractDecodeFailure, ContractDelivery, ContractEventDelivery};
+#[path = "fixtures/index_consumer_cursor.rs"]
+mod index_consumer_cursor;
+use index_consumer_cursor::{FixtureConsumer, open_standalone_consumer};
 use rustok_iggy::{
     ExternalConfig, IggyConfig, IggyMode, IggyTransport, SerializationFormat, TopologyConfig,
     TopologyManager,
@@ -24,8 +27,8 @@ use rustok_iggy_connector::{
 };
 use rustok_social_graph::index_consumer::{
     SOCIAL_GRAPH_INDEX_CONSUMER_GROUP, SOCIAL_GRAPH_INDEX_DLQ_RECEIPT_RECOVERED_CODE,
-    SOCIAL_GRAPH_INDEX_TOPIC, SocialGraphIndexConsumer, SocialGraphIndexConsumerError,
-    SocialGraphIndexDlqPublishOutcome, SocialGraphIndexProcessOutcome,
+    SocialGraphIndexConsumerError, SocialGraphIndexDlqPublishOutcome,
+    SocialGraphIndexProcessOutcome,
 };
 use rustok_social_graph::index_dlq_receipt::SocialGraphIndexDlqReceiptState;
 use sea_orm::{ConnectOptions, ConnectionTrait, Database, DatabaseConnection};
@@ -455,27 +458,7 @@ async fn publish_fixture(
     Ok(())
 }
 
-async fn open_standalone_consumer(
-    transport: &Arc<IggyTransport>,
-    db: DatabaseConnection,
-) -> TestResult<SocialGraphIndexConsumer> {
-    let (_stop_tx, stop_rx) = tokio::sync::watch::channel(false);
-    let preparation = SocialGraphIndexConsumer::prepare_standalone(db).await?;
-    let cursor = open_contract_consumer(
-        transport,
-        SOCIAL_GRAPH_INDEX_CONSUMER_GROUP,
-        SOCIAL_GRAPH_INDEX_TOPIC,
-        &stop_rx,
-    )
-    .await
-    .map_err(|error| invalid_data(error.to_string()))?
-    .ok_or_else(|| invalid_data("expected open Social Graph cursor"))?;
-    Ok(preparation.attach_cursor(cursor))
-}
-
-async fn receive_decode_failure(
-    consumer: &SocialGraphIndexConsumer,
-) -> TestResult<ContractDecodeFailure> {
+async fn receive_decode_failure(consumer: &FixtureConsumer) -> TestResult<ContractDecodeFailure> {
     let delivery = timeout(RECEIVE_TIMEOUT, consumer.receive_delivery())
         .await
         .map_err(|_| invalid_data("timed out waiting for a Social Graph raw poison delivery"))??
@@ -672,4 +655,41 @@ fn unique_name(scope: &str) -> String {
 
 fn invalid_data(message: impl Into<String>) -> IoError {
     IoError::new(ErrorKind::InvalidData, message.into())
+}
+
+impl FixtureConsumer {
+    pub async fn receive_next(&self) -> rustok_core::Result<Option<ContractEventDelivery>> {
+        match self.cursor().receive_delivery().await? {
+            Some(ContractDelivery::Event(delivery)) => Ok(Some(delivery)),
+            Some(ContractDelivery::DecodeFailure(_)) => Err(rustok_core::Error::Validation(
+                "expected decoded fixture event".into(),
+            )),
+            None => Ok(None),
+        }
+    }
+    pub async fn acknowledge_consumed(
+        &self,
+        delivery: &ContractEventDelivery,
+    ) -> Result<(), SocialGraphIndexConsumerError> {
+        self.owner()
+            .acknowledge_consumed(delivery, |event| async move {
+                self.cursor().acknowledge(&event).await
+            })
+            .await
+    }
+    pub async fn publish_consumed_to_dlq(
+        &self,
+        delivery: &ContractEventDelivery,
+        code: &str,
+        attempts: u32,
+    ) -> Result<SocialGraphIndexDlqPublishOutcome, SocialGraphIndexConsumerError> {
+        self.owner()
+            .publish_consumed_to_dlq(delivery, code, attempts, |poison| async move {
+                self.cursor().publish_poison(&poison).await
+            })
+            .await
+    }
+    pub async fn shutdown(&self) -> rustok_core::Result<()> {
+        self.cursor().shutdown().await
+    }
 }

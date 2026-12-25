@@ -1342,7 +1342,7 @@ fn configured_event_runtime_is_published_before_dispatcher_startup() {
     let bootstrap = include_str!("../src/services/app_runtime.rs");
     let accessor = include_str!("../src/services/event_bus.rs");
     let publisher =
-        include_str!("../../../crates/modules/rustok-events-module/embedded/src/lib.rs");
+        include_str!("../../../crates/modules/rustok-events-module/embedded/src/publisher.rs");
     assert!(accessor.contains(".map(TransactionalEventBus::new_strict)"));
     assert!(publisher.contains("Ok((delivery, TransactionalEventBus::new_strict(transport)))"));
 

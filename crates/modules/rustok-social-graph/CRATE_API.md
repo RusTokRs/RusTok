@@ -342,11 +342,11 @@ authorize privacy from projection, receipt, broker, or lag state.
 - `rustok-api`: port context, actor, deadlines, idempotency, replay policy, typed errors.
 - `rustok-core`: module and migration contracts.
 - `rustok-events`: sealed relation event family.
-- optional `rustok-events-module`: typed contract delivery values and Events-owned
+- optional `rustok-events-embedded`: typed contract delivery values and Events-owned
   cursor/poison capability; no raw transport construction.
 - optional `rustok-index`: schema conversion, registration, mutation persistence, and typed
   query runtime consumption.
-- `rustok-outbox`: current SQL delivery and receipt integration.
+- `rustok-outbox-storage`: canonical SQL delivery receipt integration; the Outbox runtime is only a dev fixture.
 - `sha2`: deterministic receipt-bound UUIDv8 derivation.
 
 ## Common mistakes

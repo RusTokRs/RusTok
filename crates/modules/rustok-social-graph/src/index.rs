@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use rustok_events::{EventValidationError, SocialGraphRelationEvent, ValidateEvent};
-use rustok_index::{
+use rustok_index_ports::{
     DomainError, EntityKey, EntityName, FieldCardinality, FieldName, IndexField, IndexMutation,
     IndexRecord, IndexSchema, IndexValue, IndexValueType, LocaleMode, ModuleName, SchemaRef,
     SchemaVersion,

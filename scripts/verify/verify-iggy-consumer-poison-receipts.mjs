@@ -24,7 +24,7 @@ const files = {
     "crates/modules/rustok-social-graph/src/index_consumer.rs",
     "utf8",
   ),
-  events: readFileSync("crates/modules/rustok-events-module/src/contract_consumer.rs", "utf8"),
+  events: readFileSync("crates/modules/rustok-events-module/embedded/src/contract_consumer.rs", "utf8"),
   worker: readFileSync(
     "apps/server/src/services/social_graph_index_worker.rs",
     "utf8",

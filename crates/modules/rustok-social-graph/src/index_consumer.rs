@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use rustok_events::{ContractEventEnvelope, ContractEventPayload, EventContractEnvelopeError};
-use rustok_events_module::{
+use rustok_events_embedded::{
     ConsumerPoisonReceiptStore, ContractDecodeFailure, ContractEventDelivery, ContractPoison,
 };
 use rustok_index::{
@@ -11,7 +11,7 @@ use rustok_index::{
     PostgresMutationStore, PostgresSchemaRegistrationStore, SchemaRegistrationError,
     SchemaRegistry, SchemaRegistryError,
 };
-use rustok_outbox::OutboxConsumer;
+use rustok_outbox_storage::OutboxConsumer;
 use sea_orm::{DatabaseConnection, DatabaseTransaction, TransactionTrait};
 use thiserror::Error;
 use uuid::Uuid;
@@ -1180,7 +1180,7 @@ mod tests {
     use rustok_core::MigrationSource;
     use rustok_events::{ContractEventEnvelope, DomainEvent, SocialGraphRelationEvent};
     use rustok_index::{IndexModule, IndexMutation};
-    use rustok_outbox::{OutboxConsumer, OutboxTransport, SysEventsMigration};
+    use rustok_outbox_storage::{OutboxConsumer, OutboxTransport, SysEventsMigration};
     use sea_orm::{ConnectionTrait, Database, DbBackend, Statement, TransactionTrait};
     use sea_orm_migration::{MigrationTrait, SchemaManager};
     use uuid::Uuid;

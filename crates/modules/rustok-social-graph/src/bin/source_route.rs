@@ -2,7 +2,7 @@
 
 use std::{env, fs::File, io::Read, process::ExitCode, time::Duration};
 
-use rustok_events_module::{OfflineContractDrainObserver, OfflineIggyConfig};
+use rustok_events_embedded::{OfflineContractDrainObserver, OfflineIggyConfig};
 use rustok_social_graph::index_consumer::SOCIAL_GRAPH_INDEX_CONSUMER_GROUP;
 use rustok_social_graph::index_dlq_receipt::SocialGraphIndexDlqReceiptStore;
 use sea_orm::{ConnectOptions, Database};

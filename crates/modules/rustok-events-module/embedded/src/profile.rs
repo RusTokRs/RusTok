@@ -36,9 +36,9 @@ impl EventDeliveryProfile {
     /// running infrastructure. Historical drains require explicit cutover support.
     pub const fn worker_is_compiled(self) -> bool {
         match self {
-            Self::Outbox => cfg!(feature = "outbox-worker"),
-            Self::Iggy => cfg!(feature = "iggy-worker"),
-            Self::OutboxIggy => cfg!(feature = "profile-control"),
+            Self::Outbox => cfg!(feature = "host-outbox-worker"),
+            Self::Iggy => cfg!(feature = "host-iggy-worker"),
+            Self::OutboxIggy => cfg!(feature = "host-profile-control"),
         }
     }
 
@@ -65,6 +65,22 @@ impl EventDeliveryProfile {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(not(any(
+        feature = "host-outbox-worker",
+        feature = "host-iggy-worker",
+        feature = "host-profile-control"
+    )))]
+    #[test]
+    fn native_consumer_does_not_claim_host_workers_are_compiled() {
+        for profile in [
+            EventDeliveryProfile::Outbox,
+            EventDeliveryProfile::Iggy,
+            EventDeliveryProfile::OutboxIggy,
+        ] {
+            assert!(!profile.worker_is_compiled());
+        }
+    }
 
     #[test]
     fn relay_requirement_follows_the_profile_not_configuration() {

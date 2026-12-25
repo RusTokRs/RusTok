@@ -72,7 +72,7 @@ requireMarkers('crates/modules/rustok-product/src/bin/service.rs', [
   'ProductIndexRefreshRelayStep::for_outbox_drain(',
   'ProductIndexRefreshRelayStep::with_event_bus(',
 ]);
-requireMarkers('crates/modules/rustok-events-module/embedded/src/lib.rs', [
+requireMarkers('crates/modules/rustok-events-module/embedded/src/publisher.rs', [
   'pub async fn database_publisher(',
   'let transport = database_transport(db).await?;',
   'PostgresEventJournal::from_bound_checkpoint(db).await?',

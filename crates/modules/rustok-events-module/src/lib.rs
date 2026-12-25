@@ -31,6 +31,7 @@ pub use runtime_preparation::{
     DeliveryEffectContext, DeliveryEffects, MAX_EVENT_CHANNEL_CAPACITY, PreparedEventGraph,
     RuntimePreparation, RuntimePreparationError, RuntimeResource, prepare_event_graph,
 };
+pub use rustok_events_embedded::EventDeliveryProfile;
 #[cfg(feature = "connector-settings")]
 pub use rustok_iggy::config::{IggyConfig, IggyMode};
 #[cfg(feature = "connector-settings")]
@@ -38,8 +39,6 @@ pub use rustok_iggy_connector::{
     IggyConnectorConfigurationSnapshot, IggyConnectorControl, IggyConnectorControlError,
     IggyConnectorSettingsInput, IggyConnectorUpdateOutcome, SharedIggyConnectorControl,
 };
-mod profile;
-pub use profile::EventDeliveryProfile;
 mod journal_settings;
 pub use journal_settings::IggyJournalSettings;
 #[cfg(feature = "iggy-publisher")]
@@ -49,11 +48,9 @@ pub use journal_settings::{
 };
 
 #[cfg(feature = "profile-read")]
-pub mod event_delivery_settings;
+pub use rustok_events_embedded::event_delivery_settings;
 #[cfg(feature = "profile-read")]
-mod profile_read;
-#[cfg(feature = "profile-read")]
-pub use profile_read::{EventDeliverySettingsError, desired_profile};
+pub use rustok_events_embedded::{EventDeliverySettingsError, desired_profile};
 #[cfg(feature = "profile-control")]
 mod profile_control;
 #[cfg(feature = "profile-control")]
@@ -65,11 +62,13 @@ pub use profile_control::{
 pub use module::EventsModule;
 
 #[cfg(feature = "iggy-worker")]
-mod contract_consumer;
-#[cfg(feature = "iggy-worker")]
 mod module_consumer;
 #[cfg(feature = "iggy-worker")]
-pub use contract_consumer::{
+pub use rustok_events_embedded::{
+    ConsumerRetryPolicy, DEFAULT_CONSUMER_IDLE_POLL_MS, consumer_idle_poll,
+};
+#[cfg(feature = "iggy-worker")]
+pub use rustok_events_embedded::{
     ContractConsumer, ContractDecodeFailure, ContractDelivery, ContractEventDelivery,
     ContractPoison, NeutralPoisonError, NeutralPoisonPolicy, establish_neutral_poison_result,
     lookup_neutral_poison_receipt,
@@ -80,10 +79,6 @@ pub use rustok_iggy_connector::migrations::{
     ConsumerPoisonReceiptError, ConsumerPoisonReceiptInspector, ConsumerPoisonReceiptState,
     ConsumerPoisonReceiptStore, ConsumerPoisonReceiptSummary, fence_owner_poison_claim,
 };
-#[cfg(feature = "iggy-worker")]
-mod consumer_retry;
-#[cfg(feature = "iggy-worker")]
-pub use consumer_retry::{ConsumerRetryPolicy, DEFAULT_CONSUMER_IDLE_POLL_MS, consumer_idle_poll};
 #[cfg(feature = "iggy-worker")]
 pub mod event_dlq_duplicate_alert_observability;
 #[cfg(feature = "iggy-worker")]

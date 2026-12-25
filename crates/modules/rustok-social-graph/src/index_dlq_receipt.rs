@@ -1,11 +1,11 @@
 use std::time::Duration;
 
 use rustok_events::ContractEventEnvelope;
-use rustok_events_module::{
+use rustok_events_embedded::{
     ConsumerPoisonClaimGuard, ConsumerPoisonIdentity, ConsumerPoisonReceiptError,
     ConsumerPoisonReceiptStore, fence_owner_poison_claim,
 };
-use rustok_outbox::OutboxConsumer;
+use rustok_outbox_storage::OutboxConsumer;
 use sea_orm::{
     ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, QueryResult, Statement,
     TransactionTrait, Value as SqlValue,
@@ -256,7 +256,7 @@ pub struct PhysicalSuccessorSelection {
 pub struct SocialGraphHistoricalSubscriptionSettlement;
 
 #[async_trait::async_trait]
-impl rustok_events_module::OfflineSubscriptionSettlement
+impl rustok_events_embedded::OfflineSubscriptionSettlement
     for SocialGraphHistoricalSubscriptionSettlement
 {
     fn subscription_topic(&self) -> &str {
@@ -270,7 +270,7 @@ impl rustok_events_module::OfflineSubscriptionSettlement
     async fn verify_adoption_on(
         &self,
         txn: &DatabaseTransaction,
-        boundary: &rustok_events_module::OfflineContractBoundary,
+        boundary: &rustok_events_embedded::OfflineContractBoundary,
     ) -> rustok_core::Result<()> {
         let result: Result<(), SocialGraphIndexDlqReceiptError> = async {
             use crate::index_consumer::{
@@ -333,7 +333,7 @@ impl rustok_events_module::OfflineSubscriptionSettlement
 /// reservation. Its public fields are not authority: every field and both
 /// observed boundaries are checked against SQL under the caller's locks.
 #[async_trait::async_trait]
-impl rustok_events_module::OfflineOwnerRouteSettlement for PhysicalSuccessorSelection {
+impl rustok_events_embedded::OfflineOwnerRouteSettlement for PhysicalSuccessorSelection {
     fn topic(&self) -> &str {
         crate::index_consumer::SOCIAL_GRAPH_INDEX_TOPIC
     }
@@ -349,8 +349,8 @@ impl rustok_events_module::OfflineOwnerRouteSettlement for PhysicalSuccessorSele
     async fn verify_on(
         &self,
         txn: &DatabaseTransaction,
-        predecessor: &rustok_events_module::OfflineContractBoundary,
-        successor: &rustok_events_module::OfflineContractBoundary,
+        predecessor: &rustok_events_embedded::OfflineContractBoundary,
+        successor: &rustok_events_embedded::OfflineContractBoundary,
     ) -> rustok_core::Result<()> {
         let result: Result<(), SocialGraphIndexDlqReceiptError> = async {
             let group = crate::index_consumer::SOCIAL_GRAPH_INDEX_CONSUMER_GROUP;
@@ -401,8 +401,8 @@ impl rustok_events_module::OfflineOwnerRouteSettlement for PhysicalSuccessorSele
     async fn verify_closed_on(
         &self,
         txn: &DatabaseTransaction,
-        predecessor: &rustok_events_module::OfflineContractBoundary,
-        successor: &rustok_events_module::OfflineContractBoundary,
+        predecessor: &rustok_events_embedded::OfflineContractBoundary,
+        successor: &rustok_events_embedded::OfflineContractBoundary,
         source: &serde_json::Value,
         operator: Uuid,
     ) -> rustok_core::Result<()> {
@@ -413,9 +413,9 @@ impl rustok_events_module::OfflineOwnerRouteSettlement for PhysicalSuccessorSele
     async fn verify_released_on(
         &self,
         txn: &DatabaseTransaction,
-        predecessor: &rustok_events_module::OfflineContractBoundary,
-        released: &rustok_events_module::OfflineContractBoundary,
-        current: &rustok_events_module::OfflineContractBoundary,
+        predecessor: &rustok_events_embedded::OfflineContractBoundary,
+        released: &rustok_events_embedded::OfflineContractBoundary,
+        current: &rustok_events_embedded::OfflineContractBoundary,
         source: &serde_json::Value,
         operator: Uuid,
     ) -> rustok_core::Result<()> {
@@ -426,8 +426,8 @@ impl rustok_events_module::OfflineOwnerRouteSettlement for PhysicalSuccessorSele
     async fn release_closed_on(
         &self,
         txn: &DatabaseTransaction,
-        predecessor: &rustok_events_module::OfflineContractBoundary,
-        successor: &rustok_events_module::OfflineContractBoundary,
+        predecessor: &rustok_events_embedded::OfflineContractBoundary,
+        successor: &rustok_events_embedded::OfflineContractBoundary,
         source: &serde_json::Value,
         transition_operator: Uuid,
         release_operator: Uuid,
@@ -454,8 +454,8 @@ impl rustok_events_module::OfflineOwnerRouteSettlement for PhysicalSuccessorSele
     async fn commit_closed_on(
         &self,
         txn: &DatabaseTransaction,
-        predecessor: &rustok_events_module::OfflineContractBoundary,
-        successor: &rustok_events_module::OfflineContractBoundary,
+        predecessor: &rustok_events_embedded::OfflineContractBoundary,
+        successor: &rustok_events_embedded::OfflineContractBoundary,
         source: &serde_json::Value,
         operator: Uuid,
     ) -> rustok_core::Result<()> {
@@ -487,11 +487,11 @@ impl PhysicalSuccessorSelection {
     async fn verify_committed_owner_on(
         &self,
         txn: &DatabaseTransaction,
-        predecessor: &rustok_events_module::OfflineContractBoundary,
-        successor: &rustok_events_module::OfflineContractBoundary,
+        predecessor: &rustok_events_embedded::OfflineContractBoundary,
+        successor: &rustok_events_embedded::OfflineContractBoundary,
         source: &serde_json::Value,
         operator: Uuid,
-        current: Option<&rustok_events_module::OfflineContractBoundary>,
+        current: Option<&rustok_events_embedded::OfflineContractBoundary>,
     ) -> rustok_core::Result<()> {
         let result: Result<(), SocialGraphIndexDlqReceiptError> = async {
             if self.predecessor_group != crate::index_consumer::SOCIAL_GRAPH_INDEX_CONSUMER_GROUP
@@ -612,16 +612,27 @@ impl SocialGraphIndexDlqReceiptStore {
         route: &str,
     ) -> Result<i64, SocialGraphIndexDlqReceiptError> {
         validate_identity_part("consumer_group", group)?;
+        validate_fingerprint("route_fingerprint", route)?;
         if group.starts_with(SUCCESSOR_GROUP_PREFIX) {
-            // Never create a successor binding on startup. Only the exact
-            // globally released namespace can be admitted.
+            // Never create a successor binding on startup. A reserved or
+            // closed namespace is not activated, even on an installation
+            // without journal release tables. Only then check the global
+            // release fence, which revalidates group, route and generation.
             if self.db.get_database_backend() != DbBackend::Postgres {
+                return Err(SocialGraphIndexDlqReceiptError::SuccessorNotActivated);
+            }
+            let admission = Self::read_physical_route_admission_on(&self.db, group, true)
+                .await?
+                .ok_or(SocialGraphIndexDlqReceiptError::SuccessorNotActivated)?;
+            if admission.route_fingerprint != route {
+                return Err(SocialGraphIndexDlqReceiptError::RouteConflict);
+            }
+            if !admission.is_open() || admission.generation != 2 {
                 return Err(SocialGraphIndexDlqReceiptError::SuccessorNotActivated);
             }
             self.check_released_successor(group, route, 2).await?;
             return Ok(2);
         }
-        validate_fingerprint("route_fingerprint", route)?;
         let backend = self.db.get_database_backend();
         ensure_supported_backend(backend)?;
         let prefix = placeholder_prefix(backend);
@@ -1011,7 +1022,7 @@ impl SocialGraphIndexDlqReceiptStore {
             }
             Self::verify_paused_receipt_drain_on(&transaction, group, route, generation).await?;
             if include_outbox {
-                rustok_outbox::verify_standalone_drain_in_tx(&transaction)
+                rustok_outbox_storage::drain::verify_standalone_drain_in_tx(&transaction)
                     .await.map_err(|error| {
                         tracing::warn!(%error, "Outbox drain preflight refused Social Graph route drain");
                         SocialGraphIndexDlqReceiptError::OutboxDrainIncomplete
@@ -1035,7 +1046,7 @@ impl SocialGraphIndexDlqReceiptStore {
     /// lease, transition authority or replay floor.
     pub async fn record_coordinated_drain_observation(
         &self,
-        runtime: &rustok_events_module::OfflineContractDrainObserver,
+        runtime: &rustok_events_embedded::OfflineContractDrainObserver,
         route: &str,
         generation: i64,
         operator: &str,
@@ -1050,7 +1061,7 @@ impl SocialGraphIndexDlqReceiptStore {
     /// No insert or overwrite is allowed on the revalidation path.
     pub async fn revalidate_coordinated_drain_observation(
         &self,
-        runtime: &rustok_events_module::OfflineContractDrainObserver,
+        runtime: &rustok_events_embedded::OfflineContractDrainObserver,
         route: &str,
         generation: i64,
     ) -> Result<(), SocialGraphIndexDlqReceiptError> {
@@ -1065,7 +1076,7 @@ impl SocialGraphIndexDlqReceiptStore {
     /// No route binding, broker group, offsets or active namespace is changed.
     pub async fn select_physical_successor(
         &self,
-        runtime: &rustok_events_module::OfflineContractDrainObserver,
+        runtime: &rustok_events_embedded::OfflineContractDrainObserver,
         route: &str,
         generation: i64,
         target_route: &str,
@@ -1094,8 +1105,8 @@ impl SocialGraphIndexDlqReceiptStore {
     /// Both routes must remain quiescent; this is not an activation operation.
     pub async fn admit_successor_target(
         &self,
-        predecessor: &rustok_events_module::OfflineContractDrainObserver,
-        target: &rustok_events_module::OfflineContractDrainObserver,
+        predecessor: &rustok_events_embedded::OfflineContractDrainObserver,
+        target: &rustok_events_embedded::OfflineContractDrainObserver,
         route: &str,
         generation: i64,
         operator: &str,
@@ -1110,8 +1121,8 @@ impl SocialGraphIndexDlqReceiptStore {
     /// No broker writes or publisher route changes occur here.
     pub async fn commit_closed_namespace_transition(
         &self,
-        predecessor: &rustok_events_module::OfflineContractDrainObserver,
-        target: &rustok_events_module::OfflineContractDrainObserver,
+        predecessor: &rustok_events_embedded::OfflineContractDrainObserver,
+        target: &rustok_events_embedded::OfflineContractDrainObserver,
         route: &str,
         generation: i64,
         operator: &str,
@@ -1122,8 +1133,8 @@ impl SocialGraphIndexDlqReceiptStore {
 
     async fn observe_successor_target(
         &self,
-        predecessor: &rustok_events_module::OfflineContractDrainObserver,
-        target: &rustok_events_module::OfflineContractDrainObserver,
+        predecessor: &rustok_events_embedded::OfflineContractDrainObserver,
+        target: &rustok_events_embedded::OfflineContractDrainObserver,
         route: &str,
         generation: i64,
         operator: &str,
@@ -1184,7 +1195,7 @@ impl SocialGraphIndexDlqReceiptStore {
 
     async fn observe_coordinated_drain(
         &self,
-        runtime: &rustok_events_module::OfflineContractDrainObserver,
+        runtime: &rustok_events_embedded::OfflineContractDrainObserver,
         route: &str,
         generation: i64,
         operation: DrainOperation<'_>,
@@ -2819,7 +2830,7 @@ fn lease_expires_expression(backend: DbBackend, parameter: usize) -> String {
 #[cfg(test)]
 mod tests {
     use rustok_events::{ContractEventEnvelope, SocialGraphRelationEvent};
-    use rustok_outbox::{OutboxConsumer, OutboxTransport, SysEventsMigration};
+    use rustok_outbox_storage::{OutboxConsumer, OutboxTransport, SysEventsMigration};
     use sea_orm::{Database, TransactionTrait};
     use sea_orm_migration::prelude::{MigrationTrait, SchemaManager};
 

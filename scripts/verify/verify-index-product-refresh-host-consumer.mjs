@@ -18,8 +18,8 @@ const bridge = read('crates/modules/rustok-distribution/src/product_index/refres
 const productOwner = read('crates/modules/rustok-product/src/module.rs');
 const host = read('apps/server/src/services/product_index_refresh_worker.rs');
 const bootstrap = read('apps/server/src/services/server_bootstrap.rs');
-const eventsRuntime = read('crates/modules/rustok-events-module/src/event_runtime.rs');
-const deliveryBoundary = read('crates/modules/rustok-events-module/src/contract_consumer.rs');
+const eventsRuntime = read('crates/modules/rustok-events-module/embedded/src/cursor_admission.rs') + read('crates/modules/rustok-events-module/src/event_runtime.rs');
+const deliveryBoundary = read('crates/modules/rustok-events-module/embedded/src/contract_consumer.rs');
 const genericWorker = read('crates/modules/rustok-index/src/application/source_refresh_event.rs');
 const workflow = read('.github/workflows/index-contract-ci.yml');
 

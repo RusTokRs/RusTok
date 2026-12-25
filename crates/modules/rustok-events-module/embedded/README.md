@@ -12,3 +12,15 @@ The Events runtime re-exports these same functions and retains deployment
 profile approval, installed-module checks, workers and connector settings.
 Product and Modules consume only this native publisher support, not the
 Events module runtime. No public wire protocol or deployment profile changes.
+
+## Native consumer and offline evidence
+
+The `iggy-consumer` feature exposes the same sealed delivery and poison types,
+retry policy, cursor admission/close checks, and native connector receipts used
+by Events host consumers. The `profile-read` feature exposes persisted profile
+reads. The read-only offline observer and owner settlement traits become
+available when both features are selected. The Events owner wraps this same
+observer for global journal transition, release and retirement authority;
+participants cannot mutate the deployment profile through the native observer.
+Host worker compilation flags are forwarded only by the Events runtime, not
+by a consumer selecting a native capability.

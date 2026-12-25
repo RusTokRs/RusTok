@@ -159,6 +159,13 @@ Outbox retention obligation before invoking ACK; raw poison is acknowledged
 only after the neutral exact-byte receipt is durably published. Product Index
 keeps its existing durable mutation/acknowledger boundary.
 
+The native consumer and read-only offline observer contracts live in
+`rustok-events-embedded`, with the exact sealed delivery types, generation
+fences, persisted profile and owner settlement callbacks. The Events runtime
+re-exports the existing types and wraps the read-only observer for global
+release/retirement. Selecting the native consumer does not claim host worker
+availability or permit profile mutation.
+
 Independent broker consumers can resolve their admitted route with
 `IggyConsumerRuntime::for_database` (`iggy-worker` + `profile-read`).
 A bound journal has publisher-consistent precedence; missing or retired

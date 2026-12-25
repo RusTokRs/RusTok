@@ -11,9 +11,9 @@ use rustok_outbox::{IggyBrokerDelivery, OutboxRelay};
 #[cfg(feature = "profile-control")]
 use sea_orm::DatabaseConnection;
 
-use crate::EventDeliveryProfile;
 #[cfg(feature = "iggy-worker")]
-use crate::contract_consumer::ContractConsumer;
+use crate::ContractConsumer;
+use crate::EventDeliveryProfile;
 #[cfg(feature = "iggy-worker")]
 use crate::iggy_module_delivery_worker::IggyJournalPublisherConfig;
 #[cfg(feature = "profile-control")]
@@ -25,48 +25,9 @@ use crate::outbox_retention_worker::OutboxRetentionRuntimeConfig;
 use crate::outbox_retention_worker::OwnerReceiptRetentionRuntimeConfig;
 
 #[cfg(feature = "iggy-worker")]
-async fn verify_offline_source_settlement_on(
-    txn: &sea_orm::DatabaseTransaction,
-    route: &str,
-    profile: EventDeliveryProfile,
-) -> rustok_core::Result<serde_json::Value> {
-    match profile {
-        EventDeliveryProfile::OutboxIggy => {
-            rustok_outbox_storage::drain::verify_standalone_drain_in_tx(txn).await?;
-            Ok(serde_json::json!({"profile": "outbox_iggy"}))
-        }
-        EventDeliveryProfile::Iggy => {
-            let wal = rustok_iggy::postgres_journal::PostgresJournalTransport::verify_offline_wal_drain_on(txn, route).await?;
-            // A previously deployed SQL queue must not be stranded.
-            if sea_orm_migration::SchemaManager::new(txn)
-                .has_table("sys_events")
-                .await?
-            {
-                rustok_outbox_storage::drain::verify_standalone_drain_in_tx(txn).await?;
-            }
-            Ok(serde_json::json!({"profile": "iggy", "wal": wal}))
-        }
-        EventDeliveryProfile::Outbox => Err(rustok_core::Error::Validation(
-            "Events offline broker drain requires a broker-backed source profile".into(),
-        )),
-    }
-}
-
-/// Same-route historical adoption checks an existing owner's obligations
-/// without allocating or authorizing a successor group. The caller keeps
-/// all participants offline and retains the owner's SQL fences.
+use rustok_events_embedded::verify_offline_source_settlement_on;
 #[cfg(all(feature = "iggy-worker", feature = "profile-read"))]
-#[async_trait::async_trait]
-pub trait OfflineSubscriptionSettlement: Send + Sync {
-    fn subscription_topic(&self) -> &str;
-    fn group(&self) -> &str;
-
-    async fn verify_adoption_on(
-        &self,
-        txn: &sea_orm::DatabaseTransaction,
-        boundary: &rustok_iggy::IggyCutoverBoundary,
-    ) -> rustok_core::Result<()>;
-}
+pub use rustok_events_embedded::{OfflineOwnerRouteSettlement, OfflineSubscriptionSettlement};
 
 #[cfg(all(feature = "iggy-worker", feature = "profile-read"))]
 fn require_historical_owner_inventory(
@@ -128,93 +89,6 @@ fn historical_inventory_rejects_unknown_missing_and_duplicate_owner_claims() {
     let mut empty = required;
     empty.insert("system".into(), Vec::new());
     assert!(require_historical_owner_inventory(&expected, &empty, &owners).is_err());
-}
-
-/// Owner-specific read-only settlement port for one physical group pair.
-/// Implementations must inspect their own durable authority on the supplied
-/// READ COMMITTED transaction, acquire any required write-exclusion locks
-/// with NOWAIT, and never call the broker or another database connection.
-/// A successful check is preflight evidence, not permission to activate.
-/// Closed handover requires an explicit owner implementation, even for
-/// owners that retain their existing logical and physical group name.
-#[cfg(all(feature = "iggy-worker", feature = "profile-read"))]
-#[async_trait::async_trait]
-pub trait OfflineOwnerRouteSettlement: Send + Sync {
-    fn topic(&self) -> &str;
-    fn predecessor_group(&self) -> &str;
-    fn successor_group(&self) -> &str;
-
-    async fn verify_on(
-        &self,
-        txn: &sea_orm::DatabaseTransaction,
-        predecessor: &rustok_iggy::IggyCutoverBoundary,
-        successor: &rustok_iggy::IggyCutoverBoundary,
-    ) -> rustok_core::Result<()>;
-
-    /// Verify both owner generations before retirement. The predecessor and
-    /// pristine successor are sealed evidence; current is the freshly
-    /// observed stopped successor. No mutation or broker access is allowed.
-    async fn verify_released_on(
-        &self,
-        _txn: &sea_orm::DatabaseTransaction,
-        _predecessor: &rustok_iggy::IggyCutoverBoundary,
-        _released: &rustok_iggy::IggyCutoverBoundary,
-        _current: &rustok_iggy::IggyCutoverBoundary,
-        _source: &serde_json::Value,
-        _transition_operator: uuid::Uuid,
-    ) -> rustok_core::Result<()> {
-        Err(rustok_core::Error::Validation(
-            "Journal owner does not verify released successor settlement".into(),
-        ))
-    }
-
-    /// Verify already committed owner namespace state before successor release.
-    /// No mutation or broker access; all locks remain with the caller.
-    async fn verify_closed_on(
-        &self,
-        _txn: &sea_orm::DatabaseTransaction,
-        _predecessor: &rustok_iggy::IggyCutoverBoundary,
-        _successor: &rustok_iggy::IggyCutoverBoundary,
-        _source: &serde_json::Value,
-        _operator: uuid::Uuid,
-    ) -> rustok_core::Result<()> {
-        Err(rustok_core::Error::Validation(
-            "Journal owner does not verify closed successor state".into(),
-        ))
-    }
-
-    /// Release the already verified owner in the global transaction. An
-    /// owner that cannot safely open refuses the entire release.
-    async fn release_closed_on(
-        &self,
-        _txn: &sea_orm::DatabaseTransaction,
-        _predecessor: &rustok_iggy::IggyCutoverBoundary,
-        _successor: &rustok_iggy::IggyCutoverBoundary,
-        _source: &serde_json::Value,
-        _transition_operator: uuid::Uuid,
-        _release_operator: uuid::Uuid,
-    ) -> rustok_core::Result<()> {
-        Err(rustok_core::Error::Validation(
-            "Journal owner does not implement successor release".into(),
-        ))
-    }
-
-    /// Run only after fresh global settlement and final broker observation,
-    /// under the same maintenance transaction. Bind any owner-specific
-    /// closed successor namespace; never activate it. Missing adapters
-    /// refuse the entire transition instead of silently doing nothing.
-    async fn commit_closed_on(
-        &self,
-        _txn: &sea_orm::DatabaseTransaction,
-        _predecessor: &rustok_iggy::IggyCutoverBoundary,
-        _successor: &rustok_iggy::IggyCutoverBoundary,
-        _source: &serde_json::Value,
-        _operator: uuid::Uuid,
-    ) -> rustok_core::Result<()> {
-        Err(rustok_core::Error::Validation(
-            "Journal owner does not implement closed handover".into(),
-        ))
-    }
 }
 
 #[cfg(all(feature = "iggy-worker", feature = "profile-read"))]
@@ -315,13 +189,19 @@ mod offline_owner_inventory_tests {
     }
 }
 
-/// Operator-only composition: an already-running broker, no publisher or
-/// consumer, and the persisted Events profile rather than a user-selected
-/// SQL verification branch.
+/// Host coordinator wraps the same read-only native observer. Global successor
+/// release and profile mutation remain on the Events owner only.
 #[cfg(all(feature = "iggy-worker", feature = "profile-read"))]
 pub struct OfflineContractDrainObserver {
-    broker: rustok_iggy::IggyDrainObserver,
-    profile: EventDeliveryProfile,
+    native: rustok_events_embedded::OfflineContractDrainObserver,
+}
+
+#[cfg(all(feature = "iggy-worker", feature = "profile-read"))]
+impl std::ops::Deref for OfflineContractDrainObserver {
+    type Target = rustok_events_embedded::OfflineContractDrainObserver;
+    fn deref(&self) -> &Self::Target {
+        &self.native
+    }
 }
 
 // Only fully implemented retirement destinations belong here. The target
@@ -383,69 +263,10 @@ impl OfflineContractDrainObserver {
         config: IggyConfig,
         route: &str,
     ) -> rustok_core::Result<Self> {
-        let profile = crate::desired_profile(db, EventDeliveryProfile::Outbox)
-            .await
-            .map_err(|error| rustok_core::Error::Validation(error.to_string()))?;
-        if !profile.requires_iggy() {
-            return Err(rustok_core::Error::Validation(
-                "Offline contract drain requires a persisted broker-backed Events profile".into(),
-            ));
-        }
-        let broker = rustok_iggy::IggyDrainObserver::connect(config, route).await?;
-        Ok(Self { broker, profile })
-    }
-
-    pub async fn verify_paused_contract_group_drain(
-        &self,
-        group: &str,
-        topic: &str,
-    ) -> rustok_core::Result<rustok_iggy::IggyCutoverBoundary> {
-        self.broker.verify_paused_group_drain(group, topic).await
-    }
-
-    /// Target-side observation only. Source SQL/WAL settlement is checked
-    /// separately against the predecessor's observer.
-    pub async fn verify_pristine_contract_group(
-        &self,
-        group: &str,
-        topic: &str,
-    ) -> rustok_core::Result<rustok_iggy::IggyCutoverBoundary> {
-        self.broker.verify_pristine_group(group, topic).await
-    }
-
-    pub async fn verify_offline_contract_source_drain_on(
-        &self,
-        txn: &sea_orm::DatabaseTransaction,
-        route: &str,
-    ) -> rustok_core::Result<serde_json::Value> {
-        use sea_orm::{ConnectionTrait, DatabaseBackend};
-        if txn.get_database_backend() != DatabaseBackend::Postgres
-            || self.broker.route_fingerprint() != route
-        {
-            return Err(rustok_core::Error::Validation(
-                "Offline drain source mismatch".into(),
-            ));
-        }
-        txn.execute_unprepared("LOCK TABLE event_delivery_settings IN SHARE MODE NOWAIT")
-            .await?;
-        let visibility = txn.query_one_raw(sea_orm::Statement::from_string(
-            DatabaseBackend::Postgres,
-            "SELECT NOT pg_catalog.row_security_active('event_delivery_settings'::regclass) AS complete",
-        )).await?.ok_or_else(|| rustok_core::Error::Validation("Events profile visibility unavailable".into()))?;
-        if !visibility.try_get::<bool>("", "complete")? {
-            return Err(rustok_core::Error::Validation(
-                "Events offline drain requires complete profile visibility".into(),
-            ));
-        }
-        let profile = crate::desired_profile(txn, EventDeliveryProfile::Outbox)
-            .await
-            .map_err(|error| rustok_core::Error::Validation(error.to_string()))?;
-        if profile != self.profile {
-            return Err(rustok_core::Error::Validation(
-                "Events profile changed during offline drain".into(),
-            ));
-        }
-        verify_offline_source_settlement_on(txn, route, profile).await
+        let native =
+            rustok_events_embedded::OfflineContractDrainObserver::connect(db, config, route)
+                .await?;
+        Ok(Self { native })
     }
 
     /// Verify the two-generation host ledger against the saved old
@@ -514,7 +335,7 @@ impl OfflineContractDrainObserver {
         relay_config: rustok_outbox::RelayConfig,
     ) -> rustok_core::Result<serde_json::Value> {
         if old_route.is_empty()
-            || old_route == self.broker.route_fingerprint()
+            || old_route == self.native.broker().route_fingerprint()
             || observation_id.is_nil()
             || operator_id.is_nil()
         {
@@ -546,7 +367,7 @@ impl OfflineContractDrainObserver {
         use rustok_core::Error;
         use rustok_iggy::postgres_journal::PostgresJournalTransport;
         use sea_orm::{ConnectionTrait, DatabaseBackend, TransactionTrait};
-        if self.profile != EventDeliveryProfile::Iggy
+        if self.native.profile() != EventDeliveryProfile::Iggy
             || db.get_database_backend() != DatabaseBackend::Postgres
         {
             return Err(Error::Validation(
@@ -557,7 +378,7 @@ impl OfflineContractDrainObserver {
             tokio::time::timeout(
                 std::time::Duration::from_secs(30),
                 PostgresJournalTransport::observe_offline_journal_groups(
-                    &self.broker,
+                    self.native.broker(),
                     required_groups,
                     false,
                 ),
@@ -566,7 +387,7 @@ impl OfflineContractDrainObserver {
             .map_err(|_| Error::Validation("Successor host broker observation timed out".into()))?
         };
         let current = observe().await?;
-        let route = self.broker.route_fingerprint();
+        let route = self.native.broker().route_fingerprint();
         let txn = db.begin().await?;
         let result = async {
             let verify_neutral = match &action {
@@ -787,9 +608,10 @@ impl OfflineContractDrainObserver {
         use rustok_iggy_connector::migrations::ConsumerPoisonReceiptStore;
         use sea_orm::{ConnectionTrait, DatabaseBackend, TransactionTrait};
         if db.get_database_backend() != DatabaseBackend::Postgres
-            || self.profile != EventDeliveryProfile::Iggy
-            || target.profile != self.profile
-            || self.broker.route_fingerprint() == target.broker.route_fingerprint()
+            || self.native.profile() != EventDeliveryProfile::Iggy
+            || target.native.profile() != self.native.profile()
+            || self.native.broker().route_fingerprint()
+                == target.native.broker().route_fingerprint()
         {
             return Err(Error::Validation(
                 "Closed successor inspection requires distinct Iggy routes".into(),
@@ -798,12 +620,12 @@ impl OfflineContractDrainObserver {
         let (old, new) = tokio::time::timeout(std::time::Duration::from_secs(30), async {
             tokio::try_join!(
                 PostgresJournalTransport::observe_offline_journal_groups(
-                    &self.broker,
+                    self.native.broker(),
                     old_required_groups,
                     false
                 ),
                 PostgresJournalTransport::observe_offline_journal_groups(
-                    &target.broker,
+                    target.native.broker(),
                     target_required_groups,
                     true
                 ),
@@ -839,8 +661,8 @@ impl OfflineContractDrainObserver {
                  JOIN iggy_journal_rebind_observations o ON o.observation_id = r.observation_id
                  WHERE r.singleton AND r.old_route = $1 AND r.target_route = $2",
                     [
-                        self.broker.route_fingerprint().into(),
-                        target.broker.route_fingerprint().into(),
+                        self.native.broker().route_fingerprint().into(),
+                        target.native.broker().route_fingerprint().into(),
                     ],
                 ))
                 .await?
@@ -904,17 +726,20 @@ impl OfflineContractDrainObserver {
             .await
             .map_err(|error| Error::Validation(error.to_string()))?;
             let current_source = target
-                .verify_offline_contract_source_drain_on(&txn, target.broker.route_fingerprint())
+                .verify_offline_contract_source_drain_on(
+                    &txn,
+                    target.native.broker().route_fingerprint(),
+                )
                 .await?;
             let transition = PostgresJournalTransport::verify_closed_successor_on(
                 &txn,
-                self.broker.route_fingerprint(),
-                target.broker.route_fingerprint(),
+                self.native.broker().route_fingerprint(),
+                target.native.broker().route_fingerprint(),
             )
             .await?;
             PostgresJournalTransport::verify_completion_boundaries(
                 &txn,
-                self.broker.route_fingerprint(),
+                self.native.broker().route_fingerprint(),
                 &old,
                 old_required_groups
                     .get(rustok_iggy::MODULE_BUILD_TOPIC)
@@ -936,12 +761,12 @@ impl OfflineContractDrainObserver {
                 tokio::time::timeout(std::time::Duration::from_secs(30), async {
                     tokio::try_join!(
                         PostgresJournalTransport::observe_offline_journal_groups(
-                            &self.broker,
+                            self.native.broker(),
                             old_required_groups,
                             false
                         ),
                         PostgresJournalTransport::observe_offline_journal_groups(
-                            &target.broker,
+                            target.native.broker(),
                             target_required_groups,
                             true
                         ),
@@ -955,8 +780,8 @@ impl OfflineContractDrainObserver {
                 || new_after != new
                 || PostgresJournalTransport::verify_closed_successor_on(
                     &txn,
-                    self.broker.route_fingerprint(),
-                    target.broker.route_fingerprint(),
+                    self.native.broker().route_fingerprint(),
+                    target.native.broker().route_fingerprint(),
                 )
                 .await?
                     != transition
@@ -1002,8 +827,8 @@ impl OfflineContractDrainObserver {
                 }
                 PostgresJournalTransport::release_closed_successor_on(
                     &txn,
-                    self.broker.route_fingerprint(),
-                    target.broker.route_fingerprint(),
+                    self.native.broker().route_fingerprint(),
+                    target.native.broker().route_fingerprint(),
                     observation_id,
                     release_operator,
                 )
@@ -1049,7 +874,7 @@ impl OfflineContractDrainObserver {
 
         if operator.is_nil()
             || db.get_database_backend() != DatabaseBackend::Postgres
-            || self.profile != EventDeliveryProfile::Iggy
+            || self.native.profile() != EventDeliveryProfile::Iggy
         {
             return Err(Error::Validation(
                 "Historical subscription adoption requires standalone Iggy and an operator".into(),
@@ -1059,7 +884,7 @@ impl OfflineContractDrainObserver {
             tokio::time::timeout(
                 std::time::Duration::from_secs(30),
                 PostgresJournalTransport::observe_offline_journal_groups(
-                    &self.broker,
+                    self.native.broker(),
                     required_groups,
                     false,
                 ),
@@ -1084,7 +909,7 @@ impl OfflineContractDrainObserver {
         owners.sort_by(|a, b| {
             (a.subscription_topic(), a.group()).cmp(&(b.subscription_topic(), b.group()))
         });
-        let route = self.broker.route_fingerprint();
+        let route = self.native.broker().route_fingerprint();
         let txn = db.begin().await?;
         let result = async {
             txn.execute_unprepared("SET TRANSACTION ISOLATION LEVEL READ COMMITTED").await?;
@@ -1236,9 +1061,10 @@ impl OfflineContractDrainObserver {
         use rustok_iggy::postgres_journal::PostgresJournalTransport;
         use sea_orm::{ConnectionTrait, DatabaseBackend, TransactionTrait};
         if db.get_database_backend() != DatabaseBackend::Postgres
-            || self.profile != EventDeliveryProfile::Iggy
-            || target.profile != self.profile
-            || self.broker.route_fingerprint() == target.broker.route_fingerprint()
+            || self.native.profile() != EventDeliveryProfile::Iggy
+            || target.native.profile() != self.native.profile()
+            || self.native.broker().route_fingerprint()
+                == target.native.broker().route_fingerprint()
         {
             return Err(rustok_core::Error::Validation(
                 "Standalone journal rebind preflight requires distinct routes and the Iggy profile"
@@ -1246,13 +1072,13 @@ impl OfflineContractDrainObserver {
             ));
         }
         let old = PostgresJournalTransport::observe_offline_journal_groups(
-            &self.broker,
+            self.native.broker(),
             old_required_groups,
             false,
         )
         .await?;
         let new = PostgresJournalTransport::observe_offline_journal_groups(
-            &target.broker,
+            target.native.broker(),
             target_required_groups,
             true,
         )
@@ -1342,11 +1168,14 @@ impl OfflineContractDrainObserver {
             .await
             .map_err(|error| rustok_core::Error::Validation(error.to_string()))?;
             let source = self
-                .verify_offline_contract_source_drain_on(&txn, self.broker.route_fingerprint())
+                .verify_offline_contract_source_drain_on(
+                    &txn,
+                    self.native.broker().route_fingerprint(),
+                )
                 .await?;
             let wal = PostgresJournalTransport::verify_offline_route_rebind_readiness_on(
                 &txn,
-                self.broker.route_fingerprint(),
+                self.native.broker().route_fingerprint(),
                 &old,
                 old_required_groups,
             )
@@ -1364,12 +1193,12 @@ impl OfflineContractDrainObserver {
                 tokio::time::timeout(std::time::Duration::from_secs(30), async {
                     tokio::try_join!(
                         PostgresJournalTransport::observe_offline_journal_groups(
-                            &self.broker,
+                            self.native.broker(),
                             old_required_groups,
                             false,
                         ),
                         PostgresJournalTransport::observe_offline_journal_groups(
-                            &target.broker,
+                            target.native.broker(),
                             target_required_groups,
                             true,
                         ),
@@ -1390,7 +1219,7 @@ impl OfflineContractDrainObserver {
             // its stopped state and exact WAL boundary again after broker I/O.
             let wal_after = PostgresJournalTransport::verify_offline_wal_drain_on(
                 &txn,
-                self.broker.route_fingerprint(),
+                self.native.broker().route_fingerprint(),
             )
             .await?;
             if wal_after != wal {
@@ -1401,8 +1230,8 @@ impl OfflineContractDrainObserver {
             let evidence = serde_json::json!({
                 "kind": "offline_journal_rebind_observation_v1",
                 "source": source,
-                "old_route": self.broker.route_fingerprint(),
-                "target_route": target.broker.route_fingerprint(),
+                "old_route": self.native.broker().route_fingerprint(),
+                "target_route": target.native.broker().route_fingerprint(),
                 "old_groups": old,
                 "target_groups": new,
                 "owner_pairs": owner_pairs,
@@ -1454,8 +1283,8 @@ impl OfflineContractDrainObserver {
                         &txn,
                         observation_id,
                         operator_id,
-                        self.broker.route_fingerprint(),
-                        target.broker.route_fingerprint(),
+                        self.native.broker().route_fingerprint(),
+                        target.native.broker().route_fingerprint(),
                         &evidence,
                     )
                     .await?;
@@ -1494,7 +1323,7 @@ impl OfflineContractDrainObserver {
     }
 
     pub async fn shutdown(&self) -> rustok_core::Result<()> {
-        self.broker.shutdown().await
+        self.native.broker().shutdown().await
     }
 }
 
@@ -1559,67 +1388,14 @@ impl IggyConsumerRuntime {
         topic: &str,
         stop: &tokio::sync::watch::Receiver<bool>,
     ) -> std::result::Result<Option<ContractConsumer>, ConsumerOpenError<rustok_core::Error>> {
-        use rustok_iggy::postgres_journal::PostgresJournalTransport;
-        if !rustok_runtime::may_admit_next_worker_operation(stop) {
-            return Ok(None);
-        }
-        let generation = match &self.journal_db {
-            Some(db) => Some(
-                PostgresJournalTransport::verify_consumer_group_route(
-                    db,
-                    &self.transport,
-                    group,
-                    topic,
-                )
-                .await
-                .map_err(ConsumerOpenError::Open)?,
-            ),
-            None => None,
-        };
-        let opened = open_iggy_consumer(
+        rustok_events_embedded::open_admitted_contract_consumer(
+            &self.transport,
+            self.journal_db.as_ref(),
+            group,
+            topic,
             stop,
-            || {
-                self.transport
-                    .open_persistent_contract_consumer_group(group, topic)
-            },
-            |consumer| async move { consumer.shutdown().await },
         )
-        .await?;
-        let Some(cursor) = opened else {
-            return Ok(None);
-        };
-        let checked = if let (Some(db), Some(expected)) = (&self.journal_db, generation) {
-            PostgresJournalTransport::verify_consumer_group_route(db, &self.transport, group, topic)
-                .await
-                .and_then(|actual| {
-                    if actual == expected {
-                        Ok(())
-                    } else {
-                        Err(rustok_core::Error::Validation(
-                            "Iggy consumer generation changed while joining".into(),
-                        ))
-                    }
-                })
-        } else {
-            Ok(())
-        };
-        // Route revalidation is asynchronous too. Do not return an admitted
-        // cursor if shutdown began during that final check.
-        let Some(cursor) =
-            finish_contract_consumer_admission(cursor, stop, checked, |cursor| async move {
-                cursor.shutdown().await
-            })
-            .await?
-        else {
-            return Ok(None);
-        };
-        let journal = self.journal_db.clone().zip(generation);
-        Ok(Some(ContractConsumer::new(
-            cursor,
-            Arc::clone(&self.transport),
-            group.to_owned(),
-            journal,
-        )))
+        .await
     }
 
     pub(crate) fn observer_config(&self) -> &IggyConfig {
@@ -1890,135 +1666,11 @@ impl EventRuntime {
     }
 }
 
-/// Wait for a cancellation-safe consumer receive, never for a handler or ACK.
-/// The outer option denotes stop; the receive result (including idle or
-/// transport errors) is preserved while admission remains open.
 #[cfg(feature = "iggy-worker")]
-pub async fn receive_delivery_until_stop<T>(
-    stop: &mut tokio::sync::watch::Receiver<bool>,
-    receive: impl std::future::Future<Output = T>,
-) -> Option<T> {
-    if !rustok_runtime::may_admit_next_worker_operation(stop) {
-        return None;
-    }
-    let result = tokio::select! {
-        biased;
-        _ = stop.wait_for(|stopped| *stopped) => return None,
-        result = receive => result,
-    };
-    rustok_runtime::may_admit_next_worker_operation(stop).then_some(result)
-}
-
-/// Terminal consumer outcome, independent of the cursor close result.
-/// A stop during retry is not a processing failure; a failure must not
-/// disappear merely because shutdown was requested afterwards.
-#[cfg(feature = "iggy-worker")]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ConsumerLoopExit {
-    Stopped,
-    Failed(&'static str),
-}
-
-/// Settle the cursor once and preserve the primary delivery failure, even
-/// when closing the cursor succeeds or fails. The host joins this result.
-#[cfg(feature = "iggy-worker")]
-pub async fn finish_iggy_consumer<E>(
-    worker: &'static str,
-    exit: ConsumerLoopExit,
-    close: impl std::future::Future<Output = std::result::Result<(), E>>,
-) -> rustok_core::Result<()> {
-    let close_failed = close.await.is_err();
-    match exit {
-        ConsumerLoopExit::Failed(code) => {
-            if close_failed {
-                tracing::error!(
-                    worker,
-                    error_code = code,
-                    "Consumer cursor close also failed"
-                );
-            }
-            Err(rustok_core::Error::External(format!("{worker}: {code}")))
-        }
-        ConsumerLoopExit::Stopped if close_failed => Err(rustok_core::Error::External(format!(
-            "{worker}: consumer group shutdown failed"
-        ))),
-        ConsumerLoopExit::Stopped => Ok(()),
-    }
-}
-
-/// Distinguish startup failure from failure to close an unpublished cursor.
-/// The host must record the latter as incomplete shutdown.
-#[cfg(feature = "iggy-worker")]
-#[derive(Debug, PartialEq, Eq)]
-pub enum ConsumerOpenError<E> {
-    Open(E),
-    Close(E),
-}
-
-#[cfg(feature = "iggy-worker")]
-impl<E: std::fmt::Display> std::fmt::Display for ConsumerOpenError<E> {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Open(error) => write!(formatter, "consumer open failed: {error}"),
-            Self::Close(error) => write!(formatter, "unpublished consumer close failed: {error}"),
-        }
-    }
-}
-
-/// Complete the post-open route check without losing cleanup failures.
-/// A refused cursor is closed even when stop and validation failure coincide.
-#[cfg(feature = "iggy-worker")]
-async fn finish_contract_consumer_admission<T, CloseFuture>(
-    cursor: T,
-    stop: &tokio::sync::watch::Receiver<bool>,
-    checked: rustok_core::Result<()>,
-    close: impl FnOnce(T) -> CloseFuture,
-) -> std::result::Result<Option<T>, ConsumerOpenError<rustok_core::Error>>
-where
-    CloseFuture: std::future::Future<Output = rustok_core::Result<()>>,
-{
-    match checked {
-        Err(error) => match close(cursor).await {
-            Ok(()) => Err(ConsumerOpenError::Open(error)),
-            Err(cleanup) => Err(ConsumerOpenError::Close(rustok_core::Error::External(
-                format!("{error}; failed to close refused Iggy cursor: {cleanup}"),
-            ))),
-        },
-        Ok(()) if !rustok_runtime::may_admit_next_worker_operation(stop) => {
-            close(cursor).await.map_err(ConsumerOpenError::Close)?;
-            Ok(None)
-        }
-        Ok(()) => Ok(Some(cursor)),
-    }
-}
-
-/// Open a consumer only while admission is open. Once admitted, opening
-/// must settle: it can create broker membership or durable owner obligations.
-/// If shutdown arrives during setup, close the unpublished consumer without
-/// acknowledging any delivery. Neither open nor close errors are masked by
-/// a concurrent stop. The caller still fences final worker publication.
-#[cfg(feature = "iggy-worker")]
-pub async fn open_iggy_consumer<T, E, Open, Close, OpenFuture, CloseFuture>(
-    stop: &tokio::sync::watch::Receiver<bool>,
-    open: Open,
-    close: Close,
-) -> std::result::Result<Option<T>, ConsumerOpenError<E>>
-where
-    Open: FnOnce() -> OpenFuture,
-    OpenFuture: std::future::Future<Output = std::result::Result<T, E>>,
-    Close: FnOnce(T) -> CloseFuture,
-    CloseFuture: std::future::Future<Output = std::result::Result<(), E>>,
-{
-    if !rustok_runtime::may_admit_next_worker_operation(stop) {
-        return Ok(None);
-    }
-    let consumer = open().await.map_err(ConsumerOpenError::Open)?;
-    if !rustok_runtime::may_admit_next_worker_operation(stop) {
-        close(consumer).await.map_err(ConsumerOpenError::Close)?;
-        return Ok(None);
-    }
-    Ok(Some(consumer))
-}
+pub use rustok_events_embedded::{
+    ConsumerLoopExit, ConsumerOpenError, finish_iggy_consumer, open_iggy_consumer,
+    receive_delivery_until_stop,
+};
 
 /// Distinguish connector setup from compensating close failures. The host
 /// must record an incomplete shutdown when a close cannot be proven.
@@ -2495,79 +2147,6 @@ mod tests {
         )
         .await;
         assert_eq!(result, Err(ConsumerOpenError::Open("open failed")));
-    }
-
-    #[cfg(feature = "iggy-worker")]
-    #[tokio::test]
-    async fn final_contract_admission_rechecks_shutdown_after_route_validation() {
-        for close_failed in [false, true] {
-            let (signal, stop) = tokio::sync::watch::channel(false);
-            // The cursor is already open when route verification sees stop.
-            signal.send(true).unwrap();
-            let closed = std::cell::Cell::new(false);
-            let result = finish_contract_consumer_admission(42, &stop, Ok(()), |cursor| {
-                let closed = &closed;
-                async move {
-                    assert_eq!(cursor, 42);
-                    closed.set(true);
-                    if close_failed {
-                        Err(rustok_core::Error::External("close failed".into()))
-                    } else {
-                        Ok(())
-                    }
-                }
-            })
-            .await;
-            assert!(closed.get());
-            if close_failed {
-                assert!(matches!(result, Err(ConsumerOpenError::Close(_))));
-            } else {
-                assert!(matches!(result, Ok(None)));
-            }
-        }
-    }
-
-    #[cfg(feature = "iggy-worker")]
-    #[tokio::test]
-    async fn final_contract_admission_preserves_route_and_cleanup_failures() {
-        for close_failed in [false, true] {
-            let (signal, stop) = tokio::sync::watch::channel(false);
-            signal.send(true).unwrap();
-            let result = finish_contract_consumer_admission(
-                (),
-                &stop,
-                Err(rustok_core::Error::Validation("generation changed".into())),
-                |_| async move {
-                    if close_failed {
-                        Err(rustok_core::Error::External("close failed".into()))
-                    } else {
-                        Ok(())
-                    }
-                },
-            )
-            .await;
-            match result {
-                Err(ConsumerOpenError::Close(error)) if close_failed => {
-                    assert!(error.to_string().contains("generation changed"));
-                    assert!(error.to_string().contains("close failed"));
-                }
-                Err(ConsumerOpenError::Open(error)) if !close_failed => {
-                    assert!(error.to_string().contains("generation changed"));
-                }
-                other => panic!("unexpected admission result: {other:?}"),
-            }
-        }
-    }
-
-    #[cfg(feature = "iggy-worker")]
-    #[tokio::test]
-    async fn final_contract_admission_returns_live_cursor_without_closing_it() {
-        let (_signal, stop) = tokio::sync::watch::channel(false);
-        let result = finish_contract_consumer_admission(42, &stop, Ok(()), |_| async {
-            panic!("admitted cursor must not close")
-        })
-        .await;
-        assert!(matches!(result, Ok(Some(42))));
     }
 
     #[cfg(feature = "iggy-worker")]

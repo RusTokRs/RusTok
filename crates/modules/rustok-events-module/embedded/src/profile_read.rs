@@ -4,7 +4,7 @@ use sea_orm::{ConnectionTrait, EntityTrait};
 use crate::EventDeliveryProfile;
 use crate::event_delivery_settings::Entity;
 
-pub(crate) const SINGLETON_ID: i32 = 1;
+pub const SINGLETON_ID: i32 = 1;
 
 #[derive(Debug)]
 pub enum EventDeliverySettingsError {
