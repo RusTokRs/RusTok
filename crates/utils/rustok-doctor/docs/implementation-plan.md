@@ -5689,6 +5689,33 @@ compilation. Automatic Rust Formatting and Repository Ruleset Contract
 passed. No full package/workspace tests, Clippy, local build or external
 analyzer was manually initiated.
 
+### D09: share bounded physical-line admission with hotspots — 2026-12-25
+
+Input main `d02a4238b60f0a6c6621ddfb268952aeb474cc8a`.
+Move bounded physical-line reading to discovery and reuse it for both
+Cargo records (cleared individually) and the accumulated hotspots
+header. Cap requested buffer capacity at the existing 2 MiB header
+limit without retaining the overflow probe byte. An exact-size header
+ending at the twentieth newline still permits streaming the body.
+Preserve UTF-8 validation, complete header admission, generated-file
+classification, line counts, Cargo record limits and error reporting.
+No measured RSS or throughput improvement is claimed.
+
+**Verification:** [Doctor Focused Tests run 51806605263](https://github.com/RusTokRs/RusTok/actions/runs/51806605263)
+(job 160161753874) on `7cacf535c4dab8a9dc77e31851e9d6ed4fe76023`
+passed Doctor formatting and exactly three tests with zero failures:
+`hotspots::tests::complete_generated_header_is_required_within_byte_limit`,
+`compiler::tests::cargo_record_buffer_caps_growth_and_does_not_retain_probe_byte`,
+and `hotspots_stream_long_body_lines_and_fail_closed_on_large_headers`.
+The header control checks bounded capacity and consumption of the probe,
+an exact-size twenty-line header followed by a streamed body, and
+rejection of an oversized header. Existing Cargo framing and hotspots
+long-body controls pass. Test commands took about 18 seconds including
+compilation, excluding runner queue time. Automatic Rust Formatting
+passed; Repository Ruleset Contract was still pending at verification.
+Concurrent owner changes were retained. No full package/workspace tests,
+Clippy, local build or external analyzer was manually initiated.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.
