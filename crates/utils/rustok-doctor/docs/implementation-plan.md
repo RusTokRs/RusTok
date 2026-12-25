@@ -4975,6 +4975,33 @@ index and renamed-source baseline behavior. Test commands took about
 automatic Rust Formatting passed. No full package/workspace tests,
 Clippy, local build or external analyzer ran.
 
+### D09: reuse the temporary manifest lookup path — 2026-12-25
+
+Input main `3e51c5e55e7694e22fc139721a01e9b4b5cbb7eb`.
+Context loading still constructed a separate temporary Cargo.toml
+PathBuf for each uncached ancestor, particularly for deep staged
+paths. Clear and reuse one temporary path buffer within each snapshot
+loader, preserving constructed paths, cached directory keys, exact
+budget accounting and nearest-manifest/error behavior. The existing
+retained context budget is unchanged; no throughput or RSS improvement
+is claimed without measurement.
+
+**Verification:** [Doctor Focused Tests run 51775839652](https://github.com/RusTokRs/RusTok/actions/runs/51775839652)
+(job 160063643699) on `02f13d50ae0698f6bdcbac0d6791f7622f8ee068`
+tested the change from `f1f71c2fbd0253c40d50a00fa77a769d56809511`
+after a test-formatting correction. Doctor formatting and exactly three
+tests passed with zero failures:
+`cli::scan_worker_tests::manifest_context_budget_shares_snapshots_and_releases_negative_cache`,
+`deep_staged_manifest_lookup_retains_only_actual_manifest_contexts`,
+and `targeted_baseline_uses_the_old_manifest_for_literal_renamed_paths`.
+The extended unit control checks switching between different directory
+depths and distinct nearest contexts. The deep index-only control and
+literal renamed-source baseline control preserve their results.
+Test commands took about 22 seconds including compilation; the deep
+staged control itself took 0.34 seconds. Repository Ruleset Contract
+and automatic Rust Formatting passed. No full package/workspace tests,
+Clippy, local build or external analyzer ran.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.
