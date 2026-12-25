@@ -491,7 +491,7 @@ struct DiffPath<'a>(&'a str, &'a str);
 impl fmt::Display for DiffPath<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let (prefix, path) = (self.0, self.1);
-        let bytes = prefix.bytes().chain([b'/']).chain(path.bytes());
+        let bytes = prefix.bytes().chain(*b"/").chain(path.bytes());
         if !bytes
             .clone()
             .any(|byte| byte < 32 || byte == b'"' || byte == b'\\')
