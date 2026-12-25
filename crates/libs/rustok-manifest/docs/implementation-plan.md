@@ -47,7 +47,9 @@ passed 8/8 tests and `manifest_tests` passed 11/11. The library passed
   passed all three exact server tests, including disabled-default and Admin
   parity controls. The broad server fmt check found inherited Search metrics
   formatting as well as our test assertion; the focused manifest-owner fmt
-  correction and rerun are pending. No installed release evidence is implied.
+  correction and [run 51826991400](https://github.com/RusTokRs/RusTok/actions/runs/51826991400)
+  on `3dd559d38d1054d5dfbc3ba41147c5533729e95b` passed all three exact tests
+  again and scoped manifest formatting. No installed release evidence is implied.
 - [ ] Use [all shipped inputs](../../../../docs/modules/module-presets-plan.md#module-interaction-review)
   to compare server, worker and client selection. Check omitted and extra
   transitive runtime features. Cover standalone Admin with Automation and
