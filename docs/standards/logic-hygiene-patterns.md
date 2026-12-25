@@ -7523,6 +7523,22 @@ Verify with terminal_receipt_rejects_aliases_permissions_and_attempt_root_replac
 
 
 
+### P-BUILD-TERMINAL-FENCE — result equality does not prove the original claim
+
+- **Observed defect:** Recording a completed build cleared the original
+  execution claim UUID; replay compared result hashes alone and could not
+  distinguish another claim presenting the same bytes. Ordinary owner SQL
+  could also rewrite immutable request and terminal result evidence.
+- **Remediation:** Atomically transfer the original private claim into the
+  terminal row, require its revision and identity for claim-bearing replay,
+  and recheck the exact persisted result before the completion event. Guard
+  writes, deletion, SQLite replacement and PostgreSQL truncate. Preserve
+  historical results without fabricating lost claim identities. Correlate
+  diagnostic evidence by digest, not by exposing claim authority.
+- **Verification:** terminal_replay_requires_original_claim_and_inventory_retains_fence_digest,
+  sqlite_module_build_settlement_guards_exact_transfer,
+  postgres_module_build_settlement_guards_exact_transfer.
+
 ### P-BUILD-COLD-CARGO-CACHE — resolved identities do not verify cached source
 
 - **Observed defect:** A shared/materialized Cargo home could contain modified

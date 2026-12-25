@@ -331,7 +331,7 @@ Each job checks out the exact run SHA and uses Rust 1.100.1.
 - Owner library tests including normally ignored PostgreSQL tests, serially
   against a disposable PostgreSQL 17 service with schema/role/database
   fixture privileges. The workflow requires specific fence, governance and
-  node-lease and incomplete-projection dead-letter tests to actually execute.
+  node-lease, original build settlement claim/SQLite and PostgreSQL guard, and incomplete-projection dead-letter tests to actually execute.
   Strict owner Clippy includes integration-test targets and also runs after a
   failed test step, so runtime and lint blockers can be diagnosed in one run.
 - Static distribution worker library regressions and compilation of its

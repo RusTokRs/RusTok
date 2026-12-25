@@ -4886,3 +4886,14 @@ changed, unbounded or non-private receipts and syncs the existing name.
 Local scope v8 fences pathname-based receipts; external wire schemas are
 unchanged. Require Linux O_TMPFILE/linkat and durable sync support; actual
 remote settlement and audited operator reconciliation remain open.
+
+
+Owner settlement identity continuation (2026-12-25): migration 000353
+retains the exact original claim on completion and makes request and
+terminal evidence immutable against ordinary SQL writers. Owner completion
+rechecks the exact persisted row before the event, and completed replay
+requires the original claim/revision. Global diagnostic inventory includes
+the exact fence digest without granting authority. Historical completed rows
+remain readable without inventing lost claim evidence. Promotion uses the
+same completed lifecycle check. Physical provider settlement and audited
+operator reconciliation remain open.

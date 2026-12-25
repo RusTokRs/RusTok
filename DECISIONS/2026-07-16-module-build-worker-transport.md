@@ -301,3 +301,25 @@ Linux procfs plus an attempt filesystem supporting O_TMPFILE, linkat and
 durable file/directory sync are deployment prerequisites. Protected ancestors,
 host identity and provider-side settlement are still required; this local
 record cannot establish distributed job absence.
+
+## Retained owner settlement identity (2026-12-25)
+
+Completion previously cleared the only execution claim identity, allowing
+claim-bearing replay to compare just the result digest rather than its
+original fence. Retain the exact original private claim UUID in the same
+completed owner row, transfer it atomically from the running claim, and
+require the exact original revision and claim on result replay. The owner
+rechecks the persisted running claim before execution and the terminal outcome before publishing the completion fact.
+There is no second receipt table or new execution authority.
+
+Migration 000353 permits only exact running-to-completed claim transfer;
+request identity/content and completed evidence cannot be rewritten.
+PostgreSQL TRUNCATE cannot bypass the retained history. Older already
+completed rows whose original UUID was lost keep their validated historical
+result but cannot confirm a claim-bearing replay or claim digest. Do not
+invent an identity during migration. Diagnostic inventory exposes only the
+domain-separated fence digest when the owner has valid evidence, never the
+claim UUID or payload. An unresolved running claim still permits read-only
+recovery only. This is not proof that the physical provider job stopped;
+missing remote outcomes still require independently verified reconciliation.
+Drain old dispatcher writers before migrating.

@@ -3650,3 +3650,19 @@ attachment can advance the reviewed revision. Independent owner evidence
 remains independent; it cannot advance a different running job. Authorized
 enqueue recovers expired or unproven running jobs. SQLite migration SQL was
 checked directly; full runtime and PostgreSQL verification remain pending.
+
+
+### Retained module build settlement identity (2026-12-25)
+
+Migration 000353 transfers the current running claim UUID to the terminal
+owner row, without reconstructing historical missing UUIDs. Exact claim
+and predecessor revision are required for a completed replay; terminal
+evidence is reloaded before the completion event commits. Request content,
+terminal evidence and retained rows are protected against ordinary rewrites,
+delete, SQLite replacement and PostgreSQL truncate. Completed evidence
+readers and promotion use one lifecycle check. Global diagnostic inventory
+exposes only the original domain-separated fence digest when available.
+Historical completed rows retain their validated result but have no
+claim-bearing replay authority. Stop old writers before migrating.
+Physical provider settlement and the audited operator resolution command
+remain unimplemented; expiry cannot authorize either.

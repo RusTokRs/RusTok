@@ -771,3 +771,14 @@ settle the original claim, including after expiry. No result means unresolved
 evidence, not a retry permit. Migration 000352 prevents old claim replacement
 and destructive reset paths. Provider quiescence and operator resolution
 remain explicit deployment requirements.
+
+
+### Retained build settlement evidence
+
+The completed owner row retains the exact original private claim UUID.
+Claim-bearing replay checks both that UUID and the original revision plus
+validated result; historical completed rows with no retained UUID cannot
+certify a claim replay. Diagnostic `ModuleBuildObligation.execution_fence_digest`
+correlates live, expired and known completed fences without exposing their
+private UUID or granting execution authority. Owner loading and transaction-
+bound promotion share the completed lifecycle/evidence decoder.

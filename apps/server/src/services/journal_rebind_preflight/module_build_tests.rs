@@ -249,6 +249,7 @@ async fn install_fixture(db: &DatabaseConnection) -> TestResult<()> {
             "m20260716_000012_module_build_requests"
                 | "m20260822_000044_module_build_execution_claims"
                 | "m20261224_000352_module_build_execution_fence"
+                | "m20261225_000353_module_build_settlement"
         ) {
             migration.up(&manager).await?;
             applied.push(name.to_owned());
@@ -259,7 +260,8 @@ async fn install_fixture(db: &DatabaseConnection) -> TestResult<()> {
         [
             "m20260716_000012_module_build_requests",
             "m20260822_000044_module_build_execution_claims",
-            "m20261224_000352_module_build_execution_fence"
+            "m20261224_000352_module_build_execution_fence",
+            "m20261225_000353_module_build_settlement"
         ]
     );
     Ok(())

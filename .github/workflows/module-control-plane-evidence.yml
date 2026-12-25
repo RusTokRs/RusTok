@@ -209,6 +209,10 @@ jobs:
             postgres_eligible_remote_heartbeat_sql_cannot_revive_lease_after_row_lock_wait \
             postgres_artifact_heartbeat_rechecks_expiry_after_row_lock_wait \
             postgres_manual_stage_report_receipt_replays_only_exact_owner_outcome \
+            terminal_replay_requires_original_claim_and_inventory_retains_fence_digest \
+            completion_rejects_rewritten_terminal_row_before_publishing_event \
+            sqlite_module_build_settlement_guards_exact_transfer \
+            postgres_module_build_settlement_guards_exact_transfer \
             relay_dead_letters_incomplete_projection_instead_of_dispatching
           do
             grep -Eq "test .*::$test \.\.\. ok$" "$RUNNER_TEMP/modules-owner.log"

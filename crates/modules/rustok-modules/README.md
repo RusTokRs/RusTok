@@ -591,15 +591,15 @@ an exact completed owner record revalidated against its request and result
 digest. A live execution claim is not settlement evidence and leaves the
 broker delivery pending. Claim acquisition and completion use the database
 wall clock after row admission, preserving fractional lease precision on
-SQLite. An expired claim cannot complete even before a replacement claims it.
+SQLite. Expiry never grants another execution; the exact original claim may settle late.
 Queue replay, claim and result reads verify the semantic request digest,
 project, attempt, idempotency and tenant identity against the stored row.
-Terminal replay validates the persisted result, not only its hash column.
+Terminal replay validates the persisted result, retained settlement claim UUID and exact original revision. Migration 000353 transfers the existing running claim to the completed row, prohibits ordinary rewrites/deletion and rejects PostgreSQL TRUNCATE. The owner rechecks exact persisted state before the completion event. Historical completed rows without the original UUID retain their validated result but cannot certify claim replay.
 Tenant predicates are explicit independently of PostgreSQL RLS.
 The owner exposes a trusted read-only global obligation inventory with explicit
 queued, live-claim, expired-claim, completed and invalid-evidence classifications.
 It refuses partial visibility under PostgreSQL RLS and refuses a truncated
-result (caller budget 1..=4096 rows). No claim token or payload is exposed.
+result (caller budget 1..=4096 rows). The inventory exposes the matching execution fence digest when available, never the claim token or payload.
 The diagnostic is point-in-time only. The separate trusted owner entry point
 `verify_global_settlement_in_tx` checks the same exact inventory under a
 transaction-bound write fence: PostgreSQL EXCLUSIVE NOWAIT relation admission
