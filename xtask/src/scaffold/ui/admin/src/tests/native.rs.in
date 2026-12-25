@@ -473,13 +473,13 @@ impl Fixture {
         }
     }
 
-    async fn execute(
+    async fn response(
         &self,
         operation: &str,
         tenant: &TenantContext,
         auth: Option<AuthContext>,
         input: Value,
-    ) -> (StatusCode, String) {
+    ) -> axum::response::Response {
         let mut request = Request::post(format!("/api/fn/__SLUG__/admin/{operation}"))
             .header("content-type", "application/json")
             .body(Body::from(test_input(operation, input).to_string()))
@@ -505,6 +505,17 @@ impl Fixture {
         )
         .await
         .into_response();
+        response
+    }
+
+    async fn execute(
+        &self,
+        operation: &str,
+        tenant: &TenantContext,
+        auth: Option<AuthContext>,
+        input: Value,
+    ) -> (StatusCode, String) {
+        let response = self.response(operation, tenant, auth, input).await;
         let status = response.status();
         if operation.starts_with("document-") && status.is_success() {
             assert!(response.headers().get(axum::http::header::CACHE_CONTROL)
@@ -730,4 +741,12 @@ async fn native_http_uses_trusted_tenant_and_exercises_every_operation() {
             .await["published"],
         false
     );
+}
+
+
+mod mounted;
+
+#[tokio::test]
+async fn generated_mounted_http_contract() {
+    mounted::assert_mounted_http_contract(Fixture::new().await).await;
 }
