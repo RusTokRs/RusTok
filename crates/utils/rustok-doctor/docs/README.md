@@ -1005,8 +1005,10 @@ Each selected source also admits at most 32 MiB of expanded compiler finding
 records using the same accounted payload model as native findings, plus the
 compiler code bytes. Repeating a long selected path or adding rendered lint
 text cannot bypass the observation budget. Charge only unique verified report
-locations before cloning; validate even duplicate or over-budget span identities
-so stale capture evidence is still rejected. Exhaustion returns exit 2 with the
+locations before cloning; ordered observations are emitted directly with
+adjacent location deduplication, without a second ordered finding map.
+Validate even duplicate or over-budget span identities so stale capture
+evidence is still rejected. Exhaustion returns exit 2 with the
 selected path before writing any report, regardless of report filtering.
 The optional highlighted-statement import requires a continuous highlight:
 the first highlight begins at the reported start column, each intermediate

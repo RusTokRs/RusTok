@@ -635,7 +635,12 @@ impl CargoDiagnostics {
         };
         let lines: Vec<_> = source.trim_start_matches('\u{feff}').lines().collect();
         let file = crate::source::report_path(path);
-        let mut findings = BTreeMap::new();
+        // ObservationKey's ordering begins with line, column and lint
+        // code, so all spans for one report location are consecutive.
+        // Emit directly in that order, remembering the last admitted
+        // location instead of building a second ordered map of findings.
+        let mut findings = Vec::new();
+        let mut last_location = None;
         let mut remaining = limit;
         let mut exhausted = false;
         for (span, lint) in observations {
@@ -664,11 +669,10 @@ impl CargoDiagnostics {
             if exhausted {
                 continue;
             }
-            let std::collections::btree_map::Entry::Vacant(entry) =
-                findings.entry((span.line_start, span.column_start, code.as_str()))
-            else {
+            let location = (span.line_start, span.column_start, code.as_str());
+            if last_location == Some(location) {
                 continue;
-            };
+            }
             let content = line.trim();
             let bytes = crate::hygiene::finding_bytes(&file, content, lint.message, Some(lint.fix))
                 .saturating_add(code.len());
@@ -688,7 +692,8 @@ impl CargoDiagnostics {
                     column: span.column_start,
                 }
             };
-            entry.insert(Finding {
+            last_location = Some(location);
+            findings.push(Finding {
                 pattern_id: lint.rule.id(),
                 rule_name: lint.name,
                 severity: lint.severity,
@@ -706,7 +711,7 @@ impl CargoDiagnostics {
                 "{file}: imported finding evidence exceeds {limit} byte budget"
             ));
         }
-        Ok(findings.into_values().collect())
+        Ok(findings)
     }
 }
 
@@ -1088,6 +1093,30 @@ mod tests {
             .get_mut(&path)
             .unwrap()
             .insert(key(1, 2, &["// x"]), lint);
+        let mut other_code = key(1, 1, &["// x"]);
+        other_code.code = "clippy::cast_possible_wrap".to_owned();
+        diagnostics
+            .by_file
+            .get_mut(&path)
+            .unwrap()
+            .insert(other_code, lint);
+        let expanded = diagnostics.findings(&path, source).unwrap();
+        assert_eq!(expanded.len(), 3);
+        let positions: Vec<_> = expanded
+            .iter()
+            .map(|finding| match &finding.evidence {
+                Evidence::Clippy { code, column } => (finding.line, *column, code.as_str()),
+                _ => panic!("expected Clippy evidence"),
+            })
+            .collect();
+        assert_eq!(
+            positions,
+            [
+                (1, 1, "clippy::cast_possible_truncation"),
+                (1, 1, "clippy::cast_possible_wrap"),
+                (1, 2, "clippy::cast_possible_truncation"),
+            ]
+        );
         assert!(
             diagnostics
                 .findings_with_limit(&path, source, exact)
