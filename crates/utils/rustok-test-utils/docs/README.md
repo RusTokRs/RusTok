@@ -58,7 +58,9 @@ The supervisor never promises to enumerate or kill unknown grandchildren.
 Use `require_external_completion` before opaque owner-managed runtime work;
 only verified owner drain/shutdown permits confirmation, otherwise databases
 are retained with a typed cleanup failure.
-Bound captured streams using `wait_with_output_bounded`. Interactive tests
+Bound captured streams using `wait_with_output_bounded`. Collection is
+single-use; after an unsuccessful or cancelled collection, use status probes
+or explicit termination rather than collecting again. Interactive tests
 can take the configured stdin/stdout with `take_piped_io` without taking
 ownership of the process. EOF-controlled hosts that retain bounded output
 capture use `take_stdin`; `id` observes the registered direct process ID
