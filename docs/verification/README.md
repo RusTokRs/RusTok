@@ -285,8 +285,11 @@ PostgreSQL/host fixtures: embedded Leptos Admin authentication, or external
 Next Admin two-tab session recovery with the embedded surfaces omitted.
 Each invocation runs one named real-browser case. The broad Rust-host suite
 remains a separate scheduled/manual workflow; no installed production release
-is implied. Required repository ruleset and migration-approval evaluators
-are unchanged.
+is implied. [Next Admin Logout Cookie](../../.github/workflows/next-admin-logout-cookie.yml)
+checks the exact host cookie-expiration staging boundary using locked Next
+classes, then reuses only the Core external Next Admin recovery case. It
+does not run the Leptos or broader browser matrix. Required repository
+ruleset and migration-approval evaluators are unchanged.
 
 [Xtask Isolated Build Cost](../../.github/workflows/xtask-isolated-build-cost.yml)
 is an independent targeted workflow (own file changes or manual dispatch).

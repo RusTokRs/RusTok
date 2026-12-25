@@ -259,7 +259,14 @@ response, checks both real authenticated reads and the unchanged lineage,
 then confirms logout. Its test worker receives disposable credentials; the
 Next child is not given the password aliases. It uploads bounded pass counts
 rather than raw auth reports. Plan/refusal and actual Chromium verification
-are separate; mounted Next runtime evidence remains pending. This is one
+are separate. [Run 51843452665](https://github.com/RusTokRs/RusTok/actions/runs/51843452665)
+passed all three planner tests and CLI refusals on
+`77ac965fbf536cf285c274aa5ae4dc6e58fadf0d`; the real Next case reached
+logout after both recovered reads but did not confirm the exit. The
+[Next Admin owner notes](../../apps/next-admin/docs/README.md#two-tab-session-regression)
+and [focused logout workflow](../../.github/workflows/next-admin-logout-cookie.yml)
+track the raw cookie staging correction and exact rerun. Mounted Next runtime
+acceptance remains open. This is one
 live development-server fixture, not a release-built Next artifact, generalized
 browser matrix, cross-replica Auth, or proof of omitted frontend packages.
 [Module Plan 51834828152](https://github.com/RusTokRs/RusTok/actions/runs/51834828152),
@@ -294,7 +301,28 @@ passed their complete scoped checks on the same revision.
   sample as a platform-wide speedup. Its independent parser/refusal tests
   and actual measurement run through the focused workflow. The numeric
   baseline, actual linked artifacts and wider comparative profiles remain
-  open until measured.
+  separate evidence.
+
+  [Run 51846012318](https://github.com/RusTokRs/RusTok/actions/runs/51846012318)
+  on `0f2924d5e44464b27c2e2c1d41402f324a0fb8b5` passed all three parser
+  controls and all three exact owner executions (one passed, zero failed,
+  39 filtered out each). The normalized archive records 4 logical CPUs,
+  two Cargo jobs, Rust 1.100.1, one fresh target and the restored source.
+  The planner graph resolved 404 package instances and 412 feature variants;
+  actual compiler-artifact observations covered 402 package IDs and 411
+  package/feature variants on each phase.
+
+  | Phase | Elapsed seconds | GNU time max RSS KiB | Artifact records | Nonfresh records / packages |
+  | --- | ---: | ---: | ---: | ---: |
+  | Cold target | 381.110 | 3,311,736 | 477 | 477 / 402 |
+  | Unchanged repeat | 0.624 | 218,336 | 477 | 0 / 0 |
+  | Incremental-enabled owner comment edit | 1.597 | 678,380 | 477 | 1 / 1 |
+
+  The owner test artifact was fresh on the unchanged repeat and nonfresh
+  after the edit; the exact test still ran and passed each time. No host or
+  Distribution artifact was observed. These are measured scoped values,
+  not full-platform performance ratios, linked-artifact proof or aggregate
+  process-tree peak memory. Comparative Blog/UI and release profiles remain open.
 
 ### Generated API tests
 

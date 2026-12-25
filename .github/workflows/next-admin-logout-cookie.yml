@@ -1,0 +1,42 @@
+name: Next Admin Logout Cookie
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/next-admin-logout-cookie.yml'
+      - 'apps/next-admin/src/shared/api/auth-logout-cookies.ts'
+      - 'apps/next-admin/src/shared/api/auth-logout-cookies.test.mjs'
+      - 'apps/next-admin/package.json'
+      - 'apps/next-admin/package-lock.json'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  cookie-staging:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/next-admin/package-lock.json
+      - name: Install locked Next Admin dependencies
+        run: npm ci --prefix apps/next-admin --no-audit --no-fund
+      - name: Verify exact logout cookie staging and refusal
+        working-directory: apps/next-admin
+        run: node --experimental-strip-types --test src/shared/api/auth-logout-cookies.test.mjs
+      - name: Lint logout adapter
+        working-directory: apps/next-admin
+        run: npx --no-install eslint src/shared/api/auth-logout-cookies.ts
+  browser-session-recovery:
+    needs: cookie-staging
+    uses: ./.github/workflows/rust-host-browser-smoke.yml
+    with:
+      core_next_admin_auth: true
