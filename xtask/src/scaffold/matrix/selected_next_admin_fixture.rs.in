@@ -46,6 +46,7 @@ async fn contract(owner: PostgresDatabase, host_db: PostgresDatabase) {
         .args(["--experimental-strip-types", "scaffold-next-api-client.mjs"])
         .env("RUSTOK_NEXT_API_URL", url)
         .env("RUSTOK_NEXT_PRIMARY", tenants[0].to_string())
+        .env("RUSTOK_NEXT_ACTOR_ID", actor.user_id.to_string())
         .env("RUSTOK_NEXT_FOREIGN", tenants[1].to_string())
         .env("RUSTOK_NEXT_ACTOR_TOKEN", &bridge.tokens[0])
         .env("RUSTOK_NEXT_REVOKED_TOKEN", &bridge.tokens[1])
@@ -114,7 +115,9 @@ async fn contract(owner: PostgresDatabase, host_db: PostgresDatabase) {
     .await;
 
     let edit = matching("Titre modifié");
-    assert_eq!(edit.len(), 1);
+    assert_eq!(edit.len(), 3);
+    assert!(edit[0].discarded && edit[1].discarded && !edit[2].discarded);
+    assert!(edit.iter().all(|call| call.variables == edit[0].variables && call.reply == edit[0].reply));
     receipt(
         &db,
         &actor,
@@ -136,7 +139,9 @@ async fn contract(owner: PostgresDatabase, host_db: PostgresDatabase) {
         .iter()
         .filter(|call| call.variables["published"] == true)
         .collect::<Vec<_>>();
-    assert_eq!(publish.len(), 1);
+    assert_eq!(publish.len(), 3);
+    assert!(publish[0].discarded && publish[1].discarded && !publish[2].discarded);
+    assert!(publish.iter().all(|call| call.variables == publish[0].variables && call.reply == publish[0].reply));
     receipt(
         &db,
         &actor,
@@ -164,9 +169,12 @@ async fn contract(owner: PostgresDatabase, host_db: PostgresDatabase) {
         "PERMISSION_DENIED"
     );
     let revoked = matching("Next commit then revoked");
-    assert_eq!(revoked.len(), 2);
+    assert_eq!(revoked.len(), 4);
     assert!(revoked[0].discarded && !revoked[1].discarded);
-    assert_eq!(revoked[0].variables, revoked[1].variables);
+    assert!(revoked.iter().all(|call| call.variables == revoked[0].variables));
+    assert_eq!(revoked[2].reply["errors"][0]["extensions"]["code"], "PERMISSION_DENIED");
+    assert_eq!(revoked[3].token_mode, "actor");
+    assert_eq!(revoked[0].reply, revoked[3].reply);
     assert_eq!(
         revoked[1].reply["errors"][0]["extensions"]["code"],
         "PERMISSION_DENIED"
@@ -175,6 +183,7 @@ async fn contract(owner: PostgresDatabase, host_db: PostgresDatabase) {
     let uncertain: Record =
         next_record(revoked[0].reply["data"][CREATE.trim_start_matches('/')].clone());
     assert_ne!(uncertain.id, created.id);
+    assert_eq!(next_record(result["reconciled"].clone()), uncertain);
     assert_eq!(
         (uncertain.title.as_str(), uncertain.revision.as_str()),
         ("Next commit then revoked", "1")

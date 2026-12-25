@@ -1,7 +1,7 @@
 use axum::{Json, Router, extract::State, http::HeaderMap, routing::post};
 use std::sync::{
     Mutex,
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 
 #[derive(Clone, Debug)]
@@ -21,6 +21,8 @@ struct Bridge {
     uncertain_discarded: Arc<AtomicBool>,
     revoke_discarded: Arc<AtomicBool>,
     outage_exercised: Arc<AtomicBool>,
+    edit_replies: Arc<AtomicUsize>,
+    publication_replies: Arc<AtomicUsize>,
     owner: PostgresDatabase,
     service: Arc<tokio::sync::Mutex<PostgresChild>>,
     calls: Arc<Mutex<Vec<Call>>>,
@@ -41,6 +43,8 @@ impl Bridge {
             uncertain_discarded: Arc::new(AtomicBool::new(false)),
             revoke_discarded: Arc::new(AtomicBool::new(false)),
             outage_exercised: Arc::new(AtomicBool::new(false)),
+            edit_replies: Arc::new(AtomicUsize::new(0)),
+            publication_replies: Arc::new(AtomicUsize::new(0)),
             owner,
             service: Arc::new(tokio::sync::Mutex::new(service)),
             calls: Arc::new(Mutex::new(vec![])),
@@ -159,6 +163,12 @@ async fn bridge(
             }
             ("revoke-after", Some("Next commit then revoked")) => {
                 !state.revoke_discarded.swap(true, Ordering::SeqCst)
+            }
+            ("actor", Some("Titre modifié")) => {
+                state.edit_replies.fetch_add(1, Ordering::SeqCst) < 2
+            }
+            ("actor", _) if variables["published"] == true => {
+                state.publication_replies.fetch_add(1, Ordering::SeqCst) < 2
             }
             _ => false,
         };

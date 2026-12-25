@@ -838,27 +838,21 @@ pub async fn finalize_module_transition(
     expected_revision: i64,
     idempotency_key: String,
 ) -> Result<rustok_api::ModuleTransitionCheckpointView, ApiError> {
-    match selected_transport_path() {
-        UiTransportPath::NativeServer => {
-            finalize_module_transition_native(operation_id, expected_revision, idempotency_key)
-                .await
-                .map_err(map_server_fn_error)
-        }
-        UiTransportPath::Graphql => {
-            let response: FinalizeModuleTransitionResponse = request(
-                FINALIZE_TRANSITION_MUTATION,
-                serde_json::json!({
-                    "opId": operation_id,
-                    "expectedRevision": expected_revision,
-                    "idempotencyKey": idempotency_key,
-                }),
-                token,
-                tenant_slug,
-            )
-            .await?;
-            Ok(response.checkpoint)
-        }
-    }
+    // Serving transitions must use the host-authorized GraphQL entry point in
+    // every client profile. A request-level native owner call cannot supply
+    // the server's current direct-session and deployment policy authority.
+    let response: FinalizeModuleTransitionResponse = request(
+        FINALIZE_TRANSITION_MUTATION,
+        serde_json::json!({
+            "opId": operation_id,
+            "expectedRevision": expected_revision,
+            "idempotencyKey": idempotency_key,
+        }),
+        token,
+        tenant_slug,
+    )
+    .await?;
+    Ok(response.checkpoint)
 }
 
 pub async fn fetch_active_transitions(
@@ -891,33 +885,23 @@ pub async fn rollback_tenant_artifact(
     target_capability_grant_revision: i64,
     idempotency_key: String,
 ) -> Result<ArtifactRollback, ApiError> {
-    match selected_transport_path() {
-        UiTransportPath::NativeServer => rollback_tenant_artifact_native(
-            installation_id,
-            expected_revision,
-            reason,
-            target_capability_grant_revision,
-            idempotency_key,
-        )
-        .await
-        .map_err(map_server_fn_error),
-        UiTransportPath::Graphql => {
-            let response: RollbackTenantArtifactResponse = request(
-                ROLLBACK_TENANT_ARTIFACT_MUTATION,
-                serde_json::json!({
-                    "installationId": installation_id,
-                    "expectedRevision": expected_revision,
-                    "reason": reason,
-                    "idempotencyKey": idempotency_key,
-                    "targetCapabilityGrantRevision": target_capability_grant_revision,
-                }),
-                token,
-                tenant_slug,
-            )
-            .await?;
-            Ok(response.rollback)
-        }
-    }
+    // Serving transitions must use the host-authorized GraphQL entry point in
+    // every client profile. A request-level native owner call cannot supply
+    // the server's current direct-session and deployment policy authority.
+    let response: RollbackTenantArtifactResponse = request(
+        ROLLBACK_TENANT_ARTIFACT_MUTATION,
+        serde_json::json!({
+            "installationId": installation_id,
+            "expectedRevision": expected_revision,
+            "reason": reason,
+            "idempotencyKey": idempotency_key,
+            "targetCapabilityGrantRevision": target_capability_grant_revision,
+        }),
+        token,
+        tenant_slug,
+    )
+    .await?;
+    Ok(response.rollback)
 }
 
 pub async fn rollback_module_transition(
@@ -928,31 +912,22 @@ pub async fn rollback_module_transition(
     reason: String,
     idempotency_key: String,
 ) -> Result<ArtifactRollback, ApiError> {
-    match selected_transport_path() {
-        UiTransportPath::NativeServer => rollback_module_transition_native(
-            operation_id,
-            expected_revision,
-            reason,
-            idempotency_key,
-        )
-        .await
-        .map_err(map_server_fn_error),
-        UiTransportPath::Graphql => {
-            let response: RollbackModuleTransitionResponse = request(
-                ROLLBACK_MODULE_TRANSITION_MUTATION,
-                serde_json::json!({
-                    "operationId": operation_id,
-                    "expectedRevision": expected_revision,
-                    "reason": reason,
-                    "idempotencyKey": idempotency_key,
-                }),
-                token,
-                tenant_slug,
-            )
-            .await?;
-            Ok(response.rollback)
-        }
-    }
+    // Serving transitions must use the host-authorized GraphQL entry point in
+    // every client profile. A request-level native owner call cannot supply
+    // the server's current direct-session and deployment policy authority.
+    let response: RollbackModuleTransitionResponse = request(
+        ROLLBACK_MODULE_TRANSITION_MUTATION,
+        serde_json::json!({
+            "operationId": operation_id,
+            "expectedRevision": expected_revision,
+            "reason": reason,
+            "idempotencyKey": idempotency_key,
+        }),
+        token,
+        tenant_slug,
+    )
+    .await?;
+    Ok(response.rollback)
 }
 
 #[cfg(all(test, feature = "ssr"))]

@@ -60,7 +60,11 @@ pub fn TransitionControlCard(
     #[prop(into)] is_busy: Signal<bool>,
     on_action: Callback<(String, i64, TransitionAction)>,
 ) -> impl IntoView {
+    let i18n = crate::use_admin_locale();
     let (show_holds, set_show_holds) = signal(false);
+    let (show_finalize, set_show_finalize) = signal(false);
+    let candidate_digest = checkpoint.candidate_digest.clone();
+
     let retention_hold_count = retention_holds.len();
     let (show_rollback_prompt, set_show_rollback_prompt) = signal(false);
     let (rollback_reason, set_rollback_reason) = signal(String::new());
@@ -255,9 +259,9 @@ pub fn TransitionControlCard(
                                     type="button"
                                     class="inline-flex items-center justify-center rounded-md bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-emerald-500 disabled:opacity-50"
                                     disabled=move || is_busy.get()
-                                    on:click=move |_| finalize_transition_action.run(())
+                                    on:click=move |_| { set_show_finalize.update(|value| *value = !*value); set_show_rollback_prompt.set(false); }
                                 >
-                                    {move || if is_busy.get() { "Busy..." } else { "Finalize Convergence" }}
+                                    {move || i18n.translate("modules.inventory.finalize_review")}
                                 </button>
                             })
                         } else {
@@ -271,7 +275,7 @@ pub fn TransitionControlCard(
                                     type="button"
                                     class="inline-flex items-center justify-center rounded-md bg-rose-600 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-rose-500 disabled:opacity-50"
                                     disabled=move || is_busy.get()
-                                    on:click=move |_| set_show_rollback_prompt.update(|v| *v = !*v)
+                                    on:click=move |_| { set_show_rollback_prompt.update(|v| *v = !*v); set_show_finalize.set(false); }
                                 >
                                     {move || if show_rollback_prompt.get() { "Cancel Rollback" } else { "Rollback to Predecessor" }}
                                 </button>
@@ -296,7 +300,25 @@ pub fn TransitionControlCard(
                     </p>
                 </div>
 
-                // Rollback Confirmation & Reason Form
+                {move || (can_finalize && show_finalize.get()).then(|| {
+                let digest = candidate_digest.clone();
+                view! {
+                    <div class="space-y-2 rounded-md border p-3 text-sm">
+                        <p>{i18n.translate("modules.inventory.finalize_warning")}</p>
+                        <p class="font-mono break-all text-xs">{format!("r{expected_revision} · {digest}")}</p>
+                        <div class="flex gap-2">
+                            <Button disabled=Signal::derive(move || is_busy.get()) on_click=Box::new(move || {
+                                if !is_busy.get() && show_finalize.get_untracked() {
+                                    set_show_finalize.set(false);
+                                    finalize_transition_action.run(());
+                                }
+                            })>{i18n.translate("modules.inventory.finalize_confirm")}</Button>
+                            <Button variant=ButtonVariant::Outline disabled=Signal::derive(move || is_busy.get()) on_click=Box::new(move || set_show_finalize.set(false))>{i18n.translate("modules.inventory.close")}</Button>
+                        </div>
+                    </div>
+                }
+            })}
+            // Rollback Confirmation & Reason Form
                 {move || if show_rollback_prompt.get() && can_rollback {
                     Some(view! {
                         <div class="rounded-lg border border-rose-500/30 bg-rose-500/10 p-3 space-y-2">

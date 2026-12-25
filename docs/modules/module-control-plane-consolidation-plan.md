@@ -1696,8 +1696,10 @@ rollback without relying on workspace source composition.
   the reviewed command and UUID across same-scope manual retries, including
   pending permission registration. Clear previous-scope results and distinguish
   admission receipts from native candidate builds and activation.
-- [x] Expose a bounded tenant-owned installation inventory, separately from
-  static composition or observed runtime readiness. Both Admin Marketplace
+- [x] Expose a bounded tenant-visible installation inventory, separately from
+  static composition or observed runtime readiness. Inherited active Optional
+  platform rows offer tenant intent only; retained tenant-owned rows offer
+  reviewed direct rollback, deactivation, inactive removal and tenant intent. Both Admin Marketplace
   workspaces review the owner-issued exact candidate and revision, an audit
   reason and observation window before a governed automatic transition;
   an uncertain confirmation retains its original request and UUID within
@@ -1717,9 +1719,14 @@ rollback without relying on workspace source composition.
   against current exact root/closure approval, including the tenant-effective
   sandbox policy. Withdrawal without a new provider and inactive uninstall
   remain possible without deployment approval.
+- [x] Explicitly authorize platform fallback as a tenant effect only, with a
+  default-deny exact tenant/release deployment opt-in and effective sandbox
+  policy. No tenant request gains platform-scope mutation authority.
+- [x] Remove unguarded Leptos native rollback/finalize entry points and bind
+  both Admins to the same authenticated owner transport. Finalization locks
+  operator authority and checks the deadline before hold release commits.
 - [ ] Deliver platform-wide and private authenticated registry initial
-  admission and explicit platform fallback serving approval. The current
-  tenant-only host policy rejects legacy platform fallback. Live mounted
+  admission. Live mounted
   OCI/verifier/RBAC/CAS and wider PostgreSQL lock/race evidence remain open.
   Prove observed activation before claiming production readiness. Real
   authenticated browser/worker/storage end-to-end proof remains pending.

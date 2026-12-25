@@ -63,6 +63,15 @@ pub struct ArtifactAdmissionReceiptView {
     pub permission_registration: String,
 }
 
+/// Exact tenant intent and owner-issued compare-and-set revision.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ArtifactTenantIntentInventory {
+    pub enabled: bool,
+    pub revision: String,
+    pub expected_revision: String,
+}
+
 /// Owner-issued tenant installation inventory. This is an admission/selection
 /// snapshot, not observed deployment readiness, and not an activation grant.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
@@ -70,6 +79,9 @@ pub struct ArtifactAdmissionReceiptView {
 pub struct ArtifactInstallationInventoryItem {
     #[schema(value_type = String, format = "uuid")]
     pub installation_id: uuid::Uuid,
+    /// "tenant" for a tenant-owned installation, "platform" for an
+    /// inherited active installation (tenant intent operations only).
+    pub scope_kind: String,
     pub slug: String,
     pub version: String,
     pub manifest_digest: String,
@@ -78,6 +90,11 @@ pub struct ArtifactInstallationInventoryItem {
     pub permission_registration: String,
     /// Decimal string avoids browser integer truncation.
     pub revision: String,
+    pub tenant_intent: Option<ArtifactTenantIntentInventory>,
+    pub capability_grant_revision: String,
+    #[schema(value_type = Option<String>, format = "uuid")]
+    pub previous_installation_id: Option<uuid::Uuid>,
+    pub rollback_prohibited: bool,
 }
 
 /// Current operator-visible state for one configured federated module registry.

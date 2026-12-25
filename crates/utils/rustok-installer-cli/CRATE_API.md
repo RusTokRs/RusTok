@@ -45,7 +45,7 @@
 
 5. **`install apply` (with `--dry-run`):**
    - Options: Same as `install plan` plus `--lock-owner`, `--lock-ttl-secs`, `--pg-admin-url`.
-   - Behavior: Executes the complete installer state machine through `rustok-installer`. Dry-run validates apply-only execution options (including lock TTL), evaluates the same preflight gate and returns the redacted report without target mutations. Its exit 0 is preview completion; inspect `passed` for admissibility. A real apply with a composed adapter returns the same report and exit 1 on preflight refusal; an unconfigured adapter still fails before target resolution.
+   - Behavior: Executes the complete installer state machine through `rustok-installer`. Dry-run validates apply-only execution options (including lock TTL), evaluates the same preflight gate and returns the redacted report without target mutations. Its exit 0 is preview completion; inspect `passed` for admissibility. A real apply with a composed adapter returns the same report and exit 1 on preflight refusal; an unconfigured adapter still fails before target resolution. After executor admission, failure returns exit 1 with a redacted `CommandOutcome` containing `code`, `requested_session_id`, `requires_recovery`, and `next_action`. The requested ID is not proof of a durable session.
 
 6. **`install update-stage`:**
    - Options: An absolute installed `--root` and a local `--database-secret-ref`.
@@ -94,11 +94,13 @@
      The activation receipt is not a normal installer session receipt.
 
 14. **`install status`:**
-   - Behavior: Reads and displays the latest durable installer session from persistence.
+   - Options: Optional `--session-id <non-nil UUID>`; no positional or unknown options.
+   - Behavior: Read exactly that session and its receipt metadata from the configured runtime database; without the option read latest. Project only typed status, identities, timestamps, attempt generation, presence flags and receipt step/outcome/checksum. Do not expose the persisted plan, lock owner, raw error or receipt diagnostics.
+   - Exit status: 0 for a collected observation or absent latest session; 1 for absent exact session (`installer_session_not_found`), unavailable query, changed session or invalid evidence. Unknown presence is null, not false. If ambient runtime initialization fails, the stock runner exits 2 with a redacted reason.
 
 ### Error Taxonomy
 - `CliCoreError::InvalidInput`: Missing required options, invalid integers, unsupported engines/environments, or invalid receipt paths.
-- `CliCoreError::CommandFailed`: Missing deployment adapter, DB connection failure, or seed/migration errors. A composed apply's static preflight rejection is a nonzero `CommandOutcome` with the redacted report.
+- `CliCoreError::CommandFailed`: Missing deployment adapter or other command failures outside the admitted install executor. A composed apply's static preflight rejection is a nonzero `CommandOutcome` with the redacted report. Executor refusals use `installer_execution_refused` with `review_preflight_and_host_preparation`; ambiguous effects use `installer_recovery_required` with `reconcile_target_before_retry`. Neither emits the raw cause or asserts cleanup.
 - `CliCoreError::UnknownCommand`: Unrecognized namespace/name dispatches.
 
 ---

@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 use rustok_cli_core::{
     CliCoreError, CliCoreResult, CommandDescriptor, CommandOutcome, CommandProvider, CommandRequest,
 };
-use rustok_runtime::RuntimeComposition;
+use rustok_runtime::{RuntimeComposition, RuntimeCompositionError};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CliExit {
@@ -381,7 +381,16 @@ where
 
     match RuntimeComposition::from_environment().await {
         Ok(runtime) => run_with_runtime(args, runtime).await,
-        Err(error) => CliExit::failure(format!("Failed to initialize CLI runtime: {error}")),
+        Err(error) => {
+            // Startup errors may carry raw connection strings, configuration
+            // values or filesystem paths. Report the typed cause, not its text.
+            let reason = match error {
+                RuntimeCompositionError::Database(_) => "configured database unavailable",
+                RuntimeCompositionError::InvalidSettings(_) => "invalid RUSTOK_SETTINGS_JSON",
+                RuntimeCompositionError::InvalidInstanceRoot(_) => "invalid RUSTOK_INSTANCE_ROOT",
+            };
+            CliExit::failure(format!("Failed to initialize CLI runtime: {reason}"))
+        }
     }
 }
 

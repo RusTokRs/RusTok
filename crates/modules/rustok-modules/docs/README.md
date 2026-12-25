@@ -757,9 +757,11 @@ correlation and previously derived effective state remain non-semantic.
 ### Tenant artifact inventory and serving approval
 
 The tenant inventory is a bounded, authorization-fenced projection of exact
-retained tenant installations, excluding uninstalled and inherited platform
-records. It exposes installation identity, manifest and payload digest,
-admission state, registration state and a decimal owner revision. A result
+retained tenant installations, excluding uninstalled or inactive platform records. Active inherited Optional
+platform installations appear with tenant intent only, not installation-scope
+write authority. It exposes exact identities, manifest and payload digest,
+admission and registration state, intent and installation CAS revisions,
+predecessor identity and grant revision for review. A result
 over the completeness bound is rejected rather than truncated. Neither
 inventory nor an active selection proves observed runtime readiness.
 
@@ -774,9 +776,11 @@ Authenticated intent, deactivation and inactive uninstall use the same
 current operator fence. A newly effective fallback or explicit enable of an
 effective provider must also pass current exact root and dependency approval
 with the execution owner's tenant-effective sandbox policy. Reducing exposure
-without selecting another provider needs no deployment approval. The current
-host adapter fails closed on platform fallback because its configuration
-approves tenant-owned releases only. Multi-replica PostgreSQL and mounted
+without selecting another provider needs no deployment approval. The host adapter denies platform fallback by default and accepts only explicit
+tenant/release opt-in with current policy and tenant-effective sandbox grants.
+That approval does not admit or mutate platform-scope installations.
+Finalization locks current direct-session/RBAC authority before convergence
+and hold release and checks the credential deadline before commit and replay. Multi-replica PostgreSQL and mounted
 runtime acceptance remain tracked in the [implementation plan](./implementation-plan.md).
 
 ### Transition-scoped rollback identity

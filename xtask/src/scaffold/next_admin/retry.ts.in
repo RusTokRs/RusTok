@@ -23,7 +23,7 @@ function refusalCode(code?: string) {
   ].includes(code ?? '');
 }
 
-function definitiveCurrentRefusal(error: unknown) {
+export function isDefinitiveRecordRefusal(error: unknown) {
   if (!(error instanceof GraphqlError)) return false;
   if (error instanceof AdminGraphqlGatewayError) return error.dispatch !== 'unknown';
   // An explicit unknown outcome is never a definitive refusal, even if
@@ -57,7 +57,7 @@ async function write<T>(
   try {
     return await attempt();
   } catch (first) {
-    if (definitiveCurrentRefusal(first)) throw first;
+    if (isDefinitiveRecordRefusal(first)) throw first;
     if (!mayRetryUnknown(first)) throw new RecordWriteOutcomeUnknown(key, first);
     try {
       return await attempt();

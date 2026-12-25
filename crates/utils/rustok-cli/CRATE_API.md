@@ -38,7 +38,9 @@ To maintain clear subsystem boundaries and prevent conflicting command routes:
 - `run_with_environment`: Initializes the ambient runtime for commands that use it.
   A selected provider can declare an explicit target in its command descriptor;
   dispatch then skips ambient runtime initialization so only the provider
-  handles target admission and connection.
+  handles target admission and connection. An ambient runtime startup
+  failure returns exit 2 and a static reason for DB unavailability, invalid
+  settings or invalid instance root; underlying error text is not rendered.
 - `run_with_args`: Defaults to lightweight runtime composition without database connectivity for help and offline operations.
 - `run_with_runtime`: Accepts an explicit `RuntimeComposition` for hermetic testing and isolated integration environments.
 - `CliExit`: Translates command outcomes into standard process exit codes (`0` for success, `2` for syntax or unknown command errors).

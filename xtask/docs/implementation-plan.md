@@ -239,8 +239,13 @@ prepared loopback host and fixture credentials; dry-run does not start or
 contact a host. Planner and browser runtime evidence are tracked separately. [Browser plan run 51834828121](https://github.com/RusTokRs/RusTok/actions/runs/51834828121)
 on `34b9dc721dbe7557881b9a6461aea13645a681f6` passed two exact xtask
 regressions, plan/refusal CLI controls and scoped formatting. Its live job
-also passed selection parity for server and Leptos Admin feature roots;
-actual startup, migration and Chromium results remain pending.
+also passed selection parity for server and Leptos Admin feature roots,
+applied the exact PostgreSQL migrations, built embedded Admin assets and the
+monolith, started the host, and completed the exact Chromium case: 1 passed,
+0 failed, 0 skipped. Disposable credentials, database and role were cleaned
+up. This is a mounted Leptos Admin authentication result for that isolated
+Core fixture, not evidence for Next.js, Storefront or installed-release
+lifecycle acceptance.
 [Module Plan 51834828152](https://github.com/RusTokRs/RusTok/actions/runs/51834828152),
 [Inventory 51834828097](https://github.com/RusTokRs/RusTok/actions/runs/51834828097),
 [Cargo Graph 51834828069](https://github.com/RusTokRs/RusTok/actions/runs/51834828069)
@@ -553,6 +558,20 @@ withdrawal and allowance revocation. The client does not append owner facts.
 An isolated emitted Next result-title mutation must fail at the real client
 assertion. This is an executable Node/GraphQL/Web-binding-helper contract
 with explicit request/policy fixtures, not full Next browser middleware.
+
+**Generated Next FBA retained-write increment.** The generated Next record
+editor now stores the exact create/title/publication intent, operation UUID,
+expected revision and desired publication state in same-tab session storage
+before dispatch. Scope keys include module, actor, tenant and record/new route,
+not credentials. An unresolved operation blocks a new write, and explicit
+retry replays the retained intent through current admission even after the
+editor is reconstructed. Initial definitive refusal can clear the journal;
+refusal of a later attempt cannot determine whether the first committed.
+Storage failure fails closed. The existing selected Next client profile
+reconstructs the emitted journal over a fixture store and replays all three
+operations against the actual remote owner, with exact receipt and Outbox
+checks. This does not claim full browser, cross-tab, durable offline or
+Leptos journal evidence. Record runtime acceptance separately.
 
 **Selected remote FBA projection transport increment.** Generate an
 external selected Distribution profile with the actual gRPC owner

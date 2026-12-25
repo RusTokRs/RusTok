@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 
 const transport = new URL('./packages/scaffold-matrix-fba-projection-api/src/transport.ts', import.meta.url);
+const journalSource = new URL('./journal.ts', transport);
 const graphql = new URL('./src/shared/api/graphql.ts', import.meta.url);
 registerHooks({
   resolve(specifier, context, nextResolve) {
@@ -13,11 +14,15 @@ registerHooks({
     if (context.parentURL === transport.href && specifier === './operations') {
       return nextResolve(new URL('./operations.ts', transport).href, context);
     }
+    if (context.parentURL === journalSource.href && specifier === './transport') {
+      return nextResolve(transport.href, context);
+    }
     return nextResolve(specifier, context);
   }
 });
 
 const client = await import(transport.href);
+const { RecordWriteJournal, RecordJournalError } = await import(journalSource.href);
 const { GraphqlError, AdminGraphqlGatewayError } = await import(graphql.href);
 const primary = process.env.RUSTOK_NEXT_PRIMARY;
 const secondary = process.env.RUSTOK_NEXT_FOREIGN;
@@ -30,6 +35,18 @@ const revoked = opts(process.env.RUSTOK_NEXT_REVOKED_TOKEN);
 const foreign = opts(process.env.RUSTOK_NEXT_FOREIGN_TOKEN, secondary);
 const revokeAfterCommit = opts(process.env.RUSTOK_NEXT_REVOKE_AFTER_TOKEN);
 const code = expected => error => error instanceof GraphqlError && error.code === expected;
+const actorId = process.env.RUSTOK_NEXT_ACTOR_ID;
+// Same storage object across reconstruction models same-tab sessionStorage,
+// not a claim that React or the browser was mounted in this Node fixture.
+const retained = new Map();
+const storage = {
+  getItem: key => retained.get(key) ?? null,
+  setItem: (key, value) => retained.set(key, value),
+  removeItem: key => retained.delete(key)
+};
+const open = (target, tenant = primary, actor = actorId) =>
+  new RecordWriteJournal(storage, actor, tenant, target);
+const unknown = error => error instanceof client.RecordWriteOutcomeUnknown;
 
 // The loopback bridge really commits before discarding the first response.
 const created = await client.createDraft({ locale: 'en', title: 'Next uncertain commit' }, admitted);
@@ -42,11 +59,24 @@ assert.deepEqual([page.total, page.page, page.perPage, page.items], [1, 1, 1, [c
 await assert.rejects(client.getRecord(created.id, 'en', foreign), code('NOT_FOUND'));
 await assert.rejects(client.createDraft({ locale: 'en', title: 'Must not commit' }, revoked), code('PERMISSION_DENIED'));
 
-const edited = await client.saveTitle(created, { locale: 'fr', title: 'Titre modifié' }, admitted);
+const editIntent = { kind:'save', id:created.id, revision:created.revision,
+  input:{locale:'fr',title:'Titre modifié'} };
+await assert.rejects(open(created.id).submit(editIntent, admitted), unknown);
+const editRestored = open(created.id);
+assert.deepEqual(editRestored.pending, editIntent);
+await assert.rejects(editRestored.submit({...editIntent, input:{locale:'fr',title:'Wrong replacement'}}, admitted), RecordJournalError);
+const edited = await editRestored.resume(admitted);
+assert.equal(open(created.id).pending, undefined);
 assert.equal(edited.title, 'Titre modifié');
 assert.equal(edited.revision, '2');
 assert.deepEqual(edited.availableLocales, ['en', 'fr']);
-const published = await client.setPublication(edited, admitted);
+const publicationIntent = {kind:'publication', id:edited.id, revision:edited.revision,
+  locale:edited.requestedLocale, published:true};
+await assert.rejects(open(edited.id).submit(publicationIntent, admitted), unknown);
+const publicationRestored = open(edited.id);
+assert.deepEqual(publicationRestored.pending, publicationIntent);
+const published = await publicationRestored.resume(admitted);
+assert.equal(open(edited.id).pending, undefined);
 assert.equal(published.published, true);
 assert.equal(published.revision, '3');
 assert.deepEqual(await client.getRecord(created.id, 'fr', admitted), published);
@@ -60,7 +90,7 @@ assert.equal(recovered.revision, '1');
 
 let unknownKey;
 await assert.rejects(
-  client.createDraft({ locale: 'en', title: 'Next commit then revoked' }, revokeAfterCommit),
+  open('new').submit({kind:'create',input:{locale:'en',title:'Next commit then revoked'}}, revokeAfterCommit),
   error => {
     assert.ok(error instanceof client.RecordWriteOutcomeUnknown);
     assert.equal(error.outcome, 'unknown');
@@ -70,6 +100,47 @@ await assert.rejects(
     return true;
   }
 );
+
+// Reconstruct after the commit and denial. New intent, foreign scope,
+// storage corruption and failures cannot silently supersede the predecessor.
+const reopened = open('new');
+assert.deepEqual(reopened.pending, {kind:'create',input:{locale:'en',title:'Next commit then revoked'}});
+assert.equal(open('new', secondary).pending, undefined);
+assert.equal(open('new', primary, crypto.randomUUID()).pending, undefined);
+await assert.rejects(reopened.resume(foreign), RecordJournalError);
+await assert.rejects(reopened.submit({kind:'create',input:{locale:'en',title:'Duplicate'}}, admitted), RecordJournalError);
+await assert.rejects(reopened.resume(revoked), unknown);
+assert.deepEqual(open('new').pending, reopened.pending);
+const reconciled = await open('new').resume(admitted);
+assert.equal(reconciled.title, 'Next commit then revoked');
+assert.equal(open('new').pending, undefined);
+assert.equal(retained.size, 0);
+
+let unavailableCalls = 0;
+const unavailableStorage = {...storage,setItem: () => { throw new Error('storage full'); }};
+const unavailable = new RecordWriteJournal(unavailableStorage, actorId, primary, 'new');
+await assert.rejects(unavailable.submit({kind:'create',input:{locale:'en',title:'blocked'}}, {
+  ...admitted, graphql:async () => { unavailableCalls++; throw new Error('unexpected dispatch'); }
+}));
+assert.equal(unavailableCalls,0);
+
+const refusal = open('new');
+await assert.rejects(refusal.submit({kind:'create',input:{locale:'en',title:'guard'}}, {
+  ...admitted, graphql:async () => { throw new GraphqlError('Denied','PERMISSION_DENIED'); }
+}), code('PERMISSION_DENIED'));
+assert.equal(open('new').pending, undefined);
+
+// A malformed success projection cannot resolve a retained owner command.
+const badReply = open('new');
+await assert.rejects(badReply.submit({kind:'create',input:{locale:'en',title:'shape guard'}}, {
+  ...admitted, graphql:async () => ({scaffoldMatrixFbaProjectionApiCreateAdminRecord:{id:crypto.randomUUID()}})
+}), unknown);
+assert.equal(open('new').pending.input.title, 'shape guard');
+retained.clear(); // isolated synthetic fixture; no owner write was dispatched.
+
+// A malformed predecessor never becomes a new operation.
+const corrupt = { ...storage, getItem: () => '{"version":1}' };
+assert.throws(() => new RecordWriteJournal(corrupt, actorId, primary, 'new'), RecordJournalError);
 
 // Pure decision guards (not owner runtime evidence): a non-retryable
 // unknown outcome stays unknown; an explicit gateway refusal never resends.
@@ -94,4 +165,4 @@ assert.equal(attempts, 1);
 
 // That first call committed. A denial of the retry is not evidence it did
 // not execute; the Rust fixture independently observes the durable receipt.
-console.log(JSON.stringify({ created, edited, published, recovered, unknownKey }));
+console.log(JSON.stringify({ created, edited, published, recovered, unknownKey, reconciled }));

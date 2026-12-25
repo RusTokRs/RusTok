@@ -76,14 +76,15 @@ Local documentation for `apps/next-admin`.
   manual retry within the mounted session/tenant scope. The write shares the
   workspace lease through reconciliation; previous-scope replies cannot
   publish. This is admission, never a platform candidate or activation.
-- The Marketplace installation inventory consumes the same tenant-only
-  GraphQL projection and governed transition command. Owner admission status
-  is not node readiness. The UI reviews exact installation/revision, reason
-  and observation window, refuses stale inventory and unsafe integer
-  conversion, freezes the UUID on explicit confirmation, and holds the
-  shared write lease through reconciliation. Unknown responses retry the
-  exact command; previous session/tenant responses are suppressed. A
-  transition receipt is not a deployment-success indicator.
+- The Marketplace installation inventory consumes the same owner projection
+  and protected commands as Leptos. Tenant-owned installations support
+  reviewed governed activation, tenant enable/disable, deactivation, inactive
+  uninstall and exact direct-predecessor rollback. Inherited active Optional
+  platform rows permit tenant intent only; the exact intent CAS and installation
+  revisions are distinct. The shared write lease covers reconciliation;
+  stale read generations and prior session/tenant responses cannot publish or
+  confirm an altered review. Uncertain operations retain their original UUID
+  and reviewed request; owner receipts are not actual runtime availability.
 - the host module operator page reads `marketplaceRegistryFreshness` through
   `src/shared/api/modules.ts` and renders the same minimized operator evidence
   as Leptos; it does not read aggregate readiness or registry endpoints;

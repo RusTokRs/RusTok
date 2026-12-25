@@ -75,6 +75,10 @@ struct ApprovedReleasePolicy {
     manifest_digest: String,
     payload_digest: String,
     capability_grant_revision: u64,
+    /// Explicit tenant-effect approval of an already-admitted platform
+    /// fallback. Never grants authority to admit or activate platform scope.
+    #[serde(default)]
+    allow_platform_fallback: bool,
     grants: Vec<CapabilityGrant>,
     limits: SandboxLimits,
 }
@@ -408,7 +412,11 @@ impl ArtifactServingPolicy for TenantDeploymentServingPolicy {
                 &artifact.release.version,
             )
             .map_err(|_| ModuleInstallationError::ServingPolicyDenied)?;
-        if !matches!(&artifact.scope, ModuleInstallationScope::Tenant { tenant_id } if *tenant_id == self.tenant_id)
+        let scope_approved = match &artifact.scope {
+            ModuleInstallationScope::Tenant { tenant_id } => *tenant_id == self.tenant_id,
+            ModuleInstallationScope::Platform => release.allow_platform_fallback,
+        };
+        if !scope_approved
             || reserved_native_slug(&artifact.release.slug)
             || artifact.descriptor.module_kind != rustok_modules::ArtifactModuleKind::Optional
             || artifact.descriptor.payload_kind
@@ -739,12 +747,29 @@ mod tests {
             serving.authorize_selection(&artifact, &stale, &allowed),
             Err(ModuleInstallationError::ServingPolicyDenied)
         ));
-        // This deployment configuration approves only tenant-owned releases.
-        // A legacy platform fallback is not implicit tenant serving authority.
+        // Existing tenant-only deployment configuration is default-deny for
+        // a platform fallback; opt-in must match this exact release and tenant.
         let mut wrong_artifact = artifact.clone();
         wrong_artifact.scope = ModuleInstallationScope::Platform;
         assert!(matches!(
             serving.authorize_selection(&wrong_artifact, &evidence, &allowed),
+            Err(ModuleInstallationError::ServingPolicyDenied)
+        ));
+        let mut fallback_policy = artifact_initial_admission_policy(tenant);
+        fallback_policy["releases"][0]["allow_platform_fallback"] = serde_json::json!(true);
+        let fallback_serving = TenantDeploymentServingPolicy {
+            tenant_id: tenant,
+            policy: Arc::new(InitialAdmissionPolicy::parse(&fallback_policy.to_string()).unwrap()),
+        };
+        assert!(
+            fallback_serving
+                .authorize_selection(&wrong_artifact, &evidence, &allowed)
+                .is_ok()
+        );
+        let mut stale_fallback = wrong_artifact.clone();
+        stale_fallback.capability_grant_revision = 6;
+        assert!(matches!(
+            fallback_serving.authorize_selection(&stale_fallback, &evidence, &allowed),
             Err(ModuleInstallationError::ServingPolicyDenied)
         ));
         wrong_artifact = artifact.clone();

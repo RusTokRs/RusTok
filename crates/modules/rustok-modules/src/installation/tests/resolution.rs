@@ -2302,7 +2302,7 @@ impl crate::ArtifactTenantOperatorAuthorizer for InitialAdmissionTestAuthorizer 
     ) -> Result<(), ModuleInstallationError> {
         let row = tx
             .query_one_raw(Statement::from_string(
-                DbBackend::Sqlite,
+                tx.get_database_backend(),
                 "SELECT COUNT(*) AS count FROM module_artifact_admissions",
             ))
             .await
@@ -2511,6 +2511,20 @@ async fn artifact_serving_policy_authorizes_root_dependencies_and_terminal_repla
     assert!(inventory.iter().any(|item| item.installation_id == root_id
         && item.status == "admitted"
         && item.revision == "1"));
+    let root_row = inventory
+        .iter()
+        .find(|item| item.installation_id == root_id)
+        .unwrap();
+    let intent = root_row.tenant_intent.as_ref().unwrap();
+    assert!(intent.enabled);
+    assert_eq!(intent.revision, "0");
+    assert_eq!(intent.expected_revision, "1");
+    assert_eq!(
+        root_row.capability_grant_revision,
+        trust_policy().capability_grant_revision.to_string()
+    );
+    assert_eq!(root_row.previous_installation_id, None);
+    assert!(!root_row.rollback_prohibited);
     assert!(
         inventory
             .iter()
@@ -2633,6 +2647,28 @@ async fn artifact_serving_policy_rechecks_retained_rollback_target() {
         .unwrap()
         .installation_id;
     activate_reviewed_fixture(&owner, new_id, scope.clone(), 1).await;
+    let inventory = owner
+        .authorized_artifact_serving(serving_authority(None, false, false))
+        .tenant_artifact_inventory(tenant, &lifecycle_context(Some(tenant)))
+        .await
+        .unwrap();
+    let source = inventory
+        .iter()
+        .find(|item| item.installation_id == new_id)
+        .unwrap();
+    let target = inventory
+        .iter()
+        .find(|item| item.installation_id == old_id)
+        .unwrap();
+    assert_eq!(
+        source.previous_installation_id,
+        Some(target.installation_id)
+    );
+    assert_eq!(target.status, "inactive");
+    assert_eq!(
+        target.capability_grant_revision,
+        trust_policy().capability_grant_revision.to_string()
+    );
     let rollback = ArtifactRollbackRequest {
         installation_id: new_id,
         scope,
@@ -2691,6 +2727,25 @@ async fn artifact_tenant_intent_and_removal_require_current_operator_and_fallbac
     )
     .await;
     activate_reviewed_fixture(&owner, shadow, tenant.clone(), 1).await;
+
+    let inventory = owner
+        .authorized_artifact_serving(serving_authority(None, false, false))
+        .tenant_artifact_inventory(tenant_id, &lifecycle_context(Some(tenant_id)))
+        .await
+        .unwrap();
+    let inherited = inventory
+        .iter()
+        .find(|item| item.installation_id == fallback)
+        .unwrap();
+    assert_eq!(inherited.scope_kind, "platform");
+    assert!(inherited.tenant_intent.as_ref().unwrap().enabled);
+    assert_eq!(inherited.previous_installation_id, None);
+    assert!(inherited.rollback_prohibited);
+    let tenant_row = inventory
+        .iter()
+        .find(|item| item.installation_id == shadow)
+        .unwrap();
+    assert_eq!(tenant_row.scope_kind, "tenant");
 
     let no_policy = || crate::ArtifactServingAuthorization {
         operator: Arc::new(InitialAdmissionTestAuthorizer::default()),
@@ -2925,4 +2980,175 @@ async fn artifact_tenant_intent_and_removal_require_current_operator_and_fallbac
             .await,
         Err(ModuleInstallationError::OperatorAuthorizationDenied)
     ));
+}
+
+#[tokio::test]
+async fn artifact_operator_finalize_checks_current_authority_and_replay() {
+    let (db, owner, tenant) = dependency_review_fixture().await;
+    let scope = ModuleInstallationScope::Tenant { tenant_id: tenant };
+    let id = admit_selection_fixture(
+        &owner,
+        dependency_review_package("finalize_approval", 'a', &[]),
+        scope.clone(),
+    )
+    .await;
+    activate_reviewed_fixture(&owner, id, scope, 1).await;
+    let operation_id = Uuid::new_v4();
+    let now = chrono::Utc::now();
+    let checkpoint = crate::ModuleTransitionCheckpoint {
+        operation_id,
+        revision: 1,
+        module_slug: "finalize_approval".into(),
+        tenant_id: Some(tenant),
+        predecessor_digest: None,
+        candidate_digest: format!("sha256:{}", "a".repeat(64)),
+        state: crate::ModuleTransitionState::Observing {
+            timeout_at: now + chrono::Duration::minutes(5),
+        },
+        security_epoch: crate::GlobalSecurityEpoch::INITIAL,
+        fences: crate::ConflictFenceSet::new(Vec::new()),
+        recovery_attempt_count: 0,
+        created_at: now,
+        updated_at: now,
+    };
+    TransitionCheckpointStore::save_checkpoint_for_test(&db, &checkpoint)
+        .await
+        .unwrap();
+    let command = crate::ModuleTransitionFinalizeCommand {
+        operation_id,
+        expected_revision: 1,
+        context: lifecycle_context(Some(tenant)),
+        actor_can_manage_modules: true,
+    };
+    for auth in [
+        serving_authority(None, true, false),
+        serving_authority(None, false, true),
+    ] {
+        assert!(matches!(
+            owner
+                .authorized_artifact_transitions(auth)
+                .finalize(command.clone())
+                .await,
+            Err(crate::ModuleTransitionServiceError::AuthorizationDenied)
+        ));
+        assert_eq!(
+            owner
+                .transitions()
+                .checkpoint(operation_id, Some(tenant))
+                .await
+                .unwrap()
+                .unwrap(),
+            checkpoint
+        );
+    }
+    let no_policy = || crate::ArtifactServingAuthorization {
+        operator: Arc::new(InitialAdmissionTestAuthorizer::default()),
+        policy: None,
+    };
+    let receipt = owner
+        .authorized_artifact_transitions(no_policy())
+        .finalize(command.clone())
+        .await
+        .unwrap();
+    assert!(receipt.created);
+    assert_eq!(receipt.checkpoint.revision, 2);
+    let replay = owner
+        .authorized_artifact_transitions(no_policy())
+        .finalize(command.clone())
+        .await
+        .unwrap();
+    assert!(!replay.created);
+    assert_eq!(receipt.checkpoint, replay.checkpoint);
+    assert!(matches!(
+        owner
+            .authorized_artifact_transitions(serving_authority(None, true, false))
+            .finalize(command)
+            .await,
+        Err(crate::ModuleTransitionServiceError::AuthorizationDenied)
+    ));
+}
+
+/// Two independent connections to a disposable database exercise the real
+/// installation owner, with explicit registry/verifier/policy test ports.
+#[tokio::test]
+#[ignore = "requires disposable RUSTOK_MODULES_TEST_DATABASE_URL with CREATE DATABASE privileges"]
+async fn postgres_artifact_replica_review_confirmation_replay_and_rollback() {
+    use rustok_test_utils::{
+        postgres_fixture::with_postgres_database, unique_postgres_database_name,
+    };
+    let admin_url = std::env::var("RUSTOK_MODULES_TEST_DATABASE_URL").unwrap();
+    let name = unique_postgres_database_name("artifact_operator_replica");
+    with_postgres_database(&admin_url, &name, |fixture| async move {
+        let db = fixture.connection();
+        db.execute_unprepared("CREATE TABLE tenants (id UUID PRIMARY KEY NOT NULL); CREATE VIEW tenant_identity_keys AS SELECT id FROM tenants; CREATE TABLE platform_state (id TEXT PRIMARY KEY, revision BIGINT NOT NULL, manifest_json JSONB NOT NULL, manifest_hash TEXT NOT NULL, updated_by TEXT, created_at TIMESTAMPTZ NOT NULL, updated_at TIMESTAMPTZ NOT NULL)").await?;
+        rustok_outbox::SysEventsMigration.up(&SchemaManager::new(&db)).await?;
+        crate::ModuleControlPlane::new(db.clone()).composition()
+            .ensure_active_snapshot(&json!({"modules":{"native_reserved":{}}}), "replica-fixture").await.unwrap();
+        // PostgreSQL migrations are transaction-bound just as in the host
+        // migrator; several schema guards deliberately use LOCK TABLE.
+        for migration in crate::ModulesModule.migrations() {
+            let transaction = db.begin().await?;
+            migration.up(&SchemaManager::new(&transaction)).await.unwrap_or_else(|error| panic!("migration {}: {error}", migration.name()));
+            transaction.commit().await?;
+        }
+        let tenant_id = Uuid::new_v4();
+        db.execute_raw(Statement::from_sql_and_values(DbBackend::Postgres, "INSERT INTO tenants (id) VALUES ($1)", vec![tenant_id.into()])).await?;
+        let a = crate::ModuleControlPlane::new(fixture.connect().await?);
+        let b = crate::ModuleControlPlane::new(fixture.connect().await?);
+        let tenant = ModuleInstallationScope::Tenant { tenant_id };
+        let package = dependency_review_package("replica_approval", 'a', &[]);
+        let command = reviewed_admission_command(&a, &package, tenant.clone()).await;
+        let receipt_request = crate::ArtifactAdmissionReceiptRequest {
+            scope: tenant.clone(),
+            context: command.context.clone(),
+            slug: package.descriptor.slug.clone(),
+            version: package.descriptor.version.clone(),
+            request_digest: command.request_digest().unwrap(),
+        };
+        let installer = |owner: &crate::ModuleControlPlane| owner.authorized_artifact_installer(
+            FixtureRegistry(package.clone()), InMemoryArtifactBlobStore::default(),
+            trust_verifier(), trust_policy(), AllowArtifactPermissionRegistrar,
+            Arc::new(InitialAdmissionTestAuthorizer::default())
+        );
+        let left = installer(&a);
+        let right = installer(&b);
+        let (first, second) = tokio::time::timeout(std::time::Duration::from_secs(20), async {
+            tokio::join!(left.admit(command.clone()), right.admit(command.clone()))
+        }).await.expect("replicas finish without lock inversion");
+        let first = first.unwrap();
+        let second = second.unwrap();
+        assert_eq!(first.installation_id, second.installation_id);
+        assert_ne!(first.created, second.created);
+        let replay = b.replay_published_artifact_admission(receipt_request,
+            AllowArtifactPermissionRegistrar, Arc::new(InitialAdmissionTestAuthorizer::default()))
+            .await.unwrap().unwrap();
+        assert_eq!(replay.installation_id, first.installation_id);
+        assert!(!replay.created);
+        let counts = db.query_one_raw(Statement::from_string(DbBackend::Postgres,
+            "SELECT (SELECT COUNT(*) FROM module_artifact_admissions) AS admitted, (SELECT COUNT(*) FROM module_artifact_admission_commands) AS receipts, (SELECT COUNT(*) FROM sys_events WHERE event_type = 'module.artifact.admitted') AS events, (SELECT COUNT(*) FROM module_artifact_admissions WHERE status = 'active') AS active"
+        )).await?.unwrap();
+        for field in ["admitted","receipts","events"] { assert_eq!(counts.try_get::<i64>("",field)?,1); }
+        assert_eq!(counts.try_get::<i64>("","active")?,0);
+        let activate = ArtifactActivationRequest { installation_id: first.installation_id, scope: tenant.clone(), expected_revision: 1, context: lifecycle_context(Some(tenant_id)), reason: "activate exact verified candidate".into() };
+        let selected = b.authorized_artifact_serving(serving_authority(None,false,false)).activate_artifact(activate.clone()).await.unwrap();
+        assert_eq!(a.authorized_artifact_serving(serving_authority(None,false,false)).activate_artifact(activate).await.unwrap(), selected);
+        let mut next = dependency_review_package("replica_approval", 'b', &[]);
+        next.descriptor.version = "2.0.0".into();
+        let update = reviewed_admission_command(&a, &next, tenant.clone()).await;
+        let new = b.authorized_artifact_installer(FixtureRegistry(next), InMemoryArtifactBlobStore::default(), trust_verifier(), trust_policy(), AllowArtifactPermissionRegistrar, Arc::new(InitialAdmissionTestAuthorizer::default())).admit(update).await.unwrap();
+        a.authorized_artifact_serving(serving_authority(None,false,false)).activate_artifact(ArtifactActivationRequest {
+            installation_id: new.installation_id, scope: tenant.clone(), expected_revision: 1,
+            context: lifecycle_context(Some(tenant_id)), reason: "activate exact upgrade".into(),
+        }).await.unwrap();
+        let rollback = ArtifactRollbackRequest { installation_id: new.installation_id, scope: tenant, expected_revision: 2,
+            context: lifecycle_context(Some(tenant_id)), reason: "restore retained predecessor".into(), target_capability_grant_revision: trust_policy().capability_grant_revision };
+        assert!(matches!(b.authorized_artifact_serving(serving_authority(Some("replica_approval"),false,false)).rollback_artifact(rollback.clone()).await, Err(ModuleInstallationError::ServingPolicyDenied)));
+        let restored = b.authorized_artifact_serving(serving_authority(None,false,false)).rollback_artifact(rollback.clone()).await.unwrap();
+        assert_eq!(restored.target_installation_id, first.installation_id);
+        assert_eq!(a.authorized_artifact_serving(serving_authority(None,false,false)).rollback_artifact(rollback).await.unwrap(), restored);
+        let inventory = a.authorized_artifact_serving(serving_authority(None,false,false)).tenant_artifact_inventory(tenant_id, &lifecycle_context(Some(tenant_id))).await.unwrap();
+        assert_eq!(inventory.iter().filter(|item| item.status == "active").count(),1);
+        assert!(inventory.iter().any(|item| item.installation_id == first.installation_id && item.status == "active"));
+        Ok::<(), sea_orm::DbErr>(())
+    }).await.unwrap();
 }

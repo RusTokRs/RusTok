@@ -59,7 +59,7 @@ export function getRecord(id: string, locale: string, opts: GqlOpts) {
   );
 }
 
-export function createDraft(input: RecordCopy, opts: GqlOpts) {
+export function createDraft(input: RecordCopy, opts: GqlOpts__ADMIN_KEY_PARAM__) {
   return __ADMIN_WRITE_REQUEST__<RecordView>(
     CREATE,
     '__MODULE_FIELD__CreateAdminRecord',
@@ -69,9 +69,9 @@ export function createDraft(input: RecordCopy, opts: GqlOpts) {
 }
 
 export function saveTitle(
-  record: RecordView,
+  record: Pick<RecordView, 'id' | 'revision'>,
   input: RecordCopy,
-  opts: GqlOpts
+  opts: GqlOpts__ADMIN_KEY_PARAM__
 ) {
   return __ADMIN_WRITE_REQUEST__<RecordView>(
     SAVE,
@@ -81,7 +81,7 @@ export function saveTitle(
   );
 }
 
-export function setPublication(record: RecordView, opts: GqlOpts) {
+export function setPublication(record: Pick<RecordView, 'id' | 'revision' | 'published' | 'requestedLocale'>, opts: GqlOpts__ADMIN_KEY_PARAM__) {
   return __ADMIN_WRITE_REQUEST__<RecordView>(
     PUBLISH,
     '__MODULE_FIELD__SetAdminRecordPublication',

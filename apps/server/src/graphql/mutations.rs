@@ -1956,8 +1956,9 @@ impl RootMutation {
                 "Transition finalization requires non-nil operation and idempotency identities plus a positive expected revision",
             ));
         }
+        let authority = serving_authorization(ctx, &auth, tenant.id).await?;
         let receipt = artifact_lifecycle_control_plane(ctx)?
-            .transitions()
+            .authorized_artifact_transitions(authority)
             .finalize(rustok_modules::ModuleTransitionFinalizeCommand {
                 operation_id,
                 expected_revision: u64::try_from(expected_revision).map_err(|_| {

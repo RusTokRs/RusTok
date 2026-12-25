@@ -54,7 +54,7 @@ pub(super) fn preview(offline: bool, postgres: bool) -> Value {
         "external_services":[format!("two exclusively created PostgreSQL databases via {GENERATED_POSTGRES_URL}"),"generated gRPC service, loopback GraphQL fixture bridge, Node 24+ with npm"],
         "node_install": {"command":npm,"roots":ROOT_DEPS,"lock":"exact mandatory closure from apps/next-admin/package-lock.json; no UI host or optional peer packages"},
         "providers":["unmodified generated Next Admin transport and actual host Apollo graphqlRequest", "selected Distribution remote owner gateway", "explicit injected request and delegation authority at loopback bridge"],
-        "replay":"first commit response discarded by bridge; verify exact UUID on actual retry, revoked authorization denies retry after commit",
+        "replay":"commit responses discarded by bridge; exact UUID and payload on automatic retry and same-tab journal reconstruction for create/edit/publication; denied resumed create retains original operation until authorized replay",
         "lock_resolution_graph":preview_cargo(offline,"tree",&port_api::external_graph(manifest)[1..]),
         "feature_graph":preview_cargo(offline,"tree",&shared::features_args(manifest)),
         "positive":command,

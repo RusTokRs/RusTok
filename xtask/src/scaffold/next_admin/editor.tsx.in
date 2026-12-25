@@ -4,7 +4,7 @@ import type { MessageKey } from '../messages';
 
 import { useLocale, useTranslations } from '@rustok/next-fluent/client';
 import Link from 'next/link';
-import { useRef, useState } from 'react';
+import { __JOURNAL_EFFECT__useRef, useState } from 'react';
 
 import { Alert, AlertDescription } from '@/shared/ui/shadcn/alert';
 import { Button, buttonVariants } from '@/shared/ui/shadcn/button';
@@ -13,12 +13,10 @@ import { Label } from '@/shared/ui/shadcn/label';
 import { useDashboardSessionScope } from '@/shared/hooks/use-dashboard-session-scope';
 import { targetTitle, type RecordView } from '../model';
 import {
-  createDraft,
-  errorCode,
+__JOURNAL_CREATE_IMPORT__  errorCode,
   getRecord,
-  saveTitle,
-  setPublication
-} from '../transport';
+__JOURNAL_WRITE_IMPORT__} from '../transport';
+__JOURNAL_IMPORT__
 
 export function RecordEditor({
   initial,
@@ -45,10 +43,12 @@ export function RecordEditor({
   const pending = useRef(false);
   const dirty = title !== (record ? targetTitle(record) : '');
 
-  async function perform(kind: 'load' | 'reload' | 'save' | 'publication') {
+__JOURNAL_STATE__
+  async function perform(kind: 'load' | 'reload' | 'save' | 'publication'__JOURNAL_RETRY_KIND__) {
     if (!requestScope || pending.current) return;
+__JOURNAL_GUARD__
     if (reloadRequired && (kind === 'save' || kind === 'publication')) return;
-    const write = kind === 'save' || kind === 'publication';
+    const write = kind === 'save' || kind === 'publication'__JOURNAL_RETRY_WRITE__;
     const opts = {
       expectedSessionId: requestScope.sessionId,
       tenantSlug: requestScope.tenantSlug,
@@ -75,6 +75,7 @@ export function RecordEditor({
     try {
       let next: RecordView;
       switch (kind) {
+__JOURNAL_RETRY_CASE__
         case 'load':
         case 'reload':
           if (!record) return;
@@ -86,16 +87,14 @@ export function RecordEditor({
           break;
         case 'publication':
           if (!record) return;
-          next = await setPublication(record, opts);
+__JOURNAL_PUBLICATION__
           break;
         case 'save': {
           const copy = {
             locale: record?.requestedLocale ?? target,
             title: title.trim()
           };
-          next = record
-            ? await saveTitle(record, copy, opts)
-            : await createDraft(copy, opts);
+__JOURNAL_SAVE__
           break;
         }
       }
@@ -109,6 +108,7 @@ export function RecordEditor({
         onChanged();
       }
     } catch (error) {
+__JOURNAL_ERROR__
       switch (errorCode(error)) {
         case 'UNAUTHENTICATED':
         case 'UNAUTHORIZED':
@@ -131,6 +131,7 @@ export function RecordEditor({
           if (write) setReloadRequired(true);
       }
     } finally {
+__JOURNAL_SETTLED__
       pending.current = false;
       setBusy(false);
     }
@@ -183,6 +184,7 @@ export function RecordEditor({
           <AlertDescription>{t(issue)}</AlertDescription>
         </Alert>
       )}
+__JOURNAL_STATUS__
       {saved && <p role='status'>{t('record-saved')}</p>}
       <form
         className='space-y-3'
@@ -198,14 +200,14 @@ export function RecordEditor({
           id='record-language'
           value={language}
           onChange={(event) => setLanguage(event.target.value)}
-          disabled={busy}
+          disabled={busy__JOURNAL_DISABLED__}
         />
         {record && (
           <div className='flex flex-wrap gap-2'>
             <Button
               variant='outline'
               type='button'
-              disabled={busy || dirty}
+              disabled={busy || dirty__JOURNAL_DISABLED__}
               onClick={() => void perform('load')}
             >
               {t('record-open-locale')}
@@ -213,7 +215,7 @@ export function RecordEditor({
             <Button
               variant='outline'
               type='button'
-              disabled={busy}
+              disabled={busy__JOURNAL_DISABLED__}
               onClick={() => void perform('reload')}
             >
               {t(dirty ? 'record-discard-reload' : 'record-reload')}
@@ -225,17 +227,17 @@ export function RecordEditor({
           id='record-title'
           value={title}
           onChange={(event) => setTitle(event.target.value)}
-          disabled={busy}
+          disabled={busy__JOURNAL_DISABLED__}
         />
         <div className='flex gap-2'>
-          <Button type='submit' disabled={busy || reloadRequired}>
+          <Button type='submit' disabled={busy || reloadRequired__JOURNAL_DISABLED__}>
             {t(record ? 'record-save' : 'record-create')}
           </Button>
           {record && (
             <Button
               type='button'
               variant='outline'
-              disabled={busy || dirty || reloadRequired}
+              disabled={busy || dirty || reloadRequired__JOURNAL_DISABLED__}
               onClick={() => void perform('publication')}
             >
               {t(record.published ? 'record-withdraw' : 'record-publish')}
