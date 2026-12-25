@@ -6180,6 +6180,30 @@ compilation. Automatic workspace Rust Formatting and Repository Ruleset
 Contract were cancelled. No full package/workspace tests, Clippy, local
 build or external analyzer was manually initiated.
 
+### D09: aggregate contiguous text report finding groups — 2026-12-25
+
+Input main `83ea9e145284164e27eb05469a09aa5d46266101`.
+Text report aggregation previously looked up the same group map entry
+for every finding. Aggregate contiguous runs of the complete group key,
+count every occurrence, and append only enough examples to fill the
+existing display limit. Interleaved groups retain original example
+order, distinct pattern/severity/rule names, exact counts and omission
+messages. No measured RSS or throughput improvement is claimed.
+
+**Verification:** [Doctor Focused Tests run 51825019296](https://github.com/RusTokRs/RusTok/actions/runs/51825019296)
+(job 160220480995) on `63d7b200fd73c2d7231ca5dccb3941b67f073f88`
+passed Doctor formatting and exactly three tests with zero failures:
+`report::tests::text_groups_retain_only_displayed_examples_and_exact_counts`,
+`report::tests::markdown_index_preserves_group_order_and_original_tied_rows`,
+and `report_groups_do_not_mislabel_mixed_severity_for_one_pattern`.
+The extended control covers interleaved complete keys, partial and zero
+example limits, exact counts and source order. Markdown and mixed severity
+controls pass. Test commands took about 19 seconds including compilation.
+Repository Ruleset Contract passed; automatic workspace Rust Formatting
+was still running at verification. Concurrent owner changes were retained.
+No full package/workspace tests, Clippy, local build or external analyzer
+was manually initiated.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.
