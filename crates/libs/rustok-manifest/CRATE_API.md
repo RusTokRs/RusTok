@@ -33,6 +33,8 @@ Transitive Cargo dependency feature unification and runtime admission remain sep
 - `validate_module_package_manifest` — validate package specification compliance.
 - `is_valid_module_slug`, `is_valid_ui_classification`, `is_valid_ownership`, `is_valid_trust_level` — primitive validators.
 - `compute_modules_manifest_hash` (feature `snapshot-hash`) — deterministic SHA-256 hash of resolved configuration.
+- `native_build::unsupported_native_membership_changes` — sorted exact
+  symmetric membership delta restricted to unsupported live transitions.
 
 ## Contract invariants
 

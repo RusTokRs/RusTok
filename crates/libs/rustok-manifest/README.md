@@ -25,6 +25,10 @@ It provides one canonical source of truth for both build-time tooling (`apps/ser
 - `validate_modules_manifest`: Ensure platform composition invariants hold.
 - `validate_module_package_manifest`: Ensure scoped module contracts hold.
 - `compute_modules_manifest_hash`: Generate deterministic state hash.
+- `native_build::unsupported_native_membership_changes`: Identify unsupported
+  additions and removals in the exact live candidate membership delta.
+  Retained modules are not new admissions; initial installer selection and
+  Cargo feature representability are separate checks.
 - `rustok-release-composition`: Read-only build tool that validates a release
   snapshot and prints the explicit native server or Leptos hydration feature
   list for the embedded release builders. Backend-only Tax has no frontend
