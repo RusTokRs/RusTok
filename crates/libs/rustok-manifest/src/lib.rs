@@ -19,6 +19,7 @@
 //! - **Snapshot Integrity**: [`compute_modules_manifest_hash`] computes deterministic SHA-256
 //!   hashes of resolved module configurations under the `snapshot-hash` feature.
 
+pub mod deployment;
 pub mod error;
 pub mod native_build;
 pub mod snapshot;

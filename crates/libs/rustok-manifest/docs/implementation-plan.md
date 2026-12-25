@@ -28,6 +28,13 @@ passed 8/8 tests and `manifest_tests` passed 11/11. The library passed
   paths check package metadata and version ranges before build dispatch,
   including edited input that bypasses preview. Reuse
   [`parse_package_corequisites`](../src/lib.rs). Avoid reverse dependency cycles.
+  The release selector now reads the package evidence from its source
+  checkout rather than the reviewed snapshot's temporary directory. The
+  [pure deployment validator](../src/deployment.rs) checks selected package
+  identity, exact pins, ordinary dependencies and co-requisite version
+  ranges independently of tenant defaults. The [focused CI](../../../../.github/workflows/native-release-package-admission.yml)
+  exercises the actual release admission helper. Worker and host admission
+  paths, including exact CAS source evidence, remain open.
 - [ ] Use [all shipped inputs](../../../../docs/modules/module-presets-plan.md#module-interaction-review)
   to compare server, worker and client selection. Check omitted and extra
   transitive runtime features. Cover standalone Admin with Automation and
