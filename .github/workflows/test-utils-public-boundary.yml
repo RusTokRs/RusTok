@@ -56,6 +56,11 @@ jobs:
           rustfmt --edition 2024 --check crates/utils/rustok-test-utils/tests/external/*.rs
           python3 -m unittest discover -s scripts/tests -p test_fba_contract_inventory.py
           python3 scripts/architecture_dependency_guard.py
+          # Guard the removed module-schema fixture at its former boundary.
+          if grep -REn 'seed_sqlite_field_generation_fixture|FIELD_DEFINITION_CACHE_GENERATION_TABLE|flex_field_definition_cache_generation' crates/utils/rustok-test-utils/src; then
+            echo "::error::public SDK must not install a concrete owner schema"
+            exit 1
+          fi
           cargo tree --locked -p rustok-test-utils --all-features -e normal,build --prefix none > "$RUNNER_TEMP/test-utils-dependency-tree.txt"
           if grep -E '^rustok-(outbox|outbox-storage|iggy|iggy-connector) v' "$RUNNER_TEMP/test-utils-dependency-tree.txt"; then
             echo "::error::public utility activated a concrete runtime adapter"
@@ -167,6 +172,7 @@ jobs:
           grep -F 'test migration_failure_diagnostics_are_redacted_but_driver_error_is_available ... ok' "$RUNNER_TEMP/public-contracts.log"
           grep -F 'test cancelled_and_panicking_rollback_callbacks_leave_the_schema_reusable ... ok' "$RUNNER_TEMP/public-contracts.log"
           grep -F 'test fallible_rollback_preserves_callback_rejection_and_reports_failed_begin ... ok' "$RUNNER_TEMP/public-contracts.log"
+          grep -F 'test plain_database_fixture_has_no_preinstalled_owner_schema ... ok' "$RUNNER_TEMP/public-contracts.log"
           grep -F 'test duplicate_json_members_cannot_be_collapsed_into_a_successful_assertion ... ok' "$RUNNER_TEMP/public-contracts.log"
           grep -F 'test absence_does_not_hide_malformed_array_indices_or_wrong_container_types ... ok' "$RUNNER_TEMP/public-contracts.log"
           grep -F 'test media_type_rejects_ambiguous_and_malformed_headers ... ok' "$RUNNER_TEMP/public-contracts.log"

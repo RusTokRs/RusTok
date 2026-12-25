@@ -2238,7 +2238,7 @@ for their own external completion evidence.
   RSA-2048 modulus size, rejects public SPKI/truncated DER as private input,
   and external JOSE invalid key format, public-only signing, modified
   signature and disallowed algorithm. No crypto/owner dependency added.
-- [ ] Verify exact added Translation and RSA cases in default/opt-in and
+- [x] Verify exact added Translation and RSA cases in default/opt-in and
   independent Cargo profiles plus selected real owner cases through scoped
   Actions. No workspace or full-host suite.
 
@@ -2256,10 +2256,77 @@ No production key storage/zeroization promise. Locked AWS-LC and
 jsonwebtoken crate source checksums verified for test APIs/error kinds.
 No dependency changes or local Rust tests.
 
-### Further slices (not yet claimed)
-- [ ] Reconcile public docs and actual exports, and publish exact CI evidence
-  per checked profile and all remaining limitations. Expand facilities only
-  when an owner-neutral missing capability has a demonstrated consumer need.
+The [Slice E public run 51800881478](https://github.com/RusTokRs/RusTok/actions/runs/51800881478)
+on `96456e94363fa681930d1bf64b44ce6d68100b4c` passed **186 Rust
+invocations**, zero failed or ignored, including thirteen workspace and
+thirteen independent Translation checks, two key-material and two external
+JWT checks, six separately resolved profiles, seven Python cases, and
+all-feature Clippy. The [selected Translation owner run 51800881437](https://github.com/RusTokRs/RusTok/actions/runs/51800881437)
+passed **3/3** exact cases on real job-local PostgreSQL: Taxonomy and Pages
+commit-order evidence and the Region registered-provider multi-replica
+scenario (including text bounds and exact progress after operational
+no-op). Each ran one test, zero failed or ignored. The [RSA/Auth run
+51800881444](https://github.com/RusTokRs/RusTok/actions/runs/51800881444)
+passed **6/6** exact cases (shared generic material, independent document,
+Auth private purpose composition, key reuse and rotation); zero failed or
+ignored. [Formatting](https://github.com/RusTokRs/RusTok/actions/runs/51800881472),
+[workflow quality](https://github.com/RusTokRs/RusTok/actions/runs/51800881433)
+and [ruleset](https://github.com/RusTokRs/RusTok/actions/runs/51800881406)
+passed. Slice E is closed for the tested opt-in contracts.
+
+### Final public boundary reconciliation
+
+- [x] Reconcile README, module documentation and CRATE_API with actual exports,
+  feature selections, typed fallible DB helpers, HTTP/GraphQL representation,
+  bounded lifecycle, in-memory recorder/typed calls, RSA and exact Translation
+  expectations. Keep the historical evidence labeled by actual revisions.
+- [x] Audit concrete schema dependencies in public source. Remove the remaining
+  detached SQLite field-generation schema helper from `db` and move its exact
+  owner-local setup to the only repository consumer's Payment/Order test
+  support, alongside its other schema composition. Add a generic blank-schema
+  regression and a public CI source guard against the retired owner helper.
+  No concrete native schema fixture, module/runtime dependency or owner key
+  purpose remains in the public utility.
+- [ ] Verify the final boundary cleanup through exact public, disposable
+  PostgreSQL and selected Payment owner Actions. Record the final revision
+  and precise invocation counts (not distinct test counts).
+
+Final reconciliation base `9a6f80fbae72315ae8f9381ec6551388d2dc73ec`,
+refreshed `16694f696603f21470e24c9016e59cfc141d46af` with no overlapping
+paths. Pinned scoped rustfmt, locked no-deps Cargo metadata, seven Python
+architecture regressions, dependency and staged remediation gates,
+workflow YAML/Bash syntax, documentation-relative link destinations,
+public source scan and diff checks passed. No local Rust tests executed.
+No new dependencies or module production code were added.
+
+#### Scoped verification and deliberate limits
+
+| Scope | Verified code revision | Evidence |
+| --- | --- | --- |
+| Public SDK and independent consumer profiles, direct/default/strict/optional feature graph, redaction, error and concurrency contracts | `96456e94363fa681930d1bf64b44ce6d68100b4c` | [186 pass, 0 failed/ignored](https://github.com/RusTokRs/RusTok/actions/runs/51800881478) |
+| Child subprocess supervision, cancellation, output, EOF, sealed admission | `ca1738ce06a282fc1419d2908efcfb6389e7609a` | [14 pass](https://github.com/RusTokRs/RusTok/actions/runs/51797227349) |
+| Real PostgreSQL fixture ownership, cleanup, blocked CREATE and cancellation | `15b9da051a295d8e2d0d42aecbafb8d3a1574e95` | [13 pass](https://github.com/RusTokRs/RusTok/actions/runs/51799072827) |
+| Translation owner compatibility | `96456e94363fa681930d1bf64b44ce6d68100b4c` | [3 exact cases](https://github.com/RusTokRs/RusTok/actions/runs/51800881437) |
+| RSA/Auth fixture composition | `96456e94363fa681930d1bf64b44ce6d68100b4c` | [6 exact cases](https://github.com/RusTokRs/RusTok/actions/runs/51800881444) |
+| Event owner profile, actual commit/rollback, strict vs explicit fallback | `413a36be679e9680e0d01fa2495da841843ae79c` | [11 exact cases](https://github.com/RusTokRs/RusTok/actions/runs/51795803372) |
+| Explicit non-durable consumers | `091ab61fba8505c1db10d5b10466e72eb189250f` | [8 exact cases](https://github.com/RusTokRs/RusTok/actions/runs/51791533726) |
+| Strict production writer profile and composed Events publisher | `34a4fd20fbad8d8b835774eb3f84b229ac6f354c` | [4 exact cases and Flex/Taxonomy host compile](https://github.com/RusTokRs/RusTok/actions/runs/51780830841) |
+
+All these are successful invocations on the stated revisions (overlapping
+cases are not unique tests). The newest code-only boundary cleanup remains
+pending above. No full workspace, all-host feature graph, external
+Iggy/Redis, production load or browser E2E verification is claimed.
+The SDK checkout recipe works for independently resolved Cargo projects;
+separate registry publication and foundational locale patch packaging are
+not part of this implementation. Historical feature-dependent direct Core
+`TransactionalEventBus::new` consumers are a separate cutover.
+Fixtures cannot create arbitrary owner schemas or new event-family runtime
+registration, replace host authentication, prove durability from in-memory
+recordings, guarantee cleanup after whole-process/runtime failure or
+uncoordinated external administrator interference, or preempt synchronous
+user callbacks that block the thread. External owner runtime completion,
+private-key copy handling and owner-specific validation and persistence
+remain caller responsibilities.
 
 
 ## Verification

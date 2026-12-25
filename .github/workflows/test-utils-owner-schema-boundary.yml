@@ -1,0 +1,50 @@
+name: Owner-local detached schema contract
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "crates/modules/rustok-payment/tests/support/order_schema.rs"
+      - ".github/workflows/test-utils-owner-schema-boundary.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-utils-owner-schema-boundary-${{ github.sha }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+  SQLX_OFFLINE: true
+  RUSTFLAGS: "-Dwarnings"
+  RUST_TOOLCHAIN: "1.100.1"
+
+jobs:
+  payment-schema:
+    name: Exact detached owner schema consumer
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Assert exact checked-out SHA
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          shared-key: test-utils-consumer-rustok-payment
+      - name: Run exact Payment/Order schema consumer
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked -p rustok-payment --test payment_service_test list_refunds_supports_order_and_collection_filters -- --exact | tee "$RUNNER_TEMP/payment-owner-schema.log"
+          grep -F 'test list_refunds_supports_order_and_collection_filters ... ok' "$RUNNER_TEMP/payment-owner-schema.log"
+          grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/payment-owner-schema.log"

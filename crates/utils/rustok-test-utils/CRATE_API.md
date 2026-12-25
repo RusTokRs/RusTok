@@ -4,7 +4,7 @@
 
 `rustok-test-utils` owns test harnesses, in-memory/Postgres database helpers, mock event infrastructure, and identity fixtures for built-in and independently authored RusToK modules:
 - **Dev-Only Dependency:** Dev-only dependency; never linked into production server binaries or customer-facing runtime distributions.
-- **Isolated Test Databases:** Every test execution receives an isolated, freshly-initialized SQLite in-memory database or dynamically created/dropped exclusively owned PostgreSQL test database.
+- **Isolated Test Databases:** Database fixtures create fresh SQLite in-memory databases without owner schemas, or supervised exclusively acquired PostgreSQL test databases on disposable servers. Consumers supply migrations and concrete domain prerequisites.
 - **Zero Raw Broker Requirements:** Tests record domain events via `MockEventTransport` without spinning up external message brokers (Iggy, RabbitMQ).
 - **Owner-neutral foundation:** No dependency on a stock module implementation, host, broker, or storage adapter. Shared identity values (`UserFixture`, `TenantFixture`) are not persisted entities; consumers supply all domain schemas, aggregate fixtures and expectations. Foundation and public port contracts are allowed.
 
@@ -17,15 +17,18 @@
   - `setup_test_db() -> DatabaseConnection` and
     `setup_test_db_with_migrations::<M>() -> DatabaseConnection`
   - `try_setup_test_db()`, `try_setup_test_db_with_migrations::<M>()`,
-    `try_with_rollback(&db, callback)`: fallible forms returning
+    `try_with_rollback(&db, callback)`: fallible forms of the corresponding
+    setup/rollback helpers returning
     `DatabaseFixtureError` (Connect, PendingMigrations, ApplyMigrations,
     Begin, Rollback). Default Display/Debug and error chains are redacted;
     `driver_error()` exposes the original driver error deliberately.
-    The existing convenience wrappers still fail the test on a fixture error.
+    The convenience wrappers `setup_test_db`,
+    `setup_test_db_with_migrations`, `with_test_transaction` and
+    `with_rollback` fail the test on a fixture error.
     Callback output, including a returned owner rejection, is returned only
     after explicit rollback succeeds. Cancellation and callback unwind rely
     on the driver's transaction drop, not a successful explicit result.
-  - `connect_postgres(...) -> DatabaseConnection`
+  - `connect_postgres(...) -> Result<DatabaseConnection, DbErr>`
   - `create_postgres_database(...)` / `drop_postgres_database_if_exists(...)`
   - `unique_postgres_database_name(...)` / `postgres_database_url(...)`.
     URL replacement uses the parsed path and strips all decoded `dbname`
@@ -119,7 +122,7 @@
   Unmatched calls fail before yielding a result; unused required expectations
   and ignored unmatched calls fail at teardown. Closing/dropping the owner
   closes escaped handles even during unwinding. A poisoned recorder fails
-  closed with a typed redacted error; `remaining()`, `unexpected()` and
+  closed with a typed redacted error; `remaining()`, `unexpected()`,
   `is_poisoned()` and `is_reentrant()` expose counts/state without
   formatting consumer data. Repeated identical inputs consume expectations
   in order. Comparisons serialize matching under the recorder lock;
@@ -259,7 +262,7 @@
 
 - **Migration Isolation:** Migrated SQLite fixtures use one connection. Plain fixtures keep up to five connections with a UUID-named shared memory database for existing concurrent callers. Each fixture has a separate schema; `with_rollback(&db, async |txn| ...)` explicitly rolls back before a subsequent read.
 - **PostgreSQL Fixture Ownership:** Names use fresh UUID suffixes within the 63-byte identifier limit. Exclusive successful creation establishes ownership; force-drop only an owned database. Do not drop before creation.
-- **Deterministic Event Ordering:** `MockEventTransport` preserves event insertion order under thread-safe mutex locks.
+- **Deterministic Event History:** `MockEventTransport` preserves insertion order within each stream under its recorder lock. `MockEventBus` snapshots preserve attempt admission order, not necessarily concurrent subscriber receipt order.
 
 ---
 
@@ -283,7 +286,7 @@
 
 ---
 
-### 2026-12-24 scoped contract verification
+### Historical 2026-12-24 scoped contract verification
 
 [Run 51527714532](https://github.com/RusTokRs/RusTok/actions/runs/51527714532)
 at `b2bda88352ebe517b8cbf88b6b73d61db67dadaa` passed all five scoped
@@ -296,6 +299,19 @@ PostgreSQL owner cases were explicitly ignored in that run. The
 records exact scope and remaining owner evidence. Not a full-workspace
 verification claim.
 
+### 2026-12-25 adversarial public SDK verification
+
+The exact revisions, counts and limitations are maintained in
+[the implementation plan](docs/implementation-plan.md#final-public-boundary-reconciliation).
+The latest completed optional-adapter code revision
+`96456e94363fa681930d1bf64b44ce6d68100b4c` passed 186 public Rust
+invocations across default, strict and opt-in profiles (including separately
+resolved independent Cargo projects), three selected real Translation
+owner cases, and six RSA/Auth fixture/owner cases. The separately verified
+PostgreSQL and direct-child suites exercise the real disposable server
+and process lifecycle; see the precise revisions in the plan. These are
+scoped results, not a claim of a workspace-wide defect-free state.
+
 ## Minimum Contract Set
 
 ### Input DTOs/Commands
@@ -303,11 +319,11 @@ verification claim.
 - User-role helpers construct authenticated actor contexts; `super_admin_context()` has a fresh user ID. Use Core’s `SecurityContext::system()` or `public_read()` for distinct trusted-system or anonymous authority.
 
 ### Domain Invariants
-- Multi-tenant boundary invariants (tenant/resource isolation, auth context) are preserved in test contexts.
+- Identity/role helpers construct independent test actors and tenant values; they do not prove a real owner authorization decision or tenant-integrity constraint. Those require owner tests.
 - No fixture produces invalid UUIDs (e.g. nil UUID) unless explicitly requested for negative test scenarios.
 
 ### Events / Outbox Side Effects
-- Mock transport uses the canonical Core event bus and the platform Events envelope, not the Outbox implementation. It accepts registered platform envelopes; it does not invent a runtime registration mechanism for third-party event families.
+- Mock transport implements the canonical Core transport contract and validates platform Events envelopes, not the Outbox implementation. The separate `MockEventBus` wraps Core's in-memory bus. Neither invents a runtime registration mechanism for third-party event families.
 - Mock transport accepts and records envelopes in memory. This is not evidence of a durable commit or delivery; the real Outbox adapter owns transaction semantics.
 - Transport counts include both streams; domain-only `events_of_type` is retained for existing consumers. `MockEventBus::event_count` counts attempts (including rejections), while `accepted_envelopes` records successful sends. Assert actual subscriber receipt separately.
 

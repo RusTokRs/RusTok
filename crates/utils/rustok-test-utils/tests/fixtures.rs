@@ -637,3 +637,22 @@ async fn fallible_rollback_preserves_callback_rejection_and_reports_failed_begin
     .unwrap_err();
     assert!(matches!(error, DatabaseFixtureError::Begin(_)));
 }
+
+#[tokio::test]
+async fn plain_database_fixture_has_no_preinstalled_owner_schema() {
+    use sea_orm::{DbBackend, Statement};
+    let db = setup_test_db().await;
+    let row = db
+        .query_one_raw(Statement::from_string(
+            DbBackend::Sqlite,
+            "SELECT COUNT(*) AS objects FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*'",
+        ))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        row.try_get::<i64>("", "objects").unwrap(),
+        0,
+        "public fixture must start without owner schema objects"
+    );
+}
