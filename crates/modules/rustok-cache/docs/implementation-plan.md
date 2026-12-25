@@ -43,6 +43,30 @@ Last reconciled with `main`: 2026-10-06 (base SHA `6d667cdf1a2a2434a04b548ff4619
 - Redis PubSub is an at-most-once fast path. Durable convergence requires a database generation,
   transactional outbox record or persisted stream offset owned by the affected domain.
 
+## Selected native local capabilities (2026-12-25)
+
+The co-located `embedded/` package publishes the existing independent
+process-local primitives without the Cache runtime, Redis or database
+implementation. `value-cache` selects weighted/coalesced `LocalCache` and
+bounded tenant version tokens; `admission` selects the non-evictable bounded
+state used by Security rate limits and lockouts. The admission feature does
+not enable Moka. The original three implementations were moved byte-for-byte;
+window normalization and reset rounding are shared by the native and runtime
+counters. Existing Cache-root exports are identity-preserving re-exports.
+
+Managed `SnapshotCache`, backend generation and admission lifecycle,
+distributed counters, invalidation, Redis monitoring and recovery stay with
+the Cache runtime. SEO selects only the value-cache feature, Security only
+admission; their locked normal/build graphs exclude the Cache owner runtime.
+Security still has an unrelated transitive Moka dependency through Core, not
+through Cache admission. Two refreshed CodeGraph passes resolve 12 LocalCache references, five local
+version references and four local admission references. Generic calls were
+corroborated in source. Seven independent value-cache and five admission-only
+tests passed, as did two managed snapshot and three root counter tests, eleven
+Security rate/lockout tests and seven SEO redirect cache regressions. All 34
+cache architecture invariants and host boundary guards passed. Redis/live
+authority evidence remains governed by the existing gates.
+
 ## Current state
 
 ### 1. Redis, TTL and backend correctness

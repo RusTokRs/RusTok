@@ -13,7 +13,7 @@ use crate::error::SecurityResult;
 use crate::ports::RateLimiterPort;
 use async_trait::async_trait;
 use chrono::Utc;
-use rustok_cache::{
+use rustok_cache_embedded::{
     BoundedLocalAdmissionState, LocalAdmissionMutation, LocalAdmissionStateError,
     fixed_window_reset_seconds,
 };

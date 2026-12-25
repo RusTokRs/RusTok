@@ -14,7 +14,7 @@ use url::Url;
 use uuid::Uuid;
 
 use rustok_api::TenantContext;
-use rustok_cache::{LocalCache, TenantCacheVersions};
+use rustok_cache_embedded::{LocalCache, TenantCacheVersions};
 use rustok_core::{DomainEvent, simple_hash};
 
 use crate::dto::{SeoRedirectInput, SeoRedirectMatchType, SeoRedirectRecord};

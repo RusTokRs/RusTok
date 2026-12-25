@@ -12,7 +12,7 @@ use crate::domain::LockoutDecision;
 use crate::error::SecurityResult;
 use crate::ports::BruteForceTrackerPort;
 use async_trait::async_trait;
-use rustok_cache::{
+use rustok_cache_embedded::{
     BoundedLocalAdmissionState, LocalAdmissionMutation, fixed_window_reset_seconds,
 };
 use std::net::IpAddr;

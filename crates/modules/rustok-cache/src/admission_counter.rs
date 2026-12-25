@@ -15,27 +15,11 @@ use crate::CacheService;
 #[cfg(feature = "redis-cache")]
 use crate::RedisFixedWindowCounter;
 
-pub const MIN_FIXED_WINDOW: Duration = Duration::from_secs(1);
-pub const MAX_FIXED_WINDOW: Duration = Duration::from_secs(365 * 24 * 60 * 60);
+pub use rustok_cache_embedded::{
+    MAX_FIXED_WINDOW, MIN_FIXED_WINDOW, fixed_window_millis, fixed_window_reset_seconds,
+    normalize_fixed_window,
+};
 const MEMORY_BACKEND_MAX_ENTRIES: usize = 100_000;
-
-pub fn normalize_fixed_window(window: Duration) -> Duration {
-    let bounded = window.clamp(MIN_FIXED_WINDOW, MAX_FIXED_WINDOW);
-    // Millisecond expiry, rounded up once for both storage implementations.
-    let millis =
-        bounded.as_millis() + u128::from(!bounded.subsec_nanos().is_multiple_of(1_000_000));
-    Duration::from_millis(millis as u64)
-}
-
-pub fn fixed_window_millis(window: Duration) -> i64 {
-    window.as_millis().clamp(1, i64::MAX as u128) as i64
-}
-
-pub fn fixed_window_reset_seconds(remaining: Duration) -> u64 {
-    remaining
-        .as_secs()
-        .saturating_add(u64::from(remaining.subsec_nanos() > 0))
-}
 
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, Default, Eq, PartialEq)]
 #[serde(rename_all = "lowercase")]

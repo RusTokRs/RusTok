@@ -17,7 +17,7 @@ workspace = true
 
 [features]
 default = ["redis-cache"]
-test-support = []
+test-support = ["rustok-cache-embedded/test-support"]
 redis-cache = ["rustok-core/redis-cache", "dep:redis"]
 
 [dependencies]
@@ -35,7 +35,7 @@ serde_json.workspace = true
 postcard.workspace = true
 uuid.workspace = true
 prometheus.workspace = true
-moka.workspace = true
+rustok-cache-embedded = { workspace = true, features = ["value-cache", "admission"] }
 futures-util.workspace = true
 rustok-runtime.workspace = true
 url = { workspace = true }

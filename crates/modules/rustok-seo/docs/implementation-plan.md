@@ -174,6 +174,19 @@ tests, SQLite merge/demotion alias regressions, SEO error regression and
 selected server/storefront SSR builds passed; the SSR graph still contains
 Content through Pages, not the directly selected SEO/storefront route port.
 
+### Selected Cache local value capability — pass 2 (2026-12-25)
+
+SEO's redirect cache uses the same owner-native `LocalCache` and
+`TenantCacheVersions` implementations from `rustok-cache-embedded`
+(`value-cache` feature). This is independent process-local value storage;
+the caller still owns redirect invalidation, generation validation and
+fresh-source fallback. No direct Moka SDK or Cache runtime construction
+occurs. Seven focused redirect cache regressions passed, including stale
+coalesced fill after invalidation and continuous invalidation fallback. The
+locked production graph now has no foreign runtime owner declarations
+originating from SEO; its own public target and Media runtime verification
+work remains separate.
+
 ## Next results
 
 1. **Execute the source-complete multi-replica redirect cache gate.** Run startup

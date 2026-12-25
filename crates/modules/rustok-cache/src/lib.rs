@@ -33,7 +33,6 @@ mod key;
 mod key_generation;
 mod lease;
 mod local;
-mod local_admission_state;
 pub mod module;
 mod negative;
 mod observability;
@@ -49,7 +48,6 @@ mod shared_backend;
 #[cfg(all(test, feature = "redis-cache"))]
 mod startup_recovery_tests;
 mod tenant_generation_observability;
-mod tenant_local_versions;
 mod typed;
 mod weighted;
 
@@ -133,10 +131,7 @@ pub use key::{
     MAX_CACHE_KEY_INPUT_BYTES,
 };
 pub use lease::{CacheLeaseError, CacheLeaseOptions, CacheLeaseOutcome, DistributedCacheLease};
-pub use local::{LocalCache, SnapshotCache, SnapshotError};
-pub use local_admission_state::{
-    BoundedLocalAdmissionState, LocalAdmissionMutation, LocalAdmissionStateError,
-};
+pub use local::{SnapshotCache, SnapshotError};
 pub use negative::{
     DEFAULT_MAX_NEGATIVE_CACHE_BYTES, NegativeCacheEntry, NegativeCacheHit, NegativeCachePolicy,
     NegativeCachePolicyError,
@@ -151,6 +146,11 @@ pub use refresh::{
     CacheRefreshLoadOptions, CacheRefreshSchedule, CacheRefreshStats, MAX_CACHE_REFRESH_KEY_BYTES,
     StaleWhileRevalidateResult,
 };
+pub use rustok_cache_embedded::LocalCache;
+pub use rustok_cache_embedded::{
+    BoundedLocalAdmissionState, LocalAdmissionMutation, LocalAdmissionStateError,
+};
+pub use rustok_cache_embedded::{TenantCacheInvalidation, TenantCacheVersions};
 pub use service::{
     CacheBackendOperationError, CacheBackendOptions, CacheHealthReport, CacheInvalidationError,
     CacheInvalidationMessage, CacheInvalidationMessageError, CacheInvalidationOutcome,
@@ -165,7 +165,6 @@ pub use tenant_generation_observability::{
     TenantGenerationListenerMetrics, format_tenant_generation_listener_prometheus_metrics,
     record_tenant_generation_listener_metrics,
 };
-pub use tenant_local_versions::{TenantCacheInvalidation, TenantCacheVersions};
 pub use typed::{TypedCacheLoadOptions, TypedCacheLoadResult};
 
 /// The host's cache service and deployment namespace, shared by module adapters.

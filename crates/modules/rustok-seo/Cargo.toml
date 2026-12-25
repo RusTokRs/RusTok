@@ -24,7 +24,7 @@ server = [
   "dep:async-trait",
   "dep:axum",
   "dep:csv",
-  "dep:rustok-cache",
+  "dep:rustok-cache-embedded",
   "dep:rustok-api",
   "rustok-api/server",
   "dep:rustok-content-ports",
@@ -59,7 +59,7 @@ url = { workspace = true, optional = true }
 uuid.workspace = true
 
 rustok-api = { workspace = true, optional = true }
-rustok-cache = { path = "../rustok-cache", default-features = false, optional = true }
+rustok-cache-embedded = { workspace = true, optional = true, features = ["value-cache"] }
 rustok-content-ports = { workspace = true, optional = true }
 rustok-core = { workspace = true, optional = true }
 rustok-media-ports = { workspace = true, optional = true }

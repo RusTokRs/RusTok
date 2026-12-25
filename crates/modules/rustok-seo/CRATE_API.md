@@ -21,6 +21,9 @@ Deliberate public modules and exports:
   `TenantReadFactory<DatabaseConnection>` from `rustok-tenant-ports`. Bulk
   and sitemap workers share the same exact, bounded Tenant read projection;
   no direct Tenant runtime construction.
+- **Selected native cache**: redirect caches use Cache-owned
+  `rustok-cache-embedded/value-cache` local storage and tenant-version fences;
+  the SEO owner retains invalidation and source freshness authority.
 - **Permissions**:
   - `SEO_READ`
   - `SEO_UPDATE`

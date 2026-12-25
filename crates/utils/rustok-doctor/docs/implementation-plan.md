@@ -13533,7 +13533,7 @@ checks pass and no permanent parallel analysis path exists for the same facts.
   The existing paired corpus observation passed; the new-hygiene gate
   was skipped. No production detector was enabled.
   Locale filter slice: the [locale owner](../../../../apps/server/src/middleware/locale.rs)
-  explicitly imports the [LocalCache port](../../../../crates/modules/rustok-cache/src/local.rs),
+  explicitly imports the [LocalCache native capability](../../../../crates/modules/rustok-cache/embedded/src/local.rs),
   which returns an `Option` from its awaited `get`. Under that fixed owner
   contract, the [immediate filter](https://doc.rust-lang.org/std/option/enum.Option.html#method.filter)
   runs the predicate only for a hit. The prototype admits only three

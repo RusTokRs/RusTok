@@ -26,8 +26,7 @@ pub const DEFAULT_MAX_IN_FLIGHT_CACHE_LOADS: usize = 1_024;
 /// The registry prunes entries that no caller still references, so this cap only rejects a
 /// deployment that genuinely holds this many live backend configurations at once.
 pub const DEFAULT_MAX_SHARED_CACHE_BACKENDS: usize = 4_096;
-/// Minimum meaningful cache TTL; a shorter positive TTL is rounded up by the backends anyway.
-pub const MIN_CACHE_BACKEND_TTL: Duration = Duration::from_millis(1);
+pub use rustok_cache_embedded::MIN_CACHE_BACKEND_TTL;
 
 #[cfg(feature = "redis-cache")]
 const CACHE_REDIS_OPERATION_TIMEOUT: Duration = Duration::from_secs(2);

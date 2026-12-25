@@ -13541,10 +13541,10 @@ dependencies = [
  "async-trait",
  "futures-util",
  "hex",
- "moka",
  "postcard",
  "prometheus",
  "redis",
+ "rustok-cache-embedded",
  "rustok-cache-ports",
  "rustok-core",
  "rustok-runtime",
@@ -13578,6 +13578,18 @@ dependencies = [
  "rustok-ui-transport",
  "serde",
  "serde_json",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "rustok-cache-embedded"
+version = "0.1.0"
+dependencies = [
+ "moka",
+ "sha2 0.11.3",
+ "thiserror 2.0.21",
+ "tokio",
  "tracing",
  "uuid",
 ]
@@ -17857,7 +17869,7 @@ dependencies = [
  "chrono",
  "reqwest 0.13.5",
  "rustok-api",
- "rustok-cache",
+ "rustok-cache-embedded",
  "rustok-core",
  "rustok-search-embedded",
  "rustok-search-ports",
@@ -17911,7 +17923,7 @@ dependencies = [
  "reqwest 0.13.5",
  "rustok-api",
  "rustok-blog",
- "rustok-cache",
+ "rustok-cache-embedded",
  "rustok-content-orchestration",
  "rustok-content-ports",
  "rustok-core",

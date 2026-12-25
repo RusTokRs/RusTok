@@ -44,7 +44,7 @@ assert(read("crates/modules/rustok-cache/src/service.rs").includes("pub(crate) f
 assert(read("crates/modules/rustok-cache/src/fixed_window_counter.rs").includes("pub(crate) fn from_client("));
 console.log("Cache exclusively owns production clients, local and distributed counters");
 
-const versions = read("crates/modules/rustok-cache/src/tenant_local_versions.rs");
+const versions = read("crates/modules/rustok-cache/embedded/src/tenant_local_versions.rs");
 const hostRuntime = read(root + "/services/cache_runtime.rs");
 assert(!hostRuntime.includes("struct TenantCacheVersionState"));
 assert(versions.includes("self.next.checked_add(1)"));
@@ -106,7 +106,9 @@ console.log("Cache owns authority reads, subscription planning and backend diagn
 const seoRoot = "crates/modules/rustok-seo";
 const seoManifest = read(seoRoot + "/Cargo.toml");
 assert(!/^moka\s*=/m.test(seoManifest), "SEO must not depend directly on the cache SDK");
-assert(seoManifest.includes('"dep:rustok-cache"'), "SEO server must use the Cache owner");
+assert(seoManifest.includes('"dep:rustok-cache-embedded"'), "SEO server must use the Cache-owned native value capability");
+assert(seoManifest.includes('features = ["value-cache"]'), "SEO selects only native value storage");
+assert(!/^rustok-cache\s*=/m.test(seoManifest), "SEO must not link Cache runtime");
 for (const file of files(seoRoot + "/src")) {
   assert(!/\b(redis|moka)\s*::/.test(read(file)), file + ": raw cache SDK");
 }
@@ -125,6 +127,11 @@ console.log("SEO uses Cache storage and bounded version admission instead of dir
 const securityRoot = "crates/modules/rustok-security";
 const securityManifest = read(securityRoot + "/Cargo.toml");
 assert(!/^moka\s*=/m.test(securityManifest), "Security must not use evictable Moka admission");
+assert(securityManifest.includes('rustok-cache-embedded = { workspace = true, features = ["admission"] }'), "Security selects only native non-evictable admission");
+assert(!/^rustok-cache\s*=/m.test(securityManifest), "Security must not link Cache runtime");
+const cacheEmbedded = read("crates/modules/rustok-cache/embedded/Cargo.toml");
+assert(cacheEmbedded.includes('admission = ["dep:sha2", "dep:tokio", "dep:thiserror"]'), "admission must not select Moka");
+assert(cacheEmbedded.includes('value-cache = ["dep:moka", "dep:tracing", "dep:uuid"]'), "value-cache retains owner SDK selection");
 const securityRuntime = read(securityRoot + "/src/services/mod.rs");
 assert(securityRuntime.includes("CacheRateLimiter::default()"));
 assert(securityRuntime.includes("CacheBruteForceTracker::default()"));
@@ -135,7 +142,7 @@ assert(rateAdapter.includes("Ok(denied(limit, 0, retry_after_secs))"));
 assert(lockoutAdapter.includes("BoundedLocalAdmissionState<AttemptRecord>"));
 assert(lockoutAdapter.includes("Duration::from_secs(lockout_duration_secs)"));
 assert(lockoutAdapter.includes("CacheBruteForceTracker::key"));
-const localAdmission = read("crates/modules/rustok-cache/src/local_admission_state.rs");
+const localAdmission = read("crates/modules/rustok-cache/embedded/src/local_admission_state.rs");
 assert(localAdmission.includes("self.entries.len() >= self.max_entries"));
 assert(localAdmission.includes("self.deadlines.remove(&(entry.expires_at, key))"));
 assert(localAdmission.includes("state.operate(key, Instant::now(), operation)"));

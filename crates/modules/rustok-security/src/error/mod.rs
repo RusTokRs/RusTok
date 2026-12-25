@@ -55,13 +55,13 @@ pub enum SecurityError {
     Internal(String),
 }
 
-impl From<rustok_cache::LocalAdmissionStateError> for SecurityError {
-    fn from(error: rustok_cache::LocalAdmissionStateError) -> Self {
+impl From<rustok_cache_embedded::LocalAdmissionStateError> for SecurityError {
+    fn from(error: rustok_cache_embedded::LocalAdmissionStateError) -> Self {
         let retry_after_secs = match error {
-            rustok_cache::LocalAdmissionStateError::CapacityExhausted { retry_after_secs } => {
-                retry_after_secs
-            }
-            rustok_cache::LocalAdmissionStateError::DeadlineOverflow => None,
+            rustok_cache_embedded::LocalAdmissionStateError::CapacityExhausted {
+                retry_after_secs,
+            } => retry_after_secs,
+            rustok_cache_embedded::LocalAdmissionStateError::DeadlineOverflow => None,
         };
         Self::AdmissionUnavailable { retry_after_secs }
     }

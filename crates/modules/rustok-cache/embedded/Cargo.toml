@@ -1,0 +1,29 @@
+[package]
+name = "rustok-cache-embedded"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Cache-owned native process-local value and admission capabilities"
+readme = "README.md"
+
+[features]
+default = ["value-cache", "admission"]
+value-cache = ["dep:moka", "dep:tracing", "dep:uuid"]
+admission = ["dep:sha2", "dep:tokio", "dep:thiserror"]
+test-support = []
+
+[dependencies]
+moka = { workspace = true, optional = true }
+tracing = { workspace = true, optional = true }
+uuid = { workspace = true, optional = true }
+sha2 = { workspace = true, optional = true }
+tokio = { workspace = true, optional = true }
+thiserror = { workspace = true, optional = true }
+
+[dev-dependencies]
+tokio.workspace = true
+
+[lints]
+workspace = true

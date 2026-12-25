@@ -27,7 +27,7 @@ tokio = { workspace = true, features = ["sync"] }
 tracing.workspace = true
 uuid = { workspace = true, features = ["serde", "v4"] }
 sea-orm = { workspace = true }
-rustok-cache = { path = "../rustok-cache", default-features = false }
+rustok-cache-embedded = { workspace = true, features = ["admission"] }
 reqwest = { workspace = true, optional = true }
 
 [dev-dependencies]

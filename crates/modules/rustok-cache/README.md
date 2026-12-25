@@ -202,6 +202,14 @@ See [host behavior](../../../apps/server/docs/CACHE_STAMPEDE_PROTECTION.md).
 
 ## Typed local value storage
 
+The Cache-owned `rustok-cache-embedded` native package is the direct
+dependency for owners who need only local primitives. Its `value-cache`
+feature supplies weighted values and local tenant version fences; its
+separate `admission` feature supplies non-evictable quota/lockout state
+without selecting Moka. Runtime-managed snapshots and distributed authority
+continue to be selected through the Cache owner runtime. Root compatibility
+exports retain the exact same types.
+
 Use `LocalCache<K, V>` for bounded process-local typed values that do not
 need serialization or shared Redis storage. It owns the Moka implementation
 behind `weighted` (fixed TTL) and `weighted_with_value_ttl` (per-value TTL,

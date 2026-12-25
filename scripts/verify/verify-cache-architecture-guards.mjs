@@ -53,8 +53,8 @@ for (const middleware of ['tenant', 'locale']) {
   assert(host.includes('.snapshot_cache(') && !host.includes('LocalCache::'), `${middleware} snapshots must use the runtime CacheService`);
 }
 assert(source('crates/modules/rustok-cache/src/local.rs').includes('values: LocalCache::weighted('), 'managed snapshots must retain weighted capacity');
-assert(source('crates/modules/rustok-cache/src/local.rs').includes('.weigher(move |key, value| weigher(key, value).max(1))'), 'Cache weighted factory must have a byte weigher');
-assert(source('crates/modules/rustok-cache/src/local.rs').includes('.max_capacity(local_capacity(max_weight_bytes))'), 'Cache weighted factory must enforce capacity');
+assert(source('crates/modules/rustok-cache/embedded/src/local.rs').includes('.weigher(move |key, value| weigher(key, value).max(1))'), 'Cache weighted factory must have a byte weigher');
+assert(source('crates/modules/rustok-cache/embedded/src/local.rs').includes('.max_capacity(local_capacity(max_weight_bytes))'), 'Cache weighted factory must enforce capacity');
 const seoRedirectCache = source('crates/modules/rustok-seo/src/services/redirects.rs');
 assert(seoRedirectCache.includes('models: LocalCache::weighted('), 'SEO redirect models must retain weighting through Cache');
 assert(seoRedirectCache.includes('lookups: LocalCache::weighted('), 'SEO redirect lookup must retain weighting through Cache');
@@ -89,9 +89,11 @@ for (const rel of [
   assert(rate_limit.includes('redis_with_timeout('), 'Redis rate-limit operations must use the shared timeout wrapper');
   assert(rate_limit.includes('redis_rate_limit_key'), 'Redis rate-limit identities must use a bounded canonical key helper');
   assert(rate_limit.includes('Sha256::digest(identity.as_bytes())'), 'Redis rate-limit keys must not contain raw IP, tenant or OAuth identity');
-  for (const required of ['.clamp(MIN_FIXED_WINDOW, MAX_FIXED_WINDOW)', 'window.as_millis().clamp(1, i64::MAX as u128) as i64', 'fixed_window_millis(self.window)']) {
-    assert(admission.includes(required), `Cache counter window contract: ${required}`);
+  const window = source('crates/modules/rustok-cache/embedded/src/window.rs');
+  for (const required of ['.clamp(MIN_FIXED_WINDOW, MAX_FIXED_WINDOW)', 'window.as_millis().clamp(1, i64::MAX as u128) as i64']) {
+    assert(window.includes(required), `Cache native counter window contract: ${required}`);
   }
+  assert(admission.includes('fixed_window_millis(self.window)'), 'runtime counter must use the same native duration normalization');
   for (const required of [
     '.arg(window_ms)',
     "redis.call('SET', KEYS[1], '1', 'PX', ARGV[1], 'NX')",
