@@ -150,12 +150,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          cd "$RUNNER_TEMP/content-pair"
-          printf '%s\n' "$GITHUB_SHA" > source-commit.txt
-          sha256sum modules.toml unsigned-build-evidence.json source-commit.txt \
-            rustok-server rustok-cli rustok-artifact-node-controller \
-            rustok-artifact-node-agent postgres_base_distribution_import > SHA256SUMS
-          printf 'checksums-sha256=%s\n' "$(sha256sum SHA256SUMS | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          digest=$(python3 scripts/ci/content-native-handoff.py stage \
+            --directory "$RUNNER_TEMP/content-pair" --manifest modules.content.toml \
+            --commit "$GITHUB_SHA")
+          [[ "$digest" =~ ^[0-9a-f]{64}$ ]]
+          printf 'checksums-sha256=%s\n' "$digest" >> "$GITHUB_OUTPUT"
 
       - name: Archive unsigned binaries for this run only
         id: upload
@@ -223,14 +222,12 @@ jobs:
         run: |
           set -euo pipefail
           pair="$RUNNER_TEMP/content-pair"
-          cd "$pair"
-          [[ "$EXPECTED_CHECKSUMS_SHA256" =~ ^[0-9a-f]{64}$ ]]
-          printf '%s  SHA256SUMS\n' "$EXPECTED_CHECKSUMS_SHA256" | sha256sum --strict --check -
-          sha256sum --strict --check SHA256SUMS
-          test "$(cat source-commit.txt)" = "$GITHUB_SHA"
-          cmp modules.toml "$GITHUB_WORKSPACE/modules.content.toml"
-          chmod 0700 rustok-server rustok-cli rustok-artifact-node-controller \
-            rustok-artifact-node-agent postgres_base_distribution_import
+          python3 scripts/ci/content-native-handoff.py verify \
+            --directory "$pair" --manifest modules.content.toml --commit "$GITHUB_SHA" \
+            --expected-checksums-sha256 "$EXPECTED_CHECKSUMS_SHA256"
+          chmod 0700 "$pair/rustok-server" "$pair/rustok-cli" \
+            "$pair/rustok-artifact-node-controller" "$pair/rustok-artifact-node-agent" \
+            "$pair/postgres_base_distribution_import"
           printf 'RUSTOK_PREPARED_CORE_TEST_CONTROLLER=%s\n' "$pair/rustok-artifact-node-controller" >> "$GITHUB_ENV"
           printf 'RUSTOK_NATIVE_FIRST_INSTALL_AGENT_BINARY=%s\n' "$pair/rustok-artifact-node-agent" >> "$GITHUB_ENV"
           printf 'RUSTOK_PILOT_TEST_BINARY=%s\n' "$pair/postgres_base_distribution_import" >> "$GITHUB_ENV"

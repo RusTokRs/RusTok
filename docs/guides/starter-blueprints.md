@@ -244,9 +244,13 @@ job as a checksum-bound unsigned artifact for the same workflow run. If the
 installation job fails after a successful build, use **Re-run failed jobs**
 within the artifact's seven-day retention window, rather than rebuilding
 all binaries. A new source commit requires a new build; the artifact carries
-no release authority, runtime data or TLS identities. For a release decision,
-require both successful
-installation receipts and the three explicit PASS lines in the bounded
+no release authority, runtime data or TLS identities. The lightweight
+[Content Native Handoff Check](../../.github/workflows/content-native-handoff-check.yml)
+exercises the same stage/verify command and exact artifact ID transfer with
+synthetic bytes; it rejects altered, missing, unexpected, symlinked and
+wrong-source payloads without compiling or executing native code.
+For a release decision, require both successful installation receipts and
+the three explicit PASS lines in the bounded
 `content-demo-native-<commit>-<attempt>` artifact. A failed managed startup
 must remain a failed admission: a classified last-entered stage helps
 diagnosis but does not prove the root cause or a serving deployment. The
