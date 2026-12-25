@@ -4712,6 +4712,31 @@ including compilation. Repository Ruleset Contract and automatic Rust
 Formatting passed. No full package/workspace tests, Clippy, local build
 or external analyzer ran.
 
+### D09: validate Git metadata record framing — 2026-12-25
+
+Input main `cf09b40fe008e73dacb049a238edc613b1a55045`.
+Git metadata consumers previously split NUL-delimited output and dropped
+empty fields, so an incomplete final field or repeated delimiter could
+be interpreted as a valid selection. Validate the complete framing once
+before returning an iterator: empty output is valid; nonempty output
+must end with NUL and must contain no empty records. Propagate errors
+through working, index and tree selection rather than produce a partial
+manifest. Preserve literal native path bytes, tabs and newlines.
+
+**Verification:** [Doctor Focused Tests run 51761231448](https://github.com/RusTokRs/RusTok/actions/runs/51761231448)
+(job 160016692404) on `98c9dee950a64fb0b8f84409937302e9b1898509`
+tested the change from `9a92d5ea491c9b59c09dbe9a9e4b4729de1a5e0c`
+after a formatting-only correction. Doctor formatting and exactly three
+tests passed with zero failures:
+`discovery::tests::git_nul_records_require_complete_nonempty_fields`,
+`git_snapshot_reports_keep_rule_batches_and_baselines_in_sync`, and
+`targeted_baseline_uses_the_old_manifest_for_literal_renamed_paths`.
+The test commands took about 38 seconds including compilation.
+Repository Ruleset Contract passed. Automatic workspace Rust Formatting
+reported differences only in the unrelated rustok-modules settings.rs
+file; those changes are outside this slice. No full package/workspace
+tests, Clippy, local build or external analyzer ran.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.
