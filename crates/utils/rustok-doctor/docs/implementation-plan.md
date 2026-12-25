@@ -5295,6 +5295,33 @@ compilation. Automatic Rust Formatting and Repository Ruleset Contract
 passed. No full package/workspace tests, Clippy, local build or external
 analyzer was manually initiated.
 
+### D09: reuse bounded hotspots header scratch — 2026-12-25
+
+Input main `0c090ab0182f4cd7962a94d5d370a4ee86efd8af`.
+Hotspots previously allocated a new header buffer for each selected source.
+Reuse its capacity between files, clearing the length before each read;
+retain at most 64 KiB capacity from successful headers and release larger
+allocations before body streaming. The complete header admission limit
+remains 2 MiB, classification still uses the first twenty physical lines,
+and complete UTF-8 body validation remains required even for generated
+files. No partial ranking is emitted on an admission error. This is a
+scratch-retention policy, not a measured RSS or throughput improvement.
+
+**Verification:** [Doctor Focused Tests run 51786805282](https://github.com/RusTokRs/RusTok/actions/runs/51786805282)
+(job 160098710617) on `ac39ed5441bc6c3c18148ada12c27bd6126789dc`
+passed Doctor formatting and exactly three tests with zero failures:
+`hotspots::tests::header_scratch_reuses_small_capacity_and_releases_large_headers`,
+`hotspots_validate_working_file_bodies_and_count_physical_lines`,
+and `hotspots_stream_long_body_lines_and_fail_closed_on_large_headers`.
+The unit control verifies pointer and capacity reuse across generated,
+ordinary and empty inputs, release above the retention threshold, and
+subsequent fresh measurement. CLI controls preserve generated-body
+validation, line counts, working/staged oversized header rejection and
+long streaming bodies. Test commands took about 19 seconds including
+compilation. Automatic Rust Formatting and Repository Ruleset Contract
+passed. No full package/workspace tests, Clippy, local build or external
+analyzer was manually initiated.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.
