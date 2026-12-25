@@ -40,6 +40,7 @@ thiserror.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+rustok-test-utils = { workspace = true, default-features = false }
 tokio.workspace = true
 
 [lints]

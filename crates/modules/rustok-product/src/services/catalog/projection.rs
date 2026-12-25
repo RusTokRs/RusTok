@@ -1557,7 +1557,7 @@ impl CatalogService {
                 },
             ),
             async {
-                let fallback = fallback_locale.unwrap_or(PLATFORM_FALLBACK_LOCALE);
+                let fallback = fallback_locale.unwrap_or(locale);
                 let loaded;
                 let schema = match schema {
                     ProductProjectionSchema::Pinned(schema) => schema,

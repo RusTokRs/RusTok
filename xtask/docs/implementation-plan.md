@@ -127,6 +127,21 @@ binding. The fixture-local policy is explicit and is not host policy evidence.
 This is not mounted HTTP, FBA receipt replay or PostgreSQL evidence; those
 gates remain open. Record execution results separately.
 
+**Native generated GraphQL evidence, 2026-12-25.** On implementation
+head `f8129d0c1dfef226c45dde13b71ea3b826a2cfe5`, the dedicated
+`cargo xtask module verify-scaffold --generated-api-tests-only` exited
+successfully from disposable source snapshot
+`9be05caef06cd5a71e848538bd5d8b1eee91af306b41c7cfff179f6c2183bc36`.
+Both scaffold aliases agreed; generated native lint and publish metadata
+passed. The dependency graph excluded the default server, Distribution,
+UI hosts and the named unrelated owner controls. Both named native SQLite
+GraphQL integration tests passed unchanged (2/2). Changing only the
+disposable generated response title made the admin case fail at the
+specified assertion (1/1 expected failure). Two narrowly filtered xtask
+renderer/preview unit tests passed separately. No mounted HTTP, FBA
+receipt replay, PostgreSQL, full scaffold matrix or workspace result is
+claimed.
+
 After [two consumers](../../crates/utils/rustok-test-utils/docs/implementation-plan.md#mounted-consumer-tests)
 verify the shared helpers, extend the current scaffold and integration profile.
 

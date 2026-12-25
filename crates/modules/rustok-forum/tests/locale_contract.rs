@@ -10,12 +10,12 @@ use rustok_core::field_schema::FieldType;
 use rustok_core::{MemoryTransport, MigrationSource, SecurityContext, UserRole};
 use rustok_forum::{
     CategoryService, CreateCategoryInput, CreateTopicInput, ForumError, ForumModule,
-    ListTopicsFilter, TopicService, UpdateCategoryInput, UpdateTopicInput, forum_topic,
+    ListTopicsFilter, TopicService, UpdateTopicInput, forum_topic,
 };
 use rustok_taxonomy::TaxonomyModule;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectOptions, ConnectionTrait, Database, DatabaseConnection,
-    DbBackend, EntityTrait, QueryFilter, Schema, Set,
+    DbBackend, EntityTrait, QueryFilter, Schema, Set, TransactionTrait,
 };
 use sea_orm_migration::SchemaManager;
 use tokio::sync::broadcast;
@@ -185,68 +185,8 @@ async fn create_entity_table(
         .expect("test table should be created");
 }
 
-#[tokio::test]
-async fn category_list_exposes_requested_effective_and_available_locales() {
-    let (db, _event_bus, _events, tenant_id) = setup().await;
-    let service = CategoryService::new(db);
-    let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
-
-    let category = service
-        .create(
-            tenant_id,
-            admin.clone(),
-            CreateCategoryInput {
-                locale: "en".to_string(),
-                name: "General".to_string(),
-                slug: "general".to_string(),
-                description: Some("General discussion".to_string()),
-                icon: None,
-                color: None,
-                parent_id: None,
-                position: Some(0),
-                moderated: false,
-            },
-        )
-        .await
-        .expect("category should be created");
-
-    service
-        .update(
-            tenant_id,
-            category.id,
-            admin.clone(),
-            UpdateCategoryInput {
-                locale: "ru".to_string(),
-                name: Some("Общее".to_string()),
-                slug: Some("obschee".to_string()),
-                description: Some("Общие обсуждения".to_string()),
-                icon: None,
-                color: None,
-                position: None,
-                moderated: None,
-            },
-        )
-        .await
-        .expect("ru category translation should be saved");
-
-    let (items, total) = service
-        .list_paginated_with_locale_fallback(tenant_id, admin, "fr-FR", 1, 20, Some("ru"))
-        .await
-        .expect("category list should load");
-
-    assert_eq!(total, 1);
-    assert_eq!(items.len(), 1);
-    assert_eq!(items[0].requested_locale, "fr-FR");
-    assert_eq!(items[0].locale, "fr-FR");
-    assert_eq!(items[0].effective_locale, "ru");
-    assert_eq!(
-        items[0].available_locales,
-        vec!["en".to_string(), "ru".to_string()]
-    );
-    assert_eq!(items[0].name, "Общее");
-    assert_eq!(items[0].slug, "obschee");
-}
-
+// The canonical category locale test lives in the distribution composition
+// tests: this crate's detached Noop Taxonomy port cannot persist owner copy.
 #[tokio::test]
 async fn topic_list_exposes_requested_effective_and_available_locales() {
     let (db, event_bus, _events, tenant_id) = setup().await;
@@ -719,6 +659,47 @@ async fn exercise_selected_topic_flex(
         .unwrap();
     assert_eq!(page.items.len(), 1);
     assert_eq!(page.items[0].metadata["summary"], "Русская сводка");
+
+    let row = forum_topic::Entity::find_by_id(topic.id)
+        .one(&db)
+        .await
+        .unwrap()
+        .unwrap();
+    let mut row: forum_topic::ActiveModel = row.into();
+    row.metadata = Set(serde_json::json!({"audience":"everyone", "internal":"private"}));
+    row.update(&db).await.unwrap();
+    let tx = db.begin().await.unwrap();
+    let port = flex::in_process_attached_values_transaction_port(
+        flex_ports::FlexDonorRegistry::owner_values([("forum", "topic")]).unwrap(),
+    );
+    let fields = TopicService::read_flex_attached_values_on(
+        &tx,
+        port.as_ref(),
+        tenant_id,
+        topic.id,
+        "gd",
+        "fr-CA",
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(fields, serde_json::json!({"audience":"everyone"}));
+    let fields = TopicService::read_flex_attached_values_on(
+        &tx,
+        port.as_ref(),
+        tenant_id,
+        topic.id,
+        "gd",
+        "ru",
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(
+        fields,
+        serde_json::json!({"audience":"everyone", "summary":"Русская сводка"})
+    );
+    tx.rollback().await.unwrap();
 }
 
 #[tokio::test]

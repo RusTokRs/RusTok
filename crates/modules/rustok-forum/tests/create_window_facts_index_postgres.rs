@@ -1,73 +1,67 @@
 mod support;
 
-use sea_orm::{ConnectionTrait, DatabaseBackend, Statement};
+use sea_orm::{ConnectionTrait, DatabaseBackend, Statement, TransactionTrait};
 use serde_json::Value;
 use uuid::Uuid;
 
-use support::postgres::{PostgresForumTestDb, execute};
+use support::postgres::with_owned_postgres_forum_db;
 use support::{TestResult, test_error};
 
 const TOPIC_INDEX: &str = "idx_forum_topics_tenant_author_created_at";
 const REPLY_INDEX: &str = "idx_forum_replies_tenant_author_created_at";
 
 #[tokio::test]
+#[ignore = "requires an explicitly disposable PostgreSQL admin database"]
 async fn create_window_queries_use_author_time_indexes_on_postgres() -> TestResult<()> {
-    let Some(context) = PostgresForumTestDb::setup("create_window_index").await? else {
-        return Ok(());
-    };
-
-    let outcome = async {
+    with_owned_postgres_forum_db("create_window_index", |context| async move {
         let tenant_id = Uuid::new_v4();
         let user_id = Uuid::new_v4();
 
-        execute(&context.db, "SET enable_seqscan = off").await?;
-        let proof_result = async {
-            for (table, index_name) in [
-                ("forum_topics", TOPIC_INDEX),
-                ("forum_replies", REPLY_INDEX),
-            ] {
-                let sql = create_window_proof_sql(table, tenant_id, user_id);
-                let plan = explain_json(&context.db, &sql).await?;
-                let root = plan
-                    .as_array()
-                    .and_then(|items| items.first())
-                    .and_then(|item| item.get("Plan"))
-                    .ok_or_else(|| {
-                        test_error(format!(
-                            "{table} create-window EXPLAIN JSON is missing the root Plan"
-                        ))
-                    })?;
-                let mut nodes = Vec::new();
-                collect_plan_nodes(root, &mut nodes);
-                let index_names = nodes
-                    .iter()
-                    .filter_map(|node| node.get("Index Name").and_then(Value::as_str))
-                    .collect::<Vec<_>>();
-                if !index_names.iter().any(|observed| observed == &index_name) {
-                    return Err(test_error(format!(
-                        "{table} create-window plan must use {index_name}; observed indexes: {index_names:?}"
-                    )));
-                }
-
-                assert_index_definition(
-                    &context.db,
-                    index_name,
-                    &["tenant_id", "author_id", "created_at DESC", "author_id IS NOT NULL"],
-                )
-                .await?;
+        let before = seqscan_setting(&context.db).await?;
+        let txn = context.db.begin().await?;
+        txn.execute_unprepared("SET LOCAL enable_seqscan = off").await?;
+        assert_eq!(seqscan_setting(&txn).await?, "off");
+        for (table, index_name) in [
+            ("forum_topics", TOPIC_INDEX),
+            ("forum_replies", REPLY_INDEX),
+        ] {
+            let sql = create_window_proof_sql(table, tenant_id, user_id);
+            let plan = explain_json(&txn, &sql).await?;
+            let root = plan
+                .as_array()
+                .and_then(|items| items.first())
+                .and_then(|item| item.get("Plan"))
+                .ok_or_else(|| {
+                    test_error(format!(
+                        "{table} create-window EXPLAIN JSON is missing the root Plan"
+                    ))
+                })?;
+            let mut nodes = Vec::new();
+            collect_plan_nodes(root, &mut nodes);
+            let index_names = nodes
+                .iter()
+                .filter_map(|node| node.get("Index Name").and_then(Value::as_str))
+                .collect::<Vec<_>>();
+            if !index_names.iter().any(|observed| observed == &index_name) {
+                return Err(test_error(format!(
+                    "{table} create-window plan must use {index_name}; observed indexes: {index_names:?}"
+                )));
             }
-            Ok(())
-        }
-        .await;
-        let reset_result = execute(&context.db, "RESET enable_seqscan").await;
-        proof_result?;
-        reset_result?;
-        Ok(())
-    }
-    .await;
 
-    context.cleanup().await?;
-    outcome
+            assert_index_definition(
+                &txn,
+                index_name,
+                &["tenant_id", "author_id", "created_at DESC", "author_id IS NOT NULL"],
+            )
+            .await?;
+        }
+        // The forced scan preference is transaction-local, never a pool-wide
+        // setting that survives this proof.
+        txn.rollback().await?;
+        assert_eq!(seqscan_setting(&context.db).await?, before);
+        Ok(())
+    })
+    .await
 }
 
 /// Proof-only mirror of the owner query in
@@ -85,7 +79,18 @@ WHERE tenant_id = '{tenant_id}'
     )
 }
 
-async fn explain_json(db: &sea_orm::DatabaseConnection, sql: &str) -> TestResult<Value> {
+async fn seqscan_setting(db: &impl ConnectionTrait) -> TestResult<String> {
+    let row = db
+        .query_one_raw(Statement::from_string(
+            DatabaseBackend::Postgres,
+            "SHOW enable_seqscan".to_owned(),
+        ))
+        .await?
+        .ok_or_else(|| test_error("PostgreSQL scan setting returned no row"))?;
+    Ok(row.try_get("", "enable_seqscan")?)
+}
+
+async fn explain_json(db: &impl ConnectionTrait, sql: &str) -> TestResult<Value> {
     let row = db
         .query_one_raw(Statement::from_string(
             DatabaseBackend::Postgres,
@@ -97,7 +102,7 @@ async fn explain_json(db: &sea_orm::DatabaseConnection, sql: &str) -> TestResult
 }
 
 async fn assert_index_definition(
-    db: &sea_orm::DatabaseConnection,
+    db: &impl ConnectionTrait,
     index_name: &str,
     required_fragments: &[&str],
 ) -> TestResult<()> {

@@ -327,6 +327,16 @@ impl InstalledModuleArtifact {
         self.dependency_lock
             .validate()
             .map_err(|error| ModuleInstallationError::DependencyLock(error.to_string()))?;
+        if self
+            .dependency_lock
+            .nodes
+            .iter()
+            .any(|node| node.slug == self.descriptor.slug)
+        {
+            return Err(ModuleInstallationError::DependencyLock(
+                "resolved graph must not include the root artifact as a dependency".into(),
+            ));
+        }
         let mut reachable = BTreeSet::new();
         let mut pending = self
             .descriptor

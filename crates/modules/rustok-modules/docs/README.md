@@ -1046,6 +1046,13 @@ revision remains independently bound to execution admission; see the
 and co-requisite closure. Each dependency lock node must match the selected
 artifact version, payload and manifest digest, and dependency edges; a native
 definition without immutable artifact evidence cannot satisfy a lock node.
+The owner graph validator rejects malformed module slugs, semantic versions
+and payload/manifest digests, even when the supplied graph digest matches.
+Graph revisions must fit the positive signed integer persisted range.
+The installation root may not appear in its own transitive lock graph;
+installation decoding uses the same validator as admission and execution.
+These structural checks do not replace current catalog trust/admission
+evidence. Production resolution-provider composition remains pending.
 Every required artifact must match the policy's installation/graph/capability
 facts and active observed assignment on the same node and reconciliation
 revision. The owner checks the observed-head revision before and after the

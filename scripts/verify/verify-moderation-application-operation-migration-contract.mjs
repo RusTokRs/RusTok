@@ -13,9 +13,32 @@ const migration = fs.readFileSync(
   "utf8",
 );
 
+const fixture = fs.readFileSync(
+  "crates/modules/rustok-moderation/tests/support/mod.rs",
+  "utf8",
+);
+
 function requireText(source, needle, message) {
   if (!source.includes(needle)) throw new Error(message);
 }
+
+for (const marker of [
+  'const DATABASE_ENV: &str = "RUSTOK_MODERATION_TEST_DATABASE_URL"',
+  'validate_admin_url(env::var(DATABASE_ENV).ok())?',
+  'with_postgres_databases_from_template0(&admin_url, requested',
+  'self.0.connect_single_session().await?',
+  'TestMigrator::up(&migration, None).await?',
+]) {
+  requireText(fixture, marker, `Moderation shared database ownership missing ${marker}`);
+}
+for (const marker of ['DROP SCHEMA', 'CREATE SCHEMA', 'env::var("DATABASE_URL")']) {
+  if (test.includes(marker) || fixture.includes(marker)) {
+    throw new Error(`Moderation fixture must not use manual schema lifecycle or implicit admission: ${marker}`);
+  }
+}
+requireText(test, '#[ignore = "requires explicit disposable RUSTOK_MODERATION_TEST_DATABASE_URL',
+  "Moderation PostgreSQL contract must be explicitly selected");
+
 
 for (const marker of [
   "sqlite_clean_install_has_application_operation_schema",
@@ -23,6 +46,10 @@ for (const marker of [
   "postgres_clean_and_upgrade_application_operation_migration_contract",
   "TestMigrator::up(&db, Some(3)).await?",
   "TestMigrator::up(&upgrade_db, Some(3)).await?",
+  "with_moderation_databases(",
+  '"rustok_moderation_migration_clean"',
+  '"rustok_moderation_migration_upgrade"',
+  "postgres_admission_requires_explicit_disposable_url",
   "seed_legacy_decisions",
   "moderation_decision_effects",
   '"schema_version":1',

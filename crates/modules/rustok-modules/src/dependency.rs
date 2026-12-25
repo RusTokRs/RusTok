@@ -30,6 +30,30 @@ pub struct ModuleDependencyLockGraph {
 /// deserialized graphs cheap and cycle detection iterative-safe.
 const MAX_LOCK_GRAPH_NODES: usize = 1024;
 
+impl ModuleDependencyLockNode {
+    /// Validate the exact release identity independently of graph topology.
+    pub(crate) fn validate_identity(&self) -> Result<(), ModuleDependencyLockError> {
+        if !rustok_api::is_valid_module_slug(&self.slug) {
+            return Err(ModuleDependencyLockError::InvalidNodeSlug(
+                self.slug.clone(),
+            ));
+        }
+        if semver::Version::parse(&self.version).is_err() {
+            return Err(ModuleDependencyLockError::InvalidNodeVersion(
+                self.slug.clone(),
+            ));
+        }
+        if !crate::trust::valid_digest(&self.payload_digest)
+            || !crate::trust::valid_digest(&self.manifest_digest)
+        {
+            return Err(ModuleDependencyLockError::InvalidNodeDigest(
+                self.slug.clone(),
+            ));
+        }
+        Ok(())
+    }
+}
+
 impl ModuleDependencyLockGraph {
     pub fn create(
         graph_revision: u64,
@@ -39,11 +63,9 @@ impl ModuleDependencyLockGraph {
         // node-reconciliation identities require a real resolution fence, so
         // even an empty (dependency-free) graph carries revision >= 1,
         // assigned by the resolver from its durable counter.
-        if graph_revision == 0 {
-            return Err(ModuleDependencyLockError::ZeroGraphRevision);
-        }
-        canonicalize_nodes(&mut nodes);
+        validate_graph_revision(graph_revision)?;
         validate_nodes(&nodes)?;
+        canonicalize_nodes(&mut nodes);
         let digest = graph_digest(graph_revision, &nodes)?;
         Ok(Self {
             graph_revision,
@@ -53,9 +75,7 @@ impl ModuleDependencyLockGraph {
     }
 
     pub fn validate(&self) -> Result<(), ModuleDependencyLockError> {
-        if self.graph_revision == 0 {
-            return Err(ModuleDependencyLockError::ZeroGraphRevision);
-        }
+        validate_graph_revision(self.graph_revision)?;
         validate_nodes(&self.nodes)?;
         let actual = graph_digest(self.graph_revision, &self.nodes)?;
         if actual != self.graph_digest {
@@ -66,6 +86,16 @@ impl ModuleDependencyLockGraph {
         }
         Ok(())
     }
+}
+
+fn validate_graph_revision(revision: u64) -> Result<(), ModuleDependencyLockError> {
+    if revision == 0 {
+        return Err(ModuleDependencyLockError::ZeroGraphRevision);
+    }
+    if i64::try_from(revision).is_err() {
+        return Err(ModuleDependencyLockError::GraphRevisionOutOfRange);
+    }
+    Ok(())
 }
 
 /// Puts nodes and their dependency lists into the single canonical order
@@ -89,6 +119,7 @@ fn validate_nodes(nodes: &[ModuleDependencyLockNode]) -> Result<(), ModuleDepend
         return Err(ModuleDependencyLockError::DuplicateNode);
     }
     for node in nodes {
+        node.validate_identity()?;
         if node
             .dependencies
             .iter()
@@ -177,8 +208,16 @@ fn graph_digest(
 pub enum ModuleDependencyLockError {
     #[error("dependency lock graph revision must be greater than zero")]
     ZeroGraphRevision,
+    #[error("dependency lock graph revision exceeds the durable signed integer range")]
+    GraphRevisionOutOfRange,
     #[error("dependency lock graph exceeds the maximum node count ({0} nodes)")]
     TooManyNodes(usize),
+    #[error("dependency lock node has invalid module slug `{0}`")]
+    InvalidNodeSlug(String),
+    #[error("dependency lock node `{0}` has an invalid semantic version")]
+    InvalidNodeVersion(String),
+    #[error("dependency lock node `{0}` has an invalid payload or manifest digest")]
+    InvalidNodeDigest(String),
     #[error("dependency lock graph contains duplicate module nodes")]
     DuplicateNode,
     #[error("module `{0}` declares the same dependency more than once")]
@@ -239,6 +278,22 @@ mod tests {
     }
 
     #[test]
+    fn lock_graph_revision_must_fit_the_durable_integer_range() {
+        let maximum = i64::MAX as u64;
+        assert!(ModuleDependencyLockGraph::create(maximum, vec![]).is_ok());
+        assert!(matches!(
+            ModuleDependencyLockGraph::create(maximum + 1, vec![]),
+            Err(ModuleDependencyLockError::GraphRevisionOutOfRange)
+        ));
+        let mut graph = ModuleDependencyLockGraph::create(maximum, vec![]).unwrap();
+        graph.graph_revision = maximum + 1;
+        assert!(matches!(
+            graph.validate(),
+            Err(ModuleDependencyLockError::GraphRevisionOutOfRange)
+        ));
+    }
+
+    #[test]
     fn lock_graph_digest_ignores_dependency_declaration_order() {
         let left = ModuleDependencyLockGraph::create(
             3,
@@ -264,6 +319,35 @@ mod tests {
         let mut shuffled = left.clone();
         shuffled.nodes.reverse();
         shuffled.validate().expect("canonical digest validation");
+    }
+
+    #[test]
+    fn lock_graph_rejects_invalid_release_identity_even_with_matching_digest() {
+        let mut malformed_slug = node("app", &[]);
+        malformed_slug.slug = " app".into();
+        let mut malformed_version = node("app", &[]);
+        malformed_version.version = "latest".into();
+        let mut malformed_payload = node("app", &[]);
+        malformed_payload.payload_digest = "sha256:short".into();
+        let mut malformed_manifest = node("app", &[]);
+        malformed_manifest.manifest_digest = "latest".into();
+        let mut uppercase_digest = node("app", &[]);
+        uppercase_digest.payload_digest = format!("sha256:{}", "A".repeat(64));
+
+        for invalid in [
+            malformed_slug,
+            malformed_version,
+            malformed_payload,
+            malformed_manifest,
+            uppercase_digest,
+        ] {
+            let nodes = vec![node("root_dep", &[]), invalid];
+            let mut graph = ModuleDependencyLockGraph::create(1, vec![]).unwrap();
+            graph.graph_digest = graph_digest(1, &nodes).unwrap();
+            graph.nodes = nodes.clone();
+            assert!(graph.validate().is_err());
+            assert!(ModuleDependencyLockGraph::create(1, nodes).is_err());
+        }
     }
 
     #[test]

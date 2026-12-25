@@ -18,12 +18,47 @@ function nonEmptyString(value) {
   return typeof value === "string" && value.trim() !== "";
 }
 
+// This registry describes provider owners across the selectable platform,
+// not modules activated in one particular server build. Marketplace is an
+// explicit extended composition; never add its owners to the default or
+// narrow Content manifest merely to satisfy source validation.
+export const OWNER_MANIFESTS = Object.freeze([
+  "modules.toml",
+  "modules.content.toml",
+  "modules.digital-case.toml",
+  "modules.marketplace.toml",
+]);
+
+export function collectModuleSlugs(manifests) {
+  const all = new Map();
+  for (const { name, source } of manifests) {
+    const section = source.match(/^\[modules\]\s*\r?\n([\s\S]*?)(?=^\[settings\]\s*$)/m)?.[1];
+    if (!section) throw new Error(`${name}: expected [modules] before [settings]`);
+    const seen = new Set();
+    for (const raw of section.split(/\r?\n/)) {
+      const line = raw.trim();
+      if (!line || line.startsWith("#")) continue;
+      const declaration = line.match(/^([a-z][a-z0-9_]*)\s*=\s*\{(.+)\}\s*$/);
+      if (!declaration) throw new Error(`${name}: unsupported module declaration: ${line}`);
+      const [, slug, body] = declaration;
+      const crate = body.match(/\bcrate\s*=\s*"([^"]+)"/)?.[1];
+      if (!crate) throw new Error(`${name}: module ${slug} is missing crate identity`);
+      if (seen.has(slug)) throw new Error(`${name}: duplicate module ${slug}`);
+      seen.add(slug);
+      if (all.has(slug) && all.get(slug) !== crate) {
+        throw new Error(`${name}: module ${slug} has conflicting crate identities across profiles`);
+      }
+      all.set(slug, crate);
+    }
+  }
+  return new Set(all.keys());
+}
+
 function moduleSlugs() {
-  const source = fs.readFileSync(path.join(repoRoot, "modules.toml"), "utf8");
-  const section = source.match(/\[modules\]([\s\S]*?)\n\[settings\]/)?.[1] ?? "";
-  return new Set(
-    [...section.matchAll(/^([a-z][a-z0-9_]*)\s*=\s*\{/gm)].map((match) => match[1]),
-  );
+  return collectModuleSlugs(OWNER_MANIFESTS.map(name => ({
+    name,
+    source: fs.readFileSync(path.join(repoRoot, name), "utf8"),
+  })));
 }
 
 function main() {
@@ -80,7 +115,7 @@ function main() {
       ids.add(surface.id);
       seenStates.add(surface.readiness);
       if (!owners.has(surface.owner_slug)) {
-        fail(`${label}.owner_slug ${surface.owner_slug} is not declared in modules.toml`, failures);
+        fail(`${label}.owner_slug ${surface.owner_slug} is not declared in a canonical selectable module manifest`, failures);
       }
       if (!states.has(surface.readiness)) {
         fail(`${label}.readiness ${surface.readiness} is not declared`, failures);
@@ -190,4 +225,4 @@ function main() {
   console.log(`OK  Translation surface registry (${registry.surfaces.length} surfaces)`);
 }
 
-main();
+if (process.argv[1] && path.resolve(process.argv[1]) === scriptPath) main();

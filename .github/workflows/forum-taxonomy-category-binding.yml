@@ -8,6 +8,23 @@ on:
       - "crates/modules/rustok-forum/src/migrations/m20260823_000029_add_forum_taxonomy_category_binding.rs"
       - "crates/modules/rustok-forum/src/migrations/mod.rs"
       - "crates/modules/rustok-forum/src/services/category.rs"
+      - "crates/modules/rustok-forum/src/services/category_owner.rs"
+      - "crates/modules/rustok-forum/src/services/category_command.rs"
+      - "crates/modules/rustok-forum/src/services/category_taxonomy_sync.rs"
+      - "crates/modules/rustok-forum/src/services/category_lifecycle.rs"
+      - "crates/modules/rustok-forum/src/services/category_command_owner.rs"
+      - "crates/modules/rustok-forum/src/category_presentation.rs"
+      - "crates/modules/rustok-forum/src/ports/taxonomy.rs"
+      - "crates/modules/rustok-forum/src/module.rs"
+      - "crates/modules/rustok-forum/src/lib.rs"
+      - "crates/modules/rustok-forum/rustok-module.toml"
+      - "crates/modules/rustok-taxonomy/src/owner_category_hierarchy_mutation.rs"
+      - "crates/modules/rustok-taxonomy/src/owner_category_read.rs"
+      - "crates/modules/rustok-taxonomy/src/lib.rs"
+      - "modules.toml"
+      - "crates/modules/rustok-distribution/src/forum_taxonomy_port.rs"
+      - "crates/modules/rustok-distribution/tests/forum_moderation_lost_response_postgres.rs"
+      - "scripts/verify/verify-forum-taxonomy-category-binding.test.mjs"
       - "crates/modules/rustok-forum/src/services/category_mutation_support.rs"
       - "crates/modules/rustok-forum/src/services/category_import.rs"
       - "crates/modules/rustok-forum/src/services/category_projection_owner.rs"
@@ -25,6 +42,23 @@ on:
       - "crates/modules/rustok-forum/src/migrations/m20260823_000029_add_forum_taxonomy_category_binding.rs"
       - "crates/modules/rustok-forum/src/migrations/mod.rs"
       - "crates/modules/rustok-forum/src/services/category.rs"
+      - "crates/modules/rustok-forum/src/services/category_owner.rs"
+      - "crates/modules/rustok-forum/src/services/category_command.rs"
+      - "crates/modules/rustok-forum/src/services/category_taxonomy_sync.rs"
+      - "crates/modules/rustok-forum/src/services/category_lifecycle.rs"
+      - "crates/modules/rustok-forum/src/services/category_command_owner.rs"
+      - "crates/modules/rustok-forum/src/category_presentation.rs"
+      - "crates/modules/rustok-forum/src/ports/taxonomy.rs"
+      - "crates/modules/rustok-forum/src/module.rs"
+      - "crates/modules/rustok-forum/src/lib.rs"
+      - "crates/modules/rustok-forum/rustok-module.toml"
+      - "crates/modules/rustok-taxonomy/src/owner_category_hierarchy_mutation.rs"
+      - "crates/modules/rustok-taxonomy/src/owner_category_read.rs"
+      - "crates/modules/rustok-taxonomy/src/lib.rs"
+      - "modules.toml"
+      - "crates/modules/rustok-distribution/src/forum_taxonomy_port.rs"
+      - "crates/modules/rustok-distribution/tests/forum_moderation_lost_response_postgres.rs"
+      - "scripts/verify/verify-forum-taxonomy-category-binding.test.mjs"
       - "crates/modules/rustok-forum/src/services/category_mutation_support.rs"
       - "crates/modules/rustok-forum/src/services/category_import.rs"
       - "crates/modules/rustok-forum/src/services/category_projection_owner.rs"
@@ -65,14 +99,32 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version: 24
-      - name: Verify staged Forum Category binding boundary
-        run: node scripts/verify/verify-forum-taxonomy-category-binding.mjs
+      - name: Verify historical binding and current native Category owner
+        run: |
+          node scripts/verify/verify-forum-taxonomy-category-binding.mjs
+          node --test scripts/verify/verify-forum-taxonomy-category-binding.test.mjs
 
   rust-contract:
     if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
     name: Forum Taxonomy Category binding Rust contract
     runs-on: ubuntu-latest
     timeout-minutes: 35
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      RUSTOK_FORUM_TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -86,15 +138,21 @@ jobs:
           toolchain: 1.100.1
           components: rustfmt
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
-      - name: Check current CAT-5 boundary Rust formatting
+      - name: Check current CAT-5 owner and native adapter formatting
         shell: bash
         run: |
-          rustfmt +1.100.1 --edition 2024 --check \
-            crates/modules/rustok-forum/src/entities/forum_category_taxonomy_binding.rs \
-            crates/modules/rustok-forum/src/services/category_mutation_support.rs \
+          rustfmt +1.100.1 --edition 2024 --config skip_children=true --check \
             crates/modules/rustok-forum/src/services/category.rs \
-            crates/modules/rustok-forum/src/services/category_projection_owner.rs
-      - name: Run Forum Taxonomy Category binding runtime contract
-        run: cargo test --locked -p rustok-forum --test category_taxonomy_binding -- --nocapture
-      - name: Compile Forum binding and migration registry
-        run: cargo check --locked -p rustok-forum --lib
+            crates/modules/rustok-forum/src/services/category_owner.rs \
+            crates/modules/rustok-forum/src/services/category_command.rs \
+            crates/modules/rustok-forum/src/services/category_taxonomy_sync.rs \
+            crates/modules/rustok-forum/src/services/category_lifecycle.rs \
+            crates/modules/rustok-distribution/src/forum_taxonomy_port.rs
+      - name: Run current native Forum Taxonomy Category placement contract
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked -p rustok-distribution --no-default-features --features mod-forum,mod-moderation \
+            --test forum_moderation_lost_response_postgres postgres_native_forum_category_binding_uses_taxonomy_placement -- --ignored --exact | tee forum-category-owner.log
+          grep -F 'test postgres_native_forum_category_binding_uses_taxonomy_placement ... ok' forum-category-owner.log
+          grep -Eq 'test result: ok\. 1 passed; 0 failed; 0 ignored' forum-category-owner.log

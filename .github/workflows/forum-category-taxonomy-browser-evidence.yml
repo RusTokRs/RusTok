@@ -13,6 +13,9 @@ on:
       - "crates/modules/rustok-forum/admin/src/ui/category_dnd.rs"
       - "crates/modules/rustok-forum/storefront/src/ui/leptos.rs"
       - "crates/modules/rustok-forum/src/services/category_taxonomy_tree_read.rs"
+      - "crates/modules/rustok-forum/src/ports/taxonomy.rs"
+      - "crates/modules/rustok-distribution/src/forum_taxonomy_port.rs"
+      - "scripts/verify/verify-forum-category-taxonomy-browser-evidence.test.mjs"
       - "crates/modules/rustok-forum/contracts/evidence/forum-category-taxonomy-browser-execution-contract.json"
       - "crates/modules/rustok-forum/docs/implementation-plan.md"
       - "scripts/verify/verify-forum-category-taxonomy-browser-evidence.mjs"
@@ -59,7 +62,9 @@ jobs:
           cache: npm
           cache-dependency-path: apps/next-admin/package-lock.json
       - name: Verify CAT-5 browser evidence source contract
-        run: node scripts/verify/verify-forum-category-taxonomy-browser-evidence.mjs
+        run: |
+          node scripts/verify/verify-forum-category-taxonomy-browser-evidence.mjs
+          node --test scripts/verify/verify-forum-category-taxonomy-browser-evidence.test.mjs
       - name: Install next-admin dependencies
         working-directory: apps/next-admin
         run: npm ci --no-audit --no-fund

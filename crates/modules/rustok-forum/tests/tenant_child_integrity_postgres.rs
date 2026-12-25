@@ -4,17 +4,15 @@ use sea_orm::DatabaseConnection;
 use uuid::Uuid;
 
 use support::TestResult;
-use support::postgres::{PostgresForumTestDb, execute, expect_rejected as assert_rejected};
+use support::postgres::{execute, expect_foreign_key_rejected, with_owned_postgres_forum_db};
 
 #[tokio::test]
+#[ignore = "requires an explicitly disposable PostgreSQL admin database"]
 async fn postgres_rejects_cross_tenant_forum_child_rows() -> TestResult<()> {
-    let Some(context) = PostgresForumTestDb::setup("tenant_children").await? else {
-        return Ok(());
-    };
-
-    let result = exercise_constraints(&context.db).await;
-    context.cleanup().await?;
-    result
+    with_owned_postgres_forum_db("tenant_children", |database| async move {
+        exercise_constraints(&database.db).await
+    })
+    .await
 }
 
 async fn exercise_constraints(db: &DatabaseConnection) -> TestResult<()> {
@@ -25,11 +23,14 @@ async fn exercise_constraints(db: &DatabaseConnection) -> TestResult<()> {
     let topic_a = Uuid::new_v4();
     let topic_b = Uuid::new_v4();
     let reply_a = Uuid::new_v4();
+    let translation = Uuid::new_v4();
+    let body = Uuid::new_v4();
 
     execute(
         db,
         format!(
             r#"
+INSERT INTO tenants (id) VALUES ('{tenant_a}'), ('{tenant_b}');
 INSERT INTO forum_categories
     (id, tenant_id, moderated, topic_count, reply_count)
 VALUES
@@ -67,90 +68,47 @@ VALUES
     )
     .await?;
 
-    assert_rejected(
-        db,
-        format!(
-            r#"
-INSERT INTO forum_topic_translations
-    (id, tenant_id, topic_id, locale, title, body)
-VALUES
-    ('{}', '{tenant_b}', '{topic_a}', 'en-US', 'Wrong tenant', 'Body')
-"#,
-            Uuid::new_v4()
-        ),
-        "cross-tenant topic translation",
-    )
-    .await?;
+    // A syntax/missing-column error cannot witness a tenant foreign key.
+    assert!(
+        expect_foreign_key_rejected(
+            db,
+            "SELECT no_such_fixture_column",
+            "fk_forum_topic_translations_topic_tenant",
+        )
+        .await
+        .is_err()
+    );
 
-    assert_rejected(
-        db,
-        format!(
-            r#"
-INSERT INTO forum_reply_bodies
-    (id, tenant_id, reply_id, locale, body)
-VALUES
-    ('{}', '{tenant_b}', '{reply_a}', 'en-US', 'Wrong tenant')
-"#,
-            Uuid::new_v4()
+    // Attempt exactly the same row twice with only its tenant changed. The
+    // rejection must be the intended composite FK, not malformed fixture SQL.
+    for (statement, constraint) in [
+        (
+            format!(
+                "INSERT INTO forum_topic_translations (id, tenant_id, topic_id, locale, title, body) VALUES ('{translation}', '{{tenant}}', '{topic_a}', 'zh-Hant-HK', 'Valid', 'Body')"
+            ),
+            "fk_forum_topic_translations_topic_tenant",
         ),
-        "cross-tenant reply body",
-    )
-    .await?;
-
-    assert_rejected(
-        db,
-        format!(
-            r#"
-INSERT INTO forum_topic_channel_access
-    (tenant_id, topic_id, channel_slug)
-VALUES
-    ('{tenant_b}', '{topic_a}', 'private')
-"#
+        (
+            format!(
+                "INSERT INTO forum_reply_bodies (id, tenant_id, reply_id, locale, body) VALUES ('{body}', '{{tenant}}', '{reply_a}', 'zh-Hant-HK', 'Valid')"
+            ),
+            "fk_forum_reply_bodies_reply_tenant",
         ),
-        "cross-tenant topic channel access",
-    )
-    .await?;
-
-    execute(
-        db,
-        format!(
-            r#"
-INSERT INTO forum_topic_translations
-    (id, tenant_id, topic_id, locale, title, body)
-VALUES
-    ('{}', '{tenant_a}', '{topic_a}', 'zh-Hant-HK', 'Valid', 'Body')
-"#,
-            Uuid::new_v4()
+        (
+            format!(
+                "INSERT INTO forum_topic_channel_access (tenant_id, topic_id, channel_slug) VALUES ('{{tenant}}', '{topic_a}', 'public')"
+            ),
+            "fk_forum_topic_channel_access_topic_tenant",
         ),
-    )
-    .await?;
-
-    execute(
-        db,
-        format!(
-            r#"
-INSERT INTO forum_reply_bodies
-    (id, tenant_id, reply_id, locale, body)
-VALUES
-    ('{}', '{tenant_a}', '{reply_a}', 'zh-Hant-HK', 'Valid')
-"#,
-            Uuid::new_v4()
-        ),
-    )
-    .await?;
-
-    execute(
-        db,
-        format!(
-            r#"
-INSERT INTO forum_topic_channel_access
-    (tenant_id, topic_id, channel_slug)
-VALUES
-    ('{tenant_a}', '{topic_a}', 'public')
-"#
-        ),
-    )
-    .await?;
+    ] {
+        expect_foreign_key_rejected(
+            db,
+            statement.replace("{tenant}", &tenant_b.to_string()),
+            constraint,
+        )
+        .await?;
+        execute(db, statement.replace("{tenant}", &tenant_a.to_string())).await?;
+    }
 
     Ok(())
 }

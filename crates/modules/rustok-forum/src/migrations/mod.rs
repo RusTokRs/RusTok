@@ -82,6 +82,7 @@ mod m20261203_000048_retire_forum_outbox_reply_guard;
 mod m20261209_000049_version_forum_route_delete_visibility;
 mod m20261209_000050_allow_archived_subscription_clear;
 mod m20261223_000051_add_forum_topic_cover_role;
+mod m20261225_000052_repair_forum_relation_revision_copy_aliases;
 
 use rustok_core::migrations::{
     MigrationPhaseConstraint, MigrationSafetyClass, MigrationSafetyMetadata,
@@ -176,11 +177,16 @@ pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         Box::new(m20261209_000049_version_forum_route_delete_visibility::Migration),
         Box::new(m20261209_000050_allow_archived_subscription_clear::Migration),
         Box::new(m20261223_000051_add_forum_topic_cover_role::Migration),
+        Box::new(m20261225_000052_repair_forum_relation_revision_copy_aliases::Migration),
     ]
 }
 
 pub fn migration_dependencies() -> Vec<MigrationDependencyDescriptor> {
     vec![
+        MigrationDependencyDescriptor::new(
+            "m20261225_000052_repair_forum_relation_revision_copy_aliases",
+            vec!["m20260722_000005_seed_forum_relation_revisions"],
+        ),
         MigrationDependencyDescriptor::new(
             "m20261223_000051_add_forum_topic_cover_role",
             vec!["m20260924_000036_add_forum_attachment_relations"],
@@ -260,6 +266,11 @@ impl MigrationSource for ForumMigrationSource {
 
     fn migration_safety_metadata(&self) -> Vec<MigrationSafetyMetadata> {
         vec![
+            MigrationSafetyMetadata::new(
+                "m20261225_000052_repair_forum_relation_revision_copy_aliases",
+                MigrationSafetyClass::MaintenanceOnly,
+                MigrationPhaseConstraint::MaintenanceWindow,
+            ),
             MigrationSafetyMetadata::new(
                 "m20261203_000048_retire_forum_outbox_reply_guard",
                 MigrationSafetyClass::MaintenanceOnly,

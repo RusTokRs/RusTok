@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/doctor-focused.yml'
+      - 'crates/utils/rustok-doctor/tests/focused-tests.txt'
   workflow_dispatch:
     inputs:
       target:
@@ -75,9 +76,20 @@ jobs:
             grep -Fq 'test result: ok. 1 passed; 0 failed;' "$result"
           }
           if [[ "$EVENT_NAME" == push ]]; then
-            run_exact lib report::tests::human_report_values_escape_controls
-            run_exact lib cli::security_display_tests::security_display_path_escapes_controls_and_formula_prefixes
-            run_exact cli markdown_escapes_unusual_source_paths
+            mapfile -n 4 -t selected < crates/utils/rustok-doctor/tests/focused-tests.txt
+            if (( ${#selected[@]} < 1 || ${#selected[@]} > 3 )); then
+              echo "Select one to three exact tests"
+              exit 1
+            fi
+            for entry in "${selected[@]}"; do
+              if [[ ! "$entry" =~ ^(lib|cli)\ [a-zA-Z0-9_]+(::[a-zA-Z0-9_]+)*$ ]]; then
+                echo "Each selection must contain a supported target and exact test name"
+                exit 1
+              fi
+            done
+            for entry in "${selected[@]}"; do
+              run_exact "${entry%% *}" "${entry#* }"
+            done
           else
             run_exact "$TEST_TARGET" "$TEST_NAME"
           fi

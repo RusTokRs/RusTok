@@ -578,11 +578,6 @@ fn decode_installed_artifact_row(
             "artifact installation dependency lock is invalid".to_string(),
         )
     })?;
-    dependency_lock.validate().map_err(|_| {
-        ArtifactInstallationResolveError::Invariant(
-            "artifact installation dependency lock is invalid".to_string(),
-        )
-    })?;
     let persisted_graph_revision: i64 = row
         .try_get("", "dependency_graph_revision")
         .map_err(|error| ArtifactInstallationResolveError::Invariant(error.to_string()))?;
@@ -645,7 +640,7 @@ fn decode_installed_artifact_row(
                 "artifact installation capability revision is invalid".to_string(),
             )
         })?;
-    Ok(InstalledModuleArtifact {
+    let artifact = InstalledModuleArtifact {
         installation_id,
         data_owner_id,
         namespace_instance_id,
@@ -659,7 +654,9 @@ fn decode_installed_artifact_row(
         dependency_lock,
         capability_grant_revision,
         installed_at,
-    })
+    };
+    artifact.validate_dependency_lock().map_err(invariant)?;
+    Ok(artifact)
 }
 
 #[async_trait]

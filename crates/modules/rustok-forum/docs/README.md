@@ -178,6 +178,26 @@ asset against deletion.
 - `node scripts/verify/verify-forum-storefront-cursor-paging.mjs`
 - task-specific owner, transport, UI and runtime commands from the canonical plan
 
+The PostgreSQL tenant-child integrity target requires an explicitly disposable
+`RUSTOK_FORUM_TEST_DATABASE_URL`; run `cargo test --locked -p rustok-forum
+--no-default-features --features server --test tenant_child_integrity_postgres
+-- --ignored --exact postgres_rejects_cross_tenant_forum_child_rows`.
+It owns a physical template0 database, checks the exact composite foreign-key
+SQLSTATE and constraint for translation, reply body and channel access, and
+inserts the same rows with the valid tenant. The independently supervised
+relation target uses the same explicit disposable URL; run `cargo test --locked
+-p rustok-forum --no-default-features --features server --test
+tenant_relation_integrity_postgres -- --ignored --exact
+postgres_rejects_cross_tenant_forum_relation_rows`. It verifies exact FK
+violations for votes, subscriptions and tags, the preceding named owner trigger
+diagnoses for invalid solutions, unchanged outbox count and no leaked relation
+rows, followed by valid same-tenant inserts. The core target now uses its own
+exclusive database as well (`--test tenant_integrity postgres_rejects_cross_tenant_forum_core_relations -- --ignored --exact`).
+It exercises hierarchy, localized Taxonomy identity, topic/category, reply/topic
+and parent-reply admission with exact FK/trigger evidence and positive controls.
+Taxonomy owns the separate append-only localized tenant-identity migration;
+Forum does not alter Taxonomy storage.
+
 ## Related documents
 
 - [README crate](../README.md)

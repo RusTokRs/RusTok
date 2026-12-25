@@ -69,7 +69,9 @@ INSERT INTO forum_quotes
     root,
     "crates/modules/rustok-forum/src/services/mention_relation.rs",
     `
-ProfilesReader
+SharedForumMentionReader
+${options.missingReader ? "" : "rustok_profiles_ports::ProfileMentionReader"}
+resolve_forum_mentions_with_reader
 DatabaseTransaction
 pub(crate) struct MentionRelationService;
 pub(crate) async fn prepare() {}
@@ -196,7 +198,7 @@ test("mention persistence verifier rejects notification delivery", () => {
 test("mention persistence verifier rejects profile internals", () => {
   withFixture({ profileInternals: true }, (result) => {
     assert.notEqual(result.status, 0);
-    assert.match(result.stderr, /resolve identity through ProfilesReader/);
+    assert.match(result.stderr, /resolve identity through the Profiles mention reader port/);
   });
 });
 
@@ -239,5 +241,13 @@ test("mention persistence verifier requires shared event identity in the live co
   withFixture({ missingSharedIdentity: true }, (result) => {
     assert.notEqual(result.status, 0);
     assert.match(result.stderr, /same event UUID/);
+  });
+});
+
+
+test("mention persistence verifier requires the explicit Profiles reader port", () => {
+  withFixture({ missingReader: true }, (result) => {
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /missing owner marker rustok_profiles_ports::ProfileMentionReader/);
   });
 });

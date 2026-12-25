@@ -65,6 +65,21 @@ Accepted Category target scope:
 Taxonomy must not own a generic polymorphic `owner_type/owner_id` attachment table. Shared category
 identity/hierarchy and consumer attachment ownership are separate concerns.
 
+## Localized tenant identity
+
+The forward migration `m20261225_000020_enforce_taxonomy_localized_tenant_identity`
+requires each translation/alias to reference the term by `(tenant_id, term_id)`.
+It locks the write boundary and refuses mismatched retained data before making
+any schema changes; reconcile existing inconsistent rows under the Taxonomy
+owner contract before deployment. No row is deleted or reassigned. PostgreSQL
+replaces the original single-column FKs with named composite keys, restricting
+changes to referenced term identity and preserving cascading deletion. SQLite
+uses local insert/update guards plus a referenced-parent identity guard over
+its historical deletion FK. Rollback restores the previous enforcement only.
+The scoped `localized_tenant_integrity` tests run a dirty/clean upgrade from the localized-schema prerequisites and
+actual negative/positive storage operations on both backends. The Forum core
+fixture exercises the complete published-plus-new migration chain.
+
 ## Integration
 
 - `rustok-blog`, `rustok-forum`, `rustok-product` and `rustok-profiles` use Taxonomy as shared classification infrastructure;

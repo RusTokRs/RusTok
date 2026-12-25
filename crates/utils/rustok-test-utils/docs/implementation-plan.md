@@ -53,19 +53,20 @@ checkout and record test results there. The checkboxes below are open.
    tests through the crate's public imports. Preserve existing consumers.
    Cover [response failures](#acceptance-cases), identity, database
    isolation, event recording and time. Keep optional features isolated.
-2. [ ] **Prove the helpers in two consumers.** Follow the [adoption order](#adoption-order).
+2. [x] **Prove the helpers in two consumers.** Follow the [adoption order](#adoption-order).
    Keep the same business assertions and run the existing tests before
    and after migration. Demonstrate a failure the original check missed.
    **Post-migration proof passed in both owners;** the maintainer explicitly
    deferred pre-migration runs, so historical baseline execution is not
    claimed. Before/after behavior is compared from source and the negative
    controls in the shared suite.
-3. [ ] **Publish the tested recipe.** Synchronize [CRATE_API.md](../CRATE_API.md),
+3. [x] **Publish the tested recipe.** Synchronize [CRATE_API.md](../CRATE_API.md),
    examples and owner evidence. Inventory actual server fixture callers
    before proposing replacements. Remove duplication only after equivalent
    coverage passes. The tested recipe and handoff link have been published;
-   the remaining owner-specific server fixture migrations are a separate
-   verification boundary.
+   the original 25 direct pre-drop server sites were subsequently migrated.
+   Remaining specialized fixtures and unexecuted owner gates are separate
+   verification boundaries.
 
 ## Fixture safeguards
 
@@ -79,7 +80,7 @@ checkout and record test results there. The checkboxes below are open.
   within 63 bytes and treat successful exclusive creation as ownership.
   A collision must fail or retry with a new name. Never drop a database
   to make room for a test.
-- [ ] Trace existing drop-before-create callers, including [product images](../../../../apps/server/tests/product_image_translation_target_postgres.rs)
+- [x] Trace existing drop-before-create callers, including [product images](../../../../apps/server/tests/product_image_translation_target_postgres.rs)
   and [static settings](../../../../apps/server/tests/static_settings_translation_target_postgres.rs).
   Coordinate their migration with the owners. Test duplicate names, common
   long prefixes, invalid identifiers and URL query preservation locally.
@@ -938,14 +939,20 @@ treat the synthetic group cases or compilation alone as proof of those flows.
   the child lock, keep the claim after failure/cancellation, and allow
   subsequent status inspection and reap. Add synthetic tests for success,
   overflow and cancellation; synchronize API and owner documentation.
-- [ ] Execute the exact child-output regressions via scoped GitHub Actions.
+- [x] Execute the exact child-output regressions via scoped GitHub Actions.
   The main-only [child output workflow](../../../../.github/workflows/test-utils-child-output.yml)
   runs the child registry suite, not the full workspace or live services.
   Do not infer native acceptance or PostgreSQL runtime evidence from it.
 
 Pinned rustfmt 1.100.1, locked Cargo metadata (29 direct consumers, all dev),
 architecture dependency guard, diff invariants and diff whitespace checks
-passed locally. Rust test execution and clippy remain CI evidence. Main
+passed locally. Exact [child-output run 51702469190](https://github.com/RusTokRs/RusTok/actions/runs/51702469190)
+on `58c067993db19e5b98208b7b3843d8df619998b8` passed all 11 selected
+child registry tests (0 failed, 0 ignored, 22 filtered). The five named
+regression witnesses ran successfully, including repeated output rejection after
+success, cancellation and overflow. Strict library clippy with `-D warnings`
+and the pinned rustfmt check also passed. No PostgreSQL or native owner runtime
+was executed by this run. Main
 advanced to `1b996b8b22838dfb4d3b55b476a9bf62eafaf67c`; the affected crate,
 plan and original workflow are unchanged between those base revisions.
 
@@ -962,6 +969,111 @@ still identifies specialized migration role/template harnesses and an
 independent Outbox owner supervisor; do not change protected migration
 infrastructure or claim they are shared-supervisor adopters. PR #4945 owns
 the concurrent Forum/Moderation migration; do not duplicate those changes.
+
+## Forum tenant-child fixture ownership (2026-12-25)
+
+- [x] Migrate the existing `tenant_child_integrity_postgres` owner test to
+  the shared exclusive template0 supervisor. Admit only an explicit disposable
+  PostgreSQL URL; normal test runs ignore the live case, while the owner
+  baseline explicitly executes it. Preserve all three cross-tenant checks.
+- [x] Strengthen the negative controls: require SQLSTATE `23503` and the
+  named composite FK for each child row (topic translation, reply body,
+  channel access). Require identical rows with only tenant corrected to insert;
+  a missing-column error must not satisfy the assertion. No migration changes.
+- [x] Run the exact Forum tenant-child job through GitHub Actions, record
+  the executed count and evidence. The remaining core/relation and other
+  legacy Forum schema fixtures remain separate owner work.
+
+This follows the PR #4945 owner migration, now merged into main, without
+replaying or rerunning the entire Forum/Moderation matrix. The existing scoped
+workflow selects only this new exact owner job for relevant main pushes.
+Base `137233977224c1ed502e39130461aea23bd6cc02`: pinned rustfmt, locked
+metadata (31 direct dev-only consumers), architecture dependency and diff
+guards, Forum baseline source validation, all 21 scope selector regressions,
+workflow YAML/shell syntax passed. Exact [run 51704407200](https://github.com/RusTokRs/RusTok/actions/runs/51704407200)
+on `8696b9d1c9f8ac2787306f7e96ccd8b3d56835e8` passed the named PostgreSQL
+contract: 1 executed, 0 failed, 0 ignored, 0 filtered (0.81 s), including
+all three precise FK/positive-row cases and the malformed-SQL control.
+The job confirmed its checkout and rustfmt check, used the disposable
+PostgreSQL service and completed cleanup. Eight unrelated jobs were skipped.
+
+## Forum tenant-relation fixture ownership (2026-12-25)
+
+- [x] Migrate the existing vote, subscription, solution and taxonomy-tag
+  relation test to an independent, explicitly admitted template0 fixture.
+  Seed real tenant/user identifiers, reply authors and current Taxonomy term
+  revision (not the removed status column). Preserve all eight denial cases
+  and all six valid relation inserts; isolate the topic and term FK probes.
+- [x] Check exact `23503` named foreign keys and `P0001` owner trigger
+  diagnostics for solutions, which refuse before FK evaluation. Verify denied
+  rows leave all six relation tables and the Outbox unchanged. Generic SQL
+  execution failure is not evidence. Keep the child assertion wrapper intact.
+- [x] Execute both exact tenant child/relation targets in the scoped Forum
+  owner CI job. Record evidence separately from the previous child-only run.
+
+The general Forum core constraint and other legacy Forum fixtures remain
+open. Base `940febd961df020445d5862eb1afecab89ef52f9`; no production migrations
+or runtime contracts changed. The prior child-only run remains independent.
+Pinned rustfmt, locked Cargo metadata (31 dev-only consumers), architecture
+checker, diff guards, Forum baseline source check, 21 routing tests, YAML and
+shell syntax passed locally. Exact [run 51705312400](https://github.com/RusTokRs/RusTok/actions/runs/51705312400)
+on `022a75044de133b0717b8cb4d80fb8c6af5d1116` passed both selected targets:
+`postgres_rejects_cross_tenant_forum_child_rows` (0.88 s) and
+`postgres_rejects_cross_tenant_forum_relation_rows` (0.97 s), each 1 passed,
+0 failed, 0 ignored and 0 filtered. The latter exercised all eight precise
+rejections, unchanged relation/Outbox counts, and all six valid inserts.
+Checkout identity, scoped rustfmt, and disposable PostgreSQL service/cleanup
+steps succeeded. Eight unrelated jobs were skipped. The earlier child-only
+run is recorded above; this is the combined exact-head execution.
+
+## Forum core tenant fixture and Taxonomy owner defect (2026-12-25)
+
+- [x] Move the existing Forum `tenant_integrity` target to an explicitly
+  disposable template0 fixture. Preserve all five cross-tenant denials with
+  named composite FKs or precise owner-trigger diagnostics and paired valid
+  inserts. Compare owner row, Outbox and position-allocation counts on rejection.
+- [x] Repair an actual owner schema gap discovered by the old test: Taxonomy
+  translations and aliases had only single-column `term_id` foreign keys;
+  the separately stored `tenant_id` was not enforced. Add a forward-only
+  migration in Taxonomy, not a change to published history or shared migration
+  infrastructure. Clean upgrades retain rows, dirty upgrades refuse without
+  rewriting data. PostgreSQL composite FKs and SQLite equivalent guards plus
+  entity relation parity prevent mismatched identity while retaining cascades.
+- [x] Verify the exact Forum child/relation/core targets and both Taxonomy
+  minimal localized-schema upgrade contracts (SQLite and disposable PostgreSQL)
+  in CI; the Forum target uses the full owner schema.
+  Record exact-head execution counts and failures. Other legacy fixtures and
+  heavy native acceptance remain separate.
+
+The earlier Forum child/relation results remain valid for their exact heads.
+No production database was contacted or changed. The owner migration can
+require reviewed data reconciliation if an installation already has mismatches.
+Base `54379420f356d9d198fe27ced79be3e49314115f`: pinned rustfmt, locked
+metadata (31 direct dev-only consumers), architecture dependency guard,
+diff checks, Forum baseline source validation, 21 routing tests and
+workflow YAML/shell syntax passed. Exact [run 51708410762](https://github.com/RusTokRs/RusTok/actions/runs/51708410762)
+on `6bb8ef911c6f3bae92e0baaf8624a7e17733bdc6` passed all five filtered
+invocations (each 1 passed, 0 failed, 0 ignored):
+
+| Target | Filtered out | Runtime |
+| --- | ---: | ---: |
+| Forum tenant-child FK contract | 0 | 0.47 s |
+| Forum tenant-relation contract | 0 | 0.48 s |
+| Taxonomy localized tenant upgrade on SQLite | 1 | 0.00 s |
+| Taxonomy localized tenant upgrade on disposable PostgreSQL | 1 | 0.16 s |
+| Forum core tenant-integrity contract (full owner schema) | 0 | 0.59 s |
+
+The strict storage rejection and positive-row controls, dirty/clean upgrade,
+retained data, referenced-term identity guard and deletion cascade witnesses
+passed. Checkout, rustfmt and disposable PostgreSQL lifecycle succeeded;
+eight unrelated jobs were skipped. Automatically triggered
+[Taxonomy lookup](https://github.com/RusTokRs/RusTok/actions/runs/51708410870),
+[ownership boundary](https://github.com/RusTokRs/RusTok/actions/runs/51708410804),
+[formatting](https://github.com/RusTokRs/RusTok/actions/runs/51708411001), and
+[workflow quality](https://github.com/RusTokRs/RusTok/actions/runs/51708410846)
+jobs also passed. [Taxonomy source evidence](https://github.com/RusTokRs/RusTok/actions/runs/51708410810)
+passed its source job; its separate PostgreSQL runtime/gate jobs were skipped.
+These results do not certify a full workspace or production deployment.
 
 ## Verification
 

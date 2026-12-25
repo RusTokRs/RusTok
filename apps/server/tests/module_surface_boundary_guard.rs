@@ -746,9 +746,7 @@ fn flex_standalone_validation_contract_is_owned_by_flex_crate() {
         );
     }
     assert!(server_adapter.contains("flex::serialize_standalone_fields_config("));
-    assert!(
-        server_adapter.contains("flex::standalone_localized_field_keys(&custom_fields_schema)")
-    );
+    assert!(server_adapter.contains("flex::standalone_localized_field_keys(custom_fields_schema)"));
     for forbidden in [
         "fn localized_field_keys(",
         "serde_json::to_value(input.fields_config).unwrap_or_default()",
@@ -787,6 +785,10 @@ fn flex_field_definition_view_mapping_is_owned_by_flex_crate() {
         "impl From<$crate::CreateFieldDefinitionCommand>",
         "impl From<$crate::UpdateFieldDefinitionCommand>",
         "pub fn validate_field_definition_create",
+        "pub fn validate_attached_definition_create",
+        "pub fn validate_attached_definition_update",
+        "validate_field_definition_key(&input.field_key)?",
+        "validate_definition_evolution(&before, &after)",
         "pub fn field_definition_position_or_next",
         "pub fn field_definition_type_name",
         "pub fn field_definition_label_json",
@@ -879,7 +881,8 @@ fn flex_field_definition_view_mapping_is_owned_by_flex_crate() {
             "flex::validate_field_definition_create",
             "flex::registry::validate_field_definition_capacity",
             "flex::lock_field_definition_generation_in_tx",
-            "flex::validate_field_definition_key",
+            "flex::registry::validate_attached_definition_create",
+            "flex::registry::validate_attached_definition_update",
             "flex::validate_field_definition_reorder_request",
             "flex::validate_field_definition_reorder_coverage",
             "flex::field_definition_position_or_next",
@@ -1745,13 +1748,15 @@ fn user_flex_uses_selected_owner_value_proofs_on_all_mounted_paths() {
         "read_verified_localized_batch(",
         "replace_verified_exact_locale(",
         "delete_verified_all_locales(",
-        "write readback differs",
     ] {
         assert!(
             owner.contains(marker),
             "missing selected Auth proof: {marker}"
         );
     }
+    let contract = read("crates/modules/flex/ports/src/attached_values.rs");
+    assert!(contract.contains("flex.attached_write_readback_mismatch"));
+    assert!(contract.contains("flex.attached_delete_readback_mismatch"));
     for marker in [
         "flex::",
         "flex_attached_localized_values",

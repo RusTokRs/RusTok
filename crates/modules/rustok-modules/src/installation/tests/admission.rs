@@ -264,6 +264,58 @@ async fn digest_pinned_package_installs_without_changing_server_source() {
 }
 
 #[tokio::test]
+async fn admission_rejects_a_transitive_selection_of_its_own_root() {
+    let mut package = package(ArtifactPayloadKind::Rhai);
+    let root = package.descriptor.release_ref();
+    let manifest = package.reference.digest.clone();
+    package
+        .descriptor
+        .dependencies
+        .push(crate::ModuleDependencyConstraint {
+            slug: "dependency".into(),
+            version_requirement: "*".into(),
+        });
+    let mut command =
+        admission_command(package.reference.clone(), ModuleInstallationScope::Platform);
+    command.dependency_lock = ModuleDependencyLockGraph::create(
+        1,
+        vec![
+            crate::ModuleDependencyLockNode {
+                slug: "dependency".into(),
+                version: "1.0.0".into(),
+                payload_digest: root.digest.clone(),
+                manifest_digest: manifest.clone(),
+                dependencies: vec![root.slug.clone()],
+            },
+            crate::ModuleDependencyLockNode {
+                slug: root.slug,
+                version: root.version,
+                payload_digest: root.digest,
+                manifest_digest: manifest,
+                dependencies: vec![],
+            },
+        ],
+    )
+    .expect("standalone graph is acyclic");
+    let store = CapturingStore::default();
+    let installer = ModuleInstaller::new(
+        FixtureRegistry(package),
+        store.clone(),
+        InMemoryArtifactBlobStore::default(),
+        trust_verifier(),
+        trust_policy(),
+        AllowArtifactPermissionRegistrar,
+    );
+
+    assert!(matches!(
+        installer.admit(command).await,
+        Err(ModuleInstallationError::DependencyLock(message))
+            if message.contains("root artifact")
+    ));
+    assert!(store.0.lock().expect("store lock").is_empty());
+}
+
+#[tokio::test]
 async fn admission_registers_only_descriptor_permissions_without_role_grants() {
     let mut package = package(ArtifactPayloadKind::Rhai);
     package.descriptor.permissions = vec![crate::ArtifactPermissionDescriptor {

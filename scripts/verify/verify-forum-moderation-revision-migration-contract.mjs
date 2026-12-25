@@ -12,6 +12,14 @@ const migration = fs.readFileSync(
   "crates/modules/rustok-forum/src/migrations/m20260807_000027_add_forum_moderation_subject_revisions.rs",
   "utf8",
 );
+const relationHistory = fs.readFileSync(
+  "crates/modules/rustok-forum/src/migrations/m20260722_000005_seed_forum_relation_revisions.rs",
+  "utf8",
+);
+const relationRepair = fs.readFileSync(
+  "crates/modules/rustok-forum/src/migrations/m20261225_000052_repair_forum_relation_revision_copy_aliases.rs",
+  "utf8",
+);
 const migrations = fs.readFileSync(
   "crates/modules/rustok-forum/src/migrations/mod.rs",
   "utf8",
@@ -30,6 +38,16 @@ for (const marker of [
   "sqlite_clean_install_initializes_moderation_revision_clocks",
   "postgres_moderation_revision_migration_clean_upgrade_and_trigger_contract",
   "install_forum_before_revision_migration",
+  "complete_forum_after_revision_migration(&upgrade_db).await?",
+  "seed_legacy_category_translation(&upgrade_db, seed).await?",
+  "with_postgres_databases_from_template0(",
+  '[&clean_name, &upgrade_name]',
+  "clean.connect_single_session().await?",
+  "upgrade.connect_single_session().await?",
+  "assert_backfilled_revisions(&clean_db, clean_seed).await?",
+  "postgres_revision_admission_requires_explicit_disposable_url",
+  '#[ignore = "requires an explicitly disposable PostgreSQL admin URL"]',
+  "CREATE TABLE IF NOT EXISTS tenants",
   "ForumModule.migrations()",
   "assert_backfilled_revisions",
   "forum_topic_moderation_subject_revisions",
@@ -50,6 +68,10 @@ for (const marker of [
   requireText(test, marker, `Forum moderation revision migration contract is missing ${marker}`);
 }
 
+for (const forbidden of ["CREATE SCHEMA", "DROP SCHEMA", 'env::var("DATABASE_URL")']) {
+  if (test.includes(forbidden)) failures.push(`Forum revision fixture bypasses database ownership: ${forbidden}`);
+}
+
 for (const marker of [
   "forum_topic_moderation_subject_revisions",
   "forum_reply_moderation_subject_revisions",
@@ -64,6 +86,22 @@ for (const marker of [
 ]) {
   requireText(migration, marker, `Forum moderation revision migration source is missing ${marker}`);
 }
+
+// The forward correction is deliberately a pure SQL alias rename. Keep
+// the historical function text intact and prove all copy predicates/fields
+// (including the audit and tenant boundaries) are unchanged.
+const functionPattern = /CREATE OR REPLACE FUNCTION forum_map_relation_revision_quote_content\(\)[\s\S]*?\$\$ LANGUAGE plpgsql;/;
+const oldFunction = relationHistory.match(functionPattern)?.[0];
+const repairFunction = relationRepair.match(functionPattern)?.[0];
+if (!oldFunction || !repairFunction ||
+    repairFunction.replaceAll("prior_edge", "old") !== oldFunction ||
+    /\bold\./i.test(repairFunction) || !repairFunction.includes("FROM forum_user_mentions prior_edge") ||
+    !repairFunction.includes("FROM forum_audience_mentions prior_edge") ||
+    !repairFunction.includes("FROM forum_quotes prior_edge")) {
+  failures.push("Forum relation-copy repair must only rename all three ambiguous SQL aliases");
+}
+requireText(migrations, "Box::new(m20261225_000052_repair_forum_relation_revision_copy_aliases::Migration)",
+  "Forum forward relation-copy repair is not registered");
 
 // The upgrade harness resolves the revision migration by name and installs every migration listed
 // before it, so the contract is "listed exactly once and reachable by name" — not "last in the
@@ -100,7 +138,7 @@ for (const marker of [
   "Trigger parity",
   "current-state fencing clocks only",
   "never silent retargeting",
-  "cargo test -p rustok-forum --test moderation_revision_migration_contract",
+  "cargo test --locked -p rustok-forum --test moderation_revision_migration_contract",
 ]) {
   requireText(docs, marker, `Forum moderation revision migration handoff is missing ${marker}`);
 }

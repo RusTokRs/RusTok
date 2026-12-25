@@ -1066,7 +1066,7 @@ impl<'a> SourceReader<'a> {
         }
     }
 
-    fn read_bounded_text(
+    pub(crate) fn read_bounded_text(
         &mut self,
         target: &Target,
         limit: u64,

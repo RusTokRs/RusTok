@@ -1,5 +1,4 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
 use std::io::Write;
 use std::path::Path;
 use std::sync::LazyLock;
@@ -7,7 +6,10 @@ use std::sync::LazyLock;
 use regex::Regex;
 use serde::Serialize;
 
+use crate::discovery::{Admission, SourceReader, Target};
+
 const CATALOG: &str = "docs/standards/logic-hygiene-patterns.md";
+const MAX_CATALOG_BYTES: u64 = 8 * 1024 * 1024;
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -556,16 +558,57 @@ struct CatalogReport<'a> {
     contract_review_rules: BTreeSet<&'a str>,
 }
 
-fn coverage(markdown: &str) -> Result<CatalogReport<'_>, String> {
+// The inventory recognizes top-level headings and first-column table
+// entries, not examples within Markdown fenced code blocks.
+fn fence_marker(line: &str) -> Option<(u8, usize, &str)> {
+    let trimmed = line.trim_start_matches(' ');
+    if line.len() - trimmed.len() > 3 {
+        return None;
+    }
+    let marker = *trimmed.as_bytes().first()?;
+    if !matches!(marker, b'`' | b'~') {
+        return None;
+    }
+    let width = trimmed.bytes().take_while(|&byte| byte == marker).count();
+    (width >= 3).then(|| (marker, width, &trimmed[width..]))
+}
+
+fn documented_ids(markdown: &str) -> BTreeSet<&str> {
     static IDS: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?m)^(?:#{1,6}[ \t]+[^\r\n]*?\b(P-[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+)\b|\|[ \t]*`?(P-[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+)`?[ \t]*\|)")
+        Regex::new(r"^(?:#{1,6}[ \t]+[^\r\n]*?\b(P-[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+)\b|\|[ \t]*`?(P-[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+)`?[ \t]*\|)")
             .expect("valid catalog entry regex")
     });
-    let documented: BTreeSet<_> = IDS
-        .captures_iter(markdown)
-        .filter_map(|entry| entry.get(1).or_else(|| entry.get(2)))
-        .map(|id| id.as_str())
-        .collect();
+    let mut documented = BTreeSet::new();
+    let mut fence = None;
+    for line in markdown.lines() {
+        let candidate = fence_marker(line);
+        if let Some((marker, width)) = fence {
+            if let Some((closing, length, tail)) = candidate
+                && closing == marker
+                && length >= width
+                && tail.trim_matches([' ', '\t']).is_empty()
+            {
+                fence = None;
+            }
+            continue;
+        }
+        if let Some((marker, width, tail)) = candidate
+            && (marker != b'`' || !tail.contains('`'))
+        {
+            fence = Some((marker, width));
+            continue;
+        }
+        if let Some(entry) = IDS.captures(line)
+            && let Some(id) = entry.get(1).or_else(|| entry.get(2))
+        {
+            documented.insert(id.as_str());
+        }
+    }
+    documented
+}
+
+fn coverage(markdown: &str) -> Result<CatalogReport<'_>, String> {
+    let documented = documented_ids(markdown);
     let active: BTreeMap<_, _> = rule::ACTIVE
         .iter()
         .map(|rule| (rule.id, rule.coverage))
@@ -606,18 +649,25 @@ fn coverage(markdown: &str) -> Result<CatalogReport<'_>, String> {
     Ok(report)
 }
 
+// The catalog is a growing repository document; share the regular-file
+// and bounded UTF-8 admission path with other Doctor working-tree inputs.
+fn read_catalog(root: &Path) -> Result<String, String> {
+    let target = Target {
+        path: CATALOG.into(),
+        blob: None,
+    };
+    match SourceReader::new(root).read_bounded_text(&target, MAX_CATALOG_BYTES)? {
+        Admission::Admitted(markdown) => Ok(markdown),
+        Admission::Skipped(reason) => Err(format!("{CATALOG}: {reason}")),
+    }
+}
+
 pub(crate) fn run(root: &Path, json: bool, stdout: &mut impl Write) -> Result<i32, String> {
-    let path = root.join(CATALOG);
-    let markdown =
-        fs::read_to_string(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+    let markdown = read_catalog(root)?;
     let report = coverage(&markdown)?;
     if json {
-        writeln!(
-            stdout,
-            "{}",
-            serde_json::to_string_pretty(&report).map_err(|error| error.to_string())?
-        )
-        .map_err(crate::report::output_error)?;
+        serde_json::to_writer_pretty(&mut *stdout, &report).map_err(crate::report::output_error)?;
+        writeln!(stdout).map_err(crate::report::output_error)?;
     } else {
         writeln!(
             stdout,
@@ -678,9 +728,7 @@ pub(crate) fn run_security(
     json: bool,
     stdout: &mut impl Write,
 ) -> Result<i32, String> {
-    let path = root.join(CATALOG);
-    let markdown =
-        fs::read_to_string(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+    let markdown = read_catalog(root)?;
     let all = coverage(&markdown)?;
     let mut report = SecurityCatalogReport {
         catalog: CATALOG,
@@ -785,4 +833,39 @@ pub(crate) fn run_security(
         }
     }
     Ok(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::documented_ids;
+    use std::collections::BTreeSet;
+
+    #[test]
+    fn catalog_entries_ignore_fenced_examples() {
+        let markdown = r#"### P-ACTUAL-HEADING
+````markdown
+### P-EXAMPLE-HEADING
+```
+| `P-EXAMPLE-TABLE` | Example |
+~~~~
+### P-MISMATCHED-FENCE
+````
+   ~~~markdown
+### P-TILDE-EXAMPLE
+~~~ not a closing fence
+| P-EXAMPLE-AFTER-INVALID-CLOSE | Example |
+   ~~~~
+| `P-ACTUAL-TABLE` | Rule |
+```rust
+### P-UNCLOSED-EXAMPLE
+"#;
+        assert_eq!(
+            documented_ids(markdown),
+            BTreeSet::from(["P-ACTUAL-HEADING", "P-ACTUAL-TABLE"])
+        );
+        assert_eq!(
+            documented_ids("```bad`info\n### P-ACTUAL-HEADING\n"),
+            BTreeSet::from(["P-ACTUAL-HEADING"])
+        );
+    }
 }

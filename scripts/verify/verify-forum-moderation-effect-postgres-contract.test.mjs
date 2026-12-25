@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { inspectEffects } from "./verify-forum-moderation-effect-postgres-contract.mjs";
+import { inspectEffects, inspectEffectOwnership } from "./verify-forum-moderation-effect-postgres-contract.mjs";
 
 const adapter = readFileSync(new URL("../../crates/modules/rustok-forum/src/moderation_subject.rs", import.meta.url), "utf8");
 const publication = readFileSync(new URL("../../crates/modules/rustok-forum/src/services/reply_publication.rs", import.meta.url), "utf8");
@@ -37,5 +37,22 @@ for (const [name, before] of [
   test(`trusted effects guard requires ${name}`, () => {
     assert.ok(publication.includes(before));
     assert.ok(inspectEffects(adapter, publication.replace(before, "missing_effect")).some((failure) => failure.includes("shared publication effects")));
+  });
+}
+
+
+const fixture = readFileSync(new URL("../../crates/modules/rustok-forum/tests/moderation_effect_contract_postgres.rs", import.meta.url), "utf8");
+test("each effect scenario has independent supervised ownership", () => {
+  assert.deepEqual(inspectEffectOwnership(fixture), []);
+});
+for (const [label, before, after, failure] of [
+  ["explicit admission", '#[ignore = "requires an explicitly disposable PostgreSQL admin database"]', "", "missing supervised effect entrypoint"],
+  ["independent fixture", 'with_owned_postgres_forum_db("effect_remove"', 'with_owned_postgres_forum_db("effect_reject"', "missing supervised effect entrypoint"],
+  ["real transport", "assert!(transport.supports_transactional_writes())", "assert!(true)", "real transactional Outbox"],
+  ["canonical tenant event scope", "AND tenant_id = '{}'", "AND payload->>'tenant_id' = '{}'", "legacy fixture/event path"],
+]) {
+  test(`effect fixture guard rejects missing ${label}`, () => {
+    assert.ok(fixture.includes(before));
+    assert.ok(inspectEffectOwnership(fixture.replace(before, after)).some((message) => message.includes(failure)));
   });
 }

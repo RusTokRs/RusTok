@@ -12,15 +12,38 @@ const scheduler = fs.readFileSync(
   "crates/modules/rustok-moderation/src/application_scheduler.rs",
   "utf8",
 );
+const runtime = fs.readFileSync("crates/libs/rustok-runtime/src/lib.rs", "utf8");
+
+const fixture = fs.readFileSync(
+  "crates/modules/rustok-moderation/tests/support/mod.rs",
+  "utf8",
+);
 
 function requireText(source, needle, message) {
   if (!source.includes(needle)) throw new Error(message);
 }
 
 for (const marker of [
-  'RUSTOK_MODERATION_TEST_DATABASE_URL',
-  'rustok_moderation_scheduler_',
+  'const DATABASE_ENV: &str = "RUSTOK_MODERATION_TEST_DATABASE_URL"',
+  'validate_admin_url(env::var(DATABASE_ENV).ok())?',
+  'with_postgres_databases_from_template0(&admin_url, requested',
+  'self.0.connect_single_session().await?',
   'TestMigrator::up(&migration, None).await?',
+]) {
+  requireText(fixture, marker, `Moderation shared database ownership missing ${marker}`);
+}
+for (const marker of ['DROP SCHEMA', 'CREATE SCHEMA', 'env::var("DATABASE_URL")']) {
+  if (test.includes(marker) || fixture.includes(marker)) {
+    throw new Error(`Moderation fixture must not use manual schema lifecycle or implicit admission: ${marker}`);
+  }
+}
+requireText(test, '#[ignore = "requires explicit disposable RUSTOK_MODERATION_TEST_DATABASE_URL',
+  "Moderation PostgreSQL contract must be explicitly selected");
+
+
+for (const marker of [
+  'with_moderation_databases(["rustok_moderation_scheduler"]',
+  'database.migrate().await?',
   'ModerationModule.register_runtime_extensions(&mut extensions)',
   'ModuleWorkRegistrations',
   'registrations.register_all(&host, &scheduler).await?',
@@ -45,10 +68,11 @@ for (const marker of [
 for (const marker of [
   'Candidate discovery is intentionally read-only',
   'dispatch_application_operation_once',
-  'run_until_stopped',
-  'A stop prevents future claims',
 ]) {
   requireText(scheduler, marker, `Moderation scheduler source invariant is missing ${marker}`);
+}
+for (const marker of ['pub async fn run_until_stopped', 'A stop prevents future claims']) {
+  requireText(runtime, marker, `Shared runtime scheduler invariant is missing ${marker}`);
 }
 
 for (const marker of [
