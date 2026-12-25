@@ -5,7 +5,7 @@ use std::{collections::HashMap, sync::Arc};
 use flex::graphql::{AttachedValuesCommandError, AttachedValuesGraphqlPort};
 use flex::{
     AttachedEntityRef, CreateFieldDefinitionCommand, FieldDefinitionService,
-    GenericAttachedFieldDefinitionService, TAXONOMY_CATEGORY_ENTITY_TYPE, load_exact_locale_values,
+    GenericAttachedFieldDefinitionService, load_exact_locale_values,
     load_generic_attached_shared_values,
 };
 use rustok_api::{PortActor, PortContext};
@@ -22,6 +22,7 @@ use rustok_taxonomy::{
     CreateTaxonomyTermInput, TaxonomyScopeType, TaxonomyService, TaxonomyTermKind,
     taxonomy_term_identity_exists,
 };
+use rustok_taxonomy_ports::TAXONOMY_CATEGORY_ENTITY_TYPE;
 use rustok_test_utils::{postgres_fixture::with_postgres_database, unique_postgres_database_name};
 use sea_orm::{ConnectionTrait, DbBackend, Statement};
 use sea_orm_migration::MigratorTrait;

@@ -57,7 +57,16 @@ attached-value, cache, transport and admin schema-builder contracts. Module-loca
 not allowed merely because a donor needs a new field type or storage shape; reusable behavior belongs
 in Flex.
 
-Flex remains opt-in. A `metadata`/JSON column does not automatically make an entity a donor.
+Flex remains opt-in. The capability runtime and ports are independent of
+consumer modules: no fixed donor enum, owner-to-entity lookup, owner permission
+special case, or built-in versioned table binding. A selected module declares
+its persisted entity key, storage profile, any additional authorization and
+optional versioned projection. Existing unqualified identities remain valid
+only as explicit trusted declarations. Fields and owner lifecycle must work
+without a central Flex UI. Any consumer administration interface is a separate
+optional FFA concern.
+
+ A `metadata`/JSON column does not automatically make an entity a donor.
 For new native shared-storage donors, the optional --with-flex <Resource>
 scaffold profile contributes a bounded namespaced descriptor from its selected
 module registration, never from a client request or existing database row.

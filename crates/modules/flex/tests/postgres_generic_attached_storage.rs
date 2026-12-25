@@ -2,9 +2,8 @@ use std::{collections::HashMap, sync::Arc};
 
 use flex::{
     AttachedEntityRef, CreateFieldDefinitionCommand, FieldDefinitionService, FlexModule,
-    GenericAttachedFieldDefinitionService, TAXONOMY_CATEGORY_ENTITY_TYPE,
-    persist_prepared_generic_attached_values, prepare_generic_attached_values_update,
-    resolve_generic_attached_values,
+    GenericAttachedFieldDefinitionService, persist_prepared_generic_attached_values,
+    prepare_generic_attached_values_update, resolve_generic_attached_values,
 };
 use rustok_core::{
     MigrationSource,
@@ -238,3 +237,5 @@ async fn postgres_generic_category_donor_roundtrips_and_advances_definition_gene
         flex_ports::MAX_FLEX_ATTACHED_FIELDS,
     );
 }
+
+const TAXONOMY_CATEGORY_ENTITY_TYPE: &str = "taxonomy.category";

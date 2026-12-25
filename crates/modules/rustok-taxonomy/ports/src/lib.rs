@@ -152,3 +152,6 @@ pub trait ProductCategoryParentsReadPort: Send + Sync {
         category_ids: Vec<Uuid>,
     ) -> Result<BTreeMap<Uuid, Option<Uuid>>, PortError>;
 }
+
+/// Stable key of the owner entity exposed to extension capabilities.
+pub const TAXONOMY_CATEGORY_ENTITY_TYPE: &str = "taxonomy.category";

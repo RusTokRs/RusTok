@@ -1,13 +1,12 @@
 //! Owner-local custom-field annotations on posted Accounting documents.
 
 use async_trait::async_trait;
-use flex_ports::{
-    ACCOUNTING_DOCUMENT_ENTITY_TYPE, FlexAttachedSchema, SharedFlexGenericSchemaTransactionPort,
-};
+use flex_ports::{FlexAttachedSchema, SharedFlexGenericSchemaTransactionPort};
 use rustok_accounting_ports::{
-    AccountingAnnotationEditorProof, AccountingAnnotationReadProof, AccountingAnnotationScope,
-    AccountingAnnotationWriteProof, AccountingDocumentAnnotationsPort,
-    SharedAccountingDocumentAnnotationsPort, validate_annotation_locale,
+    ACCOUNTING_DOCUMENT_ENTITY_TYPE, AccountingAnnotationEditorProof,
+    AccountingAnnotationReadProof, AccountingAnnotationScope, AccountingAnnotationWriteProof,
+    AccountingDocumentAnnotationsPort, SharedAccountingDocumentAnnotationsPort,
+    validate_annotation_locale,
 };
 use rustok_api::PortError;
 use std::{collections::BTreeMap, sync::Arc};

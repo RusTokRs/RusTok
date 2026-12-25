@@ -14,12 +14,13 @@ use super::{
     },
     tenant_uuid,
 };
-use crate::{FlexVersionedAttachedSchemaReadPort, PRODUCT_ENTITY_TYPE};
+use crate::FlexVersionedAttachedSchemaReadPort;
 
 pub struct FlexAttachedSchemaGrpcService {
     owner: Arc<dyn FlexVersionedAttachedSchemaReadPort>,
     authorization_digest: [u8; 32],
     tenants: HashSet<Uuid>,
+    entities: HashSet<String>,
 }
 
 impl FlexAttachedSchemaGrpcService {
@@ -27,6 +28,7 @@ impl FlexAttachedSchemaGrpcService {
         owner: Arc<dyn FlexVersionedAttachedSchemaReadPort>,
         token: &str,
         tenants: impl IntoIterator<Item = Uuid>,
+        entities: impl IntoIterator<Item = String>,
     ) -> Result<Self, PortError> {
         let authorization_digest = Sha256::digest(authorization(token)?.as_encoded_bytes()).into();
         let tenants: HashSet<_> = tenants.into_iter().collect();
@@ -36,10 +38,23 @@ impl FlexAttachedSchemaGrpcService {
                 "Flex gRPC requires a bounded tenant allowlist",
             ));
         }
+        let entities: HashSet<_> = entities.into_iter().collect();
+        if entities.is_empty()
+            || entities.len() > 128
+            || entities
+                .iter()
+                .any(|entity| !crate::valid_registered_donor(entity))
+        {
+            return Err(PortError::validation(
+                "flex.grpc_schema_entities_invalid",
+                "Flex gRPC requires a bounded entity allowlist",
+            ));
+        }
         Ok(Self {
             owner,
             authorization_digest,
             tenants,
+            entities,
         })
     }
 
@@ -69,7 +84,7 @@ impl AttachedSchemaService for FlexAttachedSchemaGrpcService {
         let request = request.into_inner();
         let tenant = tenant_uuid(&request.tenant_id)
             .ok_or_else(|| Status::invalid_argument("Flex tenant is invalid"))?;
-        if !self.tenants.contains(&tenant) || request.entity_type != PRODUCT_ENTITY_TYPE {
+        if !self.tenants.contains(&tenant) || !self.entities.contains(&request.entity_type) {
             return Err(Status::permission_denied("Flex schema scope denied"));
         }
         let timeout = call_timeout(request.deadline_ms)
@@ -79,7 +94,7 @@ impl AttachedSchemaService for FlexAttachedSchemaGrpcService {
         }
         let context = PortContext::new(
             tenant.to_string(),
-            PortActor::service("product.flex-schema-sync"),
+            PortActor::service("flex.schema-reader"),
             PLATFORM_FALLBACK_LOCALE,
             request.correlation_id,
         )

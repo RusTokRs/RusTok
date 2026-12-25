@@ -2,9 +2,9 @@
 //! historical schema and locked user row; only Flex's selected public contract
 //! can read or mutate the localized store. No transport or second transaction.
 use flex_ports::{
-    FlexAttachedBatchScope, FlexAttachedValueScope, FlexAttachedValuesTransactionPort,
-    FlexHistoricalDonor, delete_verified_all_locales, read_verified_exact_locale,
-    read_verified_localized_batch, replace_verified_exact_locale,
+    FlexAttachedBatchScope, FlexAttachedValueScope, FlexAttachedValuesTransactionPort, FlexDonorId,
+    delete_verified_all_locales, read_verified_exact_locale, read_verified_localized_batch,
+    replace_verified_exact_locale,
 };
 use rustok_core::field_schema::{
     CustomFieldsSchema, FlexError,
@@ -31,7 +31,7 @@ fn participant<'a>(
 fn scope(tenant_id: Uuid, user_id: Uuid) -> FlexAttachedValueScope {
     FlexAttachedValueScope {
         tenant_id,
-        donor: FlexHistoricalDonor::User,
+        donor: FlexDonorId("user".into()),
         entity_id: user_id,
     }
 }
@@ -146,7 +146,7 @@ pub async fn read_on(
 ) -> Result<Option<Value>, FlexError> {
     let scope = FlexAttachedBatchScope {
         tenant_id,
-        donor: FlexHistoricalDonor::User,
+        donor: FlexDonorId("user".into()),
         entity_ids: vec![user_id],
     };
     scope.validate().map_err(storage_error)?;
@@ -183,7 +183,7 @@ pub async fn clear_in_tx(
         .map_err(storage_error)?;
     let batch = FlexAttachedBatchScope {
         tenant_id,
-        donor: FlexHistoricalDonor::User,
+        donor: FlexDonorId("user".into()),
         entity_ids: vec![user_id],
     };
     let readback = read_verified_localized_batch(port, txn, &batch)

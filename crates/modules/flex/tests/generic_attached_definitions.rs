@@ -3,8 +3,7 @@ use std::{sync::Arc, time::Duration};
 
 use flex::{
     CreateFieldDefinitionCommand, FieldDefinitionService, FlexModule,
-    GenericAttachedFieldDefinitionService, TAXONOMY_CATEGORY_ENTITY_TYPE,
-    UpdateFieldDefinitionCommand,
+    GenericAttachedFieldDefinitionService, UpdateFieldDefinitionCommand,
 };
 use flex::{
     FieldDefRegistry, FlexAttachedFieldPolicy, FlexAttachedFieldPolicyReadPort,
@@ -418,3 +417,5 @@ async fn generic_reactivation_obeys_same_capacity_and_scope_as_creation() {
         .unwrap_err();
     assert_eq!(error.code, "flex.attached_schema_invalid");
 }
+
+const TAXONOMY_CATEGORY_ENTITY_TYPE: &str = "taxonomy.category";

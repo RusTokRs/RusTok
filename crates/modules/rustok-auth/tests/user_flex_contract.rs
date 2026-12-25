@@ -2,7 +2,7 @@ use async_trait::async_trait;
 use flex_ports::{
     FlexAttachedBatchScope, FlexAttachedBatchSnapshot, FlexAttachedLocaleSnapshot,
     FlexAttachedValueScope, FlexAttachedValuesReadPort, FlexAttachedValuesTransactionPort,
-    FlexAttachedWriteProof, FlexHistoricalDonor, SharedFlexAttachedValuesTransactionPort,
+    FlexAttachedWriteProof, FlexDonorId, SharedFlexAttachedValuesTransactionPort,
     read_verified_exact_locale, replace_verified_exact_locale,
 };
 use rustok_api::PortError;
@@ -92,7 +92,7 @@ impl FlexAttachedValuesTransactionPort<DatabaseTransaction> for Corrupt {
             .replace_exact_locale_in_tx(tx, scope, locale, values)
             .await?;
         if matches!(self.mode, Corruption::WriteScope) {
-            result.scope.donor = FlexHistoricalDonor::Topic;
+            result.scope.donor = FlexDonorId("topic".into());
         }
         Ok(result)
     }
@@ -126,14 +126,17 @@ async fn exercise(db: DatabaseConnection) {
     )).await.unwrap();
     let tenant = Uuid::new_v4();
     let user = Uuid::new_v4();
-    let port = flex::in_process_attached_values_transaction_port();
+    let port = flex::in_process_attached_values_transaction_port(
+        flex_ports::FlexDonorRegistry::owner_values([("auth", "user"), ("forum", "topic")])
+            .expect("static fixture donor declarations"),
+    );
     let scope = FlexAttachedValueScope {
         tenant_id: tenant,
-        donor: FlexHistoricalDonor::User,
+        donor: FlexDonorId("user".into()),
         entity_id: user,
     };
     let other = FlexAttachedValueScope {
-        donor: FlexHistoricalDonor::Topic,
+        donor: FlexDonorId("topic".into()),
         ..scope.clone()
     };
     let foreign = FlexAttachedValueScope {

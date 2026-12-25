@@ -1,6 +1,8 @@
 use std::{sync::Arc, time::Duration};
 
-use flex::{FlexProductSchemaReadService, FlexVersionedAttachedSchemaReadPort};
+use flex::{
+    FlexVersionedAttachedSchemaReadPort, FlexVersionedSchemaReadService, FlexVersionedSchemaTables,
+};
 use flex_ports::grpc::{FlexAttachedSchemaGrpcService, GrpcFlexAttachedSchemaProvider};
 use rustok_api::{PortActor, PortContext, PortError, PortErrorKind};
 use rustok_events::{ContractEventPayload, DomainEvent, EventEnvelope, ProductIndexRefreshEvent};
@@ -103,13 +105,25 @@ async fn verify_projection(
             .await?
     );
 
-    let owner = Arc::new(FlexProductSchemaReadService::new(source.clone()));
+    let owner = Arc::new(FlexVersionedSchemaReadService::new(
+        source.clone(),
+        FlexVersionedSchemaTables::new(
+            "product",
+            "product_field_definitions",
+            "flex_product_attached_schema_revisions",
+        )?,
+    ));
     owner.verify_storage().await?;
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let endpoint = format!("http://{}", listener.local_addr()?);
     let token = "flex-fixture-token";
-    let service = FlexAttachedSchemaGrpcService::new(owner.clone(), token, [tenant, other_tenant])?
-        .into_server();
+    let service = FlexAttachedSchemaGrpcService::new(
+        owner.clone(),
+        token,
+        [tenant, other_tenant],
+        ["product".into()],
+    )?
+    .into_server();
     let mut task = tokio::task::JoinSet::new();
     task.spawn(
         tonic::transport::Server::builder()

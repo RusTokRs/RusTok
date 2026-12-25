@@ -41,6 +41,28 @@ impl RusToKModule for OrderModule {
         HealthStatus::Healthy
     }
 
+    fn register_runtime_extensions(
+        &self,
+        extensions: &mut rustok_core::ModuleRuntimeExtensions,
+    ) -> rustok_core::Result<()> {
+        let owner = extensions.registering_module_slug().ok_or_else(|| {
+            rustok_core::Error::Validation(
+                "Flex donor registration requires a selected module".into(),
+            )
+        })?;
+        extensions
+            .get_or_insert_with(flex_ports::FlexDonorRegistry::default)
+            .declare(flex_ports::FlexDonorDescriptor {
+                owner,
+                entity_type: "order",
+                resource: None,
+                storage: flex_ports::FlexDonorStorage::OwnerValues,
+                versioned: None,
+            })
+            .map_err(|error| rustok_core::Error::Validation(error.to_string()))?;
+        Ok(())
+    }
+
     fn permissions(&self) -> Vec<Permission> {
         vec![
             Permission::ORDERS_CREATE,

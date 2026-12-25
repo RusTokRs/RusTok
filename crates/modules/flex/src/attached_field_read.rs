@@ -35,12 +35,16 @@ impl FlexVersionedAttachedSchemaReadPort for FlexAttachedFieldReadService {
         context: PortContext,
         entity_type: &str,
     ) -> Result<FlexVersionedAttachedSchema, PortError> {
-        // The embedded provider shares the composition admission of its
-        // unversioned schema and policy ports. The standalone Product-schema
-        // service has its own explicitly configured provider boundary.
         attached_read_tenant(&context)?;
         self.registry.get(entity_type).map_err(schema_error)?;
-        crate::product_schema_read::read_product_schema(&self.db, &context, entity_type).await
+        let tables = self.registry.versioned_tables(entity_type).ok_or_else(|| {
+            PortError::unavailable(
+                "flex.versioned_attached_schema_unsupported",
+                "Versioned Flex schema is not selected for this entity",
+            )
+        })?;
+        crate::versioned_schema_read::read_versioned_schema(&self.db, &context, entity_type, tables)
+            .await
     }
 }
 
@@ -168,7 +172,7 @@ mod tests {
         .with_deadline(std::time::Duration::from_secs(5));
 
         let error = service
-            .read_versioned_attached_schema(context, flex_ports::PRODUCT_ENTITY_TYPE)
+            .read_versioned_attached_schema(context, "example.record")
             .await
             .expect_err("unregistered donor must fail before reading historical tables");
         assert_eq!(error.code, "flex.attached_donor_unknown");

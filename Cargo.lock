@@ -18384,6 +18384,7 @@ dependencies = [
  "anyhow",
  "async-trait",
  "chrono",
+ "flex-ports",
  "rustok-api",
  "rustok-core",
  "rustok-events",

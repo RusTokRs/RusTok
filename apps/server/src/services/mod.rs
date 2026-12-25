@@ -195,9 +195,14 @@ pub mod module_event_dispatcher {
                         >>()
                         .cloned()
                         .unwrap_or_else(|| {
-                            runtime_ctx.shared_get_or_insert_with(
-                                flex::in_process_attached_values_transaction_port,
-                            )
+                            runtime_ctx.shared_get_or_insert_with(|| {
+                                flex::in_process_attached_values_transaction_port(
+                                    extensions
+                                        .get::<flex_ports::FlexDonorRegistry>()
+                                        .cloned()
+                                        .unwrap_or_default(),
+                                )
+                            })
                         });
                     rustok_forum::ForumTopicFlexRuntime::new(participant)
                 });
@@ -549,7 +554,7 @@ pub mod module_event_dispatcher {
                 let changes = Arc::new(
                     flex::FlexAttachedTranslationChangeReader::new(
                         db.clone(),
-                        flex::TAXONOMY_CATEGORY_ENTITY_TYPE,
+                        rustok_taxonomy_ports::TAXONOMY_CATEGORY_ENTITY_TYPE,
                     )
                     .map_err(|error| {
                         Error::Message(format!(
@@ -569,7 +574,7 @@ pub mod module_event_dispatcher {
                 })?;
                 let provider = flex::FlexAttachedTranslationPolicyTargetProvider::new(
                     provider,
-                    flex::TAXONOMY_CATEGORY_ENTITY_TYPE,
+                    rustok_taxonomy_ports::TAXONOMY_CATEGORY_ENTITY_TYPE,
                     Arc::new(flex::FlexAttachedFieldPolicyStore::new(db.clone())),
                 )
                 .map_err(|error| {

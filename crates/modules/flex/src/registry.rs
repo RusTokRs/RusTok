@@ -382,7 +382,8 @@ pub trait FieldDefinitionService: Send + Sync {
 #[derive(Clone)]
 pub struct FieldDefRegistry {
     services: HashMap<&'static str, Arc<dyn FieldDefinitionService>>,
-    generic_donors: HashMap<&'static str, flex_ports::FlexGenericDonorDescriptor>,
+    donor_descriptors: HashMap<&'static str, flex_ports::FlexDonorDescriptor>,
+    versioned_tables: HashMap<String, crate::FlexVersionedSchemaTables>,
 }
 
 impl Default for FieldDefRegistry {
@@ -395,7 +396,8 @@ impl FieldDefRegistry {
     pub fn new() -> Self {
         Self {
             services: HashMap::new(),
-            generic_donors: HashMap::new(),
+            donor_descriptors: HashMap::new(),
+            versioned_tables: HashMap::new(),
         }
     }
 
@@ -422,35 +424,64 @@ impl FieldDefRegistry {
         }
     }
 
-    pub fn register_generic(
+    pub fn register_declared(
         &mut self,
-        descriptor: flex_ports::FlexGenericDonorDescriptor,
+        descriptor: flex_ports::FlexDonorDescriptor,
         service: Arc<dyn FieldDefinitionService>,
     ) -> rustok_core::Result<()> {
-        let mut verified = flex_ports::FlexGenericDonors::default();
+        let mut verified = flex_ports::FlexDonorRegistry::default();
         verified
-            .register(
-                descriptor.owner,
-                descriptor.entity_type,
-                descriptor.resource,
-            )
+            .declare(descriptor)
             .map_err(|error| rustok_core::Error::Validation(error.to_string()))?;
         if service.entity_type() != descriptor.entity_type {
             return Err(rustok_core::Error::Validation(
                 "Flex definition owner mismatch".into(),
             ));
         }
+        let versioned = descriptor
+            .versioned
+            .map(|binding| {
+                crate::FlexVersionedSchemaTables::new(
+                    descriptor.entity_type,
+                    binding.definitions_table,
+                    binding.revisions_table,
+                )
+            })
+            .transpose()
+            .map_err(|error| rustok_core::Error::Validation(error.to_string()))?;
         self.register(service)?;
-        self.generic_donors
+        if let Some(tables) = versioned {
+            self.register_versioned_tables(tables)?;
+        }
+        self.donor_descriptors
             .insert(descriptor.entity_type, descriptor);
         Ok(())
     }
 
-    pub fn generic_donor(
+    pub fn register_versioned_tables(
+        &mut self,
+        tables: crate::FlexVersionedSchemaTables,
+    ) -> rustok_core::Result<()> {
+        let entity_type = tables.entity_type().to_owned();
+        if !self.services.contains_key(entity_type.as_str())
+            || self.versioned_tables.contains_key(&entity_type)
+        {
+            return Err(rustok_core::Error::Validation(
+                "Unregistered or duplicate versioned schema binding".into(),
+            ));
+        }
+        self.versioned_tables.insert(entity_type, tables);
+        Ok(())
+    }
+    pub(crate) fn versioned_tables(
         &self,
         entity_type: &str,
-    ) -> Option<flex_ports::FlexGenericDonorDescriptor> {
-        self.generic_donors.get(entity_type).copied()
+    ) -> Option<&crate::FlexVersionedSchemaTables> {
+        self.versioned_tables.get(entity_type)
+    }
+
+    pub fn donor_descriptor(&self, entity_type: &str) -> Option<flex_ports::FlexDonorDescriptor> {
+        self.donor_descriptors.get(entity_type).copied()
     }
 
     pub fn get(&self, entity_type: &str) -> Result<Arc<dyn FieldDefinitionService>, FlexError> {

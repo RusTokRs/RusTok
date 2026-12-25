@@ -4896,7 +4896,10 @@ mod tests {
         assert_eq!(after.metadata, before.metadata);
         assert_eq!(after.updated_at, before.updated_at);
         assert_eq!(transport.0.load(Ordering::SeqCst), 2);
-        let selected = flex::in_process_attached_values_transaction_port();
+        let selected = flex::in_process_attached_values_transaction_port(
+            flex_ports::FlexDonorRegistry::owner_values([("auth", "user")])
+                .expect("static fixture donor declarations"),
+        );
         runtime.shared_insert(selected.clone());
         with_rbac_request_scope(Some(scope()), provider.update_user(&context, patch))
             .await
@@ -4904,7 +4907,7 @@ mod tests {
         let tx = db.begin().await.unwrap();
         let scope = flex_ports::FlexAttachedValueScope {
             tenant_id: tenant.id,
-            donor: flex_ports::FlexHistoricalDonor::User,
+            donor: flex_ports::FlexDonorId("user".into()),
             entity_id: target.id,
         };
         let values = flex_ports::read_verified_exact_locale(selected.as_ref(), &tx, &scope, "en")

@@ -241,6 +241,9 @@ pub fn build_schema(dependencies: GraphqlSchemaDependencies) -> crate::error::Re
         let attached_values = FlexAttachedValuesGraphqlAdapter::new_governed(
             db.clone(),
             graphql_runtime_inputs.shared_get::<rustok_core::ModuleRegistry>(),
+            graphql_runtime_inputs
+                .shared_get::<flex_ports::FlexDonorRegistry>()
+                .unwrap_or_default(),
         )
         .with_donor_values_port(graphql_runtime_inputs.shared_get())
         .with_category_runtime(graphql_runtime_inputs.shared_get());
@@ -282,7 +285,7 @@ pub fn build_schema(dependencies: GraphqlSchemaDependencies) -> crate::error::Re
             build_governed_field_def_registry(
                 &transactional_event_bus,
                 graphql_runtime_inputs.shared_get::<rustok_core::ModuleRegistry>(),
-                graphql_runtime_inputs.shared_get::<flex_ports::FlexGenericDonors>(),
+                graphql_runtime_inputs.shared_get::<flex_ports::FlexDonorRegistry>(),
             )?,
             Arc::new(field_definition_cache),
             Arc::new(attached_values),

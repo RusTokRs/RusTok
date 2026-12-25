@@ -59,16 +59,22 @@ async fn require_attached_access(
 ) -> Result<(TenantContext, AuthContext, String)> {
     let (tenant, auth) = require_authenticated_access(ctx, permission)?;
     let entity_type = resolve_entity_type(entity_type)?;
-    let field_registry = runtime::runtime(ctx)?.field_registry();
-    let registered = field_registry.generic_donor(&entity_type);
-    let owner = crate::entity_type::attached_donor_module_slug(&entity_type)
-        .or_else(|| registered.map(|donor| donor.owner))
+    // The selected module hook publishes identity and access policy. No
+    // consumer-specific lookup or permission rule belongs in the capability.
+    let descriptor = ctx
+        .data_opt::<rustok_api::graphql::GraphqlRuntimeInputs>()
+        .and_then(|inputs| inputs.shared_get::<flex_ports::FlexDonorRegistry>())
+        .and_then(|donors| donors.get(&entity_type))
+        .or_else(|| {
+            ctx.data_opt::<runtime::FlexGraphqlRuntime>()
+                .and_then(|runtime| runtime.field_registry().donor_descriptor(&entity_type))
+        })
         .ok_or_else(|| {
             map_flex_error(rustok_core::field_schema::FlexError::UnknownEntityType(
                 entity_type.clone(),
             ))
         })?;
-    if let Some(donor) = registered {
+    if let Some(resource) = descriptor.resource {
         let owner_action = if matches!(permission.action, Action::Read | Action::List) {
             Action::Read
         } else if permission.resource == Resource::FlexEntries {
@@ -76,33 +82,16 @@ async fn require_attached_access(
         } else {
             Action::Manage
         };
-        let owner_permission = Permission::new(donor.resource, owner_action);
+        let owner_permission = Permission::new(resource, owner_action);
         if !has_effective_permission(&auth.permissions, &owner_permission)
             || (!matches!(owner_action, Action::Read) && auth.is_service_principal())
-        {
-            return Err(<FieldError as GraphQLError>::permission_denied(
-                "Flex donor owner permission required",
-            ));
-        }
-    }
-    if entity_type == crate::ACCOUNTING_DOCUMENT_ENTITY_TYPE {
-        let read = matches!(permission.action, Action::Read | Action::List);
-        let owner_permission = if read {
-            Permission::ACCOUNTING_READ
-        } else if permission.resource == Resource::FlexEntries {
-            Permission::ACCOUNTING_UPDATE
-        } else {
-            Permission::ACCOUNTING_MANAGE
-        };
-        if !has_effective_permission(&auth.permissions, &owner_permission)
-            || (!read && auth.is_service_principal())
         {
             return Err(<FieldError as GraphQLError>::permission_denied(&format!(
                 "{owner_permission} and an authorized principal required"
             )));
         }
     }
-    rustok_api::graphql::require_modules_enabled(ctx, &["flex", owner]).await?;
+    rustok_api::graphql::require_modules_enabled(ctx, &["flex", descriptor.owner]).await?;
     runtime::runtime(ctx)?
         .field_registry()
         .get(&entity_type)
@@ -204,11 +193,10 @@ fn bad_user_input(message: impl AsRef<str>) -> FieldError {
 }
 
 fn resolve_entity_type(entity_type: Option<String>) -> Result<String> {
-    let raw = entity_type.unwrap_or_else(|| "user".to_string());
+    let raw =
+        entity_type.ok_or_else(|| bad_user_input("entity_type is required for attached fields"))?;
     crate::normalize_flex_entity_type(&raw).ok_or_else(|| {
-        bad_user_input(
-            "entity_type must be a dot-namespaced identifier such as user or taxonomy.category",
-        )
+        bad_user_input("entity_type must be a dot-namespaced identifier such as example.record")
     })
 }
 
@@ -226,23 +214,6 @@ mod tests {
             .cloned()
             .and_then(|value| value.into_json().ok())
             .and_then(|value| value.as_str().map(ToOwned::to_owned))
-    }
-
-    #[test]
-    fn attached_donor_owner_mapping_is_explicit() {
-        use crate::entity_type::attached_donor_module_slug;
-
-        for (donor, owner) in [
-            ("user", "auth"),
-            ("product", "product"),
-            ("order", "order"),
-            ("accounting.document", "accounting"),
-            ("topic", "forum"),
-            ("taxonomy.category", "taxonomy"),
-        ] {
-            assert_eq!(attached_donor_module_slug(donor), Some(owner));
-        }
-        assert_eq!(attached_donor_module_slug("taxonomy.unknown"), None);
     }
 
     #[tokio::test]
@@ -317,14 +288,24 @@ mod tests {
         ];
         for (flex, product, denied) in [(true, false, "product"), (false, true, "flex")] {
             let calls = Arc::new(AtomicUsize::new(0));
-            let host = HostRuntimeContext::new(db.clone()).with_shared_value(
-                SharedModuleEffectivePolicyReader(Arc::new(Policy {
+            let mut donors = flex_ports::FlexDonorRegistry::default();
+            donors
+                .declare(flex_ports::FlexDonorDescriptor {
+                    owner: "product",
+                    entity_type: "product",
+                    resource: None,
+                    storage: flex_ports::FlexDonorStorage::OwnerValues,
+                    versioned: None,
+                })
+                .unwrap();
+            let host = HostRuntimeContext::new(db.clone())
+                .with_shared_value(donors)
+                .with_shared_value(SharedModuleEffectivePolicyReader(Arc::new(Policy {
                     tenant_id,
                     flex,
                     product,
                     calls: calls.clone(),
-                })),
-            );
+                })));
             // No Flex runtime or donor tables: denial must precede all adapter access.
             let schema = Schema::build(super::FlexQuery, super::FlexMutation, EmptySubscription)
                 .data(GraphqlRuntimeInputs::new(host))
@@ -388,7 +369,20 @@ mod tests {
         use super::{AuthContext, Permission, TenantContext};
 
         let tenant_id = Uuid::new_v4();
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        let mut donors = flex_ports::FlexDonorRegistry::default();
+        donors
+            .declare(flex_ports::FlexDonorDescriptor {
+                owner: "accounting",
+                entity_type: "accounting.document",
+                resource: Some(rustok_api::Resource::Accounting),
+                storage: flex_ports::FlexDonorStorage::OwnerAnnotations,
+                versioned: None,
+            })
+            .unwrap();
+        let host = rustok_api::HostRuntimeContext::new(db).with_shared_value(donors);
         let schema = Schema::build(super::FlexQuery, super::FlexMutation, EmptySubscription)
+            .data(rustok_api::graphql::GraphqlRuntimeInputs::new(host))
             .data(TenantContext {
                 id: tenant_id,
                 name: "Tenant".into(),
@@ -439,8 +433,8 @@ mod tests {
     }
 
     #[test]
-    fn resolve_entity_type_defaults_to_user() {
-        assert_eq!(resolve_entity_type(None).expect("default"), "user");
+    fn resolve_entity_type_requires_explicit_identity() {
+        assert!(resolve_entity_type(None).is_err());
     }
 
     #[test]

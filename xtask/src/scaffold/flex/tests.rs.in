@@ -4,7 +4,7 @@ use std::{sync::{Arc, Mutex}, collections::HashMap, time::Duration};
 use async_trait::async_trait;
 use flex::{CreateFieldDefinitionCommand, FieldDefinitionService, GenericAttachedFieldDefinitionService};
 use flex_ports::{
-    FlexGenericDonor, FlexGenericDonorAdmissionPort, FlexGenericDonorTransaction, FlexGenericDonors, FlexGenericScope,
+    FlexDonorId, FlexGenericDonorAdmissionPort, FlexGenericDonorTransaction, FlexDonorRegistry, FlexGenericScope,
 };
 use rustok_api::{Action, Permission, PortActor, PortContext, PortError, Resource};
 use rustok_core::{ModuleRegistry, field_schema::FieldType};
@@ -69,7 +69,7 @@ async fn setup(db: &DatabaseConnection) -> (Uuid, Uuid) {
 async fn exercise(db: DatabaseConnection) {
     let (tenant, foreign) = setup(&db).await;
     let extensions = ModuleRegistry::new().register(__MODULE__).build_runtime_extensions().unwrap();
-    let donors = extensions.get::<FlexGenericDonors>().unwrap().clone();
+    let donors = extensions.get::<FlexDonorRegistry>().unwrap().clone();
     assert_eq!(donors.get(FLEX_ENTITY_TYPE).unwrap().owner, "__SLUG__");
     let writer = Arc::new(OutboxTransport::new(db.clone()));
     let definitions = GenericAttachedFieldDefinitionService::new(FLEX_ENTITY_TYPE, writer);
@@ -94,13 +94,13 @@ async fn exercise(db: DatabaseConnection) {
     assert_eq!(created.record.revision, 1);
     assert_eq!(created.custom_fields, Some(json!({"code":"shared","caption":"English"})));
     let tx = db.begin().await.unwrap();
-    let scope = FlexGenericScope { tenant_id: tenant, donor: FlexGenericDonor::Registered(FLEX_ENTITY_TYPE.into()), entity_id: id };
+    let scope = FlexGenericScope { tenant_id: tenant, donor: FlexDonorId(FLEX_ENTITY_TYPE.into()), entity_id: id };
     // Only admitted exact/fallback identities may be resolved, never an
     // arbitrary stored English copy when both requested identities differ.
     let preferred = storage.read_on(&tx, &scope, "fr", "fr").await.unwrap()
         .verify(&scope, "fr", "fr").unwrap();
     assert_eq!(preferred, Some(json!({"code":"shared"})));
-    let unknown = FlexGenericScope { donor: FlexGenericDonor::Registered("other.note".into()), ..scope };
+    let unknown = FlexGenericScope { donor: FlexDonorId("other.note".into()), ..scope };
     assert!(storage.read_on(&tx, &unknown, "en", "en").await.is_err());
     tx.rollback().await.unwrap();
 

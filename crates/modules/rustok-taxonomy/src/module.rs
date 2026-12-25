@@ -97,6 +97,22 @@ impl RusToKModule for TaxonomyModule {
         &self,
         extensions: &mut ModuleRuntimeExtensions,
     ) -> rustok_core::Result<()> {
+        let owner = extensions.registering_module_slug().ok_or_else(|| {
+            rustok_core::Error::Validation(
+                "Flex donor registration requires a selected module".into(),
+            )
+        })?;
+        extensions
+            .get_or_insert_with(flex_ports::FlexDonorRegistry::default)
+            .declare(flex_ports::FlexDonorDescriptor {
+                owner,
+                entity_type: rustok_taxonomy_ports::TAXONOMY_CATEGORY_ENTITY_TYPE,
+                resource: None,
+                storage: flex_ports::FlexDonorStorage::FlexValues,
+                versioned: None,
+            })
+            .map_err(|error| rustok_core::Error::Validation(error.to_string()))?;
+
         rustok_seo_targets::register_seo_target_provider(
             extensions,
             seo_targets::TaxonomyCategorySeoTargetProvider,

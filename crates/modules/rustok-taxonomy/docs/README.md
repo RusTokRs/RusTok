@@ -383,3 +383,7 @@ durable retirement and an admitted Media generation fence. Regression source
 covers deletion, tenant mismatch, old prepared write refusal, group retirement
 replay and cleanup after an unknown result. PostgreSQL contention and runtime
 execution are unverified. No tenant-deletion barrier is removed.
+
+### Optional Flex extension declaration
+
+Taxonomy declares its Category entity through the portable Flex registry in its selected module registration hook. This adds no Flex owner runtime dependency, no mandatory central Flex UI and no new Category storage. Existing selected Category deletion cleanup remains atomic, including retained values when the tenant capability is disabled.

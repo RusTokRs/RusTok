@@ -2,12 +2,12 @@ use async_trait::async_trait;
 use flex::{
     FlexAttachedTranslationError, FlexAttachedTranslationExactProgress,
     FlexAttachedTranslationProgressOwnerPort, FlexAttachedTranslationResult,
-    TAXONOMY_CATEGORY_ENTITY_TYPE, load_attached_translation_localized_values,
-    load_attached_translation_resource_revisions, load_attached_translation_schema_in,
-    validate_flex_attached_translation_locale_pair,
+    load_attached_translation_localized_values, load_attached_translation_resource_revisions,
+    load_attached_translation_schema_in, validate_flex_attached_translation_locale_pair,
 };
 use rustok_api::{PortError, PortErrorKind};
 use rustok_taxonomy_ports::SharedTaxonomyCategoryRevisionPort;
+use rustok_taxonomy_ports::TAXONOMY_CATEGORY_ENTITY_TYPE;
 use sea_orm::DatabaseTransaction;
 use sea_orm::{AccessMode, DatabaseBackend, DatabaseConnection, IsolationLevel, TransactionTrait};
 use uuid::Uuid;

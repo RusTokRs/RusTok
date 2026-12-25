@@ -70,25 +70,31 @@ Other donors continue to use shared attached storage and host
 wiring pending migration that preserves Translation and change history. The
 `capability_only` classification is current module metadata.
 
-### Product schema service
+### Configured versioned schema service
 
-Run `cargo run -p flex --bin rustok-flex-service --features service`. Set
-`RUSTOK_FLEX_DATABASE_URL` to the migrated PostgreSQL database used by the
-Product field editor. It must contain `product_field_definitions` and the
-revision tracking installed by `m20261116_000042_add_product_flex_schema_projection`.
-The server defaults to `127.0.0.1:7444` and accepts `RUSTOK_FLEX_SERVICE_BIND`.
-Set `RUSTOK_FLEX_PRODUCT_SCHEMA_GRPC_BEARER_TOKEN` and
-`RUSTOK_FLEX_PRODUCT_SCHEMA_TENANTS` (one to 128 distinct UUIDs, comma-separated).
-This credential grants access to Product definitions for those tenants only.
-Set `RUSTOK_FLEX_SERVICE_TLS_CERT_PATH` and `RUSTOK_FLEX_SERVICE_TLS_KEY_PATH`
-or explicitly enable local HTTP with `RUSTOK_FLEX_SERVICE_ALLOW_INSECURE_LOOPBACK=true`
-on a loopback bind. Authoring still goes through the existing platform Flex editor.
+Run the Flex service with its service feature. The deployment must explicitly
+supply the PostgreSQL database and versioned definition projection; the
+capability does not select any particular owner.
+
+- RUSTOK_FLEX_DATABASE_URL: migrated PostgreSQL database.
+- RUSTOK_FLEX_SCHEMA_ENTITY_TYPE: the exact declared entity key.
+- RUSTOK_FLEX_SCHEMA_DEFINITIONS_TABLE and RUSTOK_FLEX_SCHEMA_REVISIONS_TABLE:
+  validated, deployment-selected dedicated table identifiers for the single declared entity. Tables with a shared entity discriminator are refused.
+- RUSTOK_FLEX_SCHEMA_GRPC_BEARER_TOKEN and RUSTOK_FLEX_SCHEMA_TENANTS (one to 128
+  distinct comma-separated UUIDs): credential restricted to the selected entity and tenants.
+- RUSTOK_FLEX_SERVICE_BIND (defaults to 127.0.0.1:7444),
+  RUSTOK_FLEX_SERVICE_TLS_CERT_PATH and RUSTOK_FLEX_SERVICE_TLS_KEY_PATH, or
+  explicitly enabled RUSTOK_FLEX_SERVICE_ALLOW_INSECURE_LOOPBACK=true on loopback.
+
+The older owner-specific server settings must be replaced by these explicit
+bindings; consumer credentials may retain consumer-local names. No central
+Flex administration UI is required for any native integration.
 
 ## Donor policy
 
-The runtime donor registry is a product contract, not an inventory of tables that happen to support JSON.
+The runtime donor registry is assembled exclusively from selected owner declarations, not from a built-in list, JSON columns or existing database rows.
 
-- `user` is the required Auth donor. `product`, `order`, `topic`, and `taxonomy.category` are registered in the embedded host only when their respective Product, Order, Forum, or Taxonomy native feature is selected. Retained schema tables or cached definitions cannot register an absent owner. Embedded schema reads (including the versioned Product port) and policy reads use the same donor admission. The explicitly configured standalone Flex Product-schema provider remains separate. Deployment membership does not establish tenant activation or donor mutation authorization. All attached administrative GraphQL operations require both Flex and the explicitly mapped donor owner to be enabled in the same effective tenant-policy snapshot, as well as a registered adapter and existing Flex RBAC. Standalone administration requires Flex alone, with REST and GraphQL using the same uncached, host-composed effective-policy reader rather than reading explicit tenant override rows. An unavailable reader fails closed. Ordinary donor business paths and cleanup do not inherit this admin gate. Request admission is supplemented for the six serving standalone schema/entry CRUD mutations by the existing Modules composition and tenant lifecycle cursor locks in the actual persistence transaction (tenant parent first, then composition/cursor, then Flex rows). The owner uses PostgreSQL READ COMMITTED or SQLite writer admission; missing or denied write authority rolls back before domain effects. The detached adapter remains explicitly outside serving composition. Serving attached definition create/update/deactivate/reorder also open the owner transaction through that shared host admission, requiring Flex and the explicit donor owner. The stronger tenant-parent lock is taken before Modules locks because historical create paths require it for count admission. Detached registries are explicit; ordinary donor business writes are unchanged. Serving attached User, Order, Forum and Category update/delete use transaction-bound Flex and explicit donor admission. User takes its Auth identity lock before Modules policy, while Order/Forum use their existing owner row fences and transaction-local definitions after policy. Category retains its schema-generation/owner revision ordering. Ordinary donor writes and owner deletion cleanup are unaffected. Product owner admission (embedded and remote), both field-policy stores, Translation owner writes, post-commit readback, complete credential/permission revocation fences and PostgreSQL contention verification remain open.
+- `user` is the required Auth donor. `product`, `order`, `topic`, and `taxonomy.category` are historical persisted identities declared by their respective selected native owner hooks. Retained schema tables or cached definitions cannot register an absent owner. Embedded schema reads (including the versioned Product port) and policy reads use the same donor admission. The standalone versioned provider uses explicitly configured entity and table identities. Deployment membership does not establish tenant activation or donor mutation authorization. All attached administrative GraphQL operations require both Flex and the explicitly mapped donor owner to be enabled in the same effective tenant-policy snapshot, as well as a registered adapter and existing Flex RBAC. Standalone administration requires Flex alone, with REST and GraphQL using the same uncached, host-composed effective-policy reader rather than reading explicit tenant override rows. An unavailable reader fails closed. Ordinary donor business paths and cleanup do not inherit this admin gate. Request admission is supplemented for the six serving standalone schema/entry CRUD mutations by the existing Modules composition and tenant lifecycle cursor locks in the actual persistence transaction (tenant parent first, then composition/cursor, then Flex rows). The owner uses PostgreSQL READ COMMITTED or SQLite writer admission; missing or denied write authority rolls back before domain effects. The detached adapter remains explicitly outside serving composition. Serving attached definition create/update/deactivate/reorder also open the owner transaction through that shared host admission, requiring Flex and the explicit donor owner. The stronger tenant-parent lock is taken before Modules locks because historical create paths require it for count admission. Detached registries are explicit; ordinary donor business writes are unchanged. Serving attached User, Order, Forum and Category update/delete use transaction-bound Flex and explicit donor admission. User takes its Auth identity lock before Modules policy, while Order/Forum use their existing owner row fences and transaction-local definitions after policy. Category retains its schema-generation/owner revision ordering. Ordinary donor writes and owner deletion cleanup are unaffected. Product owner admission (embedded and remote), both field-policy stores, Translation owner writes, post-commit readback, complete credential/permission revocation fences and PostgreSQL contention verification remain open.
 - `forum.topic` is intentionally extensible through Flex. Optional tenant-defined fields may augment a topic, while status/lifecycle, category binding, content, routes, moderation, counters, accepted-solution semantics and access policy remain normalized Forum-owned state.
 - `taxonomy.category` is an active generic attached donor. Taxonomy owns built-in category identity/hierarchy/localized copy/presentation and aggregate lifecycle; Flex owns only administrator-defined extension fields and their attached Translation projection.
 - `accounting.document` is registered with the embedded Accounting module. Flex owns definitions and validation. Accounting owns the shared and exact-locale annotations on each journal transaction.

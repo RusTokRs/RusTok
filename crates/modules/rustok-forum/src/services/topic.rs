@@ -1,6 +1,6 @@
 use flex_ports::{
-    FlexAttachedBatchScope, FlexAttachedValueScope, FlexAttachedValuesTransactionPort,
-    FlexHistoricalDonor, MAX_ATTACHED_VALUES_BATCH, SharedFlexAttachedValuesTransactionPort,
+    FlexAttachedBatchScope, FlexAttachedValueScope, FlexAttachedValuesTransactionPort, FlexDonorId,
+    MAX_ATTACHED_VALUES_BATCH, SharedFlexAttachedValuesTransactionPort,
     delete_verified_all_locales, read_verified_exact_locale, read_verified_localized_batch,
     replace_verified_exact_locale,
 };
@@ -425,7 +425,7 @@ impl TopicService {
     ) -> ForumResult<()> {
         let scope = FlexAttachedValueScope {
             tenant_id,
-            donor: FlexHistoricalDonor::Topic,
+            donor: FlexDonorId("topic".into()),
             entity_id: topic_id,
         };
         replace_verified_exact_locale(self.flex_participant()?, txn, &scope, locale, values)
@@ -664,7 +664,7 @@ impl TopicService {
             .map_err(|error| FlexError::Database(error.to_string()))?;
         let scope = FlexAttachedBatchScope {
             tenant_id,
-            donor: FlexHistoricalDonor::Topic,
+            donor: FlexDonorId("topic".into()),
             entity_ids: vec![topic_id],
         };
         let resolver =
@@ -708,7 +708,7 @@ impl TopicService {
             .map_err(|error| FlexError::Database(error.to_string()))?;
         let scope = FlexAttachedValueScope {
             tenant_id,
-            donor: FlexHistoricalDonor::Topic,
+            donor: FlexDonorId("topic".into()),
             entity_id: topic_id,
         };
         let locale = canonical_locale(locale)?;
@@ -775,7 +775,7 @@ impl TopicService {
             .map_err(|error| FlexError::Database(error.to_string()))?;
         let scope = FlexAttachedValueScope {
             tenant_id,
-            donor: FlexHistoricalDonor::Topic,
+            donor: FlexDonorId("topic".into()),
             entity_id: topic_id,
         };
         delete_verified_all_locales(port, txn, &scope)
@@ -1383,7 +1383,7 @@ impl TopicService {
             let localized = if needs_localized {
                 let scope = FlexAttachedBatchScope {
                     tenant_id,
-                    donor: FlexHistoricalDonor::Topic,
+                    donor: FlexDonorId("topic".into()),
                     entity_ids: ids.to_vec(),
                 };
                 read_verified_localized_batch(self.flex_participant()?, &txn, &scope)
@@ -1589,7 +1589,7 @@ impl TopicService {
         } else {
             let scope = FlexAttachedValueScope {
                 tenant_id,
-                donor: FlexHistoricalDonor::Topic,
+                donor: FlexDonorId("topic".into()),
                 entity_id: topic_id,
             };
             let values = read_verified_exact_locale(self.flex_participant()?, txn, &scope, &locale)
@@ -1629,7 +1629,7 @@ impl TopicService {
         {
             let scope = FlexAttachedBatchScope {
                 tenant_id,
-                donor: FlexHistoricalDonor::Topic,
+                donor: FlexDonorId("topic".into()),
                 entity_ids: vec![topic_id],
             };
             read_verified_localized_batch(self.flex_participant()?, txn, &scope)

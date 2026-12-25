@@ -132,7 +132,7 @@ async fn delete_records_gone_route_before_soft_delete() -> TestResult<()> {
     let txn = db.begin().await?;
     assert!(matches!(
         TopicService::read_flex_attached_values_on(
-            &txn, flex::in_process_attached_values_transaction_port().as_ref(),
+            &txn, flex::in_process_attached_values_transaction_port(flex_ports::FlexDonorRegistry::owner_values([("forum", "topic")]).expect("static fixture donor declarations")).as_ref(),
             tenant_id, topic_id, "en", "en",
         ).await,
         Err(rustok_core::field_schema::FlexError::NotFound(id)) if id == topic_id
@@ -143,14 +143,14 @@ async fn delete_records_gone_route_before_soft_delete() -> TestResult<()> {
     let txn = db.begin().await?;
     assert!(matches!(
         TopicService::update_flex_attached_values_in_tx(
-            &txn, flex::in_process_attached_values_transaction_port().as_ref(), tenant_id, topic_id, "en", Some(serde_json::json!({})),
+            &txn, flex::in_process_attached_values_transaction_port(flex_ports::FlexDonorRegistry::owner_values([("forum", "topic")]).expect("static fixture donor declarations")).as_ref(), tenant_id, topic_id, "en", Some(serde_json::json!({})),
         ).await,
         Err(rustok_core::field_schema::FlexError::NotFound(id)) if id == topic_id
     ));
     txn.rollback().await?;
     let txn = db.begin().await?;
     assert!(matches!(
-        TopicService::delete_flex_attached_values_in_tx(&txn, flex::in_process_attached_values_transaction_port().as_ref(), tenant_id, topic_id).await,
+        TopicService::delete_flex_attached_values_in_tx(&txn, flex::in_process_attached_values_transaction_port(flex_ports::FlexDonorRegistry::owner_values([("forum", "topic")]).expect("static fixture donor declarations")).as_ref(), tenant_id, topic_id).await,
         Err(rustok_core::field_schema::FlexError::NotFound(id)) if id == topic_id
     ));
     txn.rollback().await?;

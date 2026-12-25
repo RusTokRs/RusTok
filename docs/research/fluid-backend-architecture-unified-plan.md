@@ -571,9 +571,10 @@ Never regenerate over an existing owner to bring its code up to date.
 
 **Inventory on 2026-12-24, including Commerce, Bundles, Relations and Marketplace Listing → Product cutovers and portable Product schema/Media/Shipping Profile contracts, selected native UI Product readers and Product Taxonomy / Category Image, selected Product command/schema/Media and checkout public contracts.**
 The full inventory counts 70 native owners (including separately maintained
-Automation and Workflow), 39 nested ports packages, 88 import pairs targeting
+Automation and Workflow), 39 nested ports packages, 89 import pairs targeting
 ports and 34 targeting owner roots. The reviewed slice excludes those two
-owners: 68 owners, 38 ports packages, 87 public and 33 owner-root import pairs.
+owners: 68 owners, 38 ports packages, 88 public and 33 owner-root import pairs.
+Taxonomy now declares its own Flex extension identity through the portable Flex port; no Flex runtime dependency was added.
 The four historical Auth/Product/Commerce/Forum → Flex pairs are migration-only
 under the [MP-05 consolidation correction](../modules/module-presets-plan.md#mp-05-flex-owner-consolidation-correction-2026-12-08).
 Thus 29 other owner-root pairs remain for serving/composition/schema classification;
@@ -692,10 +693,10 @@ It does not change delivery order, module selection or FBA readiness.
 | Scope | Owners | With nested `ports/` | Package requirements | Imports of other owners' `ports/` | Imports of other owner roots |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Stock Core | 13 | 8 | 0 | 4 | 6 |
-| Stock Optional | 47 | 24 | 44 | 70 | 27 |
+| Stock Optional | 47 | 24 | 44 | 71 | 27 |
 | Additional profile owners | 9 | 7 | 17 | 13 | 0 |
 | Outside reviewed profiles | 1 | 0 | 2 | 1 | 1 |
-| **Total** | **70** | **39** | **63** | **88** | **34** |
+| **Total** | **70** | **39** | **63** | **89** | **34** |
 
 Jump to [Core](#stock-core), [Optional](#stock-optional),
 [Digital Case](#digital-case), [Marketplace](#marketplace),
@@ -827,7 +828,7 @@ counting and paging. Include a missing eligible row in the comparison.
 | [`social_graph`](../../crates/modules/rustok-social-graph/docs/implementation-plan.md) [ports](../../crates/modules/rustok-social-graph/ports/Cargo.toml) | [`SocialGraphPrivacyReadPort`](../../crates/modules/rustok-social-graph/ports/src/lib.rs) | events, index | **R** events, index, outbox | Blocked | Review | Portable privacy read contract; command and revision-bearing follow-state contracts and Events/Index binding remain separate. |
 | [`tasks`](../../crates/modules/rustok-tasks/docs/implementation-plan.md) | [`TasksSearchProjectionSource`](../../crates/modules/rustok-tasks/src/integrations/mod.rs) | — | **P** search | No package | Empty source | Decide whether task records may enter public Search. Verify the approved scope or exclusion. |
 | [`tax`](../../crates/modules/rustok-tax/docs/implementation-plan.md) [ports](../../crates/modules/rustok-tax/ports/Cargo.toml) | [`TaxCalculationPort`](../../crates/modules/rustok-tax/ports/src/lib.rs) | — | — | Pass | Native tests | Portable Tax calculation/request/result validation; Cart selects the owner port, fails closed and rolls back. 133 scoped tests including two host cases. Embedded Commerce compatibility explicitly composes native Tax. |
-| [`taxonomy`](../../crates/modules/rustok-taxonomy/docs/implementation-plan.md) [ports](../../crates/modules/rustok-taxonomy/ports/Cargo.toml) | [`EmbeddedTaxonomyOwnerPort`](../../crates/modules/rustok-taxonomy/src/embedded_owner.rs) | events | **P** search | Pass | Partial | [Product path](#product-and-groups--taxonomy): portable locale fallback and embedded SQLite tag transactions verified. Groups scope and direct tag-port reuse/rollback are verified on SQLite; cross-path tag locking is verified on PostgreSQL. Embedded Category hierarchy contention passed on PostgreSQL, and the focused host factory test passed. Independent and remote evidence remains separate. [Flex CodeGraph inventory](../../crates/modules/flex/docs/implementation-plan.md#cross-owner-flex-inventory--2026-12-24-codegraph-investigation): selected native Category identity/revision and generic Flex values/cleanup now cover global, Product leaf and Blog module deletes; both generic global and module term deletion refuse Category. SQLite/PostgreSQL rollback and tombstone scenarios passed. Translation reads/locks use selected Taxonomy revision; shared definition/Tenant authority remains open. |
+| [`taxonomy`](../../crates/modules/rustok-taxonomy/docs/implementation-plan.md) [ports](../../crates/modules/rustok-taxonomy/ports/Cargo.toml) | [`EmbeddedTaxonomyOwnerPort`](../../crates/modules/rustok-taxonomy/src/embedded_owner.rs) | events | **P** flex, search | Pass | Partial | [Product path](#product-and-groups--taxonomy): portable locale fallback and embedded SQLite tag transactions verified. Groups scope and direct tag-port reuse/rollback are verified on SQLite; cross-path tag locking is verified on PostgreSQL. Embedded Category hierarchy contention passed on PostgreSQL, and the focused host factory test passed. Independent and remote evidence remains separate. [Flex CodeGraph inventory](../../crates/modules/flex/docs/implementation-plan.md#cross-owner-flex-inventory--2026-12-24-codegraph-investigation): selected native Category identity/revision and generic Flex values/cleanup now cover global, Product leaf and Blog module deletes; both generic global and module term deletion refuse Category. SQLite/PostgreSQL rollback and tombstone scenarios passed. Taxonomy declares its selected Flex donor via flex-ports. Translation reads/locks use selected Taxonomy revision; shared definition/Tenant authority remains open. |
 | [`workflow`](../../crates/modules/rustok-workflow/docs/implementation-plan.md) [ports](../../crates/modules/rustok-workflow/ports/Cargo.toml) | [`ScenarioPort`](../../crates/modules/rustok-workflow/ports/src/lib.rs) | — | — | Blocked | Review | Isolate native factory dependencies. Verify trigger replay and native process execution without Automation. |
 
 #### Digital Case

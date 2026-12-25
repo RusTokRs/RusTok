@@ -4,7 +4,7 @@ use flex::{
     GenericAttachedFieldDefinitionService,
 };
 use flex_ports::{
-    FlexGenericDonor, FlexGenericScope, FlexGenericWriteKind,
+    FlexDonorId, FlexGenericScope, FlexGenericWriteKind,
     SharedFlexGenericAttachedValuesTransactionPort,
 };
 use rustok_core::{MigrationSource, SecurityContext, UserRole, field_schema::FieldType};
@@ -128,7 +128,7 @@ impl TaxonomyCategoryDeleteCleanupPort<DatabaseTransaction, TaxonomyError> for C
     ) -> Result<(), TaxonomyError> {
         let scope = FlexGenericScope {
             tenant_id: tenant,
-            donor: FlexGenericDonor::TaxonomyCategory,
+            donor: FlexDonorId("taxonomy.category".into()),
             entity_id: category,
         };
         let mut proof = self
@@ -178,7 +178,7 @@ async fn exercise(db: DatabaseConnection) {
     tx.commit().await.unwrap();
     let foreign = create_category(&taxonomy, other, None).await;
     let fields = GenericAttachedFieldDefinitionService::new(
-        flex_ports::TAXONOMY_CATEGORY_ENTITY_TYPE,
+        TAXONOMY_CATEGORY_ENTITY_TYPE,
         Arc::new(OutboxTransport::new(db.clone())),
     );
     for tenant_id in [tenant, other] {
@@ -204,12 +204,22 @@ async fn exercise(db: DatabaseConnection) {
                 .unwrap();
         }
     }
-    let storage = flex::in_process_generic_attached_values_transaction_port();
+    let mut donors = flex_ports::FlexDonorRegistry::default();
+    donors
+        .declare(flex_ports::FlexDonorDescriptor {
+            owner: "taxonomy",
+            entity_type: "taxonomy.category",
+            resource: None,
+            storage: flex_ports::FlexDonorStorage::FlexValues,
+            versioned: None,
+        })
+        .unwrap();
+    let storage = flex::in_process_registered_generic_attached_values_transaction_port(donors);
     let owner = in_process_taxonomy_category_revision_port();
     let scope = |tenant_id, entity_id| FlexGenericScope {
         tenant_id,
         entity_id,
-        donor: FlexGenericDonor::TaxonomyCategory,
+        donor: FlexDonorId("taxonomy.category".into()),
     };
     for target in [
         scope(tenant, category),
@@ -316,7 +326,7 @@ async fn exercise(db: DatabaseConnection) {
         let rolled_back = tx.query_one_raw(Statement::from_sql_and_values(
             DatabaseBackend::Postgres,
             "SELECT COUNT(*) AS count FROM flex_attached_translation_change_journal WHERE tenant_id=$1 AND entity_type=$2 AND entity_id=$3 AND lifecycle='deleted'",
-            [tenant.into(),flex_ports::TAXONOMY_CATEGORY_ENTITY_TYPE.into(),category.into()],
+            [tenant.into(),TAXONOMY_CATEGORY_ENTITY_TYPE.into(),category.into()],
         )).await.unwrap().unwrap();
         assert_eq!(rolled_back.try_get::<i64>("", "count").unwrap(), 0);
     }
@@ -454,14 +464,12 @@ async fn exercise(db: DatabaseConnection) {
     );
     if db.get_database_backend() == DatabaseBackend::Postgres {
         for id in [category, blog, product] {
-            let revision = flex::flex_attached_translation_deleted_revision(
-                flex_ports::TAXONOMY_CATEGORY_ENTITY_TYPE,
-                id,
-            )
-            .unwrap();
+            let revision =
+                flex::flex_attached_translation_deleted_revision(TAXONOMY_CATEGORY_ENTITY_TYPE, id)
+                    .unwrap();
             let tombstone=tx.query_one_raw(Statement::from_sql_and_values(DatabaseBackend::Postgres,
                 "SELECT resource_revision FROM flex_attached_translation_change_journal WHERE tenant_id=$1 AND entity_type=$2 AND entity_id=$3 AND lifecycle='deleted'",
-                [tenant.into(),flex_ports::TAXONOMY_CATEGORY_ENTITY_TYPE.into(),id.into()])).await.unwrap().unwrap();
+                [tenant.into(),TAXONOMY_CATEGORY_ENTITY_TYPE.into(),id.into()])).await.unwrap().unwrap();
             assert_eq!(
                 tombstone
                     .try_get::<String>("", "resource_revision")
@@ -488,3 +496,5 @@ async fn selected_category_contract_postgres() {
     )
     .await;
 }
+
+const TAXONOMY_CATEGORY_ENTITY_TYPE: &str = "taxonomy.category";

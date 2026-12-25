@@ -12,11 +12,17 @@
   `FlexAttachedSchemaReadPort`, `FlexVersionedAttachedSchemaReadPort`,
   `FlexAttachedFieldPolicyReadPort`, `FlexAttachedValuesReadPort<C>` and
   `FlexAttachedValuesTransactionPort<T>`. The latter two expose scoped exact-locale
-  and bounded batch proofs for historical Order/Topic donors; generic Category
-  storage and owner-local Accounting/Product values are distinct.
+  and bounded batch proofs for explicitly declared owner-value storage. The
+  generic Flex-owned and schema-only storage profiles use the same opaque
+  FlexDonorId and selected FlexDonorRegistry.
 - `in_process_attached_values_read_port` and
   `in_process_attached_values_transaction_port`: native owner factories for the
-  above historical storage contracts; select in composition.
+  above storage contracts; take the selected FlexDonorRegistry at composition.
+- FlexVersionedSchemaTables and FlexVersionedSchemaReadService: an explicit
+  entity-specific dedicated projection, not a built-in consumer table.
+- FlexDonorDescriptor: owner-provided entity key, storage profile, optional
+  additional authorization and optional versioned projection. The library
+  never creates registrations for named consumers.
 
 - `pub mod standalone`: Standalone flex schemas, entries, and schema-driven entity instances.
 - `pub mod standalone_field_policy`: Standalone field policy resolution, validation, and storage.
@@ -41,7 +47,7 @@
 - **`rustok-core`**: Module lifecycle, migration safety metadata, and runtime extension contracts.
 - **`rustok-events`**: Transactional domain events for flex schema and entry mutations.
 - **`rustok-translation-targets`**: Standalone and attached translation target provider integration.
-- **Product**: consumes the portable Flex schema reads/versioned projection; Product owns its value storage and publishes its own attached-value commands. Flex does not import the Product runtime.
+- **Consumers**: selected owners provide their own declarations, storage and business authorization; Flex imports no consumer runtime.
 
 ## Minimum Contract Set
 

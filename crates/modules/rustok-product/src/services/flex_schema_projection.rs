@@ -44,7 +44,7 @@ impl ProductFlexSchemaProjection {
                 PortError::validation("product.tenant_id_invalid", "Product tenant is invalid")
             })?;
         let snapshot = source
-            .read_versioned_attached_schema(context, flex_ports::PRODUCT_ENTITY_TYPE)
+            .read_versioned_attached_schema(context, rustok_product_ports::PRODUCT_ENTITY_TYPE)
             .await?;
         self.apply(tenant_id, snapshot).await
     }
@@ -58,7 +58,7 @@ impl ProductFlexSchemaProjection {
     ) -> Result<ProductFlexSchemaApplyOutcome, PortError> {
         use ProductFlexSchemaApplyOutcome::{Advanced, Replay, Stale};
 
-        snapshot.verify_scope(tenant_id, flex_ports::PRODUCT_ENTITY_TYPE)?;
+        snapshot.verify_scope(tenant_id, rustok_product_ports::PRODUCT_ENTITY_TYPE)?;
         decode_definitions(&snapshot.schema)?;
         let payload = serde_json::to_value(&snapshot.schema).map_err(|_| invalid_projection())?;
         let txn = self
@@ -120,7 +120,7 @@ impl ProductFlexSchemaSource {
                     .map_err(|_| projected_schema_error(invalid_projection()))?;
                 let snapshot = FlexVersionedAttachedSchema { revision, schema };
                 snapshot
-                    .verify_scope(tenant_id, flex_ports::PRODUCT_ENTITY_TYPE)
+                    .verify_scope(tenant_id, rustok_product_ports::PRODUCT_ENTITY_TYPE)
                     .map_err(projected_schema_error)?;
                 decode_definitions(&snapshot.schema)
                     .map_err(|error| projected_schema_error(error).into())

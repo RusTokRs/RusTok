@@ -18,6 +18,7 @@ required-features = ["service"]
 default = ["server"]
 migrations = ["dep:async-trait", "dep:rustok-core", "dep:sea-orm", "dep:sea-orm-migration", "dep:uuid"]
 server = [
+    "dep:flex-ports",
     "dep:rustok-search-ports",
     "migrations",
     "dep:anyhow",
@@ -41,6 +42,7 @@ all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
+flex-ports = { workspace = true, optional = true }
 rustok-api = { workspace = true, optional = true }
 rustok-taxonomy-ports = { workspace = true, optional = true }
 anyhow = { workspace = true, optional = true }

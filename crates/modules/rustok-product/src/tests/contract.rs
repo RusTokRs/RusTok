@@ -43,11 +43,9 @@ fn product_owner_boundaries_do_not_depend_on_foundation() {
 
 #[test]
 fn product_module_publishes_only_a_typed_selection_marker_for_cross_module_bridges() {
-    use rustok_core::{ModuleRuntimeExtensions, RusToKModule};
-
-    let mut extensions = ModuleRuntimeExtensions::default();
-    crate::ProductModule
-        .register_runtime_extensions(&mut extensions)
+    let extensions = rustok_core::ModuleRegistry::new()
+        .register(crate::ProductModule)
+        .build_runtime_extensions()
         .expect("Product runtime extensions should register");
     assert!(extensions.contains::<crate::ProductRuntimeSelected>());
     assert!(!include_str!("../lib.rs").contains("rustok_index"));

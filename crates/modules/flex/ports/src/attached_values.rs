@@ -1,4 +1,4 @@
-//! Native attached-value storage proofs for historical User, Order and Topic donors.
+//! Native attached-value storage proofs for owner-local shared values.
 //! The provider owns localized persistence; callers own the donor aggregate,
 //! schema and pure payload validation. No ORM, transaction implementation or
 //! cross-process transaction claim belongs in this package.
@@ -12,39 +12,23 @@ use std::{
 };
 use uuid::Uuid;
 
-pub const USER_ENTITY_TYPE: &str = "user";
-pub const ORDER_ENTITY_TYPE: &str = "order";
-pub const TOPIC_ENTITY_TYPE: &str = "topic";
 pub const MAX_ATTACHED_VALUES_BATCH: usize = 200;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum FlexHistoricalDonor {
-    User,
-    Order,
-    Topic,
-}
-
-impl FlexHistoricalDonor {
-    pub const fn entity_type(self) -> &'static str {
-        match self {
-            Self::User => USER_ENTITY_TYPE,
-            Self::Order => ORDER_ENTITY_TYPE,
-            Self::Topic => TOPIC_ENTITY_TYPE,
-        }
-    }
-}
+use crate::FlexDonorId;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FlexAttachedValueScope {
     pub tenant_id: Uuid,
-    pub donor: FlexHistoricalDonor,
+    pub donor: FlexDonorId,
     pub entity_id: Uuid,
 }
 
 impl FlexAttachedValueScope {
     pub fn validate(&self) -> Result<(), PortError> {
-        if self.tenant_id.is_nil() || self.entity_id.is_nil() {
+        if self.tenant_id.is_nil()
+            || self.entity_id.is_nil()
+            || !crate::valid_registered_donor(self.donor.entity_type())
+        {
             return Err(PortError::validation(
                 "flex.attached_scope_invalid",
                 "Attached value scope requires exact tenant and entity identities",
@@ -67,13 +51,14 @@ pub fn validate_exact_attached_locale(locale: &str) -> Result<(), PortError> {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FlexAttachedBatchScope {
     pub tenant_id: Uuid,
-    pub donor: FlexHistoricalDonor,
+    pub donor: FlexDonorId,
     pub entity_ids: Vec<Uuid>,
 }
 impl FlexAttachedBatchScope {
     pub fn validate(&self) -> Result<(), PortError> {
         let mut seen = HashSet::new();
         if self.tenant_id.is_nil()
+            || !crate::valid_registered_donor(self.donor.entity_type())
             || self.entity_ids.len() > MAX_ATTACHED_VALUES_BATCH
             || self
                 .entity_ids
@@ -277,7 +262,7 @@ mod tests {
         let entity_id = Uuid::new_v4();
         let scope = FlexAttachedValueScope {
             tenant_id,
-            donor: FlexHistoricalDonor::Order,
+            donor: FlexDonorId("order".into()),
             entity_id,
         };
         let exact = FlexAttachedLocaleSnapshot {
@@ -289,7 +274,7 @@ mod tests {
         assert!(exact.verify_scope(&scope, "fr").is_err());
         assert!(exact.verify_scope(&scope, "EN").is_err());
         let other = FlexAttachedValueScope {
-            donor: FlexHistoricalDonor::Topic,
+            donor: FlexDonorId("topic".into()),
             ..scope.clone()
         };
         assert!(exact.verify_scope(&other, "en").is_err());
@@ -300,7 +285,7 @@ mod tests {
         assert!(exact.verify_scope(&foreign, "en").is_err());
         let batch_scope = FlexAttachedBatchScope {
             tenant_id,
-            donor: scope.donor,
+            donor: scope.donor.clone(),
             entity_ids: vec![entity_id],
         };
         let mut batch = FlexAttachedBatchSnapshot {

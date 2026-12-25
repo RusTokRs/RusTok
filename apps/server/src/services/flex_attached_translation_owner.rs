@@ -8,10 +8,10 @@ use flex::{
     FlexAttachedTranslationLeafSnapshot, FlexAttachedTranslationOwnerPort,
     FlexAttachedTranslationResourcePage, FlexAttachedTranslationResourceRevisionsByEntity,
     FlexAttachedTranslationResult, FlexAttachedTranslationTargetValue,
-    TAXONOMY_CATEGORY_ENTITY_TYPE, flex_attached_translation_field_eligible,
-    load_attached_translation_localized_values, load_attached_translation_resource_revisions,
-    load_attached_translation_schema_in, lock_attached_translation_schema_in_tx,
-    persist_localized_values, validate_flex_attached_translation_locale_pair,
+    flex_attached_translation_field_eligible, load_attached_translation_localized_values,
+    load_attached_translation_resource_revisions, load_attached_translation_schema_in,
+    lock_attached_translation_schema_in_tx, persist_localized_values,
+    validate_flex_attached_translation_locale_pair,
     validate_flex_attached_translation_resource_page,
 };
 use rustok_api::{PortError, PortErrorKind};
@@ -19,6 +19,7 @@ use rustok_core::events::TransactionalEventBus;
 use rustok_core::field_schema::{CustomFieldsSchema, FieldDefinition, FlexError};
 use rustok_events::DomainEvent;
 use rustok_events_module::owner_operation_receipts as idempotency;
+use rustok_taxonomy_ports::TAXONOMY_CATEGORY_ENTITY_TYPE;
 use rustok_taxonomy_ports::{SharedTaxonomyCategoryRevisionPort, verify_category_revision_batch};
 use sea_orm::DatabaseTransaction;
 use sea_orm::{AccessMode, DatabaseConnection, IsolationLevel, TransactionTrait};

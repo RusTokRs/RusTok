@@ -599,7 +599,19 @@ async fn graphql_workspace_lists_only_matching_tenant_documents() {
     let host = HostRuntimeContext::new(db.clone())
         .with_shared_value(SharedModuleEffectivePolicyReader(Arc::new(Enabled)))
         .with_shared_value(crate::in_process_document_annotations_port(
-            flex::in_process_generic_schema_transaction_port(),
+            flex::in_process_generic_schema_transaction_port({
+                let mut donors = flex_ports::FlexDonorRegistry::default();
+                donors
+                    .declare(flex_ports::FlexDonorDescriptor {
+                        owner: "accounting",
+                        entity_type: "accounting.document",
+                        resource: Some(rustok_api::Resource::Accounting),
+                        storage: flex_ports::FlexDonorStorage::OwnerAnnotations,
+                        versioned: None,
+                    })
+                    .unwrap();
+                donors
+            }),
         ));
     let schema = Schema::build(
         crate::graphql::AccountingQuery,

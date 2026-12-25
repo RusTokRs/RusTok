@@ -17,7 +17,7 @@ implements the versioned read for Product definitions over the same Flex source.
 Enable `grpc-client` or `grpc-server` for the adapter. The server authorizes the
 Product schema credential against a tenant allowlist and protects the RPC with
 TLS or explicit loopback HTTP in local development. See the
-[Flex service setup](../README.md#product-schema-service).
+[Flex service setup](../README.md#configured-versioned-schema-service).
 
 
 The native historical donor storage contract
@@ -50,7 +50,7 @@ verifies the scope and keeps the transaction open through the owner write.
 The implementation uses the same bounded owner definition store and generation
 barrier as definition mutations. The schema-only port does not own donor values.
 
-New native donors contribute a FlexGenericDonors descriptor in a selected
+New native donors contribute a FlexDonorRegistry descriptor in a selected
 module hook. They cannot claim a different module's namespace or a historical
 identity. The selected storage provider rejects unknown donor identities before
 accessing storage. A FlexGenericDonorAdmissionPort<T> returns a scoped

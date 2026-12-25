@@ -12,7 +12,6 @@ use flex::graphql::{AttachedValuesGraphqlPort, FlexGraphqlRuntime, FlexMutation,
 use flex::{
     CreateFieldDefinitionCommand, FieldDefRegistry, FieldDefinitionCachePort,
     FieldDefinitionService, FieldDefinitionView, FlexModule, GenericAttachedFieldDefinitionService,
-    TAXONOMY_CATEGORY_ENTITY_TYPE,
 };
 use rustok_api::{AuthContext, Permission, PortActor, PortContext, TenantContext, TenantLocale};
 use rustok_core::{ModuleRegistry, SecurityContext, UserRole, field_schema::FieldType};
@@ -30,6 +29,7 @@ use rustok_server::{
 use rustok_taxonomy::{
     CreateTaxonomyTermInput, TaxonomyModule, TaxonomyScopeType, TaxonomyService, TaxonomyTermKind,
 };
+use rustok_taxonomy_ports::TAXONOMY_CATEGORY_ENTITY_TYPE;
 use rustok_test_utils::{
     assert_postgres_url,
     postgres_fixture::{PostgresDatabase, with_postgres_database},
