@@ -1,5 +1,6 @@
 use crate::catalog::{Rule, rule::*};
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{BufRead, BufReader, Read};
@@ -123,9 +124,10 @@ pub(crate) struct CargoDiagnostics {
 
 #[derive(Deserialize)]
 #[serde(tag = "reason", rename_all = "kebab-case")]
-enum CargoMessage {
+enum CargoMessage<'a> {
     CompilerMessage {
-        message: Diagnostic,
+        #[serde(borrow)]
+        message: Diagnostic<'a>,
     },
     BuildFinished {
         success: bool,
@@ -135,12 +137,13 @@ enum CargoMessage {
 }
 
 #[derive(Deserialize)]
-struct Diagnostic {
+struct Diagnostic<'a> {
     code: Option<Code>,
     level: String,
     #[serde(default)]
     message: String,
-    spans: Vec<Span>,
+    #[serde(borrow)]
+    spans: Vec<Span<'a>>,
     #[serde(default)]
     children: Vec<DiagnosticChild>,
 }
@@ -155,19 +158,24 @@ struct Code {
     code: String,
 }
 
+// Span paths and plain source lines can borrow the current JSON record.
+// Only retained verification witnesses need to outlive that record.
 #[derive(Deserialize)]
-struct Span {
-    file_name: String,
+struct Span<'a> {
+    #[serde(borrow)]
+    file_name: Cow<'a, str>,
     line_start: usize,
     line_end: usize,
     column_start: usize,
     is_primary: bool,
-    text: Vec<SpanLine>,
+    #[serde(borrow)]
+    text: Vec<SpanLine<'a>>,
 }
 
 #[derive(Deserialize)]
-struct SpanLine {
-    text: String,
+struct SpanLine<'a> {
+    #[serde(borrow)]
+    text: Cow<'a, str>,
     #[serde(default)]
     highlight_start: Option<usize>,
     #[serde(default)]
@@ -230,7 +238,7 @@ struct Lint {
 
 // E0631 is shared by many higher-order functions. Only report the typed
 // String conversion case when rustc attributes the bound to Result::map_err.
-fn string_map_err_mismatch(message: &Diagnostic) -> bool {
+fn string_map_err_mismatch(message: &Diagnostic<'_>) -> bool {
     message.level == "error"
         && message.children.iter().any(|child| {
             matches!(
@@ -258,7 +266,7 @@ fn string_map_err_mismatch(message: &Diagnostic) -> bool {
 // particular API's Result origin. Import only exact highlighted call.ok();
 // statements; other unused results and specialized source-rule shapes
 // are deliberately not converted to this failure-review advisory.
-fn unused_option(message: &Diagnostic) -> bool {
+fn unused_option(message: &Diagnostic<'_>) -> bool {
     message
         .message
         .strip_prefix("unused result of type `")
@@ -270,7 +278,7 @@ fn unused_option(message: &Diagnostic) -> bool {
         })
 }
 
-fn highlighted_statement(span: &Span) -> Option<String> {
+fn highlighted_statement(span: &Span<'_>) -> Option<String> {
     if span.text.is_empty() || span.text.len() > 32 {
         return None;
     }
@@ -310,7 +318,7 @@ fn stripped(expression: &syn::Expr) -> Option<&syn::Expr> {
     None
 }
 
-fn checked_unused_option_call_span(span: &Span) -> Result<bool, crate::source::RustParseError> {
+fn checked_unused_option_call_span(span: &Span<'_>) -> Result<bool, crate::source::RustParseError> {
     let Some(source) = highlighted_statement(span) else {
         return Ok(false);
     };
@@ -363,7 +371,7 @@ fn checked_unused_option_call_span(span: &Span) -> Result<bool, crate::source::R
     })
 }
 
-fn lint(code: &str, message: &Diagnostic) -> Option<Lint> {
+fn lint(code: &str, message: &Diagnostic<'_>) -> Option<Lint> {
     Some(match code {
         "E0631" if string_map_err_mismatch(message) => Lint {
             rule: MAP_ERR_STRING_CONVERSION_MISMATCH,
@@ -601,7 +609,7 @@ impl CargoDiagnostics {
                         continue;
                     };
                     for span in message.spans.into_iter().filter(|span| span.is_primary) {
-                        let span_path = root.join(&span.file_name);
+                        let span_path = root.join(span.file_name.as_ref());
                         let target = selected.get(&span_path).copied().or_else(|| {
                             if let Some(cached) = aliases.get(&span_path) {
                                 return cached;
@@ -624,7 +632,11 @@ impl CargoDiagnostics {
                             column_start: span.column_start,
                             code: code.clone(),
                             line_end: span.line_end,
-                            text: span.text.into_iter().map(|line| line.text).collect(),
+                            text: span
+                                .text
+                                .into_iter()
+                                .map(|line| line.text.into_owned())
+                                .collect(),
                         };
                         // Borrow the existing file key for duplicate checks.
                         // Charge its owned path and map slot only on first use,
@@ -762,8 +774,40 @@ impl CargoDiagnostics {
 mod tests {
     use super::*;
 
-    fn unused_option_call_span(span: &Span) -> bool {
+    fn unused_option_call_span(span: &Span<'_>) -> bool {
         checked_unused_option_call_span(span).unwrap_or_else(|error| panic!("{error}"))
+    }
+
+    #[test]
+    fn cargo_message_borrows_plain_span_strings_and_decodes_escaped_strings() {
+        let plain = r#"{"reason":"compiler-message","message":{"code":null,"level":"warning","spans":[{"file_name":"src/main.rs","line_start":1,"line_end":1,"column_start":1,"is_primary":true,"text":[{"text":"let x = 1;"}]}]}}"#;
+        let decoded: CargoMessage<'_> = serde_json::from_str(plain).unwrap();
+        let CargoMessage::CompilerMessage { message } = decoded else {
+            panic!("expected compiler message");
+        };
+        let span = &message.spans[0];
+        assert!(matches!(&span.file_name, Cow::Borrowed("src/main.rs")));
+        assert!(matches!(&span.text[0].text, Cow::Borrowed("let x = 1;")));
+
+        let escaped = plain
+            .replace("src/main.rs", r"src\/main.rs")
+            .replace("let x = 1;", r"let \u0078 = 1;");
+        let decoded: CargoMessage<'_> = serde_json::from_str(&escaped).unwrap();
+        let CargoMessage::CompilerMessage { message } = decoded else {
+            panic!("expected compiler message");
+        };
+        let span = &message.spans[0];
+        assert!(matches!(&span.file_name, Cow::Owned(_)));
+        assert!(matches!(&span.text[0].text, Cow::Owned(_)));
+        assert_eq!(span.file_name, "src/main.rs");
+        assert_eq!(span.text[0].text, "let x = 1;");
+        let owned = message.spans.into_iter().next().unwrap().text;
+        let text = owned.into_iter().next().unwrap().text.into_owned();
+        drop(escaped);
+        assert_eq!(text, "let x = 1;");
+
+        let wrong_type = plain.replace(r#""text":"let x = 1;""#, r#""text":1"#);
+        assert!(serde_json::from_str::<CargoMessage<'_>>(&wrong_type).is_err());
     }
 
     #[test]
@@ -1293,9 +1337,9 @@ mod tests {
         );
     }
 
-    fn span(lines: &[&str], ranges: &[(usize, usize)]) -> Span {
+    fn span<'a>(lines: &[&'a str], ranges: &[(usize, usize)]) -> Span<'a> {
         Span {
-            file_name: "src/main.rs".to_owned(),
+            file_name: Cow::Borrowed("src/main.rs"),
             line_start: 1,
             line_end: lines.len(),
             column_start: ranges.first().map_or(0, |(start, _)| *start),
@@ -1304,7 +1348,7 @@ mod tests {
                 .iter()
                 .zip(ranges)
                 .map(|(text, (start, end))| SpanLine {
-                    text: (*text).to_owned(),
+                    text: Cow::Borrowed(*text),
                     highlight_start: Some(*start),
                     highlight_end: Some(*end),
                 })
