@@ -132,21 +132,27 @@ fn module(path: &str) -> &str {
 
 fn scorecard(findings: &[Finding]) -> Vec<(&str, [usize; 5])> {
     let mut counts = BTreeMap::<&str, [usize; 5]>::new();
-    for finding in findings {
-        let values = counts.entry(module(&finding.file)).or_default();
-        values[match finding.severity {
-            Severity::Critical => 0,
-            Severity::High => 1,
-            Severity::Medium => 2,
-        }] += 1;
-        values[if finding.confidence == Confidence::High {
-            3
-        } else {
-            4
-        }] += 1;
+    // Reports commonly contain consecutive findings for the same file.
+    // Resolve its module and map entry once per run, without requiring
+    // input order or retaining any additional file index.
+    for file_findings in findings.chunk_by(|a, b| a.file == b.file) {
+        let values = counts.entry(module(&file_findings[0].file)).or_default();
+        for finding in file_findings {
+            values[match finding.severity {
+                Severity::Critical => 0,
+                Severity::High => 1,
+                Severity::Medium => 2,
+            }] += 1;
+            values[if finding.confidence == Confidence::High {
+                3
+            } else {
+                4
+            }] += 1;
+        }
     }
     let mut result: Vec<_> = counts.into_iter().collect();
-    result.sort_by(|a, b| {
+    // The module name is a unique final tie breaker.
+    result.sort_unstable_by(|a, b| {
         b.1[3]
             .cmp(&a.1[3])
             .then(b.1[0].cmp(&a.1[0]))
@@ -882,6 +888,57 @@ mod tests {
         assert_eq!(locations, ["2", "6", "3", "1", "5"]);
         assert!(text.contains("P-A: Z (2 occurrence(s))"));
         assert!(markdown_index(&[]).unwrap().is_empty());
+    }
+
+    #[test]
+    fn scorecard_groups_consecutive_files_and_preserves_rank_order() {
+        let findings: Vec<_> = [
+            ("modules/beta/a.rs", Severity::Critical, Confidence::High),
+            ("modules/beta/a.rs", Severity::Medium, Confidence::High),
+            ("crates/libs/alpha/a.rs", Severity::High, Confidence::High),
+            ("crates/tools/delta/a.rs", Severity::High, Confidence::High),
+            ("crates/libs/alpha/a.rs", Severity::High, Confidence::High),
+            ("crates/tools/delta/b.rs", Severity::High, Confidence::High),
+            ("src/main.rs", Severity::Medium, Confidence::High),
+            ("apps/gamma/a.rs", Severity::Critical, Confidence::Heuristic),
+        ]
+        .into_iter()
+        .map(|(file, severity, confidence)| Finding {
+            pattern_id: "P-FIXTURE",
+            rule_name: "Fixture",
+            severity,
+            confidence,
+            file: file.to_owned(),
+            line: 1,
+            content: "fixture".to_owned(),
+            message: "review fixture".to_owned(),
+            suggested_fix: None,
+            evidence: Evidence::Lexical,
+        })
+        .collect();
+        assert_eq!(
+            scorecard(&findings),
+            [
+                ("beta", [1, 0, 1, 2, 0]),
+                ("alpha", [0, 2, 0, 2, 0]),
+                ("delta", [0, 2, 0, 2, 0]),
+                ("root", [0, 0, 1, 1, 0]),
+                ("gamma", [1, 0, 0, 0, 1]),
+            ]
+        );
+        let mut reversed = findings;
+        reversed.reverse();
+        assert_eq!(
+            scorecard(&reversed),
+            [
+                ("beta", [1, 0, 1, 2, 0]),
+                ("alpha", [0, 2, 0, 2, 0]),
+                ("delta", [0, 2, 0, 2, 0]),
+                ("root", [0, 0, 1, 1, 0]),
+                ("gamma", [1, 0, 0, 0, 1]),
+            ]
+        );
+        assert!(scorecard(&[]).is_empty());
     }
 
     #[test]
