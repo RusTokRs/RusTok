@@ -221,8 +221,9 @@ impl Matrix {
         )?;
         self.check_generated_port_consumer(scratch, OWNER, PORTS)?;
         self.generated_api_case(CASE, TEST_ARGS)?;
-        let repository = owner.join("src/services/record/repository.rs");
-        let original = fs::read_to_string(&repository)?;
+        let repository = owner.join("src/services/record/repository/mod.rs");
+        let original = fs::read_to_string(&repository)
+            .context("Read the generated owner repository for the disposable negative control")?;
         let marker = "title: chosen.title.clone(),";
         ensure!(
             original.matches(marker).count() == 1,

@@ -892,7 +892,7 @@ impl Matrix {
             positive.status.success()
                 && positive_log.contains(format!("test {name} ... ok").as_str())
                 && positive_log.contains("test result: ok. 1 passed; 0 failed"),
-            "Expected one successful generated GraphQL test:\n{positive_log}"
+            "Expected one successful generated API test:\n{positive_log}"
         );
         println!("Generated API contract {name}: 1 passed, 0 failed.");
         Ok(())
