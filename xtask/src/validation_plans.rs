@@ -44,6 +44,7 @@ pub(crate) fn build_module_test_plan(
         version: preview.version.clone(),
         scope: None,
         unit_case: None,
+        integration_case: None,
         commands,
     }
 }
@@ -249,7 +250,7 @@ fn module_test_cargo_target(
     })
 }
 
-fn valid_exact_unit_case(case: &str) -> bool {
+fn valid_exact_library_case(case: &str) -> bool {
     case.contains("::")
         && case.split("::").all(|segment| {
             !segment.is_empty()
@@ -259,43 +260,31 @@ fn valid_exact_unit_case(case: &str) -> bool {
         })
 }
 
-/// Unit selection is deliberately independent of the deployable owner closure.
-/// An exact case must be explicitly reviewed in the selected owner's Cargo metadata.
-pub(crate) fn build_module_unit_test_plan(
-    manifest_path: &Path,
-    slug: &str,
-    spec: &ModuleSpec,
-    workspace: &TomlValue,
-    case: &str,
-) -> Result<ModuleTestPlanPreview> {
-    anyhow::ensure!(
-        valid_exact_unit_case(case),
-        "Unit case must be a fully qualified test name"
-    );
-    let package_path = module_package_manifest_path(manifest_path, spec)
-        .context("Unit profile requires a local path owner")?;
-    let owner = load_module_package_manifest(&package_path)?;
-    let cargo_path = package_path.with_file_name("Cargo.toml");
-    let package = load_resolved_cargo_package(&cargo_path, workspace)?;
-    anyhow::ensure!(
-        owner.module.slug == slug
-            && package.name == spec.crate_name
-            && owner.module.version == package.version,
-        "Unit owner package identity or version mismatch for '{slug}'"
-    );
-    let cargo = load_toml_value(&cargo_path)?;
-    let cases = cargo
-        .get("package")
-        .and_then(|package| package.get("metadata"))
-        .and_then(|metadata| metadata.get("rustok"))
-        .and_then(|rustok| rustok.get("unit-cases"))
+#[derive(Clone, Copy)]
+pub(crate) enum ExactModuleTestProfile {
+    Unit,
+    Integration,
+}
+
+impl ExactModuleTestProfile {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Unit => "reviewed exact owner unit case",
+            Self::Integration => "reviewed exact owner integration case",
+        }
+    }
+}
+
+fn require_reviewed_unit_case(metadata: &TomlValue, slug: &str, case: &str) -> Result<()> {
+    let cases = metadata
+        .get("unit-cases")
         .and_then(TomlValue::as_array)
         .with_context(|| format!("Owner '{slug}' has no reviewed unit cases"))?;
     let mut reviewed = BTreeSet::new();
     for item in cases {
         let name = item.as_str().context("Unit case must be a string")?;
         anyhow::ensure!(
-            valid_exact_unit_case(name) && reviewed.insert(name),
+            valid_exact_library_case(name) && reviewed.insert(name),
             "Invalid or duplicated reviewed unit case '{name}'"
         );
     }
@@ -303,17 +292,110 @@ pub(crate) fn build_module_unit_test_plan(
         reviewed.contains(case),
         "Unit case '{case}' is not reviewed for owner '{slug}'"
     );
+    Ok(())
+}
+
+fn validate_integration_fixture(fixture: &ModuleIntegrationFixture, slug: &str) -> Result<()> {
+    anyhow::ensure!(
+        matches!(fixture.transport.as_str(), "http" | "graphql" | "port"),
+        "Unsupported integration transport"
+    );
+    anyhow::ensure!(
+        fixture.database == "sqlite-memory" && fixture.external_services.is_empty(),
+        "Integration fixture requires an unsupported database or external service"
+    );
+    anyhow::ensure!(
+        fixture.migration_owners.len() == 1 && fixture.migration_owners[0] == slug,
+        "Integration fixture requires an unsupported migration owner"
+    );
+    let mut providers = BTreeSet::new();
+    anyhow::ensure!(
+        !fixture.fixture_providers.is_empty()
+            && fixture
+                .fixture_providers
+                .iter()
+                .all(|provider| !provider.trim().is_empty() && providers.insert(provider)),
+        "Integration fixture must declare distinct providers"
+    );
+    Ok(())
+}
+
+fn reviewed_integration_case(
+    metadata: &TomlValue,
+    slug: &str,
+    case: &str,
+) -> Result<ModuleIntegrationCasePreview> {
+    let recipe = metadata
+        .get("integration-cases")
+        .and_then(|cases| cases.get(case))
+        .with_context(|| format!("Integration case '{case}' is not reviewed for owner '{slug}'"))?;
+    let fixture: ModuleIntegrationFixture = recipe
+        .clone()
+        .try_into()
+        .context("Invalid integration fixture metadata")?;
+    validate_integration_fixture(&fixture, slug)?;
+    Ok(ModuleIntegrationCasePreview {
+        case: case.to_owned(),
+        fixture,
+    })
+}
+
+/// An explicit profile executes only a source-reviewed owner library case,
+/// not the whole deployment closure or the generic smoke command.
+pub(crate) fn build_module_exact_test_plan(
+    manifest_path: &Path,
+    slug: &str,
+    spec: &ModuleSpec,
+    workspace: &TomlValue,
+    profile: ExactModuleTestProfile,
+    case: &str,
+) -> Result<ModuleTestPlanPreview> {
+    anyhow::ensure!(
+        valid_exact_library_case(case),
+        "Exact case must be a fully qualified test name"
+    );
+    let package_path = module_package_manifest_path(manifest_path, spec)
+        .context("Exact profile requires a local path owner")?;
+    let owner = load_module_package_manifest(&package_path)?;
+    let cargo_path = package_path.with_file_name("Cargo.toml");
+    let package = load_resolved_cargo_package(&cargo_path, workspace)?;
+    anyhow::ensure!(
+        owner.module.slug == slug
+            && package.name == spec.crate_name
+            && owner.module.version == package.version,
+        "Exact profile owner package identity or version mismatch for '{slug}'"
+    );
+    let cargo = load_toml_value(&cargo_path)?;
+    let metadata = cargo
+        .get("package")
+        .and_then(|package| package.get("metadata"))
+        .and_then(|metadata| metadata.get("rustok"))
+        .with_context(|| format!("Owner '{slug}' has no reviewed exact cases"))?;
+    let (unit_case, integration_case) = match profile {
+        ExactModuleTestProfile::Unit => {
+            require_reviewed_unit_case(metadata, slug, case)?;
+            (Some(case.to_owned()), None)
+        }
+        ExactModuleTestProfile::Integration => {
+            (None, Some(reviewed_integration_case(metadata, slug, case)?))
+        }
+    };
     let target = module_test_cargo_target("module crate", &package.name, &cargo_path)?;
+    let migration_sources = module_test_migration_sources(
+        package_path
+            .parent()
+            .context("Exact profile owner has no package directory")?,
+    )?;
+    anyhow::ensure!(
+        integration_case.is_none() || !migration_sources.is_empty(),
+        "Integration fixture requires owner migration sources"
+    );
     let scope = ModuleTestScopePreview {
         selected_owners: vec![ModuleTestOwnerPreview {
             slug: slug.to_owned(),
             crate_name: package.name.clone(),
             version: package.version.clone(),
-            migration_sources: module_test_migration_sources(
-                package_path
-                    .parent()
-                    .context("Unit owner has no package directory")?,
-            )?,
+            migration_sources,
         }],
         required_edges: Vec::new(),
         cargo_targets: vec![target],
@@ -326,9 +408,10 @@ pub(crate) fn build_module_unit_test_plan(
         slug: slug.to_owned(),
         version: package.version,
         scope: Some(scope),
-        unit_case: Some(case.to_owned()),
+        unit_case,
+        integration_case,
         commands: vec![ModuleCommandPreview {
-            label: "reviewed exact owner unit case".to_owned(),
+            label: profile.label().to_owned(),
             argv: vec![
                 "cargo".into(),
                 "test".into(),
@@ -400,11 +483,12 @@ mod module_scope_tests {
         let manifest = load_manifest_from(&path).unwrap();
         let workspace = load_workspace_manifest().unwrap();
         let case = "domain::posting::tests::test_balanced_transaction";
-        let plan = build_module_unit_test_plan(
+        let plan = build_module_exact_test_plan(
             &path,
             "accounting",
             &manifest.modules["accounting"],
             &workspace,
+            ExactModuleTestProfile::Unit,
             case,
         )
         .unwrap();
@@ -423,16 +507,65 @@ mod module_scope_tests {
             "domain::posting::tests::missing_case",
         ] {
             assert!(
-                build_module_unit_test_plan(
+                build_module_exact_test_plan(
                     &path,
                     "accounting",
                     &manifest.modules["accounting"],
                     &workspace,
+                    ExactModuleTestProfile::Unit,
                     unreviewed,
                 )
                 .is_err()
             );
         }
+    }
+
+    #[test]
+    fn integration_profile_reports_only_reviewed_fixture_and_refuses_escalation() {
+        let path = workspace_root().join("modules.toml");
+        let manifest = load_manifest_from(&path).unwrap();
+        let workspace = load_workspace_manifest().unwrap();
+        let case = "controllers::tests::chart_creation_requires_operator_permission_enabled_module_and_replay_key";
+        let plan = build_module_exact_test_plan(
+            &path,
+            "accounting",
+            &manifest.modules["accounting"],
+            &workspace,
+            ExactModuleTestProfile::Integration,
+            case,
+        )
+        .unwrap();
+        assert!(plan.unit_case.is_none());
+        let mut integration = plan.integration_case.unwrap();
+        assert_eq!(integration.case, case);
+        assert_eq!(integration.fixture.transport, "http");
+        assert_eq!(integration.fixture.database, "sqlite-memory");
+        assert_eq!(integration.fixture.migration_owners, ["accounting"]);
+        assert!(integration.fixture.external_services.is_empty());
+        assert_eq!(plan.commands.len(), 1);
+        assert_eq!(
+            plan.commands[0].argv.join(" "),
+            format!("cargo test --locked -p rustok-accounting --lib {case} -- --exact")
+        );
+        assert!(
+            build_module_exact_test_plan(
+                &path,
+                "accounting",
+                &manifest.modules["accounting"],
+                &workspace,
+                ExactModuleTestProfile::Unit,
+                case,
+            )
+            .is_err()
+        );
+        integration.fixture.external_services.push("postgres".into());
+        assert!(validate_integration_fixture(&integration.fixture, "accounting").is_err());
+        integration.fixture.external_services.clear();
+        integration.fixture.database = "postgres".into();
+        assert!(validate_integration_fixture(&integration.fixture, "accounting").is_err());
+        integration.fixture.database = "sqlite-memory".into();
+        integration.fixture.migration_owners.push("blog".into());
+        assert!(validate_integration_fixture(&integration.fixture, "accounting").is_err());
     }
 
     #[test]

@@ -1,7 +1,7 @@
 use super::*;
 use crate::manifest_validation::module_validate_command;
 
-const MODULE_TEST_USAGE: &str = "cargo xtask module test <slug> [--test <target> | --profile unit --case <exact-case>] [--dry-run]";
+const MODULE_TEST_USAGE: &str = "cargo xtask module test <slug> [--test <target> | --profile <unit|integration> --case <exact-case>] [--dry-run]";
 
 pub(crate) fn module_command(args: &[String]) -> Result<()> {
     if args.is_empty() {
@@ -129,21 +129,21 @@ pub(crate) fn module_test_command(args: &[String]) -> Result<()> {
     );
     let mut dry_run = false;
     let mut integration_test = None;
-    let mut unit_profile = false;
-    let mut unit_case = None;
+    let mut profile = None;
+    let mut exact_case = None;
     let mut options = options.iter().map(String::as_str);
     while let Some(option) = options.next() {
         match option {
             "--dry-run" if !dry_run => dry_run = true,
-            "--profile" if !unit_profile => {
-                anyhow::ensure!(
-                    options.next() == Some("unit"),
-                    "Only the unit profile is available"
-                );
-                unit_profile = true;
+            "--profile" if profile.is_none() => {
+                profile = Some(match options.next() {
+                    Some("unit") => ExactModuleTestProfile::Unit,
+                    Some("integration") => ExactModuleTestProfile::Integration,
+                    _ => anyhow::bail!("Only unit and integration profiles are available"),
+                });
             }
-            "--case" if unit_case.is_none() => {
-                unit_case = Some(
+            "--case" if exact_case.is_none() => {
+                exact_case = Some(
                     options
                         .next()
                         .context("--case requires an exact library test name")?,
@@ -161,8 +161,9 @@ pub(crate) fn module_test_command(args: &[String]) -> Result<()> {
         }
     }
     anyhow::ensure!(
-        unit_profile == unit_case.is_some() && !(unit_profile && integration_test.is_some()),
-        "Use --profile unit with exactly one --case and without --test"
+        profile.is_some() == exact_case.is_some()
+            && !(profile.is_some() && integration_test.is_some()),
+        "Use --profile with exactly one --case and without --test"
     );
     let manifest_path = manifest_path();
     let manifest = load_manifest_from(&manifest_path)?;
@@ -171,8 +172,15 @@ pub(crate) fn module_test_command(args: &[String]) -> Result<()> {
         .modules
         .get(slug.as_str())
         .with_context(|| format!("Unknown module slug '{slug}'"))?;
-    let plan = if let Some(case) = unit_case {
-        build_module_unit_test_plan(&manifest_path, slug, spec, &workspace_manifest, case)?
+    let plan = if let (Some(profile), Some(case)) = (profile, exact_case) {
+        build_module_exact_test_plan(
+            &manifest_path,
+            slug,
+            spec,
+            &workspace_manifest,
+            profile,
+            case,
+        )?
     } else {
         let preview =
             build_module_publish_preview(&manifest_path, slug, spec, &workspace_manifest)?;
@@ -197,8 +205,12 @@ pub(crate) fn module_test_command(args: &[String]) -> Result<()> {
     );
     for command in &plan.commands {
         println!("  > {}", command.argv.join(" "));
-        if let Some(case) = &plan.unit_case {
-            run_exact_unit_case(command, case)?;
+        if let Some(case) = plan.unit_case.as_deref().or_else(|| {
+            plan.integration_case
+                .as_ref()
+                .map(|case| case.case.as_str())
+        }) {
+            run_exact_library_case(command, case)?;
         } else {
             run_command(command)?;
         }

@@ -44,7 +44,8 @@ jobs:
             tests::commands::build_module_test_plan_includes_main_and_ui_crates \
             validation_plans::module_scope_tests::isolated_blog_scope_refuses_missing_selected_owner_before_commands \
             validation_plans::module_scope_tests::reviewed_accounting_unit_plan_runs_only_exact_owner_case \
-            validation_runner::exact_unit_tests::exact_unit_result_refuses_empty_ignored_and_multiple_results
+            validation_plans::module_scope_tests::integration_profile_reports_only_reviewed_fixture_and_refuses_escalation \
+            validation_runner::exact_library_tests::exact_library_result_refuses_empty_ignored_and_multiple_results
           do
             cargo test --locked -p xtask --bin xtask "$test_name" -- --exact | tee "$RUNNER_TEMP/module-plan.log"
             grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/module-plan.log"
@@ -103,6 +104,27 @@ jobs:
             cargo run --quiet --locked -p xtask -- module test accounting --profile unit --case "$case_name" | tee "$RUNNER_TEMP/unit-case.log"
             grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/unit-case.log"
           done
+      - name: Verify explicit mounted integration profile through the CLI
+        shell: bash
+        run: |
+          set -euo pipefail
+          case_name=controllers::tests::chart_creation_requires_operator_permission_enabled_module_and_replay_key
+          cargo run --quiet --locked -p xtask -- module test accounting --profile integration --case "$case_name" --dry-run > "$RUNNER_TEMP/integration-plan.json"
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+          plan = json.loads((Path(os.environ["RUNNER_TEMP"]) / "integration-plan.json").read_text())
+          case = plan["integration_case"]
+          assert case["case"] == "controllers::tests::chart_creation_requires_operator_permission_enabled_module_and_replay_key"
+          assert case["fixture"] == {"transport": "http", "database": "sqlite-memory", "migration_owners": ["accounting"], "fixture_providers": ["tenant-row", "injected-auth-context", "fixture-effective-module-policy"], "external_services": []}
+          assert "unit_case" not in plan and len(plan["commands"]) == 1
+          assert plan["commands"][0]["argv"] == ["cargo", "test", "--locked", "-p", "rustok-accounting", "--lib", case["case"], "--", "--exact"]
+          assert not plan["scope"]["starts_host"] and not plan["scope"]["starts_services"]
+          PY
+          if cargo run --quiet --locked -p xtask -- module test accounting --profile unit --case "$case_name" --dry-run; then exit 1; fi
+          if cargo run --quiet --locked -p xtask -- module test accounting --profile integration --case domain::posting::tests::test_balanced_transaction --dry-run; then exit 1; fi
+          cargo run --quiet --locked -p xtask -- module test accounting --profile integration --case "$case_name" | tee "$RUNNER_TEMP/integration-case.log"
+          grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/integration-case.log"
       - name: Check xtask formatting
         if: always()
         run: cargo fmt -p xtask -- --check

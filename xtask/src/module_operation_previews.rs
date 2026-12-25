@@ -64,7 +64,28 @@ pub(crate) struct ModuleTestPlanPreview {
     pub(crate) scope: Option<ModuleTestScopePreview>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) unit_case: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) integration_case: Option<ModuleIntegrationCasePreview>,
     pub(crate) commands: Vec<ModuleCommandPreview>,
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct ModuleIntegrationCasePreview {
+    pub(crate) case: String,
+    pub(crate) fixture: ModuleIntegrationFixture,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ModuleIntegrationFixture {
+    pub(crate) transport: String,
+    pub(crate) database: String,
+    #[serde(rename(deserialize = "migration-owners"))]
+    pub(crate) migration_owners: Vec<String>,
+    #[serde(rename(deserialize = "fixture-providers"))]
+    pub(crate) fixture_providers: Vec<String>,
+    #[serde(rename(deserialize = "external-services"))]
+    pub(crate) external_services: Vec<String>,
 }
 
 /// Declared source and command facts; not a resolved Cargo graph or a

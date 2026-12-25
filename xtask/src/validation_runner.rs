@@ -20,7 +20,7 @@ pub(crate) fn run_command(command: &ModuleCommandPreview) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn run_exact_unit_case(command: &ModuleCommandPreview, case: &str) -> Result<()> {
+pub(crate) fn run_exact_library_case(command: &ModuleCommandPreview, case: &str) -> Result<()> {
     let program = command
         .argv
         .first()
@@ -35,41 +35,41 @@ pub(crate) fn run_exact_unit_case(command: &ModuleCommandPreview, case: &str) ->
     eprint!("{}", String::from_utf8_lossy(&output.stderr));
     anyhow::ensure!(
         output.status.success(),
-        "Unit case '{case}' failed: {}",
+        "Exact library case '{case}' failed: {}",
         output.status
     );
-    verify_exact_unit_result(&stdout, case)
+    verify_exact_library_result(&stdout, case)
 }
 
-fn verify_exact_unit_result(stdout: &str, case: &str) -> Result<()> {
+fn verify_exact_library_result(stdout: &str, case: &str) -> Result<()> {
     let expected = format!("test {case} ... ok");
     anyhow::ensure!(
         stdout.lines().any(|line| line == expected)
             && stdout
                 .lines()
                 .any(|line| line.starts_with("test result: ok. 1 passed; 0 failed; 0 ignored;")),
-        "Unit case '{case}' did not execute exactly one passing test"
+        "Exact library case '{case}' did not execute exactly one passing test"
     );
     Ok(())
 }
 
 #[cfg(test)]
-mod exact_unit_tests {
+mod exact_library_tests {
     use super::*;
 
     #[test]
-    fn exact_unit_result_refuses_empty_ignored_and_multiple_results() {
+    fn exact_library_result_refuses_empty_ignored_and_multiple_results() {
         let case = "module::tests::case";
         let valid =
             "test module::tests::case ... ok\ntest result: ok. 1 passed; 0 failed; 0 ignored;";
-        assert!(verify_exact_unit_result(valid, case).is_ok());
+        assert!(verify_exact_library_result(valid, case).is_ok());
         for invalid in [
             "test result: ok. 0 passed; 0 failed; 0 ignored;",
             "test module::tests::case ... ignored\ntest result: ok. 0 passed; 0 failed; 1 ignored;",
             "test module::tests::case ... ok\ntest result: ok. 2 passed; 0 failed; 0 ignored;",
             "test module::tests::other ... ok\ntest result: ok. 1 passed; 0 failed; 0 ignored;",
         ] {
-            assert!(verify_exact_unit_result(invalid, case).is_err());
+            assert!(verify_exact_library_result(invalid, case).is_err());
         }
     }
 }

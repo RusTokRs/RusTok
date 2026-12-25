@@ -60,6 +60,13 @@ See the [ports package](../ports/README.md).
   [journal validator](../ports/src/journal_validation.rs); they perform no
   authentication, storage, migrations, network or host entrypoint. The default
   server Cargo feature is still compiled. This is not database or API evidence.
+- `cargo xtask module test accounting --profile integration --case controllers::tests::chart_creation_requires_operator_permission_enabled_module_and_replay_key`
+  enters the real owner Axum router via in-process requests. Its reviewed
+  fixture creates an in-memory SQLite tenant row and runs Accounting migrations;
+  it injects the direct-user context and enabled/disabled policy reader.
+  No host login, socket, external database, or other runtime owner is started.
+  The case checks permission, principal, policy, idempotency-key and journal
+  pagination admission. It is not evidence of real host middleware or PostgreSQL.
 - `cargo test -p rustok-accounting --lib`
 - `RUSTOK_ACCOUNTING_POSTGRES_TEST_URL=<test database> cargo test -p rustok-accounting --lib postgres_replays_concurrent_posts_and_retains_storno -- --ignored`
 - `cargo xtask module validate accounting`

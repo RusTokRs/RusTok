@@ -150,6 +150,15 @@ unknown/mixed/implicit rejection controls, and both named Accounting unit
 cases through the actual CLI (one passed each, 39 filtered out). Only
 scoped formatting failed; the format-only correction is pending rerun.
 
+The first explicit Integration profile accepts a separate reviewed owner
+case with a named transport, fixture database, migration owner, provider
+declarations and external services. Accounting's mounted Axum controller
+case uses in-memory SQLite, owner migrations, one tenant and injected
+principal/policy fixtures. The profile refuses unsupported databases,
+external services and migration owners before execution, and refuses
+a transport case in the Unit profile. It does not mount a platform host
+or prove production authentication. Exact CLI evidence is pending.
+
 - [ ] Compare clean and incremental elapsed time, peak memory and package
   counts on the same machine and revision. Inspect [server features](../../apps/server/Cargo.toml),
   [Leptos dependencies](../../apps/admin/Cargo.toml) and Next.js route imports
