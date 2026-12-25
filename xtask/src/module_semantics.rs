@@ -112,8 +112,8 @@ fn load_project_packages(
         }
         let path = module_package_manifest_path(manifest_path, spec)
             .with_context(|| format!("Module '{slug}' has no package manifest path"))?;
-        let raw =
-            fs::read_to_string(&path).with_context(|| format!("Failed to read {}", path.display()))?;
+        let raw = fs::read_to_string(&path)
+            .with_context(|| format!("Failed to read {}", path.display()))?;
         let package = DeploymentPackage::parse(&raw)
             .with_context(|| format!("Failed to parse {}", path.display()))?;
         anyhow::ensure!(

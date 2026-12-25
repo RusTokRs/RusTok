@@ -105,7 +105,9 @@ not execute them. Resolve two failures before relying on these checks.
   selected co-requisites independent of tenant defaults. Mixed-source inputs
   retain declared version checks but cannot establish native package evidence
   without materialization. The focused Product and mixed-source controls are
-  pending CI. See the [profile results](../../docs/modules/module-presets-plan.md#module-interaction-review).
+  CI [run 51826227187](https://github.com/RusTokRs/RusTok/actions/runs/51826227187)
+  passed all six exact regressions and explicit/stock CLI checks; the
+  formatting correction is pending its rerun. See the [profile results](../../docs/modules/module-presets-plan.md#module-interaction-review).
 
 ### Extend the planner
 
@@ -114,6 +116,15 @@ not execute them. Resolve two failures before relying on these checks.
   migrations, UI host, WASM and commands. Report unresolved requirements.
   Compare preview with execution. Reject incompatible or unknown selections
   before writes, builds or service startup.
+  The dry-run scope now follows the selected root's declared owner edges
+  and deployment co-requisites using the shared package gate, reports
+  the actual command target crates with declared Cargo default feature
+  roots, and lists observed migration source files. It explicitly reports
+  that host/service startup and WASM are not requested by these commands;
+  the resolved Cargo graph, test-specific services, migration execution
+  and mounted UI/WASM are still unresolved. The execution path derives
+  the same scope before starting commands. The Accounting/Blog focused
+  CLI evidence is pending.
 - [ ] Implement explicit profiles in this order. These names describe intended
   coverage, with CLI spelling still open.
 

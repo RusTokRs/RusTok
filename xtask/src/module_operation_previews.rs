@@ -60,7 +60,46 @@ pub(crate) struct ModuleValidationStageRunPreview {
 pub(crate) struct ModuleTestPlanPreview {
     pub(crate) slug: String,
     pub(crate) version: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) scope: Option<ModuleTestScopePreview>,
     pub(crate) commands: Vec<ModuleCommandPreview>,
+}
+
+/// Declared source and command facts; not a resolved Cargo graph or a
+/// mounted deployment. Unknown runtime prerequisites remain explicit.
+#[derive(Debug, Serialize)]
+pub(crate) struct ModuleTestScopePreview {
+    pub(crate) selected_owners: Vec<ModuleTestOwnerPreview>,
+    pub(crate) required_edges: Vec<ModuleTestOwnerEdge>,
+    pub(crate) cargo_targets: Vec<ModuleTestCargoTarget>,
+    pub(crate) starts_host: bool,
+    pub(crate) starts_services: bool,
+    pub(crate) explicit_wasm_target: bool,
+    pub(crate) unresolved: Vec<&'static str>,
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct ModuleTestOwnerPreview {
+    pub(crate) slug: String,
+    pub(crate) crate_name: String,
+    pub(crate) version: String,
+    pub(crate) migration_sources: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct ModuleTestOwnerEdge {
+    pub(crate) consumer: String,
+    pub(crate) provider: String,
+    pub(crate) kind: &'static str,
+    pub(crate) version_requirement: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct ModuleTestCargoTarget {
+    pub(crate) package: String,
+    pub(crate) role: String,
+    pub(crate) manifest_path: String,
+    pub(crate) declared_default_features: Vec<String>,
 }
 
 #[derive(Debug, Serialize)]
