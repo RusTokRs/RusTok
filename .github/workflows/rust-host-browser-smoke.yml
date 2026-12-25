@@ -10,12 +10,16 @@ on:
         description: Run the two-company Tenant isolation scenario on two replicas
         type: boolean
         default: false
+      core_admin_auth:
+        description: Run only the reviewed Core embedded Admin authentication case
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ inputs.tenant_only && 'tenant-isolation' || 'rust-host-browser-smoke' }}-${{ github.event_name }}-${{ github.head_ref || github.ref_name }}
+  group: ${{ inputs.core_admin_auth && 'core-admin-auth' || inputs.tenant_only && 'tenant-isolation' || 'rust-host-browser-smoke' }}-${{ github.event_name }}-${{ github.head_ref || github.ref_name }}
   cancel-in-progress: true
 
 env:
@@ -25,10 +29,11 @@ env:
   RUSTOK_BROWSER_DATABASE: rustok_browser_smoke
   RUSTOK_BROWSER_DATABASE_ROLE: rustok_browser
   RUSTOK_BROWSER_DATABASE_PASSWORD: rustok_browser_password
+  RUSTOK_MODULES_MANIFEST: ${{ github.workspace }}/modules.toml
 
 jobs:
   embedded-hosts:
-    name: Embedded admin and storefront
+    name: ${{ inputs.core_admin_auth && 'Core embedded Admin authentication' || 'Embedded admin and storefront' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     services:
@@ -74,6 +79,31 @@ jobs:
           rustup default 1.100.1
           rustc --version --verbose
 
+      - name: Prepare the reviewed Core Admin browser snapshot
+        if: ${{ inputs.core_admin_auth }}
+        env:
+          TENANT_ONLY: ${{ inputs.tenant_only }}
+        run: |
+          set -euo pipefail
+          if [[ "$TENANT_ONLY" == true ]]; then
+            echo "Core Admin authentication and two-replica Tenant fixtures are distinct" >&2
+            exit 1
+          fi
+          cargo run --quiet --locked -p xtask -- module test auth --profile browser --client leptos-admin --case core_admin_login --dry-run > "$RUNNER_TEMP/core-admin-plan.json"
+          python3 - <<'PY'
+          import json, os, tomllib
+          from pathlib import Path
+          root = Path(os.environ["RUNNER_TEMP"])
+          plan = json.loads((root / "core-admin-plan.json").read_text())
+          manifest = tomllib.loads(plan["host_manifest_toml"])
+          assert plan["client"] == "leptos-admin" and len(manifest["modules"]) == 13
+          assert all(spec["required"] for spec in manifest["modules"].values())
+          assert manifest["build"]["server"] == {"embed_admin": True, "embed_storefront": False}
+          assert "storefront" not in manifest["build"]
+          (root / "rustok-core-admin.toml").write_text(plan["host_manifest_toml"])
+          PY
+          printf 'RUSTOK_MODULES_MANIFEST=%s\n' "$RUNNER_TEMP/rustok-core-admin.toml" >> "$GITHUB_ENV"
+
       - name: Provision isolated RSA JWT keyring
         run: |
           set -euo pipefail
@@ -90,13 +120,23 @@ jobs:
 
       - name: Resolve exact host and migration composition
         env:
-          RUSTOK_MODULES_MANIFEST: ${{ github.workspace }}/modules.toml
+          CORE_ADMIN_AUTH: ${{ inputs.core_admin_auth }}
         run: |
           set -euo pipefail
           repo_root="$GITHUB_WORKSPACE"
           source "$repo_root/scripts/build/release-composition-input.sh"
           resolve_release_composition_input
           server_features=$(release_composition_features server "$repo_root/apps/server/Cargo.toml")
+          if [[ "$CORE_ADMIN_AUTH" == true ]]; then
+            admin_features=$(release_composition_features admin)
+            ACTUAL_SERVER_FEATURES="$server_features" ACTUAL_ADMIN_FEATURES="$admin_features" python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          plan = json.loads((Path(os.environ["RUNNER_TEMP"]) / "core-admin-plan.json").read_text())
+          assert os.environ["ACTUAL_SERVER_FEATURES"].split(",") == plan["server_feature_roots"]
+          assert os.environ["ACTUAL_ADMIN_FEATURES"].split(",") == plan["admin_feature_roots"]
+          PY
+          fi
           # Cargo colors the repeated-node (*) suffix when CARGO_TERM_COLOR=always.
           # Resolve only the target's normal dependency graph, not build-script
           # resolver contexts (which may have a different feature set).
@@ -138,7 +178,6 @@ jobs:
       - name: Build monolith browser host
         env:
           CARGO_TARGET_DIR: ${{ github.workspace }}/target/browser-server
-          RUSTOK_MODULES_MANIFEST: ${{ github.workspace }}/modules.toml
         run: |
           set -euo pipefail
           cargo build --locked -p rustok-server --bin rustok-server \
@@ -171,7 +210,6 @@ jobs:
           TENANT_REPLICA_SMOKE: ${{ inputs.tenant_only && '1' || '0' }}
           TENANT_REPLICA_REDIS_CONTAINER: ${{ job.services.redis.id }}
           CARGO_TARGET_DIR: ${{ github.workspace }}/target/browser-server
-          RUSTOK_MODULES_MANIFEST: ${{ github.workspace }}/modules.toml
           DATABASE_URL: postgres://${{ env.RUSTOK_BROWSER_DATABASE_ROLE }}:${{ env.RUSTOK_BROWSER_DATABASE_PASSWORD }}@127.0.0.1:5432/${{ env.RUSTOK_BROWSER_DATABASE }}
           RUSTOK_ENV: browser-smoke
           RUSTOK_JWT_KEYRING_FILE: ${{ runner.temp }}/rustok-jwt/jwt.json
@@ -224,13 +262,25 @@ jobs:
           fi
 
       - name: Run Chromium smoke
-        if: ${{ !inputs.tenant_only }}
+        if: ${{ !inputs.tenant_only && !inputs.core_admin_auth }}
         env:
           RUSTOK_BROWSER_BASE_URL: http://127.0.0.1:5150
           RUSTOK_BROWSER_TENANT_SLUG: default
           RUSTOK_BROWSER_MUTATIONS: "1"
         working-directory: apps/next-admin
         run: npx --no-install playwright test --config playwright.rust-hosts.config.ts
+
+      - name: Run exactly one Core Admin authentication case
+        if: ${{ inputs.core_admin_auth }}
+        env:
+          RUSTOK_XTASK_BROWSER_DISPOSABLE: "1"
+          RUSTOK_XTASK_BROWSER_BASE_URL: http://127.0.0.1:5150
+        run: |
+          set -euo pipefail
+          export RUSTOK_XTASK_BROWSER_EMAIL="$SUPERADMIN_EMAIL"
+          export RUSTOK_XTASK_BROWSER_PASSWORD="$SUPERADMIN_PASSWORD"
+          cargo run --quiet --locked -p xtask -- module test auth --profile browser --client leptos-admin --case core_admin_login | tee "$RUNNER_TEMP/core-admin-auth.log"
+          grep -Fxq 'Browser profile: 1 passed; 0 failed; 0 skipped' "$RUNNER_TEMP/core-admin-auth.log"
 
       - name: Run Tenant isolation on two disposable replicas
         if: ${{ inputs.tenant_only }}

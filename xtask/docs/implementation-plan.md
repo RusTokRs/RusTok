@@ -224,6 +224,21 @@ The separate workspace-wide formatting run still reports pre-existing Search,
 server metrics and Distribution test formatting; those concurrent owner paths
 are not changed by this increment.
 
+The first Browser profile explicitly selects `auth --profile browser --client
+leptos-admin --case core_admin_login`. It derives one Core embedded Admin
+fixture from the existing required-owner browser manifest, disables embedded
+Storefront and declares the exact Linux server/Admin feature roots. It accepts
+only the reviewed client and case. The [scoped browser workflow](../../../.github/workflows/xtask-browser-profile.yml)
+uses the existing Rust-host fixture lifecycle to apply the exact compiled
+migration selection, build the selected Admin and Core host, provision a
+disposable fixture credential and run one Chromium test through the CLI.
+The case denies an invalid credential and protected document, signs in the
+real fixture operator, and rechecks the mounted Profile after reload. No
+other client or browser matrix is selected. The CLI requires an explicitly
+prepared loopback host and fixture credentials; dry-run does not start or
+contact a host. Planner and browser runtime evidence are tracked separately
+and are pending.
+
 - [ ] Compare clean and incremental elapsed time, peak memory and package
   counts on the same machine and revision. Inspect [server features](../../apps/server/Cargo.toml),
   [Leptos dependencies](../../apps/admin/Cargo.toml) and Next.js route imports

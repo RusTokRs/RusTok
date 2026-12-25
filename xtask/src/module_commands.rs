@@ -1,7 +1,7 @@
 use super::*;
 use crate::manifest_validation::module_validate_command;
 
-const MODULE_TEST_USAGE: &str = "cargo xtask module test <slug> [--test <target> | --profile <unit|integration|database> --case <exact-case>] [--dry-run [--resolve-cargo-graph]]";
+const MODULE_TEST_USAGE: &str = "cargo xtask module test <slug> [--test <target> | --profile <unit|integration|database|browser> --case <exact-case> [--client leptos-admin]] [--dry-run [--resolve-cargo-graph]]";
 
 pub(crate) fn module_command(args: &[String]) -> Result<()> {
     if args.is_empty() {
@@ -119,9 +119,11 @@ pub(crate) fn lint_module_source(root: &Path, slug: &str, selector: &str) -> Res
     Ok(())
 }
 
+#[derive(Clone, Copy)]
 enum ModuleTestProfile {
     Exact(ExactModuleTestProfile),
     Database,
+    Browser,
 }
 
 pub(crate) fn module_test_command(args: &[String]) -> Result<()> {
@@ -137,6 +139,7 @@ pub(crate) fn module_test_command(args: &[String]) -> Result<()> {
     let mut integration_test = None;
     let mut profile = None;
     let mut exact_case = None;
+    let mut client = None;
     let mut options = options.iter().map(String::as_str);
     while let Some(option) = options.next() {
         match option {
@@ -149,8 +152,11 @@ pub(crate) fn module_test_command(args: &[String]) -> Result<()> {
                         ModuleTestProfile::Exact(ExactModuleTestProfile::Integration)
                     }
                     Some("database") => ModuleTestProfile::Database,
+                    Some("browser") => ModuleTestProfile::Browser,
                     _ => {
-                        anyhow::bail!("Only unit, integration and database profiles are available")
+                        anyhow::bail!(
+                            "Only unit, integration, database and browser profiles are available"
+                        )
                     }
                 });
             }
@@ -159,6 +165,13 @@ pub(crate) fn module_test_command(args: &[String]) -> Result<()> {
                     options
                         .next()
                         .context("--case requires an exact test name")?,
+                );
+            }
+            "--client" if client.is_none() => {
+                client = Some(
+                    options
+                        .next()
+                        .context("--client requires a browser client")?,
                 );
             }
             "--test" if integration_test.is_none() => {
@@ -181,8 +194,32 @@ pub(crate) fn module_test_command(args: &[String]) -> Result<()> {
             && !(profile.is_some() && integration_test.is_some()),
         "Use --profile with exactly one --case and without --test"
     );
+    let browser = matches!(profile, Some(ModuleTestProfile::Browser));
+    anyhow::ensure!(
+        browser == client.is_some(),
+        "The browser profile requires exactly one --client; other profiles do not accept it"
+    );
+    anyhow::ensure!(
+        !browser || !resolve_cargo_graph,
+        "Browser profile uses explicit host composition, not an isolated owner Cargo graph"
+    );
     let manifest_path = manifest_path();
     let manifest = load_manifest_from(&manifest_path)?;
+    if browser {
+        let plan = crate::module_browser_profile::build_browser_plan(
+            &manifest_path,
+            &manifest,
+            slug,
+            client.context("Missing browser client")?,
+            exact_case.context("Missing browser case")?,
+        )?;
+        if dry_run {
+            println!("{}", serde_json::to_string_pretty(&plan)?);
+        } else {
+            crate::module_browser_profile::run_browser_case(&plan)?;
+        }
+        return Ok(());
+    }
     let workspace_manifest = load_workspace_manifest()?;
     let spec = manifest
         .modules
@@ -206,6 +243,9 @@ pub(crate) fn module_test_command(args: &[String]) -> Result<()> {
                 &workspace_manifest,
                 case,
             )?,
+            ModuleTestProfile::Browser => {
+                anyhow::bail!("Browser profile requires its explicit host fixture")
+            }
         }
     } else {
         let preview =

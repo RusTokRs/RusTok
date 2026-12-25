@@ -31,6 +31,7 @@ cargo xtask module validate
 cargo xtask module validate <slug>
 cargo xtask module test <slug> [--test <target>] [--dry-run [--resolve-cargo-graph]]
 cargo xtask module test <slug> --profile <unit|integration|database> --case <exact-test> [--dry-run [--resolve-cargo-graph]]
+cargo xtask module test auth --profile browser --client leptos-admin --case core_admin_login [--dry-run]
 cargo xtask doctor hygiene --crate <slug>
 cargo xtask doctor hotspots --all --top 20
 cargo xtask install-dev --create-db
@@ -64,8 +65,16 @@ edges; test graphs add dev edges. The output reports package identities,
 enabled feature variants, elapsed resolution time and additional owners from
 the selected project. It refuses unexpected platform host/Distribution
 packages and never runs the planned checks or tests. Cargo tree is not the
-actual compiler/linker artifact graph. Browser and platform execution
-profiles are not yet implemented.
+actual compiler/linker artifact graph.
+The explicit Browser profile currently accepts one reviewed case:
+`auth --profile browser --client leptos-admin --case core_admin_login`.
+Dry-run derives the exact Core fixture with one embedded Admin and no
+Storefront, the native selection roots, the exact Chromium test and required
+disposable host inputs. The [browser workflow](../.github/workflows/xtask-browser-profile.yml)
+prepares the PostgreSQL fixture, migrations, Leptos assets and one loopback
+host; the CLI refuses to run without explicit fixture credentials and verifies
+exactly one passing, unskipped browser case. It is not a platform deployment.
+The Platform execution profile remains open.
 The existing smoke command and registry diagnostic keep their existing behavior.
 
 Registry/operator flows use the same binary:
