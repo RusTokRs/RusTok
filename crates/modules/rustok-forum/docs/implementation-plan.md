@@ -3654,9 +3654,9 @@ cargo test -p rustok-forum posting_policy
 cargo test -p rustok-forum posting_policy_approved_facts -- --nocapture
 cargo test -p rustok-forum posting_policy_create_window_facts -- --nocapture
 cargo test -p rustok-forum --test approved_posts_index_sqlite -- --nocapture
-cargo test -p rustok-forum --test approved_posts_index_postgres -- --nocapture --test-threads=1
+RUSTOK_FORUM_TEST_DATABASE_URL="<disposable PostgreSQL admin URL>" cargo test -p rustok-forum --test approved_posts_index_postgres -- --ignored --nocapture --test-threads=1
 cargo test -p rustok-forum --test create_window_facts_index_sqlite -- --nocapture
-cargo test -p rustok-forum --test create_window_facts_index_postgres -- --nocapture --test-threads=1
+RUSTOK_FORUM_TEST_DATABASE_URL="<disposable PostgreSQL admin URL>" cargo test -p rustok-forum --test create_window_facts_index_postgres -- --ignored --nocapture --test-threads=1
 node scripts/verify/verify-forum-posting-policy-facts.mjs
 node scripts/verify/verify-forum-topic-reading-posting-facts.mjs
 node scripts/verify/verify-forum-approved-posts-posting-facts.mjs

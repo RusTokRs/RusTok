@@ -134,12 +134,19 @@ for (const marker of [
 }
 for (const marker of [
   "EXPLAIN (COSTS OFF, FORMAT JSON)",
-  "SET enable_seqscan = off",
-  "RESET enable_seqscan",
+  "with_owned_postgres_forum_db",
+  '#[ignore = "requires an explicitly disposable PostgreSQL admin database"]',
+  "SET LOCAL enable_seqscan = off",
+  "explain_json(&txn, &sql)",
+  "txn.rollback().await?",
+  "seqscan_setting(&context.db).await?, before",
   "pg_indexes",
   "create_window_queries_use_author_time_indexes_on_postgres",
 ]) {
   requireText(postgresProof, marker, `PostgreSQL create-window proof is missing ${marker}`);
+}
+for (const forbidden of ["PostgresForumTestDb::setup", ".cleanup()", "SET enable_seqscan = off", "RESET enable_seqscan"]) {
+  if (postgresProof.includes(forbidden)) failures.push(`PostgreSQL proof retains unsafe fixture/scan setting: ${forbidden}`);
 }
 
 for (const marker of [

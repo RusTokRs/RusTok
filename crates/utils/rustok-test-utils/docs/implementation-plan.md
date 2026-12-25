@@ -1135,7 +1135,24 @@ use real Forum service and transactional Outbox; explicit disposable
 database admission and actual executed names are required in the same
 scoped CI. The manual runtime baseline selects these two ignored cases
 only for its explicit PostgreSQL profile, and requires the owner URL.
-Runtime evidence pending.
+Exact `ae9af74`
+[51699312636](https://github.com/RusTokRs/RusTok/actions/runs/51699312636)
+passed 23 actual cases including both publication scenarios; five unrelated
+scoped jobs skipped.
+
+### Forum posting-policy index proofs
+
+Move the approved-post partial index and exact author/create-window index
+proofs off the manual schema fixture into independently supervised physical
+template0 databases. Preserve both owner SQL mirrors and the exact index
+names and predicates. Force sequential scans off only in the proof's
+transaction with SET LOCAL, roll it back and verify the session setting is
+restored. The checks establish index eligibility and migration definitions,
+not live throughput or production optimizer choices. Explicit disposable
+admin URL required when selected. Update the source checks to enforce these
+invariants and validate the current shared migration bootstrap rather than
+its retired comment. Both proof targets run in the existing narrow
+Forum/Moderation job; runtime evidence pending.
 
 ## Verification
 

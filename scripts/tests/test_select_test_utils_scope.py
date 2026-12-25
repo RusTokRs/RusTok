@@ -127,6 +127,16 @@ class ScopeTests(unittest.TestCase):
             ".github/workflows/forum-taxonomy-category-binding.yml",
         ], None, None), {"forum-moderation-postgres"})
 
+    def test_forum_posting_indexes_use_existing_owner_job(self):
+        self.assertEqual(scope.select([
+            "crates/modules/rustok-forum/tests/approved_posts_index_postgres.rs",
+            "crates/modules/rustok-forum/tests/create_window_facts_index_postgres.rs",
+            "crates/modules/rustok-forum/contracts/forum-approved-posts-index-hardening.json",
+            "crates/modules/rustok-forum/contracts/forum-create-window-posting-facts.json",
+            "scripts/verify/verify-forum-approved-posts-index-hardening.mjs",
+            "scripts/verify/verify-forum-create-window-posting-facts.mjs",
+        ], None, None), {"forum-moderation-postgres"})
+
     def test_forum_publication_fixture_uses_existing_owner_job(self):
         self.assertEqual(scope.select([
             "crates/modules/rustok-forum/tests/moderation_semantics_postgres.rs",
