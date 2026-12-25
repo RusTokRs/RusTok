@@ -3672,5 +3672,8 @@ Bounded operator diagnostics (2026-12-25): the owner exposes independent
 request-ID keyset pages and exact tenant/request lookup on the same complete-
 visibility snapshot decoder. The CLI reports only the diagnostic identity,
 observed state/times and fence digest; a page is not cross-page consistency,
-absence, or settlement evidence. The total fenced settlement inventory
-budget remains unchanged.
+absence, or settlement evidence. Settlement is a separate owner operation:
+it scans bounded 256-row pages under a single retained write fence and
+complete visibility, refusing overflow of an explicit total budget of
+1..=1,000,000 rows. The same decoder verifies every row, including the final
+page. Independent diagnostics cannot authorize cross-page settlement.

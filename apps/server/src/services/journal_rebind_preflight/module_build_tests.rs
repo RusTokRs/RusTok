@@ -492,7 +492,7 @@ async fn module_build_owner_rebind_preserves_terminal_results() -> TestResult<()
         let limited = ModuleBuildOfflineRouteSettlement { max_rows: 1 };
         let error = new_observer.verify_successor_global_settlement(&db, &groups, &[&limited])
             .await.expect_err("partial owner inventory must not authorize settlement");
-        assert!(error.to_string().contains("inventory exceeds its row budget"));
+        assert!(error.to_string().contains("settlement exceeds its total row budget"));
         let settled = new_observer.verify_successor_global_settlement(&db, &groups, &owners).await?;
         assert_eq!(settled["owner_settlement_verified"], true);
         assert_eq!(settled["neutral_receipt_settlement_verified"], true);

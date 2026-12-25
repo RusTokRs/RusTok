@@ -314,12 +314,15 @@ declare production release admission.
 [Module Control Plane Evidence](../../.github/workflows/module-control-plane-evidence.yml)
 is an explicit scoped workflow, not the full CI aggregate or a new branch
 protection requirement. Run it on main from Actions and choose `all`,
-`owner`, `dynamic-build`, `static-distribution`, or `operator-cli`. Commits changing the
+`owner`, `dynamic-build`, `static-distribution`, `operator-cli`, or
+`journal-preflight`. Commits changing the
 workflow itself trigger the owner suite by default. A workflow-changing commit
 can explicitly select only worker evidence using `[evidence:dynamic-build]`
 or `[evidence:static-distribution]` in its commit message. Include
 `[evidence:operator-cli]` when the module diagnostic CLI adapter changed; without
-worker tags the owner suite also runs. Other main pushes
+worker tags the owner suite also runs. Include `[evidence:journal-preflight]`
+when the offline server composition changes; it runs selected server
+manifest tests, not a live PostgreSQL/Iggy handover. Other main pushes
 never trigger or cancel it. Worker jobs can also be run manually.
 Each job checks out the exact run SHA and uses Rust 1.100.1.
 
@@ -334,6 +337,8 @@ Each job checks out the exact run SHA and uses Rust 1.100.1.
   against a disposable PostgreSQL 17 service with schema/role/database
   fixture privileges. The workflow requires specific fence, governance and
   node-lease, original build settlement claim/SQLite and PostgreSQL guard, and incomplete-projection dead-letter tests to actually execute.
+  The SQLite and PostgreSQL fenced multi-page settlement regressions must
+  execute, including exact budget limits and a later unresolved row.
   Strict owner Clippy includes integration-test targets and also runs after a
   failed test step, so runtime and lint blockers can be diagnosed in one run.
 - Targeted operator CLI tests through the actual module command provider and

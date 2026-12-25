@@ -304,8 +304,10 @@ and makes injected clock/ID/event-writer infrastructure request-dependent.
 - `SeaOrmModuleBuildService::verify_global_settlement_in_tx` is the trusted
   transaction-bound owner check. It excludes concurrent queue writers and
   row-locking readers on PostgreSQL, refuses stale or filtered visibility,
-  and rejects every nonterminal or invalid obligation. SQLite reserves the
-  writer. The caller must retain the same transaction through commit and
+  and rejects every nonterminal or invalid obligation. It scans 256-row
+  pages under one fence with an explicit total budget up to
+  `MAX_BUILD_SETTLEMENT_ROWS` (1,000,000), independently of the public
+  diagnostic page limit. SQLite reserves the writer. The caller must retain the same transaction through commit and
   roll back on any error; this grants no independent checkpoint authority.
 - `SeaOrmModuleStaticDistributionRolloutService`,
   `SeaOrmModuleArtifactSecurityService`, `SeaOrmArtifactSecretUseService`,

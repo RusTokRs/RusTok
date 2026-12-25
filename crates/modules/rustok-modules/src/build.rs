@@ -41,6 +41,10 @@ const MAX_OUTPUT_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_BUILD_DIAGNOSTICS: usize = 32;
 /// Maximum bounded owner inventory observation or page.
 pub const MAX_BUILD_INVENTORY_ROWS: u32 = 4_096;
+/// Largest explicit total budget for an offline, transaction-fenced settlement.
+pub const MAX_BUILD_SETTLEMENT_ROWS: u32 = 1_000_000;
+/// Bound the number of full request/result payloads loaded at a time.
+const BUILD_SETTLEMENT_PAGE_ROWS: u32 = 256;
 const MAX_WALL_CLOCK_MS: u64 = 2 * 60 * 60 * 1_000;
 /// The deadline is a diagnostic threshold for unresolved execution, not
 /// permission to replace the attempt. Exact late terminal evidence may settle
@@ -569,6 +573,10 @@ pub enum ModuleBuildSettlementError {
     Owner(#[from] ModuleBuildProtocolError),
     #[error("module build settlement requires current and complete owner visibility")]
     IncompleteVisibility,
+    #[error("module build settlement row budget must be in 1..={MAX_BUILD_SETTLEMENT_ROWS}")]
+    InvalidBudget,
+    #[error("module build settlement exceeds its total row budget of {max_rows}")]
+    BudgetExceeded { max_rows: u32 },
     #[error("module build request {request_id} in tenant {tenant_id} remains {state:?}")]
     Unsettled {
         tenant_id: Uuid,
@@ -701,13 +709,17 @@ impl SeaOrmModuleBuildService {
     /// PostgreSQL excludes both row-locking readers and writers (including
     /// direct SQL and new inserts), without waiting on an in-flight owner.
     /// SQLite reserves the database writer without updating an actual row.
+    /// Scan bounded pages of full evidence under that one retained write
+    /// fence, rejecting overflow of the caller's explicit total row budget.
     /// The proof lasts only until transaction end; it cannot authorize a
     /// separate transaction, external broker operation, or WAL rebind.
     pub async fn verify_global_settlement_in_tx(
         transaction: &DatabaseTransaction,
         max_rows: u32,
     ) -> Result<(), ModuleBuildSettlementError> {
-        validate_build_inventory_budget(max_rows)?;
+        if !(1..=MAX_BUILD_SETTLEMENT_ROWS).contains(&max_rows) {
+            return Err(ModuleBuildSettlementError::InvalidBudget);
+        }
         let backend =
             SupportedBackend::new(transaction.get_database_backend()).map_err(persistence_error)?;
         match backend {
@@ -742,16 +754,37 @@ impl SeaOrmModuleBuildService {
                     .map_err(persistence_error)?;
             }
         }
-        for entry in read_global_build_obligations(transaction, backend, max_rows).await? {
-            if entry.state != ModuleBuildObligationState::Completed {
-                return Err(ModuleBuildSettlementError::Unsettled {
-                    tenant_id: entry.tenant_id,
-                    request_id: entry.request_id,
-                    state: entry.state,
-                });
+        // All pages share this same transaction and retained write fence.
+        // In particular, a diagnostic continuation from another snapshot must
+        // never authorize whole-ledger settlement.
+        let mut remaining = max_rows;
+        let mut after_request_id = None;
+        loop {
+            let page = read_build_obligation_page(
+                transaction,
+                backend,
+                InventorySelection::Page { after_request_id },
+                remaining.min(BUILD_SETTLEMENT_PAGE_ROWS),
+            )
+            .await?;
+            remaining -= page.entries.len() as u32;
+            for entry in page.entries {
+                if entry.state != ModuleBuildObligationState::Completed {
+                    return Err(ModuleBuildSettlementError::Unsettled {
+                        tenant_id: entry.tenant_id,
+                        request_id: entry.request_id,
+                        state: entry.state,
+                    });
+                }
             }
+            let Some(next) = page.next_after_request_id else {
+                return Ok(());
+            };
+            if remaining == 0 {
+                return Err(ModuleBuildSettlementError::BudgetExceeded { max_rows });
+            }
+            after_request_id = Some(next);
         }
-        Ok(())
     }
 
     pub async fn submit(
@@ -1715,8 +1748,8 @@ fn validate_build_inventory_budget(max_rows: u32) -> Result<(), ModuleBuildProto
     Ok(())
 }
 
-/// Complete single-snapshot read used by settlement. Paging is not a way to
-/// bypass the caller's total inventory budget.
+/// Complete single-snapshot diagnostic read. Paging is not a way to
+/// bypass this caller's total inventory budget.
 async fn read_global_build_obligations(
     transaction: &DatabaseTransaction,
     backend: SupportedBackend,
@@ -3053,6 +3086,205 @@ mod tests {
                 .state,
             ModuleBuildObligationState::InvalidEvidence
         );
+    }
+
+    async fn settle_fixture_build(service: &SeaOrmModuleBuildService, id: u32) {
+        let mut request = request();
+        request.request_id = Uuid::from_u128(u128::from(id));
+        service.submit(request.clone()).await.unwrap();
+        let claim = service
+            .claim_queued(
+                request.context.tenant_id.unwrap(),
+                request.request_id,
+                &request.project_id,
+                request.attempt,
+            )
+            .await
+            .unwrap();
+        service
+            .record_result(&claim.claim, cancelled_result(&request))
+            .await
+            .unwrap();
+    }
+
+    async fn inspect_fenced_settlement(
+        service: &SeaOrmModuleBuildService,
+        max_rows: u32,
+    ) -> Result<(), ModuleBuildSettlementError> {
+        let tx = crate::backend::begin_fenced_transaction(&service.db)
+            .await
+            .unwrap();
+        let result = SeaOrmModuleBuildService::verify_global_settlement_in_tx(&tx, max_rows).await;
+        tx.rollback().await.unwrap();
+        result
+    }
+
+    #[tokio::test]
+    async fn sqlite_fenced_settlement_scans_history_above_diagnostic_limit() {
+        let service = build_service().await;
+        for id in 1..=4100 {
+            settle_fixture_build(&service, id).await;
+        }
+        assert!(
+            service
+                .inspect_global_obligations(MAX_BUILD_INVENTORY_ROWS)
+                .await
+                .is_err()
+        );
+        assert!(matches!(
+            inspect_fenced_settlement(&service, 4096).await,
+            Err(ModuleBuildSettlementError::BudgetExceeded { max_rows: 4096 })
+        ));
+        assert!(matches!(
+            inspect_fenced_settlement(&service, 4099).await,
+            Err(ModuleBuildSettlementError::BudgetExceeded { max_rows: 4099 })
+        ));
+        for budget in [0, MAX_BUILD_SETTLEMENT_ROWS + 1] {
+            assert!(matches!(
+                inspect_fenced_settlement(&service, budget).await,
+                Err(ModuleBuildSettlementError::InvalidBudget)
+            ));
+        }
+        // Exactly the total budget is valid, including a short final page.
+        inspect_fenced_settlement(&service, 4100).await.unwrap();
+
+        let mut unresolved = request();
+        unresolved.request_id = Uuid::from_u128(4101);
+        service.submit(unresolved.clone()).await.unwrap();
+        assert!(matches!(
+            inspect_fenced_settlement(&service, 4100).await,
+            Err(ModuleBuildSettlementError::BudgetExceeded { max_rows: 4100 })
+        ));
+        assert!(matches!(
+            inspect_fenced_settlement(&service, 4101).await,
+            Err(ModuleBuildSettlementError::Unsettled {
+                request_id,
+                state: ModuleBuildObligationState::Queued,
+                ..
+            }) if request_id == unresolved.request_id
+        ));
+
+        // A corrupt completed row in the final page cannot be masked by
+        // the many valid immutable terminal rows preceding it.
+        permit_corrupt_fixture(&service).await;
+        service
+            .db
+            .execute_unprepared(&format!(
+                "UPDATE module_build_requests SET result='{{}}' WHERE request_id='{}'",
+                Uuid::from_u128(4100)
+            ))
+            .await
+            .unwrap();
+        assert!(matches!(
+            inspect_fenced_settlement(&service, 4101).await,
+            Err(ModuleBuildSettlementError::Unsettled {
+                request_id,
+                state: ModuleBuildObligationState::InvalidEvidence,
+                ..
+            }) if request_id == Uuid::from_u128(4100)
+        ));
+    }
+
+    #[tokio::test]
+    #[ignore = "requires RUSTOK_MODULES_TEST_DATABASE_URL and PostgreSQL schema creation privileges"]
+    async fn postgres_fenced_settlement_retains_write_fence_across_pages() {
+        let url = std::env::var("RUSTOK_MODULES_TEST_DATABASE_URL").unwrap();
+        let mut options = sea_orm::ConnectOptions::new(url.clone());
+        options.max_connections(1).min_connections(1);
+        let db = Database::connect(options).await.unwrap();
+        let schema = format!("build_settlement_pages_{}", Uuid::new_v4().simple());
+        db.execute_unprepared(&format!(
+            "CREATE SCHEMA {schema}; SET search_path TO {schema}"
+        ))
+        .await
+        .unwrap();
+        let manager = SchemaManager::new(&db);
+        crate::migrations::m20260716_000012_module_build_requests::Migration
+            .up(&manager)
+            .await
+            .unwrap();
+        crate::migrations::m20260822_000044_module_build_execution_claims::Migration
+            .up(&manager)
+            .await
+            .unwrap();
+        crate::migrations::m20261224_000352_module_build_execution_fence::Migration
+            .up(&manager)
+            .await
+            .unwrap();
+        crate::migrations::m20261225_000353_module_build_settlement::Migration
+            .up(&manager)
+            .await
+            .unwrap();
+        let service = SeaOrmModuleBuildService::with_infrastructure(
+            db.clone(),
+            ControlPlaneInfrastructure::default()
+                .with_transactional_event_writer(Arc::new(NoopEventWriter)),
+        );
+        let count = BUILD_SETTLEMENT_PAGE_ROWS * 2;
+        for id in 1..=count {
+            settle_fixture_build(&service, id).await;
+        }
+        // Exactly two full pages, and no implicit budget expansion.
+        assert!(matches!(
+            inspect_fenced_settlement(&service, count - 1).await,
+            Err(ModuleBuildSettlementError::BudgetExceeded { max_rows }) if max_rows == count - 1
+        ));
+        let tx = crate::backend::begin_fenced_transaction(&db).await.unwrap();
+        SeaOrmModuleBuildService::verify_global_settlement_in_tx(&tx, count)
+            .await
+            .unwrap();
+        let concurrent = Database::connect(url).await.unwrap();
+        let writer = concurrent.begin().await.unwrap();
+        assert!(
+            writer
+                .execute_unprepared(&format!(
+                    "LOCK TABLE {schema}.module_build_requests IN ROW EXCLUSIVE MODE NOWAIT"
+                ))
+                .await
+                .is_err()
+        );
+        writer.rollback().await.unwrap();
+        tx.commit().await.unwrap();
+        let writer = concurrent.begin().await.unwrap();
+        writer
+            .execute_unprepared(&format!(
+                "LOCK TABLE {schema}.module_build_requests IN ROW EXCLUSIVE MODE NOWAIT"
+            ))
+            .await
+            .unwrap();
+        writer.rollback().await.unwrap();
+
+        let mut unresolved = request();
+        unresolved.request_id = Uuid::from_u128(u128::from(count + 1));
+        service.submit(unresolved.clone()).await.unwrap();
+        assert!(matches!(
+            inspect_fenced_settlement(&service, count).await,
+            Err(ModuleBuildSettlementError::BudgetExceeded { max_rows }) if max_rows == count
+        ));
+        assert!(matches!(
+            inspect_fenced_settlement(&service, count + 1).await,
+            Err(ModuleBuildSettlementError::Unsettled {
+                request_id,
+                state: ModuleBuildObligationState::Queued,
+                ..
+            }) if request_id == unresolved.request_id
+        ));
+        // A role able to acquire the relation lock but subject to RLS still
+        // cannot certify a filtered view of the ledger.
+        let role = format!("build_settlement_role_{}", Uuid::new_v4().simple());
+        db.execute_unprepared(&format!(
+            "CREATE ROLE {role} NOLOGIN; GRANT USAGE ON SCHEMA {schema} TO {role};              GRANT SELECT, UPDATE, DELETE ON {schema}.module_build_requests TO {role}; SET ROLE {role}"
+        )).await.unwrap();
+        assert!(matches!(
+            inspect_fenced_settlement(&service, count + 1).await,
+            Err(ModuleBuildSettlementError::IncompleteVisibility)
+        ));
+        db.execute_unprepared("RESET ROLE; RESET search_path")
+            .await
+            .unwrap();
+        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE; DROP ROLE {role}"))
+            .await
+            .unwrap();
     }
 
     #[tokio::test]

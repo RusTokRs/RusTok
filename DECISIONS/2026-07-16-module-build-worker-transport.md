@@ -343,3 +343,20 @@ request/result payload, raw claim UUID, worker credentials, execution,
 broker acknowledgement or mutation is available from this command. Missing
 receipt or provider quiescence still requires separate audited reconciliation;
 neither an expired lease nor a diagnostic page grants replay authority.
+
+
+## Fenced streaming settlement (2026-12-25)
+
+An immutable completed ledger must not make ordinary offline rebind impossible
+at the 4096-row diagnostic cap. The owner separates that diagnostic cap from
+the explicit total settlement budget (1..=1,000,000 rows). Settlement scans
+256-row request-ID keyset pages, including one lookahead row, under one
+retained transaction-bound write fence and complete-visibility check. It
+validates every request/result with the same owner decoder; incomplete,
+invalid or nonterminal evidence and budget overflow still refuse settlement.
+Neither independent diagnostic snapshots nor row counts suffice. The budget
+is supplied in both offline operator manifests; no automatic expansion or
+ledger deletion is authorized. This bounds memory independently of history
+size; scanning time grows with history, so operators must reserve an offline
+maintenance window. Histories above the explicit maximum still require a
+future audited retention/settlement strategy.
