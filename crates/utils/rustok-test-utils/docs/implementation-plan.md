@@ -1736,6 +1736,35 @@ inventory passed. The latter identified twelve explicit dev-only feature
 consumers after correcting the Commerce Admin manifest. No local Rust
 test was executed; exact runtime evidence is reserved for GitHub Actions.
 
+### Strict composed runtime event writers (2026-12-25)
+
+The public test utility is already strict. The remaining Core constructor
+migration proceeds in vertical slices, starting at the production host and
+Events database publisher boundary. The user-facing test utility remains
+owner-neutral; no dependency or public utility API is added.
+
+- [x] Inventory direct host and Events publisher construction, including the
+  function-item `map(TransactionalEventBus::new)` in host request/provider
+  resolution. Make bootstrap, registry/full-host accessor and the selected
+  database publisher explicitly strict. Keep the admitted transport, existing
+  read-only behavior, profile checks and outside-transaction publish semantics.
+- [x] Add an actual mixed-feature host accessor regression covering standalone
+  and full graph selection, typed rejection without recording, explicit
+  non-durable positive witness and outside-transaction delivery. Update the
+  bootstrap ordering guard. Exercise the real database publisher and runtime
+  resolver against the owner Outbox schema with commit/rollback evidence.
+- [ ] Confirm exact host and Events owner CI in both scoped feature profiles.
+  Core's remaining historical direct test transport consumers are a separate
+  cutover; do not claim global constructor cleanup yet.
+
+Base `dddc212c28433eaf524aa6a944959705a16deff4`, refreshed
+`6a4ab073bab48ccadad23a3885153f6fc6dbbbf6` with no affected paths changed.
+Pinned scoped rustfmt, locked workspace no-deps metadata, seven Python
+architecture regressions, dependency and remediation gates, Events host
+storage/admission boundary, workflow YAML/Bash syntax and diff checks passed.
+No local Rust tests were executed; exact runtime evidence is reserved for CI.
+
+
 ## Verification
 
 Run in the agent's checkout. Record revision, features, command, executed

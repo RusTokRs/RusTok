@@ -231,7 +231,7 @@ pub(super) async fn bootstrap_app_runtime_inner(
         }
         events.transport
     };
-    runtime_ctx.shared_insert(TransactionalEventBus::new(event_transport));
+    runtime_ctx.shared_insert(TransactionalEventBus::new_strict(event_transport));
 
     if stop.is_stopping() {
         return Err(Error::Message(

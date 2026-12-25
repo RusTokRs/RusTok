@@ -1,0 +1,83 @@
+name: Strict composed event writer
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "apps/server/src/services/app_runtime.rs"
+      - "apps/server/src/services/event_bus.rs"
+      - "apps/server/tests/event_bus_runtime_guard.rs"
+      - "crates/modules/rustok-events-module/src/publisher.rs"
+      - "crates/libs/rustok-core/src/events/transactional.rs"
+      - ".github/workflows/test-utils-runtime-writer.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-utils-runtime-writer-${{ github.sha }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+  SQLX_OFFLINE: true
+  RUSTFLAGS: "-Dwarnings"
+  RUST_TOOLCHAIN: "1.100.1"
+
+jobs:
+  selected-writer:
+    name: Exact composed event writer (${{ matrix.owner }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        owner: [events, host]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Assert exact checked-out SHA
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          shared-key: test-utils-runtime-writer-${{ matrix.owner }}
+      - name: Verify selected writer
+        env:
+          OWNER: ${{ matrix.owner }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          exact() {
+            local name="$1"; shift
+            cargo test --locked "$@" "$name" -- --exact | tee "$RUNNER_TEMP/selected.log"
+            grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/selected.log"
+          }
+          if [ "$OWNER" = events ]; then
+            cargo tree --locked -p rustok-events-module --no-default-features --features outbox-publisher -e normal,build,features --prefix none > "$RUNNER_TEMP/runtime.txt"
+            if grep -E 'rustok-core feature "test-transport-fallback"|rustok-test-utils v' "$RUNNER_TEMP/runtime.txt"; then
+              echo "::error::Events runtime graph activates test fallback"
+              exit 1
+            fi
+            exact publisher::tests::selected_database_publishers_preserve_commit_and_rollback -p rustok-events-module --no-default-features --features outbox-publisher --lib
+            cargo tree --locked -p rustok-events-module --no-default-features --features outbox-publisher,rustok-core/test-transport-fallback -e features -i rustok-core > "$RUNNER_TEMP/mixed.txt"
+            grep -F 'rustok-core feature "test-transport-fallback"' "$RUNNER_TEMP/mixed.txt"
+            exact publisher::tests::selected_database_publishers_preserve_commit_and_rollback -p rustok-events-module --no-default-features --features outbox-publisher,rustok-core/test-transport-fallback --lib
+          else
+            cargo tree --locked -p rustok-server --no-default-features -e normal,build,features --prefix none > "$RUNNER_TEMP/runtime.txt"
+            if grep -E 'rustok-core feature "test-transport-fallback"|rustok-test-utils v' "$RUNNER_TEMP/runtime.txt"; then
+              echo "::error::Host runtime graph activates test fallback"
+              exit 1
+            fi
+            cargo tree --locked -p rustok-server --no-default-features -e normal,build,dev,features -i rustok-core > "$RUNNER_TEMP/mixed.txt"
+            grep -F 'rustok-core feature "test-transport-fallback"' "$RUNNER_TEMP/mixed.txt"
+            exact runtime_writer_is_strict_in_feature_unified_test_graph -p rustok-server --no-default-features --test event_bus_runtime_guard
+            exact configured_event_runtime_is_published_before_dispatcher_startup -p rustok-server --no-default-features --test event_bus_runtime_guard
+          fi

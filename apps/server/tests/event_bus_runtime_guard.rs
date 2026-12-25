@@ -1340,6 +1340,10 @@ fn configured_event_runtime_is_published_before_dispatcher_startup() {
     let owner =
         include_str!("../../../crates/modules/rustok-events-module/src/runtime_preparation.rs");
     let bootstrap = include_str!("../src/services/app_runtime.rs");
+    let accessor = include_str!("../src/services/event_bus.rs");
+    let publisher = include_str!("../../../crates/modules/rustok-events-module/src/publisher.rs");
+    assert!(accessor.contains(".map(TransactionalEventBus::new_strict)"));
+    assert!(publisher.contains("Ok((delivery, TransactionalEventBus::new_strict(transport)))"));
 
     let (build, publication) = factory
         .split_once("\nfn publish_event_runtime(")
@@ -1436,7 +1440,7 @@ fn configured_event_runtime_is_published_before_dispatcher_startup() {
         .find("let prepared_runtime_extensions = prepare_module_runtime_extensions(&registry)?")
         .expect("bootstrap must prepare owner declarations before opening durable routes");
     let writer = bootstrap
-        .find("runtime_ctx.shared_insert(TransactionalEventBus::new(event_transport))")
+        .find("runtime_ctx.shared_insert(TransactionalEventBus::new_strict(event_transport))")
         .expect("bootstrap must select the transactional writer before materialization");
     assert!(
         declarations < build && build < writer && writer < extensions && extensions < dispatcher
@@ -1458,6 +1462,70 @@ fn terminal_event_forwarder_is_critical_in_runtime_guardrails() {
     assert!(source.contains("ctx.shared_get::<EventForwarderHandle>()"));
     assert!(source.contains(".map(|handle| handle.is_running())"));
     assert!(source.contains("RuntimeGuardrailStatus::Critical"));
+}
+
+#[tokio::test]
+async fn runtime_writer_is_strict_in_feature_unified_test_graph() {
+    use rustok_core::events::{EventTransport, TransactionalEventBus};
+    use rustok_test_utils::MockEventTransport;
+
+    let db = setup_test_db().await;
+    let ctx = ServerRuntimeContext::new(db.clone(), RustokSettings::default());
+    let tenant_id = Uuid::new_v4();
+    let event = || DomainEvent::TenantUpdated { tenant_id };
+
+    // Positive witness: the host's dev graph really enables the compatibility
+    // feature, and a deliberately selected non-durable test bus can publish.
+    let explicit = Arc::new(MockEventTransport::new());
+    let fallback = TransactionalEventBus::new_with_test_fallback(explicit.clone());
+    let txn = db.begin().await.unwrap();
+    fallback
+        .publish_in_tx(&txn, tenant_id, None, event())
+        .await
+        .unwrap();
+    txn.rollback().await.unwrap();
+    assert_eq!(explicit.event_count(), 1);
+
+    let standalone = Arc::new(MockEventTransport::new());
+    ctx.shared_insert(standalone.clone() as Arc<dyn EventTransport>);
+    let graph = Arc::new(MockEventTransport::new());
+
+    // Registry-only hosts resolve the standalone selected transport; the full
+    // host graph takes precedence when it exists. Both must fail closed.
+    for (is_graph, recorder) in [(false, standalone.clone()), (true, graph.clone())] {
+        if is_graph {
+            ctx.shared_insert(Arc::new(EventRuntime {
+                delivery_profile: EventDeliveryProfile::Outbox,
+                iggy_mode: None,
+                iggy_consumer_runtime: None,
+                transport: graph.clone(),
+                listener_bus: EventBus::new(),
+                relay_config: None,
+                outbox_retention: None,
+                owner_receipt_retention: None,
+                channel_capacity: 8,
+                relay_fallback_active: false,
+            }));
+        }
+        let writer = transactional_event_bus_from_context(&ctx).clone();
+        assert_eq!(writer.reliability_level(), Some(ReliabilityLevel::InMemory));
+        let txn = db.begin().await.unwrap();
+        let error = writer
+            .publish_in_tx(&txn, tenant_id, None, event())
+            .await
+            .unwrap_err();
+        assert!(matches!(error, rustok_core::Error::Validation(ref message)
+            if message.contains("does not support owner-transaction writes")));
+        txn.rollback().await.unwrap();
+        assert_eq!(recorder.event_count(), 0);
+
+        // A strict owner-transaction policy does not disable explicitly
+        // nontransactional publication, or switch the selected transport.
+        writer.publish(tenant_id, None, event()).await.unwrap();
+        assert_eq!(recorder.event_count(), 1);
+    }
+    assert_eq!(standalone.event_count(), 1);
+    assert_eq!(graph.event_count(), 1);
 }
 
 #[tokio::test]
