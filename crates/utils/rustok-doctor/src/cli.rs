@@ -1437,16 +1437,6 @@ fn validate_outputs(
     if options.csv.is_none() && options.markdown.is_none() && options.patch.is_none() {
         return Ok(());
     }
-    let mut sources = BTreeSet::new();
-    for target in targets {
-        let path = root.join(&target.path);
-        if path.exists() || path.parent().is_some_and(Path::exists) {
-            sources.insert(output_identity(&path)?);
-        }
-    }
-    if let Some(path) = &options.cargo_diagnostics {
-        sources.insert(output_identity(&root.join(path))?);
-    }
     let git_paths = git_output_paths(root)?;
     let tracked_root = if git_paths.is_empty() {
         None
@@ -1454,7 +1444,7 @@ fn validate_outputs(
         Some(fs::canonicalize(root).map_err(|error| format!("{}: {error}", root.display()))?)
     };
     let mut tracked_candidates = BTreeSet::new();
-    let mut outputs = BTreeSet::new();
+    let mut outputs = BTreeMap::new();
     for path in [&options.csv, &options.markdown, &options.patch]
         .into_iter()
         .flatten()
@@ -1555,12 +1545,34 @@ fn validate_outputs(
                 }
             }
         }
-        if sources.contains(&identity) || !outputs.insert(identity) {
+        if outputs.insert(identity, path.as_path()).is_some() {
             return Err(format!(
                 "output path conflicts with another output, scanned source, or Cargo diagnostics input: {}",
                 path.display()
             ));
         }
+    }
+    // Only three destinations can be requested. Compare each input's
+    // resolved identity against those destinations and release it before
+    // checking the next input, rather than retaining a second source map.
+    let check_input = |input: &Path| -> Result<(), String> {
+        let identity = output_identity(input)?;
+        if let Some(path) = outputs.get(&identity) {
+            return Err(format!(
+                "output path conflicts with another output, scanned source, or Cargo diagnostics input: {}",
+                path.display()
+            ));
+        }
+        Ok(())
+    };
+    for target in targets {
+        let path = root.join(&target.path);
+        if path.exists() || path.parent().is_some_and(Path::exists) {
+            check_input(&path)?;
+        }
+    }
+    if let Some(path) = &options.cargo_diagnostics {
+        check_input(&root.join(path))?;
     }
     if !tracked_candidates.is_empty() {
         // Use one bounded list of literal paths, not an entire index walk

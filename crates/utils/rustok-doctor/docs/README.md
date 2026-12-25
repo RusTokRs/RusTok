@@ -880,8 +880,11 @@ files. This protects non-Rust code, configuration and uncommitted
 documentation changes. Write reports to an untracked destination (existing
 untracked reports can still be updated) or outside the checkout, then
 review and explicitly copy any report intended for version control.
-These conflicts return exit code 2 before any report is written. The
-preflight is not a lock against concurrent filesystem or index changes.
+These conflicts return exit code 2 before any report is written. Preflight
+retains only the requested output identities and compares each resolved
+input identity in turn, without retaining a duplicate inventory of selected
+source paths. The preflight is not a lock against concurrent filesystem or
+index changes.
 Existing destinations must be regular files; dangling output symlinks and multiply linked destinations on Unix are rejected before reports are written. Markdown escapes table separators and display-control characters in source paths and content, while machine-readable reports retain the original values.
 The ordinary text report counts all findings in each pattern/severity/name
 group but retains references only to its first ten displayed examples.
