@@ -132,6 +132,7 @@ fn collaborative_snapshot_and_concurrent_deltas_converge() {
     left.apply_delta(&right_delta).expect("idempotent replay");
     assert_eq!(left.get_block_text(block), merged);
     let merged_snapshot = left.export_snapshot().expect("export merged snapshot");
-    let restored = CollaborativeDoc::from_snapshot(&merged_snapshot).expect("restore merged snapshot");
+    let restored =
+        CollaborativeDoc::from_snapshot(&merged_snapshot).expect("restore merged snapshot");
     assert_eq!(restored.get_blocks(), left.get_blocks());
 }
