@@ -283,7 +283,11 @@ the selected mounted two-tab recovery case, not the broader Auth suite.
 The independent Leptos job in
 [run 51843452665](https://github.com/RusTokRs/RusTok/actions/runs/51843452665)
 completed one passing Chromium case with zero failures/skips on
-`77ac965fbf536cf285c274aa5ae4dc6e58fadf0d`. This is one
+`77ac965fbf536cf285c274aa5ae4dc6e58fadf0d`. The repeat embedded Leptos job
+(160306643477) in [run 51851591118](https://github.com/RusTokRs/RusTok/actions/runs/51851591118)
+also completed one passing Chromium case with zero failures/skips on
+`16cb7af0a81117c7cce99169553d3c0d9b49d9eb`; both reviewed clients passed
+independently at that revision. The external Next case is one
 live development-server fixture, not a release-built Next artifact, generalized
 browser matrix, cross-replica Auth, or proof of omitted frontend packages.
 [Module Plan 51834828152](https://github.com/RusTokRs/RusTok/actions/runs/51834828152),
