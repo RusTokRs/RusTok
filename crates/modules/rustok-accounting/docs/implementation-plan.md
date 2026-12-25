@@ -72,7 +72,10 @@ PostgreSQL read fixture requires a fresh, explicitly opted-in CI service;
 passed both exact backend cases at `acd9613`, including one PostgreSQL
 query and zero failures for every read of two or 200 references. The
 repeat 200-link lookup observed 8798 µs driver SQL time and 9758 µs owner
-wall time. Installed PostgreSQL and mounted client evidence are separate.
+wall time. The fixture now also checks independent concurrent callback
+counts for one, two and three unobserved reads scoped to another tenant;
+that extension awaits CI. Installed PostgreSQL and mounted client evidence
+are separate.
 
 ## Flexible document annotations
 

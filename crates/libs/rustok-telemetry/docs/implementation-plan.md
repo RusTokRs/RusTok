@@ -173,7 +173,8 @@ failure only; the test also records owner-call wall time. Each result must
 contain one observed successful query and the exact returned stock or journal
 identities, never a mock or an inferred query count. SQL statements, values,
 key material, tenant identities and correlation IDs are not retained; only
-eight bounded numeric observations per backend and the revision are uploaded.
+eight bounded numeric budget observations, two attribution records per
+backend and the revision are uploaded.
 Each PostgreSQL job has its own fresh CI database and fixture identity. The
 ignored PostgreSQL case requires explicit opt-in, connects only to the fixed
 loopback fixture (never an ambient runtime URL), and verifies the expected
@@ -211,6 +212,22 @@ PostgreSQL 16 with the same actual owner fixtures.
 | PostgreSQL / Accounting | 2 references and links | 1478 / 1806 | 771 / 1300 |
 | PostgreSQL / Accounting | 200 references and links | 9726 / 10734 | 8798 / 9758 |
 
+### Concurrent callback attribution
+
+The same CI now also observes three interleaved owner read futures from
+independent clones of one original, unobserved SeaORM connection handle.
+The first callback must observe one successful query; the second must
+observe two, and the previously used sequential callback must observe none.
+A third clone is deliberately left unobserved and executes three successful
+reads for a distinct empty tenant; it must not contaminate either measured
+callback or return the first tenant's data. This tests the actual reader
+wrapper separation rather than merely counting tasks. PostgreSQL permits
+three pool connections; SQLite retains one serialized connection with
+concurrent request futures. Each owner/backend pair emits one bounded
+attribution record after the assertions. This confirms neither global
+telemetry-disabled configuration nor installed host request attribution.
+The concurrent callback extension awaits CI evidence.
+
 These are isolated owner-service baselines, with setup outside the timings
 and first/repeat reads on already initialized fixtures. Neither measures cold
 connections, authorization, external network, mounted UI,
@@ -218,7 +235,7 @@ cross-request attribution, pool pressure or lock waits. The two jobs are
 separate fixtures, not a combined request latency or a p95 estimate.
 No production instrumentation or latency threshold is added from these
 observations; installed/repeated workload measurements and
-telemetry-disabled/concurrent attribution remain open.
+global telemetry-disabled configuration and mounted request attribution remain open.
 
 ## Verification
 

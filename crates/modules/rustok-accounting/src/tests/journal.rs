@@ -1079,7 +1079,7 @@ async fn postgres_stock_journal_query_budget_is_constant_for_one_and_full_page()
     let mut options = ConnectOptions::new(
         "postgres://query_budget_fixture:query_budget_fixture_password@127.0.0.1:5432/rustok_query_budget",
     );
-    options.max_connections(1).sqlx_logging(false);
+    options.max_connections(3).sqlx_logging(false);
     let db = Database::connect(options).await.unwrap();
     let pristine = db
         .query_one_raw(sea_orm::Statement::from_string(
@@ -1112,7 +1112,7 @@ async fn verify_stock_journal_query_budget(db: DatabaseConnection) {
         sea_orm::DbBackend::Postgres => "postgres",
         _ => panic!("unsupported query-budget fixture backend"),
     };
-    let (mut db, tenant, _, service) = setup_on(db).await;
+    let (db, tenant, other, service) = setup_on(db).await;
     provision_chart(&service, tenant).await;
     for operation in ["receive", "issue"] {
         service
@@ -1163,10 +1163,11 @@ async fn verify_stock_journal_query_budget(db: DatabaseConnection) {
     // Observe the actual query callback and never retain its statement or values.
     let samples = Arc::new(Mutex::new(Vec::<(Duration, bool)>::new()));
     let observed = samples.clone();
-    db.set_metric_callback(move |info| {
+    let mut observed_db = db.clone();
+    observed_db.set_metric_callback(move |info| {
         observed.lock().unwrap().push((info.elapsed, info.failed));
     });
-    let reader = AccountingJournalService::new(db);
+    let reader = AccountingJournalService::new(observed_db);
     for (scope, size) in [("one", 1), ("full", PAGE)] {
         for round in ["first", "repeat"] {
             let start = Instant::now();
@@ -1209,4 +1210,91 @@ async fn verify_stock_journal_query_budget(db: DatabaseConnection) {
             );
         }
     }
+
+    // The baseline reader retains its callback. Concurrent readers must get
+    // separate observations, while the original handle remains unobserved.
+    let first_calls = Arc::new(Mutex::new(Vec::<bool>::new()));
+    let second_calls = Arc::new(Mutex::new(Vec::<bool>::new()));
+    let mut first_db = db.clone();
+    let first_observation = first_calls.clone();
+    first_db.set_metric_callback(move |info| {
+        first_observation.lock().unwrap().push(info.failed);
+    });
+    let mut second_db = db.clone();
+    let second_observation = second_calls.clone();
+    second_db.set_metric_callback(move |info| {
+        second_observation.lock().unwrap().push(info.failed);
+    });
+    let first = AccountingJournalService::new(first_db);
+    let second = AccountingJournalService::new(second_db);
+    let unobserved = AccountingJournalService::new(db);
+    tokio::join!(
+        async {
+            let batch = first
+                .digital_key_journal_links(
+                    context(tenant, "attribution-first"),
+                    vec![receives[0].0],
+                    vec![issues[0].0],
+                )
+                .await
+                .unwrap();
+            assert_eq!(batch.receives.len(), 1);
+            assert_eq!(batch.issues.len(), 1);
+            assert!(batch.receives[&receives[0].0].entries[0].id == receives[0].1);
+            assert!(batch.issues[&issues[0].0].entries[0].id == issues[0].1);
+        },
+        async {
+            for _ in 0..2 {
+                let batch = second
+                    .digital_key_journal_links(
+                        context(tenant, "attribution-second"),
+                        receives.iter().map(|(source, _)| *source).collect(),
+                        issues.iter().map(|(source, _)| *source).collect(),
+                    )
+                    .await
+                    .unwrap();
+                assert_eq!(batch.receives.len(), PAGE);
+                assert_eq!(batch.issues.len(), PAGE);
+                for (links, targets) in [(&batch.receives, &receives), (&batch.issues, &issues)] {
+                    for (source, journal) in targets {
+                        let row = &links[source];
+                        assert_eq!(row.entries.len(), 1);
+                        assert!(row.entries[0].id == *journal);
+                        assert!(!row.incomplete);
+                    }
+                }
+            }
+        },
+        async {
+            for _ in 0..3 {
+                let batch = unobserved
+                    .digital_key_journal_links(
+                        context(other, "attribution-unobserved"),
+                        vec![receives[0].0],
+                        vec![issues[0].0],
+                    )
+                    .await
+                    .unwrap();
+                assert!(batch.receives[&receives[0].0].entries.is_empty());
+                assert!(batch.issues[&issues[0].0].entries.is_empty());
+            }
+        },
+    );
+    let first = first_calls.lock().unwrap();
+    let second = second_calls.lock().unwrap();
+    assert_eq!(first.as_slice(), &[false], "first read attribution");
+    assert_eq!(
+        second.as_slice(),
+        &[false, false],
+        "second read attribution"
+    );
+    assert!(
+        samples.lock().unwrap().is_empty(),
+        "retired sequential observer received another read"
+    );
+    println!(
+        "query-attribution: backend={backend} owner=accounting first_queries={} second_queries={} unobserved_reads=3 errors=0",
+        first.len(),
+        second.len()
+    );
 }

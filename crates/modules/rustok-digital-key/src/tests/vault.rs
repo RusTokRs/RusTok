@@ -1696,7 +1696,7 @@ async fn postgres_inventory_query_budget_is_constant_for_one_and_full_page() {
     let mut options = ConnectOptions::new(
         "postgres://query_budget_fixture:query_budget_fixture_password@127.0.0.1:5432/rustok_query_budget",
     );
-    options.max_connections(1).sqlx_logging(false);
+    options.max_connections(3).sqlx_logging(false);
     let db = Database::connect(options).await.unwrap();
     let pristine = db
         .query_one_raw(sea_orm::Statement::from_string(
@@ -1730,7 +1730,7 @@ async fn verify_inventory_query_budget(db: DatabaseConnection) {
         sea_orm::DbBackend::Postgres => "postgres",
         _ => panic!("unsupported query-budget fixture backend"),
     };
-    let (mut db, vault, tenant, _) = setup_on(db).await;
+    let (db, vault, tenant, other) = setup_on(db).await;
     let actor = Uuid::new_v4();
     let client = Uuid::new_v4();
     let mut expected_units = Vec::new();
@@ -1762,10 +1762,11 @@ async fn verify_inventory_query_budget(db: DatabaseConnection) {
     // callback observes executed statements; never inspect its SQL or values.
     let samples = Arc::new(Mutex::new(Vec::<(Duration, bool)>::new()));
     let observed = samples.clone();
-    db.set_metric_callback(move |info| {
+    let mut observed_db = db.clone();
+    observed_db.set_metric_callback(move |info| {
         observed.lock().unwrap().push((info.elapsed, info.failed));
     });
-    let reader = Vault::new(db, None);
+    let reader = Vault::new(observed_db, None);
     for (scope, batch_id, expected) in [("one", Some(expected_units[0].0), 1), ("full", None, PAGE)]
     {
         for round in ["first", "repeat"] {
@@ -1807,4 +1808,74 @@ async fn verify_inventory_query_budget(db: DatabaseConnection) {
             );
         }
     }
+
+    // Clone the original unobserved handle, not the instrumented reader.
+    // Distinct expected counts reveal misattribution even if all reads succeed.
+    let first_calls = Arc::new(Mutex::new(Vec::<bool>::new()));
+    let second_calls = Arc::new(Mutex::new(Vec::<bool>::new()));
+    let mut first_db = db.clone();
+    let first_observation = first_calls.clone();
+    first_db.set_metric_callback(move |info| {
+        first_observation.lock().unwrap().push(info.failed);
+    });
+    let mut second_db = db.clone();
+    let second_observation = second_calls.clone();
+    second_db.set_metric_callback(move |info| {
+        second_observation.lock().unwrap().push(info.failed);
+    });
+    let first = Vault::new(first_db, None);
+    let second = Vault::new(second_db, None);
+    let unobserved = Vault::new(db, None);
+    tokio::join!(
+        async {
+            let row = first
+                .units(
+                    tenant,
+                    crate::dto::UnitsQuery {
+                        batch_id: Some(expected_units[0].0),
+                        ..Default::default()
+                    },
+                )
+                .await
+                .unwrap();
+            assert_eq!(row.units.len(), 1);
+            assert!(row.units[0].batch_id == expected_units[0].0);
+            assert!(row.units[0].sale.as_ref().unwrap().receipt_id == expected_units[0].1);
+        },
+        async {
+            for _ in 0..2 {
+                let page = second.units(tenant, Default::default()).await.unwrap();
+                assert_eq!(page.units.len(), PAGE);
+                let actual = page
+                    .units
+                    .iter()
+                    .map(|unit| (unit.batch_id, unit.sale.as_ref().unwrap().receipt_id))
+                    .collect::<BTreeSet<_>>();
+                assert!(actual == expected_units.iter().copied().collect::<BTreeSet<_>>());
+            }
+        },
+        async {
+            for _ in 0..3 {
+                let page = unobserved.units(other, Default::default()).await.unwrap();
+                assert!(page.units.is_empty());
+            }
+        },
+    );
+    let first = first_calls.lock().unwrap();
+    let second = second_calls.lock().unwrap();
+    assert_eq!(first.as_slice(), &[false], "first read attribution");
+    assert_eq!(
+        second.as_slice(),
+        &[false, false],
+        "second read attribution"
+    );
+    assert!(
+        samples.lock().unwrap().is_empty(),
+        "retired sequential observer received another read"
+    );
+    println!(
+        "query-attribution: backend={backend} owner=digital_key first_queries={} second_queries={} unobserved_reads=3 errors=0",
+        first.len(),
+        second.len()
+    );
 }

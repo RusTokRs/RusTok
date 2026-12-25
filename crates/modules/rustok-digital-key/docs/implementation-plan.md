@@ -121,7 +121,9 @@ requires a fresh, explicitly opted-in CI service.
 passed both exact backend cases at `acd9613`, including one PostgreSQL
 query and zero failures for every read of one or 100 rows. The repeat
 100-row lookup observed 1530 µs driver SQL time and 1979 µs owner wall
-time. HTTP admission, mounted client requests and installed PostgreSQL
+time. The fixture now additionally checks independent concurrent callback
+counts and three unobserved reads for an empty second tenant; that extension
+awaits CI. HTTP admission, mounted client requests and installed PostgreSQL
 performance are not inferred.
 
 ## Installed operator scenario

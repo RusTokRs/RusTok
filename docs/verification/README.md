@@ -332,8 +332,11 @@ owner-service evidence. PostgreSQL verification uses a fresh fixed CI-only
 loopback database with explicit fixture opt-in.
 [Run 51860562494](https://github.com/RusTokRs/RusTok/actions/runs/51860562494)
 passed the four exact SQLite/PostgreSQL cases on `acd9613`: all sixteen
-observations reported one query and zero failures. Neither claims mounted
-or installed PostgreSQL performance.
+observations reported one query and zero failures. The added concurrent
+callback checks keep distinct one- and two-query observations and verify
+three unobserved reads for another tenant do not enter either callback.
+Neither claims mounted or installed PostgreSQL performance or global
+telemetry-disabled acceptance.
 
 Dependency-specific checks on manifest/lockfile changes, release workflows,
 and required repository approval evaluators retain their own triggers.

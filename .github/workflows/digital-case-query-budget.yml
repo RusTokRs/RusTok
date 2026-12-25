@@ -92,8 +92,21 @@ jobs:
           owner = os.environ["OWNER"]
           rows = []
           seen = set()
+          attribution = set()
           for backend in ("sqlite", "postgres"):
               for line in (root / f"query-budget-{backend}.log").read_text().splitlines():
+                  if line.startswith("query-attribution: "):
+                      match = re.fullmatch(
+                          r"query-attribution: backend=(sqlite|postgres) owner=(digital_key|accounting) "
+                          r"first_queries=(\d+) second_queries=(\d+) unobserved_reads=(\d+) errors=(\d+)", line
+                      )
+                      assert match, "Malformed bounded attribution evidence"
+                      engine, measured, first, second, unobserved, errors = match.groups()
+                      assert engine == backend and measured == owner and engine not in attribution
+                      assert (int(first), int(second), int(unobserved), int(errors)) == (1, 2, 3, 0)
+                      attribution.add(engine)
+                      rows.append(line)
+                      continue
                   if not line.startswith("query-budget: "):
                       continue
                   match = re.fullmatch(
@@ -113,7 +126,7 @@ jobs:
                   else:
                       assert references is not None and int(references) == int(links) == 2 * size
                   rows.append(line)
-          assert len(rows) == 8 and len(seen) == 8
+          assert len(rows) == 10 and len(seen) == 8 and attribution == {"sqlite", "postgres"}
           (root / "query-budget-evidence.txt").write_text(
               f"revision={os.environ['GITHUB_SHA']}\n" + "\n".join(rows) + "\n"
           )
