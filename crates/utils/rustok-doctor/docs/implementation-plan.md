@@ -5741,6 +5741,32 @@ runner queue time. Automatic Rust Formatting passed; Repository
 Ruleset Contract was cancelled. No full package/workspace tests,
 Clippy, local build or external analyzer was manually initiated.
 
+### D09: retain patch source buffer capacity in report accounting — 2026-12-25
+
+Input main `e416598c54557a790b49340d98537676c8e5d250`.
+Source buffers retained for advisory patch generation are moved from
+the read/wait permit to aggregate report retention. The report budget
+formerly charged only the text length, dropping the spare-capacity
+charge while the allocation was still owned. Account its String
+capacity and the existing copied path charge before releasing the
+read/wait reservation. Preserve findings, patch bytes and existing
+aggregate budget semantics. This is logical buffer accounting, not
+measured RSS or throughput.
+
+**Verification:** [Doctor Focused Tests run 51810423379](https://github.com/RusTokRs/RusTok/actions/runs/51810423379)
+(job 160173921463) on `27992c5d5d828c46650da22c06deadc75c484c0b`
+passed Doctor formatting and exactly three tests with zero failures:
+`cli::scan_worker_tests::retained_report_accounts_compiler_evidence_patch_source_and_failures`,
+`cli::scan_worker_tests::retained_report_budget_accepts_exact_concurrent_total_and_stays_exhausted`,
+and `parallel_only_new_preserves_baseline_counts_filters_and_patch_bytes`.
+The expanded unit control checks a short source with 256 KiB capacity,
+exact retained report budget admission and rejection at one byte less;
+existing compiler evidence, failure accounting, concurrent admission,
+baseline and patch parity controls pass. Test commands took about
+24 seconds including compilation. Automatic Rust Formatting and Repository
+Ruleset Contract passed. No full package/workspace tests, Clippy,
+local build or external analyzer was manually initiated.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.
