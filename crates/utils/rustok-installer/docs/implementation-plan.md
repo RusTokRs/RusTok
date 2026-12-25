@@ -190,6 +190,12 @@ performed afterwards.
    replacement and recovery remain separate work.
    Bounded failed-install cleanup also remains open: failed layout
    preparation preserves its exact marker and never deletes the selected root.
+   The canonical runtime layout owner now rejects redirected or ambiguous
+   ownership markers, non-nil ID violations, foreign path components and
+   nested roots (including pending ancestors) before creating or promoting
+   any marker. [Focused layout admission](../../../../.github/workflows/runtime-layout-admission.yml)
+   checks that the pending witness/root and unrelated files survive refusal.
+   This is not evidence of actual cleanup, durable database rollback or install.
    **Done when:** a trusted local plan can select any supported instance root,
    derive the same logical layout, represent monolith and distributed
    installations, serialize deterministically, and reject unsafe roots plus
@@ -234,7 +240,9 @@ performed afterwards.
    apply remains fail-closed before target resolution. The focused Core CLI
    [preflight workflow](../../../../.github/workflows/installer-cli-preflight.yml)
    exercises these refusals without an ambient runtime database or any actual
-   installation. Evidence is pending.
+   installation. [Run 51836548305](https://github.com/RusTokRs/RusTok/actions/runs/51836548305)
+   on `47405e71b39e79de4ea3d7cd2065dfea8cc7d4a1` passed all seven exact Core
+   CLI regressions and scoped formatting.
 
 4. **Implement the shared admitted-bundle installation pipeline.**
    Use this pipeline for monolith and distributed topologies. Resolve and

@@ -81,6 +81,9 @@ impl InstancePlacement {
     }
 
     pub fn validate(&self) -> Result<(), String> {
+        if self.instance_id.is_nil() {
+            return Err("instance ID must not be nil".to_owned());
+        }
         if self.root.trim().is_empty() {
             return Err("instance root is required".to_string());
         }
@@ -102,6 +105,19 @@ pub use seed::{
     SeedTenantPort, SeedTenantRequest, SeedUser, SeedUserRequest, execute_seed_profile,
 };
 pub use state::{InstallState, InstallStep, ParseInstallStateError, StateTransitionError};
+
+#[cfg(all(test, not(feature = "host-runtime")))]
+mod non_host_placement_tests {
+    use super::InstancePlacement;
+
+    #[test]
+    fn non_host_placement_rejects_nil_instance_id() {
+        let mut placement = InstancePlacement::new("instance");
+        assert!(placement.validate().is_ok());
+        placement.instance_id = uuid::Uuid::nil();
+        assert!(placement.validate().is_err());
+    }
+}
 
 #[cfg(test)]
 mod contract_tests;
