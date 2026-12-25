@@ -1,3 +1,3 @@
+lib discovery::tests::cargo_metadata_fields_borrow_plain_strings_and_decode_escaped_strings
 lib discovery::tests::cargo_metadata_admits_packages_during_sequence_decoding
-lib discovery::tests::cargo_metadata_requires_complete_bounded_capture
 cli crate_selection_uses_package_names_and_rejects_non_packages

@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::fs;
@@ -934,10 +935,14 @@ struct Workspace {
     packages: PackageInventory,
 }
 
+// Borrow unescaped metadata strings from the complete capture. Escaped
+// JSON strings are decoded into owned text only for the current record.
 #[derive(serde::Deserialize)]
-struct Package {
-    name: String,
-    manifest_path: PathBuf,
+struct Package<'a> {
+    #[serde(borrow)]
+    name: Cow<'a, str>,
+    #[serde(borrow)]
+    manifest_path: Cow<'a, str>,
 }
 
 fn workspace_packages(root: &Path) -> Result<PackageInventory, String> {
@@ -1014,9 +1019,8 @@ impl<'de> Visitor<'de> for PackageInventoryVisitor {
 
     fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
         let mut inventory = PackageInventory::new(self.limit);
-        while let Some(package) = seq.next_element::<Package>()? {
-            let path = package
-                .manifest_path
+        while let Some(package) = seq.next_element::<Package<'de>>()? {
+            let path = Path::new(package.manifest_path.as_ref())
                 .parent()
                 .ok_or_else(|| A::Error::custom("missing package directory"))?;
             retain_package(
@@ -1899,6 +1903,39 @@ mod tests {
         let mut insufficient = SelectionBudget::new(first_bytes - 1, "crate inventory");
         assert!(retain_package(&mut packages, &mut insufficient, first, "alpha").is_err());
         assert!(packages.is_empty());
+    }
+
+    #[test]
+    fn cargo_metadata_fields_borrow_plain_strings_and_decode_escaped_strings() {
+        let plain = r#"{"name":"demo","manifest_path":"nested/Cargo.toml"}"#;
+        let package: Package<'_> = serde_json::from_str(plain).unwrap();
+        assert!(matches!(package.name, Cow::Borrowed("demo")));
+        assert!(matches!(
+            package.manifest_path,
+            Cow::Borrowed("nested/Cargo.toml")
+        ));
+
+        let escaped = r#"{"name":"d\u0065mo","manifest_path":"nested\/Cargo.toml"}"#;
+        let package: Package<'_> = serde_json::from_str(escaped).unwrap();
+        assert!(matches!(&package.name, Cow::Owned(_)));
+        assert!(matches!(&package.manifest_path, Cow::Owned(_)));
+        assert_eq!(package.name, "demo");
+        let path = Path::new(package.manifest_path.as_ref());
+        assert_eq!(path, Path::new("nested/Cargo.toml"));
+
+        let metadata = format!(r#"{{"packages":[{plain},{escaped}]}}"#);
+        let workspace: Workspace = serde_json::from_str(&metadata).unwrap();
+        let inventory = workspace.packages;
+        assert_eq!(inventory.packages.len(), 1);
+        assert_eq!(inventory.packages[Path::new("nested")], "demo");
+        let charged = package_entry_bytes(Path::new("nested"), "demo");
+        assert_eq!(
+            inventory.budget.remaining,
+            MAX_PACKAGE_INVENTORY_BYTES - charged
+        );
+
+        let wrong_type = r#"{"packages":[{"name":"demo","manifest_path":42}]}"#;
+        assert!(serde_json::from_str::<Workspace>(wrong_type).is_err());
     }
 
     #[test]

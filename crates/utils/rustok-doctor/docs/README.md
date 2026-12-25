@@ -375,8 +375,10 @@ These limits bound captured output, not Cargo runtime or process memory.
 The combined package inventory, including standalone manifests outside
 the workspace, admits at most 32 MiB of accounted package-directory
 paths, names and record slots. Decode Cargo package records directly into
-the bounded inventory rather than a separate decoded array; standalone
-packages share the remaining budget. Identical entries are charged once;
+the bounded inventory rather than a separate decoded array; plain package
+names and manifest paths borrow the capture, and escaped JSON strings are
+decoded only for the current record. Standalone packages share the remaining
+budget. Identical entries are charged once;
 conflicting names for one directory or an over-limit inventory fail
 crate selection before source reading.
 Filesystem discovery
