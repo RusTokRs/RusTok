@@ -25,6 +25,7 @@ server = [
     "dep:hex",
     "dep:rust_decimal",
     "dep:rustok-api",
+    "rustok-api/runtime",
     "dep:rustok-events",
     "dep:sea-orm",
     "dep:serde",

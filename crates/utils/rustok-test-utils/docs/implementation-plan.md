@@ -1405,6 +1405,24 @@ Rust runtime tests are reserved for the scoped GitHub Actions run.
   fixture, real Outbox commit, rollback and nontransactional rejection.
   Full owner/host integration remains separate evidence.
 
+Initial exact [public run 51756510234](https://github.com/RusTokRs/RusTok/actions/runs/51756510234)
+on `cf09b40fe008e73dacb049a238edc613b1a55045` succeeded: 104 Rust
+cases passed (61 strict, seven opt-in Translation, two independent default
+cases, seven independent Translation, one independent explicit fallback,
+one workspace default and one opt-in fallback, 24 doctests); zero failed
+or ignored. Seven Python guard cases, feature closure and the 11 explicit
+owner dev selections, three independent locked profiles, formatting and
+all-feature Clippy passed. The separate
+[owner run 51756510052](https://github.com/RusTokRs/RusTok/actions/runs/51756510052)
+executed five exact passing tests (Pages, Taxonomy and three Outbox cases);
+Order failed at compilation before its selected test because
+`HostRuntimeContext` is gated by `rustok-api/runtime`. Fix the owning
+Order `server` feature rather than adding a dependency to the shared
+utility or enabling an unrelated API web server. The retry checks the
+Order normal/build feature graph and the migration-only profile as well
+as the original exact owner tests. The owner checkbox remains open until
+that retry succeeds.
+
 Cargo features are additive within a resolved test graph, so a strict
 rejection/commit proof must not use any fallback-enabled dependency.
 The 11 explicit opt-ins retain existing non-durable fixture use in the
