@@ -558,6 +558,25 @@ struct ScannedFile {
     existing_findings: usize,
 }
 
+// The scan has already admitted every retained report result. Reuse the
+// first nonempty finding vector (all preceding files have no findings)
+// and reserve the exact remaining slots before transferring later items.
+fn aggregate_findings_storage(scanned: &mut [ScannedFile]) -> Result<Vec<Finding>, String> {
+    let total = scanned
+        .iter()
+        .try_fold(0usize, |count, file| count.checked_add(file.findings.len()))
+        .ok_or("report finding count exceeds platform capacity")?;
+    let mut findings = scanned
+        .iter_mut()
+        .find(|file| !file.findings.is_empty())
+        .map(|file| std::mem::take(&mut file.findings))
+        .unwrap_or_default();
+    findings
+        .try_reserve_exact(total - findings.len())
+        .map_err(|error| format!("cannot reserve aggregate report findings: {error}"))?;
+    Ok(findings)
+}
+
 impl ScannedFile {
     fn accounted_bytes(&self, path: &Path) -> usize {
         // Each finding accounts its initialized slot and owned text.
@@ -1672,9 +1691,8 @@ fn execute(options: Options, stdout: &mut impl Write) -> Result<i32, String> {
         .then(|| discovery::staged_manifests(&root, &targets))
         .transpose()?;
     let mut existing_findings = 0;
-    let mut findings = Vec::new();
     let mut sources = BTreeMap::new();
-    for (index, scanned) in scan(
+    let mut scanned = scan(
         &root,
         &targets,
         threads,
@@ -1682,10 +1700,9 @@ fn execute(options: Options, stdout: &mut impl Write) -> Result<i32, String> {
         cargo_diagnostics.as_ref(),
         staged_manifests.as_ref(),
         baseline.as_ref(),
-    )?
-    .into_iter()
-    .enumerate()
-    {
+    )?;
+    let mut findings = aggregate_findings_storage(&mut scanned)?;
+    for (index, scanned) in scanned.into_iter().enumerate() {
         let ScannedFile {
             findings: items,
             source: content,
@@ -2067,6 +2084,64 @@ mod scan_worker_tests {
         assert_eq!(causes.values().copied().next(), Some(64));
         assert_eq!(matches.remove_existing(&mut current), 64);
         assert_eq!(current, vec![expected]);
+    }
+
+    #[test]
+    fn aggregate_findings_reuses_first_nonempty_storage_and_preserves_order() {
+        use super::{ScannedFile, aggregate_findings_storage};
+        use crate::{Confidence, Evidence, Finding, Severity};
+        let finding = |line| Finding {
+            pattern_id: "P-TEST",
+            rule_name: "Test",
+            severity: Severity::Medium,
+            confidence: Confidence::Heuristic,
+            file: "file.rs".to_owned(),
+            line,
+            content: String::new(),
+            message: String::new(),
+            suggested_fix: None,
+            evidence: Evidence::Ast,
+        };
+        let file = |findings| ScannedFile {
+            findings,
+            source: None,
+            ast_error: None,
+            baseline_error: None,
+            existing_findings: 0,
+        };
+        let mut first = Vec::with_capacity(4);
+        first.push(finding(1));
+        first.push(finding(2));
+        let pointer = first.as_ptr();
+        let mut scanned = [
+            file(Vec::new()),
+            file(first),
+            file(Vec::new()),
+            file(vec![finding(3), finding(4)]),
+        ];
+        let mut aggregate = aggregate_findings_storage(&mut scanned).unwrap();
+        assert_eq!(aggregate.as_ptr(), pointer);
+        assert_eq!(aggregate.len(), 2);
+        assert!(scanned[1].findings.is_empty());
+        for file in scanned {
+            aggregate.extend(file.findings);
+        }
+        assert_eq!(aggregate.as_ptr(), pointer);
+        let lines: Vec<_> = aggregate.iter().map(|finding| finding.line).collect();
+        assert_eq!(lines, [1, 2, 3, 4]);
+
+        let mut scanned = [file(vec![finding(1)]), file(vec![finding(2), finding(3)])];
+        let mut aggregate = aggregate_findings_storage(&mut scanned).unwrap();
+        let capacity = aggregate.capacity();
+        assert_eq!(capacity, Vec::<Finding>::with_capacity(3).capacity());
+        for file in scanned {
+            aggregate.extend(file.findings);
+        }
+        assert_eq!(aggregate.len(), 3);
+        assert_eq!(aggregate.capacity(), capacity);
+        let empty = aggregate_findings_storage(&mut [file(Vec::new())]).unwrap();
+        assert!(empty.is_empty());
+        assert_eq!(empty.capacity(), 0);
     }
 
     #[test]
