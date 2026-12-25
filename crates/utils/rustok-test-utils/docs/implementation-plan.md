@@ -2486,7 +2486,7 @@ workflow or a registry release.
 - [x] Remove the duplicate hard-coded workflow toolchain selection, derive it
   from `rust-toolchain.toml`, pass it explicitly in detached consumers, and
   add the six positive/negative regression cases for the trigger contract.
-- [ ] Confirm the eight actual resolved consumer profiles cover exactly the
+- [x] Confirm the eight actual resolved consumer profiles cover exactly the
   intended push paths, the six trigger regressions and 199 scoped Rust test
   invocations pass, and record the exact GitHub Actions evidence.
 
@@ -2514,6 +2514,24 @@ naturally launches the affected scoped job; the trigger contract verifies
 matching dependency paths without making artificial production-source commits.
 Registry-only changes still require manual dispatch; the job does not promise
 continuous registry drift polling or all-platform runtime coverage.
+
+The [public boundary run 51813714511](https://github.com/RusTokRs/RusTok/actions/runs/51813714511)
+at `c34460293602ba388dc30f85510758dc8735a669` passed **199 Rust test
+invocations**, zero failed or ignored, six trigger-contract and seven
+architecture Python regressions, the dependency/feature checks, formatting,
+doctests and all-feature library Clippy. The actual metadata union reported
+`Public SDK trigger coverage: 24 exact paths across 8 resolved consumer profiles.`
+The pinned toolchain was Rust 1.100.1; the fresh consumer started without a
+lock, generated 458 lock entries and passed the post-test checksum check
+(SHA-256 `eabac18e4bcd19d5db855e10a637b77550cc999a005e6e703801ec756dbed25d`).
+Its [artifact](https://github.com/RusTokRs/RusTok/actions/runs/51813714511/artifacts/17859488482)
+(ID `17859488482`, 33,900 bytes, ZIP SHA-256
+`3a4b418beea3ce853561010680e07183dec23bb009c51af7ac35fcbd4aa64b9c`)
+is retained until 2026-12-28 16:21:19 UTC according to GitHub.
+[Workflow Quality](https://github.com/RusTokRs/RusTok/actions/runs/51813714566)
+and the [repository ruleset contract](https://github.com/RusTokRs/RusTok/actions/runs/51813714529)
+passed. All 114 plan items are now closed at this scope. This evidence update
+is documentation only; the tests ran on the exact code revision above.
 
 ## Verification
 
