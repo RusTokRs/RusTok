@@ -151,6 +151,15 @@ jobs:
           grep -F 'test failed_teardown_does_not_poison_escaped_handles ... ok' "$RUNNER_TEMP/public-contracts.log"
           grep -F 'test poisoned_comparison_fails_closed_with_typed_diagnostics ... ok' "$RUNNER_TEMP/public-contracts.log"
           grep -F 'test concurrent_handles_consume_each_required_response_only_once ... ok' "$RUNNER_TEMP/public-contracts.log"
+          grep -F 'test duplicate_json_members_cannot_be_collapsed_into_a_successful_assertion ... ok' "$RUNNER_TEMP/public-contracts.log"
+          grep -F 'test absence_does_not_hide_malformed_array_indices_or_wrong_container_types ... ok' "$RUNNER_TEMP/public-contracts.log"
+          grep -F 'test media_type_rejects_ambiguous_and_malformed_headers ... ok' "$RUNNER_TEMP/public-contracts.log"
+          grep -F 'test equal_invalid_http_statuses_do_not_pass ... ok' "$RUNNER_TEMP/public-contracts.log"
+          grep -F 'test fixture_debug_and_serializer_failure_do_not_disclose_caller_values ... ok' "$RUNNER_TEMP/public-contracts.log"
+          grep -F 'test role_matrix_builds_independent_authenticated_actors ... ok' "$RUNNER_TEMP/public-contracts.log"
+          grep -F 'test initial_predicate_cannot_return_success_after_nonzero_deadline - should panic ... ok' "$RUNNER_TEMP/public-contracts.log"
+          grep -F 'test later_predicate_cannot_return_success_after_deadline ... ok' "$RUNNER_TEMP/public-contracts.log"
+          grep -F 'test empty_role_matrix_is_not_a_successful_test - should panic ... ok' "$RUNNER_TEMP/public-contracts.log"
       - name: Public opt-in Translation provider conformance
         shell: bash
         run: |
@@ -162,7 +171,8 @@ jobs:
         run: |
           set -euo pipefail
           cargo test --locked -p rustok-test-utils --no-default-features --features axum --test response | tee "$RUNNER_TEMP/axum-contract.log"
-          grep -Eq '^test result: ok\. 8 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/axum-contract.log"
+          grep -Eq '^test result: ok\. 13 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/axum-contract.log"
+          grep -F 'test mounted_adapter_rejects_duplicate_headers_and_bounds_multi_chunk_streams ... ok' "$RUNNER_TEMP/axum-contract.log"
           cargo test --locked -p rustok-test-utils --no-default-features --features jwt --lib jwt::tests::independent_rsa_key_pairs_are_fresh_and_pem_encoded -- --exact | tee "$RUNNER_TEMP/jwt-library.log"
           grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/jwt-library.log"
           cargo test --locked -p rustok-test-utils --no-default-features --features jwt --test key_material | tee "$RUNNER_TEMP/jwt-contract.log"

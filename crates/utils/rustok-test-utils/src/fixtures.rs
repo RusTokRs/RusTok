@@ -6,6 +6,7 @@
 use chrono::{DateTime, Utc};
 use rustok_core::{SecurityContext, UserRole};
 use serde_json::Value;
+use std::fmt;
 use uuid::Uuid;
 
 /// Fixture builder for creating test users.
@@ -33,66 +34,71 @@ pub struct UserFixture {
 impl UserFixture {
     /// Creates a new user fixture with default values.
     pub fn new() -> Self {
+        let now = Utc::now();
         Self {
             id: Uuid::new_v4(),
             email: format!("user-{}@test.com", Uuid::new_v4()),
             role: UserRole::Customer,
             status: "active".to_string(),
             email_verified: true,
-            created_at: Utc::now(),
-            updated_at: Utc::now(),
+            created_at: now,
+            updated_at: now,
         }
     }
 
     /// Creates an admin user fixture.
     pub fn admin() -> Self {
+        let now = Utc::now();
         Self {
             id: Uuid::new_v4(),
             email: format!("admin-{}@test.com", Uuid::new_v4()),
             role: UserRole::Admin,
             status: "active".to_string(),
             email_verified: true,
-            created_at: Utc::now(),
-            updated_at: Utc::now(),
+            created_at: now,
+            updated_at: now,
         }
     }
 
     /// Creates a super admin user fixture.
     pub fn super_admin() -> Self {
+        let now = Utc::now();
         Self {
             id: Uuid::new_v4(),
             email: format!("superadmin-{}@test.com", Uuid::new_v4()),
             role: UserRole::SuperAdmin,
             status: "active".to_string(),
             email_verified: true,
-            created_at: Utc::now(),
-            updated_at: Utc::now(),
+            created_at: now,
+            updated_at: now,
         }
     }
 
     /// Creates a customer user fixture.
     pub fn customer() -> Self {
+        let now = Utc::now();
         Self {
             id: Uuid::new_v4(),
             email: format!("customer-{}@test.com", Uuid::new_v4()),
             role: UserRole::Customer,
             status: "active".to_string(),
             email_verified: true,
-            created_at: Utc::now(),
-            updated_at: Utc::now(),
+            created_at: now,
+            updated_at: now,
         }
     }
 
     /// Creates a manager user fixture.
     pub fn manager() -> Self {
+        let now = Utc::now();
         Self {
             id: Uuid::new_v4(),
             email: format!("manager-{}@test.com", Uuid::new_v4()),
             role: UserRole::Manager,
             status: "active".to_string(),
             email_verified: true,
-            created_at: Utc::now(),
-            updated_at: Utc::now(),
+            created_at: now,
+            updated_at: now,
         }
     }
 
@@ -147,7 +153,7 @@ impl Default for UserFixture {
 }
 
 /// A test user with all fields.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct TestUser {
     pub id: Uuid,
     pub email: String,
@@ -156,6 +162,16 @@ pub struct TestUser {
     pub email_verified: bool,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
+}
+
+impl fmt::Debug for TestUser {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("TestUser")
+            .field("role", &self.role)
+            .field("email_verified", &self.email_verified)
+            .finish_non_exhaustive()
+    }
 }
 
 impl TestUser {
@@ -190,6 +206,7 @@ pub struct TenantFixture {
 impl TenantFixture {
     /// Creates a new tenant fixture with default values.
     pub fn new() -> Self {
+        let now = Utc::now();
         let id = Uuid::new_v4();
         Self {
             id,
@@ -197,8 +214,8 @@ impl TenantFixture {
             slug: format!("tenant-{}", id.simple()),
             status: "active".to_string(),
             settings: serde_json::json!({}),
-            created_at: Utc::now(),
-            updated_at: Utc::now(),
+            created_at: now,
+            updated_at: now,
         }
     }
 
@@ -253,7 +270,7 @@ impl Default for TenantFixture {
 }
 
 /// A test tenant with all fields.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct TestTenant {
     pub id: Uuid,
     pub name: String,
@@ -262,6 +279,15 @@ pub struct TestTenant {
     pub settings: Value,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
+}
+
+impl fmt::Debug for TestTenant {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("TestTenant")
+            .field("settings_is_object", &self.settings.is_object())
+            .finish_non_exhaustive()
+    }
 }
 
 #[cfg(test)]

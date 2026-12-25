@@ -119,7 +119,17 @@
   and byte limit. Check scalar/typed JSON, JSON pointers, explicit null or
   absence, empty bodies, UTF-8 text and binary media types. Diagnostics contain
   only static operation labels, assertions and expected pointers, never decoder
-  messages or response bytes. Collection must enforce the limit before buffering.
+  messages or response bytes. Enforce HTTP status 100–599, parse one concrete
+  media type and validate parameters (including quoted values; reject duplicate
+  names and combined fields). Reject duplicate object member names recursively
+  before materializing a parsed value; exact JSON pointers distinguish absent
+  members/indices from invalid array index syntax and traversing a scalar/null.
+  Collection must enforce the limit before buffering. This is a strict test
+  admission policy for [JSON interoperability](https://www.rfc-editor.org/rfc/rfc8259.html#section-4),
+  [JSON Pointer](https://www.rfc-editor.org/rfc/rfc6901.html#section-4) and
+  [HTTP media types](https://www.rfc-editor.org/rfc/rfc9110.html#section-8.3).
+  For a raw GraphQL response, first use `ResponseCheck::json::<Value>()`;
+  a caller-supplied already parsed Value cannot recover duplicate member evidence.
 - `response::axum::collect` (opt-in `axum` feature): bounded stream collection
   against the exact HTTP status, explicit media types and header assertions.
   Enable this test dependency only for a consumer that uses Axum.
@@ -158,7 +168,13 @@
 - `helpers`: Security context generators, test IDs, and assertion macros.
   - `super_admin_context()`, `admin_context()`, `manager_context()`, `customer_context()`, `user_context(role, id)`
   - `unique_test_id()`, `unique_email()`, `unique_slug()`: full UUID v4 suffixes, not truncated random prefixes. The consumer owns domain length constraints; TenantFixture also uses the complete UUID for its default slug.
-  - `wait_for(timeout, interval, condition)`
+  - `wait_for(condition, timeout)`: one check for zero timeout; for nonzero
+    timeout the successful observation must complete by the Tokio deadline.
+    Synchronous predicates must be nonblocking; they cannot be interrupted.
+  - `with_roles`: an empty matrix fails rather than falsely passing; each
+    selected role receives a fresh authenticated User actor.
+  - `json_payload` and default Debug on built identity fixtures omit caller
+    serialization errors, identifiers and arbitrary supplied settings/strings.
   - Macros: `assert_ok!`, `assert_err!`, `assert_error_type!`, `assert_permission_scope!`. Result assertions return typed payloads without imposing Debug or printing unexpected values. `with_roles` is an async function.
 
 ---

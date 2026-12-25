@@ -1868,12 +1868,41 @@ and [workflow quality](https://github.com/RusTokRs/RusTok/actions/runs/517858611
 passed; [ruleset](https://github.com/RusTokRs/RusTok/actions/runs/51785861098)
 was cancelled (not success evidence). This closes Slice A only.
 
-### Further slices (not yet claimed)
+### Slice B: strict response and identity boundaries
 
-- [ ] Response/identity follow-up: ambiguous JSON members, pointer evaluation
-  on arrays/noncontainers, invalid MIME/header shapes, byte/time boundaries,
-  context authority and fixture diagnostics. Use adversarial/mutation controls,
-  not merely successful examples.
+- [x] Inspect HTTP/JSON pointer admission, raw JSON parsing, time polling,
+  actor matrices and built fixture diagnostics. Reject duplicate decoded
+  member names at every object nesting level before serde_json can collapse
+  evidence; reject malformed array indexes and scalar/null traversal instead
+  of treating them as missing. Keep GraphQL error-only/null-root semantics
+  and canonical absent indexes. Validate one concrete media type and
+  parameters without a required HTTP stack, reject invalid/equal statuses
+  outside 100–599 and coalesced/repeated Content-Type values.
+- [x] Check successful predicate completion against nonzero deadline
+  (including predicate execution); zero timeout remains one immediate check.
+  Reject empty role matrices; preserve separate authenticated actors.
+  Redact serialization errors, built fixture Debug, and sample each
+  fixture's timestamps once. Keep explicit values available to consumers.
+- [x] Add ten negative/positive regressions, including recursive decoded-key
+  collisions, array/object path controls, valid and invalid media types,
+  invalid equal status, mounted repeated headers and zero/multi-chunk limit,
+  synthetic secret diagnostics, two deadline overshoots and role matrices.
+- [ ] Verify the exact public/default/optional HTTP cases and existing
+  three owner consumers through scoped Actions. Re-evaluate ordinary
+  content/header admission separately from transport/event receipt.
+
+Base `273c31c9af455e70c670718755d837daaf24479c`, refreshed unchanged.
+Pinned scoped formatting, locked no-deps metadata, seven Python regressions,
+architecture and remediation guards, workflow YAML/Bash and diff checks
+passed. No dependency added to default or opt-in graph. No local Rust test
+execution is claimed. The wire contracts reference
+[RFC 8259](https://www.rfc-editor.org/rfc/rfc8259.html#section-4),
+[RFC 6901](https://www.rfc-editor.org/rfc/rfc6901.html#section-4) and
+[RFC 9110](https://www.rfc-editor.org/rfc/rfc9110.html#section-8.3).
+The exact semantic acceptance policies are intentionally strict for test
+assertions; caller-parsed JSON cannot recover erased duplicate-member evidence.
+
+### Further slices (not yet claimed)
 - [ ] Call/event follow-up: concurrent closure/admission linearization,
   lock failure and reentrancy boundaries, recorder capacity/ordering,
   cancellation and stale handles; actual owner transaction effects.
