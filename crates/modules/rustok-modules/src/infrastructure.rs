@@ -2,7 +2,7 @@ use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use rustok_core::events::TransactionalEventWriter;
 use rustok_events::{DomainEvent, EventEnvelope};
-use rustok_events_module::DatabaseEventWriter;
+use rustok_events_embedded::DatabaseEventWriter;
 use sea_orm::{DatabaseConnection, DatabaseTransaction};
 use std::sync::Arc;
 use uuid::Uuid;

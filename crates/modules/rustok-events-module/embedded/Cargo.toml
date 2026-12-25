@@ -1,0 +1,29 @@
+[package]
+name = "rustok-events-embedded"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+description = "Native selected Events database publisher and transactional writer"
+
+[features]
+default = []
+outbox-publisher = ["dep:rustok-outbox-storage"]
+iggy-publisher = ["dep:rustok-iggy"]
+
+[dependencies]
+async-trait.workspace = true
+rustok-core.workspace = true
+rustok-iggy = { workspace = true, optional = true }
+rustok-outbox-storage = { workspace = true, optional = true }
+sea-orm.workspace = true
+sea-orm-migration.workspace = true
+
+[dev-dependencies]
+sea-orm = { workspace = true, features = ["sqlx-sqlite"] }
+tokio.workspace = true
+
+[lints]
+workspace = true

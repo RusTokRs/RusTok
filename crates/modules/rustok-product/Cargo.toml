@@ -52,7 +52,7 @@ server = [
     "dep:utoipa",
     "dep:validator",
 ]
-service = ["server", "dep:rustok-events-module", "dep:rustok-telemetry", "dep:tokio-stream", "dep:tonic", "rustok-product-ports/grpc-server", "flex-ports/grpc-client", "rustok-channel-ports/grpc-client", "rustok-taxonomy-ports/grpc-client", "rustok-pricing-ports/grpc-client"]
+service = ["server", "dep:rustok-events-embedded", "dep:rustok-telemetry", "dep:tokio-stream", "dep:tonic", "rustok-product-ports/grpc-server", "flex-ports/grpc-client", "rustok-channel-ports/grpc-client", "rustok-taxonomy-ports/grpc-client", "rustok-pricing-ports/grpc-client"]
 
 [package.metadata.docs.rs]
 all-features = true
@@ -78,7 +78,7 @@ rustok-search-ports = { workspace = true, optional = true }
 rustok-search-embedded = { workspace = true, optional = true }
 rustok-api = { workspace = true, optional = true }
 rustok-events = { workspace = true, optional = true }
-rustok-events-module = { workspace = true, features = ["outbox-publisher", "iggy-publisher"], optional = true }
+rustok-events-embedded = { workspace = true, features = ["outbox-publisher", "iggy-publisher"], optional = true }
 rustok-outbox-storage = { workspace = true, optional = true }
 rustok-seo-targets = { workspace = true, features = ["server"], optional = true }
 rustok-translation-targets = { workspace = true, optional = true }

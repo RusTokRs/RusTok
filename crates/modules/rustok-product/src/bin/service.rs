@@ -17,7 +17,7 @@ use std::{
 use anyhow::{Context, Result, anyhow, bail};
 use rustok_api::PortActor;
 use rustok_core::events::{ReliabilityLevel, TransactionalEventBus};
-use rustok_events_module::database_publisher;
+use rustok_events_embedded::database_publisher;
 use rustok_outbox_storage::idempotency;
 use rustok_product::{
     CatalogService, PRODUCT_LOCALE_REPLAY_READ_CLAIM, PRODUCT_VARIANT_REPLAY_READ_CLAIM,

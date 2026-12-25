@@ -14,8 +14,8 @@ rustdoc-args = ["--cfg", "docsrs"]
 workspace = true
 
 [features]
-outbox-publisher = ["dep:rustok-outbox-storage", "dep:rustok-runtime", "dep:sea-orm"]
-iggy-publisher = ["dep:rustok-events", "dep:rustok-iggy", "dep:rustok-runtime", "dep:sea-orm", "dep:tracing"]
+outbox-publisher = ["dep:rustok-events-embedded", "rustok-events-embedded/outbox-publisher", "dep:rustok-outbox-storage", "dep:rustok-runtime", "dep:sea-orm"]
+iggy-publisher = ["dep:rustok-events-embedded", "rustok-events-embedded/iggy-publisher", "dep:rustok-events", "dep:rustok-iggy", "dep:rustok-runtime", "dep:sea-orm", "dep:tracing"]
 # Read the persisted desired profile without linking either delivery backend.
 profile-read = ["dep:sea-orm"]
 # Shared owner receipts are a backend-neutral API, without a worker.
@@ -35,6 +35,7 @@ chrono = { workspace = true, optional = true }
 futures-util = { workspace = true, optional = true }
 rustok-api = { workspace = true, optional = true }
 rustok-core.workspace = true
+rustok-events-embedded = { workspace = true, optional = true }
 rustok-events = { workspace = true, optional = true }
 rustok-iggy = { workspace = true, optional = true }
 rustok-iggy-connector = { workspace = true, optional = true, features = ["migrations"] }

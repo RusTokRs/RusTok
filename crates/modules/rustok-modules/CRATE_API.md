@@ -627,7 +627,9 @@ retries and recovery.
 
 Commands that require durable event effects use the transactional event writer
 provided through `ControlPlaneInfrastructure` in the same transaction as their
-state and evidence. `ModulesModule` registers the canonical artifact-event and
+state and evidence. The native database writer is supplied by
+`rustok-events-embedded`, not the Events module runtime. The admitted database
+profile and the owner transaction remain authoritative. `ModulesModule` registers the canonical artifact-event and
 schedule-delivery workers. There is no module-local event bus or synthetic
 success event path.
 

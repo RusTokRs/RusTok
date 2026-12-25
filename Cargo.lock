@@ -14769,6 +14769,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "rustok-events-embedded"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "rustok-core",
+ "rustok-iggy",
+ "rustok-outbox-storage",
+ "sea-orm",
+ "sea-orm-migration",
+ "tokio",
+]
+
+[[package]]
 name = "rustok-events-module"
 version = "0.1.0"
 dependencies = [
@@ -14778,6 +14791,7 @@ dependencies = [
  "rustok-api",
  "rustok-core",
  "rustok-events",
+ "rustok-events-embedded",
  "rustok-iggy",
  "rustok-iggy-connector",
  "rustok-outbox",
@@ -16223,7 +16237,7 @@ dependencies = [
  "rustok-build-source",
  "rustok-core",
  "rustok-events",
- "rustok-events-module",
+ "rustok-events-embedded",
  "rustok-modules",
  "rustok-outbox",
  "rustok-outbox-storage",
@@ -17019,7 +17033,7 @@ dependencies = [
  "rustok-channel-ports",
  "rustok-core",
  "rustok-events",
- "rustok-events-module",
+ "rustok-events-embedded",
  "rustok-media-ports",
  "rustok-outbox",
  "rustok-outbox-storage",

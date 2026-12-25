@@ -1889,7 +1889,8 @@ Remote variables are rejected when both providers are embedded.
 
 The standalone Product catalog service host is source-complete in
 `rustok-product-catalog-service`. It composes PostgreSQL, the canonical
-`CatalogService`, the transactional Events publisher,
+`CatalogService`, the transactional publisher from the Events-owned native
+`rustok-events-embedded` package (without linking the Events module runtime),
 `ProductCatalogGrpcService`, and `ProductCatalogGrpcBearerInterceptor` without
 reimplementing Product policy or persistence. The host can also expose the selected
 command port through a separate interceptor. The binary does not run migrations or

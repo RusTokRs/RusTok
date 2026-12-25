@@ -86,6 +86,7 @@ members = [
     "crates/modules/rustok-social-graph/ports",
     "crates/modules/rustok-outbox/admin",
     "crates/modules/rustok-events-module",
+    "crates/modules/rustok-events-module/embedded",
     "crates/modules/rustok-events-module/admin",
     "crates/modules/rustok-email/admin",
     "crates/modules/rustok-iggy-connector/admin",
@@ -407,6 +408,7 @@ rustok-events = { path = "crates/libs/rustok-events" }
 rustok-forms = { path = "crates/modules/rustok-forms" }
 rustok-forms-admin = { path = "crates/modules/rustok-forms/admin" }
 rustok-events-module = { path = "crates/modules/rustok-events-module" }
+rustok-events-embedded = { path = "crates/modules/rustok-events-module/embedded" }
 rustok-commerce-foundation = { path = "crates/modules/rustok-commerce-foundation" }
 rustok-commerce = { path = "crates/modules/rustok-commerce", default-features = false }
 rustok-marketplace-ports = { path = "crates/modules/rustok-marketplace/ports" }

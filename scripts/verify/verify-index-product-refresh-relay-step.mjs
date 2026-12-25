@@ -65,14 +65,14 @@ for (const forbidden of [
 }
 
 requireMarkers('crates/modules/rustok-product/src/bin/service.rs', [
-  'use rustok_events_module::database_publisher;',
+  'use rustok_events_embedded::database_publisher;',
   'database_publisher(&database).await?',
   'if delivery == ReliabilityLevel::Streaming',
   'verify_iggy_causal_history(&database)',
   'ProductIndexRefreshRelayStep::for_outbox_drain(',
   'ProductIndexRefreshRelayStep::with_event_bus(',
 ]);
-requireMarkers('crates/modules/rustok-events-module/src/publisher.rs', [
+requireMarkers('crates/modules/rustok-events-module/embedded/src/lib.rs', [
   'pub async fn database_publisher(',
   'let transport = database_transport(db).await?;',
   'PostgresEventJournal::from_bound_checkpoint(db).await?',

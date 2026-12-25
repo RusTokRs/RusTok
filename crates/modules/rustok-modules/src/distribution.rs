@@ -2406,7 +2406,7 @@ mod tests {
             std::sync::Arc::new(RandomIds),
         )
         .with_transactional_event_writer(std::sync::Arc::new(
-            rustok_events_module::DatabaseEventWriter::new(db.clone()),
+            rustok_events_embedded::DatabaseEventWriter::new(db.clone()),
         ));
         SeaOrmModuleStaticDistributionWorkerService::with_infrastructure(db, AllowedWorker, infra)
     }

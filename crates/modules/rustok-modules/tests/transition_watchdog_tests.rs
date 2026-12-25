@@ -1,7 +1,7 @@
 use chrono::{Duration, Utc};
 use rustok_core::{MigrationSource, events::TransactionalEventWriter};
 use rustok_events::EventEnvelope;
-use rustok_events_module::DatabaseEventWriter;
+use rustok_events_embedded::DatabaseEventWriter;
 use rustok_modules::{
     ConflictFenceSet, ControlPlaneInfrastructure, MODULE_TRANSITION_WATCHDOG_PAGE_SIZE,
     ModuleControlPlane, ModuleTransitionCheckpoint, ModuleTransitionServiceError,

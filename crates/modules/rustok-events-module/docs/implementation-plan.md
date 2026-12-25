@@ -396,6 +396,47 @@ separately for an admitted Iggy route before claiming parity.
   as the projection case. Keep payloads out of reports and correlation
   identifiers out of metric labels. Reuse the existing registries.
 
+## Native database publisher contract separation (2026-12-25)
+
+On base `c729990154`, CodeGraph reported 17 database publisher caller links
+and 87 affected symbols for `DatabaseEventWriter`. The Product standalone
+service and Modules owner transaction infrastructure linked the entire Events
+runtime to use the same database resolver. Their existing CLI/owner APIs and
+selected database delivery profiles do not need a separate Events module
+runtime. Extract the canonical resolver, transport creation and transaction
+writer unchanged into `rustok-events-embedded`. The Events owner keeps its
+profile admission, host selection and worker lifecycle, and re-exports the
+same native types/functions for host compatibility. Product/Modules consume
+the native support package directly under their original feature profiles.
+
+All resolver/transport and writer bodies were independently compared against
+the original source (whitespace-normalized equality); no admission or
+fallback logic was rewritten. Both Outbox/Iggy features and the transaction
+fence remain intact. Locked normal/build trees for Product service and
+Modules no longer contain `rustok-events-module`; strict Product layout and
+the Events host storage / Product Index relay source guards pass. The fresh
+CodeGraph resolves `database_publisher` (9 direct caller links) and
+`database_transport` (7); source cross-check is essential because re-exports
+reduce reverse visibility (`DatabaseEventWriter` impact 21 instead of 87).
+Native two-feature SQLite tests passed 2/2, including a missing Outbox schema
+failure and owner transaction rollback/commit:
+`cargo test --locked --offline -p rustok-events-embedded --features
+outbox-publisher,iggy-publisher --lib`. Retained Events publisher tests also
+passed 5/5 (`cargo test --locked --offline -p rustok-events-module --features
+outbox-publisher,iggy-publisher --lib publisher::tests`), including connector
+admission and Iggy-to-Outbox fallback rejection. The unchanged standalone
+Product binary compiled (`cargo check --locked --offline -p rustok-product
+--features service --bin rustok-product-catalog-service`). Native all-targets,
+all-features Clippy passed with `-D warnings`. Modules' build passed with
+`cargo check --locked --offline -p rustok-modules --features iggy-publisher --lib`.
+The Iggy-only regression passed 1/1 (`--no-default-features --features
+iggy-publisher --lib`), confirming no uncompiled Outbox fallback. The separate
+Outbox-only tests passed 2/2 (`--no-default-features --features
+outbox-publisher --lib`). Ten focused Rust tests passed across the three
+native profiles and the retained Events runtime profile tests. No real broker
+or PostgreSQL profile cutover was exercised in this slice. No independent broker/production deployment or new
+Events owner admission is claimed.
+
 ## Verification
 
 - `node scripts/verify/verify-host-global-authority-boundary.mjs`

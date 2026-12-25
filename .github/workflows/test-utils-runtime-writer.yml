@@ -12,6 +12,7 @@ on:
       - "apps/server/src/graphql/types.rs"
       - "apps/server/tests/event_bus_runtime_guard.rs"
       - "crates/modules/rustok-events-module/src/publisher.rs"
+      - "crates/modules/rustok-events-module/embedded/**"
       - "crates/libs/rustok-core/src/events/transactional.rs"
       - ".github/workflows/test-utils-runtime-writer.yml"
   workflow_dispatch:

@@ -179,7 +179,11 @@ feature, the crate exposes `runtime_publisher` for CLI calls,
 `database_publisher` for independent processes, `database_transport` for
 registry-only composition, and `DatabaseEventWriter` for owner transactions
 without an injected publisher. The transaction writer resolves delivery on the
-existing transaction connection.
+existing transaction connection. The database publisher/transport and writer
+are implemented once in [`rustok-events-embedded`](embedded/README.md), the
+native support package. They are re-exported by this runtime for compatibility.
+Independent owner hosts select the native publisher package directly, without
+linking the Events runtime or delivery workers.
 
 With both features, the admitted journal takes precedence and an incomplete
 Iggy binding fails closed. An Iggy-only build requires an admitted journal
