@@ -46,6 +46,7 @@ on:
       - "apps/admin/src/main.rs"
       - "apps/admin/src/shared/api/mod.rs"
       - "apps/server/src/services/product_index_refresh_worker.rs"
+      - "apps/server/src/services/social_graph_index_worker.rs"
       - "apps/server/src/services/server_bootstrap.rs"
       - "apps/server/tests/product_index_refresh_redelivery_postgres_iggy.rs"
       - "scripts/verify/verify-event-contract-digest-admission.mjs"
@@ -64,6 +65,7 @@ on:
       - "scripts/verify/verify-index-product-refresh-event-family.mjs"
       - "scripts/verify/verify-index-product-refresh-delivery.mjs"
       - "scripts/verify/verify-index-product-refresh-host-consumer.mjs"
+      - "scripts/verify/verify-index-selected-mutation-projection.mjs"
       - "scripts/verify/verify-index-product-refresh-redelivery-evidence.mjs"
       - "scripts/verify/verify-index-product-current-schema-promotion-evidence.mjs"
       - "scripts/ci/index-check.sh"
@@ -131,6 +133,7 @@ on:
       - "apps/admin/src/main.rs"
       - "apps/admin/src/shared/api/mod.rs"
       - "apps/server/src/services/product_index_refresh_worker.rs"
+      - "apps/server/src/services/social_graph_index_worker.rs"
       - "apps/server/src/services/server_bootstrap.rs"
       - "apps/server/tests/product_index_refresh_redelivery_postgres_iggy.rs"
       - "scripts/verify/verify-event-contract-digest-admission.mjs"
@@ -149,6 +152,7 @@ on:
       - "scripts/verify/verify-index-product-refresh-event-family.mjs"
       - "scripts/verify/verify-index-product-refresh-delivery.mjs"
       - "scripts/verify/verify-index-product-refresh-host-consumer.mjs"
+      - "scripts/verify/verify-index-selected-mutation-projection.mjs"
       - "scripts/verify/verify-index-product-refresh-redelivery-evidence.mjs"
       - "scripts/verify/verify-index-product-current-schema-promotion-evidence.mjs"
       - "scripts/ci/index-check.sh"
@@ -217,6 +221,8 @@ jobs:
         run: node scripts/verify/verify-index-product-refresh-delivery.mjs
       - name: Verify Product Index refresh host consumer
         run: node scripts/verify/verify-index-product-refresh-host-consumer.mjs
+      - name: Verify selected Index mutation projection
+        run: node scripts/verify/verify-index-selected-mutation-projection.mjs
       - name: Verify Product Index refresh redelivery evidence source
         run: node scripts/verify/verify-index-product-refresh-redelivery-evidence.mjs
       - name: Verify Product current-schema promotion evidence runner

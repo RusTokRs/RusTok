@@ -12,51 +12,7 @@ use super::{SchemaRegistry, SchemaRegistryError};
 
 const MAX_TEXT_LIKE_PATTERN_BYTES: usize = 1024;
 
-#[derive(Debug, Clone, PartialEq, Eq, Error)]
-pub enum RecordValidationError {
-    #[error("schema is not registered: {0}")]
-    SchemaNotFound(SchemaRef),
-    #[error("record tenant id must not be nil")]
-    NilTenantId,
-    #[error("record entity id must not be nil")]
-    NilEntityId,
-    #[error("schema {0} requires a locale")]
-    LocaleRequired(SchemaRef),
-    #[error("schema {0} does not permit a locale")]
-    LocaleForbidden(SchemaRef),
-    #[error("record source version must be greater than zero")]
-    ZeroSourceVersion,
-    #[error("record contains unknown field {field} for schema {schema}")]
-    UnknownField { schema: SchemaRef, field: FieldName },
-    #[error("record is missing required field {field} for schema {schema}")]
-    MissingRequiredField { schema: SchemaRef, field: FieldName },
-    #[error("field {field} for schema {schema} contains an invalid value shape or type")]
-    InvalidFieldValue { schema: SchemaRef, field: FieldName },
-    #[error("record contains duplicate link {link} for schema {schema}")]
-    DuplicateLink { schema: SchemaRef, link: LinkName },
-    #[error("record contains unknown link {link} for schema {schema}")]
-    UnknownLink { schema: SchemaRef, link: LinkName },
-    #[error("single-cardinality link {link} for schema {schema} has multiple targets")]
-    LinkCardinalityExceeded { schema: SchemaRef, link: LinkName },
-    #[error("link {link} for schema {schema} targets {actual} instead of {expected}")]
-    LinkTargetSchemaMismatch {
-        schema: SchemaRef,
-        link: LinkName,
-        expected: SchemaRef,
-        actual: SchemaRef,
-    },
-    #[error("link {link} for schema {schema} contains duplicate target {target}")]
-    DuplicateLinkTarget {
-        schema: SchemaRef,
-        link: LinkName,
-        target: String,
-    },
-    #[error("link {link} target locale is invalid for schema {target_schema}")]
-    InvalidLinkTargetLocale {
-        link: LinkName,
-        target_schema: SchemaRef,
-    },
-}
+pub use rustok_index_ports::RecordValidationError;
 
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum QueryValidationError {

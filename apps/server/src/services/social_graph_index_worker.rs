@@ -3,6 +3,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
+use rustok_core::ModuleRuntimeExtensions;
 use rustok_events_module::{
     ConsumerLoopExit, ConsumerOpenError, ConsumerRetryPolicy, ContractConsumer,
     ContractDecodeFailure, ContractDelivery, ContractEventDelivery, DEFAULT_CONSUMER_IDLE_POLL_MS,
@@ -10,11 +11,11 @@ use rustok_events_module::{
     finish_iggy_consumer, lookup_neutral_poison_receipt,
 };
 use rustok_events_module::{ConsumerPoisonReceiptState, ConsumerPoisonReceiptStore};
-use rustok_index::MutationApplyOutcome;
+use rustok_index_ports::MutationApplyOutcome;
 use rustok_social_graph::index_consumer::{
     SOCIAL_GRAPH_INDEX_DLQ_RECEIPT_RECOVERED_CODE, SOCIAL_GRAPH_INDEX_TOPIC,
     SocialGraphIndexConsumer, SocialGraphIndexConsumerError, SocialGraphIndexDlqPublishOutcome,
-    SocialGraphIndexProcessOutcome,
+    SocialGraphIndexProcessOutcome, SocialGraphIndexProjectionFactory,
 };
 use rustok_telemetry::runtime_consumer_metrics;
 use tokio::task::JoinHandle;
@@ -103,6 +104,18 @@ pub fn social_graph_index_consumer_enabled() -> Result<bool> {
         .map_err(Error::from)
 }
 
+fn selected_projection_factory(
+    ctx: &ServerRuntimeContext,
+) -> Result<SocialGraphIndexProjectionFactory> {
+    ctx.shared_get::<Arc<ModuleRuntimeExtensions>>()
+        .and_then(|extensions| {
+            extensions
+                .get::<SocialGraphIndexProjectionFactory>()
+                .copied()
+        })
+        .ok_or_else(|| Error::Message("Selected Index mutation projection is unavailable".into()))
+}
+
 pub async fn start_social_graph_index_worker_if_enabled(ctx: &ServerRuntimeContext) -> Result<()> {
     if !ctx.settings().runtime.runs_background_workers() {
         return Ok(());
@@ -169,6 +182,7 @@ pub async fn start_social_graph_index_worker_if_enabled(ctx: &ServerRuntimeConte
         return Ok(());
     }
     let config = SocialGraphIndexWorkerConfig::from_context(ctx)?;
+    let projection_factory = selected_projection_factory(ctx)?;
     // Every replica admits the same Events route before owner retention
     // preparation and cursor opening.
     let route = event_runtime
@@ -185,7 +199,12 @@ pub async fn start_social_graph_index_worker_if_enabled(ctx: &ServerRuntimeConte
         ));
     }
     let preparation = if source == ContractConsumerSource::Journal {
-        SocialGraphIndexConsumer::prepare_admitted_standalone(ctx.db_clone(), &route).await
+        SocialGraphIndexConsumer::prepare_admitted_standalone(
+            ctx.db_clone(),
+            &route,
+            projection_factory,
+        )
+        .await
     } else {
         // Historical Outbox retention owns the original logical group.
         // Never redirect this profile to a standalone successor.
@@ -196,7 +215,7 @@ pub async fn start_social_graph_index_worker_if_enabled(ctx: &ServerRuntimeConte
                         "Social Graph Index startup interrupted by shutdown".into(),
                     ));
                 }
-                SocialGraphIndexConsumer::prepare(ctx.db_clone())
+                SocialGraphIndexConsumer::prepare(ctx.db_clone(), projection_factory)
                     .await
                     .map(|preparation| (preparation, generation))
             }
@@ -1296,6 +1315,23 @@ fn optional_u64_env(name: &str, default: u64) -> Result<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn projection_factory_requires_selected_index_runtime() {
+        use rustok_core::RusToKModule;
+
+        let ctx =
+            ServerRuntimeContext::new(sea_orm::DatabaseConnection::default(), Default::default());
+        assert!(selected_projection_factory(&ctx).is_err());
+        ctx.shared_insert(Arc::new(ModuleRuntimeExtensions::default()));
+        assert!(selected_projection_factory(&ctx).is_err());
+        let mut extensions = ModuleRuntimeExtensions::default();
+        rustok_index::IndexModule
+            .register_runtime_extensions(&mut extensions)
+            .unwrap();
+        ctx.shared_insert(Arc::new(extensions));
+        assert!(selected_projection_factory(&ctx).is_ok());
+    }
 
     #[test]
     fn enable_flag_is_strict_and_default_off_compatible() {

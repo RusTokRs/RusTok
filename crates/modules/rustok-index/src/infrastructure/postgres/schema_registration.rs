@@ -3,10 +3,9 @@ use sea_orm::{
     TransactionTrait, Value as SqlValue,
 };
 use serde_json::Value as JsonValue;
-use thiserror::Error;
 use uuid::Uuid;
 
-use crate::{IndexSchema, SchemaFingerprint, SchemaIdentity, SchemaRef, SchemaVersion};
+use crate::{IndexSchema, SchemaFingerprint, SchemaRef, SchemaVersion};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PersistedSchemaRegistrationOutcome {
@@ -36,27 +35,7 @@ impl PersistedSchemaSupersessionOutcome {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Error)]
-pub enum SchemaRegistrationError {
-    #[error("schema registration tenant id must not be nil")]
-    NilTenantId,
-    #[error("invalid Index schema registration contract: {0}")]
-    InvalidSchema(String),
-    #[error("schema {reference} is already registered with another contract")]
-    VersionConflict { reference: SchemaRef },
-    #[error(
-        "schema version must increase for {identity}: latest is {latest:?}, attempted {attempted:?}"
-    )]
-    NonMonotonicVersion {
-        identity: SchemaIdentity,
-        latest: SchemaVersion,
-        attempted: SchemaVersion,
-    },
-    #[error("schema is retired and cannot be registered again: {0}")]
-    SchemaRetired(SchemaRef),
-    #[error("schema registration storage operation failed")]
-    Storage(String),
-}
+pub use rustok_index_ports::SchemaRegistrationError;
 
 /// Index-owned tenant-scoped persistence for source-published schema contracts.
 ///

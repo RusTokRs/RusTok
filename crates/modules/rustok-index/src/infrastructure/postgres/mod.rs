@@ -11,6 +11,7 @@ mod drift_repair;
 mod drift_repair_recovery;
 mod drift_snapshot_reader;
 mod localized_browse;
+mod mutation_projection;
 mod mutation_store;
 mod partition_admission;
 mod query_admission;
@@ -219,3 +220,5 @@ mod tests {
         let _ = IndexReconciliationWorkRegistration;
     }
 }
+
+pub use mutation_projection::in_process_index_mutation_projection;

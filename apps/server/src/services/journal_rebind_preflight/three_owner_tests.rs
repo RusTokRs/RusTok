@@ -270,6 +270,9 @@ async fn three_owners_rebind_release_retire_to_outbox() -> TestResult<()> {
             let (prepared, generation) = SocialGraphIndexConsumer::prepare_admitted_standalone(
                 db.clone(),
                 broker.admitted_route_fingerprint(),
+                rustok_index_ports::IndexMutationProjectionFactory(
+                    rustok_index::in_process_index_mutation_projection,
+                ),
             )
             .await?;
             let social = prepared.into_consumer();

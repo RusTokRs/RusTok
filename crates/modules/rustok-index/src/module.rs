@@ -52,6 +52,9 @@ impl RusToKModule for IndexModule {
         &self,
         extensions: &mut ModuleRuntimeExtensions,
     ) -> rustok_core::Result<()> {
+        extensions.insert(rustok_index_ports::IndexMutationProjectionFactory(
+            crate::in_process_index_mutation_projection,
+        ));
         extensions.get_or_insert_with::<IndexSchemaSourceCatalog, _>(IndexSchemaSourceCatalog::new);
         extensions.get_or_insert_with::<IndexSourceCatalog, _>(IndexSourceCatalog::new);
         extensions.get_or_insert_with::<PostgresIndexSourceFactoryCatalog, _>(

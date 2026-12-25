@@ -29,3 +29,14 @@ snapshot as pagination. Unknown or unselected schemas fail closed. A selected
 schema not yet present for the tenant returns an empty page. Invalid windows
 and invalid continuations are separate errors. Tokens stay opaque to callers.
 This is not a general query endpoint or a remote transport.
+
+## Selected mutation projection
+
+`IndexMutationProjectionFactory<C, T>` selects a projector scoped to one
+published schema and source identity. The host supplies its native connection;
+the caller can pass its own transaction to `apply_on` and
+`has_terminal_delivery_on` for coordinated owner effects. Index owns tenant
+schema persistence, validation, inbox deduplication and terminal result checks.
+The portable contract has no database implementation; the native Index owner
+binds it through runtime extensions. It does not authorize arbitrary callers
+or substitute for the host's source admission.

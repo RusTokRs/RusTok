@@ -194,3 +194,5 @@ pub use infrastructure::postgres::{
     IndexStorageIdentityError, lock_index_storage_identity,
     verify_index_storage_identity_in_snapshot,
 };
+
+pub use infrastructure::postgres::in_process_index_mutation_projection;

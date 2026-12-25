@@ -19,9 +19,14 @@ const requireMarkers = (relative, markers) => {
 };
 
 const storePath = 'crates/modules/rustok-index/src/infrastructure/postgres/mutation_store.rs';
-const store = requireMarkers(storePath, [
+requireMarkers('crates/modules/rustok-index/ports/src/mutation_projection.rs', [
   'pub struct MutationDelivery',
   'pub enum MutationApplyOutcome',
+  'pub enum MutationStorageError',
+  'validate_mutation_delivery_part',
+]);
+const store = requireMarkers(storePath, [
+  'pub use rustok_index_ports::{MutationApplyOutcome, MutationDelivery, MutationStorageError};',
   'pub struct PostgresMutationStore',
   'registry.validate_mutation(delivery.mutation())?',
   'self.db.begin().await',

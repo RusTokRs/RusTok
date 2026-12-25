@@ -6,10 +6,10 @@ use rustok_events::{ContractEventEnvelope, ContractEventPayload, EventContractEn
 use rustok_events_embedded::{
     ConsumerPoisonReceiptStore, ContractDecodeFailure, ContractEventDelivery, ContractPoison,
 };
-use rustok_index::{
-    IndexSchema, MutationApplyOutcome, MutationDelivery, MutationStorageError,
-    PostgresMutationStore, PostgresSchemaRegistrationStore, SchemaRegistrationError,
-    SchemaRegistry, SchemaRegistryError,
+use rustok_index_ports::{
+    IndexMutationProjectionFactory, IndexMutationProjectionPort, IndexProjectionFactoryError,
+    MutationApplyOutcome, MutationDelivery, MutationStorageError, SchemaRegistrationError,
+    SchemaRegistryError,
 };
 use rustok_outbox_storage::OutboxConsumer;
 use sea_orm::{DatabaseConnection, DatabaseTransaction, TransactionTrait};
@@ -185,40 +185,48 @@ enum SourceRetention {
     Outbox,
 }
 
+/// Selected Index provider; the host owns its runtime composition.
+pub type SocialGraphIndexProjectionFactory =
+    IndexMutationProjectionFactory<DatabaseConnection, DatabaseTransaction>;
+
 /// Durable projector used by live and replay-oriented consumers.
 pub struct SocialGraphIndexProjector {
     db: DatabaseConnection,
-    schema: IndexSchema,
-    schema_store: PostgresSchemaRegistrationStore,
-    store: PostgresMutationStore,
-    registry: SchemaRegistry,
+    projection: Arc<dyn IndexMutationProjectionPort<DatabaseTransaction>>,
     source_retention: SourceRetention,
 }
 
 impl SocialGraphIndexProjector {
-    pub fn new(db: DatabaseConnection) -> Result<Self, SocialGraphIndexConsumerError> {
-        Self::with_source_retention(db, SourceRetention::Outbox)
+    pub fn new(
+        db: DatabaseConnection,
+        factory: SocialGraphIndexProjectionFactory,
+    ) -> Result<Self, SocialGraphIndexConsumerError> {
+        Self::with_source_retention(db, SourceRetention::Outbox, factory)
     }
 
     fn with_source_retention(
         db: DatabaseConnection,
         source_retention: SourceRetention,
+        factory: SocialGraphIndexProjectionFactory,
     ) -> Result<Self, SocialGraphIndexConsumerError> {
-        let schema = social_graph_relation_index_schema()?;
-        let mut registry = SchemaRegistry::new();
-        registry.register(schema.clone())?;
+        let projection = (factory.0)(
+            db.clone(),
+            social_graph_relation_index_schema()?,
+            SOCIAL_GRAPH_INDEX_SOURCE.to_owned(),
+        )
+        .map_err(|error| match error {
+            IndexProjectionFactoryError::Registry(error) => {
+                SocialGraphIndexConsumerError::Registry(error)
+            }
+            IndexProjectionFactoryError::Storage(error) => {
+                SocialGraphIndexConsumerError::Storage(error)
+            }
+        })?;
         Ok(Self {
-            db: db.clone(),
-            schema,
-            schema_store: PostgresSchemaRegistrationStore::new(db.clone()),
-            store: PostgresMutationStore::new(db),
-            registry,
+            db,
+            projection,
             source_retention,
         })
-    }
-
-    pub fn registry(&self) -> &SchemaRegistry {
-        &self.registry
     }
 
     /// Backfill Outbox receipts from already-terminal Index inbox rows before
@@ -231,12 +239,8 @@ impl SocialGraphIndexProjector {
         let mut inserted = 0_u64;
         loop {
             let page = self
-                .store
-                .terminal_delivery_identities_after(
-                    SOCIAL_GRAPH_INDEX_SOURCE,
-                    cursor.clone(),
-                    OUTBOX_BACKFILL_PAGE_SIZE,
-                )
+                .projection
+                .terminal_delivery_identities_after(cursor.clone(), OUTBOX_BACKFILL_PAGE_SIZE)
                 .await?;
             if page.is_empty() {
                 break;
@@ -277,11 +281,11 @@ impl SocialGraphIndexProjector {
                 event_type: envelope.event_type().to_string(),
             });
         };
-        self.schema_store
-            .register(envelope.tenant_id(), &self.schema)
+        self.projection
+            .register_tenant_schema(envelope.tenant_id())
             .await?;
         if self.source_retention == SourceRetention::Iggy {
-            let outcome = self.store.apply(&self.registry, &delivery).await?;
+            let outcome = self.projection.apply(&delivery).await?;
             return Ok(SocialGraphIndexProcessOutcome::Projected(outcome));
         }
         let transaction = self
@@ -289,11 +293,7 @@ impl SocialGraphIndexProjector {
             .begin()
             .await
             .map_err(|error| SocialGraphIndexConsumerError::Outbox(error.to_string()))?;
-        let outcome = match self
-            .store
-            .apply_in_transaction(&transaction, &self.registry, &delivery)
-            .await
-        {
+        let outcome = match self.projection.apply_on(&transaction, &delivery).await {
             Ok(outcome) => outcome,
             Err(error) => {
                 transaction.rollback().await.map_err(|rollback_error| {
@@ -349,7 +349,7 @@ impl SocialGraphIndexProjector {
         let Some(delivery) = social_graph_index_delivery_from_envelope(envelope)? else {
             return Ok(false);
         };
-        self.store
+        self.projection
             .has_terminal_delivery(&delivery)
             .await
             .map_err(Into::into)
@@ -497,11 +497,13 @@ impl SocialGraphIndexConsumer {
     /// Prepare the legacy Outbox-to-Iggy route before the host opens its cursor.
     pub async fn prepare(
         db: DatabaseConnection,
+        factory: SocialGraphIndexProjectionFactory,
     ) -> Result<SocialGraphIndexConsumerPreparation, SocialGraphIndexConsumerError> {
         Self::prepare_with_source_retention(
             db,
             SourceRetention::Outbox,
             SOCIAL_GRAPH_INDEX_CONSUMER_GROUP,
+            factory,
         )
         .await
     }
@@ -512,12 +514,13 @@ impl SocialGraphIndexConsumer {
     pub async fn prepare_admitted_standalone(
         db: DatabaseConnection,
         route: &str,
+        factory: SocialGraphIndexProjectionFactory,
     ) -> Result<(SocialGraphIndexConsumerPreparation, i64), SocialGraphIndexConsumerError> {
         let (group, generation) = SocialGraphIndexDlqReceiptStore::new(db.clone())
             .bind_selected_physical_route(route)
             .await?;
         let preparation =
-            Self::prepare_with_source_retention(db, SourceRetention::Iggy, &group).await?;
+            Self::prepare_with_source_retention(db, SourceRetention::Iggy, &group, factory).await?;
         Ok((preparation, generation))
     }
 
@@ -525,11 +528,13 @@ impl SocialGraphIndexConsumer {
     /// Production startup uses prepare_admitted_standalone instead.
     pub async fn prepare_standalone(
         db: DatabaseConnection,
+        factory: SocialGraphIndexProjectionFactory,
     ) -> Result<SocialGraphIndexConsumerPreparation, SocialGraphIndexConsumerError> {
         Self::prepare_with_source_retention(
             db,
             SourceRetention::Iggy,
             SOCIAL_GRAPH_INDEX_CONSUMER_GROUP,
+            factory,
         )
         .await
     }
@@ -538,9 +543,13 @@ impl SocialGraphIndexConsumer {
         db: DatabaseConnection,
         source_retention: SourceRetention,
         physical_group: &str,
+        factory: SocialGraphIndexProjectionFactory,
     ) -> Result<SocialGraphIndexConsumerPreparation, SocialGraphIndexConsumerError> {
-        let projector =
-            SocialGraphIndexProjector::with_source_retention(db.clone(), source_retention)?;
+        let projector = SocialGraphIndexProjector::with_source_retention(
+            db.clone(),
+            source_retention,
+            factory,
+        )?;
         let dlq_receipts = SocialGraphIndexDlqReceiptStore::new(db.clone());
         if source_retention == SourceRetention::Outbox {
             let event_types = [SOCIAL_GRAPH_INDEX_EVENT_TYPE.to_string()];
@@ -622,8 +631,8 @@ impl SocialGraphIndexConsumer {
         // Schema registration is not an Index delivery result and takes place
         // before the physical admission transaction.
         self.projector
-            .schema_store
-            .register(envelope.tenant_id(), &self.projector.schema)
+            .projection
+            .register_tenant_schema(envelope.tenant_id())
             .await?;
         let transaction = self
             .projector
@@ -653,18 +662,18 @@ impl SocialGraphIndexConsumer {
             // mutation after a schema upgrade. Index owns the exact hash check.
             if SocialGraphIndexDlqReceiptStore::projection_completed_on(&transaction, &identity)
                 .await?
-                && !PostgresMutationStore::has_terminal_delivery_in_transaction(
-                    &transaction,
-                    &delivery,
-                )
-                .await?
+                && !self
+                    .projector
+                    .projection
+                    .has_terminal_delivery_on(&transaction, &delivery)
+                    .await?
             {
                 return Err(SocialGraphIndexDlqReceiptError::IdentityConflict.into());
             }
             let outcome = self
                 .projector
-                .store
-                .apply_in_transaction(&transaction, &self.projector.registry, &delivery)
+                .projection
+                .apply_on(&transaction, &delivery)
                 .await?;
             if self.projector.source_retention == SourceRetention::Outbox {
                 if matches!(&outcome, MutationApplyOutcome::Duplicate { .. }) {
@@ -1177,15 +1186,26 @@ impl SocialGraphIndexConsumer {
 
 #[cfg(test)]
 mod tests {
-    use rustok_core::MigrationSource;
+    use rustok_core::{MigrationSource, ModuleRuntimeExtensions, RusToKModule};
     use rustok_events::{ContractEventEnvelope, DomainEvent, SocialGraphRelationEvent};
-    use rustok_index::{IndexModule, IndexMutation};
+    use rustok_index::IndexModule;
+    use rustok_index_ports::IndexMutation;
     use rustok_outbox_storage::{OutboxConsumer, OutboxTransport, SysEventsMigration};
     use sea_orm::{ConnectionTrait, Database, DbBackend, Statement, TransactionTrait};
     use sea_orm_migration::{MigrationTrait, SchemaManager};
     use uuid::Uuid;
 
     use super::*;
+
+    fn test_projection_factory() -> SocialGraphIndexProjectionFactory {
+        let mut extensions = ModuleRuntimeExtensions::default();
+        IndexModule
+            .register_runtime_extensions(&mut extensions)
+            .unwrap();
+        *extensions
+            .get::<SocialGraphIndexProjectionFactory>()
+            .unwrap()
+    }
 
     fn relation_event(
         tenant_id: Uuid,
@@ -1225,7 +1245,8 @@ mod tests {
                 .await
                 .unwrap();
         }
-        let projector = SocialGraphIndexProjector::new(db.clone()).unwrap();
+        let projector =
+            SocialGraphIndexProjector::new(db.clone(), test_projection_factory()).unwrap();
         (db, projector, tenant_id)
     }
 
@@ -1323,11 +1344,56 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn selected_projection_rejects_other_source_and_schema_before_storage() {
+        let (db, tenant_id) = index_database().await;
+        let factory = test_projection_factory();
+        let schema = social_graph_relation_index_schema().unwrap();
+        assert!(matches!(
+            (factory.0)(db.clone(), schema.clone(), " invalid".into()),
+            Err(IndexProjectionFactoryError::Storage(
+                MutationStorageError::InvalidDelivery { .. }
+            ))
+        ));
+        let projection = (factory.0)(db.clone(), schema, SOCIAL_GRAPH_INDEX_SOURCE.into()).unwrap();
+        let envelope = relation_event(tenant_id, Uuid::from_u128(2), true, 1);
+        let delivery = social_graph_index_delivery_from_envelope(&envelope)
+            .unwrap()
+            .unwrap();
+        let other_source =
+            MutationDelivery::from_event("other", delivery.mutation().clone()).unwrap();
+        let mut other_mutation = delivery.mutation().clone();
+        if let IndexMutation::Upsert { record, .. } = &mut other_mutation {
+            record.key.schema.version = rustok_index_ports::SchemaVersion::new(2);
+        }
+        let other_schema =
+            MutationDelivery::from_event(SOCIAL_GRAPH_INDEX_SOURCE, other_mutation).unwrap();
+        let tx = db.begin().await.unwrap();
+        for wrong in [other_source, other_schema] {
+            assert!(matches!(
+                projection.apply_on(&tx, &wrong).await,
+                Err(MutationStorageError::InvalidDelivery { .. })
+            ));
+            assert!(matches!(
+                projection.has_terminal_delivery_on(&tx, &wrong).await,
+                Err(MutationStorageError::InvalidDelivery { .. })
+            ));
+        }
+        tx.rollback().await.unwrap();
+        assert_eq!(
+            scalar_i64(&db, "SELECT COUNT(*) AS value FROM index_inbox").await,
+            0
+        );
+    }
+
+    #[tokio::test]
     async fn standalone_projection_recovers_terminal_result_without_outbox() {
         let (db, tenant_id) = index_database().await;
-        let projector =
-            SocialGraphIndexProjector::with_source_retention(db.clone(), SourceRetention::Iggy)
-                .unwrap();
+        let projector = SocialGraphIndexProjector::with_source_retention(
+            db.clone(),
+            SourceRetention::Iggy,
+            test_projection_factory(),
+        )
+        .unwrap();
         let envelope = relation_event(tenant_id, Uuid::from_u128(2), true, 1);
         assert!(!projector.has_terminal_receipt(&envelope).await.unwrap());
         assert_eq!(
@@ -1338,9 +1404,12 @@ mod tests {
         );
         drop(projector);
 
-        let restarted =
-            SocialGraphIndexProjector::with_source_retention(db.clone(), SourceRetention::Iggy)
-                .unwrap();
+        let restarted = SocialGraphIndexProjector::with_source_retention(
+            db.clone(),
+            SourceRetention::Iggy,
+            test_projection_factory(),
+        )
+        .unwrap();
         assert!(restarted.has_terminal_receipt(&envelope).await.unwrap());
         assert_eq!(
             restarted.apply_envelope(&envelope).await.unwrap(),
@@ -1409,8 +1478,12 @@ mod tests {
     async fn duplicate_terminal_index_receipt_allows_missing_source_backfill() {
         let (db, projector, tenant_id) = projector_fixture(true).await;
         let envelope = relation_event(tenant_id, Uuid::from_u128(889), true, 1);
-        let existing_index =
-            SocialGraphIndexProjector::with_source_retention(db, SourceRetention::Iggy).unwrap();
+        let existing_index = SocialGraphIndexProjector::with_source_retention(
+            db,
+            SourceRetention::Iggy,
+            test_projection_factory(),
+        )
+        .unwrap();
         assert!(matches!(
             existing_index.apply_envelope(&envelope).await.unwrap(),
             SocialGraphIndexProcessOutcome::Projected(MutationApplyOutcome::Applied { .. })
@@ -1434,9 +1507,12 @@ mod tests {
         let second = relation_event(tenant_id, Uuid::from_u128(891), true, 1);
         publish_outbox_event(&db, &first).await;
         publish_outbox_event(&db, &second).await;
-        let existing_index =
-            SocialGraphIndexProjector::with_source_retention(db.clone(), SourceRetention::Iggy)
-                .unwrap();
+        let existing_index = SocialGraphIndexProjector::with_source_retention(
+            db.clone(),
+            SourceRetention::Iggy,
+            test_projection_factory(),
+        )
+        .unwrap();
         existing_index.apply_envelope(&first).await.unwrap();
         projector.apply_envelope(&second).await.unwrap();
 

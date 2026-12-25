@@ -237,6 +237,9 @@ async fn social_graph_owner_rebind_preserves_projection_and_physical_admission()
             let (prepared, generation) = SocialGraphIndexConsumer::prepare_admitted_standalone(
                 db.clone(),
                 broker.admitted_route_fingerprint(),
+                rustok_index_ports::IndexMutationProjectionFactory(
+                    rustok_index::in_process_index_mutation_projection,
+                ),
             )
             .await?;
             let owner = prepared.into_consumer();

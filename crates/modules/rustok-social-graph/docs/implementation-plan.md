@@ -284,6 +284,44 @@ mandatory for an activated candidate. The original PostgreSQL fixture then
 passed 1/1, and 13 focused owner receipt regressions plus the all-targets check
 passed again. No live Iggy broker/rebind or production readiness is claimed.
 
+### Selected Index mutation projection — pass 2 (2026-12-25)
+
+The live and replay-oriented Social Graph projector no longer constructs the
+foreign Index mutation store, schema registration store or registry. Index
+publishes `IndexMutationProjectionPort<T>` and its selected factory in the
+existing portable ports package; the native Index owner binds the factory in
+its runtime extension hook. The exact existing mutation delivery, validation
+and storage error types are re-exported by Index without duplicating behavior.
+The native factory binds the schema and source identity before any writes.
+The host rejects missing runtime extensions or the absent factory before
+route admission. No implicit provider fallback is used.
+
+Index retains schema validation, tenant schema persistence, deduplication and
+exact terminal receipt checks. Social Graph retains the caller transaction
+for physical owner completion, the conditional Outbox ACK and rollback. The
+selected factory is exercised through the real Index module registration in
+the SQLite fixtures.
+
+Two refreshed CodeGraph checks found eight references to the Social Graph
+factory alias and six to the Index native factory, including three explicit
+broker/host test fixtures. Generic trait implementation discovery returns
+zero, so the actual implementation was checked directly and compiled; the
+source guard prohibits owner-store construction by the consumer and verifies
+transactional ordering. All 10 focused Social Graph consumer tests passed,
+including wrong source/schema, exact duplicate, Outbox rollback and backfill.
+The all-targets consumer build, selected server library check with
+`--no-default-features --features mod-social_graph`, and Index source/schema
+readiness, mutation storage, Product host and selected projection CI guards
+passed. The historical DLQ, poison
+observer, worker lifecycle and runtime-consumer source guards fail identically
+against the previous HEAD; the existing mutation-route checker fails at the
+same schema/catalog assertion. No fresh live broker or production readiness
+claim is made.
+
+Index is still a strict runtime dependency for the privacy query/shadow path
+and replay/schema registration catalogs; those are separate remaining
+migration operations.
+
 ## Remaining Social Graph scope
 
 1. Execute and retain the PostgreSQL neutral receipt harness, including server version,

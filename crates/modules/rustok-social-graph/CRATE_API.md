@@ -189,9 +189,12 @@ watermarks, scrape retention, admission, alerts, or authorization.
 
 Feature `index-consumer` adds optional persistent Iggy consumption on top of `index`.
 
-- `SocialGraphIndexProjector` registers the owner schema, persists or exactly recognizes the
-  tenant contract through `PostgresSchemaRegistrationStore`, and applies through
-  `PostgresMutationStore`.
+- `SocialGraphIndexProjector` accepts a selected `SocialGraphIndexProjectionFactory`.
+  Index owns tenant schema registration, exact delivery validation and durable apply
+  through `IndexMutationProjectionPort`; Social Graph supplies the transaction for
+  the physical owner completion and Outbox retention. The server selects the factory
+  from Index runtime extensions before admitting a source route; no runtime fallback
+  is constructed by Social Graph.
 - `SocialGraphIndexConsumer::prepare_standalone` prepares the owner-side
   processor and receipt state for the existing `domain` group without opening
   a broker cursor or performing Outbox registration.

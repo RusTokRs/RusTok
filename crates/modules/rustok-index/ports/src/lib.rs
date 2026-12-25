@@ -7,6 +7,7 @@ pub mod admin_http;
 mod error;
 mod identifiers;
 mod mutation;
+mod mutation_projection;
 pub mod public_localized_browse;
 mod record;
 mod schema;
@@ -20,6 +21,7 @@ pub use identifiers::{
     SchemaRef, SchemaVersion,
 };
 pub use mutation::IndexMutation;
+pub use mutation_projection::*;
 pub use record::{IndexLinkValue, IndexRecord, LinkedEntityKey};
 pub use schema::{
     FieldCardinality, IndexField, IndexLink, IndexSchema, LinkCardinality, LocaleMode,

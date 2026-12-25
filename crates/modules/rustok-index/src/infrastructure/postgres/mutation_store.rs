@@ -18,100 +18,12 @@ use super::{
 
 mod current_delivery;
 
-const MAX_SOURCE_NAME_BYTES: usize = 128;
-const MAX_DELIVERY_ID_BYTES: usize = 191;
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MutationDelivery {
-    source_name: String,
-    delivery_id: String,
-    mutation: IndexMutation,
-}
-
-impl MutationDelivery {
-    pub fn new(
-        source_name: impl Into<String>,
-        delivery_id: impl Into<String>,
-        mutation: IndexMutation,
-    ) -> Result<Self, MutationStorageError> {
-        let source_name = source_name.into();
-        let delivery_id = delivery_id.into();
-        validate_delivery_part("source name", &source_name, MAX_SOURCE_NAME_BYTES)?;
-        validate_delivery_part("delivery id", &delivery_id, MAX_DELIVERY_ID_BYTES)?;
-        Ok(Self {
-            source_name,
-            delivery_id,
-            mutation,
-        })
-    }
-
-    pub fn from_event(
-        source_name: impl Into<String>,
-        mutation: IndexMutation,
-    ) -> Result<Self, MutationStorageError> {
-        let delivery_id = mutation.event_id().to_string();
-        Self::new(source_name, delivery_id, mutation)
-    }
-
-    pub fn source_name(&self) -> &str {
-        &self.source_name
-    }
-
-    pub fn delivery_id(&self) -> &str {
-        &self.delivery_id
-    }
-
-    pub fn mutation(&self) -> &IndexMutation {
-        &self.mutation
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum MutationApplyOutcome {
-    Applied {
-        source_version: u64,
-    },
-    Duplicate {
-        source_version: u64,
-    },
-    StaleIgnored {
-        incoming_source_version: u64,
-        current_source_version: u64,
-    },
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Error)]
-pub enum MutationStorageError {
-    #[error(transparent)]
-    Validation(#[from] crate::RecordValidationError),
-    #[error("invalid mutation delivery {field}: {reason}")]
-    InvalidDelivery {
-        field: &'static str,
-        reason: &'static str,
-    },
-    #[error("mutation delivery identity was reused for a different payload")]
-    DeliveryConflict,
-    #[error("source published different Index content at the same revision")]
-    SourceRevisionConflict,
-    #[error("durable Index job no longer owns the mutation lease")]
-    JobLeaseLost,
-    #[error("mutation delivery is already in non-terminal state {state}")]
-    DeliveryInProgress { state: String },
-    #[error("mutation delivery was rejected previously")]
-    DeliveryRejected,
-    #[error("stored source version is invalid: {value}")]
-    InvalidStoredSourceVersion { value: String },
-    #[error("source version {source_version} exceeds the SQLite contract-test range")]
-    SqliteSourceVersionOutOfRange { source_version: u64 },
-    #[error("mutation payload serialization failed: {0}")]
-    Serialization(String),
-    #[error("mutation storage operation failed")]
-    Storage(String),
-    #[error("mutation lost entity-key serialization")]
-    ConcurrentMutationConflict,
-    #[error("mutation inbox completion lost ownership")]
-    InboxCompletionLost,
-}
+use rustok_index_ports::{
+    MAX_MUTATION_DELIVERY_ID_BYTES as MAX_DELIVERY_ID_BYTES,
+    MAX_MUTATION_SOURCE_NAME_BYTES as MAX_SOURCE_NAME_BYTES,
+    validate_mutation_delivery_part as validate_delivery_part,
+};
+pub use rustok_index_ports::{MutationApplyOutcome, MutationDelivery, MutationStorageError};
 
 #[derive(Clone)]
 pub(super) struct JobMutationFence {
@@ -913,38 +825,6 @@ fn revision_fingerprint(mutation: &IndexMutation) -> Result<String, MutationStor
         IndexMutation::Delete { .. } => b"delete".to_vec(),
     };
     Ok(hex::encode(Sha256::digest(bytes)))
-}
-
-fn validate_delivery_part(
-    field: &'static str,
-    value: &str,
-    max_bytes: usize,
-) -> Result<(), MutationStorageError> {
-    if value.is_empty() {
-        return Err(MutationStorageError::InvalidDelivery {
-            field,
-            reason: "must not be empty",
-        });
-    }
-    if value.trim() != value {
-        return Err(MutationStorageError::InvalidDelivery {
-            field,
-            reason: "must not contain leading or trailing whitespace",
-        });
-    }
-    if value.len() > max_bytes {
-        return Err(MutationStorageError::InvalidDelivery {
-            field,
-            reason: "exceeds the storage limit",
-        });
-    }
-    if value.chars().any(char::is_control) {
-        return Err(MutationStorageError::InvalidDelivery {
-            field,
-            reason: "must not contain control characters",
-        });
-    }
-    Ok(())
 }
 
 fn ensure_supported_backend(backend: DbBackend) -> Result<(), MutationStorageError> {

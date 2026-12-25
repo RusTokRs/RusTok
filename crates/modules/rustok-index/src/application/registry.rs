@@ -7,11 +7,9 @@ use petgraph::{
     graph::{DiGraph, NodeIndex},
     visit::EdgeRef,
 };
-use thiserror::Error;
 
 use crate::domain::{
-    DomainError, FieldName, IndexSchema, LinkName, SchemaFingerprint, SchemaIdentity, SchemaRef,
-    SchemaVersion,
+    DomainError, IndexSchema, LinkName, SchemaFingerprint, SchemaIdentity, SchemaRef, SchemaVersion,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -39,66 +37,7 @@ pub struct LinkPathStep {
     pub target: SchemaRef,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Error)]
-pub enum SchemaRegistryError {
-    #[error(transparent)]
-    InvalidSchema(#[from] DomainError),
-
-    #[error("schema registration batch must not be empty")]
-    EmptyRegistrationBatch,
-
-    #[error("schema batch contains duplicate reference: {0}")]
-    DuplicateBatchReference(SchemaRef),
-
-    #[error(
-        "schema {reference} already exists with fingerprint {existing}; incoming fingerprint is {incoming}"
-    )]
-    VersionConflict {
-        reference: SchemaRef,
-        existing: SchemaFingerprint,
-        incoming: SchemaFingerprint,
-    },
-
-    #[error(
-        "schema version must increase for {identity}: latest is {latest:?}, attempted {attempted:?}"
-    )]
-    NonMonotonicVersion {
-        identity: SchemaIdentity,
-        latest: SchemaVersion,
-        attempted: SchemaVersion,
-    },
-
-    #[error("schema {source_schema} link {link} targets unknown schema {target}")]
-    UnknownTargetSchema {
-        source_schema: SchemaRef,
-        link: LinkName,
-        target: SchemaRef,
-    },
-
-    #[error("schema {source_schema} link {link} targets unknown field {field} on {target}")]
-    UnknownTargetField {
-        source_schema: SchemaRef,
-        link: LinkName,
-        target: SchemaRef,
-        field: FieldName,
-    },
-
-    #[error(
-        "schema {source_schema} link {link} joins incompatible fields {source_field} and {target_field}"
-    )]
-    LinkFieldTypeMismatch {
-        source_schema: SchemaRef,
-        link: LinkName,
-        source_field: FieldName,
-        target_field: FieldName,
-    },
-
-    #[error("schema is not registered: {0}")]
-    SchemaNotFound(SchemaRef),
-
-    #[error("no registered link path exists from {from} to {to}")]
-    LinkPathNotFound { from: SchemaRef, to: SchemaRef },
-}
+pub use rustok_index_ports::SchemaRegistryError;
 
 #[derive(Default)]
 pub struct SchemaRegistry {
@@ -407,8 +346,8 @@ fn reconstruct_path(
 mod tests {
     use super::*;
     use crate::domain::{
-        EntityName, FieldCardinality, IndexField, IndexLink, IndexValueType, LinkCardinality,
-        LocaleMode, ModuleName,
+        EntityName, FieldCardinality, FieldName, IndexField, IndexLink, IndexValueType,
+        LinkCardinality, LocaleMode, ModuleName,
     };
 
     fn reference(entity: &str, version: u32) -> SchemaRef {

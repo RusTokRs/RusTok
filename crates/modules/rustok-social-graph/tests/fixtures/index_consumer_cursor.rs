@@ -25,9 +25,14 @@ pub async fn open_standalone_consumer(
     db: DatabaseConnection,
 ) -> Result<FixtureConsumer, Box<dyn Error + Send + Sync>> {
     let (_stop_tx, stop_rx) = tokio::sync::watch::channel(false);
-    let owner = SocialGraphIndexConsumer::prepare_standalone(db)
-        .await?
-        .into_consumer();
+    let owner = SocialGraphIndexConsumer::prepare_standalone(
+        db,
+        rustok_index_ports::IndexMutationProjectionFactory(
+            rustok_index::in_process_index_mutation_projection,
+        ),
+    )
+    .await?
+    .into_consumer();
     // This fixture deliberately exercises the explicit legacy broker cursor;
     // journal admission/rebind is covered by the separate journal fixture.
     let cursor = open_admitted_contract_consumer(
