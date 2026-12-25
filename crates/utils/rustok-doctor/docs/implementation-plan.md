@@ -4445,6 +4445,31 @@ unselected syntax admission. The three commands took approximately
 automatic Rust Formatting passed. No full package/workspace tests,
 Clippy, local build or external analyzer was run.
 
+### D09: regular-file admission for working-tree readers — 2026-12-25
+
+Input main `03defa84e8e26dcffa1123e3b71ef07b2ae4d307`.
+Discovery admits regular source files, but a selected path can change
+before the reader opens it. The bounded reader previously checked only
+the opened handle, and the streaming hotspots reader did not check its
+type. Share a regular-file preflight and opened-handle validation between
+both working-tree readers. An existing non-regular file is rejected
+before opening or invoking the stream consumer, preserving explicit
+paths to regular files and existing byte limits. This is not a lock
+against concurrent replacements, and Git blob admission is unchanged.
+
+**Verification:** [Doctor Focused Tests run 51737172416](https://github.com/RusTokRs/RusTok/actions/runs/51737172416)
+(job 159939412577) on `2e8e6f24acdd903fa55478fb366461f20ead99e9`
+passed Doctor formatting and exactly three tests with zero failures:
+`discovery::tests::working_readers_require_regular_files_before_consuming`,
+`hotspots_stream_long_body_lines_and_fail_closed_on_large_headers`,
+and `hotspots_measure_staged_contents`. The regression covers a
+regular file, a directory and (on Unix) a socket and an explicit symlink
+to a regular file. The existing CLI tests preserve large-body streaming,
+header admission and staged snapshot reads. The test commands took about
+44 seconds including compilation. Repository Ruleset Contract and
+automatic Rust Formatting passed. No full package/workspace tests,
+Clippy, local build or external analyzer was run.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.
