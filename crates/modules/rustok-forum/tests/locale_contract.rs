@@ -441,7 +441,10 @@ async fn exercise_selected_topic_flex(
     let category_service = CategoryService::new(db.clone()).with_event_bus(event_bus.clone());
     let topic_service = TopicService::new(db.clone(), event_bus.clone())
         .with_flex_runtime(Some(rustok_forum::ForumTopicFlexRuntime::new(
-            flex::in_process_attached_values_transaction_port(),
+            flex::in_process_attached_values_transaction_port(
+                flex_ports::FlexDonorRegistry::owner_values([("forum", "topic")])
+                    .expect("static fixture donor declarations"),
+            ),
         )))
         .with_settings_providers(posting_cooldown::zero_cooldown_providers());
     let actor_id = Uuid::new_v4();
@@ -546,7 +549,10 @@ async fn exercise_selected_topic_flex(
         let broken = TopicService::new(db.clone(), event_bus.clone())
             .with_flex_runtime(Some(rustok_forum::ForumTopicFlexRuntime::new(Arc::new(
                 CorruptAttachedProof {
-                    inner: flex::in_process_attached_values_transaction_port(),
+                    inner: flex::in_process_attached_values_transaction_port(
+                        flex_ports::FlexDonorRegistry::owner_values([("forum", "topic")])
+                            .expect("static fixture donor declarations"),
+                    ),
                     corrupt_write,
                 },
             ))))
@@ -590,7 +596,10 @@ async fn exercise_selected_topic_flex(
         let broken = TopicService::new(db.clone(), event_bus.clone())
             .with_flex_runtime(Some(rustok_forum::ForumTopicFlexRuntime::new(Arc::new(
                 CorruptAttachedProof {
-                    inner: flex::in_process_attached_values_transaction_port(),
+                    inner: flex::in_process_attached_values_transaction_port(
+                        flex_ports::FlexDonorRegistry::owner_values([("forum", "topic")])
+                            .expect("static fixture donor declarations"),
+                    ),
                     corrupt_write,
                 },
             ))))
@@ -718,7 +727,10 @@ async fn topic_create_applies_shared_defaults_and_persists_localized_attached_va
     let category_service = CategoryService::new(db.clone());
     let topic_service = TopicService::new(db.clone(), event_bus)
         .with_flex_runtime(Some(rustok_forum::ForumTopicFlexRuntime::new(
-            flex::in_process_attached_values_transaction_port(),
+            flex::in_process_attached_values_transaction_port(
+                flex_ports::FlexDonorRegistry::owner_values([("forum", "topic")])
+                    .expect("static fixture donor declarations"),
+            ),
         )))
         .with_settings_providers(posting_cooldown::zero_cooldown_providers());
     let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
@@ -848,7 +860,10 @@ async fn topic_create_rejects_missing_required_localized_custom_field() {
     let category_service = CategoryService::new(db.clone());
     let topic_service = TopicService::new(db.clone(), event_bus)
         .with_flex_runtime(Some(rustok_forum::ForumTopicFlexRuntime::new(
-            flex::in_process_attached_values_transaction_port(),
+            flex::in_process_attached_values_transaction_port(
+                flex_ports::FlexDonorRegistry::owner_values([("forum", "topic")])
+                    .expect("static fixture donor declarations"),
+            ),
         )))
         .with_settings_providers(posting_cooldown::zero_cooldown_providers());
     let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));

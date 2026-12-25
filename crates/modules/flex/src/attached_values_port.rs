@@ -12,15 +12,32 @@ use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction};
 use serde_json::{Map, Value};
 use std::{collections::BTreeMap, sync::Arc};
 
-struct NativeAttachedValues;
-
-pub fn in_process_attached_values_read_port() -> SharedFlexAttachedValuesReadPort<DatabaseConnection>
-{
-    Arc::new(NativeAttachedValues)
+struct NativeAttachedValues(flex_ports::FlexDonorRegistry);
+impl NativeAttachedValues {
+    fn admit(&self, entity_type: &str) -> Result<(), PortError> {
+        if !self
+            .0
+            .get(entity_type)
+            .is_some_and(|d| d.storage == flex_ports::FlexDonorStorage::OwnerValues)
+        {
+            return Err(PortError::forbidden(
+                "flex.donor_unregistered",
+                "Owner-value donor is not registered",
+            ));
+        }
+        Ok(())
+    }
 }
-pub fn in_process_attached_values_transaction_port()
--> SharedFlexAttachedValuesTransactionPort<DatabaseTransaction> {
-    Arc::new(NativeAttachedValues)
+
+pub fn in_process_attached_values_read_port(
+    donors: flex_ports::FlexDonorRegistry,
+) -> SharedFlexAttachedValuesReadPort<DatabaseConnection> {
+    Arc::new(NativeAttachedValues(donors))
+}
+pub fn in_process_attached_values_transaction_port(
+    donors: flex_ports::FlexDonorRegistry,
+) -> SharedFlexAttachedValuesTransactionPort<DatabaseTransaction> {
+    Arc::new(NativeAttachedValues(donors))
 }
 
 fn map_storage_error(error: FlexError) -> PortError {
@@ -48,6 +65,7 @@ impl<C: ConnectionTrait + Sync> FlexAttachedValuesReadPort<C> for NativeAttached
         locale: &str,
     ) -> Result<FlexAttachedLocaleSnapshot, PortError> {
         scope.validate()?;
+        self.admit(scope.donor.entity_type())?;
         validate_exact_attached_locale(locale)?;
         let value = crate::attached::load_exact_locale_values(
             connection,
@@ -80,6 +98,7 @@ impl<C: ConnectionTrait + Sync> FlexAttachedValuesReadPort<C> for NativeAttached
         scope: &FlexAttachedBatchScope,
     ) -> Result<FlexAttachedBatchSnapshot, PortError> {
         scope.validate()?;
+        self.admit(scope.donor.entity_type())?;
         let values = if scope.entity_ids.is_empty() {
             BTreeMap::new()
         } else {
@@ -111,6 +130,7 @@ impl FlexAttachedValuesTransactionPort<DatabaseTransaction> for NativeAttachedVa
         values: &Map<String, Value>,
     ) -> Result<FlexAttachedWriteProof, PortError> {
         scope.validate()?;
+        self.admit(scope.donor.entity_type())?;
         validate_exact_attached_locale(locale)?;
         crate::attached::persist_localized_values(
             txn,
@@ -133,6 +153,7 @@ impl FlexAttachedValuesTransactionPort<DatabaseTransaction> for NativeAttachedVa
         scope: &FlexAttachedValueScope,
     ) -> Result<FlexAttachedWriteProof, PortError> {
         scope.validate()?;
+        self.admit(scope.donor.entity_type())?;
         crate::attached::delete_attached_localized_values(
             txn,
             scope.tenant_id,
@@ -152,7 +173,7 @@ impl FlexAttachedValuesTransactionPort<DatabaseTransaction> for NativeAttachedVa
 mod tests {
     use super::*;
     use flex_ports::{
-        FlexHistoricalDonor, delete_verified_all_locales, read_verified_exact_locale,
+        FlexDonorId, delete_verified_all_locales, read_verified_exact_locale,
         read_verified_localized_batch, replace_verified_exact_locale,
     };
     use sea_orm::{ConnectionTrait, Database, DbBackend, TransactionTrait};
@@ -184,19 +205,25 @@ mod tests {
         let entity_id = Uuid::new_v4();
         let order = FlexAttachedValueScope {
             tenant_id,
-            donor: FlexHistoricalDonor::Order,
+            donor: FlexDonorId("order".into()),
             entity_id,
         };
         let topic = FlexAttachedValueScope {
-            donor: FlexHistoricalDonor::Topic,
+            donor: FlexDonorId("topic".into()),
             ..order.clone()
         };
         let foreign = FlexAttachedValueScope {
             tenant_id: Uuid::new_v4(),
             ..order.clone()
         };
-        let tx_port = in_process_attached_values_transaction_port();
-        let read_port = in_process_attached_values_read_port();
+        let tx_port = in_process_attached_values_transaction_port(
+            flex_ports::FlexDonorRegistry::owner_values([("order", "order"), ("forum", "topic")])
+                .unwrap(),
+        );
+        let read_port = in_process_attached_values_read_port(
+            flex_ports::FlexDonorRegistry::owner_values([("order", "order"), ("forum", "topic")])
+                .unwrap(),
+        );
         let txn = db.begin().await.unwrap();
         replace_verified_exact_locale(
             tx_port.as_ref(),
@@ -247,7 +274,7 @@ mod tests {
         );
         let batch = FlexAttachedBatchScope {
             tenant_id,
-            donor: order.donor,
+            donor: order.donor.clone(),
             entity_ids: vec![entity_id, Uuid::new_v4()],
         };
         let values = read_verified_localized_batch(read_port.as_ref(), &db, &batch)
@@ -338,7 +365,7 @@ mod tests {
         .unwrap();
         let scope = FlexAttachedValueScope {
             tenant_id: Uuid::new_v4(),
-            donor: FlexHistoricalDonor::Order,
+            donor: FlexDonorId("order".into()),
             entity_id: Uuid::new_v4(),
         };
         for value in ["first", "second"] {
@@ -347,7 +374,10 @@ mod tests {
                 vec![Uuid::new_v4().into(),scope.tenant_id.into(),"order".into(),scope.entity_id.into(),"gift".into(),"en".into(),json!(value).into()],
             )).await.unwrap();
         }
-        let reader = in_process_attached_values_read_port();
+        let reader = in_process_attached_values_read_port(
+            flex_ports::FlexDonorRegistry::owner_values([("order", "order"), ("forum", "topic")])
+                .unwrap(),
+        );
         assert!(
             read_verified_exact_locale(reader.as_ref(), &db, &scope, "en")
                 .await

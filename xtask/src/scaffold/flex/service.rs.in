@@ -6,7 +6,7 @@ mod queries;
 mod repository;
 
 use flex_ports::{
-    FlexGenericDonor, FlexGenericDonorTransaction, FlexGenericScope,
+    FlexDonorId, FlexGenericDonorTransaction, FlexGenericScope,
     SharedFlexGenericAttachedValuesTransactionPort, SharedFlexGenericDonorAdmissionPort,
 };
 use rustok_api::{Action, HostRuntimeContext, PortActorKind, PortContext, PortError, Resource};
@@ -60,7 +60,7 @@ impl __ENTITY__Service {
         flex_ports::validate_exact_attached_locale(&context.locale)?;
         let tenant_id = context.tenant_id.parse().map_err(|_| RecordError::InvalidTenant)?;
         repository::validate_scope(tenant_id, id)?;
-        Ok(FlexGenericScope { tenant_id, donor: FlexGenericDonor::Registered(FLEX_ENTITY_TYPE.into()), entity_id: id })
+        Ok(FlexGenericScope { tenant_id, donor: FlexDonorId(FLEX_ENTITY_TYPE.into()), entity_id: id })
     }
 
     async fn begin(&self, context: PortContext, scope: &FlexGenericScope)

@@ -928,231 +928,41 @@ Recovery/SMTP runtime remain maintainer-owned acceptance evidence. Do not
 treat the synthetic group cases or compilation alone as proof of those flows.
 
 
-### Integrated native ownership and Content boundary (2026-12-25)
+## Direct-child output evidence (2026-12-25)
 
-[#4944](https://github.com/RusTokRs/RusTok/pull/4944) was merged by the
-maintainer as `d314dc03be1438320d83fc975e0b5faa6500231e`. The exact
-[scoped Test utilities run 51654314665](https://github.com/RusTokRs/RusTok/actions/runs/51654314665)
-on `d3282d3` passed 8/8 jobs, including all three exact Modules cases
-(Content selector, 1/2/3 store group, database-only drain) and both new shared
-stdin/PID/reap regressions. On exact `d52a9cd`, [Test utilities 51661930564](https://github.com/RusTokRs/RusTok/actions/runs/51661930564)
-and [Starter Demo 51661930545](https://github.com/RusTokRs/RusTok/actions/runs/51661930545)
-both passed. Exact merged main [Starter Demo 51662921013](https://github.com/RusTokRs/RusTok/actions/runs/51662921013)
-confirmed both Content owner dependency graphs and the actual independent
-Moderation migration and optional Profiles enrichment tests (5/5 jobs).
-No linked stock Content/Recovery/TLS runtime execution is implied. The
-maintainer closed the Content dependency work; return to fixture adoption.
+- [x] Reinspect existing supervised child output callers from main
+  `86565be6a80b0ff698ff1bfefd33a40cf723fb95`. Modules can first take
+  interactive stdout and then collect remaining stderr; retain this behavior.
+  No owner retries an already-attempted output collection.
+- [x] Prevent repeated output collection from reporting successful empty
+  streams after the original bytes have been taken. Claim collection under
+  the child lock, keep the claim after failure/cancellation, and allow
+  subsequent status inspection and reap. Add synthetic tests for success,
+  overflow and cancellation; synchronize API and owner documentation.
+- [ ] Execute the exact child-output regressions via scoped GitHub Actions.
+  The main-only [child output workflow](../../../../.github/workflows/test-utils-child-output.yml)
+  runs the child registry suite, not the full workspace or live services.
+  Do not infer native acceptance or PostgreSQL runtime evidence from it.
 
-### Moderation owner PostgreSQL follow-up
+Pinned rustfmt 1.100.1, locked Cargo metadata (29 direct consumers, all dev),
+architecture dependency guard, diff invariants and diff whitespace checks
+passed locally. Rust test execution and clippy remain CI evidence. Main
+advanced to `1b996b8b22838dfb4d3b55b476a9bf62eafaf67c`; the affected crate,
+plan and original workflow are unchanged between those base revisions.
 
-A refreshed source inventory on `524d43b` finds no direct pre-drop use of
-the raw database helper outside the supervisor and intentional confirmed
-retention cleanup. The specialized Migration role/template fixtures and
-independent Outbox relay remain distinct owner boundaries. Schema-only
-fixture lifecycle is not covered by that raw database-helper scan.
-
-Six Moderation PostgreSQL contract entrypoints previously created and dropped
-schemas manually, with implicit fallback to the generic database environment.
-Migrate these to a common owner-local wrapper of the shared
-`with_postgres_databases_from_template0` supervisor. Owner migration DDL and
-all of the original claim/deduplication, revision CAS, dispatcher routing,
-recovery, scheduler and migration-upgrade business assertions remain intact.
-Each test requires an explicit disposable PostgreSQL admin URL and is ignored
-by default; there is no silent success on missing configuration. Registered
-one-session pools retain application labels; clean/upgrade cases acquire two
-independent databases together and recheck the clean store after upgrade.
-No detached task is introduced. Six focused source verifiers now inspect the
-shared ownership path while retaining all business markers; the scheduler
-stop marker belongs to the existing shared Runtime scheduler, not its
-domain adapter. Targeted CI compiles only Moderation and its dependencies
-and requires six real PostgreSQL cases plus two SQLite migration cases and
-one admission negative. The first scoped run [51670907326](https://github.com/RusTokRs/RusTok/actions/runs/51670907326)
-passed eight of nine jobs; a stale recovery test import failed strict
-`-D warnings`. The corrected exact `a6fc054` Moderation job
-[159734591503](https://github.com/RusTokRs/RusTok/actions/runs/51674470770/job/159734591503)
-passed all nine tests, including six real PostgreSQL contracts, two SQLite
-migration controls and explicit admission (zero failed/ignored). The
-remaining automatically triggered owner jobs are unrelated to the Moderation
-change.
-
-### Owner-scoped CI routing
-
-The maintainer requested avoiding unrelated compilation. The existing
-non-cancelling workflow now first compares the exact PR head with its merge
-base. Proven owner-local test changes select only their existing contract
-jobs; adding the strict dev-only test-utils dependency and its exact lock
-edge follows the same owner. Changes to commands in a workflow job select
-that job; selector-only wiring does not make unrelated jobs run. Shared
-implementation, root/production manifest changes, unclassified files,
-unresolved comparisons and lock version/other edges conservatively select
-the complete existing matrix. Manual workflow_dispatch remains a full
-contract run. The selector has no Rust build; source regression tests verify
-routing, mixed owners, workflow changes, shared fallback and concurrent main
-advances. The actual #4945 diff selects only `moderation-postgres`.
-
-The exact `4458f58` [run 51675676227](https://github.com/RusTokRs/RusTok/actions/runs/51675676227)
-confirmed the lightweight selection job and nine real Moderation cases,
-with all five unrelated Rust jobs skipped.
-
-### Forum / Moderation cross-owner receipt replay
-
-The existing Distribution contract deliberately exercises a real Forum
-mutation committed before Moderation finalization. Replace the manual
-schema lifecycle and generic URL fallback with one template0-owned physical
-database and independently registered single-session pools. Preserve the
-canonical owner migrations, real Outbox transport, receipt-first replay,
-exactly-once counters/events and stale revision fence. Provision the minimal
-tenant/user prerequisite tables and identities consumed by current Forum
-migrations. A separate admission negative prevents silent success when
-PostgreSQL is missing. A distinct selected Distribution job builds only
-`mod-forum,mod-moderation` and their dependencies, not the Commerce/Index
-test profiles or stock server. Locked graph inspection found no Product,
-Cart, Checkout, Order, Payment, Fulfillment, Inventory, Pricing,
-Marketplace, Commerce or Digital Key runtime owner. Existing mock-only
-Distribution consumers retain the dev fallback; both actual Outbox writers
-assert transactional capability in this specific test. Exact runtime
-evidence is pending. The first exact [run 51678708732](https://github.com/RusTokRs/RusTok/actions/runs/51678708732)
-passed Moderation 9/9, selected only the two expected jobs, and compiled the
-Forum/Moderation target. Its admission case passed; runtime seed failed
-because the preexisting raw INSERT referenced the retired Forum category
-position column. Use the actual Category, Topic and Reply services with the
-native Taxonomy owner port and real Outbox bus; retain the same exactly-once
-assertions and require zero status-change events before the first effect.
-Static stage-only diagnostics complement the supervisor's redacted error.
-Corrected exact `48e88fc` [run 51681570384](https://github.com/RusTokRs/RusTok/actions/runs/51681570384)
-passed Forum 2/2 and Moderation 9/9, with all five unrelated jobs skipped.
-The real receipt replay case and explicit URL admission both executed.
-
-### Forum revision migration grouped ownership
-
-The historical revision-clock migration contract now takes its clean and
-upgrade databases together through the shared template0 supervisor, instead
-of creating and dropping schemas manually. Each has a registered single
-session; the live clean store is rechecked after the historical upgrade and
-the exact clock assertions stay enabled on PostgreSQL and SQLite. SQLite
-uses one connection for its explicit historical migration sequence. Require
-the explicit disposable admin URL; no implicit generic database fallback.
-The current minimal tenant prerequisite is included. No production migration
-source changes. Add only the strict dev-only test-utils edge to Forum.
-The existing Forum/Moderation CI job compiles both exact test targets in one
-Cargo invocation and checks the combined graph excludes unrelated domains.
-Exact [51683881285](https://github.com/RusTokRs/RusTok/actions/runs/51683881285)
-compiled both targets together; receipt replay 2/2, Moderation 9/9, revision
-admission and both SQLite cases green. The real PostgreSQL upgrade exposed
-a pre-existing SQL alias collision in the historical relation-copy trigger:
-PL/pgSQL resolves `old` to its implicit trigger record. Cleanup succeeded.
-Apply a forward owner migration changing only those relation aliases and
-retaining previous predicates and evidence. Preserve exact historical
-backfill evidence, then advance the upgraded fixture through all remaining
-owner migrations before checking the same trigger assertions; historical
-production migration source is unchanged. The exact [51686039475](https://github.com/RusTokRs/RusTok/actions/runs/51686039475)
-run on `0d4489f` then passed all 15 actual cases, including the grouped
-PostgreSQL upgrade and full trigger assertions; unrelated scoped jobs skipped.
-
-### Native Forum Taxonomy ownership guard repair
-
-The additional legacy Category binding workflow exposed four removed
-service paths. Reconcile its source guard with the canonical Forum
-category persistence, facade, command/lifecycle services, Forum-owned port
-and Distribution-native adapter. Retired staging paths must remain absent;
-direct Taxonomy persistence must still fail the guard. Update the stale
-scheduled runtime target to the current native PostgreSQL Category
-placement contract, reusing the existing supervised fixture and narrow
-Forum/Moderation build. It covers insertion shift, reorder, move,
-independent reader locale fallback, actual owner hierarchy row and
-cross-tenant denial. Correct the adjacent stale mention reader source
-marker to the explicit Profiles port and retain its existing negatives.
-No additional production change. Exact `b256996`
-[51687959606](https://github.com/RusTokRs/RusTok/actions/runs/51687959606)
-passed 16/16 actual cases including the new native placement contract.
-[Taxonomy binding source 51687959713](https://github.com/RusTokRs/RusTok/actions/runs/51687959713)
-also passed.
-
-### Forum concurrency ownership
-
-Move the two adjacent moderation concurrency targets to exclusive shared
-template0 ownership and registered independent single-session pools. The
-owner bootstrap is extracted once and reused by the still-unmigrated Forum
-schema fixtures; their legacy lifecycle remains explicitly open. Both new
-entrypoints fail on missing explicit disposable admin configuration when
-selected. The moderation operation is a pinned future driven by the same
-supervised worker, rather than a detached child task. Observe the admitted
-receipt and actual exact editing PID in the PostgreSQL blocker graph before
-releasing the edit. Keep the stale revision conflict, untouched visibility,
-counter, solution and tenant event assertions, plus exact translation lock
-checks. The two additional real PostgreSQL targets are run in the existing
-single scoped Cargo invocation. Exact `3b45a06`
-[51689617708](https://github.com/RusTokRs/RusTok/actions/runs/51689617708)
-passed 18/18, including actual revision and terminal concurrency cases, with
-five unrelated scoped jobs skipped.
-
-### Background source verification and current main
-
-The additional Forum browser-evidence guard referenced a retired direct
-Taxonomy reader in the tree service; verify the current Forum-owned
-scoped read port and Distribution-native strict Taxonomy implementation
-instead, retaining the original locale/placement, no-leakage and manual
-mounted evidence checks. The global Translation surface inventory is not
-the selected default build: validate owner identity across the checked-in
-default, Content, Digital Case and manual extended Marketplace compositions.
-Keep duplicate/conflicting owner identity and malformed declarations
-fail-closed. No distribution manifest, ownership record or runtime provider
-changes; specifically Marketplace is not added to Core/Content. Their
-dedicated source workflows retain the separate checks. The Taxonomy
-formatting issue was on the merge checkout, and current main already
-contains the formatted implementation. Synchronize current main into the
-PR before integration; no direct main write.
-
-### Forum moderation effects ownership
-
-After the refreshed-main scoped CI passed, split the trusted PostgreSQL
-moderation effect contract into three independently supervised template0
-databases: rejection/replay/no-op, accepted-solution tombstone/replay and
-unsupported Unpublished fail-closed behavior. Seed the required platform
-tenant and user identities, assert the real transactional Outbox capability
-and count status changes using the canonical tenant column. Preserve the
-original accounting, body, revision and owner-receipt assertions. All
-three cases are explicitly selected by the same narrow Forum/Moderation
-CI job; no other owner graph expands. Exact `2303adb`
-[51697247303](https://github.com/RusTokRs/RusTok/actions/runs/51697247303)
-passed all 21 actual tests, including all three effect scenarios; five
-unrelated scoped jobs skipped. The
-remaining legacy Forum schema fixtures, including the shared SQLite/PG
-effects matrix, are not migrated by this step.
-
-### Forum reply publication ownership
-
-Split the previously schema-scoped publication target into two independent
-supervised PostgreSQL databases. The locked-topic case requires the exact
-TopicLocked domain error, proving no reply, body, counter or outbox side
-effect. The pending-reply case verifies the owner status at every
-approve/hide/reject/reapprove transition, counts public topic/category/user
-state and exactly one tenant-scoped first-publication event, and checks the
-same reply remains. Use the existing explicit read-only Taxonomy test
-provider with transactional parent projection; the actual native
-Taxonomy composition is separately tested by Distribution. Both cases
-use real Forum service and transactional Outbox; explicit disposable
-database admission and actual executed names are required in the same
-scoped CI. The manual runtime baseline selects these two ignored cases
-only for its explicit PostgreSQL profile, and requires the owner URL.
-Exact `ae9af74`
-[51699312636](https://github.com/RusTokRs/RusTok/actions/runs/51699312636)
-passed 23 actual cases including both publication scenarios; five unrelated
-scoped jobs skipped.
-
-### Forum posting-policy index proofs
-
-Move the approved-post partial index and exact author/create-window index
-proofs off the manual schema fixture into independently supervised physical
-template0 databases. Preserve both owner SQL mirrors and the exact index
-names and predicates. Force sequential scans off only in the proof's
-transaction with SET LOCAL, roll it back and verify the session setting is
-restored. The checks establish index eligibility and migration definitions,
-not live throughput or production optimizer choices. Explicit disposable
-admin URL required when selected. Update the source checks to enforce these
-invariants and validate the current shared migration bootstrap rather than
-its retired comment. Both proof targets run in the existing narrow
-Forum/Moderation job; runtime evidence pending.
+The final [PR #4943 Test utilities run 51644514569](https://github.com/RusTokRs/RusTok/actions/runs/51644514569)
+on `72fe62e3be53c82bf469806e22d836822e38541c` passed all eight jobs;
+its disposable PostgreSQL job ran eight actual fixture tests, the migration
+observer and the exact database-only Modules drain test. Subsequent merged
+PR #4944 [run 51654314665](https://github.com/RusTokRs/RusTok/actions/runs/51654314665)
+on `d3282d3` passed all eight jobs including the Content selector, the
+1/2/3-store group and the database-only drain after the stack correction.
+This is earlier-head evidence, not a linked Content server run. Native/TLS and
+server-owned runtime remain separate. The current direct-main source scan
+still identifies specialized migration role/template harnesses and an
+independent Outbox owner supervisor; do not change protected migration
+infrastructure or claim they are shared-supervisor adopters. PR #4945 owns
+the concurrent Forum/Moderation migration; do not duplicate those changes.
 
 ## Verification
 

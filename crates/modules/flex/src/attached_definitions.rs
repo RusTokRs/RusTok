@@ -17,7 +17,10 @@ use uuid::Uuid;
 
 use rustok_core::{
     events::TransactionalEventWriter,
-    field_schema::{CustomFieldsSchema, FlexError},
+    field_schema::{
+        CustomFieldsSchema, FlexError, StoredFieldValueVerification,
+        definition_evolution_requires_value_verification,
+    },
 };
 use rustok_events::EventEnvelope;
 
@@ -142,6 +145,7 @@ pub struct GenericAttachedFieldDefinitionService {
     entity_type: &'static str,
     events: Arc<dyn TransactionalEventWriter>,
     write_admission: Arc<dyn FieldDefinitionWriteAdmission>,
+    flex_owned_values: bool,
 }
 
 impl GenericAttachedFieldDefinitionService {
@@ -154,7 +158,18 @@ impl GenericAttachedFieldDefinitionService {
             entity_type,
             events,
             write_admission: Arc::new(DetachedFieldDefinitionWriteAdmission),
+            flex_owned_values: false,
         }
+    }
+
+    /// A selected declaration, never a client-provided storage choice.
+    pub fn for_declared_donor(
+        descriptor: &flex_ports::FlexDonorDescriptor,
+        events: Arc<dyn TransactionalEventWriter>,
+    ) -> Self {
+        let mut service = Self::new(descriptor.entity_type, events);
+        service.flex_owned_values = descriptor.storage == flex_ports::FlexDonorStorage::FlexValues;
+        service
     }
 
     pub fn with_write_admission(
@@ -221,15 +236,17 @@ impl FieldDefinitionService for GenericAttachedFieldDefinitionService {
         db: &DatabaseConnection,
         tenant_id: Uuid,
     ) -> Result<Vec<FieldDefinitionView>, FlexError> {
-        Entity::find()
+        let rows = Entity::find()
             .filter(Column::TenantId.eq(tenant_id))
             .filter(Column::EntityType.eq(self.entity_type))
             .order_by_asc(Column::Position)
             .order_by_asc(Column::FieldKey)
+            .limit((crate::registry::MAX_TOTAL_ATTACHED_FIELDS + 1) as u64)
             .all(db)
             .await
-            .map_err(database_error)
-            .map(|rows| rows.iter().map(FieldDefinitionView::from_source).collect())
+            .map_err(database_error)?;
+        crate::registry::validate_field_definition_total_read(self.entity_type, rows.len())?;
+        Ok(rows.iter().map(FieldDefinitionView::from_source).collect())
     }
 
     async fn list_active(
@@ -269,7 +286,8 @@ impl FieldDefinitionService for GenericAttachedFieldDefinitionService {
         let query = Entity::find()
             .filter(Column::TenantId.eq(tenant_id))
             .filter(Column::EntityType.eq(self.entity_type))
-            .order_by_asc(Column::Id);
+            .order_by_asc(Column::Id)
+            .limit((crate::registry::MAX_TOTAL_ATTACHED_FIELDS + 1) as u64);
         let definitions = match db.get_database_backend() {
             sea_orm::DatabaseBackend::Postgres | sea_orm::DatabaseBackend::MySql => {
                 query.lock_exclusive().all(&txn).await
@@ -277,6 +295,7 @@ impl FieldDefinitionService for GenericAttachedFieldDefinitionService {
             _ => query.all(&txn).await,
         }
         .map_err(database_error)?;
+        crate::registry::validate_field_definition_total_read(self.entity_type, definitions.len())?;
         let existing_ids = definitions
             .iter()
             .map(|definition| definition.id)
@@ -310,7 +329,7 @@ impl FieldDefinitionService for GenericAttachedFieldDefinitionService {
         actor_id: Option<Uuid>,
         input: CreateFieldDefinitionCommand,
     ) -> Result<(FieldDefinitionView, EventEnvelope), FlexError> {
-        crate::registry::validate_field_definition_key(&input.field_key)?;
+        crate::registry::validate_attached_definition_create(&input)?;
         let txn = self
             .write_admission
             .begin(db, tenant_id, self.entity_type)
@@ -339,6 +358,17 @@ impl FieldDefinitionService for GenericAttachedFieldDefinitionService {
             MAX_GENERIC_ATTACHED_FIELDS_PER_TENANT,
         )?;
 
+        let total_count = Entity::find()
+            .filter(Column::TenantId.eq(tenant_id))
+            .filter(Column::EntityType.eq(self.entity_type))
+            .count(&txn)
+            .await
+            .map_err(database_error)?;
+        crate::registry::validate_field_definition_capacity(
+            self.entity_type,
+            total_count,
+            crate::registry::MAX_TOTAL_ATTACHED_FIELDS,
+        )?;
         let field_type = field_definition_type_name(input.field_type);
         let now = Utc::now().fixed_offset();
         let field_key = input.field_key.clone();
@@ -408,6 +438,20 @@ impl FieldDefinitionService for GenericAttachedFieldDefinitionService {
             .find_scoped_for_update(&txn, tenant_id, id)
             .await?
             .ok_or(FlexError::NotFound(id))?;
+        if input.verify_existing_values {
+            if !self.flex_owned_values {
+                return Err(FlexError::InvalidFieldKey(
+                    "selected owner has no complete stored-value verification provider".into(),
+                ));
+            }
+            let (before, after) =
+                crate::registry::attached_definition_update_candidate(&row, &input)?;
+            // Refuse identity/scope/required changes even when the stored rows pass.
+            definition_evolution_requires_value_verification(&before, &after)?;
+            verify_flex_owned_values(&txn, tenant_id, self.entity_type, after).await?;
+        } else {
+            crate::registry::validate_attached_definition_update(&row, &input)?;
+        }
         if input.is_active == Some(true) && !row.is_active {
             let count = Entity::find()
                 .filter(Column::TenantId.eq(tenant_id))
@@ -486,6 +530,69 @@ impl FieldDefinitionService for GenericAttachedFieldDefinitionService {
         txn.commit().await.map_err(database_error)?;
         Ok(event)
     }
+}
+
+/// Read all exact shared and localized storage while the definition generation
+/// fence is held. No guesses about missing donor entities and no value rewrites.
+async fn verify_flex_owned_values(
+    txn: &sea_orm::DatabaseTransaction,
+    tenant_id: Uuid,
+    entity_type: &str,
+    candidate: rustok_core::field_schema::FieldDefinition,
+) -> Result<(), FlexError> {
+    let field_key = candidate.field_key.clone();
+    let mut verification = StoredFieldValueVerification::new(vec![candidate])?;
+    use crate::attached as localized;
+    use crate::attached_storage as shared;
+    let page_size = StoredFieldValueVerification::PAGE_SIZE;
+    // A donor may hard-delete its values without the schema fence (cleanup
+    // must never invert the owner/schema lock order). Inserts and updates are
+    // fenced. Keyset pagination is essential: an OFFSET can skip a surviving
+    // invalid row if another transaction deletes an earlier row.
+    let mut after = None;
+    loop {
+        let mut query = shared::Entity::find()
+            .filter(shared::Column::TenantId.eq(tenant_id))
+            .filter(shared::Column::EntityType.eq(entity_type))
+            .order_by_asc(shared::Column::Id)
+            .limit(page_size);
+        if let Some(id) = after {
+            query = query.filter(shared::Column::Id.gt(id));
+        }
+        let rows = query.all(txn).await.map_err(database_error)?;
+        if rows.is_empty() {
+            break;
+        }
+        for row in rows {
+            after = Some(row.id);
+            verification.observe(&row.data, false)?;
+        }
+    }
+    // Read all locales, even disabled and archived values, and verify wrong
+    // storage scope too. The field key and tenant/donor scope are bound.
+    let mut after = None;
+    loop {
+        let mut query = localized::Entity::find()
+            .filter(localized::Column::TenantId.eq(tenant_id))
+            .filter(localized::Column::EntityType.eq(entity_type))
+            .filter(localized::Column::FieldKey.eq(field_key.as_str()))
+            .order_by_asc(localized::Column::Id)
+            .limit(page_size);
+        if let Some(id) = after {
+            query = query.filter(localized::Column::Id.gt(id));
+        }
+        let rows = query.all(txn).await.map_err(database_error)?;
+        if rows.is_empty() {
+            break;
+        }
+        for row in rows {
+            after = Some(row.id);
+            let data =
+                serde_json::Value::Object([(field_key.clone(), row.value)].into_iter().collect());
+            verification.observe(&data, true)?;
+        }
+    }
+    Ok(())
 }
 
 /// Resolve the active definitions for a donor without constructing a writer.

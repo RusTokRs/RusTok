@@ -7,36 +7,56 @@ use serde_json::Value;
 use std::{collections::BTreeMap, sync::Arc};
 use uuid::Uuid;
 
-pub const TAXONOMY_CATEGORY_ENTITY_TYPE: &str = "taxonomy.category";
-
+/// A persisted entity key is opaque to Flex. The selected owner declares it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum FlexGenericDonor {
-    TaxonomyCategory,
-    Registered(String),
-}
-impl FlexGenericDonor {
+#[serde(transparent)]
+pub struct FlexDonorId(pub String);
+impl FlexDonorId {
     pub fn entity_type(&self) -> &str {
-        match self {
-            Self::TaxonomyCategory => TAXONOMY_CATEGORY_ENTITY_TYPE,
-            Self::Registered(entity_type) => entity_type,
-        }
+        &self.0
     }
 }
 
-/// Pure module contribution, collected from the selected native module's registration
-/// hook. The registry is not constructed from request data or persisted field rows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct FlexGenericDonorDescriptor {
+pub enum FlexDonorStorage {
+    /// The owner has its own shared field values and historical definitions.
+    OwnerValues,
+    /// The owner supplies both its definition adapter and all value storage.
+    OwnerLocal,
+    /// The owner owns the aggregate; Flex owns shared and localized values.
+    FlexValues,
+    /// Flex provides definitions; the owner stores the annotation values.
+    OwnerAnnotations,
+}
+
+/// Pure contribution from the selected owner, not a list of platform modules.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FlexVersionedSchemaDeclaration {
+    pub definitions_table: &'static str,
+    pub revisions_table: &'static str,
+}
+pub fn valid_schema_table_identifier(value: &str) -> bool {
+    value.len() <= 63
+        && value.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FlexDonorDescriptor {
     pub owner: &'static str,
     pub entity_type: &'static str,
-    pub resource: Resource,
+    /// Some requires the owner's resource in addition to capability RBAC.
+    /// None is the explicit capability-only administration policy.
+    pub resource: Option<Resource>,
+    pub storage: FlexDonorStorage,
+    pub versioned: Option<FlexVersionedSchemaDeclaration>,
 }
 
 #[derive(Clone, Debug, Default)]
-pub struct FlexGenericDonors(BTreeMap<&'static str, FlexGenericDonorDescriptor>);
+pub struct FlexDonorRegistry(BTreeMap<&'static str, FlexDonorDescriptor>);
 
-/// New attached donors use exactly two canonical identifier segments. Historical
-/// owners retain their existing identities and cannot be registered by newcomers.
+pub const MAX_FLEX_ENTITY_TYPE_BYTES: usize = 64;
 pub fn valid_registered_donor(entity_type: &str) -> bool {
     let segment = |value: &str| {
         value.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
@@ -44,67 +64,97 @@ pub fn valid_registered_donor(entity_type: &str) -> bool {
                 .bytes()
                 .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
     };
-    entity_type.len() <= 64
-        && entity_type
-            .split_once('.')
-            .is_some_and(|(owner, entity)| segment(owner) && segment(entity))
-        && !matches!(
-            entity_type,
-            TAXONOMY_CATEGORY_ENTITY_TYPE | crate::ACCOUNTING_DOCUMENT_ENTITY_TYPE
-        )
+    !entity_type.is_empty()
+        && entity_type.len() <= MAX_FLEX_ENTITY_TYPE_BYTES
+        && entity_type.split('.').all(segment)
 }
 
-impl FlexGenericDonors {
+impl FlexDonorRegistry {
+    /// New modules register a namespaced Flex-owned entity.
     pub fn register(
         &mut self,
         owner: &'static str,
         entity_type: &'static str,
         resource: Resource,
     ) -> Result<(), PortError> {
-        if !valid_registered_donor(entity_type)
-            || entity_type.split_once('.').map(|(prefix, _)| prefix) != Some(owner)
-            || self.0.contains_key(entity_type)
+        if entity_type.split_once('.').map(|(prefix, _)| prefix) != Some(owner) {
+            return Err(PortError::validation(
+                "flex.donor_registration_invalid",
+                "New donor requires its owner namespace",
+            ));
+        }
+        self.declare(FlexDonorDescriptor {
+            owner,
+            entity_type,
+            resource: Some(resource),
+            storage: FlexDonorStorage::FlexValues,
+            versioned: None,
+        })
+    }
+    /// Historical unqualified identities retain their persisted spelling.
+    /// Only a trusted selected module hook/composition may supply descriptors.
+    pub fn declare(&mut self, descriptor: FlexDonorDescriptor) -> Result<(), PortError> {
+        if !valid_registered_donor(descriptor.entity_type)
+            || !rustok_api::is_valid_module_slug(descriptor.owner)
+            || descriptor
+                .entity_type
+                .split_once('.')
+                .is_some_and(|(prefix, _)| prefix != descriptor.owner)
+            || descriptor.versioned.is_some_and(|binding| {
+                !valid_schema_table_identifier(binding.definitions_table)
+                    || !valid_schema_table_identifier(binding.revisions_table)
+                    || binding.definitions_table == binding.revisions_table
+            })
+            || self.0.contains_key(descriptor.entity_type)
         {
             return Err(PortError::validation(
                 "flex.donor_registration_invalid",
                 "Invalid or duplicate Flex donor registration",
             ));
         }
-        self.0.insert(
-            entity_type,
-            FlexGenericDonorDescriptor {
-                owner,
-                entity_type,
-                resource,
-            },
-        );
+        self.0.insert(descriptor.entity_type, descriptor);
         Ok(())
     }
-    pub fn get(&self, entity_type: &str) -> Option<FlexGenericDonorDescriptor> {
+    /// Explicit library binding for a caller-owned storage profile (for
+    /// detached hosts and isolated contract fixtures).
+    pub fn owner_values(
+        bindings: impl IntoIterator<Item = (&'static str, &'static str)>,
+    ) -> Result<Self, PortError> {
+        let mut donors = Self::default();
+        for (owner, entity_type) in bindings {
+            donors.declare(FlexDonorDescriptor {
+                owner,
+                entity_type,
+                resource: None,
+                storage: FlexDonorStorage::OwnerValues,
+                versioned: None,
+            })?;
+        }
+        Ok(donors)
+    }
+    pub fn get(&self, entity_type: &str) -> Option<FlexDonorDescriptor> {
         self.0.get(entity_type).copied()
     }
-    pub fn iter(&self) -> impl Iterator<Item = FlexGenericDonorDescriptor> + '_ {
+    pub fn iter(&self) -> impl Iterator<Item = FlexDonorDescriptor> + '_ {
         self.0.values().copied()
     }
-    pub fn admits(&self, donor: &FlexGenericDonor) -> bool {
-        match donor {
-            FlexGenericDonor::TaxonomyCategory => true,
-            FlexGenericDonor::Registered(entity_type) => self.0.contains_key(entity_type.as_str()),
-        }
+    pub fn admits(&self, donor: &FlexDonorId) -> bool {
+        self.get(donor.entity_type())
+            .is_some_and(|d| d.storage == FlexDonorStorage::FlexValues)
     }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FlexGenericScope {
     pub tenant_id: Uuid,
-    pub donor: FlexGenericDonor,
+    pub donor: FlexDonorId,
     pub entity_id: Uuid,
 }
 impl FlexGenericScope {
     pub fn validate(&self) -> Result<(), PortError> {
         if self.tenant_id.is_nil()
             || self.entity_id.is_nil()
-            || matches!(&self.donor, FlexGenericDonor::Registered(name) if !valid_registered_donor(name))
+            || !valid_registered_donor(self.donor.entity_type())
         {
             return Err(PortError::validation(
                 "flex.generic_scope_invalid",
@@ -127,7 +177,7 @@ fn invalid_proof() -> PortError {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FlexGenericSchemaFence {
     pub tenant_id: Uuid,
-    pub donor: FlexGenericDonor,
+    pub donor: FlexDonorId,
     pub generation: i64,
 }
 impl FlexGenericSchemaFence {
@@ -257,14 +307,14 @@ mod registration_tests {
     use super::*;
     #[test]
     fn registration_is_explicit_namespaced_and_unique() {
-        let mut donors = FlexGenericDonors::default();
-        assert!(!donors.admits(&FlexGenericDonor::Registered("case.record".into())));
+        let mut donors = FlexDonorRegistry::default();
+        assert!(!donors.admits(&FlexDonorId("case.record".into())));
         assert!(
             donors
                 .register("case", "case.record", Resource::Posts)
                 .is_ok()
         );
-        assert!(donors.admits(&FlexGenericDonor::Registered("case.record".into())));
+        assert!(donors.admits(&FlexDonorId("case.record".into())));
         assert!(
             donors
                 .register("other", "case.record", Resource::Posts)
@@ -277,24 +327,22 @@ mod registration_tests {
         );
         assert!(
             donors
-                .register("taxonomy", TAXONOMY_CATEGORY_ENTITY_TYPE, Resource::Posts)
+                .register("case", "case.bad-name", Resource::Posts)
                 .is_err()
         );
         assert!(
             donors
-                .register(
-                    "accounting",
-                    crate::ACCOUNTING_DOCUMENT_ENTITY_TYPE,
-                    Resource::Posts
-                )
-                .is_err()
+                .declare(FlexDonorDescriptor {
+                    owner: "legacy",
+                    entity_type: "record",
+                    resource: None,
+                    storage: FlexDonorStorage::OwnerValues,
+                    versioned: None,
+                })
+                .is_ok()
         );
-        assert!(
-            donors
-                .register("case", "case.bad.name", Resource::Posts)
-                .is_err()
-        );
-        assert_eq!(donors.iter().count(), 1);
+        assert!(!donors.admits(&FlexDonorId("record".into())));
+        assert_eq!(donors.iter().count(), 2);
     }
 }
 
@@ -304,7 +352,7 @@ mod registration_tests {
 pub struct FlexGenericDonorTransaction<T> {
     pub transaction: T,
     pub tenant_id: Uuid,
-    pub donor: FlexGenericDonor,
+    pub donor: FlexDonorId,
     pub locale: String,
     pub fallback_locale: String,
 }

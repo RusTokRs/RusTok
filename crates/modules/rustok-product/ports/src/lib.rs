@@ -59,3 +59,6 @@ pub use types::*;
 pub use variant_identity::*;
 pub use variant_publication::*;
 pub use variant_replay::*;
+
+/// Stable key of the owner entity exposed to extension capabilities.
+pub const PRODUCT_ENTITY_TYPE: &str = "product";

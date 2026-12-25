@@ -17,10 +17,7 @@ pub use attached_values_port::{
     in_process_attached_values_read_port, in_process_attached_values_transaction_port,
 };
 #[cfg(feature = "attached")]
-pub use generic_attached_port::{
-    in_process_generic_attached_values_transaction_port,
-    in_process_registered_generic_attached_values_transaction_port,
-};
+pub use generic_attached_port::in_process_registered_generic_attached_values_transaction_port;
 #[cfg(feature = "attached")]
 pub mod attached_definitions;
 #[cfg(feature = "attached")]
@@ -62,8 +59,6 @@ pub mod orchestration;
 #[cfg(feature = "attached")]
 pub mod parsing;
 #[cfg(feature = "attached")]
-mod product_schema_read;
-#[cfg(feature = "attached")]
 pub mod registry;
 #[cfg(feature = "server")]
 pub mod rest;
@@ -93,6 +88,8 @@ pub mod standalone_translation_policy_target;
 pub mod standalone_translation_progress_target;
 #[cfg(feature = "server")]
 pub mod standalone_translation_target;
+#[cfg(feature = "attached")]
+mod versioned_schema_read;
 
 #[cfg(feature = "attached")]
 pub use attached_field_read::FlexAttachedFieldReadService;
@@ -104,11 +101,11 @@ pub use flex_ports::{
 #[cfg(feature = "server")]
 pub use module::FlexModule;
 #[cfg(feature = "attached")]
-pub use product_schema_read::FlexProductSchemaReadService;
-#[cfg(feature = "attached")]
 pub use rustok_api::impl_field_definition_source;
 #[cfg(feature = "attached")]
 pub use schema_transaction::in_process_generic_schema_transaction_port;
+#[cfg(feature = "attached")]
+pub use versioned_schema_read::{FlexVersionedSchemaReadService, FlexVersionedSchemaTables};
 
 #[cfg(feature = "attached")]
 pub use attached::{
@@ -181,9 +178,7 @@ pub use attached_translation_storage::{
 pub use attached_translation_target::FlexAttachedTranslationTargetProvider;
 #[cfg(feature = "attached")]
 pub use entity_type::{
-    ACCOUNTING_DOCUMENT_ENTITY_TYPE, MAX_FLEX_ENTITY_TYPE_BYTES, ORDER_ENTITY_TYPE,
-    PRODUCT_ENTITY_TYPE, TAXONOMY_CATEGORY_ENTITY_TYPE, TOPIC_ENTITY_TYPE, USER_ENTITY_TYPE,
-    is_valid_flex_entity_type, normalize_flex_entity_type,
+    MAX_FLEX_ENTITY_TYPE_BYTES, is_valid_flex_entity_type, normalize_flex_entity_type,
 };
 #[cfg(feature = "attached")]
 pub use errors::{FlexMappedError, FlexMappedErrorKind, map_flex_error};

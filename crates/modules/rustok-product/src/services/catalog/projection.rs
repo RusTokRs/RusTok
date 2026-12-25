@@ -31,7 +31,7 @@ async fn catalog_flex_schema(
     context: &PortContext,
     tenant_id: Uuid,
 ) -> CommerceResult<CustomFieldsSchema> {
-    let donor = flex_ports::PRODUCT_ENTITY_TYPE;
+    let donor = rustok_product_ports::PRODUCT_ENTITY_TYPE;
     let snapshot = port
         .read_attached_schema(context.clone(), donor)
         .await

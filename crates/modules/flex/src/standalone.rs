@@ -11,8 +11,8 @@ use std::collections::HashSet;
 use uuid::Uuid;
 
 use rustok_core::field_schema::{
-    CustomFieldsSchema, FieldDefinition, FieldType, FlexError, is_valid_field_key,
-    is_valid_locale_key,
+    CustomFieldsSchema, FieldDefinition, FlexError, is_valid_field_key, validate_definition_shape,
+    validate_value_payload,
 };
 use rustok_events::EventEnvelope;
 
@@ -95,6 +95,7 @@ pub struct UpdateFlexSchemaCommand {
     pub fields_config: Option<Vec<FieldDefinition>>,
     pub settings: Option<JsonValue>,
     pub is_active: Option<bool>,
+    pub verify_existing_values: bool,
 }
 
 /// Transport-agnostic command for creating a standalone entry.
@@ -160,6 +161,12 @@ pub fn validate_create_entry_command(input: &CreateFlexEntryCommand) -> Result<(
 
 /// Validate standalone schema patch command before handing it to adapter/service layer.
 pub fn validate_update_schema_command(input: &UpdateFlexSchemaCommand) -> Result<(), FlexError> {
+    if input.verify_existing_values && input.fields_config.is_none() {
+        return Err(FlexError::InvalidFieldKey(
+            "stored-value verification requires fields_config".into(),
+        ));
+    }
+
     if let Some(name) = &input.name {
         validate_schema_name(name)?;
     }
@@ -190,15 +197,7 @@ pub fn normalize_and_validate_standalone_entry(
     schema: &CustomFieldsSchema,
     mut data: JsonValue,
 ) -> Result<JsonValue, FlexError> {
-    if data.is_null() {
-        data = JsonValue::Object(Map::new());
-    }
-
-    if !data.is_object() {
-        return Err(FlexError::InvalidFieldKey(
-            "entry data must be a JSON object".to_string(),
-        ));
-    }
+    validate_entry_payload(&data)?;
 
     schema.apply_defaults(&mut data);
     schema.strip_unknown(&mut data);
@@ -209,6 +208,15 @@ pub fn normalize_and_validate_standalone_entry(
     }
 
     Ok(data)
+}
+
+/// Explicit entry patches cannot overwrite an archived field. Its existing
+/// value is retained by the ordinary merge and storage partition.
+pub fn validate_standalone_entry_patch(
+    schema: &CustomFieldsSchema,
+    patch: &JsonValue,
+) -> Result<(), FlexError> {
+    rustok_core::field_schema::attached_values::validate_explicit_field_patch(schema, patch)
 }
 
 /// Split a standalone entry payload into shared and localized maps.
@@ -273,12 +281,73 @@ pub fn parse_standalone_fields_config(
     })
 }
 
+/// Prevent a schema replacement from reinterpreting or dropping existing entries.
+pub fn validate_standalone_schema_evolution(
+    before: &[FieldDefinition],
+    after: &[FieldDefinition],
+    has_entries: bool,
+) -> Result<(), FlexError> {
+    plan_standalone_schema_evolution(before, after, has_entries, false).map(|_| ())
+}
+
+/// Return the complete set of candidate definitions requiring a stored-value proof.
+/// Only the owner may use this result after scanning all exact rows under its fence.
+pub fn plan_standalone_schema_evolution(
+    before: &[FieldDefinition],
+    after: &[FieldDefinition],
+    has_entries: bool,
+    verify_existing_values: bool,
+) -> Result<Vec<FieldDefinition>, FlexError> {
+    validate_definition_keys(after)?;
+    let mut verification = Vec::new();
+    if !has_entries {
+        return Ok(verification);
+    }
+    for previous in before {
+        let candidate = after
+            .iter()
+            .find(|field| field.field_key == previous.field_key)
+            .ok_or_else(|| {
+                FlexError::InvalidFieldKey(format!(
+                    "field '{}' must be deactivated, not removed from fields_config",
+                    previous.field_key
+                ))
+            })?;
+        if verify_existing_values {
+            if rustok_core::field_schema::definition_evolution_requires_value_verification(
+                previous, candidate,
+            )? {
+                verification.push(candidate.clone());
+            }
+        } else {
+            rustok_core::field_schema::validate_definition_evolution(previous, candidate)?;
+        }
+    }
+    for new in after
+        .iter()
+        .filter(|field| !before.iter().any(|old| old.field_key == field.field_key))
+    {
+        if new.is_active
+            && new.is_required
+            && new.default_value.as_ref().is_none_or(JsonValue::is_null)
+        {
+            return Err(FlexError::InvalidFieldKey(format!(
+                "new required field '{}' needs a valid default for existing entries",
+                new.field_key
+            )));
+        }
+    }
+    Ok(verification)
+}
+
 pub fn build_standalone_custom_fields_schema(
     fields_config: JsonValue,
 ) -> Result<CustomFieldsSchema, FlexError> {
-    Ok(CustomFieldsSchema::new(parse_standalone_fields_config(
-        fields_config,
-    )?))
+    let definitions = parse_standalone_fields_config(fields_config)?;
+    validate_definition_keys(&definitions).map_err(|error| {
+        FlexError::Database(format!("invalid persisted standalone schema: {error}"))
+    })?;
+    Ok(CustomFieldsSchema::new(definitions))
 }
 
 pub fn serialize_standalone_fields_config(
@@ -292,9 +361,10 @@ pub fn serialize_standalone_fields_config(
 }
 
 pub fn standalone_localized_field_keys(schema: &CustomFieldsSchema) -> HashSet<String> {
+    // Archived localized values stay in their exact locale on subsequent entry writes.
     schema
-        .active_definitions()
-        .into_iter()
+        .definitions()
+        .iter()
         .filter(|definition| definition.is_localized)
         .map(|definition| definition.field_key.clone())
         .collect()
@@ -321,24 +391,50 @@ pub fn standalone_schema_view_from_source(
     })
 }
 
+/// A live projection is distinct from retained storage. Inactive and unknown
+/// values remain in their original owner rows, but cannot leak through an
+/// entry response or shadow an active value in the other storage scope.
+fn project_active_standalone_entry_data(
+    schema: &CustomFieldsSchema,
+    shared_source: &JsonValue,
+    localized_source: Option<&JsonValue>,
+) -> Result<Map<String, JsonValue>, FlexError> {
+    let malformed = || FlexError::Database("invalid stored standalone entry payload".into());
+    let shared = shared_source.as_object().ok_or_else(malformed)?;
+    let localized = localized_source
+        .map(|value| value.as_object().ok_or_else(malformed))
+        .transpose()?;
+    let mut projected = Map::new();
+    for def in schema.active_definitions() {
+        let values = if def.is_localized {
+            localized
+        } else {
+            Some(shared)
+        };
+        if let Some(value) = values.and_then(|values| values.get(&def.field_key)) {
+            projected.insert(def.field_key.clone(), value.clone());
+        }
+    }
+    Ok(projected)
+}
+
 pub fn standalone_entry_view_from_source(
     source: &impl StandaloneEntryViewSource,
     localized_data: Option<&JsonValue>,
-    localized_keys: &HashSet<String>,
-) -> FlexEntryView {
-    let shared_data =
-        effective_standalone_entry_data(source.data_json(), localized_data, localized_keys);
+    schema: &CustomFieldsSchema,
+) -> Result<FlexEntryView, FlexError> {
+    let data = project_active_standalone_entry_data(schema, source.data_json(), localized_data)?;
 
-    FlexEntryView {
+    Ok(FlexEntryView {
         id: source.entry_id(),
         schema_id: source.schema_id(),
         entity_type: source.entity_type().map(str::to_string),
         entity_id: source.entity_id(),
-        data: JsonValue::Object(shared_data),
+        data: JsonValue::Object(data),
         status: source.status().to_string(),
         created_at: source.created_at_rfc3339(),
         updated_at: source.updated_at_rfc3339(),
-    }
+    })
 }
 
 /// Orchestrates schema listing through standalone service.
@@ -600,204 +696,6 @@ fn object_map(value: Option<&JsonValue>) -> Map<String, JsonValue> {
         .unwrap_or_default()
 }
 
-fn validate_definition_shape(definition: &FieldDefinition) -> Result<(), FlexError> {
-    validate_localized_text_map(&definition.field_key, "labels", &definition.label, true)?;
-
-    if let Some(description) = &definition.description {
-        validate_localized_text_map(&definition.field_key, "descriptions", description, false)?;
-    }
-
-    if let Some(validation) = &definition.validation {
-        if let Some(error_message) = &validation.error_message {
-            validate_localized_text_map(
-                &definition.field_key,
-                "validation error messages",
-                error_message,
-                false,
-            )?;
-        }
-
-        validate_numeric_rule_shape(definition, validation)?;
-
-        if let (Some(min), Some(max)) = (validation.min, validation.max)
-            && min > max
-        {
-            return Err(FlexError::InvalidFieldKey(format!(
-                "field '{}' validation min must not exceed max",
-                definition.field_key
-            )));
-        }
-
-        if let Some(pattern) = &validation.pattern {
-            if pattern.trim().is_empty() {
-                return Err(FlexError::InvalidFieldKey(format!(
-                    "field '{}' pattern validation must not be empty",
-                    definition.field_key
-                )));
-            }
-
-            if !definition.field_type.supports_pattern() {
-                return Err(FlexError::InvalidFieldKey(format!(
-                    "field '{}' type does not support pattern validation",
-                    definition.field_key
-                )));
-            }
-
-            if let Err(error) = regex::Regex::new(pattern) {
-                return Err(FlexError::InvalidFieldKey(format!(
-                    "field '{}' pattern validation is not a valid regular expression: {}",
-                    definition.field_key, error
-                )));
-            }
-        }
-
-        if definition.field_type.requires_options() {
-            let options = validation
-                .options
-                .as_ref()
-                .filter(|options| !options.is_empty());
-            let Some(options) = options else {
-                return Err(FlexError::InvalidFieldKey(format!(
-                    "field '{}' type requires non-empty select options",
-                    definition.field_key
-                )));
-            };
-
-            let mut option_values = std::collections::HashSet::new();
-            for option in options {
-                validate_identifier(&option.value, "select option value in fields_config", 128)?;
-
-                if !option_values.insert(option.value.as_str()) {
-                    return Err(FlexError::InvalidFieldKey(format!(
-                        "field '{}' select option values must be unique",
-                        definition.field_key
-                    )));
-                }
-
-                validate_localized_text_map(
-                    &definition.field_key,
-                    "select option labels",
-                    &option.label,
-                    true,
-                )?;
-            }
-        } else if validation.options.is_some() {
-            return Err(FlexError::InvalidFieldKey(format!(
-                "field '{}' type does not support select options",
-                definition.field_key
-            )));
-        }
-    } else if definition.field_type.requires_options() {
-        return Err(FlexError::InvalidFieldKey(format!(
-            "field '{}' type requires select options",
-            definition.field_key
-        )));
-    }
-
-    if let Some(default_value) = &definition.default_value {
-        let schema = CustomFieldsSchema::new(vec![definition.clone()]);
-        let metadata = serde_json::json!({ definition.field_key.clone(): default_value.clone() });
-        if let Some(error) = schema.validate(&metadata).into_iter().next() {
-            return Err(FlexError::InvalidFieldKey(format!(
-                "field '{}' default value is invalid: {}",
-                definition.field_key, error.message
-            )));
-        }
-    }
-
-    Ok(())
-}
-
-/// Validate localized text maps (e.g. labels, descriptions, error messages).
-///
-/// Both mandatory maps (`require_non_empty_map = true`) and optional maps that were explicitly
-/// provided as `Some(map)` (`require_non_empty_map = false`) must not be empty, but they produce
-/// distinct error messages for clearer client feedback.
-fn validate_localized_text_map(
-    field_key: &str,
-    label: &str,
-    values: &std::collections::HashMap<String, String>,
-    require_non_empty_map: bool,
-) -> Result<(), FlexError> {
-    if values.is_empty() {
-        if require_non_empty_map {
-            return Err(FlexError::InvalidFieldKey(format!(
-                "field '{field_key}' must have at least one localized {label}"
-            )));
-        } else {
-            return Err(FlexError::InvalidFieldKey(format!(
-                "field '{field_key}' {label} must not be an empty localized map"
-            )));
-        }
-    }
-
-    for (locale, value) in values {
-        if !is_valid_locale_key(locale) || value.trim().is_empty() {
-            return Err(FlexError::InvalidFieldKey(format!(
-                "field '{field_key}' {label} must have normalized locale keys and non-empty values"
-            )));
-        }
-    }
-
-    Ok(())
-}
-
-fn validate_numeric_rule_shape(
-    definition: &FieldDefinition,
-    validation: &rustok_core::field_schema::ValidationRule,
-) -> Result<(), FlexError> {
-    let has_min_max = validation.min.is_some() || validation.max.is_some();
-    if !has_min_max {
-        return Ok(());
-    }
-
-    if !matches!(
-        definition.field_type,
-        FieldType::Text
-            | FieldType::Textarea
-            | FieldType::Phone
-            | FieldType::Url
-            | FieldType::Email
-            | FieldType::Integer
-            | FieldType::Decimal
-            | FieldType::MultiSelect
-    ) {
-        return Err(FlexError::InvalidFieldKey(format!(
-            "field '{}' type does not support min/max validation",
-            definition.field_key
-        )));
-    }
-
-    for (name, value) in [("min", validation.min), ("max", validation.max)] {
-        if let Some(value) = value {
-            if !value.is_finite() {
-                return Err(FlexError::InvalidFieldKey(format!(
-                    "field '{}' validation {name} must be finite",
-                    definition.field_key
-                )));
-            }
-
-            if matches!(
-                definition.field_type,
-                FieldType::Text
-                    | FieldType::Textarea
-                    | FieldType::Phone
-                    | FieldType::Url
-                    | FieldType::Email
-                    | FieldType::MultiSelect
-            ) && value < 0.0
-            {
-                return Err(FlexError::InvalidFieldKey(format!(
-                    "field '{}' validation {name} must not be negative",
-                    definition.field_key
-                )));
-            }
-        }
-    }
-
-    Ok(())
-}
-
 fn validate_json_object(value: Option<&JsonValue>, label: &str) -> Result<(), FlexError> {
     if value.is_some_and(|value| !value.is_object()) {
         return Err(FlexError::InvalidFieldKey(format!(
@@ -805,6 +703,9 @@ fn validate_json_object(value: Option<&JsonValue>, label: &str) -> Result<(), Fl
         )));
     }
 
+    if let Some(value) = value {
+        validate_value_payload(value).map_err(|error| FlexError::ValidationFailed(vec![error]))?;
+    }
     Ok(())
 }
 
@@ -815,7 +716,7 @@ fn validate_entry_payload(data: &JsonValue) -> Result<(), FlexError> {
         ));
     }
 
-    Ok(())
+    validate_value_payload(data).map_err(|error| FlexError::ValidationFailed(vec![error]))
 }
 
 fn validate_status(status: Option<&str>) -> Result<(), FlexError> {
@@ -1068,6 +969,78 @@ mod tests {
             position: 0,
             is_active: true,
         }
+    }
+
+    #[test]
+    fn checked_standalone_evolution_returns_only_proof_eligible_candidates() {
+        let before = vec![sample_definition("title")];
+        let mut after = before.clone();
+        after[0].validation = Some(ValidationRule {
+            min: Some(4.0),
+            ..Default::default()
+        });
+        assert!(super::plan_standalone_schema_evolution(&before, &after, true, false).is_err());
+        let candidates =
+            super::plan_standalone_schema_evolution(&before, &after, true, true).unwrap();
+        assert_eq!(candidates.len(), 1);
+        after[0].is_localized = true;
+        assert!(super::plan_standalone_schema_evolution(&before, &after, true, true).is_err());
+    }
+
+    #[test]
+    fn live_standalone_projection_hides_archives_and_wrong_scope_values() {
+        let shared = sample_definition("shared");
+        let mut title = sample_definition("title");
+        title.is_localized = true;
+        let mut archived = sample_definition("archived");
+        archived.is_active = false;
+        let schema = CustomFieldsSchema::new(vec![shared, title, archived]);
+        let values = super::project_active_standalone_entry_data(
+            &schema,
+            &json!({"shared":"correct", "title":"inline legacy", "archived":"retained", "unknown":"orphan"}),
+            Some(&json!({"shared":"wrong scope", "title":"translated", "archived":"old locale"})),
+        ).unwrap();
+        assert_eq!(
+            json!(values),
+            json!({"shared":"correct","title":"translated"})
+        );
+        assert!(super::project_active_standalone_entry_data(&schema, &json!([]), None).is_err());
+    }
+
+    #[test]
+    fn standalone_evolution_allows_draft_redesign_but_preserves_existing_entries() {
+        let before = vec![sample_definition("title")];
+        assert!(super::validate_standalone_schema_evolution(&before, &[], false).is_ok());
+        assert!(super::validate_standalone_schema_evolution(&before, &[], true).is_err());
+        let mut after = before.clone();
+        after[0].is_localized = true;
+        assert!(super::validate_standalone_schema_evolution(&before, &after, true).is_err());
+        assert!(super::validate_standalone_schema_evolution(&before, &after, false).is_ok());
+        after = before.clone();
+        let mut required = required_definition("new_field", None);
+        required.position = 1;
+        after.push(required);
+        assert!(super::validate_standalone_schema_evolution(&before, &after, true).is_err());
+        after[1].default_value = Some(json!("default"));
+        assert!(super::validate_standalone_schema_evolution(&before, &after, true).is_ok());
+    }
+
+    #[test]
+    fn archived_standalone_localized_field_stays_in_locale_storage() {
+        let mut field = sample_definition("title");
+        field.is_localized = true;
+        field.is_active = false;
+        let schema = CustomFieldsSchema::new(vec![field]);
+        assert!(
+            super::validate_standalone_entry_patch(&schema, &json!({"title":"changed"})).is_err()
+        );
+        let keys = super::standalone_localized_field_keys(&schema);
+        let normalized =
+            super::normalize_and_validate_standalone_entry(&schema, json!({"title":"retained"}))
+                .unwrap();
+        let (shared, localized) = super::split_standalone_entry_data(&normalized, &keys);
+        assert!(shared.is_empty());
+        assert_eq!(localized.get("title"), Some(&json!("retained")));
     }
 
     #[test]

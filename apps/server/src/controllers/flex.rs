@@ -766,6 +766,7 @@ mod tests {
                 fields_config: None,
                 settings: Some(json!({"layout": "feature-grid"})),
                 is_active: Some(true),
+                verify_existing_values: None,
             }),
         )
         .await

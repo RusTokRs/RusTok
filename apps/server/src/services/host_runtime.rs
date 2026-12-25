@@ -109,9 +109,9 @@ pub fn initialize_host_runtime_context(ctx: &ServerRuntimeContext) -> Result<()>
         || registry.contains("forum")
     {
         let read = host.shared_get::<flex_ports::SharedFlexAttachedValuesReadPort<sea_orm::DatabaseConnection>>()
-                .unwrap_or_else(|| ctx.shared_get_or_insert_with(flex::in_process_attached_values_read_port));
+                .unwrap_or_else(|| ctx.shared_get_or_insert_with(|| flex::in_process_attached_values_read_port(host.shared_get::<flex_ports::FlexDonorRegistry>().unwrap_or_default())));
         let transaction = host.shared_get::<flex_ports::SharedFlexAttachedValuesTransactionPort<sea_orm::DatabaseTransaction>>()
-                .unwrap_or_else(|| ctx.shared_get_or_insert_with(flex::in_process_attached_values_transaction_port));
+                .unwrap_or_else(|| ctx.shared_get_or_insert_with(|| flex::in_process_attached_values_transaction_port(host.shared_get::<flex_ports::FlexDonorRegistry>().unwrap_or_default())));
         host.with_shared_value(read).with_shared_value(transaction)
     } else {
         host

@@ -137,6 +137,7 @@ impl FlexMutation {
                 validation,
                 position: input.position,
                 is_active: input.is_active,
+                verify_existing_values: input.verify_existing_values.unwrap_or(false),
             },
         )
         .await
@@ -441,6 +442,7 @@ impl FlexMutation {
                 fields_config: input.fields_config.map(parse_fields_config).transpose()?,
                 settings: input.settings,
                 is_active: input.is_active,
+                verify_existing_values: input.verify_existing_values.unwrap_or(false),
             },
         )
         .await

@@ -57,7 +57,16 @@ attached-value, cache, transport and admin schema-builder contracts. Module-loca
 not allowed merely because a donor needs a new field type or storage shape; reusable behavior belongs
 in Flex.
 
-Flex remains opt-in. A `metadata`/JSON column does not automatically make an entity a donor.
+Flex remains opt-in. The capability runtime and ports are independent of
+consumer modules: no fixed donor enum, owner-to-entity lookup, owner permission
+special case, or built-in versioned table binding. A selected module declares
+its persisted entity key, storage profile, any additional authorization and
+optional versioned projection. Existing unqualified identities remain valid
+only as explicit trusted declarations. Fields and owner lifecycle must work
+without a central Flex UI. Any consumer administration interface is a separate
+optional FFA concern.
+
+ A `metadata`/JSON column does not automatically make an entity a donor.
 For new native shared-storage donors, the optional --with-flex <Resource>
 scaffold profile contributes a bounded namespaced descriptor from its selected
 module registration, never from a client request or existing database row.
@@ -84,6 +93,27 @@ share the same semantics and must not justify duplicated runtime logic. The
 schema generation fence precedes definition row locks; the active-field
 capacity applies equally to creation and reactivation.
 
+**Stable runtime schema and value admission (2026-12-25).** Generic, historical
+and standalone Flex definitions MUST enforce the same portable shape and
+bounded resource policy in the common core before persistence. Schema replacement
+or edit MUST validate the merged definition under its mutation fence and MUST NOT
+reinterpret existing shared or localized values, narrow their admissible domain,
+or silently delete archived values. Incompatible remapping requires an explicit
+owner migration with evidence, not an ordinary definition update. Standalone
+draft schemas with no entries may be redesigned under the schema lock.
+An explicit checked edit may admit narrower value constraints only when the
+selected owner can verify every retained exact value under the same mutation
+fence, within bounded online work. No value rewrite or cross-owner query is
+implicit; immutable identities, storage scope and mandatory-value guarantees
+remain protected. Flex-owned attached storage and standalone entries implement
+the check; owner-local storage needs its own complete proof.
+Native storage mutations are transaction-only; an invalid replacement is never
+a clear. Verified scans use stable keysets when hard deletion can remove rows
+concurrently, and live reads MUST exclude inactive and wrong-scope values.
+Conflicting legacy scope copies require explicit repair rather than silent
+overwrite.
+The concrete admission bounds, compatibility policy and supported value semantics
+are owned by the [Flex guardrails](../crates/modules/flex/docs/README.md#5-guardrails).
 
 ### 3. Taxonomy Category opts in to Flex
 

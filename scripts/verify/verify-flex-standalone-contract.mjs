@@ -61,28 +61,68 @@ expectContains(
   "max relation depth guardrail for standalone Flex entries",
 );
 expectContains(
+  "crates/modules/flex/src/attached_definitions.rs",
+  "query.filter(shared::Column::Id.gt(id))",
+  "shared verification uses keyset cursor even when a concurrent cleanup removes earlier rows",
+);
+expectContains(
+  "crates/modules/flex/src/attached_definitions.rs",
+  "query.filter(localized::Column::Id.gt(id))",
+  "localized verification uses keyset cursor",
+);
+expectContains(
+  "crates/modules/flex/src/standalone.rs",
+  "for def in schema.active_definitions()",
+  "standalone live views do not expose retained archived data",
+);
+expectContains(
+  "crates/modules/flex/src/attached_storage.rs",
+  "db: &DatabaseTransaction",
+  "multi-step attached storage mutations use caller-owned transactions",
+);
+expectContains(
+  "crates/modules/flex/src/registry.rs",
+  "selected owner has no complete stored-value verification provider",
+  "owner-local definitions refuse unproven checked evolution",
+);
+expectContains(
+  "crates/modules/flex/src/attached_definitions.rs",
+  "verify_flex_owned_values(&txn, tenant_id, self.entity_type, after).await?",
+  "checked evolution scans the selected Flex-owned values inside the mutation transaction",
+);
+expectContains(
+  "apps/server/src/services/flex_standalone_service.rs",
+  "verify_standalone_existing_values(&txn, tenant_id, schema_id, verification).await?",
+  "standalone evolution proves exact storage under the locked schema",
+);
+expectContains(
+  "apps/server/src/services/flex_standalone_translation_owner.rs",
+  "SELECT id FROM flex_schemas WHERE tenant_id = $1 AND id = $2 FOR SHARE",
+  "translation writers acquire the shared schema fence before entry mutation",
+);
+expectContains(
   "crates/modules/flex/src/standalone.rs",
   "validate_definition_shape(def)?;",
   "field-definition shape validation before adapter writes",
 );
 expectContains(
-  "crates/modules/flex/src/standalone.rs",
-  "regex::Regex::new(pattern)",
+  "crates/libs/rustok-core/src/field_schema/validation.rs",
+  "compile_field_pattern(pattern)",
   "regex validation for pattern rules",
 );
 expectContains(
-  "crates/modules/flex/src/standalone.rs",
+  "crates/libs/rustok-core/src/field_schema/validation.rs",
   "definition.field_type.requires_options()",
   "select option presence validation",
 );
 expectContains(
-  "crates/modules/flex/src/standalone.rs",
-  "CustomFieldsSchema::new(vec![definition.clone()])",
+  "crates/libs/rustok-core/src/field_schema/validation.rs",
+  "CustomFieldsSchema::new(vec![candidate])",
   "default value validation through core schema rules",
 );
 expectContains(
-  "crates/modules/flex/src/standalone.rs",
-  "if !is_valid_locale_key(locale) || value.trim().is_empty()",
+  "crates/libs/rustok-core/src/field_schema/validation.rs",
+  "!is_valid_locale_key(locale)",
   "localized map locale/value normalization validation",
 );
 expectContains(
@@ -200,7 +240,7 @@ expectContains(
 );
 expectContains(
   "apps/server/src/services/flex_standalone_service.rs",
-  "let merged_data = flex::merge_standalone_entry_patch(",
+  "prepare_attached_values_update_from_values(",
   "SeaORM adapter delegates PATCH-style entry update merge to owner helper",
 );
 expectContains(
@@ -257,7 +297,7 @@ expectContains(
 );
 expectContains(
   "apps/server/src/services/flex_standalone_service.rs",
-  "flex::normalize_and_validate_standalone_entry(&custom_fields_schema, data)?;",
+  "flex::normalize_and_validate_standalone_entry(custom_fields_schema, data)?;",
   "SeaORM adapter delegates standalone entry normalization to owner helper",
 );
 expectContains(
@@ -267,7 +307,7 @@ expectContains(
 );
 expectContains(
   "apps/server/src/services/flex_standalone_service.rs",
-  "flex::standalone_localized_field_keys(&custom_fields_schema)",
+  "flex::standalone_localized_field_keys(custom_fields_schema)",
   "SeaORM adapter delegates standalone localized field-key resolution to owner helper",
 );
 expectNotContains(
@@ -417,7 +457,8 @@ for (const service of ["apps/server/src/services/historical_field_service.rs"]) 
     "flex::validate_field_definition_create",
     "flex::registry::validate_field_definition_capacity",
     "flex::lock_field_definition_generation_in_tx",
-    "flex::validate_field_definition_key",
+    "flex::registry::validate_attached_definition_create",
+    "flex::registry::validate_attached_definition_update",
     "flex::validate_field_definition_reorder_request",
     "flex::validate_field_definition_reorder_coverage",
     "flex::field_definition_position_or_next",

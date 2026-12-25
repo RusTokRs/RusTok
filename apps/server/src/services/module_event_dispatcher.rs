@@ -444,9 +444,14 @@ fn enrich_runtime_extensions_after_event_start(
                     >>()
                     .cloned()
                     .unwrap_or_else(|| {
-                        ctx.shared_get_or_insert_with(
-                            flex::in_process_attached_values_transaction_port,
-                        )
+                        ctx.shared_get_or_insert_with(|| {
+                            flex::in_process_attached_values_transaction_port(
+                                enriched
+                                    .get::<flex_ports::FlexDonorRegistry>()
+                                    .cloned()
+                                    .unwrap_or_default(),
+                            )
+                        })
                     });
                 rustok_order::OrderServiceRuntime::new(participant)
             });
@@ -940,7 +945,14 @@ pub(super) fn materialize_prepared_runtime_extensions_with_host_providers(
             .or_else(|| runtime_ctx.shared_get::<Schema>().map(Some))
             .or_else(|| extensions.get::<Option<Schema>>().cloned())
             .or_else(|| extensions.get::<Schema>().cloned().map(Some))
-            .unwrap_or_else(|| Some(flex::in_process_generic_schema_transaction_port()));
+            .unwrap_or_else(|| {
+                Some(flex::in_process_generic_schema_transaction_port(
+                    extensions
+                        .get::<flex_ports::FlexDonorRegistry>()
+                        .cloned()
+                        .unwrap_or_default(),
+                ))
+            });
         let owner = runtime_ctx
             .shared_get::<Option<Owner>>()
             .or_else(|| runtime_ctx.shared_get::<Owner>().map(Some))
@@ -967,9 +979,14 @@ pub(super) fn materialize_prepared_runtime_extensions_with_host_providers(
 
     #[cfg(feature = "mod-flex")]
     if let Some(donors) = extensions
-        .get::<flex_ports::FlexGenericDonors>()
+        .get::<flex_ports::FlexDonorRegistry>()
         .cloned()
-        .filter(|donors| registry.contains("flex") && donors.iter().next().is_some())
+        .filter(|donors| {
+            registry.contains("flex")
+                && donors
+                    .iter()
+                    .any(|donor| donor.storage == flex_ports::FlexDonorStorage::FlexValues)
+        })
     {
         type Storage = flex_ports::SharedFlexGenericAttachedValuesTransactionPort<
             sea_orm::DatabaseTransaction,
@@ -1020,7 +1037,14 @@ pub(super) fn materialize_prepared_runtime_extensions_with_host_providers(
             .get::<Storage>()
             .cloned()
             .or_else(|| runtime_ctx.shared_get::<Storage>())
-            .unwrap_or_else(flex::in_process_generic_attached_values_transaction_port);
+            .unwrap_or_else(|| {
+                flex::in_process_registered_generic_attached_values_transaction_port(
+                    extensions
+                        .get::<flex_ports::FlexDonorRegistry>()
+                        .cloned()
+                        .unwrap_or_default(),
+                )
+            });
         let owner = extensions
             .get::<Owner>()
             .cloned()

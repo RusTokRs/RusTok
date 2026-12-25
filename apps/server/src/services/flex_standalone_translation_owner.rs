@@ -8,8 +8,7 @@ use flex::{
     FlexStandaloneTranslationLeafSnapshot, FlexStandaloneTranslationOwnerPort,
     FlexStandaloneTranslationProgressOwnerPort, FlexStandaloneTranslationResourcePage,
     FlexStandaloneTranslationResult, FlexStandaloneTranslationTargetValue,
-    flex_standalone_translation_field_eligible, parse_standalone_fields_config,
-    validate_flex_standalone_translation_locale_pair,
+    flex_standalone_translation_field_eligible, validate_flex_standalone_translation_locale_pair,
     validate_flex_standalone_translation_resource_page,
 };
 use rustok_api::PortError;
@@ -75,10 +74,21 @@ impl ServerFlexStandaloneTranslationOwner {
         request: FlexStandaloneTranslationExactLocaleApply,
         lease: idempotency::Lease,
     ) -> FlexStandaloneTranslationResult<FlexStandaloneTranslationExactLocaleApplyReceipt> {
-        // Standalone source/schema changes advance the durable resource state from triggers. A
-        // serializable transaction makes that state row the CAS serialization point without
-        // introducing a lock-order cycle against concurrent localized-row writers.
+        // Match the schema -> entry lock order of normal Flex writes. A shared
+        // schema lock allows other exact-locale translators but excludes a
+        // concurrent checked schema evolution until this write finishes.
         let txn = self.db.begin().await.map_err(database_error)?;
+        txn.query_one_raw(Statement::from_sql_and_values(
+            DatabaseBackend::Postgres,
+            "SELECT id FROM flex_schemas WHERE tenant_id = $1 AND id = $2 FOR SHARE",
+            vec![tenant_id.into(), schema_id.into()],
+        ))
+        .await
+        .map_err(database_error)?
+        .ok_or(FlexStandaloneTranslationError::EntryNotFound {
+            schema_id,
+            entry_id,
+        })?;
 
         txn.query_one_raw(Statement::from_sql_and_values(
             DatabaseBackend::Postgres,
@@ -151,10 +161,15 @@ impl ServerFlexStandaloneTranslationOwner {
             .one(&txn)
             .await
             .map_err(database_error)?;
-        let mut desired = existing
-            .as_ref()
-            .and_then(|row| row.data.as_object().cloned())
-            .unwrap_or_default();
+        let current = match &existing {
+            Some(row) => row.data.as_object().cloned().ok_or_else(|| {
+                FlexStandaloneTranslationError::OwnerInvariant(
+                    "persisted standalone locale payload is not an object".into(),
+                )
+            })?,
+            None => Map::new(),
+        };
+        let mut desired = current.clone();
         for (leaf, value) in &requested {
             match value {
                 Some(value) => {
@@ -165,10 +180,12 @@ impl ServerFlexStandaloneTranslationOwner {
                 }
             }
         }
-        let current = existing
-            .as_ref()
-            .and_then(|row| row.data.as_object().cloned())
-            .unwrap_or_default();
+        rustok_core::field_schema::validate_value_payload(&JsonValue::Object(desired.clone()))
+            .map_err(|_| {
+                FlexStandaloneTranslationError::Invalid(
+                    "standalone locale payload exceeds Flex resource limits".into(),
+                )
+            })?;
         let changed = current != desired;
 
         if changed {
@@ -633,10 +650,13 @@ async fn build_snapshot_in<C: ConnectionTrait>(
 fn eligible_definitions(
     fields_config: JsonValue,
 ) -> FlexStandaloneTranslationResult<Vec<FieldDefinition>> {
-    let mut definitions = parse_standalone_fields_config(fields_config)
-        .map_err(|error| FlexStandaloneTranslationError::Storage(error.to_string()))?
+    let schema = flex::build_standalone_custom_fields_schema(fields_config)
+        .map_err(|error| FlexStandaloneTranslationError::Storage(error.to_string()))?;
+    let mut definitions = schema
+        .active_definitions()
         .into_iter()
-        .filter(flex_standalone_translation_field_eligible)
+        .filter(|definition| flex_standalone_translation_field_eligible(definition))
+        .cloned()
         .collect::<Vec<_>>();
     definitions.sort_by(|left, right| left.field_key.cmp(&right.field_key));
     Ok(definitions)

@@ -10,8 +10,7 @@ use std::{collections::HashMap, error::Error, io, sync::Arc, time::Duration};
 use flex::graphql::AttachedValuesGraphqlPort;
 use flex::{
     CreateFieldDefinitionCommand, FieldDefinitionService, FlexModule,
-    GenericAttachedFieldDefinitionService, TAXONOMY_CATEGORY_ENTITY_TYPE,
-    UpdateFieldDefinitionCommand,
+    GenericAttachedFieldDefinitionService, UpdateFieldDefinitionCommand,
 };
 use rustok_api::{PortActor, PortContext, PortErrorKind, TenantLocale};
 use rustok_core::{ModuleRegistry, SecurityContext, UserRole, field_schema::FieldType};
@@ -30,6 +29,7 @@ use rustok_server::{
 use rustok_taxonomy::{
     CreateTaxonomyTermInput, TaxonomyModule, TaxonomyScopeType, TaxonomyService, TaxonomyTermKind,
 };
+use rustok_taxonomy_ports::TAXONOMY_CATEGORY_ENTITY_TYPE;
 use rustok_test_utils::translation::assert_change_cursor_replay;
 use rustok_test_utils::{
     assert_postgres_url,

@@ -2,7 +2,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use sea_orm::entity::prelude::*;
 use sea_orm::{
-    ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter,
+    ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseTransaction,
+    EntityTrait, QueryFilter,
 };
 use serde_json::{Map, Value};
 use uuid::Uuid;
@@ -234,19 +235,27 @@ where
     Ok(resolved.into_values().next().flatten())
 }
 
-pub async fn persist_localized_values<C>(
-    db: &C,
+pub async fn persist_localized_values(
+    db: &DatabaseTransaction,
     tenant_id: Uuid,
     entity_type: &str,
     entity_id: Uuid,
     locale: &str,
     values: &Value,
-) -> Result<(), FlexError>
-where
-    C: ConnectionTrait,
-{
+) -> Result<(), FlexError> {
     let locale = attached_values::canonical_locale(locale)?;
-    let desired = values.as_object().cloned().unwrap_or_default();
+    if tenant_id.is_nil() || entity_id.is_nil() {
+        return Err(FlexError::InvalidFieldKey(
+            "custom-field storage requires non-nil tenant and entity identities".into(),
+        ));
+    }
+    if !crate::is_valid_flex_entity_type(entity_type) {
+        return Err(FlexError::UnknownEntityType(entity_type.into()));
+    }
+    // Non-object input is not an empty replacement.
+    let desired = values.as_object().cloned().ok_or_else(|| {
+        FlexError::InvalidFieldKey("localized custom-field data must be a JSON object".into())
+    })?;
     let existing = Entity::find()
         .filter(Column::TenantId.eq(tenant_id))
         .filter(Column::EntityType.eq(entity_type))

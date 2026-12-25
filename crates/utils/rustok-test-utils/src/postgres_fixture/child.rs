@@ -26,6 +26,7 @@ type SharedChild = Arc<AsyncMutex<Child>>;
 /// retains databases if successful descendant settlement is unconfirmed.
 pub struct PostgresChild {
     child: SharedChild,
+    output_claimed: Arc<AtomicBool>,
     completion: Option<Arc<AtomicBool>>,
 }
 
@@ -102,8 +103,9 @@ impl PostgresChild {
     }
 
     /// Collect both streams concurrently, with a strict byte cap per stream.
-    /// Overflow or cancellation discards partial output without relinquishing
-    /// registered child ownership.
+    /// Collection is single-use, including after overflow or cancellation.
+    /// Partial output is discarded without relinquishing registered child
+    /// ownership; use `wait`, `try_wait` or `terminate` for later status/cleanup.
     pub async fn wait_with_output_bounded(
         &self,
         max_bytes_per_stream: usize,
@@ -157,6 +159,15 @@ impl PostgresChild {
         }
 
         let mut child = self.child.lock().await;
+        // Claim only after obtaining the same lock that protects the pipes.
+        // Once either stream is taken, even a cancelled or failed read cannot
+        // be retried truthfully: its prefix may already have been discarded.
+        if self.output_claimed.swap(true, Ordering::Relaxed) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "fixture child output collection already attempted",
+            ));
+        }
         let stdout = child.stdout.take();
         let stderr = child.stderr.take();
         let (status, stdout, stderr) = tokio::try_join!(
@@ -213,11 +224,17 @@ impl ChildRegistry {
         // live child. kill_on_drop is only a fallback for runtime shutdown.
         let mut children = self.children.lock().unwrap();
         let child = Arc::new(AsyncMutex::new(command.kill_on_drop(true).spawn()?));
+        let output_claimed = Arc::new(AtomicBool::new(false));
         children.push(PostgresChild {
             child: Arc::clone(&child),
+            output_claimed: Arc::clone(&output_claimed),
             completion: completion.clone(),
         });
-        Ok(PostgresChild { child, completion })
+        Ok(PostgresChild {
+            child,
+            output_claimed,
+            completion,
+        })
     }
 
     pub(super) fn require_external_completion(&self) -> PostgresExternalCompletion {
@@ -349,6 +366,14 @@ mod tests {
             .unwrap()
             .unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        assert_eq!(
+            tokio::time::timeout(REAP_TIMEOUT, child.wait_with_output_bounded(8))
+                .await
+                .unwrap()
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::InvalidInput
+        );
         assert!(child.confirm_descendant_completion().await.is_err());
         let failures = registry.reap_all().await;
         assert!(matches!(
@@ -356,6 +381,62 @@ mod tests {
             [CleanupFailure::UnconfirmedDescendantCompletion]
         ));
         assert!(child.try_wait().await.unwrap().is_some());
+    }
+
+    #[tokio::test]
+    async fn output_collection_cannot_be_retried_after_success_or_cancellation() {
+        let registry = ChildRegistry::default();
+        let completed = registry
+            .spawn(
+                Command::new("sh")
+                    .args(["-c", "printf stdout; printf stderr >&2"])
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::piped()),
+            )
+            .unwrap();
+        let result = tokio::time::timeout(REAP_TIMEOUT, completed.wait_with_output_bounded(8))
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(result.status.success());
+        assert_eq!(result.stdout, b"stdout");
+        assert_eq!(result.stderr, b"stderr");
+        assert_eq!(
+            completed
+                .wait_with_output_bounded(8)
+                .await
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::InvalidInput
+        );
+        assert_eq!(completed.wait().await.unwrap(), result.status);
+
+        let pending = registry
+            .spawn(
+                Command::new("sleep")
+                    .arg("60")
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::piped()),
+            )
+            .unwrap();
+        assert!(
+            tokio::time::timeout(
+                Duration::from_millis(50),
+                pending.wait_with_output_bounded(8)
+            )
+            .await
+            .is_err()
+        );
+        assert_eq!(
+            tokio::time::timeout(REAP_TIMEOUT, pending.wait_with_output_bounded(8))
+                .await
+                .unwrap()
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::InvalidInput
+        );
+        assert!(registry.reap_all().await.is_empty());
+        assert!(!pending.wait().await.unwrap().success());
     }
 
     #[tokio::test]

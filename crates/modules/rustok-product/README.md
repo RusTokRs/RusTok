@@ -240,7 +240,14 @@ provider can use a separate database. Repeated snapshots are idempotent, older
 snapshots are ignored, and conflicting snapshots with the same revision are
 rejected. The selected profile returns unavailable for unseeded tenants.
 
-For automatic refresh from the [Flex service](../flex/README.md#product-schema-service),
+On the Flex deployment, configure the Product-owned projection explicitly:
+RUSTOK_FLEX_SCHEMA_ENTITY_TYPE=product,
+RUSTOK_FLEX_SCHEMA_DEFINITIONS_TABLE=product_field_definitions and
+RUSTOK_FLEX_SCHEMA_REVISIONS_TABLE=flex_product_attached_schema_revisions.
+Set the generic Flex service credential and tenant allowlist; use the same
+credential on the Product client. Flex itself has no Product default.
+
+For automatic refresh from the [Flex service](../flex/README.md#configured-versioned-schema-service),
 set `RUSTOK_PRODUCT_FLEX_SCHEMA_GRPC_ENDPOINT` to Flex's HTTPS origin,
 `RUSTOK_FLEX_PRODUCT_SCHEMA_GRPC_BEARER_TOKEN` to its schema credential, and
 `RUSTOK_PRODUCT_FLEX_SCHEMA_TENANTS` to the comma-separated UUIDs Product should

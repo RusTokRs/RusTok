@@ -100,7 +100,7 @@ macro_rules! define_historical_field_service {
             ) -> Result<(Model, EventEnvelope), FlexError> {
                 // The field-key format rule belongs to Flex; delegating it here rejects a
                 // malformed key before this adapter opens a transaction or reads state.
-                flex::validate_field_definition_key(&input.field_key)?;
+                flex::registry::validate_attached_definition_create(&input)?;
                 let txn = admission.begin(db, tenant_id, $donor).await?;
                 // Serialize the count-and-insert guard on databases with row-level locks.
                 // SQLite has no SELECT FOR UPDATE; its write transaction remains the fallback.
@@ -136,6 +136,13 @@ macro_rules! define_historical_field_service {
                     MAX_FIELDS_PER_TENANT,
                 )?;
 
+                let total_count = Entity::find()
+                    .filter(Column::TenantId.eq(tenant_id))
+                    .count(&txn).await
+                    .map_err(|error| FlexError::Database(error.to_string()))?;
+                flex::registry::validate_field_definition_capacity(
+                    $donor, total_count, flex::registry::MAX_TOTAL_ATTACHED_FIELDS,
+                )?;
                 let next_position = flex::field_definition_position_or_next(input.position, count);
                 let field_type_str = flex::field_definition_type_name(input.field_type);
 
@@ -230,6 +237,7 @@ macro_rules! define_historical_field_service {
                 .map_err(|error| FlexError::Database(error.to_string()))?
                 .ok_or(FlexError::NotFound(id))?;
 
+                flex::registry::validate_attached_definition_update(&row, &input)?;
                 if input.is_active == Some(true) && !row.is_active {
                     let count = Entity::find()
                         .filter(Column::TenantId.eq(tenant_id))
@@ -381,7 +389,8 @@ macro_rules! define_historical_field_service {
                 flex::lock_field_definition_generation_in_tx(&txn).await?;
                 let query = Entity::find()
                     .filter(Column::TenantId.eq(tenant_id))
-                    .order_by_asc(Column::Id);
+                    .order_by_asc(Column::Id)
+                    .limit((flex::registry::MAX_TOTAL_ATTACHED_FIELDS + 1) as u64);
                 let rows = match db.get_database_backend() {
                     sea_orm::DatabaseBackend::Postgres | sea_orm::DatabaseBackend::MySql => {
                         query.lock_exclusive().all(&txn).await
@@ -389,6 +398,7 @@ macro_rules! define_historical_field_service {
                     _ => query.all(&txn).await,
                 }
                 .map_err(|error| FlexError::Database(error.to_string()))?;
+                flex::registry::validate_field_definition_total_read($donor, rows.len())?;
                 let existing_ids = rows
                     .iter()
                     .map(|row| row.id)
@@ -426,13 +436,16 @@ macro_rules! define_historical_field_service {
                 db: &DatabaseConnection,
                 tenant_id: Uuid,
             ) -> Result<Vec<Model>, FlexError> {
-                Entity::find()
+                let rows = Entity::find()
                     .filter(Column::TenantId.eq(tenant_id))
                     .order_by_asc(Column::Position)
                     .order_by_asc(Column::FieldKey)
+                    .limit((flex::registry::MAX_TOTAL_ATTACHED_FIELDS + 1) as u64)
                     .all(db)
                     .await
-                    .map_err(|e| FlexError::Database(e.to_string()))
+                    .map_err(|e| FlexError::Database(e.to_string()))?;
+                flex::registry::validate_field_definition_total_read($donor, rows.len())?;
+                Ok(rows)
             }
 
             /// Bounded active schema read, including one overflow sentinel row.

@@ -1,7 +1,7 @@
 //! Selected native Flex implementation for generic attached values.
 use async_trait::async_trait;
 use flex_ports::{
-    FlexGenericAttachedValuesTransactionPort, FlexGenericDonors, FlexGenericReadProof,
+    FlexDonorRegistry, FlexGenericAttachedValuesTransactionPort, FlexGenericReadProof,
     FlexGenericSchemaFence, FlexGenericScope, FlexGenericWriteKind, FlexGenericWriteProof,
     SharedFlexGenericAttachedValuesTransactionPort, validate_exact_attached_locale,
 };
@@ -13,7 +13,7 @@ use sea_orm::{ColumnTrait, DatabaseTransaction, EntityTrait, PaginatorTrait, Que
 use serde_json::{Map, Value};
 use std::sync::Arc;
 
-struct NativeGenericAttachedValues(FlexGenericDonors);
+struct NativeGenericAttachedValues(FlexDonorRegistry);
 impl NativeGenericAttachedValues {
     fn admit(&self, scope: &FlexGenericScope) -> Result<(), PortError> {
         scope.validate()?;
@@ -26,12 +26,8 @@ impl NativeGenericAttachedValues {
         Ok(())
     }
 }
-pub fn in_process_generic_attached_values_transaction_port()
--> SharedFlexGenericAttachedValuesTransactionPort<DatabaseTransaction> {
-    in_process_registered_generic_attached_values_transaction_port(FlexGenericDonors::default())
-}
 pub fn in_process_registered_generic_attached_values_transaction_port(
-    donors: FlexGenericDonors,
+    donors: FlexDonorRegistry,
 ) -> SharedFlexGenericAttachedValuesTransactionPort<DatabaseTransaction> {
     Arc::new(NativeGenericAttachedValues(donors))
 }
@@ -106,7 +102,7 @@ async fn clear_values(
     )
     .await
     .map_err(error)?;
-    let changed = normalized(Some(&shared)) != Value::Object(Map::new()) || !localized.is_empty();
+    let changed = shared != Value::Object(Map::new()) || !localized.is_empty();
     crate::delete_generic_attached_values(tx, entity(scope))
         .await
         .map_err(error)?;
@@ -145,7 +141,7 @@ impl FlexGenericAttachedValuesTransactionPort<DatabaseTransaction> for NativeGen
             crate::load_generic_attached_schema(tx, scope.tenant_id, scope.donor.entity_type())
                 .await
                 .map_err(error)?;
-        let values = if matches!(&scope.donor, flex_ports::FlexGenericDonor::Registered(_)) {
+        let values = {
             // New donors use only the two admitted locale identities. A retained
             // disabled copy (including platform default) must not become fallback.
             let active = schema.active_definitions();
@@ -211,16 +207,6 @@ impl FlexGenericAttachedValuesTransactionPort<DatabaseTransaction> for NativeGen
             }
             values.extend(localized);
             (!values.is_empty()).then_some(Value::Object(values))
-        } else {
-            crate::resolve_generic_attached_values(
-                tx,
-                entity(scope),
-                schema,
-                preferred_locale,
-                fallback_locale,
-            )
-            .await
-            .map_err(error)?
         };
         Ok(FlexGenericReadProof {
             scope: scope.clone(),
@@ -255,7 +241,7 @@ impl FlexGenericAttachedValuesTransactionPort<DatabaseTransaction> for NativeGen
             crate::load_generic_attached_schema(tx, scope.tenant_id, scope.donor.entity_type())
                 .await
                 .map_err(error)?;
-        if matches!(&scope.donor, flex_ports::FlexGenericDonor::Registered(_)) {
+        {
             if let Some(payload) = &payload {
                 let fields = payload.as_object().ok_or_else(|| {
                     PortError::validation(

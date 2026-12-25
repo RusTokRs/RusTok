@@ -95,6 +95,22 @@ impl RusToKModule for ForumModule {
         &self,
         extensions: &mut ModuleRuntimeExtensions,
     ) -> rustok_core::Result<()> {
+        let owner = extensions.registering_module_slug().ok_or_else(|| {
+            rustok_core::Error::Validation(
+                "Flex donor registration requires a selected module".into(),
+            )
+        })?;
+        extensions
+            .get_or_insert_with(flex_ports::FlexDonorRegistry::default)
+            .declare(flex_ports::FlexDonorDescriptor {
+                owner,
+                entity_type: "topic",
+                resource: None,
+                storage: flex_ports::FlexDonorStorage::OwnerValues,
+                versioned: None,
+            })
+            .map_err(|error| rustok_core::Error::Validation(error.to_string()))?;
+
         register_search_projection_source(extensions, ForumSearchProjectionSourceFactory).map_err(
             |error| {
                 rustok_core::Error::Validation(format!(

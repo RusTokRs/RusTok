@@ -51,7 +51,7 @@ for (const snippet of [
   );
 }
 for (const snippet of [
-  "FlexHistoricalDonor::User", "read_verified_exact_locale(",
+  'FlexDonorId("user".into())', "read_verified_exact_locale(",
   "read_verified_localized_batch(", "replace_verified_exact_locale(",
   "delete_verified_all_locales(",
 ]) {
@@ -144,6 +144,31 @@ for (const snippet of ["map(rustok_accounting::in_process_document_annotations_p
 }
 expectContains("crates/modules/rustok-accounting/src/graphql.rs", ".shared_get::<SharedAccountingDocumentAnnotationsPort<DatabaseTransaction>>()", "editor attribution uses the same selected owner");
 expectContains("crates/modules/flex/src/schema_transaction.rs", "lock_field_definition_generation_in_tx(tx)", "schema port acquires the shared generation fence");
+// A capability never assigns an owner or table from a built-in donor list.
+for (const file of [
+  "src/entity_type.rs", "src/graphql/mod.rs", "src/attached_field_read.rs",
+  "src/versioned_schema_read.rs", "src/bin/service.rs", "src/schema_transaction.rs",
+  "src/generic_attached_port.rs", "src/attached_values_port.rs",
+  "ports/src/generic_attached.rs", "ports/src/attached_values.rs", "ports/src/grpc/server.rs",
+]) {
+  const source = readWorkspaceFile("crates/modules/flex/" + file).split("#[cfg(test)]")[0];
+  for (const forbidden of [
+    "attached_donor_module_slug", "FlexProductSchemaReadService",
+    "PRODUCT_ENTITY_TYPE", "ACCOUNTING_DOCUMENT_ENTITY_TYPE",
+    "TAXONOMY_CATEGORY_ENTITY_TYPE", "USER_ENTITY_TYPE", "ORDER_ENTITY_TYPE", "TOPIC_ENTITY_TYPE",
+    "product_field_definitions", "flex_product_attached_schema_revisions",
+    "RUSTOK_FLEX_PRODUCT_SCHEMA_", 'PortActor::service("product.',
+    'unwrap_or_else(|| "user"',
+  ]) {
+    if (source.includes(forbidden)) failures.push(file + ": Flex capability contains a fixed owner binding " + forbidden);
+  }
+}
+for (const module of ["auth", "product", "order", "forum", "taxonomy", "accounting"]) {
+  expectContains("crates/modules/rustok-" + module + "/src/module.rs",
+    "registering_module_slug()", "owner declares its own selected Flex identity");
+  expectContains("crates/modules/rustok-" + module + "/src/module.rs",
+    ".declare(flex_ports::FlexDonorDescriptor", "owner declares its storage profile");
+}
 if (failures.length > 0) {
   console.error("flex multilingual contract drift detected:");
   for (const failure of failures) {

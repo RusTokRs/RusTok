@@ -26,7 +26,10 @@ mod order_field_definitions {
 
 fn selected_order_service(db: sea_orm::DatabaseConnection) -> OrderService {
     OrderService::new(db, mock_transactional_event_bus()).with_native_runtime(Some(
-        rustok_order::OrderServiceRuntime::new(flex::in_process_attached_values_transaction_port()),
+        rustok_order::OrderServiceRuntime::new(flex::in_process_attached_values_transaction_port(
+            flex_ports::FlexDonorRegistry::owner_values([("order", "order")])
+                .expect("static fixture donor declarations"),
+        )),
     ))
 }
 
@@ -1334,7 +1337,11 @@ async fn exercise_embedded_flex_order_commands(db: sea_orm::DatabaseConnection) 
     let txn = db.begin().await.unwrap();
     OrderService::update_flex_attached_values_in_tx(
         &txn,
-        flex::in_process_attached_values_transaction_port().as_ref(),
+        flex::in_process_attached_values_transaction_port(
+            flex_ports::FlexDonorRegistry::owner_values([("order", "order")])
+                .expect("static fixture donor declarations"),
+        )
+        .as_ref(),
         tenant_id,
         created.id,
         "en",
@@ -1434,7 +1441,10 @@ async fn exercise_embedded_flex_order_commands(db: sea_orm::DatabaseConnection) 
     let forged_service = OrderService::new(db.clone(), mock_transactional_event_bus())
         .with_native_runtime(Some(rustok_order::OrderServiceRuntime::new(
             std::sync::Arc::new(ForgedProof(
-                flex::in_process_attached_values_transaction_port(),
+                flex::in_process_attached_values_transaction_port(
+                    flex_ports::FlexDonorRegistry::owner_values([("order", "order")])
+                        .expect("static fixture donor declarations"),
+                ),
             )),
         )));
     assert!(
@@ -1492,7 +1502,10 @@ async fn exercise_embedded_flex_order_commands(db: sea_orm::DatabaseConnection) 
         "selected"
     );
 
-    let forged = ForgedProof(flex::in_process_attached_values_transaction_port());
+    let forged = ForgedProof(flex::in_process_attached_values_transaction_port(
+        flex_ports::FlexDonorRegistry::owner_values([("order", "order")])
+            .expect("static fixture donor declarations"),
+    ));
     let txn = db.begin().await.unwrap();
     assert!(
         OrderService::update_flex_attached_values_in_tx(
@@ -1523,7 +1536,11 @@ async fn exercise_embedded_flex_order_commands(db: sea_orm::DatabaseConnection) 
     let txn = db.begin().await.unwrap();
     OrderService::update_flex_attached_values_in_tx(
         &txn,
-        flex::in_process_attached_values_transaction_port().as_ref(),
+        flex::in_process_attached_values_transaction_port(
+            flex_ports::FlexDonorRegistry::owner_values([("order", "order")])
+                .expect("static fixture donor declarations"),
+        )
+        .as_ref(),
         tenant_id,
         created.id,
         "en",
@@ -1540,7 +1557,11 @@ async fn exercise_embedded_flex_order_commands(db: sea_orm::DatabaseConnection) 
     let txn = db.begin().await.unwrap();
     let result = OrderService::read_flex_attached_values_on(
         &txn,
-        flex::in_process_attached_values_transaction_port().as_ref(),
+        flex::in_process_attached_values_transaction_port(
+            flex_ports::FlexDonorRegistry::owner_values([("order", "order")])
+                .expect("static fixture donor declarations"),
+        )
+        .as_ref(),
         tenant_id,
         created.id,
         "en",
@@ -1556,7 +1577,7 @@ async fn exercise_embedded_flex_order_commands(db: sea_orm::DatabaseConnection) 
 
     let txn = db.begin().await.unwrap();
     assert!(matches!(
-        OrderService::delete_flex_attached_values_in_tx(&txn, flex::in_process_attached_values_transaction_port().as_ref(), Uuid::new_v4(), created.id).await,
+        OrderService::delete_flex_attached_values_in_tx(&txn, flex::in_process_attached_values_transaction_port(flex_ports::FlexDonorRegistry::owner_values([("order", "order")]).expect("static fixture donor declarations")).as_ref(), Uuid::new_v4(), created.id).await,
         Err(rustok_core::field_schema::FlexError::NotFound(id)) if id == created.id
     ));
     txn.rollback().await.unwrap();
@@ -1564,7 +1585,11 @@ async fn exercise_embedded_flex_order_commands(db: sea_orm::DatabaseConnection) 
     let txn = db.begin().await.unwrap();
     OrderService::delete_flex_attached_values_in_tx(
         &txn,
-        flex::in_process_attached_values_transaction_port().as_ref(),
+        flex::in_process_attached_values_transaction_port(
+            flex_ports::FlexDonorRegistry::owner_values([("order", "order")])
+                .expect("static fixture donor declarations"),
+        )
+        .as_ref(),
         tenant_id,
         created.id,
     )

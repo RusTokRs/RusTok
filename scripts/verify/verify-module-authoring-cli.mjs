@@ -25,6 +25,14 @@ function readTree(target) {
 }
 const cliRoot = path.join(root, 'crates/modules/rustok-modules/cli');
 const manifest = fs.readFileSync(path.join(cliRoot, 'Cargo.toml'), 'utf8');
+// Integration fixtures may instantiate the owner on disposable SQLite;
+// the production adapter must still have no direct SQL dependency.
+let devDependencies = false;
+const productionManifest = manifest.split(/\r?\n/).filter((line) => {
+  const section = line.match(/^[ \t]*\[([^\]]+)\][ \t]*(?:#.*)?$/);
+  if (section) devDependencies = section[1].trim() === 'dev-dependencies';
+  return !devDependencies;
+}).join('\n');
 const source = fs.readFileSync(path.join(cliRoot, 'src/lib.rs'), 'utf8');
 const sandboxHarness = fs.readFileSync(
   path.join(root, 'crates/workers/rustok-sandbox/src/harness.rs'),
@@ -57,6 +65,7 @@ const serverManifest = fs.readFileSync(path.join(root, 'apps/server/Cargo.toml')
 
 for (const dependency of [
   'sea-orm',
+  'sea-orm-migration',
   'sqlx',
   'rustok-storage',
   'rustok-sandbox-transport',
@@ -67,7 +76,7 @@ for (const dependency of [
   'alloy',
 ]) {
   assert.ok(
-    !new RegExp(`^${dependency}\\s*=`, 'm').test(manifest),
+    !new RegExp(`^[ \t]*${dependency}\\s*=`, 'm').test(productionManifest),
     `module authoring CLI must not depend on ${dependency}`,
   );
 }
@@ -84,6 +93,9 @@ for (const marker of [
   'SourceArchiveInspector::new(source_archive_limits()?)',
   '"package"',
   '"inspect"',
+  '"build-obligations"',
+  'inspect_build_obligation_page(',
+  'inspect_build_obligation(',
   'LocalSandboxHarness::wasm_component()',
   'LocalSandboxScenario::parse(&scenario_bytes)',
   'validate_scenario_capabilities(',
@@ -99,7 +111,8 @@ for (const marker of [
   'Command::new("cargo")',
   '"generate-lockfile".to_string()',
   'Duration::from_secs(5 * 60)',
-  'fs::remove_dir_all(&target)',
+  'generate_lockfile(target).await.map_err(retained)?',
+  'initialization_never_removes_a_target_created_by_another_actor',
   'validate_lockfile(&lock_bytes',
   'FINAL_DESCRIPTOR_FILE',
   'MODULE_BUILD_COMPONENT_TARGET',
@@ -142,7 +155,7 @@ for (const marker of [
 for (const marker of [
   'load_completed(tenant_id, command.build_request_id)',
   'ModulePublicationArtifactOrigin::PlatformBuilt',
-  '.attach_publish_artifact(',
+  '.upload_publish_artifact_bytes(',
   '.stage_platform_build(',
   '.enqueue_validation_job(',
 ]) {
@@ -212,6 +225,7 @@ for (const forbidden of [
   'Statement::',
   'SELECT module_build_requests',
   'INSERT INTO module_build_requests',
+  'fs::remove_dir_all(&target)',
 ]) {
   assert.ok(
     !source.includes(forbidden),

@@ -43,7 +43,9 @@
   the same fail-safe retention obligation for opaque owner-managed runtime
   operations; confirm only after verified drain/shutdown.
   `wait_with_output_bounded(limit)` drains
-  both pipes with a per-stream byte limit; overflow leaves cleanup owned.
+  remaining pipes with a per-stream byte limit. Collection is single-use,
+  including after overflow or cancellation; retries return `InvalidInput`
+  rather than claim lost bytes were empty. Status and cleanup remain owned.
   `take_piped_io().await` transfers configured stdin/stdout handles to an
   interactive test without transferring registered process ownership.
   `take_stdin().await` takes only the configured control pipe, leaving stdout

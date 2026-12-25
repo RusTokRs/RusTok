@@ -584,7 +584,7 @@ mod tests;
         extensions: &mut rustok_core::ModuleRuntimeExtensions,
     ) -> rustok_core::Result<()> {{
         let owner = extensions.registering_module_slug().ok_or_else(|| rustok_core::Error::Validation("Flex donor registration requires selected owner".into()))?;
-        extensions.get_or_insert_with(flex_ports::FlexGenericDonors::default)
+        extensions.get_or_insert_with(flex_ports::FlexDonorRegistry::default)
             .register(owner, crate::FLEX_ENTITY_TYPE, rustok_api::Resource::{resource})
             .map_err(|error| rustok_core::Error::Validation(error.to_string()))
     }}
@@ -811,6 +811,10 @@ mod tests {
             file("src/services/record/mod.rs")
                 .contains(r#"FLEX_ENTITY_TYPE: &str = "example.article""#)
         );
+        assert!(
+            file("src/services/record/mod.rs").contains("FlexDonorId(FLEX_ENTITY_TYPE.into())")
+        );
+        assert!(!file("src/services/record/mod.rs").contains("FlexGenericDonor(FLEX_ENTITY_TYPE"));
         let commands = file("src/services/record/commands.rs");
         for method in [
             "lock_schema_in_tx",

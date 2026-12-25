@@ -1,7 +1,7 @@
 use chrono::Utc;
 use flex_ports::{
-    FlexAttachedBatchScope, FlexAttachedValueScope, FlexAttachedValuesTransactionPort,
-    FlexHistoricalDonor, SharedFlexAttachedValuesTransactionPort, delete_verified_all_locales,
+    FlexAttachedBatchScope, FlexAttachedValueScope, FlexAttachedValuesTransactionPort, FlexDonorId,
+    SharedFlexAttachedValuesTransactionPort, delete_verified_all_locales,
     read_verified_exact_locale, read_verified_localized_batch, replace_verified_exact_locale,
 };
 use rust_decimal::Decimal;
@@ -302,7 +302,7 @@ impl OrderService {
             .map_err(|error| FlexError::Database(error.to_string()))?;
         let scope = FlexAttachedBatchScope {
             tenant_id,
-            donor: FlexHistoricalDonor::Order,
+            donor: FlexDonorId("order".into()),
             entity_ids: vec![order_id],
         };
         let resolver =
@@ -342,9 +342,14 @@ impl OrderService {
         let schema = load_order_custom_fields_schema(txn, tenant_id)
             .await
             .map_err(|error| FlexError::Database(error.to_string()))?;
+        if let Some(payload) = &payload {
+            rustok_core::field_schema::attached_values::validate_explicit_field_patch(
+                &schema, payload,
+            )?;
+        }
         let scope = FlexAttachedValueScope {
             tenant_id,
-            donor: FlexHistoricalDonor::Order,
+            donor: FlexDonorId("order".into()),
             entity_id: order_id,
         };
         let locale = canonical_locale(locale)?;
@@ -409,7 +414,7 @@ impl OrderService {
             .map_err(|error| FlexError::Database(error.to_string()))?;
         let scope = FlexAttachedValueScope {
             tenant_id,
-            donor: FlexHistoricalDonor::Order,
+            donor: FlexDonorId("order".into()),
             entity_id: order_id,
         };
         delete_verified_all_locales(port, txn, &scope)
@@ -692,7 +697,7 @@ impl OrderService {
         ) {
             let scope = FlexAttachedValueScope {
                 tenant_id,
-                donor: FlexHistoricalDonor::Order,
+                donor: FlexDonorId("order".into()),
                 entity_id: order_id,
             };
             replace_verified_exact_locale(self.attached_values()?, &txn, &scope, locale, values)
@@ -1755,7 +1760,7 @@ impl OrderService {
         }
         let scope = FlexAttachedBatchScope {
             tenant_id,
-            donor: FlexHistoricalDonor::Order,
+            donor: FlexDonorId("order".into()),
             entity_ids: vec![order_id],
         };
         let values = read_verified_localized_batch(self.attached_values()?, txn, &scope)

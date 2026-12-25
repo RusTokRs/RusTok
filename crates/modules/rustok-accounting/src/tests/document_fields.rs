@@ -269,7 +269,19 @@ async fn annotation_lifecycle(db: DatabaseConnection) {
         .unwrap();
     assert_eq!(saved, original);
 
-    let schema_port = flex::in_process_generic_schema_transaction_port();
+    let schema_port = flex::in_process_generic_schema_transaction_port({
+        let mut donors = flex_ports::FlexDonorRegistry::default();
+        donors
+            .declare(flex_ports::FlexDonorDescriptor {
+                owner: "accounting",
+                entity_type: "accounting.document",
+                resource: Some(rustok_api::Resource::Accounting),
+                storage: flex_ports::FlexDonorStorage::OwnerAnnotations,
+                versioned: None,
+            })
+            .unwrap();
+        donors
+    });
     let port = in_process_document_annotations_port(schema_port.clone());
     let scope = AccountingAnnotationScope {
         tenant_id,

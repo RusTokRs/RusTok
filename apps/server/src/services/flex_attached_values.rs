@@ -5,26 +5,31 @@ use sea_orm::{
 use serde_json::Value;
 use uuid::Uuid;
 
-#[cfg(feature = "mod-accounting")]
-use flex::ACCOUNTING_DOCUMENT_ENTITY_TYPE;
-#[cfg(feature = "mod-product")]
-use flex::PRODUCT_ENTITY_TYPE;
 #[allow(
     unused_imports,
     reason = "Imports conditionally consumed depending on activated module feature flags"
 )]
-use flex::{
-    FlexMappedErrorKind, ORDER_ENTITY_TYPE, TAXONOMY_CATEGORY_ENTITY_TYPE, TOPIC_ENTITY_TYPE,
-    USER_ENTITY_TYPE, map_flex_error,
-};
+use flex::{FlexMappedErrorKind, map_flex_error};
 use flex_ports::{
-    FlexAttachedValuesTransactionPort, FlexGenericDonor, FlexGenericScope, FlexGenericWriteKind,
+    FlexAttachedValuesTransactionPort, FlexDonorId, FlexGenericScope, FlexGenericWriteKind,
     SharedFlexAttachedValuesTransactionPort, SharedFlexGenericAttachedValuesTransactionPort,
 };
+#[cfg(feature = "mod-accounting")]
+use rustok_accounting_ports::ACCOUNTING_DOCUMENT_ENTITY_TYPE;
 #[cfg(test)]
 use rustok_core::field_schema::CustomFieldsSchema;
 use rustok_core::field_schema::FlexError;
-use rustok_taxonomy_ports::{SharedTaxonomyCategoryRevisionPort, verify_category_revision_batch};
+#[cfg(feature = "mod-product")]
+use rustok_product_ports::PRODUCT_ENTITY_TYPE;
+use rustok_taxonomy_ports::{
+    SharedTaxonomyCategoryRevisionPort, TAXONOMY_CATEGORY_ENTITY_TYPE,
+    verify_category_revision_batch,
+};
+const USER_ENTITY_TYPE: &str = "user";
+#[cfg(any(feature = "mod-order", test))]
+const ORDER_ENTITY_TYPE: &str = "order";
+#[cfg(any(feature = "mod-forum", test))]
+const TOPIC_ENTITY_TYPE: &str = "topic";
 type DonorValuesPort = SharedFlexAttachedValuesTransactionPort<DatabaseTransaction>;
 
 #[derive(Clone)]
@@ -44,7 +49,7 @@ impl CategoryFlexRuntime {
 fn category_scope(tenant_id: Uuid, entity_id: Uuid) -> FlexGenericScope {
     FlexGenericScope {
         tenant_id,
-        donor: FlexGenericDonor::TaxonomyCategory,
+        donor: FlexDonorId("taxonomy.category".into()),
         entity_id,
     }
 }
@@ -123,7 +128,14 @@ impl FlexAttachedValuesService {
             .await
             .map_err(|error| FlexError::Database(error.to_string()))?;
         let schema = UserFieldService::get_schema(&txn, tenant_id).await?;
-        let port = flex::in_process_attached_values_transaction_port();
+        let port = flex::in_process_attached_values_transaction_port(
+            flex_ports::FlexDonorRegistry::owner_values([
+                ("auth", "user"),
+                ("order", "order"),
+                ("forum", "topic"),
+            ])
+            .expect("static fixture donor declarations"),
+        );
         let prepared = rustok_auth::user_flex::prepare_update_in_tx(
             &txn,
             Some(port.as_ref()),
@@ -161,6 +173,12 @@ impl FlexAttachedValuesService {
                 let schema = UserFieldService::get_schema(&txn, tenant_id)
                     .await
                     .map_err(map_flex_host_error)?;
+                if let Some(payload) = &payload {
+                    rustok_core::field_schema::attached_values::validate_explicit_field_patch(
+                        &schema, payload,
+                    )
+                    .map_err(map_flex_host_error)?;
+                }
                 let prepared = rustok_auth::user_flex::prepare_update_in_tx(
                     &txn,
                     donor_values,
@@ -532,24 +550,26 @@ async fn delete_category_values_in_tx(
 enum AttachedWriteAdmission {
     Detached,
     #[cfg(feature = "mod-flex")]
-    Serving(Option<rustok_core::ModuleRegistry>),
+    Serving(
+        Option<rustok_core::ModuleRegistry>,
+        flex_ports::FlexDonorRegistry,
+    ),
 }
 
 fn selected_local_donor_owner(entity_type: &str) -> Result<&'static str, FlexError> {
+    // Host-owned historical adapters; the capability has no knowledge of them.
     match entity_type {
-        USER_ENTITY_TYPE => {}
+        USER_ENTITY_TYPE => Ok("auth"),
         #[cfg(feature = "mod-order")]
-        ORDER_ENTITY_TYPE => {}
+        ORDER_ENTITY_TYPE => Ok("order"),
         #[cfg(feature = "mod-forum")]
-        TOPIC_ENTITY_TYPE => {}
+        TOPIC_ENTITY_TYPE => Ok("forum"),
         #[cfg(feature = "mod-accounting")]
-        ACCOUNTING_DOCUMENT_ENTITY_TYPE => {}
+        ACCOUNTING_DOCUMENT_ENTITY_TYPE => Ok("accounting"),
         #[cfg(feature = "mod-taxonomy")]
-        TAXONOMY_CATEGORY_ENTITY_TYPE => {}
-        other => return Err(FlexError::UnknownEntityType(other.into())),
+        TAXONOMY_CATEGORY_ENTITY_TYPE => Ok("taxonomy"),
+        other => Err(FlexError::UnknownEntityType(other.into())),
     }
-    flex::entity_type::attached_donor_module_slug(entity_type)
-        .ok_or_else(|| FlexError::UnknownEntityType(entity_type.into()))
 }
 
 impl AttachedWriteAdmission {
@@ -570,13 +590,18 @@ impl AttachedWriteAdmission {
             admit_flex_write_in_transaction, begin_flex_write_tenant, begin_governed_flex_write,
         };
 
-        let owner = selected_local_donor_owner(entity_type)?;
-        let registry: Option<&rustok_core::ModuleRegistry> = match self {
-            Self::Detached => None,
+        let (registry, owner): (Option<&rustok_core::ModuleRegistry>, &'static str) = match self {
+            Self::Detached => (None, selected_local_donor_owner(entity_type)?),
             #[cfg(feature = "mod-flex")]
-            Self::Serving(Some(registry)) => Some(registry),
+            Self::Serving(Some(registry), donors) => {
+                let descriptor = donors
+                    .get(entity_type)
+                    .filter(|descriptor| registry.contains(descriptor.owner))
+                    .ok_or_else(|| FlexError::UnknownEntityType(entity_type.into()))?;
+                (Some(registry), descriptor.owner)
+            }
             #[cfg(feature = "mod-flex")]
-            Self::Serving(None) => {
+            Self::Serving(None, _) => {
                 return Err(FlexError::Database(
                     "Flex attached write authority is unavailable".into(),
                 ));
@@ -654,17 +679,26 @@ impl FlexAttachedValuesGraphqlAdapter {
         Self {
             db,
             write_admission: AttachedWriteAdmission::Detached,
-            donor_values: Some(flex::in_process_attached_values_transaction_port()),
+            donor_values: Some(flex::in_process_attached_values_transaction_port(
+                flex_ports::FlexDonorRegistry::owner_values([
+                    ("auth", "user"),
+                    ("order", "order"),
+                    ("forum", "topic"),
+                ])
+                .expect("static fixture donor declarations"),
+            )),
             #[cfg(feature = "mod-taxonomy")]
             category: Some(CategoryFlexRuntime::new(
-                flex::in_process_generic_attached_values_transaction_port(),
+                flex::in_process_registered_generic_attached_values_transaction_port(
+                    detached_category_donors(),
+                ),
                 rustok_taxonomy::in_process_taxonomy_category_revision_port(),
             )),
             #[cfg(not(feature = "mod-taxonomy"))]
             category: None,
             #[cfg(feature = "mod-accounting")]
             accounting: Some(rustok_accounting::in_process_document_annotations_port(
-                flex::in_process_generic_schema_transaction_port(),
+                flex::in_process_generic_schema_transaction_port(detached_accounting_donors()),
             )),
             #[cfg(feature = "mod-product")]
             product_read: None,
@@ -676,10 +710,11 @@ impl FlexAttachedValuesGraphqlAdapter {
     pub(crate) fn new_governed(
         db: DatabaseConnection,
         registry: Option<rustok_core::ModuleRegistry>,
+        donors: flex_ports::FlexDonorRegistry,
     ) -> Self {
         Self {
             db,
-            write_admission: AttachedWriteAdmission::Serving(registry),
+            write_admission: AttachedWriteAdmission::Serving(registry, donors),
             donor_values: None,
             category: None,
             #[cfg(feature = "mod-accounting")]
@@ -1161,7 +1196,7 @@ mod local_write_admission_tests {
     #[tokio::test]
     async fn serving_local_writes_fail_before_storage_without_authority() {
         let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
-        let adapter = FlexAttachedValuesGraphqlAdapter::new_governed(db, None);
+        let adapter = FlexAttachedValuesGraphqlAdapter::new_governed(db, None, Default::default());
         for entity_type in [
             USER_ENTITY_TYPE,
             #[cfg(feature = "mod-order")]
@@ -1217,7 +1252,16 @@ mod local_write_admission_tests {
         let registry = rustok_core::ModuleRegistry::new()
             .register(rustok_auth::AuthModule)
             .register(flex::FlexModule);
-        let adapter = FlexAttachedValuesGraphqlAdapter::new_governed(db.clone(), Some(registry));
+        let adapter = FlexAttachedValuesGraphqlAdapter::new_governed(
+            db.clone(),
+            Some(registry.clone()),
+            registry
+                .build_runtime_extensions()
+                .unwrap()
+                .get::<flex_ports::FlexDonorRegistry>()
+                .cloned()
+                .unwrap_or_default(),
+        );
         let (txn, locked_user) = adapter
             .write_admission
             .begin(&db, tenant.id, USER_ENTITY_TYPE, user.id)
@@ -1298,7 +1342,16 @@ mod local_write_admission_tests {
             .register(flex::FlexModule)
             .register(rustok_events_module::EventsModule)
             .register(rustok_taxonomy::TaxonomyModule);
-        let adapter = FlexAttachedValuesGraphqlAdapter::new_governed(db.clone(), Some(registry));
+        let adapter = FlexAttachedValuesGraphqlAdapter::new_governed(
+            db.clone(),
+            Some(registry.clone()),
+            registry
+                .build_runtime_extensions()
+                .unwrap()
+                .get::<flex_ports::FlexDonorRegistry>()
+                .cloned()
+                .unwrap_or_default(),
+        );
 
         // Establish that the fixture admits inherited/default enablement before testing denial.
         adapter
@@ -1439,6 +1492,36 @@ mod product_attached_values_tests {
     }
 }
 
+#[cfg(feature = "mod-taxonomy")]
+fn detached_category_donors() -> flex_ports::FlexDonorRegistry {
+    let mut donors = flex_ports::FlexDonorRegistry::default();
+    // Static declaration used only by detached category fixtures.
+    donors
+        .declare(flex_ports::FlexDonorDescriptor {
+            owner: "taxonomy",
+            entity_type: TAXONOMY_CATEGORY_ENTITY_TYPE,
+            resource: None,
+            storage: flex_ports::FlexDonorStorage::FlexValues,
+            versioned: None,
+        })
+        .expect("static category fixture declaration");
+    donors
+}
+#[cfg(feature = "mod-accounting")]
+fn detached_accounting_donors() -> flex_ports::FlexDonorRegistry {
+    let mut donors = flex_ports::FlexDonorRegistry::default();
+    donors
+        .declare(flex_ports::FlexDonorDescriptor {
+            owner: "accounting",
+            entity_type: ACCOUNTING_DOCUMENT_ENTITY_TYPE,
+            resource: Some(rustok_api::Resource::Accounting),
+            storage: flex_ports::FlexDonorStorage::OwnerAnnotations,
+            versioned: None,
+        })
+        .expect("static accounting fixture declaration");
+    donors
+}
+
 /// Host implementation of the Taxonomy-owned Category delete cleanup boundary.
 ///
 /// Taxonomy controls the owner transaction and calls this port before deleting the Category row;
@@ -1456,7 +1539,11 @@ impl FlexTaxonomyCategoryDeleteCleanup {
     }
     /// Explicit detached test fixture.
     pub fn detached() -> Self {
-        Self::new(flex::in_process_generic_attached_values_transaction_port())
+        Self::new(
+            flex::in_process_registered_generic_attached_values_transaction_port(
+                detached_category_donors(),
+            ),
+        )
     }
 }
 #[cfg(feature = "mod-taxonomy")]
@@ -1563,10 +1650,7 @@ mod selected_donor_schema_tests {
                 TAXONOMY_CATEGORY_ENTITY_TYPE,
                 cfg!(feature = "mod-taxonomy"),
             ),
-            (
-                flex::ACCOUNTING_DOCUMENT_ENTITY_TYPE,
-                cfg!(feature = "mod-accounting"),
-            ),
+            ("accounting.document", cfg!(feature = "mod-accounting")),
         ] {
             if !selected {
                 assert!(matches!(

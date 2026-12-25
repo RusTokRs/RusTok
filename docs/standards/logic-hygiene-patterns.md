@@ -7547,6 +7547,35 @@ Verify with terminal_receipt_rejects_aliases_permissions_and_attempt_root_replac
   sqlite_module_build_settlement_guards_exact_transfer,
   postgres_module_build_settlement_guards_exact_transfer.
 
+### P-BUILD-BOUNDED-DIAGNOSTICS — a settlement budget must not hide history
+
+- **Observed defect:** The only global build inventory rejects more than
+  4096 rows, including immutable completed history; operators could not
+  inspect a single outstanding claim once that total was reached.
+- **Remediation:** Use the same exact owner decoder for bounded request-ID
+  keyset diagnostics and exact tenant/request lookup. Require complete
+  visibility for each independent snapshot and distinguish invalid evidence.
+  A continuation is not a complete proof; preserve the separate fenced
+  settlement total budget. Do not expose private claim or payloads.
+- **Verification:** build_obligation_pages_are_bounded_and_exact_lookup_never_proves_settlement,
+  postgres_build_obligation_diagnostics_refuse_rls_filtered_visibility,
+  diagnostic_cli_reads_bounded_owner_page_and_exact_request_without_payload.
+
+### P-BUILD-FENCED-PAGED-SETTLEMENT — bound memory, not the diagnostic history
+
+- **Observed defect:** The 4096-row diagnostic cap was also a hard limit on
+  offline settlement of an immutable build ledger. A completely terminal
+  history could permanently block a journal rebind.
+- **Remediation:** Separate the explicit total settlement budget from the
+  diagnostic cap, and scan bounded keyset pages under one retained owner
+  write fence and complete visibility. Validate all evidence, fail closed on
+  any unresolved row or lookahead overflow, and use the same owner limit in
+  both offline composition manifests. Independent diagnostic pages, counts
+  and truncation cannot authorize settlement.
+- **Verification:** sqlite_fenced_settlement_scans_history_above_diagnostic_limit,
+  postgres_fenced_settlement_retains_write_fence_across_pages,
+  module_build_manifest_accepts_explicit_larger_settlement_budget.
+
 ### P-BUILD-COLD-CARGO-CACHE — resolved identities do not verify cached source
 
 - **Observed defect:** A shared/materialized Cargo home could contain modified

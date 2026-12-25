@@ -114,6 +114,25 @@ impl RusToKModule for ProductModule {
         &self,
         extensions: &mut ModuleRuntimeExtensions,
     ) -> rustok_core::Result<()> {
+        let owner = extensions.registering_module_slug().ok_or_else(|| {
+            rustok_core::Error::Validation(
+                "Flex donor registration requires a selected module".into(),
+            )
+        })?;
+        extensions
+            .get_or_insert_with(flex_ports::FlexDonorRegistry::default)
+            .declare(flex_ports::FlexDonorDescriptor {
+                owner,
+                entity_type: rustok_product_ports::PRODUCT_ENTITY_TYPE,
+                resource: None,
+                storage: flex_ports::FlexDonorStorage::OwnerLocal,
+                versioned: Some(flex_ports::FlexVersionedSchemaDeclaration {
+                    definitions_table: "product_field_definitions",
+                    revisions_table: "flex_product_attached_schema_revisions",
+                }),
+            })
+            .map_err(|error| rustok_core::Error::Validation(error.to_string()))?;
+
         register_seo_target_provider(extensions, seo_targets::ProductSeoTargetProvider).map_err(
             |error| {
                 rustok_core::Error::Validation(format!(
@@ -173,9 +192,9 @@ mod tests {
 
     #[test]
     fn registers_product_category_seo_reader() {
-        let mut extensions = ModuleRuntimeExtensions::default();
-        ProductModule
-            .register_runtime_extensions(&mut extensions)
+        let extensions = rustok_core::ModuleRegistry::new()
+            .register(ProductModule)
+            .build_runtime_extensions()
             .unwrap();
         assert!(
             extensions

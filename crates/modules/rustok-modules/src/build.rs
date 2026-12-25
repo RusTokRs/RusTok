@@ -39,7 +39,12 @@ const MAX_DISK_BYTES: u64 = 100 * 1024 * 1024 * 1024;
 const MAX_PROCESSES: u16 = 1_024;
 const MAX_OUTPUT_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_BUILD_DIAGNOSTICS: usize = 32;
-const MAX_BUILD_INVENTORY_ROWS: u32 = 4_096;
+/// Maximum bounded owner inventory observation or page.
+pub const MAX_BUILD_INVENTORY_ROWS: u32 = 4_096;
+/// Largest explicit total budget for an offline, transaction-fenced settlement.
+pub const MAX_BUILD_SETTLEMENT_ROWS: u32 = 1_000_000;
+/// Bound the number of full request/result payloads loaded at a time.
+const BUILD_SETTLEMENT_PAGE_ROWS: u32 = 256;
 const MAX_WALL_CLOCK_MS: u64 = 2 * 60 * 60 * 1_000;
 /// The deadline is a diagnostic threshold for unresolved execution, not
 /// permission to replace the attempt. Exact late terminal evidence may settle
@@ -526,7 +531,8 @@ pub struct ModuleBuildClaimedRequest {
 /// Neither a live claim nor an expired claim represents terminal settlement.
 /// ExpiredClaim is the durable unresolved/reconciliation-required equivalent;
 /// the original running row and claim identity remain unchanged.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ModuleBuildObligationState {
     Queued,
     LiveClaim,
@@ -537,7 +543,7 @@ pub enum ModuleBuildObligationState {
 
 /// Owner inventory entry. Execution claim tokens and request/result payloads
 /// are deliberately not exposed to the operator.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct ModuleBuildObligation {
     pub tenant_id: Uuid,
     pub request_id: Uuid,
@@ -545,6 +551,19 @@ pub struct ModuleBuildObligation {
     pub state: ModuleBuildObligationState,
     /// Diagnostic digest only; never grants execution or settlement authority.
     pub execution_fence_digest: Option<String>,
+    pub attempt: Option<u32>,
+    pub observed_at: chrono::DateTime<chrono::Utc>,
+    pub claimed_at: Option<chrono::DateTime<chrono::Utc>>,
+    pub lease_expires_at: Option<chrono::DateTime<chrono::Utc>>,
+    pub completed_at: Option<chrono::DateTime<chrono::Utc>>,
+}
+
+/// One bounded diagnostic observation, never a complete settlement witness.
+/// Each next page samples a new owner snapshot.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ModuleBuildObligationPage {
+    pub entries: Vec<ModuleBuildObligation>,
+    pub next_after_request_id: Option<Uuid>,
 }
 
 /// Failure of the transaction-bound Module Build settlement check.
@@ -554,6 +573,10 @@ pub enum ModuleBuildSettlementError {
     Owner(#[from] ModuleBuildProtocolError),
     #[error("module build settlement requires current and complete owner visibility")]
     IncompleteVisibility,
+    #[error("module build settlement row budget must be in 1..={MAX_BUILD_SETTLEMENT_ROWS}")]
+    InvalidBudget,
+    #[error("module build settlement exceeds its total row budget of {max_rows}")]
+    BudgetExceeded { max_rows: u32 },
     #[error("module build request {request_id} in tenant {tenant_id} remains {state:?}")]
     Unsettled {
         tenant_id: Uuid,
@@ -598,6 +621,71 @@ impl SeaOrmModuleBuildService {
         max_rows: u32,
     ) -> Result<Vec<ModuleBuildObligation>, ModuleBuildProtocolError> {
         validate_build_inventory_budget(max_rows)?;
+        let (transaction, backend) = self.inventory_snapshot().await?;
+        let entries = read_global_build_obligations(&transaction, backend, max_rows).await?;
+        transaction.commit().await.map_err(persistence_error)?;
+        Ok(entries)
+    }
+
+    /// Trusted diagnostic only. The keyset page has complete visibility for
+    /// its own snapshot, not a cross-page snapshot or broker settlement proof.
+    pub async fn inspect_build_obligation_page(
+        &self,
+        after_request_id: Option<Uuid>,
+        max_rows: u32,
+    ) -> Result<ModuleBuildObligationPage, ModuleBuildProtocolError> {
+        validate_build_inventory_budget(max_rows)?;
+        if after_request_id.is_some_and(|id| id.is_nil()) {
+            return Err(ModuleBuildProtocolError::InvalidRequest);
+        }
+        let (transaction, backend) = self.inventory_snapshot().await?;
+        let page = read_build_obligation_page(
+            &transaction,
+            backend,
+            InventorySelection::Page { after_request_id },
+            max_rows,
+        )
+        .await?;
+        transaction.commit().await.map_err(persistence_error)?;
+        Ok(page)
+    }
+
+    /// Exact diagnostic under the same trusted visibility requirement, with
+    /// explicit tenant identity. A miss cannot establish remote job absence.
+    pub async fn inspect_build_obligation(
+        &self,
+        tenant_id: Uuid,
+        request_id: Uuid,
+    ) -> Result<ModuleBuildObligation, ModuleBuildProtocolError> {
+        if tenant_id.is_nil() || request_id.is_nil() {
+            return Err(ModuleBuildProtocolError::InvalidRequest);
+        }
+        let (transaction, backend) = self.inventory_snapshot().await?;
+        let page = read_build_obligation_page(
+            &transaction,
+            backend,
+            InventorySelection::Exact {
+                tenant_id,
+                request_id,
+            },
+            1,
+        )
+        .await?;
+        if page.next_after_request_id.is_some() {
+            return Err(ModuleBuildProtocolError::ExecutionClaimConflict);
+        }
+        let entry = page
+            .entries
+            .into_iter()
+            .next()
+            .ok_or(ModuleBuildProtocolError::UnknownRequest)?;
+        transaction.commit().await.map_err(persistence_error)?;
+        Ok(entry)
+    }
+
+    async fn inventory_snapshot(
+        &self,
+    ) -> Result<(DatabaseTransaction, SupportedBackend), ModuleBuildProtocolError> {
         let transaction = begin_snapshot_transaction(&self.db)
             .await
             .map_err(persistence_error)?;
@@ -609,9 +697,7 @@ impl SeaOrmModuleBuildService {
                 .await
                 .map_err(persistence_error)?;
         }
-        let entries = read_global_build_obligations(&transaction, backend, max_rows).await?;
-        transaction.commit().await.map_err(persistence_error)?;
-        Ok(entries)
+        Ok((transaction, backend))
     }
 
     /// Prove all owner records are terminal while retaining the write fence
@@ -623,13 +709,17 @@ impl SeaOrmModuleBuildService {
     /// PostgreSQL excludes both row-locking readers and writers (including
     /// direct SQL and new inserts), without waiting on an in-flight owner.
     /// SQLite reserves the database writer without updating an actual row.
+    /// Scan bounded pages of full evidence under that one retained write
+    /// fence, rejecting overflow of the caller's explicit total row budget.
     /// The proof lasts only until transaction end; it cannot authorize a
     /// separate transaction, external broker operation, or WAL rebind.
     pub async fn verify_global_settlement_in_tx(
         transaction: &DatabaseTransaction,
         max_rows: u32,
     ) -> Result<(), ModuleBuildSettlementError> {
-        validate_build_inventory_budget(max_rows)?;
+        if !(1..=MAX_BUILD_SETTLEMENT_ROWS).contains(&max_rows) {
+            return Err(ModuleBuildSettlementError::InvalidBudget);
+        }
         let backend =
             SupportedBackend::new(transaction.get_database_backend()).map_err(persistence_error)?;
         match backend {
@@ -664,16 +754,37 @@ impl SeaOrmModuleBuildService {
                     .map_err(persistence_error)?;
             }
         }
-        for entry in read_global_build_obligations(transaction, backend, max_rows).await? {
-            if entry.state != ModuleBuildObligationState::Completed {
-                return Err(ModuleBuildSettlementError::Unsettled {
-                    tenant_id: entry.tenant_id,
-                    request_id: entry.request_id,
-                    state: entry.state,
-                });
+        // All pages share this same transaction and retained write fence.
+        // In particular, a diagnostic continuation from another snapshot must
+        // never authorize whole-ledger settlement.
+        let mut remaining = max_rows;
+        let mut after_request_id = None;
+        loop {
+            let page = read_build_obligation_page(
+                transaction,
+                backend,
+                InventorySelection::Page { after_request_id },
+                remaining.min(BUILD_SETTLEMENT_PAGE_ROWS),
+            )
+            .await?;
+            remaining -= page.entries.len() as u32;
+            for entry in page.entries {
+                if entry.state != ModuleBuildObligationState::Completed {
+                    return Err(ModuleBuildSettlementError::Unsettled {
+                        tenant_id: entry.tenant_id,
+                        request_id: entry.request_id,
+                        state: entry.state,
+                    });
+                }
             }
+            let Some(next) = page.next_after_request_id else {
+                return Ok(());
+            };
+            if remaining == 0 {
+                return Err(ModuleBuildSettlementError::BudgetExceeded { max_rows });
+            }
+            after_request_id = Some(next);
         }
-        Ok(())
     }
 
     pub async fn submit(
@@ -1637,64 +1748,154 @@ fn validate_build_inventory_budget(max_rows: u32) -> Result<(), ModuleBuildProto
     Ok(())
 }
 
-/// Shared exact inventory reader. The diagnostic caller owns a snapshot;
-/// settlement callers own the write fence and current, complete visibility.
+/// Complete single-snapshot diagnostic read. Paging is not a way to
+/// bypass this caller's total inventory budget.
 async fn read_global_build_obligations(
     transaction: &DatabaseTransaction,
     backend: SupportedBackend,
     max_rows: u32,
 ) -> Result<Vec<ModuleBuildObligation>, ModuleBuildProtocolError> {
-    // Statement time is shared by every row; do not classify successive
-    // claims against different process clocks or per-row wall times.
-    let clock = match backend {
-        SupportedBackend::Postgres => "statement_timestamp()",
-        SupportedBackend::Sqlite => backend.now_sql(),
-    };
-    let rows = transaction
-        .query_all_raw(Statement::from_sql_and_values(
-            backend.db_backend(),
-            format!(
-                "SELECT request_id, tenant_id, request, request_hash, project_id, idempotency_key, \
-                 attempt, status, revision, result, result_hash, execution_claim_id, settled_claim_id, \
-                 lease_expires_at, claimed_at, completed_at, {clock} AS observed_at \
-                 FROM module_build_requests ORDER BY request_id LIMIT {}",
-                backend.placeholder(1),
-            ),
-            [sea_orm::Value::BigInt(Some(i64::from(max_rows) + 1))],
-        ))
-        .await
-        .map_err(persistence_error)?;
-    if rows.len() > max_rows as usize {
+    let page = read_build_obligation_page(
+        transaction,
+        backend,
+        InventorySelection::Page {
+            after_request_id: None,
+        },
+        max_rows,
+    )
+    .await?;
+    if page.next_after_request_id.is_some() {
         return Err(ModuleBuildProtocolError::Persistence(
             "module build inventory exceeds its row budget".to_string(),
         ));
     }
-    let mut entries = Vec::with_capacity(rows.len());
-    let mut request_ids = std::collections::HashSet::with_capacity(rows.len());
-    for row in rows {
+    Ok(page.entries)
+}
+
+#[derive(Clone, Copy)]
+enum InventorySelection {
+    Page { after_request_id: Option<Uuid> },
+    Exact { tenant_id: Uuid, request_id: Uuid },
+}
+
+/// One owner query and decoder for bounded diagnostics and complete settlement
+/// snapshots. SQL uses only typed identities and the existing request-ID key.
+async fn read_build_obligation_page(
+    transaction: &DatabaseTransaction,
+    backend: SupportedBackend,
+    selection: InventorySelection,
+    max_rows: u32,
+) -> Result<ModuleBuildObligationPage, ModuleBuildProtocolError> {
+    let clock = match backend {
+        SupportedBackend::Postgres => "statement_timestamp()",
+        SupportedBackend::Sqlite => backend.now_sql(),
+    };
+    let (predicate, mut values) = match selection {
+        InventorySelection::Page {
+            after_request_id: None,
+        } => (String::new(), Vec::new()),
+        InventorySelection::Page {
+            after_request_id: Some(after),
+        } => (
+            format!("WHERE request_id > {}", backend.placeholder(1)),
+            vec![backend.uuid_value(after)],
+        ),
+        InventorySelection::Exact {
+            tenant_id,
+            request_id,
+        } => (
+            format!(
+                "WHERE tenant_id = {} AND request_id = {}",
+                backend.placeholder(1),
+                backend.placeholder(2)
+            ),
+            vec![
+                backend.uuid_value(tenant_id),
+                backend.uuid_value(request_id),
+            ],
+        ),
+    };
+    let limit = backend.placeholder(values.len() + 1);
+    values.push(sea_orm::Value::BigInt(Some(i64::from(max_rows) + 1)));
+    let rows = transaction
+        .query_all_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            format!(
+                "SELECT request_id, tenant_id, request, request_hash, project_id, idempotency_key,                  attempt, status, revision, result, result_hash, execution_claim_id, settled_claim_id,                  lease_expires_at, claimed_at, completed_at, {clock} AS observed_at                  FROM module_build_requests {predicate} ORDER BY request_id LIMIT {limit}"
+            ),
+            values,
+        ))
+        .await
+        .map_err(persistence_error)?;
+    let has_more = rows.len() > max_rows as usize;
+    let mut entries = Vec::with_capacity(rows.len().min(max_rows as usize));
+    let mut previous = match selection {
+        InventorySelection::Page { after_request_id } => after_request_id,
+        InventorySelection::Exact { .. } => None,
+    };
+    for row in rows.iter().take(max_rows as usize) {
         let request_id = backend
-            .uuid_from_row(&row, "request_id")
+            .uuid_from_row(row, "request_id")
             .map_err(persistence_error)?;
         let tenant_id = backend
-            .uuid_from_row(&row, "tenant_id")
+            .uuid_from_row(row, "tenant_id")
             .map_err(persistence_error)?;
-        if request_id.is_nil() || tenant_id.is_nil() || !request_ids.insert(request_id) {
+        if request_id.is_nil() || tenant_id.is_nil() || previous.is_some_and(|id| id >= request_id)
+        {
             return Err(ModuleBuildProtocolError::Persistence(
-                "module build inventory has invalid or duplicate request identity".to_string(),
+                "module build inventory has invalid or unordered request identity".into(),
             ));
         }
-        let revision = build_revision_from_row(&row)?;
-        // Classification only decodes this already-loaded row; any failure
-        // is itself blocking evidence, never an absent obligation.
-        let observation = read_build_request(&row, tenant_id, request_id).and_then(|request| {
-            let state = classify_build_obligation(&row, backend, &request)?;
+        // SQLite TEXT keys must have the same canonical ordering as the
+        // typed UUID cursor. Alternate encodings cannot silently skip rows.
+        if backend == SupportedBackend::Sqlite
+            && (row
+                .try_get::<String>("", "request_id")
+                .map_err(persistence_error)?
+                != request_id.to_string()
+                || row
+                    .try_get::<String>("", "tenant_id")
+                    .map_err(persistence_error)?
+                    != tenant_id.to_string())
+        {
+            return Err(ModuleBuildProtocolError::Persistence(
+                "module build inventory key is noncanonical".into(),
+            ));
+        }
+        if let InventorySelection::Exact {
+            tenant_id: expected_tenant,
+            request_id: expected_request,
+        } = selection
+            && (tenant_id != expected_tenant || request_id != expected_request)
+        {
+            return Err(ModuleBuildProtocolError::ExecutionClaimConflict);
+        }
+        previous = Some(request_id);
+        let revision = build_revision_from_row(row)?;
+        let observed_at = backend
+            .datetime_from_row(row, "observed_at")
+            .map_err(persistence_error)?;
+        let observation = read_build_request(row, tenant_id, request_id).and_then(|request| {
+            let state = classify_build_obligation(row, backend, &request)?;
             let execution_fence_digest =
-                obligation_fence_digest(&row, backend, &request, state, revision)?;
-            Ok((state, execution_fence_digest))
+                obligation_fence_digest(row, backend, &request, state, revision)?;
+            Ok((state, execution_fence_digest, Some(request.attempt)))
         });
-        let (state, execution_fence_digest) = match observation {
-            Ok(observation) => observation,
-            Err(_) => (ModuleBuildObligationState::InvalidEvidence, None),
+        let (state, execution_fence_digest, attempt) = match observation {
+            Ok(observation) if observation.0 != ModuleBuildObligationState::InvalidEvidence => {
+                observation
+            }
+            _ => (ModuleBuildObligationState::InvalidEvidence, None, None),
+        };
+        // Corrupt lifecycle evidence never turns into apparently trustworthy timestamps.
+        let timestamp = |column| -> Result<_, ModuleBuildProtocolError> {
+            if state == ModuleBuildObligationState::InvalidEvidence {
+                Ok(None)
+            } else {
+                backend
+                    .optional_datetime_from_row(row, column)
+                    .map_err(persistence_error)
+            }
         };
         entries.push(ModuleBuildObligation {
             tenant_id,
@@ -1702,9 +1903,27 @@ async fn read_global_build_obligations(
             revision,
             state,
             execution_fence_digest,
+            attempt,
+            observed_at,
+            claimed_at: timestamp("claimed_at")?,
+            lease_expires_at: timestamp("lease_expires_at")?,
+            completed_at: timestamp("completed_at")?,
         });
     }
-    Ok(entries)
+    let next_after_request_id = if has_more {
+        Some(
+            entries
+                .last()
+                .ok_or(ModuleBuildProtocolError::InvalidRequest)?
+                .request_id,
+        )
+    } else {
+        None
+    };
+    Ok(ModuleBuildObligationPage {
+        entries,
+        next_after_request_id,
+    })
 }
 
 /// Validate both the immutable owner evidence and the persisted lifecycle shape.
@@ -2707,6 +2926,453 @@ mod tests {
                 .await
                 .is_err()
         );
+    }
+
+    #[tokio::test]
+    async fn build_obligation_pages_are_bounded_and_exact_lookup_never_proves_settlement() {
+        let service = build_service().await;
+        let mut initial = Vec::new();
+        for id in [10, 20, 30] {
+            let mut row = request();
+            row.request_id = Uuid::from_u128(id);
+            service.submit(row.clone()).await.unwrap();
+            initial.push(row);
+        }
+        let live = &initial[1];
+        let tenant = live.context.tenant_id.unwrap();
+        let claim = service
+            .claim_queued(tenant, live.request_id, &live.project_id, live.attempt)
+            .await
+            .unwrap();
+        let fence_digest = claim.claim.worker_fence(live).unwrap().protocol_digest();
+        let first = service
+            .inspect_build_obligation_page(None, 2)
+            .await
+            .unwrap();
+        assert_eq!(
+            first
+                .entries
+                .iter()
+                .map(|entry| entry.request_id)
+                .collect::<Vec<_>>(),
+            vec![initial[0].request_id, live.request_id]
+        );
+        assert_eq!(first.next_after_request_id, Some(live.request_id));
+        let diagnostic = &first.entries[1];
+        assert_eq!(diagnostic.state, ModuleBuildObligationState::LiveClaim);
+        assert_eq!(diagnostic.attempt, Some(live.attempt));
+        assert_eq!(
+            diagnostic.execution_fence_digest.as_deref(),
+            Some(fence_digest.as_str())
+        );
+        assert!(diagnostic.claimed_at.is_some());
+        assert!(diagnostic.lease_expires_at.is_some());
+        assert!(diagnostic.completed_at.is_none());
+        assert!(service.inspect_global_obligations(2).await.is_err());
+        assert!(matches!(
+            service
+                .inspect_build_obligation(Uuid::new_v4(), live.request_id)
+                .await,
+            Err(ModuleBuildProtocolError::UnknownRequest)
+        ));
+        let exact = service
+            .inspect_build_obligation(tenant, live.request_id)
+            .await
+            .unwrap();
+        assert_eq!(
+            exact.execution_fence_digest,
+            diagnostic.execution_fence_digest
+        );
+        assert_eq!(exact.request_id, diagnostic.request_id);
+        let mut behind_cursor = request();
+        behind_cursor.request_id = Uuid::from_u128(5);
+        service.submit(behind_cursor.clone()).await.unwrap();
+        let next = service
+            .inspect_build_obligation_page(first.next_after_request_id, 2)
+            .await
+            .unwrap();
+        assert_eq!(next.entries.len(), 1);
+        assert_eq!(next.entries[0].request_id, initial[2].request_id);
+        assert!(next.next_after_request_id.is_none());
+        // A later observation can have new keys behind a previous cursor.
+        assert_eq!(
+            service
+                .inspect_build_obligation_page(None, 1)
+                .await
+                .unwrap()
+                .entries[0]
+                .request_id,
+            behind_cursor.request_id
+        );
+        for (after, limit) in [
+            (None, 0),
+            (None, MAX_BUILD_INVENTORY_ROWS + 1),
+            (Some(Uuid::nil()), 1),
+        ] {
+            assert!(
+                service
+                    .inspect_build_obligation_page(after, limit)
+                    .await
+                    .is_err()
+            );
+        }
+        let tx = service.db.begin().await.unwrap();
+        assert!(
+            SeaOrmModuleBuildService::verify_global_settlement_in_tx(&tx, 2)
+                .await
+                .is_err()
+        );
+        tx.rollback().await.unwrap();
+        permit_corrupt_fixture(&service).await;
+        service
+            .db
+            .execute_unprepared(&format!(
+                "UPDATE module_build_requests SET request='{{}}' WHERE request_id='{}'",
+                live.request_id
+            ))
+            .await
+            .unwrap();
+        let invalid = service
+            .inspect_build_obligation(tenant, live.request_id)
+            .await
+            .unwrap();
+        assert_eq!(invalid.state, ModuleBuildObligationState::InvalidEvidence);
+        assert!(invalid.execution_fence_digest.is_none());
+        assert!(invalid.attempt.is_none());
+        assert!(invalid.claimed_at.is_none());
+        assert!(invalid.lease_expires_at.is_none());
+    }
+
+    #[tokio::test]
+    async fn build_obligation_diagnostic_survives_history_above_total_budget() {
+        let service = build_service().await;
+        let tenant = Uuid::new_v4();
+        // Invalid fixture payloads are sufficient to prove that history
+        // cannot hide unresolved evidence. Use the actual owner schema.
+        service.db.execute_unprepared(&format!(
+            "WITH RECURSIVE ids(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM ids WHERE n<4100)
+             INSERT INTO module_build_requests
+                 (request_id,tenant_id,project_id,idempotency_key,request_hash,request,attempt,revision,status,created_at)
+             SELECT printf('00000000-0000-0000-0000-%012x', n), '{tenant}', 'project', printf('%d',n), '{}', '{{}}', 1, 1, 'queued', CURRENT_TIMESTAMP FROM ids",
+            digest('a')
+        )).await.unwrap();
+        assert!(
+            service
+                .inspect_global_obligations(MAX_BUILD_INVENTORY_ROWS)
+                .await
+                .is_err()
+        );
+        let page = service
+            .inspect_build_obligation_page(
+                Some(Uuid::from_u128(u128::from(MAX_BUILD_INVENTORY_ROWS))),
+                5,
+            )
+            .await
+            .unwrap();
+        assert_eq!(page.entries.len(), 4);
+        assert_eq!(page.entries[0].request_id, Uuid::from_u128(4097));
+        assert_eq!(page.entries[3].request_id, Uuid::from_u128(4100));
+        assert!(
+            page.entries
+                .iter()
+                .all(|entry| entry.state == ModuleBuildObligationState::InvalidEvidence)
+        );
+        assert!(page.next_after_request_id.is_none());
+        assert_eq!(
+            service
+                .inspect_build_obligation(tenant, Uuid::from_u128(4100))
+                .await
+                .unwrap()
+                .state,
+            ModuleBuildObligationState::InvalidEvidence
+        );
+    }
+
+    async fn settle_fixture_build(service: &SeaOrmModuleBuildService, id: u32) {
+        let mut request = request();
+        request.request_id = Uuid::from_u128(u128::from(id));
+        service.submit(request.clone()).await.unwrap();
+        let claim = service
+            .claim_queued(
+                request.context.tenant_id.unwrap(),
+                request.request_id,
+                &request.project_id,
+                request.attempt,
+            )
+            .await
+            .unwrap();
+        service
+            .record_result(&claim.claim, cancelled_result(&request))
+            .await
+            .unwrap();
+    }
+
+    async fn inspect_fenced_settlement(
+        service: &SeaOrmModuleBuildService,
+        max_rows: u32,
+    ) -> Result<(), ModuleBuildSettlementError> {
+        let tx = crate::backend::begin_fenced_transaction(&service.db)
+            .await
+            .unwrap();
+        let result = SeaOrmModuleBuildService::verify_global_settlement_in_tx(&tx, max_rows).await;
+        tx.rollback().await.unwrap();
+        result
+    }
+
+    #[tokio::test]
+    async fn sqlite_fenced_settlement_scans_history_above_diagnostic_limit() {
+        let service = build_service().await;
+        for id in 1..=4100 {
+            settle_fixture_build(&service, id).await;
+        }
+        assert!(
+            service
+                .inspect_global_obligations(MAX_BUILD_INVENTORY_ROWS)
+                .await
+                .is_err()
+        );
+        assert!(matches!(
+            inspect_fenced_settlement(&service, 4096).await,
+            Err(ModuleBuildSettlementError::BudgetExceeded { max_rows: 4096 })
+        ));
+        assert!(matches!(
+            inspect_fenced_settlement(&service, 4099).await,
+            Err(ModuleBuildSettlementError::BudgetExceeded { max_rows: 4099 })
+        ));
+        for budget in [0, MAX_BUILD_SETTLEMENT_ROWS + 1] {
+            assert!(matches!(
+                inspect_fenced_settlement(&service, budget).await,
+                Err(ModuleBuildSettlementError::InvalidBudget)
+            ));
+        }
+        // Exactly the total budget is valid, including a short final page.
+        inspect_fenced_settlement(&service, 4100).await.unwrap();
+
+        let mut unresolved = request();
+        unresolved.request_id = Uuid::from_u128(4101);
+        service.submit(unresolved.clone()).await.unwrap();
+        assert!(matches!(
+            inspect_fenced_settlement(&service, 4100).await,
+            Err(ModuleBuildSettlementError::BudgetExceeded { max_rows: 4100 })
+        ));
+        assert!(matches!(
+            inspect_fenced_settlement(&service, 4101).await,
+            Err(ModuleBuildSettlementError::Unsettled {
+                request_id,
+                state: ModuleBuildObligationState::Queued,
+                ..
+            }) if request_id == unresolved.request_id
+        ));
+
+        // A corrupt completed row in the final page cannot be masked by
+        // the many valid immutable terminal rows preceding it.
+        permit_corrupt_fixture(&service).await;
+        service
+            .db
+            .execute_unprepared(&format!(
+                "UPDATE module_build_requests SET result='{{}}' WHERE request_id='{}'",
+                Uuid::from_u128(4100)
+            ))
+            .await
+            .unwrap();
+        assert!(matches!(
+            inspect_fenced_settlement(&service, 4101).await,
+            Err(ModuleBuildSettlementError::Unsettled {
+                request_id,
+                state: ModuleBuildObligationState::InvalidEvidence,
+                ..
+            }) if request_id == Uuid::from_u128(4100)
+        ));
+    }
+
+    #[tokio::test]
+    #[ignore = "requires RUSTOK_MODULES_TEST_DATABASE_URL and PostgreSQL schema creation privileges"]
+    async fn postgres_fenced_settlement_retains_write_fence_across_pages() {
+        let url = std::env::var("RUSTOK_MODULES_TEST_DATABASE_URL").unwrap();
+        let mut options = sea_orm::ConnectOptions::new(url.clone());
+        options.max_connections(1).min_connections(1);
+        let db = Database::connect(options).await.unwrap();
+        let schema = format!("build_settlement_pages_{}", Uuid::new_v4().simple());
+        db.execute_unprepared(&format!(
+            "CREATE SCHEMA {schema}; SET search_path TO {schema}"
+        ))
+        .await
+        .unwrap();
+        let manager = SchemaManager::new(&db);
+        crate::migrations::m20260716_000012_module_build_requests::Migration
+            .up(&manager)
+            .await
+            .unwrap();
+        crate::migrations::m20260822_000044_module_build_execution_claims::Migration
+            .up(&manager)
+            .await
+            .unwrap();
+        crate::migrations::m20261224_000352_module_build_execution_fence::Migration
+            .up(&manager)
+            .await
+            .unwrap();
+        crate::migrations::m20261225_000353_module_build_settlement::Migration
+            .up(&manager)
+            .await
+            .unwrap();
+        let service = SeaOrmModuleBuildService::with_infrastructure(
+            db.clone(),
+            ControlPlaneInfrastructure::default()
+                .with_transactional_event_writer(Arc::new(NoopEventWriter)),
+        );
+        let count = BUILD_SETTLEMENT_PAGE_ROWS * 2;
+        for id in 1..=count {
+            settle_fixture_build(&service, id).await;
+        }
+        // Exactly two full pages, and no implicit budget expansion.
+        assert!(matches!(
+            inspect_fenced_settlement(&service, count - 1).await,
+            Err(ModuleBuildSettlementError::BudgetExceeded { max_rows }) if max_rows == count - 1
+        ));
+        let tx = crate::backend::begin_fenced_transaction(&db).await.unwrap();
+        SeaOrmModuleBuildService::verify_global_settlement_in_tx(&tx, count)
+            .await
+            .unwrap();
+        let concurrent = Database::connect(url).await.unwrap();
+        let writer = concurrent.begin().await.unwrap();
+        assert!(
+            writer
+                .execute_unprepared(&format!(
+                    "LOCK TABLE {schema}.module_build_requests IN ROW EXCLUSIVE MODE NOWAIT"
+                ))
+                .await
+                .is_err()
+        );
+        writer.rollback().await.unwrap();
+        tx.commit().await.unwrap();
+        let writer = concurrent.begin().await.unwrap();
+        writer
+            .execute_unprepared(&format!(
+                "LOCK TABLE {schema}.module_build_requests IN ROW EXCLUSIVE MODE NOWAIT"
+            ))
+            .await
+            .unwrap();
+        writer.rollback().await.unwrap();
+
+        let mut unresolved = request();
+        unresolved.request_id = Uuid::from_u128(u128::from(count + 1));
+        service.submit(unresolved.clone()).await.unwrap();
+        assert!(matches!(
+            inspect_fenced_settlement(&service, count).await,
+            Err(ModuleBuildSettlementError::BudgetExceeded { max_rows }) if max_rows == count
+        ));
+        assert!(matches!(
+            inspect_fenced_settlement(&service, count + 1).await,
+            Err(ModuleBuildSettlementError::Unsettled {
+                request_id,
+                state: ModuleBuildObligationState::Queued,
+                ..
+            }) if request_id == unresolved.request_id
+        ));
+        // A role able to acquire the relation lock but subject to RLS still
+        // cannot certify a filtered view of the ledger.
+        let role = format!("build_settlement_role_{}", Uuid::new_v4().simple());
+        db.execute_unprepared(&format!(
+            "CREATE ROLE {role} NOLOGIN; GRANT USAGE ON SCHEMA {schema} TO {role};              GRANT SELECT, UPDATE, DELETE ON {schema}.module_build_requests TO {role}; SET ROLE {role}"
+        )).await.unwrap();
+        assert!(matches!(
+            inspect_fenced_settlement(&service, count + 1).await,
+            Err(ModuleBuildSettlementError::IncompleteVisibility)
+        ));
+        db.execute_unprepared("RESET ROLE; RESET search_path")
+            .await
+            .unwrap();
+        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE; DROP ROLE {role}"))
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore = "requires RUSTOK_MODULES_TEST_DATABASE_URL and PostgreSQL schema/role privileges"]
+    async fn postgres_build_obligation_diagnostics_refuse_rls_filtered_visibility() {
+        let mut options = sea_orm::ConnectOptions::new(
+            std::env::var("RUSTOK_MODULES_TEST_DATABASE_URL").unwrap(),
+        );
+        options.max_connections(1).min_connections(1);
+        let db = Database::connect(options).await.unwrap();
+        let schema = format!("build_inventory_{}", Uuid::new_v4().simple());
+        let role = format!("build_inventory_role_{}", Uuid::new_v4().simple());
+        db.execute_unprepared(&format!(
+            "CREATE SCHEMA {schema}; SET search_path TO {schema}; CREATE ROLE {role} NOLOGIN"
+        ))
+        .await
+        .unwrap();
+        let manager = SchemaManager::new(&db);
+        crate::migrations::m20260716_000012_module_build_requests::Migration
+            .up(&manager)
+            .await
+            .unwrap();
+        crate::migrations::m20260822_000044_module_build_execution_claims::Migration
+            .up(&manager)
+            .await
+            .unwrap();
+        crate::migrations::m20261224_000352_module_build_execution_fence::Migration
+            .up(&manager)
+            .await
+            .unwrap();
+        crate::migrations::m20261225_000353_module_build_settlement::Migration
+            .up(&manager)
+            .await
+            .unwrap();
+        let service = SeaOrmModuleBuildService::with_infrastructure(
+            db.clone(),
+            ControlPlaneInfrastructure::default()
+                .with_transactional_event_writer(Arc::new(NoopEventWriter)),
+        );
+        let mut first_request = request();
+        first_request.request_id = Uuid::from_u128(10);
+        let mut second_request = request();
+        second_request.request_id = Uuid::from_u128(20);
+        service.submit(second_request.clone()).await.unwrap();
+        service.submit(first_request.clone()).await.unwrap();
+        let first = service
+            .inspect_build_obligation_page(None, 1)
+            .await
+            .unwrap();
+        assert_eq!(first.entries[0].request_id, first_request.request_id);
+        assert_eq!(first.next_after_request_id, Some(first_request.request_id));
+        let second = service
+            .inspect_build_obligation_page(first.next_after_request_id, 1)
+            .await
+            .unwrap();
+        assert_eq!(second.entries[0].request_id, second_request.request_id);
+        assert!(second.next_after_request_id.is_none());
+        let tenant = first_request.context.tenant_id.unwrap();
+        assert_eq!(
+            service
+                .inspect_build_obligation(tenant, first_request.request_id)
+                .await
+                .unwrap()
+                .state,
+            ModuleBuildObligationState::Queued
+        );
+
+        db.execute_unprepared(&format!(
+            "GRANT USAGE ON SCHEMA {schema} TO {role}; GRANT SELECT ON {schema}.module_build_requests TO {role}; SET ROLE {role}"
+        )).await.unwrap();
+        assert!(
+            service
+                .inspect_build_obligation_page(None, 1)
+                .await
+                .is_err()
+        );
+        assert!(
+            service
+                .inspect_build_obligation(tenant, first_request.request_id)
+                .await
+                .is_err()
+        );
+        db.execute_unprepared("RESET ROLE; RESET search_path")
+            .await
+            .unwrap();
+        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE; DROP ROLE {role}"))
+            .await
+            .unwrap();
     }
 
     #[tokio::test]

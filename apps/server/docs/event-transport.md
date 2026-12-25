@@ -582,7 +582,11 @@ The manifest is a regular JSON file up to 1 MiB. It contains `old_route`,
 `old_required_groups` and `target_required_groups` (complete topic-to-group
 maps, excluding the implicit journal host group; duplicate topic keys, duplicate
 group names within a topic and empty group lists are invalid),
-and `module_build_max_rows` (1..=4096). The byte limit is checked again on the
+and `module_build_max_rows` (1..=1,000,000). This is an explicit total
+owner settlement budget, not a page size. Module Build scans the full ledger
+in 256-row pages under one retained write fence; budget overflow or invalid
+or unresolved evidence refuses settlement. Reserve offline time for the
+whole scan; the separate diagnostic limit remains 4096. The byte limit is checked again on the
 actual file contents before JSON decoding. Both inventories must contain the canonical Forum Search and
 Module Build groups, plus the original Social Graph group on the old route
 and the durable reserved successor on the target. Other owner groups cannot
@@ -780,7 +784,8 @@ rustok-server adopt-historical-subscriptions manifest.json <operator-uuid> --att
 Use `RUSTOK_JOURNAL_PREFLIGHT_DATABASE_URL` for the writer database. The
 bounded JSON manifest contains `route`, `config` (the exact Iggy
 configuration), `required_groups` (a topic-to-array-of-group-names map), and
-`module_build_max_rows` (1–4096). Include exactly the supported non-host
+`module_build_max_rows` (1..=1,000,000; the same explicit total budget
+and fenced scan as rebind). Include exactly the supported non-host
 owner groups for Forum Search, Social Graph Index and Module Build; Events
 adds the canonical host group on every journal topic. Any omitted, duplicate
 or unknown group refuses adoption. Protect manifest credentials.

@@ -294,7 +294,10 @@ impl InstallDemoPort<DatabaseConnection> for ServerInstallerPorts {
                 runtime.clone(),
             ))
             .with_forum_flex_runtime(Some(rustok_forum::ForumTopicFlexRuntime::new(
-                flex::in_process_attached_values_transaction_port(),
+                flex::in_process_attached_values_transaction_port(
+                    flex_ports::FlexDonorRegistry::owner_values([("forum", "topic")])
+                        .map_err(|error| InstallExecutionError::new(error.to_string()))?,
+                ),
             )));
         let mut security = rustok_core::SecurityContext::system();
         security.user_id = Some(verified.admin_user_id);

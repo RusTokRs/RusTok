@@ -336,7 +336,66 @@ async fn run_contract(database: PostgresDatabase) -> TestResult<()> {
         .into());
     }
 
+    // The explicit online proof may tighten a constraint only when every exact
+    // persisted value still conforms. A failed proof leaves the entire config intact.
+    let before_checked = standalone.find_schema(tenant_id, schema.id).await?.unwrap();
+    let mut too_strict = eligible_definition();
+    too_strict.validation = Some(rustok_core::field_schema::ValidationRule {
+        min: Some(100.0),
+        ..Default::default()
+    });
+    let blocked = standalone
+        .update_schema(
+            tenant_id,
+            Some(actor_id),
+            schema.id,
+            UpdateFlexSchemaCommand {
+                fields_config: Some(vec![too_strict, ineligible_definition()]),
+                verify_existing_values: true,
+                ..Default::default()
+            },
+        )
+        .await;
+    assert!(blocked.is_err());
+    let after_blocked = standalone.find_schema(tenant_id, schema.id).await?.unwrap();
+    assert_eq!(
+        serde_json::to_value(&before_checked.fields_config)?,
+        serde_json::to_value(&after_blocked.fields_config)?
+    );
+    let mut safe = eligible_definition();
+    safe.validation = Some(rustok_core::field_schema::ValidationRule {
+        min: Some(1.0),
+        ..Default::default()
+    });
+    assert!(
+        standalone
+            .update_schema(
+                tenant_id,
+                Some(actor_id),
+                schema.id,
+                UpdateFlexSchemaCommand {
+                    fields_config: Some(vec![safe.clone(), ineligible_definition()]),
+                    ..Default::default()
+                }
+            )
+            .await
+            .is_err()
+    );
     standalone
+        .update_schema(
+            tenant_id,
+            Some(actor_id),
+            schema.id,
+            UpdateFlexSchemaCommand {
+                fields_config: Some(vec![safe.clone(), ineligible_definition()]),
+                verify_existing_values: true,
+                ..Default::default()
+            },
+        )
+        .await?;
+
+    // An incompatible type transition is no longer a normal schema edit.
+    let rejected = standalone
         .update_schema(
             tenant_id,
             Some(actor_id),
@@ -346,10 +405,64 @@ async fn run_contract(database: PostgresDatabase) -> TestResult<()> {
                     ineligible_tagline_definition(),
                     ineligible_definition(),
                 ]),
+                verify_existing_values: true,
+                ..Default::default()
+            },
+        )
+        .await;
+    assert!(
+        rejected.is_err(),
+        "persisted text must not be silently reinterpreted as JSON"
+    );
+    let before_archive = standalone
+        .find_entry(tenant_id, schema.id, entry.id)
+        .await?
+        .unwrap();
+    assert_eq!(
+        before_archive.data[FIELD_KEY],
+        json!("Governed standalone entry")
+    );
+
+    let mut archived = safe;
+    archived.is_active = false;
+    standalone
+        .update_schema(
+            tenant_id,
+            Some(actor_id),
+            schema.id,
+            UpdateFlexSchemaCommand {
+                fields_config: Some(vec![archived, ineligible_definition()]),
                 ..Default::default()
             },
         )
         .await?;
+    standalone
+        .update_entry(
+            tenant_id,
+            Some(actor_id),
+            schema.id,
+            entry.id,
+            flex::UpdateFlexEntryCommand {
+                data: Some(json!({INELIGIBLE_FIELD_KEY: {"owner": "updated"}})),
+                ..Default::default()
+            },
+        )
+        .await?;
+    let retained = db.query_one_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "SELECT data FROM flex_entry_localized_values WHERE tenant_id = $1 AND entry_id = $2 AND locale = 'en'",
+        [tenant_id.into(), entry.id.into()],
+    )).await?.ok_or_else(|| test_error("archived exact locale row was lost"))?;
+    let retained_data: Value = retained.try_get("", "data")?;
+    assert_eq!(retained_data[FIELD_KEY], json!("Governed standalone entry"));
+    let live_view = standalone
+        .find_entry(tenant_id, schema.id, entry.id)
+        .await?
+        .unwrap();
+    assert!(
+        live_view.data.get(FIELD_KEY).is_none(),
+        "archived retained values must not leak into live entry responses"
+    );
 
     let pruned = resolve_standalone_field_policy_resolutions(
         &db,
@@ -363,7 +476,7 @@ async fn run_contract(database: PostgresDatabase) -> TestResult<()> {
         .ok_or_else(|| test_error("standalone policy resolver omitted requested field"))?;
     if resolution.explicit {
         return Err(test_error(
-            "schema field-type transition did not prune the explicit standalone policy row",
+            "schema field deactivation did not prune the explicit standalone policy row",
         )
         .into());
     }
@@ -381,7 +494,7 @@ async fn run_contract(database: PostgresDatabase) -> TestResult<()> {
             ],
         ))
         .await
-        .expect_err("policy reinsert after field-type transition must fail");
+        .expect_err("policy reinsert after field deactivation must fail");
     if !stale_reinsert
         .to_string()
         .contains("is not an active localized text field")

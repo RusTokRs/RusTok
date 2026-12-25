@@ -145,3 +145,6 @@ pub struct PostingRuleAmount {
     pub item_id: Option<Uuid>,
     pub warehouse_id: Option<Uuid>,
 }
+
+/// Stable key of the owner entity exposed to extension capabilities.
+pub const ACCOUNTING_DOCUMENT_ENTITY_TYPE: &str = "accounting.document";

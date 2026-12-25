@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use serde_json::Value as JsonValue;
 
-use super::{FieldDefinition, FieldType, ValidationRule};
+use super::{FieldDefinition, FieldType, ValidationRule, validate_definition_shape};
 
 pub use rustok_api::field_schema::FieldDefinitionSource;
 
@@ -22,6 +22,9 @@ pub enum FieldDefinitionError {
 
     #[error("persisted field validation is invalid: {message}")]
     InvalidValidation { message: String },
+
+    #[error("persisted field definition violates the Flex validation policy: {message}")]
+    InvalidShape { message: String },
 }
 
 impl From<FieldDefinitionError> for String {
@@ -31,6 +34,22 @@ impl From<FieldDefinitionError> for String {
 }
 
 pub fn field_definition_from_source<T: FieldDefinitionSource>(
+    source: &T,
+) -> Result<FieldDefinition, FieldDefinitionError> {
+    let definition = decode_field_definition_for_repair(source)?;
+    if definition.is_active {
+        validate_definition_shape(&definition).map_err(|error| {
+            FieldDefinitionError::InvalidShape {
+                message: error.to_string(),
+            }
+        })?;
+    }
+    Ok(definition)
+}
+
+/// Decode without enforcing semantic admission. Only definition mutation repair
+/// may use this; its complete candidate must be validated before persistence.
+pub fn decode_field_definition_for_repair<T: FieldDefinitionSource>(
     source: &T,
 ) -> Result<FieldDefinition, FieldDefinitionError> {
     let field_type: FieldType = serde_json::from_value(JsonValue::String(

@@ -1581,11 +1581,11 @@ fn historical_flex_donor_administration_uses_selected_transaction_storage_proofs
     for (path, donor) in [
         (
             "crates/modules/rustok-order/src/services/order.rs",
-            "FlexHistoricalDonor::Order",
+            r#"FlexDonorId("order".into())"#,
         ),
         (
             "crates/modules/rustok-forum/src/services/topic.rs",
-            "FlexHistoricalDonor::Topic",
+            r#"FlexDonorId("topic".into())"#,
         ),
     ] {
         let source = read(path);
@@ -1740,7 +1740,7 @@ fn user_flex_uses_selected_owner_value_proofs_on_all_mounted_paths() {
     let read = |path: &str| std::fs::read_to_string(repo.join(path)).unwrap();
     let owner = read("crates/modules/rustok-auth/src/user_flex.rs");
     for marker in [
-        "FlexHistoricalDonor::User",
+        r#"FlexDonorId("user".into())"#,
         "read_verified_exact_locale(",
         "read_verified_localized_batch(",
         "replace_verified_exact_locale(",

@@ -600,17 +600,22 @@ The owner exposes a trusted read-only global obligation inventory with explicit
 queued, live-claim, expired-claim, completed and invalid-evidence classifications.
 It refuses partial visibility under PostgreSQL RLS and refuses a truncated
 result (caller budget 1..=4096 rows). The inventory exposes the matching execution fence digest when available, never the claim token or payload.
-The diagnostic is point-in-time only. The separate trusted owner entry point
-`verify_global_settlement_in_tx` checks the same exact inventory under a
-transaction-bound write fence: PostgreSQL EXCLUSIVE NOWAIT relation admission
+The diagnostic is point-in-time only. Separate request-ID keyset pages and exact tenant/request lookup remain available once immutable history exceeds the total settlement budget; the selected operations CLI exposes these reads without worker or broker authority. The separate trusted owner entry point
+`verify_global_settlement_in_tx` checks the same exact inventory in 256-row
+keyset pages (with one lookahead row) under one transaction-bound write fence.
+The offline caller's explicit total budget is 1..=1,000,000 rows, independent
+of the 4096-row diagnostic cap; it is never increased automatically.
+PostgreSQL EXCLUSIVE NOWAIT relation admission
 excludes row-locking readers and writers, then checks READ COMMITTED and full
 RLS visibility; SQLite reserves its writer with a zero-row UPDATE. Any
 nonterminal or invalid record, lock conflict, or incomplete inventory blocks
 settlement. The coordinator must acquire this fence before queue row locks,
 retain it through its own commit, avoid subsequent queue mutations, and roll
-back on any error. Cross-owner ordering and global operator composition are
-not yet proven or wired. This grants no independent broker acknowledgement
-or WAL checkpoint authority. Source regressions authored, unrun.
+back on any error. The server offline preflight and historical adoption
+manifests use the same owner budget. This grants no independent broker
+acknowledgement or WAL checkpoint authority; an actual multi-owner offline
+handover still requires end-to-end deployment evidence. Scanning time grows
+with history; more than 1,000,000 rows require a separately reviewed strategy.
 
 Modules collection completion now requires HEAD NotFound after an accepted
 DELETE for CAS, object GC and snapshot collection. Exact claim authority and

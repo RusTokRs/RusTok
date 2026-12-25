@@ -40,10 +40,17 @@ function rustFiles(root) {
 }
 
 requireAll('crates/modules/flex/src/entity_type.rs', [
-  'pub use flex_ports::TAXONOMY_CATEGORY_ENTITY_TYPE;',
-  "value.split('.').all(is_valid_field_key)",
+  'flex_ports::valid_registered_donor(value)',
 ]);
 
+requireAll('crates/modules/rustok-taxonomy/ports/src/lib.rs', [
+  'pub const TAXONOMY_CATEGORY_ENTITY_TYPE: &str = "taxonomy.category";',
+]);
+requireAll('crates/modules/rustok-taxonomy/src/module.rs', [
+  'registering_module_slug()',
+  'entity_type: rustok_taxonomy_ports::TAXONOMY_CATEGORY_ENTITY_TYPE',
+  'FlexDonorStorage::FlexValues',
+]);
 requireAll('crates/modules/flex/src/attached_definitions.rs', [
   'flex_attached_field_definitions',
   'pub struct GenericAttachedFieldDefinitionService',
@@ -145,16 +152,18 @@ const fieldDefinitions = requireAll('apps/server/src/services/field_definition_r
   'registry_bootstrap_registers_taxonomy_category_reference_donor',
   'governed_registry_exposes_only_selected_donors_or_none_without_authority',
 ]);
-const categoryRegistration = fieldDefinitions.match(/^(\s*)if selected\("taxonomy"\) \{([\s\S]*?)\n\1\}/m)?.[2] ?? '';
-requireOrdered('Selected Category definition registration', categoryRegistration, [
-  'registry.register(Arc::new(',
-  'GenericAttachedFieldDefinitionService::new(',
-  'TAXONOMY_CATEGORY_ENTITY_TYPE',
+requireOrdered('Selected Category definition registration', fieldDefinitions.slice(fieldDefinitions.indexOf('fn build_registry_with_admission(')), [
+  'for descriptor in donors.iter()',
+  'selection.contains(descriptor.owner)',
+  'FlexDonorStorage::FlexValues',
+  'GenericAttachedFieldDefinitionService::for_declared_donor(',
+  '&descriptor',
   '.with_write_admission(admission.clone())',
+  'registry.register_declared(descriptor, service)',
 ]);
 
 requireAll('crates/modules/flex/ports/src/generic_attached.rs', [
-  'pub const TAXONOMY_CATEGORY_ENTITY_TYPE: &str = "taxonomy.category";',
+  'pub struct FlexDonorRegistry',
   'pub trait FlexGenericAttachedValuesTransactionPort',
   'pub struct FlexGenericSchemaFence',
   'pub struct FlexGenericWriteProof',
@@ -198,7 +207,7 @@ const selected = requireAll('apps/server/src/services/flex_attached_values.rs', 
   'FlexGenericWriteKind::Clear',
   'FlexGenericWriteKind::DeleteDonor',
   'verify_advanced',
-  'AttachedWriteAdmission::Serving(registry)',
+  'AttachedWriteAdmission::Serving(registry, donors)',
   'begin_governed_flex_write(db, registry, tenant_id, Some(owner), false).await?',
   'txn.commit().await?;',
   'Err(Error::NotFound)',
@@ -242,7 +251,7 @@ requireAll('apps/server/src/graphql/schema.rs', [
   'Arc::new(attached_values)',
 ]);
 requireAll('apps/server/src/services/module_event_dispatcher.rs', [
-  'in_process_generic_attached_values_transaction_port',
+  'in_process_registered_generic_attached_values_transaction_port',
   'in_process_taxonomy_category_revision_port',
   'FlexTaxonomyCategoryDeleteCleanup::new(',
   'storage.clone()',

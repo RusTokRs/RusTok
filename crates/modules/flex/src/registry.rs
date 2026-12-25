@@ -8,7 +8,10 @@ use sea_orm::{DatabaseConnection, DatabaseTransaction, TransactionTrait};
 use serde_json::Value as JsonValue;
 use uuid::Uuid;
 
-use rustok_core::field_schema::{FieldType, FlexError, ValidationRule, is_valid_field_key};
+use rustok_core::field_schema::{
+    FieldDefinition, FieldType, FlexError, ValidationRule, is_valid_field_key,
+    validate_definition_evolution, validate_definition_shape,
+};
 use rustok_events::{DomainEvent, EventEnvelope};
 
 pub use flex_ports::{FieldDefinitionView, FieldDefinitionViewSource};
@@ -42,6 +45,77 @@ pub struct UpdateFieldDefinitionCommand {
     pub validation: Option<rustok_core::field_schema::ValidationRule>,
     pub position: Option<i32>,
     pub is_active: Option<bool>,
+    /// Explicit request to prove existing values under the selected owner fence.
+    pub verify_existing_values: bool,
+}
+
+/// Validate the same portable definition used by the runtime before any row is written.
+pub fn validate_attached_definition_create(
+    input: &CreateFieldDefinitionCommand,
+) -> Result<(), FlexError> {
+    validate_field_definition_key(&input.field_key)?;
+    validate_definition_shape(&FieldDefinition {
+        field_key: input.field_key.clone(),
+        field_type: input.field_type,
+        label: input.label.clone(),
+        description: input.description.clone(),
+        is_localized: input.is_localized,
+        is_required: input.is_required,
+        default_value: input.default_value.clone(),
+        validation: input.validation.clone(),
+        position: input.position.unwrap_or(0),
+        is_active: true,
+    })
+}
+
+/// Validate the complete candidate under the same lock used for its mutation.
+pub fn validate_attached_definition_update(
+    source: &impl FieldDefinitionSource,
+    input: &UpdateFieldDefinitionCommand,
+) -> Result<(), FlexError> {
+    if input.verify_existing_values {
+        return Err(FlexError::InvalidFieldKey(
+            "selected owner has no complete stored-value verification provider".into(),
+        ));
+    }
+    let (before, after) = attached_definition_update_candidate(source, input)?;
+    validate_definition_evolution(&before, &after)
+}
+
+pub(crate) fn attached_definition_update_candidate(
+    source: &impl FieldDefinitionSource,
+    input: &UpdateFieldDefinitionCommand,
+) -> Result<(FieldDefinition, FieldDefinition), FlexError> {
+    let before =
+        rustok_core::field_schema::decode_field_definition_for_repair(source).map_err(|error| {
+            FlexError::Database(format!("invalid persisted field definition: {error}"))
+        })?;
+    let mut after = before.clone();
+    if let Some(value) = &input.label {
+        after.label = value.clone();
+    }
+    if let Some(value) = &input.description {
+        after.description = Some(value.clone());
+    }
+    if let Some(value) = input.is_localized {
+        after.is_localized = value;
+    }
+    if let Some(value) = input.is_required {
+        after.is_required = value;
+    }
+    if let Some(value) = &input.default_value {
+        after.default_value = Some(value.clone());
+    }
+    if let Some(value) = &input.validation {
+        after.validation = Some(value.clone());
+    }
+    if let Some(value) = input.position {
+        after.position = value;
+    }
+    if let Some(value) = input.is_active {
+        after.is_active = value;
+    }
+    Ok((before, after))
 }
 
 /// Persist the exact owner event inside the admitted schema mutation transaction.
@@ -72,11 +146,17 @@ pub fn validate_field_definition_key(field_key: &str) -> Result<(), FlexError> {
     }
 }
 
+/// Bound retained inactive definitions as well as the reordering/control plane.
+pub const MAX_TOTAL_ATTACHED_FIELDS: usize = 500;
+
 /// Validate the shape of a reorder request before an adapter loads owner state.
-///
-/// The supplied identifiers must be unique. Duplicates indicate a malformed
-/// request and are rejected before a database transaction is opened.
+/// The supplied identifiers must be unique and bounded.
 pub fn validate_field_definition_reorder_request(ids: &[Uuid]) -> Result<(), FlexError> {
+    if ids.len() > MAX_TOTAL_ATTACHED_FIELDS {
+        return Err(FlexError::InvalidFieldKey(format!(
+            "field-definition reorder exceeds {MAX_TOTAL_ATTACHED_FIELDS} ids"
+        )));
+    }
     let unique = ids
         .iter()
         .copied()
@@ -132,6 +212,20 @@ pub fn validate_field_definition_create(
     }
 
     validate_field_definition_capacity(entity_type, active_count, max_fields)
+}
+
+/// Existing over-limit data must be reported, never silently truncated.
+pub fn validate_field_definition_total_read(
+    entity_type: &str,
+    count: usize,
+) -> Result<(), FlexError> {
+    if count > MAX_TOTAL_ATTACHED_FIELDS {
+        return Err(FlexError::TooManyFields {
+            entity_type: entity_type.to_owned(),
+            max: MAX_TOTAL_ATTACHED_FIELDS,
+        });
+    }
+    Ok(())
 }
 
 /// A create and a transition from inactive to active consume the same capacity.
@@ -278,6 +372,7 @@ macro_rules! impl_field_definition_command_conversions {
                     validation: input.validation,
                     position: input.position,
                     is_active: input.is_active,
+                    verify_existing_values: input.verify_existing_values,
                 }
             }
         }
@@ -382,7 +477,8 @@ pub trait FieldDefinitionService: Send + Sync {
 #[derive(Clone)]
 pub struct FieldDefRegistry {
     services: HashMap<&'static str, Arc<dyn FieldDefinitionService>>,
-    generic_donors: HashMap<&'static str, flex_ports::FlexGenericDonorDescriptor>,
+    donor_descriptors: HashMap<&'static str, flex_ports::FlexDonorDescriptor>,
+    versioned_tables: HashMap<String, crate::FlexVersionedSchemaTables>,
 }
 
 impl Default for FieldDefRegistry {
@@ -395,7 +491,8 @@ impl FieldDefRegistry {
     pub fn new() -> Self {
         Self {
             services: HashMap::new(),
-            generic_donors: HashMap::new(),
+            donor_descriptors: HashMap::new(),
+            versioned_tables: HashMap::new(),
         }
     }
 
@@ -422,35 +519,64 @@ impl FieldDefRegistry {
         }
     }
 
-    pub fn register_generic(
+    pub fn register_declared(
         &mut self,
-        descriptor: flex_ports::FlexGenericDonorDescriptor,
+        descriptor: flex_ports::FlexDonorDescriptor,
         service: Arc<dyn FieldDefinitionService>,
     ) -> rustok_core::Result<()> {
-        let mut verified = flex_ports::FlexGenericDonors::default();
+        let mut verified = flex_ports::FlexDonorRegistry::default();
         verified
-            .register(
-                descriptor.owner,
-                descriptor.entity_type,
-                descriptor.resource,
-            )
+            .declare(descriptor)
             .map_err(|error| rustok_core::Error::Validation(error.to_string()))?;
         if service.entity_type() != descriptor.entity_type {
             return Err(rustok_core::Error::Validation(
                 "Flex definition owner mismatch".into(),
             ));
         }
+        let versioned = descriptor
+            .versioned
+            .map(|binding| {
+                crate::FlexVersionedSchemaTables::new(
+                    descriptor.entity_type,
+                    binding.definitions_table,
+                    binding.revisions_table,
+                )
+            })
+            .transpose()
+            .map_err(|error| rustok_core::Error::Validation(error.to_string()))?;
         self.register(service)?;
-        self.generic_donors
+        if let Some(tables) = versioned {
+            self.register_versioned_tables(tables)?;
+        }
+        self.donor_descriptors
             .insert(descriptor.entity_type, descriptor);
         Ok(())
     }
 
-    pub fn generic_donor(
+    pub fn register_versioned_tables(
+        &mut self,
+        tables: crate::FlexVersionedSchemaTables,
+    ) -> rustok_core::Result<()> {
+        let entity_type = tables.entity_type().to_owned();
+        if !self.services.contains_key(entity_type.as_str())
+            || self.versioned_tables.contains_key(&entity_type)
+        {
+            return Err(rustok_core::Error::Validation(
+                "Unregistered or duplicate versioned schema binding".into(),
+            ));
+        }
+        self.versioned_tables.insert(entity_type, tables);
+        Ok(())
+    }
+    pub(crate) fn versioned_tables(
         &self,
         entity_type: &str,
-    ) -> Option<flex_ports::FlexGenericDonorDescriptor> {
-        self.generic_donors.get(entity_type).copied()
+    ) -> Option<&crate::FlexVersionedSchemaTables> {
+        self.versioned_tables.get(entity_type)
+    }
+
+    pub fn donor_descriptor(&self, entity_type: &str) -> Option<flex_ports::FlexDonorDescriptor> {
+        self.donor_descriptors.get(entity_type).copied()
     }
 
     pub fn get(&self, entity_type: &str) -> Result<Arc<dyn FieldDefinitionService>, FlexError> {
@@ -474,6 +600,26 @@ mod field_definition_policy_tests {
                 other => panic!("expected InvalidFieldKey for {invalid:?}, got {other:?}"),
             }
         }
+    }
+
+    #[test]
+    fn total_definition_and_reorder_capacity_is_bounded_without_truncation() {
+        assert!(validate_field_definition_total_read("example", MAX_TOTAL_ATTACHED_FIELDS).is_ok());
+        assert!(
+            validate_field_definition_total_read("example", MAX_TOTAL_ATTACHED_FIELDS + 1).is_err()
+        );
+        assert!(
+            validate_field_definition_capacity(
+                "example",
+                MAX_TOTAL_ATTACHED_FIELDS as u64,
+                MAX_TOTAL_ATTACHED_FIELDS
+            )
+            .is_err()
+        );
+        let ids: Vec<_> = (0..MAX_TOTAL_ATTACHED_FIELDS + 1)
+            .map(|_| Uuid::new_v4())
+            .collect();
+        assert!(validate_field_definition_reorder_request(&ids).is_err());
     }
 
     #[test]
@@ -561,6 +707,17 @@ mod persisted_definition_tests {
             description: None,
             validation: None,
         }
+    }
+
+    #[test]
+    fn persisted_field_conversion_refuses_semantically_invalid_schema() {
+        let mut value = source();
+        value.validation = Some(serde_json::json!({"min": 10, "max": 1}));
+        assert!(matches!(
+            field_definition_from_source(&value),
+            Err(FieldDefinitionError::InvalidShape { .. })
+        ));
+        assert!(rustok_core::field_schema::decode_field_definition_for_repair(&value).is_ok());
     }
 
     #[test]

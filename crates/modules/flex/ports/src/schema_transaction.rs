@@ -4,9 +4,7 @@ use rustok_api::PortError;
 use std::sync::Arc;
 use uuid::Uuid;
 
-use crate::{FlexAttachedSchema, TAXONOMY_CATEGORY_ENTITY_TYPE};
-
-pub const ACCOUNTING_DOCUMENT_ENTITY_TYPE: &str = "accounting.document";
+use crate::FlexAttachedSchema;
 
 /// Generation fences are not aggregate or Translation resource revisions.
 #[derive(Clone, Debug, PartialEq)]
@@ -28,12 +26,7 @@ impl FlexAttachedSchemaLease {
 }
 
 pub fn validate_generic_schema_scope(tenant_id: Uuid, entity_type: &str) -> Result<(), PortError> {
-    if tenant_id.is_nil()
-        || !matches!(
-            entity_type,
-            ACCOUNTING_DOCUMENT_ENTITY_TYPE | TAXONOMY_CATEGORY_ENTITY_TYPE
-        )
-    {
+    if tenant_id.is_nil() || !crate::valid_registered_donor(entity_type) {
         return Err(PortError::validation(
             "flex.generic_schema_scope_invalid",
             "Generic attached schema requires a registered tenant and donor",

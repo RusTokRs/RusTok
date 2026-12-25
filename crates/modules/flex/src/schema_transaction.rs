@@ -10,11 +10,12 @@ use sea_orm::DatabaseTransaction;
 use std::sync::Arc;
 use uuid::Uuid;
 
-struct NativeGenericSchema;
+struct NativeGenericSchema(flex_ports::FlexDonorRegistry);
 
-pub fn in_process_generic_schema_transaction_port()
--> SharedFlexGenericSchemaTransactionPort<DatabaseTransaction> {
-    Arc::new(NativeGenericSchema)
+pub fn in_process_generic_schema_transaction_port(
+    donors: flex_ports::FlexDonorRegistry,
+) -> SharedFlexGenericSchemaTransactionPort<DatabaseTransaction> {
+    Arc::new(NativeGenericSchema(donors))
 }
 
 #[async_trait]
@@ -26,6 +27,18 @@ impl FlexGenericSchemaTransactionPort<DatabaseTransaction> for NativeGenericSche
         entity_type: &str,
     ) -> Result<FlexAttachedSchema, PortError> {
         validate_generic_schema_scope(tenant_id, entity_type)?;
+        if !self.0.get(entity_type).is_some_and(|descriptor| {
+            matches!(
+                descriptor.storage,
+                flex_ports::FlexDonorStorage::FlexValues
+                    | flex_ports::FlexDonorStorage::OwnerAnnotations
+            )
+        }) {
+            return Err(PortError::forbidden(
+                "flex.donor_unregistered",
+                "Generic definition donor is not registered",
+            ));
+        }
         let rows =
             crate::attached_definitions::read_active_definition_rows(tx, tenant_id, entity_type)
                 .await
@@ -47,6 +60,18 @@ impl FlexGenericSchemaTransactionPort<DatabaseTransaction> for NativeGenericSche
         entity_type: &str,
     ) -> Result<FlexAttachedSchemaLease, PortError> {
         validate_generic_schema_scope(tenant_id, entity_type)?;
+        if !self.0.get(entity_type).is_some_and(|descriptor| {
+            matches!(
+                descriptor.storage,
+                flex_ports::FlexDonorStorage::FlexValues
+                    | flex_ports::FlexDonorStorage::OwnerAnnotations
+            )
+        }) {
+            return Err(PortError::forbidden(
+                "flex.donor_unregistered",
+                "Generic definition donor is not registered",
+            ));
+        }
         let generation = crate::lock_field_definition_generation_in_tx(tx)
             .await
             .map_err(|err| {

@@ -3,7 +3,7 @@ use std::{sync::Arc, time::Duration};
 
 use async_trait::async_trait;
 use flex_ports::{
-    FlexGenericDonorAdmissionPort, FlexGenericDonorTransaction, FlexGenericDonors,
+    FlexDonorRegistry, FlexGenericDonorAdmissionPort, FlexGenericDonorTransaction,
     FlexGenericScope, SharedFlexGenericDonorAdmissionPort,
 };
 use rustok_api::{PortContext, PortError};
@@ -14,14 +14,14 @@ use sea_orm::{DatabaseConnection, DatabaseTransaction};
 struct RegisteredDonorAdmission {
     db: DatabaseConnection,
     registry: ModuleRegistry,
-    donors: FlexGenericDonors,
+    donors: FlexDonorRegistry,
     locales: SharedTenantLocalePolicyTransactionPort<DatabaseTransaction>,
 }
 
 pub(super) fn shared(
     db: DatabaseConnection,
     registry: ModuleRegistry,
-    donors: FlexGenericDonors,
+    donors: FlexDonorRegistry,
     locales: SharedTenantLocalePolicyTransactionPort<DatabaseTransaction>,
 ) -> SharedFlexGenericDonorAdmissionPort<DatabaseTransaction> {
     Arc::new(RegisteredDonorAdmission {
@@ -48,9 +48,13 @@ impl FlexGenericDonorAdmissionPort<DatabaseTransaction> for RegisteredDonorAdmis
                 "Donor tenant mismatch",
             ));
         }
-        let descriptor = self.donors.get(scope.donor.entity_type()).ok_or_else(|| {
-            PortError::forbidden("flex.donor_unregistered", "Donor is not registered")
-        })?;
+        let descriptor = self
+            .donors
+            .get(scope.donor.entity_type())
+            .filter(|descriptor| descriptor.storage == flex_ports::FlexDonorStorage::FlexValues)
+            .ok_or_else(|| {
+                PortError::forbidden("flex.donor_unregistered", "Donor is not registered")
+            })?;
         let budget = Duration::from_millis(context.deadline_ms.unwrap_or_default());
         tokio::time::timeout(budget, async {
             // The shared parent fence excludes a concurrent write of the
@@ -139,14 +143,14 @@ impl FlexGenericDonorAdmissionPort<DatabaseTransaction> for RegisteredDonorAdmis
 #[cfg(test)]
 mod tests {
     use super::*;
-    use flex_ports::FlexGenericDonor;
+    use flex_ports::FlexDonorId;
     use rustok_api::{PortActor, PortErrorKind};
     use sea_orm::Database;
 
     #[tokio::test]
     async fn unregistered_or_foreign_donor_is_denied_before_database_access() {
         let db = Database::connect("sqlite::memory:").await.unwrap();
-        let mut donors = FlexGenericDonors::default();
+        let mut donors = FlexDonorRegistry::default();
         donors
             .register("notes", "notes.note", rustok_api::Resource::Posts)
             .unwrap();
@@ -166,13 +170,13 @@ mod tests {
         .with_deadline(Duration::from_secs(1));
         let mut scope = FlexGenericScope {
             tenant_id: tenant,
-            donor: FlexGenericDonor::Registered("other.note".into()),
+            donor: FlexDonorId("other.note".into()),
             entity_id: uuid::Uuid::new_v4(),
         };
         let err = provider.begin(context.clone(), &scope).await.err().unwrap();
         assert_eq!(err.kind, PortErrorKind::Forbidden);
         assert_eq!(err.code, "flex.donor_unregistered");
-        scope.donor = FlexGenericDonor::Registered("notes.note".into());
+        scope.donor = FlexDonorId("notes.note".into());
         scope.tenant_id = uuid::Uuid::new_v4();
         let err = provider.begin(context, &scope).await.err().unwrap();
         assert_eq!(err.code, "flex.donor_tenant_mismatch");
