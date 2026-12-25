@@ -3098,6 +3098,32 @@ were intentionally not run.
   transport or tenant policy contract; no edited paths overlapped.
   Manual source/caller/diff inspection was used (no usable graph index).
   No full workspace test suite ran.
+
+  Expanded scoped verification (2026-12-25, base `ccb5204c17`):
+  all 755 owner library cases (688 ordinary and 67 PostgreSQL-only) and
+  all 190 cases across the 31 Modules integration targets passed, including
+  the normally ignored four PostgreSQL integration cases and the HTTPS OCI
+  round-trip. The initial broad pass exposed stale test fixtures for the
+  registry artifact relation, uninstall receipt exclusion, published physical
+  object identity, SQLite platform-state dependency and runtime-fingerprint
+  framing; these were corrected without weakening the production fences.
+  The affected tests passed on targeted reruns. The PostgreSQL tests ran on
+  a disposable UTF-8 PostgreSQL 17.12 cluster. The real OCI test used a
+  disposable loopback Distribution 2.8.3 registry, a test CA, strict TLS
+  verification, anonymous fixture-only publication, digest-pinned independent
+  readback and exact executable bytes. This is not proof of an authenticated
+  production registry, KMS/Cosign or initial artifact admission. Next Admin
+  passed 88 module tests and type checking; nine Leptos framework-neutral
+  tests and 38 source-contract guards passed, including refreshed preview
+  revision and native settings projection guards. Fourteen architecture and
+  worker source guards and the exact Content dependency preparation plan
+  passed. The mandatory remediation gate passed strict all-target Clippy for
+  `rustok-admin` and `rustok-modules`; subsequent independent installer
+  status and browser-profile changes through `9a23b4d119` did not overlap
+  the tested files or change their owner contracts. This verification was
+  scoped to Modules and its operator surfaces; the full workspace and stock
+  managed deployment were not run.
+
   Tenant lifecycle and removal now share the exact lock graph reverse
   dependency check. Deactivation checks the prospective active selection
   transactionally, and uninstall retains the active rollback-predecessor
