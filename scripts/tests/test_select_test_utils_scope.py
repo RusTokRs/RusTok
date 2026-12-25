@@ -127,6 +127,14 @@ class ScopeTests(unittest.TestCase):
             ".github/workflows/forum-taxonomy-category-binding.yml",
         ], None, None), {"forum-moderation-postgres"})
 
+    def test_forum_effects_fixture_uses_existing_owner_job(self):
+        self.assertEqual(scope.select([
+            "crates/modules/rustok-forum/tests/moderation_effect_contract_postgres.rs",
+            "crates/modules/rustok-forum/docs/forum-moderation-effect-postgres-contract.md",
+            "scripts/verify/verify-forum-moderation-effect-postgres-contract.mjs",
+            "scripts/verify/verify-forum-moderation-effect-postgres-contract.test.mjs",
+        ], None, None), {"forum-moderation-postgres"})
+
     def test_forum_concurrency_fixture_uses_existing_owner_job(self):
         self.assertEqual(scope.select([
             "crates/modules/rustok-forum/tests/moderation_revision_concurrency_postgres.rs",

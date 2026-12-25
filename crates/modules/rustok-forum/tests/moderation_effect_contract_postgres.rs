@@ -3,6 +3,7 @@ mod support;
 use std::{sync::Arc, time::Duration};
 
 use rustok_api::{HostRuntimeContext, PortActor, PortContext, PortErrorKind};
+use rustok_core::events::EventTransport;
 use rustok_forum::ForumModerationSubjectAdapterFactory;
 use rustok_moderation::{
     ApplyModerationDecisionCommand, ModerationDecisionEffect, ModerationDecisionEffectAction,
@@ -13,7 +14,7 @@ use rustok_moderation::{
 use sea_orm::{ConnectionTrait, DatabaseBackend, DatabaseConnection, Statement};
 use uuid::Uuid;
 
-use support::postgres::{PostgresForumTestDb, execute};
+use support::postgres::{execute, with_owned_postgres_forum_db};
 use support::{TestResult, test_error};
 
 const MODERATION_ACTOR: &str = "rustok-moderation";
@@ -30,26 +31,35 @@ struct ReplySeed {
 }
 
 #[tokio::test]
-async fn postgres_moderation_effects_preserve_accounting_tombstones_and_unpublished_boundary()
--> TestResult<()> {
-    let Some(database) = PostgresForumTestDb::setup("moderation_effect_contract").await? else {
-        return Ok(());
-    };
+#[ignore = "requires an explicitly disposable PostgreSQL admin database"]
+async fn postgres_reject_publication_accounts_once_and_replays() -> TestResult<()> {
+    with_owned_postgres_forum_db("effect_reject", |database| async move {
+        reject_publication_accounts_once_and_replays(&database.db).await
+    })
+    .await
+}
 
-    let outcome = async {
-        reject_publication_accounts_once_and_replays(&database.db).await?;
-        removed_solution_reply_tombstones_once_and_replays(&database.db).await?;
-        unpublished_visibility_fails_closed_without_forum_mutation(&database.db).await?;
-        Ok(())
-    }
-    .await;
+#[tokio::test]
+#[ignore = "requires an explicitly disposable PostgreSQL admin database"]
+async fn postgres_removed_solution_tombstones_once_and_replays() -> TestResult<()> {
+    with_owned_postgres_forum_db("effect_remove", |database| async move {
+        removed_solution_reply_tombstones_once_and_replays(&database.db).await
+    })
+    .await
+}
 
-    database.cleanup().await?;
-    outcome
+#[tokio::test]
+#[ignore = "requires an explicitly disposable PostgreSQL admin database"]
+async fn postgres_unpublished_visibility_fails_closed_without_mutation() -> TestResult<()> {
+    with_owned_postgres_forum_db("effect_unpublished", |database| async move {
+        unpublished_visibility_fails_closed_without_forum_mutation(&database.db).await
+    })
+    .await
 }
 
 async fn reject_publication_accounts_once_and_replays(db: &DatabaseConnection) -> TestResult<()> {
     let seed = seed_approved_reply(db, "reject-publication", false).await?;
+    assert_eq!(status_event_count(db, seed.tenant_id).await?, 0);
     let reviewed_revision = reply_revision(db, seed).await?;
     let adapter = reply_adapter(db.clone())?;
     let decision_id = Uuid::new_v4();
@@ -100,6 +110,7 @@ async fn removed_solution_reply_tombstones_once_and_replays(
     db: &DatabaseConnection,
 ) -> TestResult<()> {
     let seed = seed_approved_reply(db, "removed-solution", true).await?;
+    assert_eq!(status_event_count(db, seed.tenant_id).await?, 0);
     let reviewed_revision = reply_revision(db, seed).await?;
     let adapter = reply_adapter(db.clone())?;
     let decision_id = Uuid::new_v4();
@@ -136,6 +147,7 @@ async fn unpublished_visibility_fails_closed_without_forum_mutation(
     db: &DatabaseConnection,
 ) -> TestResult<()> {
     let seed = seed_approved_reply(db, "unpublished-fail-closed", false).await?;
+    assert_eq!(status_event_count(db, seed.tenant_id).await?, 0);
     let reviewed_revision = reply_revision(db, seed).await?;
     let adapter = reply_adapter(db.clone())?;
     let decision_id = Uuid::new_v4();
@@ -165,11 +177,11 @@ async fn unpublished_visibility_fails_closed_without_forum_mutation(
 }
 
 fn reply_adapter(db: DatabaseConnection) -> TestResult<Arc<dyn ModerationSubjectCommandPort>> {
+    let transport = rustok_outbox::OutboxTransport::new(db.clone());
+    assert!(transport.supports_transactional_writes());
     Ok(ForumModerationSubjectAdapterFactory::reply().build(
         &HostRuntimeContext::new(db.clone()).with_shared_value(
-            rustok_core::events::TransactionalEventBus::new(std::sync::Arc::new(
-                rustok_outbox::OutboxTransport::new(db),
-            )),
+            rustok_core::events::TransactionalEventBus::new(Arc::new(transport)),
         ),
     )?)
 }
@@ -272,10 +284,13 @@ async fn seed_approved_reply(
         author_id: Uuid::new_v4(),
     };
     let solution_count = if accepted_solution { 1 } else { 0 };
+    let marker_id = Uuid::new_v4();
     execute(
         db,
         format!(
             r#"
+INSERT INTO tenants (id) VALUES ('{}');
+INSERT INTO users (id, tenant_id) VALUES ('{}', '{}'), ('{}', '{}');
 INSERT INTO forum_categories
     (id, tenant_id, moderated, topic_count, reply_count)
 VALUES
@@ -301,6 +316,11 @@ INSERT INTO forum_user_stats
 VALUES
     ('{}', '{}', 0, 1, {});
 "#,
+            seed.tenant_id,
+            seed.author_id,
+            seed.tenant_id,
+            marker_id,
+            seed.tenant_id,
             seed.category_id,
             seed.tenant_id,
             seed.topic_id,
@@ -343,10 +363,7 @@ INSERT INTO forum_solutions
 VALUES
     ('{}', '{}', '{}', '{}')
 "#,
-                seed.tenant_id,
-                seed.topic_id,
-                seed.reply_id,
-                Uuid::new_v4(),
+                seed.tenant_id, seed.topic_id, seed.reply_id, marker_id,
             ),
         )
         .await?;
@@ -479,7 +496,7 @@ async fn status_event_count(db: &DatabaseConnection, tenant_id: Uuid) -> TestRes
     scalar_i64(
         db,
         format!(
-            "SELECT COUNT(*)::bigint AS value FROM sys_events WHERE event_type = 'forum.reply.status_changed' AND payload->>'tenant_id' = '{}'",
+            "SELECT COUNT(*)::bigint AS value FROM sys_events WHERE event_type = 'forum.reply.status_changed' AND tenant_id = '{}'",
             tenant_id
         ),
     )

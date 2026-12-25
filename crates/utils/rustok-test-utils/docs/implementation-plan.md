@@ -1103,6 +1103,20 @@ formatting issue was on the merge checkout, and current main already
 contains the formatted implementation. Synchronize current main into the
 PR before integration; no direct main write.
 
+### Forum moderation effects ownership
+
+After the refreshed-main scoped CI passed, split the trusted PostgreSQL
+moderation effect contract into three independently supervised template0
+databases: rejection/replay/no-op, accepted-solution tombstone/replay and
+unsupported Unpublished fail-closed behavior. Seed the required platform
+tenant and user identities, assert the real transactional Outbox capability
+and count status changes using the canonical tenant column. Preserve the
+original accounting, body, revision and owner-receipt assertions. All
+three cases are explicitly selected by the same narrow Forum/Moderation
+CI job; no other owner graph expands. Runtime evidence pending. The
+remaining legacy Forum schema fixtures, including the shared SQLite/PG
+effects matrix, are not migrated by this step.
+
 ## Verification
 
 Run in the agent's checkout. Record revision, features, command, executed
