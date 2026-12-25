@@ -49,10 +49,7 @@ fn generated_header(source: &str) -> bool {
     // Code preserves literal contents and masks comments. Only look for
     // markers in actual comment text before the first non-whitespace code
     // on each physical line, excluding trailing comments after code.
-    crate::source::lex(header).lines().iter().any(|line| {
-        let leading = line.code.len() - line.code.trim_start().len();
-        generated_marker(&line.comment[..leading])
-    })
+    crate::source::any_leading_comment(header, generated_marker)
 }
 
 fn measure_source(reader: &mut dyn BufRead) -> io::Result<(usize, bool)> {

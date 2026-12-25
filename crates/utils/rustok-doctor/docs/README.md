@@ -1060,7 +1060,10 @@ are counted as vendored exclusions. A leading Rust comment on one of the
 first 20 physical lines marks a file as generated when it contains
 `@generated`, `do not edit`, or `automatically generated`. A UTF-8 BOM does
 not hide the comment. Marker matching is ASCII case-insensitive without
-copying the entire header or comment to lowercase. Block-comment continuation
+copying the entire header or comment to lowercase. Generated-header checks
+share the lexical recognition with hygiene, but retain only code and comment
+views and visit lines without allocating a separate line index.
+Block-comment continuation
 lines do not require a
 leading asterisk. Only comment text before the first code on that
 physical line counts; a trailing comment after code does not count even

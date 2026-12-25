@@ -431,9 +431,39 @@ fn starts_inner_attribute(mut rest: &str) -> bool {
 }
 
 pub(crate) fn lex(source: &str) -> SourceViews<'_> {
+    let mut syntax = source.as_bytes().to_vec();
+    let (code, comments) = lex_code_comments(source, Some(&mut syntax));
+    // INVARIANT: Only ASCII token bytes are replaced, and masked UTF-8 bytes are replaced together.
+    let syntax = String::from_utf8(syntax).expect("mask preserves UTF-8");
+    SourceViews {
+        original: source,
+        code,
+        syntax,
+        comments,
+    }
+}
+
+// Hotspots needs leading comment text, not the literal-masked syntax
+// view or indexed SourceLine records. Share the lexical recognition
+// while retaining only the code and comment views.
+pub(crate) fn any_leading_comment(source: &str, mut matches: impl FnMut(&str) -> bool) -> bool {
+    let (code, comments) = lex_code_comments(source, None);
+    code.split('\n')
+        .zip(comments.split('\n'))
+        .any(|(code, comment)| {
+            let leading = code.len() - code.trim_start().len();
+            matches(&comment[..leading])
+        })
+}
+
+fn lex_code_comments(source: &str, mut syntax: Option<&mut [u8]>) -> (String, String) {
     let bytes = source.as_bytes();
     let mut code = bytes.to_vec();
-    let mut syntax = bytes.to_vec();
+    let mut mask_syntax = |from, to| {
+        if let Some(syntax) = syntax.as_deref_mut() {
+            mask(syntax, from, to);
+        }
+    };
     let mut comments: Vec<u8> = bytes
         .iter()
         .map(|byte| if *byte == b'\n' { b'\n' } else { b' ' })
@@ -441,7 +471,7 @@ pub(crate) fn lex(source: &str) -> SourceViews<'_> {
     let mut cursor = if source.starts_with('\u{feff}') { 3 } else { 0 };
     if cursor != 0 {
         mask(&mut code, 0, cursor);
-        mask(&mut syntax, 0, cursor);
+        mask_syntax(0, cursor);
     }
     // A script shebang is not Rust syntax. Inner attributes start with #![.
     if bytes.get(cursor..cursor + 2) == Some(b"#!")
@@ -452,7 +482,7 @@ pub(crate) fn lex(source: &str) -> SourceViews<'_> {
             cursor += 1;
         }
         mask(&mut code, start, cursor);
-        mask(&mut syntax, start, cursor);
+        mask_syntax(start, cursor);
     }
 
     while cursor < bytes.len() {
@@ -464,12 +494,12 @@ pub(crate) fn lex(source: &str) -> SourceViews<'_> {
             }
             comments[start..cursor].copy_from_slice(&bytes[start..cursor]);
             mask(&mut code, start, cursor);
-            mask(&mut syntax, start, cursor);
+            mask_syntax(start, cursor);
         } else if bytes.get(cursor..cursor + 2) == Some(b"/*") {
             cursor = block_comment_end(bytes, start);
             comments[start..cursor].copy_from_slice(&bytes[start..cursor]);
             mask(&mut code, start, cursor);
-            mask(&mut syntax, start, cursor);
+            mask_syntax(start, cursor);
         } else if let Some((body, hashes)) = raw_string_start(bytes, cursor) {
             cursor = body;
             while cursor < bytes.len() {
@@ -483,7 +513,7 @@ pub(crate) fn lex(source: &str) -> SourceViews<'_> {
                 }
                 cursor += 1;
             }
-            mask(&mut syntax, start, cursor);
+            mask_syntax(start, cursor);
         } else if bytes[cursor] == b'"'
             || (matches!(bytes[cursor], b'b' | b'c') && bytes.get(cursor + 1) == Some(&b'"'))
         {
@@ -501,14 +531,14 @@ pub(crate) fn lex(source: &str) -> SourceViews<'_> {
                     cursor += 1;
                 }
             }
-            mask(&mut syntax, start, cursor);
+            mask_syntax(start, cursor);
         } else if bytes[cursor] == b'\''
             || (bytes[cursor] == b'b' && bytes.get(cursor + 1) == Some(&b'\''))
         {
             let quote = cursor + usize::from(bytes[cursor] == b'b');
             if let Some(end) = char_literal_end(bytes, quote) {
                 cursor = end;
-                mask(&mut syntax, start, cursor);
+                mask_syntax(start, cursor);
             } else {
                 cursor += 1;
             }
@@ -519,21 +549,46 @@ pub(crate) fn lex(source: &str) -> SourceViews<'_> {
 
     // INVARIANT: Only ASCII token bytes are replaced, and masked UTF-8 bytes are replaced together.
     let code = String::from_utf8(code).expect("mask preserves UTF-8");
-    // INVARIANT: Only ASCII token bytes are replaced, and masked UTF-8 bytes are replaced together.
-    let syntax = String::from_utf8(syntax).expect("mask preserves UTF-8");
     // INVARIANT: Masking preserves valid UTF-8 comment byte boundaries.
     let comments = String::from_utf8(comments).expect("comments preserve UTF-8");
-    SourceViews {
-        original: source,
-        code,
-        syntax,
-        comments,
-    }
+    (code, comments)
 }
 
 #[cfg(test)]
 mod tests {
     use super::{MAX_AST_DELIMITER_DEPTH, MAX_AST_RECURSIVE_PUNCTUATION, RustParseError, lex};
+
+    #[test]
+    fn leading_comment_views_match_full_lexical_views() {
+        for source in [
+            "",
+            "\u{feff}#!/bin/rust\r\n// @generated\r\n",
+            "#! /* ordinary */ [cfg(test)]\n/* 🦀 /* nested */ continuation\n @generated */",
+            "/* leading */ let x = r#\"// not a comment\"#; // trailing\r\n",
+            "let x = '🦀';\n  /* leading */ fn f() {}\n",
+            "/* unterminated\n continued",
+        ] {
+            let full = lex(source);
+            let expected: Vec<_> = full
+                .lines()
+                .into_iter()
+                .map(|line| {
+                    let leading = line.code.len() - line.code.trim_start().len();
+                    &line.comment[..leading]
+                })
+                .collect();
+            let mut actual = Vec::new();
+            assert!(!super::any_leading_comment(source, |comment| {
+                actual.push(comment.to_owned());
+                false
+            }));
+            assert_eq!(actual, expected, "{source:?}");
+            assert_eq!(
+                super::any_leading_comment(source, |comment| comment.contains("@generated")),
+                expected.iter().any(|comment| comment.contains("@generated"))
+            );
+        }
+    }
 
     #[test]
     fn rust_source_admission_checks_size_and_line_boundary() {
