@@ -426,7 +426,10 @@ selectors require Git. Each non-batch Git metadata command admits up to
 32 MiB of stdout and 1 MiB of stderr, including NUL-delimited path records.
 Capture both streams concurrently to avoid pipe backpressure deadlocks;
 overflow stops and reaps the command, returning an operational error
-without parsing a partial response. A root probe can fall back to the
+without parsing a partial response. NUL-delimited metadata must contain
+complete nonempty records; a missing terminator or empty field rejects
+the response rather than shifting or silently dropping fields. An empty
+response is valid and literal path bytes are preserved. A root probe can fall back to the
 working directory when Git is unavailable or returns a nonzero status,
 but not when its output capture failed. Each lazy `cat-file --batch`
 child sets `core.deltaBaseCacheLimit=8m` for that command only, including

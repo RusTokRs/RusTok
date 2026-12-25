@@ -237,7 +237,7 @@ pub(crate) fn path_from_bytes(bytes: &[u8]) -> Result<PathBuf, String> {
 // conflict state, independently of the current contents and diff base.
 fn reject_unmerged(root: &Path) -> Result<(), String> {
     let entries = git(root, &["ls-files", "--unmerged", "-z", "--"])?;
-    for record in nul_records(&entries) {
+    for record in nul_records(&entries)? {
         let separator = record
             .iter()
             .position(|byte| *byte == b'\t')
@@ -270,7 +270,7 @@ pub(crate) fn changed(root: &Path, reference: Option<&str>) -> Result<Vec<Target
     // Consume each response independently: the per-command byte cap is
     // not a cap on concatenated output or retained unique paths.
     let mut admit = |files: Vec<u8>| -> Result<(), String> {
-        for bytes in nul_records(&files) {
+        for bytes in nul_records(&files)? {
             let path = path_from_bytes(bytes)?;
             if is_rust_file(&path) && is_working_file(root, &path)? {
                 selected.insert(&path)?;
@@ -344,7 +344,7 @@ fn select_working(
     let mut manifests = BTreeSet::new();
 
     {
-        let mut records = nul_records(&changes);
+        let mut records = nul_records(&changes)?;
         while let Some(status) = records.next() {
             let path = next_git_path(&mut records)?;
             let current = if status.starts_with(b"R") {
@@ -380,7 +380,7 @@ fn select_working(
             root,
             &["ls-files", "--others", "--exclude-standard", "-z", "--"],
         )?;
-        for path in nul_records(&untracked) {
+        for path in nul_records(&untracked)? {
             let path = path_from_bytes(path)?;
             if path.ends_with("Cargo.toml") {
                 selected.insert_metadata_path(&mut manifests, &path)?;
@@ -466,7 +466,7 @@ fn select_working(
 
     let mut old_sources = BTreeMap::new();
     let mut previous = BTreeMap::new();
-    for record in nul_records(&tree) {
+    for record in nul_records(&tree)? {
         let Some((path, blob)) = regular_tree_entry(record, paths.as_ref())? else {
             continue;
         };
@@ -669,7 +669,7 @@ fn tree_manifests(
     budget: &mut SelectionBudget,
 ) -> Result<BTreeMap<PathBuf, Target>, String> {
     let mut manifests = BTreeMap::new();
-    for record in nul_records(tree) {
+    for record in nul_records(tree)? {
         if let Some((path, blob)) = regular_tree_entry(record, paths)?
             && path.ends_with("Cargo.toml")
         {
@@ -686,9 +686,23 @@ fn tree_manifests(
     Ok(manifests)
 }
 
-fn nul_records(data: &[u8]) -> impl Iterator<Item = &[u8]> {
-    data.split(|byte| *byte == 0)
-        .filter(|record| !record.is_empty())
+fn nul_records(data: &[u8]) -> Result<impl Iterator<Item = &[u8]>, String> {
+    // A successful Git command still has to return complete record
+    // framing. Never silently drop empty fields or accept a partial tail.
+    let records = if data.is_empty() {
+        data
+    } else {
+        let body = data
+            .strip_suffix(b"\0")
+            .ok_or("unterminated Git NUL-delimited record")?;
+        if body.split(|byte| *byte == 0).any(|record| record.is_empty()) {
+            return Err("empty Git NUL-delimited record".to_owned());
+        }
+        body
+    };
+    Ok(records
+        .split(|byte| *byte == 0)
+        .filter(|record| !record.is_empty()))
 }
 
 fn next_git_path<'a>(records: &mut impl Iterator<Item = &'a [u8]>) -> Result<PathBuf, String> {
@@ -1529,6 +1543,38 @@ mod tests {
                 .unwrap_err()
                 .contains("filesystem selection exceeds")
         );
+    }
+
+    #[test]
+    fn git_nul_records_require_complete_nonempty_fields() {
+        assert_eq!(nul_records(b"").unwrap().count(), 0);
+        assert_eq!(
+            nul_records(b"M\0path\twith\nnewline.rs\0\xff.rs\0")
+                .unwrap()
+                .collect::<Vec<_>>(),
+            vec![&b"M"[..], &b"path\twith\nnewline.rs"[..], &b"\xff.rs"[..]]
+        );
+        for input in [&b"missing-terminator"[..], &b"M\0truncated"[..]] {
+            assert!(
+                nul_records(input)
+                    .err()
+                    .unwrap()
+                    .contains("unterminated Git NUL-delimited record")
+            );
+        }
+        for input in [
+            &b"\0"[..],
+            &b"\0path\0"[..],
+            &b"M\0\0path\0"[..],
+            &b"path\0\0"[..],
+        ] {
+            assert!(
+                nul_records(input)
+                    .err()
+                    .unwrap()
+                    .contains("empty Git NUL-delimited record")
+            );
+        }
     }
 
     #[test]

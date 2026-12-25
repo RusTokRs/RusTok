@@ -28,7 +28,7 @@ pub(crate) fn staged(root: &Path, include_manifest_context: bool) -> Result<Vec<
     let mut affected = BTreeSet::new();
     let mut reader = SourceReader::new(root);
     {
-        let mut records = nul_records(&data);
+        let mut records = nul_records(&data)?;
         while let Some(record) = records.next() {
             let path = path_from_bytes(records.next().ok_or("invalid Git index diff")?)?;
             let manifest = include_manifest_context && path.ends_with("Cargo.toml");
@@ -142,7 +142,7 @@ fn expand_staged_manifest_targets(
     let entries = git(root, &["ls-files", "--stage", "-z", "--"])?;
     let mut boundaries = BTreeSet::new();
     let under_affected = |path: &Path| path.ancestors().skip(1).any(|dir| affected.contains(dir));
-    for record in nul_records(&entries) {
+    for record in nul_records(&entries)? {
         let (metadata_bytes, path) = index_record(record)?;
         if !path.ends_with("Cargo.toml") || !under_affected(&path) {
             continue;
@@ -164,7 +164,7 @@ fn expand_staged_manifest_targets(
             }
         }
     }
-    for record in nul_records(&entries) {
+    for record in nul_records(&entries)? {
         let (metadata_bytes, path) = index_record(record)?;
         if !is_rust_file(&path) || !under_affected(&path) {
             continue;
@@ -227,7 +227,7 @@ pub(crate) fn staged_manifests(
         &["ls-files", "--stage", "-z", "--", ":(glob)**/Cargo.toml"],
     )?;
     let mut manifests = BTreeMap::new();
-    for record in nul_records(&entries) {
+    for record in nul_records(&entries)? {
         let (metadata_bytes, path) = index_record(record)?;
         if !path
             .parent()
