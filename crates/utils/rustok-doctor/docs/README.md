@@ -36,7 +36,10 @@ Markdown parser. A missing catalog entry
 for an active rule returns exit code 2. Both ordinary and security coverage
 admit at most 8 MiB of working-tree catalog text through Doctor's bounded
 regular-file reader. An oversized or invalid UTF-8 catalog returns exit 2
-before report output; no truncated inventory is reported. Source and compiler
+before report output; no truncated inventory is reported. Both projections
+validate the same inventory and derive their counts from it; the classified
+coverage report does not materialize a second full ordinary report.
+Source and compiler
 findings still require the evidence applicable to their actual scope.
 
 The [verified compiler overlap register](../../../../docs/standards/logic-hygiene-patterns.md#verified-compiler-overlap)
