@@ -174,7 +174,8 @@ pub(crate) fn module_test_command(args: &[String]) -> Result<()> {
     let plan = if let Some(case) = unit_case {
         build_module_unit_test_plan(&manifest_path, slug, spec, &workspace_manifest, case)?
     } else {
-        let preview = build_module_publish_preview(&manifest_path, slug, spec, &workspace_manifest)?;
+        let preview =
+            build_module_publish_preview(&manifest_path, slug, spec, &workspace_manifest)?;
         let mut plan = build_module_test_plan(&preview, integration_test);
         plan.scope = Some(build_module_test_scope(
             &manifest_path,

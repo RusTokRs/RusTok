@@ -310,7 +310,9 @@ pub(crate) fn build_module_unit_test_plan(
             crate_name: package.name.clone(),
             version: package.version.clone(),
             migration_sources: module_test_migration_sources(
-                package_path.parent().context("Unit owner has no package directory")?,
+                package_path
+                    .parent()
+                    .context("Unit owner has no package directory")?,
             )?,
         }],
         required_edges: Vec::new(),

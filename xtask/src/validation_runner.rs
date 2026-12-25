@@ -60,7 +60,8 @@ mod exact_unit_tests {
     #[test]
     fn exact_unit_result_refuses_empty_ignored_and_multiple_results() {
         let case = "module::tests::case";
-        let valid = "test module::tests::case ... ok\ntest result: ok. 1 passed; 0 failed; 0 ignored;";
+        let valid =
+            "test module::tests::case ... ok\ntest result: ok. 1 passed; 0 failed; 0 ignored;";
         assert!(verify_exact_unit_result(valid, case).is_ok());
         for invalid in [
             "test result: ok. 0 passed; 0 failed; 0 ignored;",

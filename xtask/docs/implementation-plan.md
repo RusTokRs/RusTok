@@ -144,7 +144,11 @@ or services. The unit plan targets only the selected owner, not the deployable
 owner closure; no UI checks, migration execution or host startup. Default
 Cargo features are still compiled and their resolved graph remains open.
 Unknown, partial, combined integration and stale zero-test selections fail.
-The focused CLI execution evidence is pending.
+[Run 51828269259](https://github.com/RusTokRs/RusTok/actions/runs/51828269259)
+passed four exact xtask tests, the original Accounting/Blog previews,
+unknown/mixed/implicit rejection controls, and both named Accounting unit
+cases through the actual CLI (one passed each, 39 filtered out). Only
+scoped formatting failed; the format-only correction is pending rerun.
 
 - [ ] Compare clean and incremental elapsed time, peak memory and package
   counts on the same machine and revision. Inspect [server features](../../apps/server/Cargo.toml),
