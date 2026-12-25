@@ -291,7 +291,7 @@ async fn admit_storefront_catalog_brand(
         .await
         .map_err(|error| product_catalog_port_error(port_context, error, OPERATION))?;
     if active.tenant_id != tenant.id
-        || (!active.brand_ids.is_empty() && active.brand_ids.as_slice() != &[brand_id])
+        || (!active.brand_ids.is_empty() && active.brand_ids.as_slice() != [brand_id])
     {
         return Err(product_catalog_port_error(
             port_context,

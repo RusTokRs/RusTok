@@ -22,10 +22,11 @@ and schema assertions, event-bus/transport doubles, fixtures, identity
 helpers, and common assertions. It is used by the server and multiple domain
 modules and must remain confined to test dependencies; it owns no production
 runtime or domain behavior.
-The opt-in JWT module creates in-memory keyring fixtures. Auth owns
-validation. [Translation](../src/translation.rs) already provides reusable
-cursor replay and trimmed text boundary checks. Keep those checks with
-their existing consumers.
+The opt-in JWT module generates fresh caller-selected in-memory RSA key
+material; each consumer owns purpose identities, document assembly and
+validation. The opt-in [Translation](../src/translation.rs) adapter provides
+reusable cursor replay and trimmed text boundary checks. Owners select the
+feature explicitly; other fixtures do not activate the target SPI.
 
 Planning snapshot on 2026-12-23 at `1a419676bf`. Local Cargo metadata
 listed 27 direct consumers, all dev dependencies. The [contract surface
@@ -42,8 +43,12 @@ checkout and record test results there. The checkboxes below are open.
 - `rustok-core`, `rustok-events`, and `rustok-api` contracts remain canonical;
   test utilities provide fixtures and doubles rather than replacement runtime
   semantics.
-- Keep domain setup and decisions with the owner. Reuse the [existing
-  dependencies](../Cargo.toml), including the test-only Outbox adapter.
+- Public utility for both built-in and third-party modules: never depend on
+  a concrete module runtime or host, import a module's persistence adapter,
+  embed module slugs, register a stock schema, or define its aggregate fixture.
+  Consumer-owned migrations, typed requests, data and expected effects enter
+  through explicit generic/public contracts. Use Core's canonical transactional
+  event bus; a real Outbox adapter belongs only in the selecting consumer.
   Keep new HTTP and GraphQL dependencies out of unrelated test builds.
   Prefer testing values supplied by the consumer before adding adapters.
 
@@ -1025,6 +1030,398 @@ rejections, unchanged relation/Outbox counts, and all six valid inserts.
 Checkout identity, scoped rustfmt, and disposable PostgreSQL service/cleanup
 steps succeeded. Eight unrelated jobs were skipped. The earlier child-only
 run is recorded above; this is the combined exact-head execution.
+
+## Forum core tenant fixture and Taxonomy owner defect (2026-12-25)
+
+- [x] Move the existing Forum `tenant_integrity` target to an explicitly
+  disposable template0 fixture. Preserve all five cross-tenant denials with
+  named composite FKs or precise owner-trigger diagnostics and paired valid
+  inserts. Compare owner row, Outbox and position-allocation counts on rejection.
+- [x] Repair an actual owner schema gap discovered by the old test: Taxonomy
+  translations and aliases had only single-column `term_id` foreign keys;
+  the separately stored `tenant_id` was not enforced. Add a forward-only
+  migration in Taxonomy, not a change to published history or shared migration
+  infrastructure. Clean upgrades retain rows, dirty upgrades refuse without
+  rewriting data. PostgreSQL composite FKs and SQLite equivalent guards plus
+  entity relation parity prevent mismatched identity while retaining cascades.
+- [x] Verify the exact Forum child/relation/core targets and both Taxonomy
+  minimal localized-schema upgrade contracts (SQLite and disposable PostgreSQL)
+  in CI; the Forum target uses the full owner schema.
+  Record exact-head execution counts and failures. Other legacy fixtures and
+  heavy native acceptance remain separate.
+
+The earlier Forum child/relation results remain valid for their exact heads.
+No production database was contacted or changed. The owner migration can
+require reviewed data reconciliation if an installation already has mismatches.
+Base `54379420f356d9d198fe27ced79be3e49314115f`: pinned rustfmt, locked
+metadata (31 direct dev-only consumers), architecture dependency guard,
+diff checks, Forum baseline source validation, 21 routing tests and
+workflow YAML/shell syntax passed. Exact [run 51708410762](https://github.com/RusTokRs/RusTok/actions/runs/51708410762)
+on `6bb8ef911c6f3bae92e0baaf8624a7e17733bdc6` passed all five filtered
+invocations (each 1 passed, 0 failed, 0 ignored):
+
+| Target | Filtered out | Runtime |
+| --- | ---: | ---: |
+| Forum tenant-child FK contract | 0 | 0.47 s |
+| Forum tenant-relation contract | 0 | 0.48 s |
+| Taxonomy localized tenant upgrade on SQLite | 1 | 0.00 s |
+| Taxonomy localized tenant upgrade on disposable PostgreSQL | 1 | 0.16 s |
+| Forum core tenant-integrity contract (full owner schema) | 0 | 0.59 s |
+
+The strict storage rejection and positive-row controls, dirty/clean upgrade,
+retained data, referenced-term identity guard and deletion cascade witnesses
+passed. Checkout, rustfmt and disposable PostgreSQL lifecycle succeeded;
+eight unrelated jobs were skipped. Automatically triggered
+[Taxonomy lookup](https://github.com/RusTokRs/RusTok/actions/runs/51708410870),
+[ownership boundary](https://github.com/RusTokRs/RusTok/actions/runs/51708410804),
+[formatting](https://github.com/RusTokRs/RusTok/actions/runs/51708411001), and
+[workflow quality](https://github.com/RusTokRs/RusTok/actions/runs/51708410846)
+jobs also passed. [Taxonomy source evidence](https://github.com/RusTokRs/RusTok/actions/runs/51708410810)
+passed its source job; its separate PostgreSQL runtime/gate jobs were skipped.
+These results do not certify a full workspace or production deployment.
+
+## Forum atomic counters and reply-position fixture ownership (2026-12-25)
+
+- [x] Migrate the three existing counter/position cases to explicit disposable
+  PostgreSQL template0 fixtures with registered independent single sessions.
+  Require real tenant/user prerequisites, the existing strict transaction-bound
+  Taxonomy test read provider, and real Forum commands and Outbox transport.
+- [x] Replace sleep-based overlap and detached tasks with eight command
+  futures under the fixture worker, bounded completion and actual PostgreSQL
+  blocker edges behind the existing category-tree lock. Verify persisted
+  owner rows, counters and publication events; verify allocator continuity,
+  exact duplicate/positive-position constraint errors and post-rejection
+  successful allocation.
+- [x] Wire focused ignored cases into the explicit PostgreSQL baseline and
+  owner GitHub Actions job without running the full workspace.
+- [x] Record exact GitHub Actions results for the three cases and shared
+  rejection helper regression contracts.
+
+Exact [run 51737604469](https://github.com/RusTokRs/RusTok/actions/runs/51737604469)
+on `4ac635a02c4cf351aa9e1b552c7626dff6c99085` passed all eight exact
+invocations (each 1 passed, 0 failed, 0 ignored). Forum tenant-child (0.72 s),
+relation (0.64 s), core (0.59 s), Taxonomy SQLite (0.00 s, 1 filtered) and
+PostgreSQL (0.08 s, 1 filtered) passed. Concurrent reply counters (1.24 s,
+1 filtered), topic counters (0.94 s, 1 filtered), and reply positions
+(0.87 s, 0 filtered) passed with actual PostgreSQL blocker witnesses, exact
+constraint rejection and allocation continuity. Eight unrelated jobs skipped;
+checkout identity, rustfmt and disposable service cleanup succeeded. The
+independent formatting, workflow quality, repository ruleset and Taxonomy
+ownership boundary jobs also passed. Full workspace execution not claimed.
+
+Base `03defa84e8e26dcffa1123e3b71ef07b2ae4d307`: pinned rustfmt,
+locked Cargo metadata, 22 owner routing regressions, Forum baseline source
+validation, remediation diff/dependency gate, workflow YAML and shell syntax,
+and diff checks passed. No local Rust runtime suite or graph index was used;
+source and caller inspection covered this fixture change.
+
+Other legacy Forum targets still use schema-scoped fixtures; this slice does
+not claim their migration or native Taxonomy composition evidence.
+
+## Forum posting cooldown fixture ownership (2026-12-25)
+
+- [x] Replace the legacy posting-rate schema fixture and obsolete Category
+  create composition with an explicitly disposable template0 database,
+  tenant/user/category prerequisites and the strict existing Taxonomy
+  transaction-bound read provider.
+- [x] Generalize the registered-session contention witness to handle the
+  two-writer typed refusal without changing the eight-writer positive contract.
+  Observe both real PostgreSQL blocker edges before releasing the owner lock.
+- [x] Verify one successful topic or reply create and one typed bounded
+  cooldown, exact persisted rows, localized content, user/category/topic
+  counters, publication events and reply allocator; verify a different
+  author's successful write and independent topic/reply cooldowns.
+- [x] Wire both cases into the explicit PostgreSQL baseline and focused
+  owner Actions job. The shared helper's existing eight exact contracts are
+  included as regression coverage.
+- [x] Record successful exact CI evidence for the two cooldown cases and
+  shared-helper regressions.
+
+Exact [run 51740070287](https://github.com/RusTokRs/RusTok/actions/runs/51740070287)
+on `b44be5851cd95d968eb9d361b86c7292d680b963` passed all ten exact
+invocations (each 1 passed, 0 failed, 0 ignored). The topic cooldown race
+passed in 1.13 s and reply cooldown race in 0.93 s (one filtered out per
+invocation). All eight prior Forum and Taxonomy integrity/counter/position
+contracts passed against the changed shared fixture (0.01–1.11 s). Eight
+unrelated jobs skipped. Checkout identity, rustfmt and disposable PostgreSQL
+service cleanup succeeded. Independent Rust Formatting, Workflow Quality and
+Taxonomy Ownership Boundary succeeded. Repository Ruleset Contract was
+cancelled; Forum Posting Policy was pending when checked. Full workspace
+execution not claimed.
+
+Base `71d3e12599c65cbe239e1999db55b624941bf7a4`: pinned rustfmt, locked
+Cargo metadata, 22 scope-routing regressions, Forum baseline source
+validation, remediation diff/dependency guard, workflow YAML/shell syntax
+and diff checks passed. Source and caller inspection were used without a
+graph index. No local runtime test suite or production database was used.
+
+## Forum read-state fixture ownership (2026-12-25)
+
+- [x] Move the two existing read-state PostgreSQL proof cases to the explicit
+  physical template0 supervisor and seed actual tenant/user prerequisites.
+- [x] Observe both registered command-session blockers on the actual
+  read-state advisory scope before release; require the component-wise
+  maximum, exact independent trigger diagnoses, unchanged rejected state,
+  stale-device replay and refused future high-water marks.
+- [x] Keep all 128 topics, 8,192 approved replies, 512 revisions and the
+  100-topic summary; compose the strict Taxonomy read provider for current
+  exact owner admission. Check exact cardinality, identity/order and all
+  unread partitions. Align the proof SQL with the owner non-deleted predicate
+  and emit both actual JSON plans after bounded/index capability assertions.
+- [x] Update the existing machine contract, source verifier and Forum owner
+  documentation instead of preserving the skip-on-missing-URL proof. Wire the
+  explicit ignored tests into the owner Actions job and PostgreSQL baseline.
+- [x] Record executed exact GitHub Actions counts and JSON plan evidence.
+
+Initial [run 51741460568](https://github.com/RusTokRs/RusTok/actions/runs/51741460568)
+passed 11 exact cases including the independent-device high-water proof; the
+aggregate failed. The owner-local diagnostic [run 51742987968](https://github.com/RusTokRs/RusTok/actions/runs/51742987968)
+on `c3f8de37e6c60dd158fbb1f4cdfba62d455c1597` identified a persistence
+failure during the owner summary. Inspection of locked SeaORM 2.0.4's
+raw statement constructor (verbatim SQL) and SeaQuery 1.0.2's custom-expression
+binding contract established the dialect mismatch: SQLite question marks
+were used against PostgreSQL. Correct both the aggregate and unread-list
+bound predicate in the Forum owner, preserving all predicates and typed
+bindings. Two query construction regressions assert PostgreSQL renumbering
+and unchanged SQLite binding order. The real PostgreSQL and JSON-plan
+proof remain required; no new owner logic enters the shared utility.
+
+The corrected owner path in [run 51744844192](https://github.com/RusTokRs/RusTok/actions/runs/51744844192)
+on `518ef14c7ca6bf548323a29875f4a44abab60876` passed both dialect-binding
+unit cases, eleven prior exact invocations and actual 100-topic owner
+aggregates with natural EXPLAIN root 100. The final assertion was too
+specific: at 100/128 topics PostgreSQL chose a tenant/user read-state index
+and broad tenant reply index, rather than three exact lookup paths.
+Keep the captured aggregate plan, then prove actual selective index
+capability with three analyzed lookups. Require each to return one seeded
+row using the named suitable index and bound tenant/topic/actor or position
+conditions. This preserves the bounded aggregate proof and strengthens
+the access witnesses rather than accepting arbitrary index names. The
+stale Taxonomy/Content source guard was corrected in
+`a0e18d9e0b79b3a6690add3bf850ef3b39336793`
+and [run 51745067626](https://github.com/RusTokRs/RusTok/actions/runs/51745067626)
+passed its current owner-port source job.
+
+Final exact [run 51746468290](https://github.com/RusTokRs/RusTok/actions/runs/51746468290)
+on `2523bd029d9838f4576936afb935a449e06b3025` passed all 12 separately
+filtered owner integration invocations (each 1 passed, 0 failed, 0 ignored)
+and both dialect-binding unit cases (2 passed, 0 failed, 0 ignored), for
+14 executed Rust cases in total. The two new read-state cases took 1.23 s
+and 4.06 s respectively. Eight unrelated jobs were skipped, not executed.
+The exact natural JSON plan has root Actual Rows 100, all four required
+relations (topics, replies, topic revisions, topic read states), no SubPlan.
+The forced broad index plan recorded the tenant-level reply, revision,
+category/topical and tenant/user read-state indexes; the three actual
+selective JSON probes each returned one row using:
+
+- `forum_topic_read_states_pkey`: tenant/topic/user Index Cond;
+- `uq_forum_replies_tenant_topic_position`: tenant/topic/position
+  (position > 63) Index Cond;
+- `idx_forum_topic_revisions_tenant_topic_created`: tenant/topic/id
+  (id > 0) Index Cond.
+
+The distinct plans establish bounded aggregate cardinality and selective
+access capability without assuming the planner must choose narrow indexes
+for a broad aggregate. Exact checked-out SHA, formatting
+([51746468317](https://github.com/RusTokRs/RusTok/actions/runs/51746468317)),
+workflow quality ([51746468306](https://github.com/RusTokRs/RusTok/actions/runs/51746468306))
+and ruleset ([51746468262](https://github.com/RusTokRs/RusTok/actions/runs/51746468262))
+passed. This is targeted owner PostgreSQL/SQLite fixture evidence, not
+host or production admission.
+
+Base `63459fb65ace39f92dcea836da21be23f87b83a5`: pinned rustfmt,
+locked metadata, Forum read-state proof verifier, Forum baseline source
+validation, 22 scope-routing regressions, remediation diff/dependency guard,
+workflow YAML/shell syntax and diff checks passed. Source and caller
+inspection were used without a graph index; runtime Rust and PostgreSQL
+evidence is confined to the scoped CI invocation.
+
+## Independent public utility boundary (2026-12-25)
+
+- [x] Inspect the normal/build and optional dependency graph and all fixture
+  references. Remove the concrete Outbox dependency and its feature pass-through
+  in favor of the canonical Core event bus. Preserve strict and explicit
+  compatibility profiles, without pulling a storage implementation.
+- [x] Delete unconsumed legacy product/content aggregate fixture builders.
+  Repository-wide reference checks found only self-tests/docs; preserve
+  meaningful explicit/invalid identity and tenant fixture assertions. Actual
+  aggregate fixtures remain the responsibility of their owner.
+- [x] Enforce the boundary using Cargo metadata: reject direct non-foundation
+  RusToK dependencies, transitive module/host implementations (shared ports
+  contracts are allowed), and any non-dev consumer edge. Demonstrate guard
+  refusals for aliases, optional/target/build and transitive edges.
+- [x] Add an independent-consumer public integration test with its own
+  invented request, schema, expectations, rollback and response shape. Run
+  that same test in a separate Cargo project outside the workspace, with the
+  utility solely as a dev dependency and exact SDK lock versions. Document a
+  pinned SDK checkout dev-dependency recipe for external module authors.
+- [x] Prove the strict/default/opt-in profiles, owner-neutral dependency
+  closure, independent consumer test and guard in focused GitHub Actions.
+
+Corrected exact [run 51744923876](https://github.com/RusTokRs/RusTok/actions/runs/51744923876)
+on `e54094c534687d0bd9cc90531142b6febe3233ff` succeeded: 61 strict Rust
+cases (33 library, 3 calls, 1 contract surface, 3 events, 14 fixtures,
+1 independent consumer, 6 response); separate out-of-workspace Cargo
+consumer 1/1 with the pinned SDK locale patches, exact lock subset and
+foundation/public-ports-only resolved graph; default and explicit fallback
+1/1 each; 24 doctests. All executed Rust cases passed (88 total, 0 failed,
+0 ignored). Six guard Python cases, strict/opt-in feature graph, formatting,
+all-feature library Clippy and checkout identity passed. This proves the
+pinned SDK checkout path without stock runtime dependencies, not registry
+publication.
+
+Initial [run 51742796157](https://github.com/RusTokRs/RusTok/actions/runs/51742796157)
+on `16829cbe4f7c723ea1d2fc7fc6f83cc2092b34c4` passed 61 strict Rust cases
+and six guard regressions, including the independent integration test and
+foundation graph. The separate Cargo project failed before execution:
+Cargo does not inherit the dependency workspace's `[patch.crates-io]` and
+its offline resolver could not locate the patched `fluent-bundle`. Replicate
+only the required pinned locale patches from the SDK checkout, resolve the
+independent lock online once, reject any dependency drift or module runtime,
+then execute with `--locked`. A registry-ready SDK distribution remains
+separate work; the external checkout recipe now makes the patch requirement
+explicit. Default/explicit fallback, docs and Clippy were skipped by that run.
+
+Base `08333e12ae6ac55243d693418c59fa13acd77b97`: repository-wide fixture
+caller search, pinned rustfmt, locked metadata, the architecture dependency
+guard (including six focused Python tests), remediation diff/dependency
+guard, workflow YAML/Python/shell syntax and diff checks passed. Local Rust
+runtime suites were not run by request.
+
+The owner-specific JWT composition cutover is tracked in the next section.
+Do not add new owner-specific templates to this utility. The existing shared
+Translation target provider is a public, owner-neutral
+platform contract, not a Translation runtime dependency. The registered
+platform Events contract is sealed; generic test helpers do not imply that
+arbitrary third-party events can bypass platform registration. Registry
+publication of the SDK packages is separate from Git-dependency consumption.
+
+## Owner-neutral key material (2026-12-25)
+
+- [x] Remove the fixed four-purpose JWT fixture, named access-rotation API
+  and Auth document-shaped ring encoding from the public test utility.
+  Expose only fresh RSA PEM pairs and a redacted fixture-generation error.
+- [x] Keep one Auth-owned test-only keyring composition in its own support
+  source. Auth unit tests and host adapter/native fixture tests include that
+  owner source only in test builds. Preserve document shape and all existing
+  rotation/validation scenarios without introducing a production dependency
+  or a compatibility alias in the utility.
+- [x] Prove the reusable generator with fresh independent pairs and a public
+  third-party integration case selecting arbitrary purposes and its own
+  document shape. Move the existing four-purpose and rotation assertions to
+  Auth and require its real document builder to admit both generations.
+- [x] Update live API/README contracts, verify all repository call sites
+  are cut over, and add scoped public/owner CI checks.
+- [x] Record exact public key-material, Auth fixture and existing focused
+  authentication contracts from GitHub Actions. Host runtime and heavyweight
+  native integration suites are separate admission evidence; the shared
+  owner test source is compiled by the Auth fixture, and host test paths are
+  checked statically.
+
+Exact [key-material run 51746052809](https://github.com/RusTokRs/RusTok/actions/runs/51746052809)
+on `32a07b1ab70423ed306636ee4d2166d4fcb91463` succeeded: six
+separately filtered Rust invocations (two generic RSA cases, Auth-owned
+fixture, complete document round-trip/reuse rejection, retirement/rotation,
+independent purpose ring), each 1 passed, 0 failed, 0 ignored. Exact SHA,
+formatting, dependency boundary and owner test import path checks, and
+reusable RSA Clippy passed. The separate [public boundary run 51746052785](https://github.com/RusTokRs/RusTok/actions/runs/51746052785)
+on the same commit independently repeated all 88 Rust cases (61 strict,
+one independent Cargo consumer, one default and one explicit opt-in,
+24 doctests), six architecture guard regressions, locked dependency
+closure, formatting and all-feature library Clippy without failures.
+Host runtime/native integration was not executed; only its test-source
+import paths were verified.
+
+Base `b25dcb70a5e150a3949b574a404d911a96437b3c`: pinned rustfmt,
+locked metadata, dependency guard, owner test-import path checks, no shared
+fixed-purpose symbols or remaining legacy imports, workflow YAML/Python/shell
+syntax, remediation diff/dependency guard and diff checks passed. Runtime Rust
+tests are run only through the scoped CI workflow.
+
+## Optional public Translation target adapter (2026-12-25)
+
+- [x] Gate the existing public Translation assertions and foundational target
+  dependency behind the explicit `translation` feature; preserve all six
+  actual direct dev-dependency consumers (five independent modules and host),
+  without touching their runtime code or registering a stock module.
+- [x] Preserve opaque checkpoint semantics and typed provider failures.
+  Compare against the original descriptor; fail closed on inconsistent
+  validation acceptance/severity and avoid dumping owner change data or
+  provider diagnostic payloads in assertion failures.
+- [x] Add independent scripted-provider conformance tests with invented
+  owner/resource/field identities, sparse and terminal cursor pages,
+  order/size/scope/cycle/stall negative controls, propagated timeout, required
+  and optional Unicode text bounds, and redacted negative diagnostics.
+- [x] Record exact scoped public and out-of-workspace CI results, feature
+  graphs, and dev-only consumer selection. Existing real owner/host
+  PostgreSQL integration remains separate evidence.
+
+Exact [run 51750583345](https://github.com/RusTokRs/RusTok/actions/runs/51750583345)
+on `348d731e4dd91337da81e09b7be754fb6ce29335` succeeded. Actual
+execution: 61 strict Rust cases (33 library, three calls, one contract
+surface, three events, 14 fixtures, one independent consumer, six
+response); seven opt-in Translation provider conformance cases; one
+external minimal Cargo consumer and seven external opt-in Translation
+provider cases; one default and one explicit mock-fallback case; 24
+doctests. Total: 102 passed, zero failed, zero ignored. Six Python
+guard regressions, architecture guard, exact checked-out SHA, formatting
+and all-feature library Clippy passed. Default and strict dependency trees
+excluded the Translation target SPI; the explicit feature activated it.
+The 25 actual owner import paths across six dev consumers passed the
+feature-selection guard. Both distinct external manifests used the locked
+SDK foundation/public ports and locale patches without a concrete module
+runtime; their resolved graphs confirmed absence/presence of the optional
+contract as selected. Workflow quality and repository ruleset checks
+also passed. This verifies the public assertions and independent checkout
+consumer, not real owner/host PostgreSQL integration or registry publication.
+
+Base `615b357d64d68865cbbc32ab7ec2ffb82bc4478c`: source inventory
+found 25 direct import files across six dev consumers. Pinned rustfmt,
+locked no-deps metadata, six dependency-guard regression cases, architecture
+and remediation dependency/diff gates, workflow YAML/shell/Python syntax,
+generated independent manifests and consumer-feature source checks passed.
+Shared APIs and affected owners were compared against refreshed main
+`3f8f4ad74a7ec8f4f1bb75ee630db70c54196f67`; no overlapping changes.
+Rust runtime tests are reserved for the scoped GitHub Actions run.
+
+## Strict public event profile by default (2026-12-25)
+
+- [x] Make the public default feature set empty and keep the workspace
+  declaration strict. The explicit compatibility feature forwards to Core
+  only; existing non-durable publication consumers select it in dev
+  dependencies, not in production or in generated public module recipes.
+  Read-only/database-only users remain strict. Inventory all direct
+  consumers and require separate runtime/test feature graphs in CI.
+- [x] Make the in-memory recorder report its actual reliability rather than
+  Outbox capability. Keep the Taxonomy read-only consumer fixture read-only.
+  Exercise root and contract publication, recorded envelope identities,
+  strict append/root/write-once refusals, and the fact that an opt-in
+  in-memory record is not undone by database rollback.
+- [x] Add a regression rejecting any nonempty public default feature set.
+  Use independently resolved Cargo default, Translation and explicitly
+  fallback-enabled manifests, preserving the SDK lock and public graph.
+- [ ] Record exact public boundary and targeted owner checks: Order create,
+  Pages non-durable publication and unpublished edit, Taxonomy remote read
+  fixture, real Outbox commit, rollback and nontransactional rejection.
+  Full owner/host integration remains separate evidence.
+
+Cargo features are additive within a resolved test graph, so a strict
+rejection/commit proof must not use any fallback-enabled dependency.
+The 11 explicit opt-ins retain existing non-durable fixture use in the
+host and commerce, Blog, Distribution, Order, Pages, Payment, Pricing,
+Pricing Admin, Product and migration tests, without enabling fallback
+for other direct consumers. The shared utility still owns no module
+identities or durable storage adapter.
+
+Base `ee8374c5e8da47934447c7901ffb1e08c512580b`: direct dev-consumer
+source inventory and transaction-transport call paths inspected. Pinned
+rustfmt, locked no-deps metadata, seven Python architecture regressions,
+architecture and remediation dependency/diff gates, workflow YAML,
+shell and Python syntax, generated external manifests and a local
+dependency-only feature-resolution witness passed. No local Rust runtime
+suites were run; runtime evidence remains in the targeted CI jobs.
+Refreshed main `43e4b8b52488bae37aa12b5fbc7bf2e8e7ffccf3` had no
+overlap with the affected dependency, owner, workflow or contract files.
 
 ## Verification
 

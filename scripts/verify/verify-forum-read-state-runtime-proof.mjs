@@ -48,11 +48,23 @@ if (contract.test_environment?.database !== "PostgreSQL") {
 if (contract.test_environment?.url_env !== "RUSTOK_FORUM_TEST_DATABASE_URL") {
   failures.push("read-state runtime proof must use the canonical Forum PostgreSQL URL");
 }
-if (contract.execution?.status !== "not_run_by_implementation_agent") {
-  failures.push("source publication must not claim unexecuted PostgreSQL evidence");
+if (contract.execution?.status !== "requires_exact_ci_evidence"
+    || contract.execution?.fixture_ci_required !== true
+    || contract.execution?.evidence_record !== "crates/utils/rustok-test-utils/docs/implementation-plan.md") {
+  failures.push("PostgreSQL runtime evidence must be recorded from the exact scoped CI run");
 }
-if (contract.execution?.maintainer_execution_required !== true) {
-  failures.push("maintainer PostgreSQL execution must remain explicit");
+if (contract.test_environment?.isolated_physical_template0_database !== true
+    || contract.test_environment?.explicit_disposable_admin_url_required !== true
+    || contract.execution?.command?.includes("--ignored --nocapture") !== true) {
+  failures.push("PostgreSQL proof must explicitly select the disposable database profile");
+}
+if (contract.scenarios?.concurrent_devices?.actual_blocker_witnesses !== true
+    || contract.scenarios?.concurrent_devices?.each_coordinate_exact_trigger_diagnosis !== true) {
+  failures.push("read-state proof must require both blockers and both coordinate guards");
+}
+if (contract.scenarios?.query_plan?.selective_index_probes_with_actual_rows !== 3
+    || contract.scenarios?.query_plan?.aggregate_fixed_index_choice_required !== false) {
+  failures.push("index capability must use three actual selective probes, not a fixed aggregate planner choice");
 }
 if (contract.scenarios?.query_plan?.latency_threshold_claimed !== false) {
   failures.push("source-ready query-plan evidence must not claim an unmeasured latency threshold");
@@ -72,10 +84,15 @@ for (const [field, expected] of [
 for (const marker of [
   "concurrent_devices_converge_to_component_wise_maximum_on_postgres",
   "context.peer().await?",
-  "tokio::join!",
+  "tokio::try_join!",
+  "wait_for_postgres_blocker(&context.db, first_pid, blocker)",
+  "wait_for_postgres_blocker(&context.db, second_pid, blocker)",
+  "with_owned_postgres_forum_db",
   "last_read_position: REPLIES_PER_TOPIC",
   "last_read_revision: latest_revision",
-  "PostgreSQL read-state trigger accepted a direct regression",
+  "PostgresRejection::Trigger(diagnosis)",
+  "forum topic read position cannot move backwards",
+  "forum topic read revision cannot move backwards",
 ]) {
   requireText(testSource, marker, `concurrent-device proof is missing ${marker}`);
 }
@@ -87,6 +104,9 @@ for (const marker of [
   "const PROJECTION_TOPIC_COUNT: usize = 100",
   "ForumReadModelService::new",
   "summarize_topic_ids",
+  ".with_taxonomy_port(taxonomy)",
+  "summary.topic_id",
+  "fixture cardinality",
   "reply-unread fixture mismatch",
   "revision-unread fixture mismatch",
   "unseen fixture mismatch",
@@ -103,6 +123,13 @@ for (const marker of [
   "natural unread aggregate plan is missing relation",
   "forum_topic_read_states_pkey",
   "idx_forum_topic_revisions_tenant_topic_created",
+  "FORUM_READ_STATE_NATURAL_PLAN=",
+  "FORUM_READ_STATE_INDEX_PLAN=",
+  "FORUM_READ_STATE_INDEX_PROBES=",
+  "assert_index_probe(",
+  "Index Cond",
+  "uq_forum_replies_tenant_topic_position",
+  "position > {LAST_READ_REPLY_POSITION}",
 ]) {
   requireText(testSource, marker, `query-plan proof is missing ${marker}`);
 }
@@ -111,7 +138,10 @@ reject(
   /execution_time_ms|<\s*\d+(?:\.\d+)?\s*,?\s*".*ms|latency.*threshold/i,
   "source-ready Forum read-state proof must not publish a latency threshold",
 );
-reject(testSource, /#\s*\[ignore/, "Forum PostgreSQL proof must use the canonical skip-on-missing-URL fixture");
+if ((testSource.match(/#\[ignore = "requires an explicitly disposable PostgreSQL admin database"\]/g) ?? []).length !== 2) {
+  failures.push("both live cases must require explicit disposable PostgreSQL execution");
+}
+reject(testSource, /PostgresForumTestDb::setup|context\.cleanup\(|tokio::spawn/, "read-state proof cannot use a legacy schema or detached task");
 
 for (const marker of [
   "RUSTOK_FORUM_TEST_DATABASE_URL",
@@ -119,7 +149,8 @@ for (const marker of [
   "TaxonomyModule.migrations()",
   "ForumModule.migrations()",
   "pub async fn peer",
-  "CREATE SCHEMA",
+  "with_postgres_databases_from_template0",
+  "connect_single_session",
 ]) {
   requireText(postgresSupport, marker, `PostgreSQL support is missing ${marker}`);
 }
@@ -134,6 +165,7 @@ for (const marker of [
   "unread_revision.id > COALESCE(state.last_read_revision, 0)",
   "COUNT(DISTINCT unread_reply.id)",
   "COUNT(DISTINCT unread_revision.id)",
+  "topic.deleted_at IS NULL",
 ]) {
   requireText(readModel, marker, `owner unread aggregate is missing ${marker}`);
   requireText(testSource, marker, `proof SQL mirror is missing ${marker}`);
@@ -156,11 +188,11 @@ for (const marker of [
 }
 
 for (const marker of [
-  "status: source_ready",
+  "status: requires_exact_ci_evidence",
   "topic_read_state_postgres",
   "8,192 approved replies",
   "EXPLAIN (ANALYZE, BUFFERS, COSTS OFF, FORMAT JSON)",
-  "Tests, Cargo, verifiers and CI were not run",
+  "implementation-plan.md",
   "FORUM-20",
 ]) {
   requireText(record, marker, `runtime proof record is missing ${marker}`);
@@ -168,7 +200,7 @@ for (const marker of [
 for (const marker of [
   "FORUM-16F",
   "topic_read_state_postgres",
-  "source-ready PostgreSQL",
+  "explicit disposable PostgreSQL",
 ]) {
   requireText(plan, marker, `canonical FORUM-16 plan is missing ${marker}`);
 }
@@ -179,4 +211,4 @@ if (failures.length > 0) {
   process.exit(1);
 }
 
-console.log("Forum read-state PostgreSQL runtime proof contract is source-ready.");
+console.log("Forum read-state PostgreSQL runtime proof source contract is valid; actual runtime evidence requires exact CI logs.");

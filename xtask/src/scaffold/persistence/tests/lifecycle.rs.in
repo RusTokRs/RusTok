@@ -178,7 +178,7 @@ async fn assert_owner_contract(db: DatabaseConnection) {
     audience.declare_public("__SLUG__").unwrap();
     assert!(audience.register_publication_sources(&db, &extensions).is_err());
     let search = if db.get_database_backend() == DbBackend::Postgres {
-        Some(SearchFixture::new(&db, &extensions).await)
+        Some(SearchFixture::new(&db, &extensions, tenant).await)
     } else {
         None
     };

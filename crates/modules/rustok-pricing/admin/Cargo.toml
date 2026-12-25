@@ -67,7 +67,7 @@ rustok-pricing.workspace = true
 rustok-product.workspace = true
 rustok-region.workspace = true
 rustok-taxonomy.workspace = true
-rustok-test-utils.workspace = true
+rustok-test-utils = { workspace = true, features = ["test-transport-fallback"] }
 rustok-tenant.workspace = true
 sea-orm.workspace = true
 sea-orm-migration.workspace = true

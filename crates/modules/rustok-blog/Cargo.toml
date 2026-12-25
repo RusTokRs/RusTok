@@ -64,7 +64,7 @@ rustok-comments = { workspace = true, features = ["server"] }
 rustok-content-orchestration = { workspace = true, features = ["mod-blog"] }
 rustok-migrations = { workspace = true, default-features = false }
 rustok-taxonomy.workspace = true
-rustok-test-utils = { workspace = true, features = ["axum"] }
+rustok-test-utils = { workspace = true, features = ["test-transport-fallback", "axum"] }
 tokio.workspace = true
 
 [features]

@@ -3003,23 +3003,26 @@ accelerate the badge but database position/revision remains canonical.
 
 ### Delivered in `FORUM-16F`
 
-- `topic_read_state_postgres` is source-ready in the isolated PostgreSQL Forum
+- `topic_read_state_postgres` uses an explicit disposable PostgreSQL template0
   fixture without changing production runtime APIs, migrations or transports;
 - two independent PostgreSQL connections mark the same tenant/user/topic with
   separate reply-position and topic-revision advances, requiring durable state
   to converge to the component-wise maximum and the database regression trigger
-  to reject a later direct downgrade;
+  to reject each direct downgrade through its exact trigger diagnosis;
+  both command sessions must be observed waiting on the owner read-state lock;
 - a production-sized fixture creates 128 topics, 8,192 approved replies and 512
   topic revisions, then validates the canonical owner summary across a bounded
   100-topic page containing reply-unread, revision-unread, read and unseen rows;
 - a natural `EXPLAIN (ANALYZE, BUFFERS, COSTS OFF, FORMAT JSON)` proof requires
   exactly 100 aggregate rows, no per-topic `SubPlan` and all four owner relations;
-- a separate `enable_seqscan = off` plan proves index capability for read-state,
-  reply-position and topic-revision access without claiming a latency threshold
-  or requiring the production planner to choose one fixed plan;
-- the machine contract, source verifier and proof record remain explicitly
-  source-ready; no successful PostgreSQL execution or captured plan output is
-  claimed until the maintainer runs `topic_read_state_postgres`.
+- capture a separate `enable_seqscan = off` aggregate plan and three
+  selective analyzed index probes for read-state, reply-position and
+  topic-revision access. Require one actual row and precise bound index
+  conditions per probe without imposing a fixed wide-aggregate planner choice;
+- the machine contract, source verifier and proof record require exact
+  disposable PostgreSQL execution and emit both JSON plans into CI logs.
+  See the test-utils implementation plan for the executed evidence, not a
+  source-marker success or automatic skip.
 
 ### Compatibility and degraded mode
 
@@ -3035,7 +3038,7 @@ revalidated on every resumed owner bulk page; a subsequent idempotent pass
 converges after a concurrent category move. Storefront category/all-read controls
 remain closed because the current owner bulk scope is tenant/category based and
 cannot yet narrow to the channel-visible topic set. FORUM-16F adds only
-source-ready tests, contracts and documentation; it changes no persistence or
+fixture tests, contracts and documentation; it changes no persistence or
 degraded-mode behavior. Cache and realtime accelerators remain optional and
 never replace database owner state.
 
@@ -3043,8 +3046,8 @@ never replace database owner state.
 
 - add visibility/channel-scoped category and all-read storefront commands only
   after the shared ACL/visibility policy can produce an exact bounded owner scope;
-- record successful maintainer PostgreSQL execution and capture the natural and
-  index-capability `EXPLAIN JSON` output for the source-ready proof.
+- record exact scoped CI execution and captured natural and index-capability
+  `EXPLAIN JSON` output in the test-utils plan; production admission is separate.
 
 ### Definition of done
 
@@ -3061,7 +3064,7 @@ cargo test -p rustok-forum --test topic_bulk_read_state_sqlite -- --nocapture
 cargo test -p rustok-forum --test read_state_transport_contract -- --nocapture
 cargo test -p rustok-forum --test storefront_read_state_contract -- --nocapture
 cargo test -p rustok-forum --test storefront_read_state_sqlite -- --nocapture
-cargo test -p rustok-forum --test topic_read_state_postgres -- --nocapture --test-threads=1
+cargo test --locked -p rustok-forum --no-default-features --features server --test topic_read_state_postgres -- --ignored --nocapture --test-threads=1
 cargo test -p rustok-forum-storefront
 node scripts/verify/verify-forum-read-state-runtime-proof.mjs
 cargo xtask module validate forum

@@ -1,6 +1,14 @@
-use rustok_api::{AuthContext, PortContext, PortError, RequestContext};
+use rustok_api::{
+    AuthContext, PortContext, PortError, RequestContext, SharedStaticModuleSettingsReader,
+    module_policy::{
+        ModuleEffectivePolicyDecisionView, ModuleEffectivePolicyReader,
+        ModuleEffectivePolicyReaderError, ModuleEffectivePolicySelectionSource,
+        ModuleEffectivePolicyView, SharedModuleEffectivePolicyReader,
+    },
+};
 use rustok_channel_ports::{
-    ChannelPublicModuleReadPort, ChannelPublicModuleSelector, ReadChannelPublicModule,
+    ActiveChannelSelection, ActiveChannelSelectionPort, CHANNEL_ACTIVE_SELECTION_CLAIM,
+    ChannelSelection,
 };
 use rustok_core::events::EventHandler;
 use rustok_core::{
@@ -21,18 +29,77 @@ use uuid::Uuid;
 
 pub(super) const PUBLIC_CHANNEL: Uuid = Uuid::from_u128(123);
 
-pub(super) struct FixtureChannel;
+pub(super) struct FixtureChannel(pub Vec<(Uuid, Uuid)>);
 
 #[async_trait::async_trait]
-impl ChannelPublicModuleReadPort for FixtureChannel {
-    async fn is_public_module_available(
+impl ActiveChannelSelectionPort for FixtureChannel {
+    async fn resolve_active_selection(
         &self,
-        _: PortContext,
-        input: ReadChannelPublicModule,
-    ) -> Result<bool, PortError> {
-        Ok(input.module_slug == "__SLUG__"
-            && input.channel == ChannelPublicModuleSelector::Id(PUBLIC_CHANNEL))
+        context: PortContext,
+        input: ChannelSelection,
+    ) -> Result<ActiveChannelSelection, PortError> {
+        assert!(
+            context
+                .claims
+                .iter()
+                .any(|claim| claim == CHANNEL_ACTIVE_SELECTION_CLAIM)
+        );
+        let tenant_id = context.tenant_id.parse::<Uuid>().unwrap();
+        let id = self
+            .0
+            .iter()
+            .find_map(|(tenant, id)| {
+                (*tenant == tenant_id
+                    && input
+                        == (ChannelSelection::IdAndSlug {
+                            id: *id,
+                            slug: "main".into(),
+                        }))
+                .then_some(*id)
+            })
+            .ok_or_else(|| PortError::not_found("fixture.channel", "Channel not found"))?;
+        Ok(ActiveChannelSelection {
+            tenant_id,
+            id,
+            slug: "main".into(),
+        })
     }
+}
+
+// Explicit fixture-local effective policy, not a substitute for the host's
+// actual composition resolver. The fixture controls enablement through its
+// supplied settings reader and never grants an unknown tenant or module.
+struct FixturePolicy(SharedStaticModuleSettingsReader);
+
+#[async_trait::async_trait]
+impl ModuleEffectivePolicyReader for FixturePolicy {
+    async fn resolve(
+        &self,
+        tenant: Uuid,
+    ) -> Result<ModuleEffectivePolicyView, ModuleEffectivePolicyReaderError> {
+        let enabled = self
+            .0
+            .settings(tenant, "__SLUG__")
+            .await
+            .map_err(|_| ModuleEffectivePolicyReaderError::Unavailable)?
+            .is_some_and(|snapshot| snapshot.enabled == Some(true));
+        Ok(ModuleEffectivePolicyView {
+            policy_revision: "fixture".into(),
+            decisions: vec![ModuleEffectivePolicyDecisionView {
+                module_slug: "__SLUG__".into(),
+                enabled,
+                selection_source: ModuleEffectivePolicySelectionSource::TenantOverride,
+                policy_revision: "fixture".into(),
+                denial_reasons: vec![],
+            }],
+        })
+    }
+}
+
+pub(super) fn fixture_policy(
+    settings: SharedStaticModuleSettingsReader,
+) -> SharedModuleEffectivePolicyReader {
+    SharedModuleEffectivePolicyReader(std::sync::Arc::new(FixturePolicy(settings)))
 }
 
 pub(super) struct SearchFixture {
@@ -45,17 +112,22 @@ pub(super) struct SearchFixture {
 }
 
 impl SearchFixture {
-    pub(super) async fn new(db: &DatabaseConnection, extensions: &ModuleRuntimeExtensions) -> Self {
+    pub(super) async fn new(
+        db: &DatabaseConnection,
+        extensions: &ModuleRuntimeExtensions,
+        tenant: Uuid,
+    ) -> Self {
         let manager = SchemaManager::new(db);
         for migration in SearchModule.migrations() {
             migration.up(&manager).await.unwrap();
         }
-        Self::after_migrations(db, extensions)
+        Self::after_migrations(db, extensions, tenant)
     }
 
     pub(super) fn after_migrations(
         db: &DatabaseConnection,
         extensions: &ModuleRuntimeExtensions,
+        tenant: Uuid,
     ) -> Self {
         let mut listeners = ModuleEventListenerRegistry::new();
         SearchModule.register_event_listeners(
@@ -72,9 +144,16 @@ impl SearchFixture {
             .expect("one Search listener");
         let mut audience = SearchAudienceRegistry::new();
         let mut extensions = extensions.clone();
-        let port: std::sync::Arc<dyn ChannelPublicModuleReadPort> =
-            std::sync::Arc::new(FixtureChannel);
+        let port: std::sync::Arc<dyn ActiveChannelSelectionPort> =
+            std::sync::Arc::new(FixtureChannel(vec![(tenant, PUBLIC_CHANNEL)]));
         extensions.insert(port.clone());
+        let policy = fixture_policy(
+            extensions
+                .get::<SharedStaticModuleSettingsReader>()
+                .unwrap()
+                .clone(),
+        );
+        extensions.insert(policy.clone());
         audience
             .register_publication_sources(db, &extensions)
             .unwrap();
@@ -89,6 +168,7 @@ impl SearchFixture {
             #[cfg(feature = "graphql")]
             host: rustok_api::HostRuntimeContext::new(db.clone())
                 .with_shared_value(port)
+                .with_shared_value(policy)
                 .with_shared_value(
                     extensions
                         .get::<rustok_api::SharedStaticModuleSettingsReader>()
@@ -168,7 +248,12 @@ impl SearchFixture {
             )
             .with_shared_value(
                 self.host
-                    .shared_get::<std::sync::Arc<dyn ChannelPublicModuleReadPort>>()
+                    .shared_get::<SharedModuleEffectivePolicyReader>()
+                    .unwrap(),
+            )
+            .with_shared_value(
+                self.host
+                    .shared_get::<std::sync::Arc<dyn ActiveChannelSelectionPort>>()
                     .unwrap(),
             );
         let missing = schema_for(no_provider, None)

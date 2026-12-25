@@ -223,21 +223,9 @@ impl ManifestManager {
             // an additive change. Every new member must be covered, not just
             // the preset root; a supported root cannot smuggle an unsupported
             // dependency into the serving deployment.
-            let unsupported = added_modules
-                .iter()
-                .filter(|slug| {
-                    !rustok_manifest::native_build::supports_native_membership_candidate(slug)
-                })
-                .cloned()
-                .collect::<Vec<_>>();
-            if unsupported.is_empty() {
-                Self::validate_candidate_build_selection(&candidate).err()
-            } else {
-                Some(ManifestError::InvalidBuildSurface(format!(
-                    "Native membership candidate support is missing for: {}",
-                    unsupported.join(", ")
-                )))
-            }
+            Self::validate_native_membership_delta(template, &candidate)
+                .and_then(|_| Self::validate_candidate_build_selection(&candidate))
+                .err()
         } else {
             Self::validate_candidate_build_selection(&candidate).err()
         };
@@ -269,6 +257,26 @@ impl ManifestManager {
             review_hash,
             build_blocker,
         })
+    }
+
+    /// Native live membership admission is distinct from the initial
+    /// installer and from mere Cargo feature representability.
+    pub(crate) fn validate_native_membership_delta(
+        base: &ModulesManifest,
+        target: &ModulesManifest,
+    ) -> Result<(), ManifestError> {
+        let unsupported = rustok_manifest::native_build::unsupported_native_membership_changes(
+            base.modules.keys().map(String::as_str),
+            target.modules.keys().map(String::as_str),
+        );
+        if unsupported.is_empty() {
+            Ok(())
+        } else {
+            Err(ManifestError::InvalidBuildSurface(format!(
+                "Native membership candidate support is missing for: {}",
+                unsupported.join(", ")
+            )))
+        }
     }
 
     /// Recompute rather than accepting a client-supplied graph. The matching

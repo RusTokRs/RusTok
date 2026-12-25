@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 from scripts.architecture_dependency_guard import (
-    ROOT, check_content_richtext_boundary, check_contract_table, contract_inventory,
+    ROOT, check_content_richtext_boundary, check_contract_table, check_test_utils_boundary, contract_inventory,
 )
 
 
@@ -128,6 +128,44 @@ class FbaContractInventoryTests(unittest.TestCase):
         self.assertEqual(len(errors), 2)
         self.assertIn("runtime features", errors[0])
         self.assertIn("non-policy dependency", errors[1])
+
+    def test_test_utils_foundation_rejects_direct_transitive_and_runtime_edges(self):
+        utility = self.package(self.root / "crates/utils/rustok-test-utils", "rustok-test-utils")
+        core = self.package(self.root / "crates/libs/rustok-core", "rustok-core")
+        owner, ports = self.owner("example", ports=True)
+        consumer, _ = self.owner("consumer")
+        self.dependency(utility, core)
+        self.dependency(core, ports)
+        self.dependency(core, owner, kind="dev")  # transitive dev edges are not linked
+        self.dependency(consumer, utility, kind="dev")
+        errors = []
+        check_test_utils_boundary(self.metadata, errors, self.root)
+        self.assertEqual(errors, [])
+        self.dependency(core, owner, optional=True, target="cfg(unix)", renamed="adapter")
+        self.dependency(utility, owner, kind="dev", renamed="fixture")
+        self.dependency(consumer, utility, kind="build", renamed="test_support")
+        errors = []
+        check_test_utils_boundary(self.metadata, errors, self.root)
+        self.assertTrue(any("non-foundation dependency" in err for err in errors))
+        self.assertTrue(any("module implementation" in err for err in errors))
+        self.assertTrue(any("outside dev-dependencies" in err for err in errors))
+        utility["dependencies"].pop()
+        errors = []
+        check_test_utils_boundary(self.metadata, errors, self.root)
+        self.assertTrue(any("rustok-core -> rustok-example" in err for err in errors))
+
+    def test_public_test_utils_default_features_are_strict(self):
+        utility = self.package(self.root / "crates/utils/rustok-test-utils", "rustok-test-utils")
+        utility["features"] = {"default": [], "test-transport-fallback": ["rustok-core/test-transport-fallback"]}
+        errors = []
+        check_test_utils_boundary(self.metadata, errors, self.root)
+        self.assertEqual(errors, [])
+        for default in (["test-transport-fallback"], ["alias"]):
+            utility["features"]["default"] = default
+            errors = []
+            check_test_utils_boundary(self.metadata, errors, self.root)
+            self.assertEqual(len(errors), 1)
+            self.assertIn("empty default feature set", errors[0])
 
     def test_duplicate_slugs_and_missing_workspace_ports_are_refused(self):
         self.owner("same")

@@ -2017,9 +2017,16 @@ pub fn ModulesList(
                         keys.remove(&identity);
                     });
                     set_form_state.set(FormState::idle());
-                    set_composition_revision.set(Some(build.manifest_revision));
+                    let candidate = is_candidate_build(&build);
+                    if !candidate {
+                        set_composition_revision.set(Some(build.manifest_revision));
+                    }
                     push_build_job(build);
-                    set_success_message.set(Some(format!("Upgrade queued for {}", slug_clone)));
+                    set_success_message.set(Some(if candidate {
+                        format!("Candidate upgrade requested for {slug_clone}. The running platform is unchanged.")
+                    } else {
+                        format!("Upgrade queued for {slug_clone}")
+                    }));
                 }
                 Err(err) => {
                     set_form_state.set(FormState::with_form_error(format!(
@@ -2788,7 +2795,7 @@ pub fn ModulesList(
                                         </div>
                                         <Show when=move || is_candidate>
                                             <p class="text-xs text-muted-foreground">
-                                                "Candidate build only. A successful build does not install or remove the module on the running platform."
+                                                "Candidate build only. A successful build does not install, remove, or upgrade the module on the running platform."
                                             </p>
                                         </Show>
                                         <progress class="h-2 w-full overflow-hidden rounded-full accent-primary" max="100" value=progress_value></progress>

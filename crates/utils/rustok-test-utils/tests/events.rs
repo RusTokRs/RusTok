@@ -91,28 +91,86 @@ async fn domain_and_contract_streams_keep_order_identity_and_tenant_isolation() 
     assert!(transport.recorded_domain_events().is_empty());
 }
 
-// Database/process-only consumers can disable the compatibility fallback
-// without changing the shared event recorder or any production transport.
+// The selected Core graph, not the recorder, controls the old non-durable
+// publish-in-transaction profile. Strict append/write-once never fall back.
 #[tokio::test]
 async fn mock_transactional_fallback_matches_requested_feature() {
-    use rustok_core::Error;
+    use rustok_core::{
+        Error,
+        events::{
+            ContractEventWriteOnceError, ReliabilityLevel, TransactionalEventBus,
+            TransactionalEventWriter,
+        },
+    };
     use rustok_test_utils::{mock_transactional_event_bus, setup_test_db};
     use sea_orm::TransactionTrait;
+    use std::sync::Arc;
 
     let db = setup_test_db().await;
     let txn = db.begin().await.unwrap();
-    let result = mock_transactional_event_bus()
-        .publish_in_tx(&txn, Uuid::new_v4(), None, created(Uuid::new_v4()))
+    let transport = Arc::new(MockEventTransport::new());
+    let bus = TransactionalEventBus::new(transport.clone());
+    let tenant = Uuid::new_v4();
+    let actor = Uuid::new_v4();
+    assert!(!transport.supports_transactional_writes());
+    assert_eq!(bus.reliability_level(), Some(ReliabilityLevel::InMemory));
+
+    let root = bus
+        .publish_in_tx_with_envelope_id(&txn, tenant, Some(actor), created(Uuid::new_v4()))
         .await;
-    if cfg!(feature = "test-transport-fallback") {
-        assert!(
-            result.is_ok(),
-            "the explicit test compatibility mode accepts a mock publication"
-        );
+    let contract = bus
+        .publish_contract_in_tx_with_envelope_id(&txn, tenant, Some(actor), created(Uuid::new_v4()))
+        .await;
+    let helper = mock_transactional_event_bus();
+    assert_eq!(helper.reliability_level(), Some(ReliabilityLevel::InMemory));
+    let helper_result = helper
+        .publish_in_tx(&txn, tenant, Some(actor), created(Uuid::new_v4()))
+        .await;
+    let expected_count = if cfg!(feature = "test-transport-fallback") {
+        let root_id = root.expect("explicit fallback accepts only a mock publication");
+        let contract_id = contract.expect("explicit fallback accepts only a mock publication");
+        helper_result.unwrap();
+        assert_eq!(transport.recorded_domain_events()[0].id, root_id);
+        assert_eq!(transport.recorded_contract_events()[0].id(), contract_id);
+        2
     } else {
+        for result in [root.map(|_| ()), contract.map(|_| ()), helper_result] {
+            assert!(
+                matches!(result, Err(Error::Validation(message)) if message.starts_with("event transport does not support owner-transaction writes"))
+            );
+        }
+        0
+    };
+    assert_eq!(transport.event_count(), expected_count);
+
+    // Even an explicitly fallback-enabled test must not fake a strict write.
+    let strict_root = EventEnvelope::new(tenant, Some(actor), created(Uuid::new_v4()));
+    let strict_contract =
+        ContractEventEnvelope::new(tenant, Some(actor), created(Uuid::new_v4())).unwrap();
+    for result in [
+        bus.write_event(&txn, strict_root).await,
+        bus.append_contract_in_tx(&txn, tenant, Some(actor), created(Uuid::new_v4()))
+            .await,
+    ] {
         assert!(
             matches!(result, Err(Error::Validation(message)) if message.starts_with("event transport does not support owner-transaction writes"))
         );
     }
+    assert_eq!(
+        bus.publish_contract_once_in_tx(&txn, strict_contract).await,
+        Err(ContractEventWriteOnceError::Unavailable)
+    );
+    assert_eq!(transport.event_count(), expected_count);
     txn.rollback().await.unwrap();
+    // Explicit fallback accepts in-memory data *before* commit and cannot
+    // undo it on rollback. The default strict profile records nothing.
+    assert_eq!(transport.event_count(), expected_count);
+    for record in transport.recorded_domain_events() {
+        assert_eq!(record.tenant_id, tenant);
+        assert_eq!(record.actor_id, Some(actor));
+    }
+    for record in transport.recorded_contract_events() {
+        assert_eq!(record.tenant_id(), tenant);
+        assert_eq!(record.actor_id(), Some(actor));
+    }
 }

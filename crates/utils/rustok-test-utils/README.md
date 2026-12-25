@@ -4,13 +4,13 @@ For full public interface and operational contract definitions, see [CRATE_API.m
 
 ## Purpose
 
-`rustok-test-utils` owns shared fixtures, mocks, and test helpers for RusToK workspace tests.
+`rustok-test-utils` owns public test-time infrastructure for both built-in and independently authored RusToK modules. It does not require any concrete module runtime, database schema, or module catalog.
 
 ## Responsibilities
 
 - Provide reusable test database setup helpers.
-- Provide shared fixtures and builder-style test data factories.
-- Generate isolated RSA JWT keyring fixtures under the opt-in `jwt` feature,
+- Provide shared platform identity/tenant fixture values; each consumer owns its domain fixtures.
+- Generate isolated RSA JWT key material under the opt-in `jwt` feature,
   without embedded private keys or a production runtime dependency.
 - Provide mock event infrastructure and common test helpers.
 - Keep cross-module test scaffolding out of production crates.
@@ -33,8 +33,42 @@ For full public interface and operational contract definitions, see [CRATE_API.m
 ## Interactions
 
 - Used by domain modules, support crates, and host applications for consistent test setup.
-- Depends on foundational runtime crates only for shared contracts needed by tests.
+- Depends on foundational contracts only, never concrete module runtimes or storage adapters.
 - Exists purely for test-time composition and should not absorb production runtime logic.
+
+## Independent module usage
+
+Check out the pinned RusToK SDK revision next to an independent Cargo project.
+Use a dev-only path dependency and repeat its two foundational locale patches:
+Cargo does not inherit `[patch.crates-io]` from a dependency's workspace.
+
+```toml
+[dev-dependencies]
+rustok-test-utils = { path = "../RusTok/crates/utils/rustok-test-utils" }
+
+[patch.crates-io]
+fluent-bundle = { path = "../RusTok/crates/utils/fluent-bundle-vendored" }
+fluent-syntax = { path = "../RusTok/crates/utils/fluent-syntax-vendored" }
+```
+
+The consumer provides its own migration, typed requests, port adapter and
+expected results. No stock module needs to be enabled. Add `axum` or `jwt`
+only when the corresponding adapter or RSA fixture material is needed.
+Enable `translation` only for a fixture testing the public
+`TranslationTargetProvider` contract. Neither default nor strict fixture
+profiles activate the Translation target contract. The caller provides
+its own resource identities, journal and patch-validation responses.
+The caller defines its own key purposes and document format. Defaults reject
+unsupported transaction writes. The mock reports `InMemory`, never Outbox or
+a transactional writer. Only a test deliberately exercising non-durable
+publication should add `features = ["test-transport-fallback"]`. A fallback
+record can survive rollback; it is not evidence of committed delivery. Cargo
+features unify across a test graph, so keep real commit/rejection proofs in
+separate invocations and check that Core has no fallback feature enabled.
+This external-project SDK checkout recipe is distinct from publishing separate
+registry packages. The two locale patches are foundation dependencies, not
+stock module implementations; registry packaging/standalone distribution
+must account for them separately.
 
 ## Docs
 

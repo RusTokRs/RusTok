@@ -269,9 +269,11 @@ fn value_equivalent(left: &Value, right: &Value) -> bool {
         }
         (Value::Number(a), Value::Number(b)) if a.is_f64() != b.is_f64() => {
             const MAX_EXACT_INTEGER: f64 = 9_007_199_254_740_991.0;
-            a.as_f64()
-                .zip(b.as_f64())
-                .is_some_and(|(a, b)| a == b && a.abs() <= MAX_EXACT_INTEGER)
+            a.as_f64().zip(b.as_f64()).is_some_and(|(a, b)| {
+                // Readback requires exact numerical equality, not a tolerance.
+                // Partial ordering preserves equality for signed zero.
+                a.partial_cmp(&b) == Some(std::cmp::Ordering::Equal) && a.abs() <= MAX_EXACT_INTEGER
+            })
         }
         _ => false,
     }
@@ -321,6 +323,8 @@ mod tests {
             &json!({"nested":[1, 2]}),
             &json!({"nested":[1, 3]})
         ));
+        assert!(value_equivalent(&json!(0), &json!(-0.0)));
+        assert!(!value_equivalent(&json!(1), &json!(1.0000000000000002)));
         assert!(!value_equivalent(
             &json!(9007199254740993_u64),
             &json!(9007199254740992.0)

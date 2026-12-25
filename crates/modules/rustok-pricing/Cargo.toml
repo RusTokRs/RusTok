@@ -85,5 +85,5 @@ tokio = { workspace = true, optional = true }
 rustok-product.workspace = true
 rustok-region.workspace = true
 rustok-channel.workspace = true
-rustok-test-utils.workspace = true
+rustok-test-utils = { workspace = true, features = ["test-transport-fallback"] }
 rustok-pricing-ports = { workspace = true, features = ["grpc-client"] }

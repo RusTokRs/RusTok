@@ -99,7 +99,7 @@ fly = { path = "../../ui/fly", optional = true }
 
 [dev-dependencies]
 rustok-outbox.workspace = true
-rustok-test-utils.workspace = true
+rustok-test-utils = { workspace = true, features = ["test-transport-fallback", "translation"] }
 tokio.workspace = true
 toml.workspace = true
 tower.workspace = true

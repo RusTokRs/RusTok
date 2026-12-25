@@ -397,7 +397,17 @@ fn coverage_reports_the_repository_catalog_and_detects_missing_documentation() {
         assert!(String::from_utf8_lossy(&output.stderr).contains("P-LINT-SUPPRESSION"));
     }
 
-    headings.push_str("| `P-LINT-SUPPRESSION` | Documented rule |\n");
+    headings.push_str("\n| `P-LINT-SUPPRESSION` | Orphan row |\n");
+    fs::write(&catalog, &headings).unwrap();
+    let output = doctor(checkout.path(), &["coverage", "--json"]);
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+
+    headings.push_str(concat!(
+        "\n| Pattern | Description |\n",
+        "| --- | --- |\n",
+        "| `P-LINT-SUPPRESSION` | Documented rule |\n"
+    ));
     fs::write(catalog, headings).unwrap();
     assert!(
         doctor(checkout.path(), &["coverage", "--json"])
@@ -1139,6 +1149,45 @@ fn cargo_diagnostics_reject_expanded_finding_evidence_before_reports() {
         "previous report\n"
     );
     assert!(!root.join("report.md").exists());
+}
+
+#[test]
+fn cargo_diagnostics_require_contiguous_highlight_for_discarded_option() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let source = Path::new("selected.rs");
+    let line = "fn run() { operation().ok(); }";
+    fs::write(root.join(source), format!("{line}\n")).unwrap();
+    let start = line.find("operation()").unwrap() + 1;
+    let end = start + "operation().ok();".len();
+    let mut message = compiler_message("unused_results", source, 1, start, line);
+    message["message"]["message"] = json!("unused result of type `Option<()>`");
+    message["message"]["spans"][0]["text"][0]["highlight_start"] = json!(start);
+    message["message"]["spans"][0]["text"][0]["highlight_end"] = json!(end);
+
+    let capture = root.join("cargo.jsonl");
+    let args = [
+        "--path",
+        "selected.rs",
+        "--cargo-diagnostics",
+        "cargo.jsonl",
+        "--json",
+    ];
+    let count_imports = |message: &Value| {
+        write_cargo_capture(&capture, std::slice::from_ref(message), Some(true));
+        let output = doctor(root, &args);
+        assert!(output.status.success(), "{output:?}");
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        report["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|finding| finding["evidence"]["code"] == "unused_results")
+            .count()
+    };
+    assert_eq!(count_imports(&message), 1);
+    message["message"]["spans"][0]["column_start"] = json!(1);
+    assert_eq!(count_imports(&message), 0);
 }
 
 #[test]
@@ -5199,6 +5248,14 @@ fn hotspots_use_lexical_headers_with_the_selected_snapshot() {
             "/* header\n * Automatically generated\n */\n".to_owned(),
         ),
         (
+            "src/block_plain.rs",
+            "/* header\nAutomatically generated\n*/\n".to_owned(),
+        ),
+        (
+            "src/block_inline.rs",
+            "/* header */ const VALUE: u8 = 0; // Do not edit\n".to_owned(),
+        ),
+        (
             "src/twenty.rs",
             format!("{}// @generated\n", "\n".repeat(19)),
         ),
@@ -5229,10 +5286,10 @@ fn hotspots_use_lexical_headers_with_the_selected_snapshot() {
         );
         assert!(output.status.success(), "{output:?}");
         let report: Value = serde_json::from_slice(&output.stdout).unwrap();
-        assert_eq!(report["selected_files"], 9);
-        assert_eq!(report["ranked_files"], 5);
+        assert_eq!(report["selected_files"], 11);
+        assert_eq!(report["ranked_files"], 6);
         assert_eq!(report["excluded_vendor"], 1);
-        assert_eq!(report["excluded_generated"], 3);
+        assert_eq!(report["excluded_generated"], 4);
         report["files"]
             .as_array()
             .unwrap()
@@ -5241,6 +5298,7 @@ fn hotspots_use_lexical_headers_with_the_selected_snapshot() {
             .collect::<std::collections::BTreeSet<_>>()
     };
     let expected_worktree: std::collections::BTreeSet<_> = [
+        "src/block_inline.rs",
         "src/bom.rs",
         "src/cooked.rs",
         "src/inline.rs",

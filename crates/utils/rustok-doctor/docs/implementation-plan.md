@@ -4402,10 +4402,315 @@ a new path for every repeated build-target diagnostic. Preserve
 conflicting span verification and the separate expanded finding
 and alias-cache budgets. This is accounting, not a hard RSS cap.
 
-Focused regression controls exercise two observations in one file
-(including a duplicate), exact and one-byte-below admission, and
-two distinct file groups, plus the existing import budgets and
-CLI integration. Exact-revision CI evidence is pending.
+**Verification:** Initial [run 51707930858](https://github.com/RusTokRs/RusTok/actions/runs/51707930858)
+on `a5cda0915767214c536d2685c821980dae812c6f` stopped at Doctor
+formatting (one test-binding line needed wrapping); no tests ran.
+After that formatting-only correction, [run 51708234199](https://github.com/RusTokRs/RusTok/actions/runs/51708234199)
+(job 159845823558) on `99dcb71fb329018de8e933b2d843aa3c654c0860`
+passed Doctor formatting and exactly three tests with zero failures:
+`compiler::tests::cargo_import_budgets_unique_evidence_without_losing_conflicts`,
+`compiler::tests::cargo_import_accounts_for_retained_file_groups_once`,
+and `cargo_diagnostics_join_selected_sources_and_existing_reports`.
+The new regression covers two observations in one file (including a
+duplicate), exact and one-byte-below admission, and two distinct files.
+The specific test commands took approximately 22 seconds including
+compilation. Repository Ruleset Contract and automatic Rust Formatting
+passed. No full package/workspace suite, Clippy, local build or external
+analyzer was run.
+
+### D09: require continuous Cargo statement highlights — 2026-12-25
+
+Input main `59b6e39e45cfa7d40f352cfccd386dae73c9d153`.
+The optional compiler-backed discarded-Option check already requires an
+exact highlighted statement and matches retained compiler evidence against
+the source. Its extraction previously concatenated independently supplied
+line ranges without confirming their continuity or alignment with the
+reported starting column. A contradictory highlight could therefore be
+attributed to the wrong location, or disjoint fragments interpreted as
+one statement. Require a continuous single-range highlight before the
+existing bounded syntax check. Unrecognized highlight shapes do not
+become imported findings; existing source-identity verification,
+ordinary diagnostic imports and AST-budget failure behavior are unchanged.
+
+**Verification:** [Doctor Focused Tests run 51708827325](https://github.com/RusTokRs/RusTok/actions/runs/51708827325)
+(job 159847769716) on `d5ae852683a7d113ccbdfee19d2966c3daef9f9f`
+passed Doctor formatting and exactly three tests with zero failures:
+`compiler::tests::unused_results_import_requires_option_and_exact_discarded_ok_span`,
+`cargo_diagnostics_require_contiguous_highlight_for_discarded_option`,
+and `cargo_diagnostics_bound_highlight_parser_and_skip_unselected_fragments`.
+They cover the CLI import with consistent versus inconsistent coordinates,
+disjoint ranges, Unicode and multiline controls, and selected versus
+unselected syntax admission. The three commands took approximately
+24 seconds including compilation. Repository Ruleset Contract and
+automatic Rust Formatting passed. No full package/workspace tests,
+Clippy, local build or external analyzer was run.
+
+### D09: regular-file admission for working-tree readers — 2026-12-25
+
+Input main `03defa84e8e26dcffa1123e3b71ef07b2ae4d307`.
+Discovery admits regular source files, but a selected path can change
+before the reader opens it. The bounded reader previously checked only
+the opened handle, and the streaming hotspots reader did not check its
+type. Share a regular-file preflight and opened-handle validation between
+both working-tree readers. An existing non-regular file is rejected
+before opening or invoking the stream consumer, preserving explicit
+paths to regular files and existing byte limits. This is not a lock
+against concurrent replacements, and Git blob admission is unchanged.
+
+**Verification:** [Doctor Focused Tests run 51737172416](https://github.com/RusTokRs/RusTok/actions/runs/51737172416)
+(job 159939412577) on `2e8e6f24acdd903fa55478fb366461f20ead99e9`
+passed Doctor formatting and exactly three tests with zero failures:
+`discovery::tests::working_readers_require_regular_files_before_consuming`,
+`hotspots_stream_long_body_lines_and_fail_closed_on_large_headers`,
+and `hotspots_measure_staged_contents`. The regression covers a
+regular file, a directory and (on Unix) a socket and an explicit symlink
+to a regular file. The existing CLI tests preserve large-body streaming,
+header admission and staged snapshot reads. The test commands took about
+44 seconds including compilation. Repository Ruleset Contract and
+automatic Rust Formatting passed. No full package/workspace tests,
+Clippy, local build or external analyzer was run.
+
+### D09: generated-file header comment boundaries — 2026-12-25
+
+Input main `4ac635a02c4cf351aa9e1b552c7626dff6c99085`.
+The hotspots marker prefilter previously required a comment delimiter
+or asterisk at the start of each line. It missed ordinary block-comment
+continuations and could misclassify a source line with a leading block
+comment, code, then an unrelated trailing marker comment. Keep the
+bounded first-20-line lexical header and inspect only actual comment text
+before the first non-whitespace code on each physical line. The code view
+preserves literals and masks comments, so marker-shaped literal content
+and trailing comments remain ordinary source. Existing limits, line
+counts, vendor filtering, and snapshot selection remain unchanged.
+
+**Verification:** [Doctor Focused Tests run 51737887749](https://github.com/RusTokRs/RusTok/actions/runs/51737887749)
+(job 159941718250) on `ba221db9dc3b2b8b0be119727c11b03b28512e11`
+passed Doctor formatting and exactly three tests with zero failures:
+`hotspots::tests::generated_markers_require_leading_lexical_comments`,
+`hotspots_use_lexical_headers_with_the_selected_snapshot`, and
+`hotspots::tests::complete_generated_header_is_required_within_byte_limit`.
+The regression controls cover plain continuation lines, CRLF, BOM,
+literal and trailing markers, the line-20 boundary, and ordinary versus
+generated counts across filesystem and Git snapshot selection. The test
+commands took about 18 seconds including compilation. Repository
+Ruleset Contract and automatic Rust Formatting passed. No full
+package/workspace tests, Clippy, local build or external analyzer ran.
+
+### D09: bound Cargo workspace metadata capture — 2026-12-25
+
+Input main `71d3e12599c65cbe239e1999db55b624941bf7a4`.
+The crate-name selector used unbounded command output for offline
+`cargo metadata --no-deps --format-version 1`. Reuse the existing
+concurrent bounded stdout/stderr capture for this command, with independent
+32 MiB stdout and 1 MiB stderr limits. Terminate and reap the child on
+capture failure; no truncated JSON, unsuccessful command or over-limit
+response establishes a partial crate list. Keep existing Cargo arguments,
+Git selection behavior and Git batch cleanup. This bounds captured
+output, not Cargo runtime or process RSS.
+
+**Verification:** Initial [run 51739670205](https://github.com/RusTokRs/RusTok/actions/runs/51739670205)
+on `9c2156879ee6835c52d5f53423f5093d8e3811c6` stopped at Doctor
+formatting (two formatting differences); no tests ran. After the
+formatting-only correction, [run 51739871613](https://github.com/RusTokRs/RusTok/actions/runs/51739871613)
+(job 159948065252) on `1fea9d93594c86dbbec19937a0ee1f0fa301f063`
+passed Doctor formatting and exactly three tests with zero failures:
+`discovery::tests::git_command_capture_keeps_both_streams_and_stops_either_overflow`,
+`discovery::tests::cargo_metadata_requires_complete_bounded_capture`, and
+`crate_selection_uses_package_names_and_rejects_non_packages`.
+The new test covers exact stdout admission, both overflow paths, malformed
+metadata and a failing command. Existing controls verify concurrent pipe
+capture/reaping and actual Cargo workspace package selection. The three
+test commands took about 18 seconds including compilation. Repository
+Ruleset Contract and automatic Rust Formatting passed. No full
+package/workspace tests, Clippy, local build or external analyzer ran.
+
+### D09: account for the retained crate inventory — 2026-12-25
+
+Input main `63459fb65ace39f92dcea836da21be23f87b83a5`.
+The bounded Cargo response does not bound the retained combined package
+map, especially the separate discovery of standalone manifests. Apply a
+32 MiB accounted inventory budget to package-directory paths, package
+names and map-record slots from both sources before retaining each entry.
+Identical records are charged once; conflicting names for one directory
+or a budget violation reject selection before reading sources or emitting
+reports. Keep package-name matching, standalone discovery and source
+selection semantics unchanged for valid inputs. This inventory accounting
+is distinct from the process-output and filesystem-selection budgets,
+not an exact total allocation or RSS limit.
+
+**Verification:** [Doctor Focused Tests run 51740969999](https://github.com/RusTokRs/RusTok/actions/runs/51740969999)
+(job 159951546124) on `abce462d158c3d79ed0f8d3276c8b94c29fd6f2c`
+passed Doctor formatting and exactly three tests with zero failures:
+`discovery::tests::package_inventory_charges_unique_entries_and_rejects_conflicting_names`,
+`crate_selection_uses_package_names_and_rejects_non_packages`, and
+`crate_resolution_and_reports_use_the_same_findings`. The regression
+covers exact and insufficient budgets, duplicate records and conflicting
+identity without mutating the retained inventory. CLI controls cover
+Cargo workspace and standalone crate lookup and existing report behavior.
+The three commands took about 22 seconds including compilation. Repository
+Ruleset Contract and automatic Rust Formatting passed. No full
+package/workspace tests, Clippy, local build or external analyzer ran.
+
+### D09: bound the text report's retained examples — 2026-12-25
+
+Input main `f1c0ec93d4310b312fd8b982198e6241bb3440a1`.
+The ordinary text report displays at most ten examples per pattern,
+severity and rule-name group, yet grouping retained a reference to every
+finding. Count every occurrence while retaining references only to the
+first ten examples per group. Preserve the existing group keys, order,
+occurrence counts and omitted-example message. Markdown uses the same
+grouping with no example limit; machine-readable reports, underlying
+findings, selection, and gates are unchanged.
+
+**Verification:** [Doctor Focused Tests run 51741795563](https://github.com/RusTokRs/RusTok/actions/runs/51741795563)
+(job 159954185122) on `08333e12ae6ac55243d693418c59fa13acd77b97`
+passed Doctor formatting and exactly three tests with zero failures:
+`report::tests::text_groups_retain_only_displayed_examples_and_exact_counts`,
+`report_groups_do_not_mislabel_mixed_severity_for_one_pattern`, and
+`text_reports_keep_untrusted_path_data_on_one_line`. The new test
+verifies exact counts, first-ten order, omitted examples and all
+thirteen Markdown rows. Existing CLI controls preserve mixed-severity
+grouping and single-line human display. The three test commands took
+about 23 seconds including compilation. Repository Ruleset Contract
+and automatic Rust Formatting passed. No full package/workspace tests,
+Clippy, local build or external analyzer ran.
+
+### D09: stream human-readable AST status lines — 2026-12-25
+
+Input main `a0e18d9e0b79b3a6690add3bf850ef3b39336793`.
+AST failure records already belong to the retained report. The text and
+Markdown renderers previously materialized a second vector of formatted
+status messages, even though they consume individual lines in order.
+Yield the existing header and format each failure on demand instead.
+Preserve the baseline/current distinction, lexical-admission wording,
+original order, display escaping, JSON schema, and gating behavior.
+No failure record or report detail is omitted.
+
+**Verification:** [Doctor Focused Tests run 51745129943](https://github.com/RusTokRs/RusTok/actions/runs/51745129943)
+(job 159964901536) on `b25dcb70a5e150a3949b574a404d911a96437b3c`
+passed Doctor formatting and exactly three tests with zero failures:
+`report::tests::ast_status_iterates_all_failures_in_original_order`,
+`incomplete_ast_scan_reports_lexical_findings_and_fails_gates`, and
+`delimiter_depth_failure_distinguishes_git_baseline_and_staged_source`.
+The regression verifies empty status, exact header variants, baseline and
+current order, escaped multiline paths, and complete iteration. Existing
+CLI tests preserve incomplete report and baseline/staged gate behavior.
+The three commands took about 19 seconds including compilation.
+Repository Ruleset Contract and automatic Rust Formatting passed.
+No full package/workspace tests, Clippy, local build or external analyzer ran.
+
+### D09: reuse admitted baseline target records — 2026-12-25
+
+Input main `cf2f9cd04fd70d69d6c52bf27fa0838d636acaa2`.
+The accounted baseline selection already owns its current target list
+and historical target map. Execution previously cloned the current
+list, and historical manifest-context loading cloned every previous
+target into a temporary vector. Transfer the current list into execution
+and accept borrowed target iterators in manifest loading, including the
+existing historical map values. Preserve target order, prior source
+identity, manifest admission and shared context budget. No resource
+limit, selection rule, baseline comparison or report contract changes.
+
+**Verification:** Initial [run 51746208793](https://github.com/RusTokRs/RusTok/actions/runs/51746208793)
+on `55f6b1109a6f28232d0125225f976ab1df4b735a` passed Doctor
+formatting and compiled, but the first selector named the wrong test
+module (0 tests matched); subsequent tests did not run. After correcting
+only the selector, [run 51746395430](https://github.com/RusTokRs/RusTok/actions/runs/51746395430)
+(job 159968967875) on `24aaaa6f060da01fe6c2910911e6609424d685ae`
+passed Doctor formatting and exactly three tests with zero failures:
+`cli::scan_worker_tests::manifest_context_budget_shares_snapshots_and_releases_negative_cache`,
+`only_new_follows_renames_and_uses_the_base_manifest`, and
+`parallel_only_new_preserves_baseline_counts_filters_and_patch_bytes`.
+The extended unit test uses the borrowed historical map iterator and
+checks exact shared budget and negative-cache release; the CLI controls
+exercise renamed sources, historical manifest context, and deterministic
+baseline counts, filtering and patch bytes. The three commands took
+about 24 seconds including compilation. Repository Ruleset Contract
+passed on both commits; automatic Rust Formatting passed on the code
+commit. No full package/workspace tests, Clippy, local build or external
+analyzer ran.
+
+### D07.10/D09: require complete catalog pattern IDs — 2026-12-25
+
+Input main `9f0939683c0ef6bace1019da405fbf920ba432d2`.
+Coverage's heading matcher previously admitted a valid-looking prefix
+of a longer malformed hyphenated identifier, and its first-column
+matcher independently accepted opening and closing backticks. Require
+complete heading ID tokens and an exact first-column ID, either bare
+or inside one balanced pair of backticks. Retain the existing limited
+catalog convention and fenced-example exclusion. A static before/after
+comparison on the input repository catalog preserves the same 867
+distinct IDs; no rule membership or scanner behavior changes.
+
+**Verification:** [Doctor Focused Tests run 51747121015](https://github.com/RusTokRs/RusTok/actions/runs/51747121015)
+(job 159971274335) on `98dc68e3a0bf1c4f1884747e9b01d3d1c87eab5f`
+passed Doctor formatting and exactly three tests with zero failures:
+`catalog::tests::catalog_entries_require_complete_pattern_ids`,
+`coverage_reports_the_repository_catalog_and_detects_missing_documentation`,
+and `security_coverage_reconciles_every_rule_with_family_and_full_catalog`.
+The regression covers partial heading IDs, unmatched backticks, bare
+and balanced table IDs and prose references. Existing CLI controls
+verify missing documentation detection and ordinary/security coverage
+reconciliation. The three commands took about 16 seconds including
+compilation. Repository Ruleset Contract and automatic Rust Formatting
+passed. No full package/workspace tests, Clippy, local build or external
+analyzer ran.
+
+### D07.10/D09: recognize contiguous catalog tables — 2026-12-25
+
+Input main `615b357d64d68865cbbc32ab7ec2ffb82bc4478c`.
+The catalog's rule-summary table had a blank separating sixteen further
+pipe-formatted rows from its header. Restore the contiguous table by
+removing that blank, preserving every row and its review guidance.
+Coverage now requires the repository's explicit outer-pipe convention,
+a header followed by a matching delimiter row, and contiguous table
+rows. Detached rows and fenced examples cannot establish documented
+coverage; complete heading and cell IDs retain their existing semantics.
+This is intentionally not a general Markdown parser. Static before/after
+comparison preserves all 867 distinct IDs in the input catalog.
+
+**Verification:** Initial [run 51750008922](https://github.com/RusTokRs/RusTok/actions/runs/51750008922)
+on `fcd866caa0dcf6cd476aaf527655625738b625b9` stopped at formatting
+(one method chain needed wrapping). After the formatting-only correction,
+[run 51750221337](https://github.com/RusTokRs/RusTok/actions/runs/51750221337)
+(job 159981178131) on `3f8f4ad74a7ec8f4f1bb75ee630db70c54196f67`
+passed Doctor formatting and exactly three tests with zero failures:
+`catalog::tests::catalog_entries_require_complete_pattern_ids`,
+`catalog::tests::catalog_table_entries_require_contiguous_header_and_delimiter`,
+and `coverage_reports_the_repository_catalog_and_detects_missing_documentation`.
+The tests cover matching delimiters, detached rows, prose boundaries,
+complete IDs and coverage rejection until an actual table documents
+a missing rule. The test commands took about 19 seconds including
+compilation. Repository Ruleset Contract and automatic Rust Formatting
+passed. No full package/workspace tests, Clippy, local build or external
+analyzer ran.
+
+### D09: account for the compiler selected-path index — 2026-12-25
+
+Input main `ee8374c5e8da47934447c7901ffb1e08c512580b`.
+The Cargo diagnostic bridge builds an index of absolute selected paths
+and their canonical aliases. Those retained keys can repeat a long
+workspace root and are not covered by the existing observation or
+original selection budgets. Admit up to 32 MiB of accounted distinct
+path keys and map-record slots before processing capture records.
+Charge each distinct key once, preserve exact-path priority and the
+first canonical mapping, and reject an over-limit index before report
+output. The separate alias cache, observation, expanded finding and
+capture budgets remain unchanged; this is not an exact RSS limit.
+
+**Verification:** [Doctor Focused Tests run 51755411684](https://github.com/RusTokRs/RusTok/actions/runs/51755411684)
+(job 159997918281) on `0a8ba68005a5182d07ee00dabca8ff2cd9003a38`
+passed Doctor formatting and exactly three tests with zero failures:
+`compiler::tests::cargo_import_bounds_selected_path_index_and_preserves_exact_precedence`,
+`cargo_diagnostics_normalize_aliases_and_preserve_parallel_report_order`,
+and `cargo_diagnostics_join_selected_sources_and_existing_reports`.
+The regression covers exact admission and one-byte-below rejection,
+identical keys, canonical/explicit precedence and rejecting an extra key.
+The CLI controls preserve alias normalization, deterministic ordering
+and existing report joins. The test commands took about 40 seconds
+including compilation. Repository Ruleset Contract and automatic Rust
+Formatting passed. No full package/workspace tests, Clippy, local build
+or external analyzer ran.
 
 ### Verified state
 

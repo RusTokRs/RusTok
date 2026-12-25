@@ -10,6 +10,7 @@ use rustok_test_utils::{
 };
 use sea_orm::{
     ConnectOptions, ConnectionTrait, Database, DatabaseBackend, DatabaseConnection, Statement,
+    TransactionTrait,
 };
 use sea_orm_migration::SchemaManager;
 use uuid::Uuid;
@@ -193,6 +194,85 @@ pub async fn wait_for_postgres_blocker(
     .map_err(|_| test_error("expected PostgreSQL session blocker was not observed"))?
 }
 
+/// Drive Forum commands on separately registered sessions behind their
+/// category-tree transaction lock. All waiters must be observed before release.
+/// The caller drives every command future inside the supervised worker, without
+/// detached tasks. The result may retain expected typed domain rejections.
+pub async fn with_forum_create_contention<const N: usize, F, Fut, T>(
+    context: &OwnedPostgresForumTestDb,
+    tenant_id: Uuid,
+    work: F,
+) -> TestResult<T>
+where
+    F: FnOnce([DatabaseConnection; N]) -> Fut,
+    Fut: Future<Output = TestResult<T>>,
+{
+    assert!(N >= 2, "contention requires at least two commands");
+    let lock_db = context.peer().await?;
+    let lock = lock_db.begin().await?;
+    lock.execute_raw(Statement::from_sql_and_values(
+        DatabaseBackend::Postgres,
+        "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
+        [tenant_id.to_string().into()],
+    ))
+    .await?;
+    let blocker = postgres_backend_pid(&lock).await?;
+    let mut peers = Vec::with_capacity(N);
+    let mut pids = Vec::with_capacity(N);
+    for _ in 0..N {
+        let peer = context.peer().await?;
+        pids.push(postgres_backend_pid(&peer).await?);
+        peers.push(peer);
+    }
+    assert_eq!(
+        pids.iter().collect::<std::collections::HashSet<_>>().len(),
+        N
+    );
+    assert!(!pids.contains(&blocker));
+    let peers: [DatabaseConnection; N] = peers
+        .try_into()
+        .map_err(|_| test_error("unexpected number of registered command sessions"))?;
+    let release = async {
+        for pid in pids {
+            wait_for_postgres_blocker(&context.db, pid, blocker).await?;
+        }
+        lock.rollback().await?;
+        Ok::<(), Box<dyn std::error::Error + Send + Sync>>(())
+    };
+    tokio::time::timeout(Duration::from_secs(30), async {
+        let ((), result) = tokio::try_join!(release, work(peers))?;
+        Ok(result)
+    })
+    .await
+    .map_err(|_| test_error("concurrent Forum command deadline elapsed"))?
+}
+
+/// Eight successful writes use the same physical contention witness.
+pub async fn contend_forum_creates<F, Fut>(
+    context: &OwnedPostgresForumTestDb,
+    tenant_id: Uuid,
+    work: F,
+) -> TestResult<()>
+where
+    F: Fn(usize, DatabaseConnection) -> Fut,
+    Fut: Future<Output = TestResult<()>>,
+{
+    with_forum_create_contention(context, tenant_id, |[a, b, c, d, e, f, g, h]| async move {
+        tokio::try_join!(
+            work(0, a),
+            work(1, b),
+            work(2, c),
+            work(3, d),
+            work(4, e),
+            work(5, f),
+            work(6, g),
+            work(7, h),
+        )?;
+        Ok(())
+    })
+    .await
+}
+
 /// Drive an operation and its receipt observer within the supervised worker.
 /// The database must prove the exact blocker while the operation is pending.
 pub async fn assert_application_waits_while_edit_owns_revision<T: Debug>(
@@ -260,6 +340,8 @@ pub async fn expect_rejected(
 #[derive(Clone, Copy, Debug)]
 pub enum PostgresRejection<'a> {
     ForeignKey(&'a str),
+    Unique(&'a str),
+    Check(&'a str),
     Trigger(&'a str),
 }
 
@@ -267,6 +349,8 @@ impl PostgresRejection<'_> {
     fn sqlstate(self) -> &'static str {
         match self {
             Self::ForeignKey(_) => "23503",
+            Self::Unique(_) => "23505",
+            Self::Check(_) => "23514",
             Self::Trigger(_) => "P0001",
         }
     }
@@ -282,7 +366,7 @@ pub async fn expect_foreign_key_rejected(
     expect_postgres_rejected(db, sql, PostgresRejection::ForeignKey(constraint)).await
 }
 
-/// Match a named foreign key or the exact owner trigger diagnosis. A trigger
+/// Match a named integrity constraint or the exact owner trigger diagnosis. A trigger
 /// may reject an invalid row before PostgreSQL evaluates its foreign keys.
 pub async fn expect_postgres_rejected(
     db: &DatabaseConnection,
@@ -300,7 +384,9 @@ pub async fn expect_postgres_rejected(
             let exact = error.is_some_and(|error| {
                 error.code().as_deref() == Some(expected.sqlstate())
                     && match expected {
-                        PostgresRejection::ForeignKey(name) => error.constraint() == Some(name),
+                        PostgresRejection::ForeignKey(name)
+                        | PostgresRejection::Unique(name)
+                        | PostgresRejection::Check(name) => error.constraint() == Some(name),
                         PostgresRejection::Trigger(message) => error.message() == message,
                     }
             });

@@ -2,8 +2,9 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use sea_orm::{
-    ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, DatabaseTransaction, EntityTrait,
-    QueryFilter, QueryOrder, QuerySelect, Statement, Value, sea_query::Expr,
+    ColumnTrait, Condition, ConnectionTrait, DatabaseBackend, DatabaseConnection,
+    DatabaseTransaction, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Statement, Value,
+    sea_query::Expr,
 };
 use uuid::Uuid;
 
@@ -319,7 +320,10 @@ impl ForumReadModelService {
         let locale = normalized_locale(query.locale.as_deref())?;
         let fallback_locale = normalized_optional_locale(query.fallback_locale.as_deref())?;
         let topic_query = query.topic_query();
-        let unread_filter = query.unread_only.then(|| unread_topic_condition(user_id));
+        let unread_filter = query
+            .unread_only
+            .then(|| unread_topic_condition(self.db.get_database_backend(), user_id))
+            .transpose()?;
         let selection = self
             .load_topic_rows(tenant_id, &security, &topic_query, unread_filter)
             .await?;
@@ -1021,16 +1025,33 @@ fn normalized_optional_locale(locale: Option<&str>) -> ForumResult<Option<String
         .transpose()
 }
 
-fn unread_topic_condition(user_id: Uuid) -> Condition {
-    Condition::all().add(Expr::cust_with_values(
-        r#"
+fn unread_parameter(backend: DatabaseBackend, index: usize) -> ForumResult<String> {
+    match backend {
+        DatabaseBackend::Postgres => Ok(format!("${index}")),
+        DatabaseBackend::Sqlite => Ok("?".to_owned()),
+        other => Err(ForumError::Validation(format!(
+            "Forum unread projection does not support database backend {other:?}"
+        ))),
+    }
+}
+
+fn unread_topic_condition(backend: DatabaseBackend, user_id: Uuid) -> ForumResult<Condition> {
+    let [user_1, user_2, user_3, user_4] = [
+        unread_parameter(backend, 1)?,
+        unread_parameter(backend, 2)?,
+        unread_parameter(backend, 3)?,
+        unread_parameter(backend, 4)?,
+    ];
+    Ok(Condition::all().add(Expr::cust_with_values(
+        format!(
+            r#"
 (
 NOT EXISTS (
     SELECT 1
     FROM forum_topic_read_states state
     WHERE state.tenant_id = forum_topics.tenant_id
       AND state.topic_id = forum_topics.id
-      AND state.user_id = ?
+      AND state.user_id = {user_1}
 )
 OR EXISTS (
     SELECT 1
@@ -1044,14 +1065,14 @@ OR EXISTS (
               FROM forum_topic_read_states state
               WHERE state.tenant_id = forum_topics.tenant_id
                 AND state.topic_id = forum_topics.id
-                AND state.user_id = ?
+                AND state.user_id = {user_2}
           ), 0)
           OR EXISTS (
               SELECT 1
               FROM forum_topic_read_states state
               WHERE state.tenant_id = forum_topics.tenant_id
                 AND state.topic_id = forum_topics.id
-                AND state.user_id = ?
+                AND state.user_id = {user_3}
                 AND reply.updated_at > state.updated_at
           )
       )
@@ -1066,33 +1087,35 @@ OR EXISTS (
           FROM forum_topic_read_states state
           WHERE state.tenant_id = forum_topics.tenant_id
             AND state.topic_id = forum_topics.id
-            AND state.user_id = ?
+            AND state.user_id = {user_4}
       ), 0)
 )
 )
-"#,
+"#
+        ),
         vec![
             sea_orm::Value::from(user_id),
             sea_orm::Value::from(user_id),
             sea_orm::Value::from(user_id),
             sea_orm::Value::from(user_id),
         ],
-    ))
+    )))
 }
 
-async fn topic_unread_summaries(
-    db: &DatabaseConnection,
+// Statement::from_sql_and_values preserves raw SQL verbatim. Bind the
+// selected backend's syntax instead of relying on SQLite's question marks
+// to be rewritten by the PostgreSQL driver.
+fn unread_summary_statement(
+    backend: DatabaseBackend,
     tenant_id: Uuid,
     user_id: Uuid,
     topic_ids: &[Uuid],
-) -> ForumResult<HashMap<Uuid, TopicUnreadSummaryReadModel>> {
-    if topic_ids.is_empty() {
-        return Ok(HashMap::new());
-    }
-
-    let placeholders = (0..topic_ids.len())
-        .map(|_| "?")
-        .collect::<Vec<_>>()
+) -> ForumResult<Statement> {
+    let user_parameter = unread_parameter(backend, 1)?;
+    let tenant_parameter = unread_parameter(backend, 2)?;
+    let placeholders = (3..topic_ids.len() + 3)
+        .map(|index| unread_parameter(backend, index))
+        .collect::<ForumResult<Vec<_>>>()?
         .join(", ");
     let sql = format!(
         r#"
@@ -1107,7 +1130,7 @@ FROM forum_topics topic
 LEFT JOIN forum_topic_read_states state
   ON state.tenant_id = topic.tenant_id
  AND state.topic_id = topic.id
- AND state.user_id = ?
+ AND state.user_id = {user_parameter}
 LEFT JOIN forum_replies unread_reply
   ON unread_reply.tenant_id = topic.tenant_id
  AND unread_reply.topic_id = topic.id
@@ -1120,7 +1143,7 @@ LEFT JOIN forum_topic_revisions unread_revision
   ON unread_revision.tenant_id = topic.tenant_id
  AND unread_revision.topic_id = topic.id
  AND unread_revision.id > COALESCE(state.last_read_revision, 0)
-WHERE topic.tenant_id = ?
+WHERE topic.tenant_id = {tenant_parameter}
   AND topic.deleted_at IS NULL
   AND topic.id IN ({placeholders})
 GROUP BY
@@ -1137,12 +1160,26 @@ GROUP BY
         values.push((*topic_id).into());
     }
 
+    Ok(Statement::from_sql_and_values(backend, sql, values))
+}
+
+async fn topic_unread_summaries(
+    db: &DatabaseConnection,
+    tenant_id: Uuid,
+    user_id: Uuid,
+    topic_ids: &[Uuid],
+) -> ForumResult<HashMap<Uuid, TopicUnreadSummaryReadModel>> {
+    if topic_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+
     let rows = db
-        .query_all_raw(Statement::from_sql_and_values(
+        .query_all_raw(unread_summary_statement(
             db.get_database_backend(),
-            sql,
-            values,
-        ))
+            tenant_id,
+            user_id,
+            topic_ids,
+        )?)
         .await?;
     let mut summaries = HashMap::with_capacity(rows.len());
     for row in rows {
@@ -1228,4 +1265,66 @@ where
         grouped.entry(key(&row)).or_insert_with(Vec::new).push(row);
     }
     grouped
+}
+
+#[cfg(test)]
+mod unread_sql_tests {
+    use super::*;
+    use sea_orm::QueryTrait;
+
+    #[test]
+    fn unread_summary_uses_backend_placeholders_and_exact_bound_order() {
+        let tenant = Uuid::new_v4();
+        let user = Uuid::new_v4();
+        let topics = [Uuid::new_v4(), Uuid::new_v4()];
+        let expected = vec![
+            Value::from(user),
+            Value::from(tenant),
+            Value::from(topics[0]),
+            Value::from(topics[1]),
+        ];
+        let pg =
+            unread_summary_statement(DatabaseBackend::Postgres, tenant, user, &topics).unwrap();
+        assert!(pg.sql.contains("state.user_id = $1"));
+        assert!(pg.sql.contains("topic.tenant_id = $2"));
+        assert!(pg.sql.contains("topic.id IN ($3, $4)"));
+        assert!(!pg.sql.contains('?'));
+        assert_eq!(pg.values.unwrap().0, expected);
+        let sqlite =
+            unread_summary_statement(DatabaseBackend::Sqlite, tenant, user, &topics).unwrap();
+        assert!(sqlite.sql.contains("state.user_id = ?"));
+        assert!(sqlite.sql.contains("topic.tenant_id = ?"));
+        assert!(sqlite.sql.contains("topic.id IN (?, ?)"));
+        assert_eq!(sqlite.values.unwrap().0, expected);
+    }
+
+    #[test]
+    fn unread_filter_renumbers_bindings_after_the_tenant_predicate() {
+        let tenant = Uuid::new_v4();
+        let user = Uuid::new_v4();
+        for backend in [DatabaseBackend::Postgres, DatabaseBackend::Sqlite] {
+            let statement = forum_topic::Entity::find()
+                .filter(forum_topic::Column::TenantId.eq(tenant))
+                .filter(unread_topic_condition(backend, user).unwrap())
+                .build(backend);
+            if backend == DatabaseBackend::Postgres {
+                assert!(!statement.sql.contains('?'));
+                for index in 2..=5 {
+                    assert!(statement.sql.contains(&format!("state.user_id = ${index}")));
+                }
+            } else {
+                assert_eq!(statement.sql.matches("state.user_id = ?").count(), 4);
+            }
+            assert_eq!(
+                statement.values.unwrap().0,
+                vec![
+                    Value::from(tenant),
+                    Value::from(user),
+                    Value::from(user),
+                    Value::from(user),
+                    Value::from(user)
+                ]
+            );
+        }
+    }
 }

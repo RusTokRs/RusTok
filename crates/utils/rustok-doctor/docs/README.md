@@ -24,9 +24,15 @@ Run `cargo xtask doctor coverage` from the repository. Use `--json` for
 a mapping by pattern ID and counts for source checks, Cargo diagnostics, and
 owner review. Coverage reads the working-tree hygiene catalog and reports
 whether every implemented diagnostic has a heading or a first-column pattern
-ID in a catalog table; a prose reference alone is not an entry. Headings and
-table rows inside top-level fenced code examples do not register entries.
-This is a narrow catalog convention, not a general Markdown parser. A missing catalog entry
+ID in a catalog table; a prose reference alone is not an entry. Headings
+require complete pattern-ID tokens; a first-column ID must be bare or
+enclosed in a balanced pair of inline-code backticks. Partial IDs and
+unmatched table-cell backticks do not count. Headings and table rows
+inside top-level fenced code examples do not register entries. Catalog
+table rows require the repository's explicit outer pipes and a contiguous
+header and matching delimiter row; detached rows after blank lines or
+prose do not count. This is a narrow catalog convention, not a general
+Markdown parser. A missing catalog entry
 for an active rule returns exit code 2. Both ordinary and security coverage
 admit at most 8 MiB of working-tree catalog text through Doctor's bounded
 regular-file reader. An oversized or invalid UTF-8 catalog returns exit 2
@@ -353,7 +359,17 @@ Run commands from the repository root. With no target option, Doctor inspects
 Select a single Rust file or directory with `--path`, one
 or more comma-separated crate names with `--crate`, all modules with
 `--all-modules`, or `crates/`, `apps/`, `ops/`, and `xtask/` with `--all`.
-Unknown and ambiguous crate names return exit code 2. Filesystem discovery
+Unknown and ambiguous crate names return exit code 2. Cargo workspace
+resolution runs offline metadata without dependencies, admitting at most
+32 MiB of stdout and 1 MiB of stderr. Both streams are drained concurrently;
+a failed or over-limit capture rejects crate selection before reporting.
+These limits bound captured output, not Cargo runtime or process memory.
+The combined package inventory, including standalone manifests outside
+the workspace, admits at most 32 MiB of accounted package-directory
+paths, names and record slots. Identical entries are charged once;
+conflicting names for one directory or an over-limit inventory fail
+crate selection before source reading.
+Filesystem discovery
 shared by hygiene and hotspots walks pending directory paths iteratively,
 closing each directory before opening the next. It does not follow
 descendant symlinks or descend into `target`, `node_modules` or `.git`.
@@ -410,7 +426,10 @@ selectors require Git. Each non-batch Git metadata command admits up to
 32 MiB of stdout and 1 MiB of stderr, including NUL-delimited path records.
 Capture both streams concurrently to avoid pipe backpressure deadlocks;
 overflow stops and reaps the command, returning an operational error
-without parsing a partial response. A root probe can fall back to the
+without parsing a partial response. NUL-delimited metadata must contain
+complete nonempty records; a missing terminator or empty field rejects
+the response rather than shifting or silently dropping fields. An empty
+response is valid and literal path bytes are preserved. A root probe can fall back to the
 working directory when Git is unavailable or returns a nonzero status,
 but not when its output capture failed. Each lazy `cat-file --batch`
 child sets `core.deltaBaseCacheLimit=8m` for that command only, including
@@ -495,7 +514,10 @@ limit and cannot establish dependency context when over limit. A malformed
 or over-limit historical manifest in a current-only comparison still
 selects affected sources for review. Hotspots uses its separate streaming
 source reader without the hygiene full-source cap; only the retained
-generated-file header is byte-bounded.
+generated-file header is byte-bounded. Both working-tree readers check for
+a regular file before opening it and validate the opened handle. This
+preflight preserves explicit paths to regular files and does not lock
+the filesystem against concurrent replacements.
 
 The required manifest context cache admits at most 32 MiB of accounted
 records and owned text across current and baseline loading. Charge each
@@ -504,7 +526,9 @@ per snapshot; charge borrowed directory-reference slots for missing
 working-tree ancestors while the negative cache is live. The ancestor
 path bytes already belong to the selected targets and are not cloned
 into the cache. Release its reservations before loading the other
-snapshot. Staged manifest discovery checks actual Git manifest records
+snapshot. Execution takes ownership of the accounted current baseline
+selection rather than cloning it; historical manifest loading borrows
+target records directly from the baseline map. Staged manifest discovery checks actual Git manifest records
 against sorted borrowed target paths, using component-wise descendant ranges
 rather than expanding an owned ancestor path for each source. The staged
 and baseline maps already establish absence without extra filesystem I/O,
@@ -849,6 +873,11 @@ review and explicitly copy any report intended for version control.
 These conflicts return exit code 2 before any report is written. The
 preflight is not a lock against concurrent filesystem or index changes.
 Existing destinations must be regular files; dangling output symlinks and multiply linked destinations on Unix are rejected before reports are written. Markdown escapes table separators and display-control characters in source paths and content, while machine-readable reports retain the original values.
+The ordinary text report counts all findings in each pattern/severity/name
+group but retains references only to its first ten displayed examples.
+Markdown continues to include all findings. Human-readable AST
+incompleteness details are formatted one line at a time without retaining
+a second list of rendered failure messages.
 Markdown includes the diagnostic message separately from its recommendation,
 with prose escaped for literal display. Text and Markdown use the same control,
 Unicode line/paragraph separator and bidirectional character classification as
@@ -930,7 +959,11 @@ working-tree capture.
 Doctor imports the [cataloged lint codes](../../../../docs/standards/logic-hygiene-patterns.md#rustc-and-clippy-diagnostics)
 from warning or error diagnostics at primary spans. It matches source paths
 against the current selection, resolving existing filesystem path aliases when
-an exact path does not match. It checks reported lines against current source and
+an exact path does not match. The selected-path index has a separate
+32 MiB accounted budget for distinct absolute and canonical path keys
+and map-record slots. An exact path takes precedence over canonical
+aliases; duplicate keys are charged once. An over-limit index fails
+before importing records. It checks reported lines against current source and
 deduplicates the same lint at the same file, line, and column across build targets.
 Individual JSON records are admitted up to 4 MiB (including line ending);
 oversized records are rejected without deserializing a prefix. The complete
@@ -955,8 +988,12 @@ text cannot bypass the observation budget. Charge only unique verified report
 locations before cloning; validate even duplicate or over-budget span identities
 so stale capture evidence is still rejected. Exhaustion returns exit 2 with the
 selected path before writing any report, regardless of report filtering.
-The optional highlighted-statement import uses the shared syntax admission
-guard on selected fragments before its AST parse. A budget violation returns
+The optional highlighted-statement import requires a continuous highlight:
+the first highlight begins at the reported start column, each intermediate
+line reaches the end of that line, and subsequent highlights begin at
+the start of their lines. Inconsistent highlights are not statement
+evidence. The import uses the shared syntax admission guard on selected
+fragments before its AST parse. A budget violation returns
 exit 2 with a capture line for capture admission failures and does not write a partial report. These are
 admission/accounting limits, not an exact process-memory guarantee.
 Normal profile selection determines whether tests, examples, build scripts, or
@@ -988,8 +1025,11 @@ Files under `vendor`, `vendored`, `vendored-*`, or `vendored_*` directories
 are counted as vendored exclusions. A leading Rust comment on one of the
 first 20 physical lines marks a file as generated when it contains
 `@generated`, `do not edit`, or `automatically generated`. A UTF-8 BOM does
-not hide the comment. Text in a string literal, a trailing comment after
-code, or a marker after line 20 does not count. The check uses the selected
+not hide the comment. Block-comment continuation lines do not require a
+leading asterisk. Only comment text before the first code on that
+physical line counts; a trailing comment after code does not count even
+when an unrelated block comment precedes that code. Text in a string
+literal or a marker after line 20 does not count. The check uses the selected
 snapshot, including index blobs for `--staged`. Classification requires the
 complete first 20 physical lines (or EOF if shorter) within 2 MiB. An
 over-limit header is an operational exit 2, not a guessed classification.

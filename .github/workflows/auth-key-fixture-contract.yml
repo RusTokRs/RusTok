@@ -1,0 +1,106 @@
+name: Owner-neutral RSA fixture contract
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "crates/utils/rustok-test-utils/src/jwt.rs"
+      - "crates/utils/rustok-test-utils/tests/key_material.rs"
+      - "crates/modules/rustok-auth/tests/jwt_keyring_fixture.rs"
+      - "crates/modules/rustok-auth/tests/support/jwt_keyring.rs"
+      - ".github/workflows/auth-key-fixture-contract.yml"
+  pull_request:
+    paths:
+      - "crates/utils/rustok-test-utils/src/jwt.rs"
+      - "crates/utils/rustok-test-utils/tests/key_material.rs"
+      - "crates/modules/rustok-auth/tests/jwt_keyring_fixture.rs"
+      - "crates/modules/rustok-auth/tests/support/jwt_keyring.rs"
+      - ".github/workflows/auth-key-fixture-contract.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: auth-key-fixture-${{ github.event.pull_request.head.sha || github.sha }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+  SQLX_OFFLINE: true
+  RUSTFLAGS: "-Dwarnings"
+  RUST_TOOLCHAIN: "1.100.1"
+
+jobs:
+  fixture-contract:
+    name: Generic RSA material and Auth owner composition
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Assert exact checked-out SHA
+        env:
+          TARGET_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: test "$(git rev-parse HEAD)" = "$TARGET_SHA"
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          shared-key: test-utils-contract-shared
+      - name: Check boundary and owner-local test imports
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo fmt -p rustok-test-utils -p rustok-auth -- --check
+          python3 scripts/architecture_dependency_guard.py
+          python3 - <<'PY'
+          import pathlib
+          import re
+          root = pathlib.Path.cwd()
+          fixture = root / "crates/modules/rustok-auth/tests/support/jwt_keyring.rs"
+          # Owner file is included only by test-only Auth/host roots. The public
+          # utility cannot expose the fixed purposes or document helper again.
+          utility = (root / "crates/utils/rustok-test-utils/src/jwt.rs").read_text()
+          for forbidden in ("JwtKeyringFixture", "document_with_access", "password_reset", "email_verification", "rsa_private_key_pem"):
+              assert forbidden not in utility, forbidden
+          for file in ("crates/modules/rustok-auth/src/lib.rs", "apps/server/src/lib.rs",
+                       "apps/server/tests/support.rs", "apps/server/tests/product_index_refresh_standalone_chain.rs"):
+              path = root / file
+              source = path.read_text()
+              matched = re.search(r'#\[path = "([^"]*tests/support/jwt_keyring\.rs)"\]', source)
+              assert matched and (path.parent / matched.group(1)).resolve() == fixture.resolve(), file
+              if file.endswith("/src/lib.rs"):
+                  assert "#[cfg(test)]\n" + matched.group(0) in source, file
+          for directory in ("crates/modules/rustok-auth/src", "apps/server/src", "apps/server/tests"):
+              for path in (root / directory).rglob("*.rs"):
+                  source = path.read_text()
+                  assert not re.search(r"rustok_test_utils::jwt::(?:JwtKeyringFixture|\{\s*JwtKeyringFixture)", source), path
+          print("Owner composition is test-only; no fixed key-purpose API remains in public utility.")
+          PY
+      - name: Exact reusable key-material tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked -p rustok-test-utils --no-default-features --features jwt --lib jwt::tests::independent_rsa_key_pairs_are_fresh_and_pem_encoded -- --exact | tee "$RUNNER_TEMP/key-material-lib.log"
+          grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/key-material-lib.log"
+          cargo test --locked -p rustok-test-utils --no-default-features --features jwt --test key_material independent_consumer_chooses_key_purposes_and_document_shape -- --exact | tee "$RUNNER_TEMP/key-material-consumer.log"
+          grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/key-material-consumer.log"
+      - name: Verify Auth owner fixture and existing authentication contracts
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked -p rustok-auth --test jwt_keyring_fixture auth_fixture_keeps_independent_purpose_keys_and_rotates_only_access -- --exact | tee "$RUNNER_TEMP/auth-fixture.log"
+          grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/auth-fixture.log"
+          for test in config::tests::complete_rsa_document_round_trips_every_purpose_and_rejects_key_reuse jwt::tests::jwt_keyring_rotation_selects_one_key_and_enforces_retirement jwt::tests::independent_rsa_special_ring_does_not_change_other_purposes; do
+            cargo test --locked -p rustok-auth --lib "$test" -- --exact | tee "$RUNNER_TEMP/owner-${test##*::}.log"
+            grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/owner-${test##*::}.log"
+          done
+      - name: Lint reusable RSA utility
+        run: cargo clippy --locked -p rustok-test-utils --no-default-features --features jwt --lib --no-deps -- -D warnings

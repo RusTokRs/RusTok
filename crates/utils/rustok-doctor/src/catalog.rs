@@ -573,14 +573,43 @@ fn fence_marker(line: &str) -> Option<(u8, usize, &str)> {
     (width >= 3).then(|| (marker, width, &trimmed[width..]))
 }
 
+// The repository's catalog tables use explicit outer pipes and a
+// contiguous header/delimiter pair. Do not interpret general Markdown.
+fn catalog_table_row(line: &str) -> Option<&str> {
+    line.strip_prefix('|')?
+        .trim_end_matches([' ', '\t'])
+        .strip_suffix('|')
+}
+
+fn catalog_table_delimiter(header: &str, line: &str) -> bool {
+    let Some(row) = catalog_table_row(line) else {
+        return false;
+    };
+    let mut cells = row.split('|');
+    cells.clone().count() == header.split('|').count()
+        && cells.all(|cell| {
+            let cell = cell.trim_matches([' ', '\t']);
+            let cell = cell.strip_prefix(':').unwrap_or(cell);
+            let cell = cell.strip_suffix(':').unwrap_or(cell);
+            !cell.is_empty() && cell.bytes().all(|byte| byte == b'-')
+        })
+}
+
 fn documented_ids(markdown: &str) -> BTreeSet<&str> {
-    static IDS: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"^(?:#{1,6}[ \t]+[^\r\n]*?\b(P-[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+)\b|\|[ \t]*`?(P-[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+)`?[ \t]*\|)")
-            .expect("valid catalog entry regex")
+    static HEADING: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^#{1,6}[ \t]+").expect("valid catalog heading regex"));
+    static HEADING_ID: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?:^|[^\w-])(P-[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+)(?:[^\w-]|$)")
+            .expect("valid catalog heading ID regex")
+    });
+    static EXACT_ID: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^P-[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+$").expect("valid catalog ID regex")
     });
     let mut documented = BTreeSet::new();
     let mut fence = None;
-    for line in markdown.lines() {
+    let mut table = false;
+    let mut lines = markdown.lines().peekable();
+    while let Some(line) = lines.next() {
         let candidate = fence_marker(line);
         if let Some((marker, width)) = fence {
             if let Some((closing, length, tail)) = candidate
@@ -596,12 +625,43 @@ fn documented_ids(markdown: &str) -> BTreeSet<&str> {
             && (marker != b'`' || !tail.contains('`'))
         {
             fence = Some((marker, width));
+            table = false;
             continue;
         }
-        if let Some(entry) = IDS.captures(line)
-            && let Some(id) = entry.get(1).or_else(|| entry.get(2))
-        {
-            documented.insert(id.as_str());
+        if let Some(heading) = HEADING.find(line) {
+            table = false;
+            if let Some(entry) = HEADING_ID.captures(&line[heading.end()..])
+                && let Some(id) = entry.get(1)
+            {
+                documented.insert(id.as_str());
+            }
+        } else if let Some(row) = catalog_table_row(line) {
+            if !table {
+                if lines
+                    .peek()
+                    .is_some_and(|next| catalog_table_delimiter(row, next))
+                {
+                    table = true;
+                    let _ = lines.next(); // Consume the delimiter, not a catalog entry.
+                }
+                continue;
+            }
+            let cell = row
+                .split('|')
+                .next()
+                .unwrap_or("")
+                .trim_matches([' ', '\t']);
+            // Permit bare IDs or one balanced pair of inline-code
+            // delimiters, not an unmatched backtick or a partial ID.
+            let id = cell
+                .strip_prefix('`')
+                .and_then(|code| code.strip_suffix('`'))
+                .unwrap_or(cell);
+            if EXACT_ID.is_match(id) {
+                documented.insert(id);
+            }
+        } else {
+            table = false;
         }
     }
     documented
@@ -841,6 +901,65 @@ mod tests {
     use std::collections::BTreeSet;
 
     #[test]
+    fn catalog_entries_require_complete_pattern_ids() {
+        let markdown = r#"### P-ACTUAL-HEADING — Description
+#### Description (`P-ACTUAL-TOKEN`)
+### P-NOT-A-DECLARATION-invalid
+### prefix-P-NOT-AN-ID
+### P-NOT-TRAILING-DASH-
+| Pattern | Description |
+| --- | --- |
+| `P-ACTUAL-TABLE` | Rule |
+| P-ACTUAL-BARE | Rule |
+| `P-UNMATCHED-OPEN | Not a rule |
+| P-UNMATCHED-CLOSE` | Not a rule |
+| P-PARTIAL-ID-invalid | Not a rule |
+| prose P-PROSE-REFERENCE | Not a rule |
+"#;
+        assert_eq!(
+            documented_ids(markdown),
+            BTreeSet::from([
+                "P-ACTUAL-BARE",
+                "P-ACTUAL-HEADING",
+                "P-ACTUAL-TABLE",
+                "P-ACTUAL-TOKEN"
+            ])
+        );
+    }
+
+    #[test]
+    fn catalog_table_entries_require_contiguous_header_and_delimiter() {
+        let markdown = r#"| `P-ORPHAN-BEFORE` | Not a table |
+| Pattern | Description |
+| :--- | ---: |
+| `P-VALID-TABLE` | Rule |
+| P-VALID-NEXT | Rule |
+
+| P-ORPHAN-AFTER | Not a table |
+| Pattern | Description |
+| --- |
+| P-WRONG-COLUMNS | Not a table |
+
+### P-VALID-HEADING
+
+| Pattern | Description |
+| --- | --- |
+| P-VALID-SECOND | Rule |
+prose
+| P-ORPHAN-PROSE | Not a table |
+"#;
+        assert_eq!(
+            documented_ids(markdown),
+            BTreeSet::from([
+                "P-VALID-HEADING",
+                "P-VALID-NEXT",
+                "P-VALID-SECOND",
+                "P-VALID-TABLE"
+            ])
+        );
+    }
+
+    #[test]
     fn catalog_entries_ignore_fenced_examples() {
         let markdown = r#"### P-ACTUAL-HEADING
 ````markdown
@@ -855,6 +974,8 @@ mod tests {
 ~~~ not a closing fence
 | P-EXAMPLE-AFTER-INVALID-CLOSE | Example |
    ~~~~
+| Pattern | Description |
+| --- | --- |
 | `P-ACTUAL-TABLE` | Rule |
 ```rust
 ### P-UNCLOSED-EXAMPLE

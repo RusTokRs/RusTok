@@ -191,7 +191,35 @@ tenant_relation_integrity_postgres -- --ignored --exact
 postgres_rejects_cross_tenant_forum_relation_rows`. It verifies exact FK
 violations for votes, subscriptions and tags, the preceding named owner trigger
 diagnoses for invalid solutions, unchanged outbox count and no leaked relation
-rows, followed by valid same-tenant inserts. No production schema changes.
+rows, followed by valid same-tenant inserts. The core target now uses its own
+exclusive database as well (`--test tenant_integrity postgres_rejects_cross_tenant_forum_core_relations -- --ignored --exact`).
+It exercises hierarchy, localized Taxonomy identity, topic/category, reply/topic
+and parent-reply admission with exact FK/trigger evidence and positive controls.
+Taxonomy owns the separate append-only localized tenant-identity migration;
+Forum does not alter Taxonomy storage.
+
+The counter and reply-position concurrency targets also use independently owned
+template0 databases. Run `cargo test --locked -p rustok-forum
+--no-default-features --features server --test counter_integrity_postgres
+-- --ignored` and repeat with `--test reply_position_integrity_postgres`.
+Eight registered PostgreSQL command sessions contend behind the actual
+category-tree transaction lock, with each blocker edge observed before release.
+The owner-local Taxonomy read provider requires the borrowed transaction; real
+Forum commands, rows, counters, Outbox publication and allocator state are
+verified. The reply-position target additionally checks exact unique-index and
+positive-check SQLSTATE/constraint diagnoses, unchanged state after rejection
+and the next successful allocation. No database URL fallback or detached task
+is permitted; the ordinary test profile ignores these explicit live cases.
+
+The per-author cooldown concurrency contract uses the same registered-session
+contention witness for two real owner commands. Run `cargo test --locked -p
+rustok-forum --no-default-features --features server --test
+posting_rate_concurrency_postgres -- --ignored` with the explicit disposable
+URL. Both the topic and reply races require one success, one typed bounded
+cooldown, exact persisted rows, translations/bodies, owner counters and
+publication events, followed by a successful different-author write. Reply
+allocation stays contiguous; a topic create does not start its author's reply
+cooldown. No spawned task or absent-database success is allowed.
 
 ## Related documents
 
@@ -205,7 +233,7 @@ rows, followed by valid same-tenant inserts. No production schema changes.
 ## Source owner notes
 
 - [forum-12-postgres-runtime-proof.md](./forum-12-postgres-runtime-proof.md) — source-ready owner note; runtime execution and admission remain maintainer-owned.
-- [forum-16-postgres-runtime-proof.md](./forum-16-postgres-runtime-proof.md) — source-ready owner note; runtime execution and admission remain maintainer-owned.
+- [forum-16-postgres-runtime-proof.md](./forum-16-postgres-runtime-proof.md) — supervised disposable PostgreSQL proof; exact CI evidence is tracked in the test-utils plan.
 - [forum-20ap-topic-descriptor-materialization.md](./forum-20ap-topic-descriptor-materialization.md) — source-ready owner note; runtime execution and admission remain maintainer-owned.
 - [forum-20aq-category-topic-create-audience.md](./forum-20aq-category-topic-create-audience.md) — source-ready owner note; runtime execution and admission remain maintainer-owned.
 - [forum-20av-reply-create-audience-enforcement.md](./forum-20av-reply-create-audience-enforcement.md) — source-ready owner note; runtime execution and admission remain maintainer-owned.

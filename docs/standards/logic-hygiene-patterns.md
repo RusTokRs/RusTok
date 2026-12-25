@@ -252,6 +252,26 @@ pause the same service after warmup in both profiles and check recovery.
   [posting totals](../../crates/modules/rustok-digital-key/src/services/accounting.rs)
   and [incomplete stock regression](../../crates/modules/rustok-digital-key/src/tests/vault.rs).
 
+### P-SQL-BACKEND-PARAMETER-DIALECT — Bind using the actual SQL backend
+
+- **Category / dimensions:** persistence, branch completeness and query correctness.
+- **Failure:** Forum's raw unread aggregate emitted SQLite `?` placeholders
+  against PostgreSQL. The locked SeaORM `Statement::from_sql_and_values`
+  constructor preserves SQL text, and SeaQuery custom expressions likewise
+  consume builder-specific placeholders. The PostgreSQL read-state proof
+  reproduced a persistence failure at the owner summary.
+- **Correction:** select the actual backend's placeholder syntax before
+  constructing raw SQL or custom bound predicates. Keep all values bound,
+  including tenant, actor and variable-sized ID lists; never interpolate
+  request values into SQL. Verify PostgreSQL numbering after preceding
+  conditions and SQLite's positional binding order.
+- **Detection:** inspect `Statement::from_sql_and_values` and
+  `Expr::cust_with_values` call sites used on more than one database backend.
+- **Evidence:** [Forum unread owner](../../crates/modules/rustok-forum/src/services/read_model_owner.rs)
+  and [disposable PostgreSQL proof](../../crates/modules/rustok-forum/tests/topic_read_state_postgres.rs).
+  The original owner summary failed in [CI](https://github.com/RusTokRs/RusTok/actions/runs/51742987968);
+  corrected execution is tracked in the test-utils evidence plan.
+
 ### P-SQL-LOCKED-BATCH-MATERIALIZATION — Freeze selected candidates
 
 - **Category / dimensions:** persistence, bounded mutations and concurrency.
@@ -3196,7 +3216,6 @@ The evidence column describes how to verify the invariant at its owner. “Manua
 | `P-NIL-UUID-COMPARE` | Identity invariants | Nil UUID checks use `.is_nil()` rather than direct `==` / `!= Uuid::nil()` equality | P2 heuristic: `== Uuid::nil()` or `!= Uuid::nil()` |
 | `P-GRPC-DEADLINE-STATUS` | Transport timeouts | gRPC error mapping treats `Code::Cancelled` alongside `Code::DeadlineExceeded` as timeout | High: match arm with `Code::DeadlineExceeded` missing `Code::Cancelled` |
 | `P-SLOP-COMMENT` | Code clarity | Comments explain non-obvious domain invariants rather than restating adjacent code | Medium: mechanical captain-obvious comment prefixes (`// create a new ...`, `// helper function to ...`, etc.) |
-
 | `P-RUST-SELECT-CANCEL-UNSAFE` | Async cancellation | Dropped select branches do not lose progress or queue position | Heuristic AST: known cancellation-unsafe methods in branch futures |
 | `P-RUST-UNSAFE-SEND-SYNC-CONTRACT` | Memory safety | Manual Send/Sync implementations uphold ownership, aliasing and synchronization invariants | Heuristic AST: every manual unsafe Send/Sync impl requires owner review |
 | `P-RUST-FFI-UNWIND-BOUNDARY` | FFI reliability | Rust panics and foreign exceptions respect the selected ABI unwind contract | Heuristic AST: direct panic-capable operation inside non-unwinding ABI function |

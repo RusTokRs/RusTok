@@ -51,41 +51,52 @@ fn is_false(value: &bool) -> bool {
     !*value
 }
 
-pub(crate) fn ast_status(failures: &[AstParseFailure]) -> Vec<String> {
-    if failures.is_empty() {
-        return Vec::new();
-    }
-    let mut lines = vec![if failures.iter().any(|failure| failure.lexical_skipped) {
-        format!(
-            "AST coverage incomplete: {} file version(s) could not be analyzed; lexical checks continued only for admitted source.",
-            failures.len()
-        )
-    } else {
-        format!(
-            "AST coverage incomplete: {} file version(s) could not be parsed; lexical checks continued.",
-            failures.len()
-        )
-    }];
-    lines.extend(failures.iter().map(|failure| {
+// Keep the original failures as the single retained report inventory.
+// Format each status line only when a human-readable writer requests it.
+pub(crate) fn ast_status(failures: &[AstParseFailure]) -> impl Iterator<Item = String> + '_ {
+    let header = (!failures.is_empty()).then(|| {
+        if failures.iter().any(|failure| failure.lexical_skipped) {
+            format!(
+                "AST coverage incomplete: {} file version(s) could not be analyzed; lexical checks continued only for admitted source.",
+                failures.len()
+            )
+        } else {
+            format!(
+                "AST coverage incomplete: {} file version(s) could not be parsed; lexical checks continued.",
+                failures.len()
+            )
+        }
+    });
+    header.into_iter().chain(failures.iter().map(|failure| {
         let phase = if failure.baseline {
             "baseline"
         } else {
             "current"
         };
         format!("- {phase} {:?}: {:?}", failure.file, failure.message)
-    }));
-    lines
+    }))
 }
 
 type GroupKey<'a> = (&'a str, Severity, &'a str);
 
-fn groups(findings: &[Finding]) -> BTreeMap<GroupKey<'_>, Vec<&Finding>> {
-    let mut result = BTreeMap::<_, Vec<_>>::new();
+const TEXT_GROUP_EXAMPLES: usize = 10;
+
+#[derive(Default)]
+struct FindingGroup<'a> {
+    count: usize,
+    examples: Vec<&'a Finding>,
+}
+
+fn groups(findings: &[Finding], example_limit: usize) -> BTreeMap<GroupKey<'_>, FindingGroup<'_>> {
+    let mut result = BTreeMap::<_, FindingGroup<'_>>::new();
     for finding in findings {
-        result
+        let group = result
             .entry((finding.pattern_id, finding.severity, finding.rule_name))
-            .or_default()
-            .push(finding);
+            .or_default();
+        group.count += 1;
+        if group.examples.len() < example_limit {
+            group.examples.push(finding);
+        }
     }
     result
 }
@@ -209,15 +220,17 @@ pub(crate) fn print(
     if summary_only {
         return Ok(());
     }
-    for ((pattern, impact, name), items) in groups(findings) {
+    // Count every occurrence without retaining references to examples
+    // beyond the existing text-report display limit.
+    for ((pattern, impact, name), group) in groups(findings, TEXT_GROUP_EXAMPLES) {
         writeln!(
             stdout,
             "=== [{}] {pattern}: {} ({} occurrence(s)) ===",
             severity(impact),
             name,
-            items.len()
+            group.count
         )?;
-        for finding in items.iter().take(10) {
+        for finding in &group.examples {
             let column = column(finding).map_or_else(String::new, |value| format!(":{value}"));
             writeln!(
                 stdout,
@@ -234,11 +247,11 @@ pub(crate) fn print(
             }
             writeln!(stdout)?;
         }
-        if items.len() > 10 {
+        if group.count > group.examples.len() {
             writeln!(
                 stdout,
                 "  ... and {} more occurrences omitted.\n",
-                items.len() - 10
+                group.count - group.examples.len()
             )?;
         }
     }
@@ -369,20 +382,20 @@ pub(crate) fn markdown(
         )?;
     }
     writeln!(output, "\n## Discovered Findings by Pattern\n")?;
-    for ((pattern, impact, name), items) in groups(findings) {
+    for ((pattern, impact, name), group) in groups(findings, usize::MAX) {
         writeln!(
             output,
             "### `[{}]` {pattern}: {} ({} occurrence(s))\n",
             severity(impact),
             name,
-            items.len()
+            group.count
         )?;
         writeln!(
             output,
             "| File | Line | Column | Confidence | Evidence | Snippet | Diagnostic | Recommendation |"
         )?;
         writeln!(output, "|---|---|---|---|---|---|---|---|")?;
-        for finding in items {
+        for finding in group.examples {
             let snippet: String = finding.content.chars().take(60).collect();
             let snippet = markdown_cell(snippet.trim());
             let message = markdown_prose(&finding.message);
@@ -616,6 +629,91 @@ pub(crate) fn write_buffered(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn text_groups_retain_only_displayed_examples_and_exact_counts() {
+        let findings: Vec<_> = (1..=13)
+            .map(|line| Finding {
+                pattern_id: "P-FIXTURE",
+                rule_name: "Fixture",
+                severity: Severity::High,
+                confidence: Confidence::High,
+                file: "source.rs".to_owned(),
+                line,
+                content: "fixture".to_owned(),
+                message: "review fixture".to_owned(),
+                suggested_fix: None,
+                evidence: Evidence::Lexical,
+            })
+            .collect();
+        let key = ("P-FIXTURE", Severity::High, "Fixture");
+        let text_groups = groups(&findings, TEXT_GROUP_EXAMPLES);
+        assert_eq!(text_groups[&key].count, 13);
+        assert_eq!(text_groups[&key].examples.len(), TEXT_GROUP_EXAMPLES);
+        assert_eq!(text_groups[&key].examples[0].line, 1);
+        assert_eq!(text_groups[&key].examples[9].line, 10);
+
+        let mut output = Vec::new();
+        print(&findings, 1, "fixture", false, false, false, &mut output).unwrap();
+        let text = String::from_utf8(output).unwrap();
+        assert!(text.contains("(13 occurrence(s))"));
+        assert!(text.contains("source.rs:10 [high]"));
+        assert!(!text.contains("source.rs:11 [high]"));
+        assert!(text.contains("... and 3 more occurrences omitted."));
+
+        let mut output = Vec::new();
+        markdown(&findings, 1, "fixture", None, &[], &mut output).unwrap();
+        let markdown = String::from_utf8(output).unwrap();
+        assert!(markdown.contains("(13 occurrence(s))"));
+        assert_eq!(markdown.matches("| `source.rs:").count(), 13);
+        assert!(markdown.contains("`source.rs:13`"));
+    }
+
+    #[test]
+    fn ast_status_iterates_all_failures_in_original_order() {
+        assert!(ast_status(&[]).next().is_none());
+        let mut failures = [
+            AstParseFailure {
+                file: "old.rs".to_owned(),
+                baseline: true,
+                lexical_skipped: false,
+                message: "line 1: parse failed".to_owned(),
+            },
+            AstParseFailure {
+                file: "new\nfile.rs".to_owned(),
+                baseline: false,
+                lexical_skipped: false,
+                message: "line 2: unexpected token".to_owned(),
+            },
+        ];
+        assert_eq!(
+            ast_status(&failures).collect::<Vec<_>>(),
+            [
+                "AST coverage incomplete: 2 file version(s) could not be parsed; lexical checks continued.",
+                r#"- baseline "old.rs": "line 1: parse failed""#,
+                r#"- current "new\nfile.rs": "line 2: unexpected token""#,
+            ]
+        );
+
+        failures[1].lexical_skipped = true;
+        failures[1].message = "source exceeds limit".to_owned();
+        let mut lines = ast_status(&failures);
+        assert_eq!(
+            lines.next().as_deref(),
+            Some(
+                "AST coverage incomplete: 2 file version(s) could not be analyzed; lexical checks continued only for admitted source."
+            )
+        );
+        assert_eq!(
+            lines.next().as_deref(),
+            Some(r#"- baseline "old.rs": "line 1: parse failed""#)
+        );
+        assert_eq!(
+            lines.next().as_deref(),
+            Some(r#"- current "new\nfile.rs": "source exceeds limit""#)
+        );
+        assert!(lines.next().is_none());
+    }
 
     #[test]
     fn human_report_values_escape_controls() {

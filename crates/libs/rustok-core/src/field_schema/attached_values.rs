@@ -184,10 +184,10 @@ impl AttachedPayloadResolver {
             // Only the explicitly admitted locale and fallback may participate.
             let mut candidates = Vec::new();
             for locale in [preferred_locale, tenant_default_locale] {
-                if let Some(locale) = normalize_locale_tag(locale) {
-                    if !candidates.contains(&locale) {
-                        candidates.push(locale);
-                    }
+                if let Some(locale) = normalize_locale_tag(locale)
+                    && !candidates.contains(&locale)
+                {
+                    candidates.push(locale);
                 }
             }
             (keys, candidates)

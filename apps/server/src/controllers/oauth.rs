@@ -2061,7 +2061,7 @@ mod tests {
                 .is_some()
             );
         }
-        let weak_fixture = rustok_test_utils::jwt::JwtKeyringFixture::generate().unwrap();
+        let weak_fixture = crate::auth_jwt_fixture::JwtKeyringFixture::generate().unwrap();
         let weak_document = weak_fixture.document(1).to_string();
         assert!(
             crate::auth::auth_config_from_host_document(

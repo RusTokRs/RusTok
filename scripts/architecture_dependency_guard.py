@@ -106,6 +106,61 @@ def check_content_richtext_boundary(metadata: dict, errors: list[str]) -> None:
             errors.append("rustok-content-richtext enables rustok-api runtime features.")
 
 
+def check_test_utils_boundary(metadata: dict, errors: list[str], root: Path = ROOT) -> None:
+    """The public test foundation depends only on platform contracts, never owner runtimes.
+
+    Inspect all declared optional/target/build edges conservatively. Test-utils
+    itself also may not import a stock owner in its dev-only harness. For
+    transitive dependencies, dev edges are not linked into a consumer.
+    """
+    packages = package_by_name(metadata)
+    utility = packages.get("rustok-test-utils")
+    if utility is None:
+        errors.append("The public rustok-test-utils package is missing.")
+        return
+    if utility.get("features", {}).get("default", []):
+        errors.append("Public rustok-test-utils must have an empty default feature set; test adapters require explicit opt-in.")
+    allowed_direct = {"rustok-api", "rustok-core", "rustok-events", "rustok-translation-targets"}
+    for dep in utility.get("dependencies", []):
+        name = dep["name"]
+        if name.startswith("rustok-") and name not in allowed_direct:
+            errors.append(f"rustok-test-utils has non-foundation dependency {name!r}.")
+    for package in packages.values():
+        for dep in package.get("dependencies", []):
+            if dep["name"] == utility["name"] and dep.get("kind") != "dev":
+                errors.append(f"{package['name']} links rustok-test-utils outside dev-dependencies.")
+
+    visited = {utility["name"]}
+    pending = [(utility, (utility["name"],))]
+    while pending:
+        package, chain = pending.pop()
+        for dep in package.get("dependencies", []):
+            if package is not utility and not kind_is_runtime(dep):
+                continue
+            name = dep["name"]
+            target = packages.get(name)
+            if target is None:
+                if dep.get("path"):
+                    errors.append(f"Unresolved local test-utils dependency: {' -> '.join((*chain, name))}.")
+                continue
+            if name in visited:
+                continue
+            visited.add(name)
+            dependency_chain = (*chain, name)
+            try:
+                path = Path(target["manifest_path"]).resolve().relative_to(root.resolve()).parts
+            except ValueError:
+                errors.append(f"Test-utils dependency escapes the workspace: {' -> '.join(dependency_chain)}.")
+                continue
+            if path[:2] == ("crates", "modules"):
+                is_ports = len(path) == 5 and path[3] == "ports" and name.endswith("-ports")
+                if not is_ports:
+                    errors.append(f"Test-utils reaches a module implementation: {' -> '.join(dependency_chain)}.")
+            elif path[:1] == ("apps",) or path[:2] == ("crates", "workers"):
+                errors.append(f"Test-utils reaches a host or worker: {' -> '.join(dependency_chain)}.")
+            pending.append((target, dependency_chain))
+
+
 def normalize_edge(edge: str) -> tuple[str, str]:
     lhs, rhs = [p.strip() for p in edge.split("->", 1)]
     return lhs, rhs
@@ -542,6 +597,7 @@ def main() -> int:
     check_standalone_tools(metadata, rules, errors)
     check_domain_edges(metadata, rules, errors)
     check_content_richtext_boundary(metadata, errors)
+    check_test_utils_boundary(metadata, errors)
     check_internal_module_imports(metadata, rules, errors)
 
     if errors:

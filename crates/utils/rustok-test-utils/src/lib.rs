@@ -30,6 +30,7 @@ pub mod helpers;
 pub mod jwt;
 pub mod postgres_fixture;
 pub mod response;
+#[cfg(feature = "translation")]
 pub mod translation;
 
 pub use db::{

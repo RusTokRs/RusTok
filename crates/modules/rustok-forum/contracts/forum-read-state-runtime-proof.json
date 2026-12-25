@@ -7,12 +7,13 @@
   "test_environment": {
     "database": "PostgreSQL",
     "url_env": "RUSTOK_FORUM_TEST_DATABASE_URL",
-    "isolated_schema": true,
     "required_modules": [
       "rustok-outbox",
       "rustok-taxonomy",
       "rustok-forum"
-    ]
+    ],
+    "isolated_physical_template0_database": true,
+    "explicit_disposable_admin_url_required": true
   },
   "fixture": {
     "topics": 128,
@@ -28,7 +29,9 @@
       "same_tenant_user_topic": true,
       "independent_position_and_revision_advances": true,
       "expected_merge": "component-wise maximum",
-      "database_regression_guard": true
+      "database_regression_guard": true,
+      "actual_blocker_witnesses": true,
+      "each_coordinate_exact_trigger_diagnosis": true
     },
     "aggregate_correctness": {
       "reply_unread_topics": 32,
@@ -55,17 +58,36 @@
         "forum reply tenant/topic/position index",
         "idx_forum_topic_revisions_tenant_topic_created"
       ],
-      "latency_threshold_claimed": false
+      "latency_threshold_claimed": false,
+      "selective_index_probes_with_actual_rows": 3,
+      "aggregate_fixed_index_choice_required": false,
+      "exact_index_condition_keys": {
+        "read_state": [
+          "tenant_id",
+          "topic_id",
+          "user_id"
+        ],
+        "approved_reply": [
+          "tenant_id",
+          "topic_id",
+          "position"
+        ],
+        "topic_revision": [
+          "tenant_id",
+          "topic_id"
+        ]
+      }
     }
   },
   "execution": {
-    "command": "cargo test -p rustok-forum --test topic_read_state_postgres -- --nocapture --test-threads=1",
-    "status": "not_run_by_implementation_agent",
-    "maintainer_execution_required": true
+    "command": "cargo test --locked -p rustok-forum --no-default-features --features server --test topic_read_state_postgres -- --ignored --nocapture --test-threads=1",
+    "status": "requires_exact_ci_evidence",
+    "fixture_ci_required": true,
+    "evidence_record": "crates/utils/rustok-test-utils/docs/implementation-plan.md"
   },
   "still_open": [
-    "successful maintainer PostgreSQL execution evidence",
-    "captured natural and index-capability EXPLAIN JSON output",
-    "visibility-scoped storefront category and all-read commands after FORUM-20"
+    "record exact scoped PostgreSQL execution evidence in the linked evidence record",
+    "capture natural and index-capability EXPLAIN JSON output in scoped CI logs",
+    "production host admission is separate from this isolated fixture proof"
   ]
 }

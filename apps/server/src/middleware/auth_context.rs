@@ -1162,7 +1162,7 @@ mod tests {
 
     #[test]
     fn nil_tenant_id_in_access_token_is_rejected() {
-        let fixture = rustok_test_utils::jwt::JwtKeyringFixture::generate()
+        let fixture = crate::auth_jwt_fixture::JwtKeyringFixture::generate()
             .expect("generate independent RSA test keyring");
         let document = fixture.document(1).to_string();
         let (generation, config) = crate::auth::auth_config_from_host_document(

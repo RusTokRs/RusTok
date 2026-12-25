@@ -35,3 +35,8 @@ pub mod views;
 
 #[cfg(test)]
 mod contract_tests;
+
+// Test-only host composition of the Auth-owned public configuration document.
+#[cfg(test)]
+#[path = "../../../crates/modules/rustok-auth/tests/support/jwt_keyring.rs"]
+mod auth_jwt_fixture;

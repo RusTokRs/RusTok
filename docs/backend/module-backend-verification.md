@@ -234,6 +234,10 @@ Use the Blog owner plan for exact commands and the limits of the retained
 execution evidence. This scoped fixture is not an alternate production migrator.
 
 Reuse SeaORM, `MigrationSource` and existing `rustok-test-utils` facilities.
+The public utility has no default test adapter features. Its in-memory event
+recorder is not a transactional writer; use an actual owner-selected writer
+for commit/rollback evidence, isolated from Cargo graphs enabling the explicit
+non-durable `test-transport-fallback` feature.
 Dialect SQL belongs in owner persistence/migration adapters; do not introduce
 repository interfaces or a database-provider registry without a real consumer.
 

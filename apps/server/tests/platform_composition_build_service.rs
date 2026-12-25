@@ -351,7 +351,7 @@ async fn unavailable_native_versions_leave_the_serving_snapshot_and_build_queue_
         let result = PlatformCompositionBuildService::apply_module_mutation_and_request_build(
             &db,
             Arc::new(NoopBuildEventPublisher),
-            &ModuleRegistry::new(),
+            &preset_fixture_registry(&manifest),
             PlatformCompositionModuleMutation {
                 context: platform_command_context(Uuid::new_v4(), Uuid::new_v4()),
                 expected_revision: base.revision,
@@ -370,6 +370,204 @@ async fn unavailable_native_versions_leave_the_serving_snapshot_and_build_queue_
         assert_snapshot_unchanged(&db, &base, "unavailable native package version").await;
         assert_no_builds_enqueued(&db, "unavailable native package version").await;
     }
+}
+
+#[tokio::test]
+async fn native_version_upgrade_queues_a_candidate_without_changing_serving_version() {
+    // Membership support is not a version-upgrade allowlist. Both managed
+    // and retained native modules must use the candidate release boundary.
+    for slug in ["forum", "media"] {
+        let mut manifest: ModulesManifest =
+            toml::from_str(include_str!("../../../modules.toml")).unwrap();
+        manifest.modules.get_mut(slug).unwrap().version = Some("0.0.9".into());
+        let db = setup_db_with_manifest(true, &manifest).await;
+        let base = PlatformCompositionService::active_snapshot(&db)
+            .await
+            .unwrap();
+        let registry = preset_fixture_registry(&manifest);
+        let request = PlatformCompositionModuleMutation {
+            context: platform_command_context(Uuid::new_v4(), Uuid::new_v4()),
+            expected_revision: base.revision,
+            change: PlatformCompositionModuleChange::Upgrade {
+                module_slug: slug.into(),
+                version: "0.1.0".into(),
+            },
+        };
+        let stale = PlatformCompositionBuildService::apply_module_mutation_and_request_build(
+            &db,
+            Arc::new(NoopBuildEventPublisher),
+            &registry,
+            PlatformCompositionModuleMutation {
+                context: platform_command_context(Uuid::new_v4(), Uuid::new_v4()),
+                expected_revision: base.revision + 1,
+                change: request.change.clone(),
+            },
+        )
+        .await;
+        assert!(matches!(
+            stale,
+            Err(PlatformCompositionBuildError::Composition(
+                PlatformCompositionError::RevisionConflict { .. }
+            ))
+        ));
+        assert_snapshot_unchanged(&db, &base, "stale version upgrade").await;
+        assert_no_builds_enqueued(&db, "stale version upgrade").await;
+        let enqueue = || {
+            PlatformCompositionBuildService::apply_module_mutation_and_request_build(
+                &db,
+                Arc::new(NoopBuildEventPublisher),
+                &registry,
+                request.clone(),
+            )
+        };
+        let outcome = enqueue().await.unwrap();
+        assert_eq!(
+            outcome.build.manifest_ref,
+            format!("platform_candidate:{}", base.revision)
+        );
+        assert_eq!(outcome.build.manifest_revision, base.revision);
+        assert_ne!(outcome.snapshot.manifest_hash, base.manifest_hash);
+        let mut expected = manifest;
+        expected.modules.get_mut(slug).unwrap().version = Some("0.1.0".into());
+        assert_eq!(
+            outcome.build.manifest_snapshot,
+            PlatformCompositionService::manifest_snapshot_json(&expected).unwrap()
+        );
+        let binding = &outcome.build.modules_delta.as_ref().unwrap()["candidate_binding"];
+        assert_eq!(binding["base_revision"], base.revision);
+        assert_eq!(binding["base_manifest_hash"], base.manifest_hash);
+        assert_eq!(
+            binding["target_manifest_hash"],
+            outcome.snapshot.manifest_hash
+        );
+        assert_snapshot_unchanged(&db, &base, "queued version upgrade").await;
+
+        let builds = rustok_build::BuildService::with_event_publisher(
+            db.clone(),
+            Arc::new(NoopBuildEventPublisher),
+        );
+        let input = builds
+            .read_candidate_release_input(outcome.build.id)
+            .await
+            .unwrap();
+        let exported: toml::Value =
+            toml::from_str(std::str::from_utf8(input.manifest_bytes()).unwrap()).unwrap();
+        assert_eq!(exported["modules"][slug]["version"].as_str(), Some("0.1.0"));
+        builds
+            .claim_queued_build(outcome.build.id)
+            .await
+            .unwrap()
+            .unwrap();
+        if slug == "forum" {
+            builds
+                .update_build_status(
+                    outcome.build.id,
+                    rustok_build::build::BuildStatus::Success,
+                    Some(rustok_build::build::BuildStage::Complete),
+                    Some(100),
+                )
+                .await
+                .unwrap();
+        } else {
+            builds
+                .fail_build(outcome.build.id, "fixture compilation failure".into())
+                .await
+                .unwrap();
+        }
+        assert_snapshot_unchanged(&db, &base, "terminal version candidate build").await;
+        let installed = PlatformCompositionService::installed_modules(&db)
+            .await
+            .unwrap();
+        assert_eq!(
+            installed
+                .iter()
+                .find(|module| module.slug == slug)
+                .unwrap()
+                .version
+                .as_deref(),
+            Some("0.0.9")
+        );
+        let replay = enqueue().await.unwrap();
+        assert!(replay.replayed);
+        assert_eq!(outcome.build.id, replay.build.id);
+        assert_eq!(BuildEntity::find().all(&db).await.unwrap().len(), 1);
+    }
+}
+
+#[tokio::test]
+async fn native_version_upgrade_rejects_drift_in_an_explicit_retained_pin() {
+    let mut manifest: ModulesManifest =
+        toml::from_str(include_str!("../../../modules.toml")).unwrap();
+    manifest.modules.get_mut("forum").unwrap().version = Some("0.0.9".into());
+    manifest.modules.get_mut("media").unwrap().version = Some("0.0.8".into());
+    let db = setup_db_with_manifest(true, &manifest).await;
+    let base = PlatformCompositionService::active_snapshot(&db)
+        .await
+        .unwrap();
+    let result = PlatformCompositionBuildService::apply_module_mutation_and_request_build(
+        &db,
+        Arc::new(NoopBuildEventPublisher),
+        &preset_fixture_registry(&manifest),
+        PlatformCompositionModuleMutation {
+            context: platform_command_context(Uuid::new_v4(), Uuid::new_v4()),
+            expected_revision: base.revision,
+            change: PlatformCompositionModuleChange::Upgrade {
+                module_slug: "forum".into(),
+                version: "0.1.0".into(),
+            },
+        },
+    )
+    .await;
+    assert!(matches!(
+        result,
+        Err(PlatformCompositionBuildError::Composition(
+            PlatformCompositionError::Manifest(
+                ManifestError::RequestedModuleVersionUnavailable { slug, requested, available }
+            )
+        )) if slug == "media" && requested == "0.0.8" && available == "0.1.0"
+    ));
+    assert_snapshot_unchanged(&db, &base, "retained version drift").await;
+    assert_no_builds_enqueued(&db, "retained version drift").await;
+}
+
+#[tokio::test]
+async fn raw_manifest_replacement_cannot_bypass_native_version_candidates() {
+    let mut base: ModulesManifest = toml::from_str(include_str!("../../../modules.toml")).unwrap();
+    base.modules.get_mut("forum").unwrap().version = Some("0.0.9".into());
+    let db = setup_db_with_manifest(true, &base).await;
+    let active = PlatformCompositionService::active_snapshot(&db)
+        .await
+        .unwrap();
+    let registry = preset_fixture_registry(&base);
+    let mut target = base;
+    // The requested version is valid for the local package, yet changing the
+    // serving entry via the generic adapter must still be rejected.
+    let diff = rustok_server::modules::ManifestManager::upgrade_module(
+        &mut target,
+        "forum",
+        "0.1.0".into(),
+    )
+    .unwrap();
+    let result = PlatformCompositionBuildService::update_manifest_and_request_build(
+        &db,
+        Arc::new(NoopBuildEventPublisher),
+        &registry,
+        build_command(
+            active.revision,
+            target,
+            diff,
+            "unreviewed version replacement",
+        ),
+    )
+    .await;
+    assert!(matches!(
+        result,
+        Err(PlatformCompositionBuildError::Composition(
+            PlatformCompositionError::Manifest(ManifestError::InvalidBuildSurface(message))
+        )) if message == "Native module changes require a reviewed candidate build"
+    ));
+    assert_snapshot_unchanged(&db, &active, "raw version replacement").await;
+    assert_no_builds_enqueued(&db, "raw version replacement").await;
 }
 
 #[tokio::test]
@@ -406,7 +604,7 @@ async fn managed_membership_buttons_queue_candidate_builds_without_mutating_the_
             expected_revision: base.revision,
             change,
         };
-        let registry = ModuleRegistry::new();
+        let registry = preset_fixture_registry(&manifest);
         let enqueue = || {
             PlatformCompositionBuildService::apply_module_mutation_and_request_build(
                 &db,
@@ -709,28 +907,12 @@ impl rustok_core::RusToKModule for PresetFixtureModule {
     }
 }
 
-#[tokio::test]
-#[ignore = "requires disposable PostgreSQL via RUSTOK_PRESET_TEST_DATABASE_URL"]
-async fn postgres_blog_and_forum_preset_reuses_shared_dependencies_and_replays_build() {
-    use rustok_modules::{ModulePresetReason, ModulePresetSelection};
+fn preset_fixture_registry(base: &ModulesManifest) -> ModuleRegistry {
     use rustok_server::modules::ManifestManager;
-    use rustok_server::services::platform_composition::PlatformPresetMutation;
-    use sea_orm::{ConnectOptions, TransactionTrait};
-    use sea_orm_migration::MigratorTrait;
     use std::{collections::BTreeSet, path::Path};
 
-    const ADDED: [&str; 2] = ["blog", "forum"];
-    let mut base: ModulesManifest = toml::from_str(include_str!("../../../modules.toml")).unwrap();
-    for slug in ADDED {
-        assert!(base.modules.remove(slug).is_some());
-    }
-    base.settings
-        .default_enabled
-        .retain(|slug| !ADDED.contains(&slug.as_str()));
-
     let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let registry = base
-        .modules
+    base.modules
         .iter()
         .fold(ModuleRegistry::new(), |registry, (slug, spec)| {
             let package = ManifestManager::read_module_package_manifest(
@@ -760,7 +942,233 @@ async fn postgres_blog_and_forum_preset_reuses_shared_dependencies_and_replays_b
                 dependencies,
                 core,
             })
-        });
+        })
+}
+
+#[tokio::test]
+async fn direct_and_preset_membership_reject_the_same_unreviewed_blog_closure() {
+    use rustok_modules::ModulePresetSelection;
+    use rustok_server::services::platform_composition::PlatformPresetMutation;
+
+    let mut manifest: ModulesManifest =
+        toml::from_str(include_str!("../../../modules.toml")).unwrap();
+    manifest.modules.retain(|_, spec| spec.required);
+    manifest.settings.default_enabled.clear();
+    let registry = preset_fixture_registry(&manifest);
+    let db = setup_db_with_manifest(true, &manifest).await;
+    let active = PlatformCompositionService::active_snapshot(&db)
+        .await
+        .unwrap();
+    let selection = ModulePresetSelection {
+        presets: Default::default(),
+        include: ["blog".to_owned()].into_iter().collect(),
+        exclude: Default::default(),
+        version_pins: Default::default(),
+    };
+    let reviewed = PlatformCompositionService::preview_additive_presets(&db, &registry, &selection)
+        .await
+        .unwrap();
+    let expected = reviewed.preview.build_blocker.as_ref().unwrap().to_string();
+    assert!(expected.contains("Native membership candidate support is missing"));
+    assert!(expected.contains("content") && expected.contains("taxonomy"));
+    assert!(reviewed.preview.added_modules.contains("blog"));
+    assert_no_builds_enqueued(&db, "blocked preset preview").await;
+
+    let direct_context = platform_command_context(Uuid::new_v4(), Uuid::new_v4());
+    let direct = PlatformCompositionModuleMutation {
+        context: direct_context,
+        expected_revision: active.revision,
+        change: PlatformCompositionModuleChange::Install {
+            module_slug: "blog".into(),
+            version: "0.1.0".into(),
+        },
+    };
+    for replay in [false, true] {
+        let result = PlatformCompositionBuildService::apply_module_mutation_and_request_build(
+            &db,
+            Arc::new(NoopBuildEventPublisher),
+            &registry,
+            direct.clone(),
+        )
+        .await;
+        let actual = result
+            .err()
+            .expect("unreviewed closure must fail")
+            .to_string();
+        if replay {
+            assert!(actual.contains(&expected), "replayed error: {actual}");
+        } else {
+            assert_eq!(actual, expected);
+        }
+        assert_snapshot_unchanged(&db, &active, "blocked direct admission").await;
+        assert_no_builds_enqueued(&db, "blocked direct admission").await;
+    }
+
+    let preset = PlatformPresetMutation {
+        context: platform_command_context(Uuid::new_v4(), Uuid::new_v4()),
+        expected_revision: active.revision,
+        expected_manifest_hash: active.manifest_hash.clone(),
+        expected_review_hash: reviewed.preview.review_hash,
+        selection,
+    };
+    let result = PlatformCompositionBuildService::apply_preset_mutation_and_request_build(
+        &db,
+        Arc::new(NoopBuildEventPublisher),
+        &registry,
+        preset,
+    )
+    .await;
+    assert_eq!(
+        result.err().expect("preset blocker must fail").to_string(),
+        expected
+    );
+    assert_snapshot_unchanged(&db, &active, "blocked preset admission").await;
+    assert_no_builds_enqueued(&db, "blocked preset admission").await;
+}
+
+#[tokio::test]
+async fn unavailable_native_membership_root_never_replaces_the_serving_snapshot() {
+    use rustok_server::modules::ManifestManager;
+
+    for installed in [false, true] {
+        let mut manifest: ModulesManifest =
+            toml::from_str(include_str!("../../../modules.toml")).unwrap();
+        manifest.modules.retain(|_, spec| spec.required);
+        manifest.settings.default_enabled.clear();
+        if installed {
+            ManifestManager::install_builtin_module(&mut manifest, "media", None).unwrap();
+        }
+        let registry = preset_fixture_registry(&manifest);
+        let db = setup_db_with_manifest(true, &manifest).await;
+        let active = PlatformCompositionService::active_snapshot(&db)
+            .await
+            .unwrap();
+        let change = if installed {
+            PlatformCompositionModuleChange::Uninstall {
+                module_slug: "media".into(),
+            }
+        } else {
+            PlatformCompositionModuleChange::Install {
+                module_slug: "media".into(),
+                version: "0.1.0".into(),
+            }
+        };
+        let result = PlatformCompositionBuildService::apply_module_mutation_and_request_build(
+            &db,
+            Arc::new(NoopBuildEventPublisher),
+            &registry,
+            PlatformCompositionModuleMutation {
+                context: platform_command_context(Uuid::new_v4(), Uuid::new_v4()),
+                expected_revision: active.revision,
+                change,
+            },
+        )
+        .await;
+        assert!(matches!(
+            result,
+            Err(PlatformCompositionBuildError::Composition(
+                PlatformCompositionError::Manifest(ManifestError::InvalidBuildSurface(message))
+            )) if message == "Native membership candidate support is missing for: media"
+        ));
+        assert_snapshot_unchanged(&db, &active, "unsupported membership root").await;
+        assert_no_builds_enqueued(&db, "unsupported membership root").await;
+    }
+}
+
+#[tokio::test]
+async fn membership_command_does_not_bootstrap_a_missing_active_composition() {
+    let db = setup_db(true).await;
+    db.execute_unprepared("DELETE FROM platform_state")
+        .await
+        .unwrap();
+    let result = PlatformCompositionBuildService::apply_module_mutation_and_request_build(
+        &db,
+        Arc::new(NoopBuildEventPublisher),
+        &ModuleRegistry::new(),
+        PlatformCompositionModuleMutation {
+            context: platform_command_context(Uuid::new_v4(), Uuid::new_v4()),
+            expected_revision: 1,
+            change: PlatformCompositionModuleChange::Install {
+                module_slug: "blog".into(),
+                version: "0.1.0".into(),
+            },
+        },
+    )
+    .await;
+    assert!(matches!(
+        result,
+        Err(PlatformCompositionBuildError::Composition(
+            PlatformCompositionError::Owner(ModuleCompositionError::MissingActiveComposition)
+        ))
+    ));
+    assert!(matches!(
+        ModuleControlPlane::new(db.clone())
+            .composition()
+            .active_snapshot()
+            .await,
+        Err(ModuleCompositionError::MissingActiveComposition)
+    ));
+    assert_no_builds_enqueued(&db, "missing active composition").await;
+}
+
+#[tokio::test]
+async fn raw_manifest_replacement_cannot_bypass_native_membership_candidates() {
+    use rustok_server::modules::ManifestManager;
+
+    let mut base: ModulesManifest = toml::from_str(include_str!("../../../modules.toml")).unwrap();
+    base.modules.retain(|_, spec| spec.required);
+    base.settings.default_enabled.clear();
+    let db = setup_db_with_manifest(true, &base).await;
+    let active = PlatformCompositionService::active_snapshot(&db)
+        .await
+        .unwrap();
+
+    let mut target = base;
+    let diff = ManifestManager::install_builtin_module(&mut target, "media", None).unwrap();
+    // Even a registry that can represent the target cannot authorize an
+    // immediate membership change through the generic replacement adapter.
+    let registry = preset_fixture_registry(&target);
+    let result = PlatformCompositionBuildService::update_manifest_and_request_build(
+        &db,
+        Arc::new(NoopBuildEventPublisher),
+        &registry,
+        build_command(
+            active.revision,
+            target,
+            diff,
+            "unreviewed membership replacement",
+        ),
+    )
+    .await;
+    assert!(matches!(
+        result,
+        Err(PlatformCompositionBuildError::Composition(
+            PlatformCompositionError::Manifest(ManifestError::InvalidBuildSurface(message))
+        )) if message == "Native module changes require a reviewed candidate build"
+    ));
+    assert_snapshot_unchanged(&db, &active, "raw replacement").await;
+    assert_no_builds_enqueued(&db, "raw replacement").await;
+}
+
+#[tokio::test]
+#[ignore = "requires disposable PostgreSQL via RUSTOK_PRESET_TEST_DATABASE_URL"]
+async fn postgres_blog_and_forum_preset_reuses_shared_dependencies_and_replays_build() {
+    use rustok_modules::{ModulePresetReason, ModulePresetSelection};
+    use rustok_server::services::platform_composition::PlatformPresetMutation;
+    use sea_orm::{ConnectOptions, TransactionTrait};
+    use sea_orm_migration::MigratorTrait;
+    use std::collections::BTreeSet;
+
+    const ADDED: [&str; 2] = ["blog", "forum"];
+    let mut base: ModulesManifest = toml::from_str(include_str!("../../../modules.toml")).unwrap();
+    for slug in ADDED {
+        assert!(base.modules.remove(slug).is_some());
+    }
+    base.settings
+        .default_enabled
+        .retain(|slug| !ADDED.contains(&slug.as_str()));
+
+    let registry = preset_fixture_registry(&base);
 
     let url = std::env::var("RUSTOK_PRESET_TEST_DATABASE_URL").expect("disposable PostgreSQL URL");
     let admin = Database::connect(&url).await.unwrap();

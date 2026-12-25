@@ -2,11 +2,11 @@
 
 ## 1. Architectural Role & Boundary Enforcement
 
-`rustok-test-utils` owns test harnesses, in-memory/Postgres database helpers, mock event infrastructure, and domain entity fixtures across RusToK:
+`rustok-test-utils` owns test harnesses, in-memory/Postgres database helpers, mock event infrastructure, and identity fixtures for built-in and independently authored RusToK modules:
 - **Dev-Only Dependency:** Dev-only dependency; never linked into production server binaries or customer-facing runtime distributions.
-- **Isolated Test Databases:** Every test execution receives an isolated, freshly-initialized SQLite in-memory database or dynamically created/dropped PostgreSQL test schema.
+- **Isolated Test Databases:** Every test execution receives an isolated, freshly-initialized SQLite in-memory database or dynamically created/dropped exclusively owned PostgreSQL test database.
 - **Zero Raw Broker Requirements:** Tests record domain events via `MockEventTransport` without spinning up external message brokers (Iggy, RabbitMQ).
-- **Domain Entity Fixtures:** Provides idiomatic builder patterns (`UserFixture`, `TenantFixture`, `ProductFixture`, `NodeFixture`) ensuring complete test data initialization with sensible defaults.
+- **Owner-neutral foundation:** No dependency on a stock module implementation, host, broker, or storage adapter. Shared identity values (`UserFixture`, `TenantFixture`) are not persisted entities; consumers supply all domain schemas, aggregate fixtures and expectations. Foundation and public port contracts are allowed.
 
 ---
 
@@ -81,15 +81,18 @@
   and ignored unmatched calls fail at teardown. Repeated identical inputs
   consume expectations in order. Never treats a matched call as a durable
   effect or intercepts clients that were not injected with the recorder.
-- The default feature `test-transport-fallback` preserves existing mock event
-  fixtures. Owners that only need database/process helpers can depend on this
-  same crate with `default-features = false`, keeping canonical transactional
-  capability rejection. Do not activate the fallback in a test whose purpose
-  is real commit/rollback or rejection evidence.
+- The default feature set is empty. Unsupported transactional writes reject
+  by default. The explicit `test-transport-fallback` feature forwards to Core
+  only for deliberately non-durable mock publication; a recorded envelope
+  can survive transaction rollback. Strict append, root writer and write-once
+  methods always reject a nontransactional transport. Cargo unifies features
+  across a selected graph; verify no Core fallback activation for actual
+  commit/rollback or rejection evidence, in separate invocations.
 - `events`: Event bus mocking and assertion helpers.
-  - `MockEventTransport`: Implements `rustok_core::EventTransport`.
-  - `MockEventBus`: Implements `rustok_core::EventBus`.
-  - `mock_event_bus() -> Arc<MockEventBus>`
+  - `MockEventTransport`: Implements `rustok_core::EventTransport` with
+    `ReliabilityLevel::InMemory` and no transactional-write capability.
+  - `MockEventBus`: Wraps the canonical in-memory `rustok_core::EventBus`.
+  - `mock_event_bus() -> MockEventBus`
   - `mock_transactional_event_bus() -> TransactionalEventBus`
 - `response::ResponseCheck`: dependency-neutral HTTP response assertions. Supply
   the expected and actual status, content type, bounded body collection result
@@ -99,22 +102,31 @@
   messages or response bytes. Collection must enforce the limit before buffering.
 - `response::axum::collect` (opt-in `axum` feature): bounded stream collection
   against the exact HTTP status, explicit media types and header assertions.
-  This test dependency is enabled by Blog and Digital Keys, not by default.
+  Enable this test dependency only for a consumer that uses Axum.
 - `response::GraphqlCheck`: accepts a serialized GraphQL envelope from the
   consumer's schema or HTTP host; asserts error counts, codes and paths
   independently from typed data, null and absence. This helper does not mount
   a schema or host and does not establish authentication coverage.
-- `fixtures`: Builder patterns for domain entities.
+- `fixtures`: Builder patterns for shared identity and tenancy values.
   - `UserFixture`: Creates test users (`admin`, `super_admin`, `customer`, `manager`).
   - `TenantFixture`: Creates multi-tenant workspace records.
-  - `ProductFixture` & `NodeFixture`: Creates catalog products and CMS content nodes.
-- `jwt` (opt-in feature): Fresh RSA key pairs and complete JWT keyring document fixtures.
-  - `JwtKeyringFixture::generate()` / `document(generation)` / `document_with_access(generation, kid, pair, history)`
-  - `RsaKeyPairFixture::generate()` / `ring(kid)` / `public_pem()` / `private_pem()` (test material only)
-  - No embedded private keys, global signer cache, production wiring or external executable.
-- `translation`: Shared change-feed conformance assertions for seeded, quiescent provider fixtures.
+- `jwt` (opt-in feature): Fresh owner-neutral RSA-2048 PEM key material.
+  - `RsaKeyPairFixture::generate() -> Result<Self, KeyGenerationError>`,
+    `public_pem()` and `private_pem()` (test material only).
+  - The consumer chooses purpose identities, key IDs, document encoding and
+    rotation expectations. No fixed ring schema, embedded private keys,
+    global signer cache, production wiring or external executable.
+- `translation` (opt-in feature): Shared change-feed and text-bound conformance
+  assertions for seeded, quiescent public Translation target provider fixtures.
+  The base profiles do not activate `rustok-translation-targets`.
   - `assert_change_cursor_replay(provider, context)` checks page bounds, provider identity, ordered replay, and durable terminal checkpoints.
-  - Owner-specific tests still stage real concurrent transactions and check that late commits are delivered.
+  - `assert_trimmed_patch_text_bounds(provider, context, patch, field_key,
+    max_characters, required)` verifies Unicode trim, required/optional blanks,
+    internally consistent validation evidence with exact error severity and
+    field, and apply rejection. Assertion failures do not dump change identities,
+    cursor tokens, owner validation messages or successful apply receipts.
+  - Provider-returned typed port failures propagate unchanged. Owner-specific
+    tests still stage real concurrent transactions and verify late commits.
 - `helpers`: Security context generators, test IDs, and assertion macros.
   - `super_admin_context()`, `admin_context()`, `manager_context()`, `customer_context()`, `user_context(role, id)`
   - `unique_test_id()`, `unique_email()`, `unique_slug()`
@@ -175,6 +187,7 @@ verification claim.
 - No fixture produces invalid UUIDs (e.g. nil UUID) unless explicitly requested for negative test scenarios.
 
 ### Events / Outbox Side Effects
+- Mock transport uses the canonical Core event bus and the platform Events envelope, not the Outbox implementation. It accepts registered platform envelopes; it does not invent a runtime registration mechanism for third-party event families.
 - Mock transport accepts and records envelopes in memory. This is not evidence of a durable commit or delivery; the real Outbox adapter owns transaction semantics.
 - Transport counts include both streams; domain-only `events_of_type` is retained for existing consumers. `MockEventBus::event_count` counts attempts (including rejections), while `accepted_envelopes` records successful sends. Assert actual subscriber receipt separately.
 

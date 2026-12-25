@@ -526,7 +526,6 @@ async fn product_catalog_with_remote_taxonomy_fixture(
         CatalogService,
         entities::{product, product_tag},
     };
-    use rustok_test_utils::MockEventTransport;
     use sea_orm::{ActiveModelTrait, Schema, Set};
 
     let db = setup_test_db().await;
@@ -565,11 +564,8 @@ async fn product_catalog_with_remote_taxonomy_fixture(
     .await
     .unwrap();
 
-    let catalog = CatalogService::new(
-        db,
-        TransactionalEventBus::new(Arc::new(MockEventTransport::new())),
-    )
-    .with_taxonomy_term_names_port(taxonomy);
+    let catalog = CatalogService::new(db, TransactionalEventBus::read_only())
+        .with_taxonomy_term_names_port(taxonomy);
     (catalog, product_id)
 }
 

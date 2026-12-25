@@ -161,6 +161,21 @@ pub fn supports_native_membership_candidate(slug: &str) -> bool {
     MANAGED_MODULES.iter().any(|module| module.slug == slug)
 }
 
+/// Return every added or removed native member lacking reviewed membership
+/// transition support. Retained modules are not newly admitted by a candidate.
+/// Compute the exact delta, not the requested root or its Cargo feature list.
+pub fn unsupported_native_membership_changes<'a>(
+    base: impl IntoIterator<Item = &'a str>,
+    target: impl IntoIterator<Item = &'a str>,
+) -> Vec<String> {
+    let base: BTreeSet<_> = base.into_iter().collect();
+    let target: BTreeSet<_> = target.into_iter().collect();
+    base.symmetric_difference(&target)
+        .filter(|slug| !supports_native_membership_candidate(slug))
+        .map(|slug| (*slug).to_owned())
+        .collect()
+}
+
 pub fn leptos_features(
     surface: LeptosSurface,
     mode: &str,
@@ -344,6 +359,37 @@ mod-example = []
             graph.features["richtext-assets"],
             ["rustok-web/richtext-assets"]
         );
+    }
+
+    #[test]
+    fn native_membership_admission_checks_the_complete_symmetric_delta() {
+        // An existing unsupported owner may be retained, but a supported
+        // Blog root cannot pull unreviewed owners into a live candidate.
+        let base = ["modules", "events", "ai"];
+        assert_eq!(
+            unsupported_native_membership_changes(
+                base,
+                [
+                    "modules", "events", "ai", "blog", "media", "taxonomy", "content"
+                ],
+            ),
+            ["content", "media", "taxonomy"]
+        );
+        assert!(
+            unsupported_native_membership_changes(
+                ["ai", "forum", "content"],
+                ["content", "ai", "blog"],
+            )
+            .is_empty()
+        );
+        assert_eq!(
+            unsupported_native_membership_changes(
+                ["modules", "ai", "forum", "media"],
+                ["modules", "blog"],
+            ),
+            ["ai", "media"]
+        );
+        assert!(unsupported_native_membership_changes(base, base).is_empty());
     }
 
     #[test]

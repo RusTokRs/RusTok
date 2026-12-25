@@ -396,7 +396,7 @@ jsonwebtoken.workspace = true
 tower = { workspace = true, features = ["util"] }
 tokio = { workspace = true, features = ["test-util"] }
 serial_test = "4.0"
-rustok-test-utils = { workspace = true, features = ["jwt"] }
+rustok-test-utils = { workspace = true, features = ["test-transport-fallback", "jwt", "translation"] }
 rustok-translation-admin = { path = "../../crates/modules/rustok-translation/admin", default-features = false, features = ["ssr"] }
 rustok-pages-storefront = { path = "../../crates/modules/rustok-pages/storefront", default-features = false, features = ["ssr"] }
 tempfile = "3.27"

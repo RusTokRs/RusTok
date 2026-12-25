@@ -158,7 +158,7 @@ rust_decimal.workspace = true
 # The PostgreSQL smoke also reads the migrated catalog through the live ports.
 rustok-pricing = { path = "../../modules/rustok-pricing", default-features = false, features = ["server"] }
 rustok-product = { path = "../../modules/rustok-product", default-features = false, features = ["server"] }
-rustok-test-utils.workspace = true
+rustok-test-utils = { workspace = true, features = ["test-transport-fallback"] }
 serde_json.workspace = true
 tokio.workspace = true
 

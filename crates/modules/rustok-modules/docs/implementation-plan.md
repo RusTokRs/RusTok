@@ -89,12 +89,35 @@ alongside the operations they verify.
 ## Composition changes
 
 - [ ] In [host admission](../../../../apps/server/src/services/platform_composition.rs),
-  additive confirmation checks all new members. Direct installation
-  chooses its path by the requested slug and can expand dependencies.
-  Compare both paths for equivalent intent. Check each added prerequisite
-  against supported membership before a write. Start with individual Blog
-  from Core, then the [Blog and Community presets](../../../../docs/modules/module-presets-plan.md#interaction-cases-in-delivery-order).
-  A refused request leaves the manifest, defaults and build queue unchanged.
+  direct and additive preset confirmation now share exact membership-delta
+  validation over the expanded target, including dependencies and co-requisites.
+  Unsupported additions/removals cannot enter the active-snapshot replacement
+  path. Direct mutation reads an existing owner composition instead of
+  bootstrapping one when no active composition exists. The generic replacement
+  adapter rejects any changed module entry even if the registry describes the
+  target. Exact native version upgrades now use the same candidate
+  revision/hash fence, without changing the serving version on queue or build
+  completion. Both Admin hosts distinguish candidate preparation from a
+  serving upgrade. This is not arbitrary version resolution or deployment
+  admission; the local package must already declare each exact target pin,
+  including pins of modules retained by the change.
+  Upgrade follow-up (2026-12-25, base `03defa84`): 14 selected SQLite-backed
+  server tests passed (exact candidate export, success/failure settlement,
+  serving version projection, revision conflicts, replay, retained pin drift
+  and raw replacement denial, plus existing membership and build CAS paths).
+  Next Admin 30 tests and Leptos eight source-contract tests passed. The
+  remediation gate passed on `03defa84` and again on `fcd866ca` for
+  rustok-admin, rustok-modules and rustok-server (strict all-target Clippy).
+  These checks do not establish production release admission or mounted rollout.
+  Eight selected SQLite-backed server composition tests passed, including
+  individual Blog from Core against the equivalent additive selection,
+  unsupported Media installation/removal, raw replacement, missing active
+  composition, replay, positive Blog/Forum candidates and unchanged
+  manifest/defaults/build queue on denial. The remediation gate and strict
+  all-target Clippy passed for the ten affected packages after independent
+  baseline lint/test-fixture corrections. Full runtime acceptance of the
+  [Blog and Community presets](../../../../docs/modules/module-presets-plan.md#interaction-cases-in-delivery-order)
+  and deployment remains open.
 - [ ] Check removal against ordinary dependents and co-requisites. Verify
   tenant-only withdrawal separately. Recheck the exact composition revision
   at confirmation and test concurrent requests, retry and failed rollout
@@ -108,13 +131,13 @@ operation leaves module membership, version pins and default enablement
 unchanged. Forum regression source covers late validation failure for all
 three operations; compilation and tests are pending.
 
-Core work remaining: the dependency preview currently blocks native install
-when required dependencies are missing; it does not install a reviewed
-multi-module closure. Forum/Blog membership candidate activation, dependency
+Core work remaining: native install preview expands the complete missing
+dependency/co-requisite closure. Live candidate admission rejects any
+unsupported membership delta rather than silently admitting a partially
+supported installation. Forum/Blog membership candidate activation, dependency
 handling, disabled-module API/routes/events/jobs, both admin/storefront UI
-hosts, uninstall build exclusion and update/rollback need end-to-end
-verification. This change does not add a new subsystem or change the
-existing dependency confirmation contract.
+hosts, uninstall build exclusion and update/rollback still need end-to-end
+verification. No separate subsystem or new confirmation contract is introduced.
 
 ## Artifact HTTP SSRF and deadline hardening (2026-11-27)
 
@@ -1895,8 +1918,9 @@ platform-scoped command context with no tenant identity, a non-nil idempotency
 UUID, and a positive expected revision. The owner rejects any tenant-scoped
 context before receipt admission, admits the canonical command in the platform
 receipt namespace before the host reads the durable snapshot, then atomically
-commits the composition CAS, build enqueue, and terminal owner-operation
-receipt. An exact retry replays the original immutable build after later
+checks the serving composition revision/hash and atomically commits the
+candidate build enqueue and terminal owner-operation receipt, without
+replacing the serving snapshot. An exact retry replays the original immutable build after later
 composition changes; at-least-once platform build notification is re-emitted
 with the original actor, correlation, and trace evidence without another build
 record. The admin obtains only the owner-issued composition revision and
@@ -2852,8 +2876,12 @@ were intentionally not run.
 - Complete production candidate-provider composition and bind the reviewed
   resolution to admission. In the current repository, both the provider
   implementation and solver invocation exist only in tests; no production
-  caller constructs the admission command from the solver output. Use the
-  remaining owner work defined in
+  caller constructs the admission command from the solver output. The
+  owner exposes an existing-admission reverification factory, and the host
+  composes the gRPC trust verifier for maintenance; it does not construct
+  `ModuleInstaller` or an initial `ArtifactAdmissionCommand` in production.
+  Wiring only a solver provider would therefore not complete initial
+  admission. Use the remaining owner work defined in
   [consolidation plan §3.2](../../../../docs/modules/module-control-plane-consolidation-plan.md#32-dependency-resolution-and-lock-graph).
   Do not mark M4 complete on the source-only adapter.
   Focused local evidence on 2026-12-25 (base `4ce1d37f`, Rust 1.100.1):

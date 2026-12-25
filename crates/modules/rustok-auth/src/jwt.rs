@@ -751,7 +751,7 @@ fn strict_jwt_validation(config: &AuthConfig, algorithm: Algorithm) -> Validatio
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rustok_test_utils::jwt::{JwtKeyringFixture, RsaKeyPairFixture};
+    use crate::jwt_fixture::{JwtKeyringFixture, RsaKeyPairFixture};
 
     const ROOT: &str = "test-secret-key-for-unit-tests-only-32bytes!";
 

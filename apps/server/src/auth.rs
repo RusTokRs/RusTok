@@ -45,7 +45,7 @@ pub(crate) fn auth_config_from_host_document(
 /// than generating another one for token issuance.
 #[cfg(test)]
 pub(crate) fn test_auth_config(mac_root: String) -> AuthConfig {
-    let fixture = rustok_test_utils::jwt::JwtKeyringFixture::generate().expect("RSA fixture");
+    let fixture = crate::auth_jwt_fixture::JwtKeyringFixture::generate().expect("RSA fixture");
     auth_config_from_host_document(
         mac_root,
         900,
@@ -324,7 +324,7 @@ mod tests {
 
     #[test]
     fn auth_config_from_complete_rsa_document_preserves_host_policy() {
-        let fixture = rustok_test_utils::jwt::JwtKeyringFixture::generate().unwrap();
+        let fixture = crate::auth_jwt_fixture::JwtKeyringFixture::generate().unwrap();
         let (generation, config) = auth_config_from_host_document(
             mac_root(),
             900,
@@ -345,7 +345,7 @@ mod tests {
                 "algorithm": "RS999"
             }
         });
-        let fixture = rustok_test_utils::jwt::JwtKeyringFixture::generate().unwrap();
+        let fixture = crate::auth_jwt_fixture::JwtKeyringFixture::generate().unwrap();
         let document = fixture.document(1).to_string();
 
         let result =
@@ -361,7 +361,7 @@ mod tests {
                 "algorithm": "RS256"
             }
         });
-        let fixture = rustok_test_utils::jwt::JwtKeyringFixture::generate().unwrap();
+        let fixture = crate::auth_jwt_fixture::JwtKeyringFixture::generate().unwrap();
         let document = fixture.document(1).to_string();
 
         let result =
@@ -389,7 +389,7 @@ mod tests {
 
     #[test]
     fn password_reset_token_is_bound_to_credential_state() {
-        let fixture = rustok_test_utils::jwt::JwtKeyringFixture::generate().unwrap();
+        let fixture = crate::auth_jwt_fixture::JwtKeyringFixture::generate().unwrap();
         let config = rsa_test_config(mac_root(), &fixture.document(1));
         let tenant_id = uuid::Uuid::new_v4();
         let mut user =
@@ -425,7 +425,7 @@ mod tests {
 
     #[test]
     fn reset_binding_rejects_legacy_and_different_secrets() {
-        let fixture = rustok_test_utils::jwt::JwtKeyringFixture::generate().unwrap();
+        let fixture = crate::auth_jwt_fixture::JwtKeyringFixture::generate().unwrap();
         let document = fixture.document(1);
         let config = rsa_test_config(mac_root(), &document);
         let tag = hex::encode(
@@ -487,7 +487,7 @@ mod tests {
 
     #[test]
     fn email_verification_token_is_bound_to_user_id() {
-        let fixture = rustok_test_utils::jwt::JwtKeyringFixture::generate().unwrap();
+        let fixture = crate::auth_jwt_fixture::JwtKeyringFixture::generate().unwrap();
         let config = rsa_test_config(mac_root(), &fixture.document(1));
         let tenant_id = uuid::Uuid::new_v4();
         let user_id = uuid::Uuid::new_v4();

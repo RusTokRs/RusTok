@@ -23,7 +23,7 @@ use rustok_build::{
     RoleBuildPlan,
 };
 use rustok_core::ModuleRegistry;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use validation::apply_required_module_package_manifest;
 
@@ -572,7 +572,7 @@ impl ManifestManager {
         validate_default_corequisite_selection(manifest)
     }
 
-    /// A native membership candidate may differ from the serving registry, but
+    /// A native composition candidate may differ from the serving registry, but
     /// its own build plan must still select exactly the declared module features.
     /// This is a preflight check, not compiled-registry or deployment evidence.
     pub(crate) fn validate_candidate_build_selection(
@@ -581,7 +581,7 @@ impl ManifestManager {
         let plan = Self::build_execution_plan(manifest);
         if plan.cargo_package != "rustok-server" || !plan.cargo_no_default_features {
             return Err(ManifestError::InvalidBuildSurface(
-                "Native membership candidates require the rustok-server build package".to_owned(),
+                "Native composition candidates require the rustok-server build package".to_owned(),
             ));
         }
 
@@ -610,6 +610,22 @@ impl ManifestManager {
                 unexpected.join(", "),
                 missing.into_iter().collect::<Vec<_>>().join(", ")
             )));
+        }
+        // Resolving package metadata above may replace an inline version
+        // for topology validation. A build must not silently compile a
+        // different package version from any explicit target pin, including
+        // retained modules not named by this command.
+        let pinned = manifest
+            .modules
+            .iter()
+            .filter_map(|(slug, spec)| {
+                spec.version
+                    .as_deref()
+                    .map(|version| (slug, (spec, version)))
+            })
+            .collect::<BTreeMap<_, _>>();
+        for (slug, (spec, version)) in pinned {
+            Self::require_package_version(slug, spec, version)?;
         }
         Ok(())
     }

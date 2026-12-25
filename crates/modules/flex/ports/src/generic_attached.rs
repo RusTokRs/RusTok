@@ -302,6 +302,37 @@ pub trait FlexGenericAttachedValuesTransactionPort<T: Sync>: Send + Sync {
 pub type SharedFlexGenericAttachedValuesTransactionPort<T> =
     Arc<dyn FlexGenericAttachedValuesTransactionPort<T>>;
 
+/// Host-owned admission for a registered native donor. The host proves the
+/// selected tenant/module/locale policy before yielding the transaction. The
+/// caller still authorizes the owner action and locks the aggregate.
+pub struct FlexGenericDonorTransaction<T> {
+    pub transaction: T,
+    pub tenant_id: Uuid,
+    pub donor: FlexDonorId,
+    pub locale: String,
+    pub fallback_locale: String,
+}
+impl<T> FlexGenericDonorTransaction<T> {
+    pub fn verify(&self, scope: &FlexGenericScope, locale: &str) -> Result<(), PortError> {
+        scope.validate()?;
+        crate::validate_exact_attached_locale(locale)?;
+        crate::validate_exact_attached_locale(&self.fallback_locale)?;
+        if self.tenant_id != scope.tenant_id || self.donor != scope.donor || self.locale != locale {
+            return Err(invalid_proof());
+        }
+        Ok(())
+    }
+}
+#[async_trait]
+pub trait FlexGenericDonorAdmissionPort<T: Send>: Send + Sync {
+    async fn begin(
+        &self,
+        context: PortContext,
+        scope: &FlexGenericScope,
+    ) -> Result<FlexGenericDonorTransaction<T>, PortError>;
+}
+pub type SharedFlexGenericDonorAdmissionPort<T> = Arc<dyn FlexGenericDonorAdmissionPort<T>>;
+
 #[cfg(test)]
 mod registration_tests {
     use super::*;
@@ -345,34 +376,3 @@ mod registration_tests {
         assert_eq!(donors.iter().count(), 2);
     }
 }
-
-/// Host-owned admission for a registered native donor. The host proves the
-/// selected tenant/module/locale policy before yielding the transaction. The
-/// caller still authorizes the owner action and locks the aggregate.
-pub struct FlexGenericDonorTransaction<T> {
-    pub transaction: T,
-    pub tenant_id: Uuid,
-    pub donor: FlexDonorId,
-    pub locale: String,
-    pub fallback_locale: String,
-}
-impl<T> FlexGenericDonorTransaction<T> {
-    pub fn verify(&self, scope: &FlexGenericScope, locale: &str) -> Result<(), PortError> {
-        scope.validate()?;
-        crate::validate_exact_attached_locale(locale)?;
-        crate::validate_exact_attached_locale(&self.fallback_locale)?;
-        if self.tenant_id != scope.tenant_id || self.donor != scope.donor || self.locale != locale {
-            return Err(invalid_proof());
-        }
-        Ok(())
-    }
-}
-#[async_trait]
-pub trait FlexGenericDonorAdmissionPort<T: Send>: Send + Sync {
-    async fn begin(
-        &self,
-        context: PortContext,
-        scope: &FlexGenericScope,
-    ) -> Result<FlexGenericDonorTransaction<T>, PortError>;
-}
-pub type SharedFlexGenericDonorAdmissionPort<T> = Arc<dyn FlexGenericDonorAdmissionPort<T>>;

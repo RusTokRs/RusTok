@@ -1596,6 +1596,37 @@ fn native_membership_controls_preview_before_mutating_and_keep_the_preview_revis
 }
 
 #[test]
+fn native_upgrade_candidate_receipts_do_not_claim_serving_activation() {
+    let admin = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let leptos =
+        fs::read_to_string(admin.join("src/features/modules/components/modules_list.rs")).unwrap();
+    let next = fs::read_to_string(
+        admin.join("../../apps/next-admin/src/features/modules/components/modules-list.tsx"),
+    )
+    .unwrap();
+
+    let upgrade = &leptos[leptos.find("let on_upgrade =").unwrap()
+        ..leptos.find("let selected_tenant_module =").unwrap()];
+    assert!(upgrade.contains("let candidate = is_candidate_build(&build);"));
+    assert!(upgrade.contains(
+        "if !candidate {\n                        set_composition_revision.set(Some(build.manifest_revision));"
+    ));
+    assert!(upgrade.contains(
+        "Candidate upgrade requested for {slug_clone}. The running platform is unchanged."
+    ));
+    let upgrade = &next
+        [next.find("const handleUpgrade =").unwrap()..next.find("const handleInspect =").unwrap()];
+    assert!(upgrade.contains("build.manifestRef.startsWith('platform_candidate:')"));
+    assert!(
+        upgrade.contains(
+            "Candidate upgrade requested for ${slug}. The running platform is unchanged."
+        )
+    );
+    assert!(leptos.contains("remove, or upgrade the module on the running platform."));
+    assert!(next.contains("remove, or upgrade the module on the running platform."));
+}
+
+#[test]
 fn native_membership_previews_expose_dependencies_without_derived_modules() {
     let admin = Path::new(env!("CARGO_MANIFEST_DIR"));
     let workspace = admin.join("../..");

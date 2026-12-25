@@ -339,6 +339,32 @@ and run `cargo test -p rustok-knowledge-base --test record
 lifecycle::postgres_localized_publication_reaches_search -- --ignored --exact`. The test
 creates and drops its private database.
 
+For the generated native admin and public GraphQL contracts only, run
+`cargo xtask module verify-scaffold --generated-api-tests-only`. This creates a
+disposable generated owner, resolves the selected test dependency graph and
+executes only two named `record` GraphQL integration cases with `graphql` enabled.
+The fixture uses in-memory SQLite, two tenant identities, module settings and
+an explicit transactional Outbox writer. It checks the typed response,
+denial, cross-tenant reads and writes, revision-CAS replay rejection and
+persisted effects. The public case checks active Channel identity and host
+effective module policy independently, including absent and mismatched
+providers. The matrix then changes the disposable response title mapping and
+requires the admin case to fail at the expected assertion. No server, UI host
+or external service is needed. This is native schema execution with supplied
+authority, not HTTP authentication middleware or FBA receipt replay evidence.
+Append `--dry-run` to print the fixture, provider and service requirements,
+dependency-graph command, named positive tests and expected negative assertion
+without creating a disposable checkout or building the generated packages.
+For the same two native schema contracts on PostgreSQL as well, explicitly
+add `--postgres` and set `RUSTOK_SCAFFOLD_TEST_POSTGRES_URL` to a disposable
+PostgreSQL server with permission to create databases. Each named ignored
+test creates its own database through the shared supervised fixture and
+drops only that database; no external service is selected by default. The
+`--postgres --dry-run` preview lists both exact ignored test commands and
+the name of the required environment variable, never its value. The
+intentional response regression still executes only the SQLite case.
+
+
 To verify the generated, embedded Index browse profile separately, set
 `RUSTOK_SCAFFOLD_TEST_POSTGRES_URL` to a disposable PostgreSQL role/database
 that can create a test database, then run

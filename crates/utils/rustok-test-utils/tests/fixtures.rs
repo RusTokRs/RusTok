@@ -231,32 +231,28 @@ async fn failing_migration_does_not_prevent_an_independent_fixture() {
 
 #[test]
 fn builders_construct_explicit_values_without_domain_validation() {
-    use rustok_test_utils::fixtures::{
-        NodeFixture, NodeTranslationFixture, ProductFixture, TenantFixture, UserFixture,
-    };
-    let customer = UserFixture::customer().build();
-    let tenant = TenantFixture::new().build();
-    let node = NodeFixture::post()
-        .with_author(customer.id)
-        .with_category(tenant.id)
-        .with_translation(
-            NodeTranslationFixture::new()
-                .with_locale("fr")
-                .with_title("Traduction"),
-        )
+    use rustok_test_utils::fixtures::{TenantFixture, UserFixture};
+    let id = Uuid::new_v4();
+    let customer = UserFixture::customer()
+        .with_id(id)
+        .with_email("fixture@example.test")
+        .with_status("fixture-status")
+        .with_email_verified(false)
         .build();
-    assert_eq!(node.author_id, Some(customer.id));
-    assert_eq!(node.category_id, Some(tenant.id));
-    assert_eq!(node.translations[1].locale, "fr");
-    assert_eq!(customer.security_context().user_id, Some(customer.id));
-    let invalid = ProductFixture::new()
+    let tenant = TenantFixture::new()
         .with_id(Uuid::nil())
-        .with_price(-1.0)
-        .with_inventory(-1)
+        .with_slug("")
+        .with_status("fixture-status")
+        .with_settings(serde_json::json!({"custom": {"limit": -1}}))
         .build();
-    assert!(invalid.id.is_nil());
-    assert_eq!(invalid.price, -1.0);
-    assert_eq!(invalid.inventory_quantity, -1);
+    assert_eq!(customer.security_context().user_id, Some(id));
+    assert_eq!(customer.email, "fixture@example.test");
+    assert!(!customer.email_verified);
+    assert_eq!(customer.status, "fixture-status");
+    assert!(tenant.id.is_nil());
+    assert!(tenant.slug.is_empty());
+    assert_eq!(tenant.status, "fixture-status");
+    assert_eq!(tenant.settings["custom"]["limit"], -1);
     let invalid = UserFixture::new()
         .with_email("")
         .with_id(Uuid::nil())

@@ -16,12 +16,17 @@ rustdoc-args = ["--cfg", "docsrs"]
 workspace = true
 
 [features]
-# Preserve the existing mock-event fixture contract for current consumers;
-# database/process-only owners can explicitly opt out of the fallback.
-default = ["test-transport-fallback"]
-test-transport-fallback = ["rustok-outbox/test-transport-fallback"]
+# Public fixtures reject unsupported transaction writes by default.
+# Consumers that intentionally exercise non-durable mock publication opt in.
+default = []
+test-transport-fallback = ["rustok-core/test-transport-fallback"]
 axum = ["dep:axum"]
 jwt = ["dep:aws-lc-rs", "dep:pem"]
+translation = ["dep:rustok-translation-targets"]
+
+[[test]]
+name = "translation_contract"
+required-features = ["translation"]
 
 [dependencies]
 axum = { workspace = true, optional = true }
@@ -32,8 +37,7 @@ chrono.workspace = true
 rustok-api.workspace = true
 rustok-core.workspace = true
 rustok-events.workspace = true
-rustok-outbox.workspace = true
-rustok-translation-targets.workspace = true
+rustok-translation-targets = { workspace = true, optional = true }
 sea-orm = { workspace = true, features = ["sqlx-sqlite"] }
 sea-orm-migration = { workspace = true, features = ["sqlx-sqlite"] }
 serde.workspace = true
