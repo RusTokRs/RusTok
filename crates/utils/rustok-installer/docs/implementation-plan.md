@@ -254,8 +254,18 @@ performed afterwards.
    retry. No adapter error text, rollback claim, automatic retry or restore
    is emitted. The focused workflow covers redaction and lock/session
    correlation plus the existing owner-side pre/post-mutation cases.
-   Process-loss and actual backup reconciliation on an installed release
-   remain open.
+   [Run 51840236786](https://github.com/RusTokRs/RusTok/actions/runs/51840236786)
+   on `ccb5204c178445a0543b88f92597b903db8c5c40` passed all nine CLI and
+   three owner mock-port cases and scoped formatting.
+   Exact status now accepts the requested session ID on the explicitly
+   configured target runtime database, distinguishes absent/unknown evidence
+   and publishes only redacted session and receipt metadata. It preserves
+   latest status without an ID and does not fall back to latest on an
+   exact miss. Re-reading the session rejects a changed observation; no
+   atomic cross-read or target recovery proof is claimed. The focused CI
+   uses a dedicated fresh PostgreSQL service, canonical owner bootstrap,
+   two fixture sessions and receipts, and the stock Core CLI. Process-loss
+   and actual backup reconciliation on an installed release remain open.
 
 4. **Implement the shared admitted-bundle installation pipeline.**
    Use this pipeline for monolith and distributed topologies. Resolve and

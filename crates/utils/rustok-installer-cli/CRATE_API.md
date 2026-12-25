@@ -94,7 +94,9 @@
      The activation receipt is not a normal installer session receipt.
 
 14. **`install status`:**
-   - Behavior: Reads and displays the latest durable installer session from persistence.
+   - Options: Optional `--session-id <non-nil UUID>`; no positional or unknown options.
+   - Behavior: Read exactly that session and its receipt metadata from the configured runtime database; without the option read latest. Project only typed status, identities, timestamps, attempt generation, presence flags and receipt step/outcome/checksum. Do not expose the persisted plan, lock owner, raw error or receipt diagnostics.
+   - Exit status: 0 for a collected observation or absent latest session; 1 for absent exact session (`installer_session_not_found`), unavailable query, changed session or invalid evidence. Unknown presence is null, not false. If ambient runtime initialization fails, the stock runner exits 2 with a redacted reason.
 
 ### Error Taxonomy
 - `CliCoreError::InvalidInput`: Missing required options, invalid integers, unsupported engines/environments, or invalid receipt paths.

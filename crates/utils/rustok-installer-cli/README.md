@@ -38,12 +38,33 @@ The `requested_session_id` is the CLI-issued attempt correlation ID passed
 to the shared executor, not evidence that a durable target session exists.
 The `requires_recovery` and `next_action` fields are machine-readable.
 
+## Inspect the exact installer attempt
+
+Select the intended target database through the existing local
+`RUSTOK_DATABASE_URL` (or `DATABASE_URL`) runtime configuration and run
+`rustok-cli install status --session-id <requested_session_id>`. This
+read-only command looks up that exact non-nil UUID and its receipt metadata,
+never another session. Without `--session-id`, status still reads the latest
+session. Both projections omit the private plan snapshot, raw error,
+lock-owner value, receipt diagnostics and installer version. An existing
+record reports its typed state and evidence, not a new recovery decision.
+
+A missing requested session returns exit 1, `installer_session_not_found`,
+and `session_found: false` without inferring global initialization. A missing
+latest session keeps its existing empty-success behavior. A failed provider
+read returns exit 1 and unknown presence (`session_found: null`); the stock
+runner's runtime startup failure exits 2 with a bounded reason. If the
+session changes during evidence collection or stored status/receipt metadata
+is invalid, the provider returns nonzero without publishing partial evidence.
+Never infer cleanup or safe retry from these observations.
+
 ## Known Limitations / Pending Implementation
 
-A process loss may prevent this report from being returned; automatic
+A process loss may prevent the apply report from being returned; automatic
 resume, cleanup and cross-database reconciliation are not implemented by
-this diagnostic. The existing `install status` reads the configured runtime
-database's latest session, not proof of the exact requested session.
+these diagnostics. Session and receipt reads are separate observations;
+they are not a transactional backup, proof of the target's physical identity
+or permission to restore. Confirm the exact configured target independently.
 
 ## Core build
 
@@ -493,8 +514,9 @@ distribution rollout availability gate remains in force.
 - `rustok-cli install apply` runs the typed plan through the same installer
   state machine used by HTTP, including database readiness, schema, seed,
   admin provisioning, verification, and durable receipts.
-- `rustok-cli install status` reads the latest durable session through
-  `rustok-installer-persistence`.
+- `rustok-cli install status [--session-id <uuid>]` reads exact (or latest)
+  durable session and redacted receipt metadata through
+  `rustok-installer-persistence` on the configured runtime database.
 - `rustok-cli seed apply` applies the typed seed workflow through owner-owned
   database writers. Optionally pass `--starter <name>` (e.g. `--starter default`)
   to immediately import a starter content blueprint into the provisioned tenant.
