@@ -10,11 +10,12 @@ use uuid::Uuid;
 use crate::backend::SupportedBackend;
 use crate::{
     ArtifactModuleKind, ArtifactPayloadKind, ArtifactRegistryExecutionAuthority,
-    ModuleArtifactDescriptor, ModuleArtifactSecurityStatus, ModuleDependencyConstraint,
-    ModuleDependencyLockGraph, ModuleDependencyLockNode, ModuleResolutionCandidate,
-    ModuleResolutionError, ModuleResolutionProvider, ModuleResolutionProviderKind,
-    ModuleResolutionRequest, ModuleResolutionScope, SeaOrmModuleArtifactSecurityResolver,
-    TrustPolicyRevision, TrustVerificationRequest, resolve_module_dependencies,
+    ModuleArtifactDescriptor, ModuleArtifactRegistryReleaseStatus, ModuleArtifactSecurityStatus,
+    ModuleDependencyConstraint, ModuleDependencyLockGraph, ModuleDependencyLockNode,
+    ModuleResolutionCandidate, ModuleResolutionError, ModuleResolutionProvider,
+    ModuleResolutionProviderKind, ModuleResolutionRequest, ModuleResolutionScope,
+    SeaOrmModuleArtifactSecurityResolver, TrustPolicyRevision, TrustVerificationRequest,
+    resolve_module_dependencies,
 };
 
 use super::super::commands::ArtifactAdmissionCommand;
@@ -52,6 +53,17 @@ pub struct ArtifactDependencyReview {
     pub review_digest: String,
 }
 
+/// Host-facing preview for a published release. Neither the registry host,
+/// descriptor nor reviewed graph is supplied by an operator transport.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PublishedArtifactDependencyReview {
+    pub reference: OciArtifactReference,
+    pub descriptor: ModuleArtifactDescriptor,
+    pub registry_id: String,
+    pub payload_media_type: String,
+    pub dependency_review: ArtifactDependencyReview,
+}
+
 #[derive(Clone, Serialize)]
 struct CandidateWitness {
     candidate: ModuleResolutionCandidate,
@@ -61,6 +73,7 @@ struct CandidateWitness {
     tenant_lifecycle_revision: u64,
     security_revision: u64,
     registry_revision: u64,
+    published_contract_digest: Option<String>,
     capability_grant_revision: u64,
     dependency_lock: ModuleDependencyLockGraph,
 }
@@ -303,6 +316,23 @@ async fn load_candidate(
     {
         return Ok(None);
     }
+    let published_contract_digest = if use_kind == DependencyUse::NewAdmission {
+        let target = require_published_target_matches(
+            tx,
+            &registry,
+            &artifact.descriptor,
+            &artifact.reference,
+            Some(&artifact.payload_media_type),
+        )
+        .await?;
+        target
+            .as_ref()
+            .map(crate::promotion::digest_json)
+            .transpose()
+            .map_err(dependency_error)?
+    } else {
+        None
+    };
     let candidate = ModuleResolutionCandidate {
         node: ModuleDependencyLockNode {
             slug: artifact.release.slug,
@@ -338,6 +368,7 @@ async fn load_candidate(
         tenant_lifecycle_revision,
         security_revision: security.revision,
         registry_revision: registry.revision(),
+        published_contract_digest,
         capability_grant_revision: artifact.capability_grant_revision,
         dependency_lock: artifact.dependency_lock,
     }))
@@ -346,7 +377,7 @@ async fn load_candidate(
 async fn require_release_eligible_on(
     tx: &DatabaseTransaction,
     release: &crate::ArtifactReleaseRef,
-) -> Result<(u64, u64), ModuleInstallationError> {
+) -> Result<(u64, ArtifactRegistryExecutionAuthority), ModuleInstallationError> {
     let security = SeaOrmModuleArtifactSecurityResolver::resolve_on(tx, release)
         .await
         .map_err(dependency_error)?;
@@ -359,7 +390,42 @@ async fn require_release_eligible_on(
             "artifact release is yanked, quarantined or revoked",
         ));
     }
-    Ok((security.revision, registry.revision()))
+    Ok((security.revision, registry))
+}
+
+/// A listed runtime release cannot be admitted from a different manifest,
+/// registry host, repository, descriptor, or payload representation even
+/// if its executable bytes have the same digest.
+async fn require_published_target_matches(
+    tx: &DatabaseTransaction,
+    registry: &ArtifactRegistryExecutionAuthority,
+    descriptor: &ModuleArtifactDescriptor,
+    reference: &OciArtifactReference,
+    payload_media_type: Option<&str>,
+) -> Result<
+    Option<crate::governance::market_projections::PublishedArtifactAdmissionTarget>,
+    ModuleInstallationError,
+> {
+    if registry.status() != ModuleArtifactRegistryReleaseStatus::Active {
+        return Ok(None);
+    }
+    let target = crate::SeaOrmModuleGovernanceService::published_artifact_admission_target_for(
+        tx,
+        &descriptor.slug,
+        &descriptor.version,
+    )
+    .await
+    .map_err(dependency_error)?;
+    if target.reference != *reference
+        || target.contract.descriptor != *descriptor
+        || payload_media_type
+            .is_some_and(|media_type| media_type != target.contract.payload_media_type)
+    {
+        return Err(dependency_error(
+            "selected artifact does not match the exact published OCI admission contract",
+        ));
+    }
+    Ok(Some(target))
 }
 
 fn static_slugs(
@@ -386,9 +452,20 @@ async fn review_on(
     request: &ArtifactDependencyReviewRequest,
     composition: &crate::ModuleCompositionSnapshot,
     allowed_slugs: Option<&BTreeSet<String>>,
+    payload_media_type: Option<&str>,
 ) -> Result<ArtifactDependencyReview, ModuleInstallationError> {
     request.validate()?;
-    let root_authority = require_release_eligible_on(tx, &request.descriptor.release_ref()).await?;
+    let (security_revision, registry) =
+        require_release_eligible_on(tx, &request.descriptor.release_ref()).await?;
+    let published_target = require_published_target_matches(
+        tx,
+        &registry,
+        &request.descriptor,
+        &request.reference,
+        payload_media_type,
+    )
+    .await?;
+    let root_authority = (security_revision, registry.revision(), published_target);
     let static_slugs = static_slugs(composition)?;
     if static_slugs.contains(&request.descriptor.slug) {
         return Err(dependency_error(
@@ -470,9 +547,58 @@ impl SeaOrmArtifactInstallationStore {
         let composition = crate::SeaOrmModuleCompositionService::active_snapshot_on(&tx)
             .await
             .map_err(dependency_error)?;
-        let review = review_on(&tx, &request, &composition, None).await?;
+        let review = review_on(&tx, &request, &composition, None, None).await?;
         tx.commit().await.map_err(store_error)?;
         Ok(review)
+    }
+
+    pub(crate) async fn review_published_dependencies(
+        &self,
+        slug: &str,
+        version: &str,
+        scope: ModuleInstallationScope,
+        graph_revision: u64,
+        trust_policy: TrustPolicyRevision,
+    ) -> Result<PublishedArtifactDependencyReview, ModuleInstallationError> {
+        if !rustok_api::is_valid_module_slug(slug) || semver::Version::parse(version).is_err() {
+            return Err(dependency_error("invalid published release selection"));
+        }
+        let tx = crate::backend::begin_snapshot_transaction(&self.db)
+            .await
+            .map_err(store_error)?;
+        configure_rls_scope(&tx, &scope).await?;
+        let target = crate::SeaOrmModuleGovernanceService::published_artifact_admission_target_for(
+            &tx, slug, version,
+        )
+        .await
+        .map_err(dependency_error)?;
+        let request = ArtifactDependencyReviewRequest {
+            reference: target.reference.clone(),
+            descriptor: target.contract.descriptor.clone(),
+            scope,
+            graph_revision,
+            platform_version: env!("CARGO_PKG_VERSION").into(),
+            trust_policy,
+        };
+        let composition = crate::SeaOrmModuleCompositionService::active_snapshot_on(&tx)
+            .await
+            .map_err(dependency_error)?;
+        let dependency_review = review_on(
+            &tx,
+            &request,
+            &composition,
+            None,
+            Some(&target.contract.payload_media_type),
+        )
+        .await?;
+        tx.commit().await.map_err(store_error)?;
+        Ok(PublishedArtifactDependencyReview {
+            reference: target.reference,
+            descriptor: target.contract.descriptor,
+            registry_id: target.contract.artifact.registry_id,
+            payload_media_type: target.contract.payload_media_type,
+            dependency_review,
+        })
     }
 }
 
@@ -542,7 +668,12 @@ pub(super) async fn require_reviewed_dependencies_on(
                 "artifact cannot replace a selected native module",
             ));
         }
-        require_release_eligible_on(tx, &artifact.release).await?;
+        let (_, registry) = require_release_eligible_on(tx, &artifact.release).await?;
+        if registry.status() == ModuleArtifactRegistryReleaseStatus::Active {
+            return Err(dependency_error(
+                "a listed artifact requires an exact published dependency review even without dependencies",
+            ));
+        }
         return Ok(());
     }
     let current = review_on(
@@ -561,6 +692,7 @@ pub(super) async fn require_reviewed_dependencies_on(
         },
         &composition,
         Some(&slugs),
+        Some(&artifact.payload_media_type),
     )
     .await?;
     if current.dependency_lock != artifact.dependency_lock

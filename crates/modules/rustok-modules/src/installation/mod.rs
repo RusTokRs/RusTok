@@ -42,7 +42,8 @@ pub(crate) use locks::{
 };
 pub use store::{
     ArtifactDependencyReview, ArtifactDependencyReviewRequest, LegacyBlobCopyReceipt,
-    SeaOrmArtifactInstallationStore, SeaOrmArtifactSandboxPolicyResolver,
+    PublishedArtifactDependencyReview, SeaOrmArtifactInstallationStore,
+    SeaOrmArtifactSandboxPolicyResolver,
 };
 pub(crate) use store::{
     BlobGeneration, LegacyBlobCopyAdmission, resolve_active_many_in_transaction,

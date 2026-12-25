@@ -26,7 +26,9 @@ mod tenant_lifecycle;
 pub use blob_generation::LegacyBlobCopyReceipt;
 pub(crate) use blob_generation::{BlobGeneration, LegacyBlobCopyAdmission};
 pub(crate) use dependency_resolution::validate_platform_compatibility;
-pub use dependency_resolution::{ArtifactDependencyReview, ArtifactDependencyReviewRequest};
+pub use dependency_resolution::{
+    ArtifactDependencyReview, ArtifactDependencyReviewRequest, PublishedArtifactDependencyReview,
+};
 #[cfg(test)]
 pub(super) use migration_checkpoint::{
     MAX_ARTIFACT_MIGRATION_CHECKPOINT_BYTES, validate_migration_checkpoint_request,

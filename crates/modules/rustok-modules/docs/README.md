@@ -1057,8 +1057,17 @@ Graph revisions must fit the positive signed integer persisted range.
 The installation root may not appear in its own transitive lock graph;
 installation decoding uses the same validator as admission and execution.
 These structural checks do not replace current catalog trust/admission
-evidence. The owner review and installer factory are wired; the authorized
-server-host initial admission entry remains pending.
+evidence. The host-only published review derives the immutable OCI location
+from the canonical active contract and pinned platform admission, not the
+registry ID or a caller-supplied reference. Listed roots require an exact
+review even with no dependencies; reviewed listed dependencies bind the same
+contract. The commit revalidates the host, manifest, descriptor, payload and
+media type under the owner fences. The uploaded source checksum of a
+platform-built release is not its executable payload identity; both security
+and registry authority use the published runtime digest. The owner review
+and installer factory are wired; the authorized server-host initial
+admission entry, egress allowlist, current grant policy and reserved native
+namespace check remain pending.
 Every required artifact must match the policy's installation/graph/capability
 facts and active observed assignment on the same node and reconciliation
 revision. The owner checks the observed-head revision before and after the

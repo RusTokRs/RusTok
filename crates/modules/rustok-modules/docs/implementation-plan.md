@@ -2890,6 +2890,34 @@ were intentionally not run.
   New verified admission rejects an incompatible platform version, blank
   signer or zero trust/policy/grant revision. The private byte-publication
   helper is no longer an external admission API.
+- The published marketplace selection is now owner-derived. The host passes
+  an exact slug/version, scope and its policy revisions; the owner resolves the
+  active immutable published artifact contract and the corresponding
+  platform-admission receipt (not a mutable tag, registry ID used as a host,
+  client descriptor or a newer unrelated admission). The review includes the
+  actual OCI location, exact descriptor, media type, catalog and security
+  authority and the frozen dependency graph. Listed roots need a review even
+  with an empty graph; new dependency selection also verifies the published
+  contract of each listed dependency. A new write revalidates after acquiring
+  the owner fences, while a terminal receipt still replays exactly.
+  Registry execution and security projections distinguish the uploaded source
+  checksum from the admitted runtime payload digest for platform builds.
+  This does not authorize any caller-selected registry, automatic capability
+  grants, native reserved slug, or unlisted marketplace fallback.
+  Published admission follow-up (2026-12-25, base `9d20c40a`): 83
+  targeted installation, dependency, solver, security, registry publication,
+  governance action, marketplace projection and authority tests passed.
+  Four PostgreSQL-only tests were ignored without a disposable database
+  fixture. The new SQLite installation regression uses the real owner
+  transaction with isolated already-published read-side facts and fixture
+  verifier/CAS/RBAC ports; the publication regression separately executes the
+  governance writer. Both prove source-versus-runtime checksum separation,
+  exact persisted OCI selection, mandatory dependency-free review, stale
+  review denial after yank/unyank and committed receipt replay. Three
+  control-plane source guards and the strict rustok-modules all-target
+  remediation gate passed. Manual caller/diff inspection was used because
+  no usable codegraph index was available. No mounted server, real OCI fetch,
+  live verifier or PostgreSQL execution was claimed.
 - Complete the server-host initial admission entry: select authorized OCI
   source, exact platform and trust/capability revisions, RBAC authority and
   explicit sandbox grants, then use the reviewed owner command. Host only

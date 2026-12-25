@@ -915,7 +915,8 @@ async fn postgres_operator_uses_explicit_tenant_rls_snapshot() {
          CREATE TABLE module_artifact_work_generations(installation_id UUID, work_generation BIGINT, retired BOOLEAN);
          CREATE TABLE module_external_prebuilt_ingress(release_digest TEXT, scope_kind TEXT, scope_tenant_key TEXT, publisher_identity TEXT);
          CREATE TABLE module_artifact_security_states(module_slug TEXT, module_version TEXT, payload_digest TEXT, revision BIGINT, status TEXT, policy_revision TEXT, reason_code TEXT, reason_detail TEXT);
-         CREATE TABLE registry_module_releases(slug TEXT, version TEXT, checksum_sha256 TEXT, status TEXT);
+         CREATE TABLE registry_module_releases(slug TEXT, version TEXT, checksum_sha256 TEXT, status TEXT, id TEXT);
+         CREATE TABLE registry_module_release_artifacts(release_id TEXT PRIMARY KEY, artifact JSONB);
          CREATE TABLE module_retention_holds(hold_id UUID PRIMARY KEY, target_type TEXT, target_identity TEXT, target JSONB, kind JSONB, created_at TIMESTAMPTZ);
          ALTER TABLE module_artifact_installations ENABLE ROW LEVEL SECURITY;
          CREATE POLICY installation_scope ON module_artifact_installations USING (tenant_id::text = current_setting('rustok.tenant_id',true));

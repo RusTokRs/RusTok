@@ -1673,6 +1673,14 @@ rollback without relying on workspace source composition.
   and sorted platform/tenant slug fences before installation/evidence/outbox
   commit. A missing or stale review cannot create an installation. Exact
   committed replay remains independent of mutable dependency state.
+- [x] Derive a published release's exact OCI location and executable identity
+  from the active canonical contract and its pinned platform admission. Bind
+  the published artifact evidence and current authority into the dependency
+  review, including dependency-free listed roots and listed dependencies.
+  Reject changed registry host, manifest, descriptor or media type before a
+  durable installation write. Separate source upload checksum from executable
+  payload digest in registry and security authority. Private explicitly
+  trusted unlisted admission is not a marketplace fallback.
 - [ ] Compose the authenticated server initial-admission transport around
   the owner review and installer factory with the authorized registry,
   isolated verification worker, concrete platform/capability policy and

@@ -213,9 +213,19 @@ digests and cannot change the active composition or an existing intake record.
   Exact committed replay still precedes current dependency checks. The
   `ModuleControlPlane::artifact_installer` factory composes the durable store
   with the host's registry, CAS, trust verifier and RBAC owner port. The
-  authenticated server initial-install entry, trusted registry/policy/grant
-  selection, PostgreSQL concurrency proof and observed activation remain
-  open (see consolidation plan §3.2).
+  authorized server initial-install entry remains open. The host-only
+  `review_published_artifact_dependencies` derives an active marketplace
+  release's exact OCI registry host, repository, manifest, descriptor and
+  payload media type from the published contract and its pinned platform
+  admission. Registry security/continuity use the executable payload digest,
+  not the uploaded source checksum of a platform-built release. A listed
+  release requires that exact review even with no dependencies; newly reviewed
+  dependencies also bind their published contracts. Commit revalidates the
+  same owner facts under the slug fences; unlisted trusted-owner admission is
+  a distinct policy path, not a public marketplace fallback. Host egress
+  allowlisting, current trust/capability grants, reserved native slugs,
+  PostgreSQL concurrency proof and observed activation remain open (see
+  consolidation plan §3.2).
 - Activation (including governed activation) and both rollback entrypoints
   now revalidate the exact frozen transitive lock under composition and sorted
   slug fences, using recorded owner verification evidence and current

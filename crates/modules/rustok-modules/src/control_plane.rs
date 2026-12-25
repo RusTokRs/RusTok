@@ -381,6 +381,22 @@ impl ModuleControlPlane {
         self.installation().review_dependencies(request).await
     }
 
+    /// Review an exact active marketplace release without accepting a caller
+    /// supplied OCI host, manifest or descriptor. The host still authorizes
+    /// scope, registry egress and sandbox policy before invoking the installer.
+    pub async fn review_published_artifact_dependencies(
+        &self,
+        slug: &str,
+        version: &str,
+        scope: crate::ModuleInstallationScope,
+        graph_revision: u64,
+        trust_policy: crate::TrustPolicyRevision,
+    ) -> Result<crate::PublishedArtifactDependencyReview, crate::ModuleInstallationError> {
+        self.installation()
+            .review_published_dependencies(slug, version, scope, graph_revision, trust_policy)
+            .await
+    }
+
     /// Composes initial admission with the canonical owner store and the
     /// supplied host registry, CAS, verifier and RBAC owner port.
     pub fn artifact_installer<R, B, P>(

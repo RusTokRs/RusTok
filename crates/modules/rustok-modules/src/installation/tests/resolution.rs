@@ -2043,3 +2043,209 @@ async fn selection_dependency_tenant_fallback_must_have_current_outgoing_graph()
     store.deactivate_artifact(deactivate).await.unwrap();
     assert_selection_status(&db, fallback, "active", 2).await;
 }
+
+#[tokio::test]
+async fn published_admission_binds_exact_oci_and_runtime_payload_before_commit() {
+    let (db, owner, _) = dependency_review_fixture().await;
+    let scope = ModuleInstallationScope::Platform;
+    let package = package(ArtifactPayloadKind::WasmComponent);
+    let descriptor = &package.descriptor;
+    let source_digest = format!("sha256:{}", "f".repeat(64));
+    let evidence = [
+        crate::ModuleMarketplaceEvidenceKind::AuthorSignature,
+        crate::ModuleMarketplaceEvidenceKind::BuildServiceAttestation,
+        crate::ModuleMarketplaceEvidenceKind::Sbom,
+        crate::ModuleMarketplaceEvidenceKind::Provenance,
+        crate::ModuleMarketplaceEvidenceKind::PlatformAdmission,
+        crate::ModuleMarketplaceEvidenceKind::MarketplaceApproval,
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(index, kind)| crate::ModuleMarketplaceEvidenceReference {
+        kind,
+        reference: format!("evidence://published/{index}"),
+        digest: format!(
+            "sha256:{}",
+            char::from(b'a' + index as u8).to_string().repeat(64)
+        ),
+    })
+    .collect();
+    let artifact = crate::ModuleMarketplaceArtifactRelease {
+        registry_id: "local".into(),
+        repository: package.reference.repository.clone(),
+        origin: crate::ModuleMarketplaceArtifactOrigin::PlatformBuilt,
+        runtime_kind: crate::ModuleMarketplaceRuntimeKind::WasmComponent,
+        oci_manifest_digest: package.reference.digest.clone(),
+        payload_digest: descriptor.artifact_digest.clone(),
+        descriptor_digest: crate::canonical_artifact_descriptor_digest(descriptor),
+        source_reference: "source://reviewed".into(),
+        source_digest: source_digest.clone(),
+        evidence,
+    };
+    let lineage = crate::ArtifactSourceLineage {
+        origin: crate::ArtifactOrigin::Marketplace,
+        source_digest: source_digest.clone(),
+        parent_release: None,
+    };
+    // The release publication test exercises the governance writer. Here
+    // isolate its already-published read-side facts, while keeping every
+    // actual installation, dependency, CAS/outbox and lifecycle migration.
+    // SQLite memory fixtures use a single connection.
+    db.execute_unprepared(
+        "CREATE TEMP TABLE registry_module_releases (id TEXT PRIMARY KEY, request_id TEXT, slug TEXT, version TEXT, artifact_origin TEXT, checksum_sha256 TEXT, status TEXT, published_at TEXT);
+         CREATE TEMP TABLE registry_module_release_artifacts (release_id TEXT PRIMARY KEY, request_id TEXT, artifact JSON, descriptor JSON, lineage JSON);
+         CREATE TEMP TABLE registry_publish_platform_admissions (request_id TEXT, registry_id TEXT, registry TEXT, repository TEXT, manifest_digest TEXT, payload_digest TEXT, descriptor_digest TEXT, descriptor JSON, runtime_kind TEXT, media_type TEXT, admission_digest TEXT);
+         CREATE TEMP TABLE registry_release_authority_revisions (slug TEXT, version TEXT, revision INTEGER);"
+    ).await.unwrap();
+    db.execute_raw(Statement::from_sql_and_values(DbBackend::Sqlite,
+        "INSERT INTO registry_module_releases VALUES ('release-1','request-1',?1,?2,'platform_built',?3,'active',CURRENT_TIMESTAMP)",
+        vec![descriptor.slug.clone().into(), descriptor.version.clone().into(), source_digest.trim_start_matches("sha256:").into()],
+    )).await.unwrap();
+    db.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Sqlite,
+        "INSERT INTO registry_module_release_artifacts VALUES ('release-1','request-1',?1,?2,?3)",
+        vec![
+            serde_json::to_string(&artifact).unwrap().into(),
+            serde_json::to_string(descriptor).unwrap().into(),
+            serde_json::to_string(&lineage).unwrap().into(),
+        ],
+    ))
+    .await
+    .unwrap();
+    db.execute_raw(Statement::from_sql_and_values(DbBackend::Sqlite,
+        "INSERT INTO registry_publish_platform_admissions VALUES ('request-1','local',?1,?2,?3,?4,?5,?6,'wasm_component',?7,?8)",
+        vec![package.reference.registry.clone().into(), package.reference.repository.clone().into(),
+             package.reference.digest.clone().into(), artifact.payload_digest.clone().into(),
+             artifact.descriptor_digest.clone().into(), serde_json::to_string(descriptor).unwrap().into(),
+             package.media_type.clone().into(), "e".repeat(64).into()],
+    )).await.unwrap();
+    db.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Sqlite,
+        "INSERT INTO registry_release_authority_revisions VALUES (?1,?2,1)",
+        vec![
+            descriptor.slug.clone().into(),
+            descriptor.version.clone().into(),
+        ],
+    ))
+    .await
+    .unwrap();
+
+    let review = owner
+        .review_published_artifact_dependencies(
+            &descriptor.slug,
+            &descriptor.version,
+            scope.clone(),
+            1,
+            trust_policy(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(review.reference, package.reference);
+    assert_eq!(review.descriptor, *descriptor);
+    assert_eq!(review.payload_media_type, package.media_type);
+    assert_eq!(review.registry_id, "local");
+    assert!(review.dependency_review.dependency_lock.nodes.is_empty());
+    let security = crate::SeaOrmModuleArtifactSecurityResolver::new(db.clone());
+    assert_eq!(
+        security
+            .resolve(&descriptor.release_ref())
+            .await
+            .unwrap()
+            .registry_status,
+        crate::ModuleArtifactRegistryReleaseStatus::Active
+    );
+    let source = crate::ArtifactReleaseRef {
+        digest: source_digest,
+        ..descriptor.release_ref()
+    };
+    assert_eq!(
+        security.resolve(&source).await.unwrap().registry_status,
+        crate::ModuleArtifactRegistryReleaseStatus::Unlisted
+    );
+
+    let command = admission_command(package.reference.clone(), scope.clone());
+    assert!(matches!(
+        admit_reviewed_fixture(&owner, package.clone(), command.clone()).await,
+        Err(ModuleInstallationError::DependencyLock(_))
+    ));
+    let mut reviewed = command;
+    reviewed.dependency_lock = review.dependency_review.dependency_lock;
+    reviewed.dependency_review_digest = Some(review.dependency_review.review_digest);
+    let mut wrong_host = package.clone();
+    wrong_host.reference.registry = "other.example".into();
+    assert!(
+        owner
+            .review_artifact_dependencies(dependency_review_request(&wrong_host, scope.clone()))
+            .await
+            .is_err()
+    );
+    let mut wrong = reviewed.clone();
+    wrong.reference = wrong_host.reference.clone();
+    assert!(matches!(
+        admit_reviewed_fixture(&owner, wrong_host, wrong).await,
+        Err(ModuleInstallationError::DependencyLock(_))
+    ));
+    let mut wrong_manifest = package.clone();
+    wrong_manifest.reference.digest = format!("sha256:{}", "c".repeat(64));
+    assert!(
+        owner
+            .review_artifact_dependencies(dependency_review_request(&wrong_manifest, scope.clone()))
+            .await
+            .is_err()
+    );
+
+    // Yanking and unyanking change the authority revision even if the exact
+    // content is unchanged; an old approved preview is not a new admission.
+    db.execute_unprepared("UPDATE registry_module_releases SET status='yanked'; UPDATE registry_release_authority_revisions SET revision=2").await.unwrap();
+    assert!(
+        owner
+            .review_published_artifact_dependencies(
+                &descriptor.slug,
+                &descriptor.version,
+                scope.clone(),
+                1,
+                trust_policy()
+            )
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        security
+            .resolve(&descriptor.release_ref())
+            .await
+            .unwrap()
+            .registry_status,
+        crate::ModuleArtifactRegistryReleaseStatus::Yanked
+    );
+    assert!(
+        admit_reviewed_fixture(&owner, package.clone(), reviewed.clone())
+            .await
+            .is_err()
+    );
+    db.execute_unprepared("UPDATE registry_module_releases SET status='active'; UPDATE registry_release_authority_revisions SET revision=3").await.unwrap();
+    assert!(matches!(
+        admit_reviewed_fixture(&owner, package.clone(), reviewed.clone()).await,
+        Err(ModuleInstallationError::AdmissionRevisionConflict(_))
+    ));
+    let fresh = owner
+        .review_published_artifact_dependencies(
+            &descriptor.slug,
+            &descriptor.version,
+            scope.clone(),
+            1,
+            trust_policy(),
+        )
+        .await
+        .unwrap();
+    reviewed.dependency_review_digest = Some(fresh.dependency_review.review_digest);
+    let committed = admit_reviewed_fixture(&owner, package.clone(), reviewed.clone())
+        .await
+        .unwrap();
+    assert!(committed.created);
+    db.execute_unprepared("UPDATE registry_module_releases SET status='yanked'; UPDATE registry_release_authority_revisions SET revision=4").await.unwrap();
+    let replay = admit_reviewed_fixture(&owner, package, reviewed)
+        .await
+        .unwrap();
+    assert!(!replay.created);
+    assert_eq!(replay.installation_id, committed.installation_id);
+}

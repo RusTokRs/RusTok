@@ -608,9 +608,9 @@ pub use installation::{
     ArtifactUninstallResult, ArtifactVerificationEvidence, DurableArtifactBlobStore,
     InstalledModuleArtifact, ModuleArtifactPackage, ModuleInstallationError,
     ModuleInstallationScope, ModuleInstaller, OciArtifactReference,
-    SeaOrmArtifactBlobRetentionPolicy, SeaOrmArtifactInstallationStore,
-    SeaOrmArtifactSandboxPolicyResolver, SnapshotArtifactBlobRetentionPolicy, StagedArtifactBlob,
-    TransitionRollbackRequest,
+    PublishedArtifactDependencyReview, SeaOrmArtifactBlobRetentionPolicy,
+    SeaOrmArtifactInstallationStore, SeaOrmArtifactSandboxPolicyResolver,
+    SnapshotArtifactBlobRetentionPolicy, StagedArtifactBlob, TransitionRollbackRequest,
 };
 pub use lifecycle::{ModuleOperationIssue, ModuleOperationRecoveryAction, ModuleOperationStatus};
 pub use lifecycle_writer::{

@@ -89,22 +89,25 @@ impl ArtifactRegistryExecutionAuthority {
         let backend = SupportedBackend::new(db.get_database_backend()).map_err(store_error)?;
         let visibility = match backend {
             SupportedBackend::Postgres => {
-                "NOT row_security_active('registry_release_authority_revisions'::regclass) AND NOT row_security_active('registry_module_releases'::regclass)"
+                "NOT row_security_active('registry_release_authority_revisions'::regclass) AND NOT row_security_active('registry_module_releases'::regclass) AND NOT row_security_active('registry_module_release_artifacts'::regclass)"
             }
             SupportedBackend::Sqlite => "1",
         };
         // A single statement observes the witness and exact registry status
         // together, including when no matching release has ever been listed.
+        let payload = registry_payload_digest_sql(backend);
         let row = db.query_one_raw(Statement::from_sql_and_values(
             backend.db_backend(),
             format!(
-                "SELECT authority.revision, listed.status, listed.slug AS listed_slug, listed.checksum_sha256,
+                "SELECT authority.revision, listed.status AS registry_status, listed.slug AS listed_slug,
+                        published.release_id AS runtime_contract_id, {payload} AS registry_payload_digest,
                         ({visibility}) AS complete_visibility
                  FROM (SELECT CAST({} AS TEXT) AS slug, CAST({} AS TEXT) AS version) AS target
                  LEFT JOIN registry_release_authority_revisions AS authority
                    ON authority.slug = target.slug AND authority.version = target.version
                  LEFT JOIN registry_module_releases AS listed
-                   ON listed.slug = target.slug AND listed.version = target.version",
+                   ON listed.slug = target.slug AND listed.version = target.version
+                 LEFT JOIN registry_module_release_artifacts AS published ON published.release_id = listed.id",
                 backend.placeholder(1), backend.placeholder(2),
             ),
             vec![release.slug.clone().into(), release.version.clone().into()],
@@ -129,24 +132,7 @@ impl ArtifactRegistryExecutionAuthority {
                 ));
             }
         };
-        let checksum: Option<String> = row.try_get("", "checksum_sha256").map_err(store_error)?;
-        let status: Option<String> = row.try_get("", "status").map_err(store_error)?;
-        let listed_digest_mismatch = listed.is_some()
-            && checksum.as_deref() != Some(release.digest.trim_start_matches("sha256:"));
-        let status = match (listed, status.as_deref()) {
-            (None, None) => ModuleArtifactRegistryReleaseStatus::Unlisted,
-            (Some(_), Some(value))
-                if checksum.as_deref() == Some(release.digest.trim_start_matches("sha256:")) =>
-            {
-                registry_release_status(value)
-            }
-            (Some(_), Some(_)) => ModuleArtifactRegistryReleaseStatus::Unlisted,
-            _ => {
-                return Err(ModuleArtifactSecurityError::Store(
-                    "invalid registry release status".into(),
-                ));
-            }
-        };
+        let (status, listed_digest_mismatch) = registry_status_for_release(&row, release)?;
         if status == ModuleArtifactRegistryReleaseStatus::Unavailable {
             return Err(ModuleArtifactSecurityError::AuthorizationDenied(
                 "registry release is unavailable".into(),
@@ -800,21 +786,24 @@ async fn load_snapshot<C: ConnectionTrait>(
     // and unlisted are valid only with complete visibility of global tables.
     let visibility = match (backend, lock_row) {
         (SupportedBackend::Postgres, true) => {
-            "NOT row_security_active('module_artifact_security_states'::regclass) AND NOT row_security_active('registry_module_releases'::regclass) AND current_setting('transaction_isolation') = 'read committed'"
+            "NOT row_security_active('module_artifact_security_states'::regclass) AND NOT row_security_active('registry_module_releases'::regclass) AND NOT row_security_active('registry_module_release_artifacts'::regclass) AND current_setting('transaction_isolation') = 'read committed'"
         }
         (SupportedBackend::Postgres, false) => {
-            "NOT row_security_active('module_artifact_security_states'::regclass) AND NOT row_security_active('registry_module_releases'::regclass)"
+            "NOT row_security_active('module_artifact_security_states'::regclass) AND NOT row_security_active('registry_module_releases'::regclass) AND NOT row_security_active('registry_module_release_artifacts'::regclass)"
         }
         (SupportedBackend::Sqlite, _) => "1",
     };
     let p = |index| backend.placeholder(index);
+    let payload = registry_payload_digest_sql(backend);
     let row = connection
         .query_one_raw(Statement::from_sql_and_values(
             backend.db_backend(),
             format!(
                 "SELECT security.revision, security.status, security.policy_revision,
                         security.reason_code, security.reason_detail,
-                        listed.status AS registry_status, ({visibility}) AS complete_visibility
+                        listed.status AS registry_status, listed.slug AS listed_slug,
+                        published.release_id AS runtime_contract_id, {payload} AS registry_payload_digest,
+                        ({visibility}) AS complete_visibility
                  FROM (SELECT 1 AS singleton) AS target
                  LEFT JOIN (
                      SELECT revision, status, policy_revision, reason_code, reason_detail
@@ -823,14 +812,13 @@ async fn load_snapshot<C: ConnectionTrait>(
                  ) AS security ON TRUE
                  LEFT JOIN registry_module_releases AS listed
                    ON listed.slug = {slug} AND listed.version = {version}
-                  AND listed.checksum_sha256 = {checksum}",
-                slug=p(1), version=p(2), digest=p(3), checksum=p(4),
+                 LEFT JOIN registry_module_release_artifacts AS published ON published.release_id = listed.id",
+                slug=p(1), version=p(2), digest=p(3),
             ),
             vec![
                 release.slug.clone().into(),
                 release.version.clone().into(),
                 release.digest.clone().into(),
-                release.digest.trim_start_matches("sha256:").to_owned().into(),
             ],
         ))
         .await
@@ -844,12 +832,7 @@ async fn load_snapshot<C: ConnectionTrait>(
             "artifact security snapshot requires complete visibility and current commit fences",
         ));
     }
-    let registry_status = row
-        .try_get::<Option<String>>("", "registry_status")
-        .map_err(store_error)?
-        .as_deref()
-        .map(registry_release_status)
-        .unwrap_or(ModuleArtifactRegistryReleaseStatus::Unlisted);
+    let (registry_status, _) = registry_status_for_release(&row, release)?;
     match row
         .try_get::<Option<i64>>("", "revision")
         .map_err(store_error)?
@@ -864,6 +847,49 @@ async fn load_snapshot<C: ConnectionTrait>(
             reason_code: None,
             reason_detail: None,
         }),
+    }
+}
+
+/// The release-row checksum identifies the uploaded source for a platform
+/// build. The published runtime contract identifies the executable payload.
+/// Source-only listings keep their historical status projection, but cannot
+/// authorize a new marketplace installation without a canonical contract.
+fn registry_payload_digest_sql(backend: SupportedBackend) -> String {
+    let payload = match backend {
+        SupportedBackend::Postgres => "published.artifact->>'payload_digest'",
+        SupportedBackend::Sqlite => "json_extract(published.artifact, '$.payload_digest')",
+    };
+    format!(
+        "CASE WHEN published.release_id IS NOT NULL THEN {payload} ELSE ('sha256:' || listed.checksum_sha256) END"
+    )
+}
+
+fn registry_status_for_release(
+    row: &QueryResult,
+    release: &ArtifactReleaseRef,
+) -> Result<(ModuleArtifactRegistryReleaseStatus, bool), ModuleArtifactSecurityError> {
+    let listed: Option<String> = row.try_get("", "listed_slug").map_err(store_error)?;
+    let status: Option<String> = row.try_get("", "registry_status").map_err(store_error)?;
+    let contract: Option<String> = row
+        .try_get("", "runtime_contract_id")
+        .map_err(store_error)?;
+    let digest: Option<String> = row
+        .try_get("", "registry_payload_digest")
+        .map_err(store_error)?;
+    match (listed, status) {
+        (None, None) => Ok((ModuleArtifactRegistryReleaseStatus::Unlisted, false)),
+        (Some(_), Some(status)) => {
+            // Never treat corrupt canonical evidence as an unlisted artifact.
+            if contract.is_some() && !digest.as_deref().is_some_and(valid_digest) {
+                return Err(store_error("published runtime payload identity is invalid"));
+            }
+            if digest.as_deref() == Some(release.digest.as_str()) {
+                Ok((registry_release_status(&status), false))
+            } else {
+                Ok((ModuleArtifactRegistryReleaseStatus::Unlisted, true))
+            }
+        }
+        _ => Err(store_error("invalid registry release status")),
     }
 }
 
@@ -1703,7 +1729,8 @@ mod tests {
     async fn m4_admission_registry_authority_rejects_yank_and_conflicting_listed_digest() {
         let db = Database::connect("sqlite::memory:").await.unwrap();
         db.execute_unprepared(
-            "CREATE TABLE registry_module_releases (slug TEXT, version TEXT, checksum_sha256 TEXT, status TEXT);
+            "CREATE TABLE registry_module_releases (slug TEXT, version TEXT, checksum_sha256 TEXT, status TEXT, id TEXT);
+             CREATE TABLE registry_module_release_artifacts (release_id TEXT PRIMARY KEY, artifact JSONB);
              CREATE TABLE registry_release_authority_revisions (slug TEXT, version TEXT, revision BIGINT);"
         ).await.unwrap();
         let release = command().release;
@@ -1722,7 +1749,7 @@ mod tests {
         .unwrap();
         db.execute_raw(Statement::from_sql_and_values(
             DbBackend::Sqlite,
-            "INSERT INTO registry_module_releases VALUES (?1,?2,?3,'active')",
+            "INSERT INTO registry_module_releases (slug,version,checksum_sha256,status,id) VALUES (?1,?2,?3,'active','release-1')",
             vec![
                 release.slug.clone().into(),
                 release.version.clone().into(),
@@ -1780,7 +1807,8 @@ mod tests {
         tx.execute_unprepared(&format!(
             "CREATE SCHEMA {schema}; SET LOCAL search_path TO {schema};
              CREATE TABLE module_artifact_security_states (module_slug TEXT, module_version TEXT, payload_digest TEXT, revision BIGINT, status TEXT, policy_revision TEXT, reason_code TEXT, reason_detail TEXT);
-             CREATE TABLE registry_module_releases (slug TEXT, version TEXT, checksum_sha256 TEXT, status TEXT);
+             CREATE TABLE registry_module_releases (slug TEXT, version TEXT, checksum_sha256 TEXT, status TEXT, id TEXT);
+             CREATE TABLE registry_module_release_artifacts (release_id TEXT PRIMARY KEY, artifact JSONB);
              CREATE TABLE registry_release_authority_revisions (slug TEXT, version TEXT, revision BIGINT);
              CREATE ROLE {role} NOLOGIN; GRANT {role} TO CURRENT_USER; GRANT USAGE ON SCHEMA {schema} TO {role};
              GRANT SELECT, UPDATE ON ALL TABLES IN SCHEMA {schema} TO {role};"
@@ -1804,6 +1832,7 @@ mod tests {
             ("module_artifact_security_states", "false"),
             ("module_artifact_security_states", "true"),
             ("registry_module_releases", "false"),
+            ("registry_module_release_artifacts", "false"),
             ("registry_release_authority_revisions", "false"),
         ] {
             tx.execute_unprepared(&format!(
@@ -1866,7 +1895,8 @@ mod tests {
             .unwrap();
         setup.execute_unprepared(
             "CREATE TABLE module_artifact_activation_locks (scope_kind TEXT NOT NULL, scope_tenant_key TEXT NOT NULL, slug TEXT NOT NULL, PRIMARY KEY (scope_kind, scope_tenant_key, slug));
-             CREATE TABLE registry_module_releases (slug TEXT, version TEXT, checksum_sha256 TEXT, status TEXT);
+             CREATE TABLE registry_module_releases (slug TEXT, version TEXT, checksum_sha256 TEXT, status TEXT, id TEXT);
+             CREATE TABLE registry_module_release_artifacts (release_id TEXT PRIMARY KEY, artifact JSONB);
              CREATE TABLE module_artifact_security_states (module_slug TEXT NOT NULL, module_version TEXT NOT NULL, payload_digest TEXT NOT NULL, revision BIGINT NOT NULL, status TEXT NOT NULL, policy_revision TEXT NOT NULL, reason_code TEXT NOT NULL, reason_detail TEXT NOT NULL, changed_by UUID NOT NULL, changed_at TIMESTAMPTZ NOT NULL, PRIMARY KEY (module_slug, module_version, payload_digest));",
         ).await.unwrap();
         setup.commit().await.unwrap();

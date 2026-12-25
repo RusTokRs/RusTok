@@ -42,6 +42,15 @@ impl RegistryReleaseSelection<'_> {
     }
 }
 
+/// Host-only selection. The registry ID is a catalog identity, not a
+/// network host. Recover the actual immutable OCI location from the exact
+/// platform-admission receipt selected by the published contract.
+#[derive(Debug, Clone, serde::Serialize)]
+pub(crate) struct PublishedArtifactAdmissionTarget {
+    pub contract: ModulePublishedArtifactContract,
+    pub reference: crate::OciArtifactReference,
+}
+
 impl SeaOrmModuleGovernanceService {
     pub async fn published_artifact_contracts(
         &self,
@@ -195,6 +204,64 @@ impl SeaOrmModuleGovernanceService {
                 })
             })
             .collect()
+    }
+
+    pub(crate) async fn published_artifact_admission_target_for<C: ConnectionTrait>(
+        connection: &C,
+        slug: &str,
+        version: &str,
+    ) -> Result<PublishedArtifactAdmissionTarget, ModuleGovernanceError> {
+        let backend =
+            SupportedBackend::new(connection.get_database_backend()).map_err(store_error)?;
+        if backend == SupportedBackend::Postgres {
+            let visibility = connection.query_one_raw(Statement::from_string(
+                backend.db_backend(),
+                "SELECT NOT row_security_active('registry_module_releases'::regclass) AND NOT row_security_active('registry_module_release_artifacts'::regclass) AND NOT row_security_active('registry_publish_platform_admissions'::regclass) AS complete_visibility",
+            )).await.map_err(store_error)?.ok_or_else(|| store_error("published admission visibility unavailable"))?;
+            if !backend
+                .bool_from_row(&visibility, "complete_visibility")
+                .map_err(store_error)?
+            {
+                return Err(store_error(
+                    "published admission requires complete registry visibility",
+                ));
+            }
+        }
+        let contracts =
+            Self::published_artifact_contracts_for(connection, Some((slug, version))).await?;
+        let [contract] = contracts.as_slice() else {
+            return Err(ModuleGovernanceError::PublishRequestMissingCanonicalArtifactContract);
+        };
+        let locations = connection.query_all_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            format!("SELECT admission.registry, admission.registry_id, admission.repository, admission.manifest_digest
+                FROM registry_module_releases release
+                JOIN registry_module_release_artifacts artifact ON artifact.release_id = release.id AND artifact.request_id = release.request_id
+                JOIN registry_publish_platform_admissions admission ON admission.request_id = artifact.request_id AND ({published_admission})
+                WHERE release.id = {} AND release.status = 'active' LIMIT 2",
+                backend.placeholder(1),
+                published_admission = super::receipts::published_admission_matches_sql(backend, "artifact", "admission")),
+            vec![contract.release_id.clone().into()],
+        )).await.map_err(store_error)?;
+        let [location] = locations.as_slice() else {
+            return Err(ModuleGovernanceError::PublishRequestMissingCanonicalArtifactContract);
+        };
+        let reference = crate::OciArtifactReference {
+            registry: required_column(location, "registry")?,
+            repository: required_column(location, "repository")?,
+            digest: required_column(location, "manifest_digest")?,
+        };
+        if reference.validate().is_err()
+            || required_column::<String>(location, "registry_id")? != contract.artifact.registry_id
+            || reference.repository != contract.artifact.repository
+            || reference.digest != contract.artifact.oci_manifest_digest
+        {
+            return Err(ModuleGovernanceError::PublishRequestMissingCanonicalArtifactContract);
+        }
+        Ok(PublishedArtifactAdmissionTarget {
+            contract: contract.clone(),
+            reference,
+        })
     }
 
     /// Materializes one exact published Rhai workspace for continued Alloy
