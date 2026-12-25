@@ -178,6 +178,23 @@ feature selection: Tonic is legitimately linked by the platform telemetry
 stack, so a package-name ban would reject the embedded profile even without
 the generated gRPC client/server. Record executable acceptance separately.
 
+**Generated port-only API increment.** The existing independent ports-only
+build merely constructed an operation without invoking the port. Extract
+the actual consumer scenario into a generated portable source file that
+uses only the published `RecordPort` and foundational context and identity
+types. Compile that exact source in the independent graph and execute it
+unchanged against the embedded migrated owner in the named integration
+test. Observe the durable owner create receipt, exact stored revision and
+localized copies, and the absence of publication events for a local-only
+owner, after replay and denied writes. The dedicated
+`--generated-port-api-tests-only` preview/matrix excludes HTTP/GraphQL
+registration, external services, default host and unrelated owner crates;
+a disposable title-response regression must fail at the consumer's exact
+assertion. The existing record-ports matrix uses the same consumer instead
+of a separate compile-only DTO constructor. Record actual acceptance
+separately; no remote/network or PostgreSQL evidence follows from this
+SQLite run.
+
 After [two consumers](../../crates/utils/rustok-test-utils/docs/implementation-plan.md#mounted-consumer-tests)
 verify the shared helpers, extend the current scaffold and integration profile.
 

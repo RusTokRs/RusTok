@@ -384,6 +384,20 @@ the shared telemetry stack's Tonic dependency.
 
 
 
+Use `cargo xtask module verify-scaffold --generated-port-api-tests-only`
+for an embedded **port-only** profile without an HTTP or GraphQL surface.
+The portable generated `tests/record/port_consumer.rs` is compiled unchanged
+as an independent crate using only the published ports package and its
+foundational argument types; the actual generated owner integration test
+calls that same consumer through the real embedded `RecordPort` against
+migrated SQLite. It checks typed replies, actor and foreign tenant refusal,
+stale revision, receipt replay, persisted copies and zero publication facts
+for this local-only owner. The matrix excludes unrelated owners and verifies
+that the independent graph contains no host, owner, database or network
+adapters. A deliberate disposable owner-title regression must fail at the
+consumer assertion. Append `--dry-run` to preview the exact named commands,
+fixture, providers and absence of external services.
+
 To verify the generated, embedded Index browse profile separately, set
 `RUSTOK_SCAFFOLD_TEST_POSTGRES_URL` to a disposable PostgreSQL role/database
 that can create a test database, then run

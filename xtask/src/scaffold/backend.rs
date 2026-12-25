@@ -1210,6 +1210,45 @@ mod tests {
         );
     }
 
+    #[test]
+    fn generated_port_consumer_uses_only_published_contract() {
+        let mut opts = options();
+        opts.with_db = true;
+        opts.entity = Some("record".into());
+        opts.local_records = true;
+        assert!(super::super::fba::render(&opts, "Example").is_empty());
+        opts.fba_resource = Some("Posts".into());
+        opts.fba_embedded = true;
+        let files = super::super::fba::render(&opts, "Example");
+        let consumer = files
+            .iter()
+            .find(|(p, _)| p.ends_with("tests/record/port_consumer.rs"))
+            .unwrap();
+        assert!(syn::parse_file(&consumer.1).is_ok());
+        assert!(consumer.1.contains("use rustok_example_ports::"));
+        assert!(!consumer.1.contains("use rustok_example::"));
+        assert!(consumer.1.contains("provider.execute("));
+        assert!(
+            consumer
+                .1
+                .contains("generated RecordPort create response title")
+        );
+        let fixture = files
+            .iter()
+            .find(|(p, _)| p.ends_with("tests/record/port_fixture.rs"))
+            .unwrap();
+        assert!(fixture.1.contains("port_consumer.rs"));
+        let runtime = files
+            .iter()
+            .find(|(p, _)| p.ends_with("tests/embedded_record_port.rs"))
+            .unwrap();
+        assert!(syn::parse_file(&runtime.1).is_ok());
+        assert!(runtime.1.contains("observe_receipt"));
+        assert!(files.iter().all(
+            |(path, _)| !path.starts_with("src/graphql") && !path.starts_with("ports/src/grpc")
+        ));
+    }
+
     fn options() -> ScaffoldOptions {
         ScaffoldOptions {
             profile: ScaffoldProfile::NativeModule,

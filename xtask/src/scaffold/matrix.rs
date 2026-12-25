@@ -9,8 +9,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 mod fixtures;
+mod port_api;
 
-pub(crate) const USAGE: &str = "cargo xtask module verify-scaffold [--offline] [--generated-api-tests-only | --generated-fba-api-tests-only | --record-ports-only | --flex-donor-only | --public-index-only | --public-search-only | --public-cache-only | --public-events-only | --standalone-outbox-only | --standalone-projections-only | --composition-only | --admin-clients-only | --storefront-browser-only] [--postgres (generated API tests only)] [--dry-run (generated API tests only)]";
+pub(crate) const USAGE: &str = "cargo xtask module verify-scaffold [--offline] [--generated-api-tests-only | --generated-fba-api-tests-only | --generated-port-api-tests-only | --record-ports-only | --flex-donor-only | --public-index-only | --public-search-only | --public-cache-only | --public-events-only | --standalone-outbox-only | --standalone-projections-only | --composition-only | --admin-clients-only | --storefront-browser-only] [--postgres (generated API tests only)] [--dry-run (generated API tests only)]";
 
 const GENERATED_FBA_API_OWNER: &str = "rustok-scaffold-matrix-fba-api";
 const GENERATED_FBA_API_TEST: &str = "generated_fba_admin_graphql_receipts";
@@ -247,6 +248,7 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
             "--postgres" if !generated_postgres => generated_postgres = true,
             "--generated-api-tests-only"
             | "--generated-fba-api-tests-only"
+            | "--generated-port-api-tests-only"
             | "--record-ports-only"
             | "--flex-donor-only"
             | "--public-index-only"
@@ -269,12 +271,15 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
         profile,
         Some("--generated-api-tests-only" | "--generated-fba-api-tests-only")
     );
+    let port_api = profile == Some("--generated-port-api-tests-only");
     ensure!(
-        !(dry_run || generated_postgres) || generated_api,
+        (!generated_postgres || generated_api) && (!dry_run || generated_api || port_api),
         "Usage: {USAGE}"
     );
     let preview = || {
-        if profile == Some("--generated-fba-api-tests-only") {
+        if port_api {
+            port_api::preview(offline)
+        } else if profile == Some("--generated-fba-api-tests-only") {
             generated_fba_api_preview(offline, generated_postgres)
         } else {
             generated_api_preview(offline, generated_postgres)
@@ -292,7 +297,7 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
             "--postgres requires an explicitly disposable {GENERATED_POSTGRES_URL} with CREATE DATABASE"
         );
     }
-    if generated_api {
+    if generated_api || port_api {
         println!("{}", serde_json::to_string_pretty(&preview())?);
     }
     ensure!(
@@ -375,6 +380,8 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
         println!(
             "Generated FBA admin GraphQL receipt contract passed; disposable response regression rejected."
         );
+    } else if port_api {
+        matrix.generated_port_api_tests(&scratch.root)?;
     } else if profile == Some("--record-ports-only") {
         matrix.record_ports(&scratch.root, record_postgres)?;
         if record_postgres {
@@ -735,90 +742,7 @@ impl Matrix {
         self.cargo("test", &["-p", PRIVATE, "-p", EMBEDDED])?;
         self.test_record_service(SERVICE, "service,grpc-client", postgres)?;
 
-        let consumer = scratch.join("portable-consumer");
-        fs::create_dir(&consumer)?;
-        fs::create_dir(consumer.join("src"))?;
-        fs::copy(self.source.join("Cargo.lock"), consumer.join("Cargo.lock"))?;
-        let mut consumer_manifest = format!(
-            "[workspace]\n[package]\nname = \"scaffold-port-consumer\"\nversion = \"0.0.0\"\nedition = \"2024\"\n[dependencies]\n{PORTS} = {{ path = \"../ws/crates/modules/{EMBEDDED}/ports\" }}\n"
-        );
-        // Cargo ignores patches declared by a path dependency's workspace.
-        // Keep the host's pinned Fluent implementations, without adding any
-        // new direct dependency to the independent consumer.
-        let workspace: toml::Value =
-            toml::from_str(&fs::read_to_string(self.source.join("Cargo.toml"))?)?;
-        if let Some(patches) = workspace
-            .get("patch")
-            .and_then(|patch| patch.get("crates-io"))
-        {
-            for name in ["fluent-bundle", "fluent-syntax"] {
-                if let Some(path) = patches
-                    .get(name)
-                    .and_then(|entry| entry.get("path"))
-                    .and_then(toml::Value::as_str)
-                {
-                    if !consumer_manifest.contains("[patch.crates-io]") {
-                        consumer_manifest.push_str("\n[patch.crates-io]\n");
-                    }
-                    let path = toml::Value::String(format!("../ws/{path}"));
-                    consumer_manifest.push_str(&format!("{name} = {{ path = {path} }}\n"));
-                }
-            }
-        }
-        fs::write(consumer.join("Cargo.toml"), consumer_manifest)?;
-        fs::write(
-            consumer.join("src/lib.rs"),
-            r#"use rustok_scaffold_matrix_embedded_records_ports::{RecordOperation, RecordPort, SaveTitle};
-
-pub fn new_record(_: &dyn RecordPort) -> RecordOperation {
-    RecordOperation::Create(SaveTitle { locale: "en".into(), title: "Consumer".into() })
-}
-"#,
-        )?;
-        let manifest = consumer.join("Cargo.toml");
-        let manifest = manifest
-            .to_str()
-            .context("Consumer manifest path is not UTF-8")?;
-        self.cargo("check", &["--manifest-path", manifest])?;
-        let tree = self
-            .cargo_process("tree")
-            .args([
-                "--locked",
-                "--manifest-path",
-                manifest,
-                "--edges",
-                "normal,build",
-                "--prefix",
-                "none",
-                "--format",
-                "{p}",
-            ])
-            .output()?;
-        ensure!(
-            tree.status.success(),
-            "Cannot resolve consumer dependencies: {}",
-            String::from_utf8_lossy(&tree.stderr)
-        );
-        let packages = String::from_utf8(tree.stdout)?;
-        for forbidden in [
-            EMBEDDED,
-            "sea-orm",
-            "sqlx",
-            "sqlx-core",
-            "tonic",
-            "prost",
-            "rustok-core",
-            "rustok-runtime",
-            "rustok-outbox-storage",
-        ] {
-            ensure!(
-                !packages
-                    .lines()
-                    .any(|line| line.split_whitespace().next() == Some(forbidden)),
-                "Portable consumer resolved forbidden dependency {forbidden}"
-            );
-        }
-        Ok(())
+        self.check_generated_port_consumer(scratch, EMBEDDED, PORTS)
     }
 
     fn attach_cli(&self, scratch: &Path) -> Result<()> {

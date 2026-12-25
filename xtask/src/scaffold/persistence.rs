@@ -561,7 +561,7 @@ pub(super) fn local_documentation(
     let (fba_status, fba_evidence) = if options.fba_embedded {
         (
             "in_progress",
-            "Embedded RecordPort generated without network adapters. Run the generated `--test embedded_record_port` fixture.",
+            "Embedded RecordPort generated without network adapters. Run the named generated fixture with `cargo test --no-default-features --test embedded_record_port embedded_record_port_preserves_authority_revision_and_replay -- --exact`. The portable consumer in `tests/record/port_consumer.rs` uses only the published contract; the owner harness supplies the actual provider and migrated database.",
         )
     } else if options.has_fba_service() {
         (

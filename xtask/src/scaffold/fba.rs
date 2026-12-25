@@ -25,6 +25,10 @@ pub(super) fn render(options: &ScaffoldOptions, module: &str) -> Vec<(PathBuf, S
             "tests/record/port_fixture.rs",
             include_str!("fba/record_port_fixture.rs.in"),
         ),
+        (
+            "tests/record/port_consumer.rs",
+            include_str!("fba/port_consumer.rs.in"),
+        ),
     ];
     let grpc = [
         ("ports/build.rs", include_str!("fba/build.rs.in")),
