@@ -5136,6 +5136,32 @@ took about 20 seconds including compilation. Repository Ruleset Contract
 and automatic Rust Formatting passed. No full package/workspace tests,
 Clippy, local build or external analyzer was manually initiated.
 
+### D09: bound the distinct catalog inventory — 2026-12-25
+
+Input main `1641963b2385feb501a204da98ea16dac42b0735`.
+The catalog's 8 MiB text admission limit does not separately limit
+the number of retained inventory slots. Admit at most 100,000 distinct
+accepted pattern IDs before coverage construction; valid duplicates
+share a slot. Reject an over-limit inventory as an operational error
+before either coverage projection writes output. Preserve Markdown
+recognition, actual repository inventory, classifications and schemas.
+This is a count bound, not a process RSS guarantee.
+
+**Verification:** [Doctor Focused Tests run 51782270429](https://github.com/RusTokRs/RusTok/actions/runs/51782270429)
+(job 160084207692) on `db2842ebd3cb515e2d275d4780441038cdb404fb`
+passed Doctor formatting and exactly three tests with zero failures:
+`catalog::tests::catalog_inventory_limit_counts_only_distinct_accepted_entries`,
+`coverage_rejects_catalog_inventory_over_limit_in_both_projections`,
+and `security_coverage_reconciles_every_rule_with_family_and_full_catalog`.
+The unit control covers exact/above-limit admission, duplicate headings
+and table rows, ignored fenced examples and zero budget. The CLI
+fixture has 100,001 distinct entries below the text byte cap and both
+projections reject it without partial JSON. Repository reconciliation
+remains green. Test commands took about 17 seconds including compilation;
+the over-limit control itself took 0.25 seconds. Repository Ruleset
+Contract and automatic Rust Formatting passed. No full package/workspace
+tests, Clippy, local build or external analyzer was manually initiated.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.
