@@ -211,11 +211,12 @@ async fn contract(owner: PostgresDatabase, host_db: PostgresDatabase) {
         &edited,
     )
     .await;
+    let stale_key = Uuid::new_v4();
     rejected(
         graphql
             .execute(request(
                 document!("save_admin_record_title"),
-                edit(Uuid::new_v4()),
+                edit(stale_key),
                 primary,
                 Some(&actor),
             ))
@@ -223,7 +224,39 @@ async fn contract(owner: PostgresDatabase, host_db: PostgresDatabase) {
         EDIT,
         "CONFLICT",
     );
-    assert_eq!(receipt_count(&db).await, 2);
+    // A freshly admitted stale revision has a terminal failed receipt.
+    // Replaying the exact failed intent over HTTP must replay the conflict,
+    // unlike reusing a successful key with a different payload.
+    let stale_intent = RecordOperation::SaveTitle {
+        id: edited.id,
+        revision: 1,
+        input: SaveTitle {
+            locale: "fr".into(),
+            title: "Révisé".into(),
+        },
+    };
+    let mut stale_wire = wire_edit.clone();
+    stale_wire["idempotency_key"] = json!(stale_key);
+    blocked(
+        &host,
+        "save-record-title",
+        primary,
+        Some(&actor),
+        stale_wire,
+        "CONFLICT",
+    )
+    .await;
+    failed_receipt(&db, &actor, stale_key, edited.id, &stale_intent).await;
+    assert_eq!(receipt_count(&db).await, 3);
+    let unchanged: Record = mounted(
+        &host,
+        "record",
+        primary,
+        &actor,
+        json!({"id":edited.id,"locale":"fr"}),
+    )
+    .await;
+    assert_eq!(unchanged, edited);
     assert!(SysEvents::find().all(&db).await.unwrap().is_empty());
 
     let publish_key = Uuid::new_v4();
@@ -304,7 +337,7 @@ async fn contract(owner: PostgresDatabase, host_db: PostgresDatabase) {
         "PERMISSION_DENIED",
     )
     .await;
-    assert_eq!(receipt_count(&db).await, 3);
+    assert_eq!(receipt_count(&db).await, 4);
     assert_eq!(SysEvents::find().all(&db).await.unwrap()[0].id, facts[0].id);
 
     service.terminate().await.unwrap();
@@ -344,7 +377,7 @@ async fn contract(owner: PostgresDatabase, host_db: PostgresDatabase) {
     )
     .await;
     assert_eq!(read, published);
-    assert_eq!(receipt_count(&db).await, 3);
+    assert_eq!(receipt_count(&db).await, 4);
     let after = SysEvents::find().all(&db).await.unwrap();
     assert_eq!(after.len(), 1);
     assert_eq!(after[0].id, facts[0].id);

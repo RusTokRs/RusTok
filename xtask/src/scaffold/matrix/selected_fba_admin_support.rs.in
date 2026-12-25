@@ -264,6 +264,37 @@ async fn receipt(
     );
 }
 
+async fn failed_receipt(
+    db: &DatabaseConnection,
+    actor: &AuthContext,
+    key: Uuid,
+    subject: Uuid,
+    intent: &RecordOperation,
+) {
+    let scoped = scoped_caller_idempotency_key(
+        &format!("{MODULE}:admin"),
+        actor.tenant_id,
+        actor.user_id,
+        "save_title",
+        Some(subject),
+        &key.to_string(),
+    );
+    let ReceiptObservation::Failed(error) = observe_receipt(
+        db,
+        OwnerOperationScope::Tenant(actor.tenant_id),
+        MODULE,
+        &scoped,
+        "save_title",
+        intent,
+    )
+    .await
+    .unwrap() else {
+        panic!("stale revision must retain a terminal failed receipt")
+    };
+    assert_eq!(error.kind, PortErrorKind::Conflict);
+    assert!(!error.retryable);
+}
+
 fn setting(name: &str) -> String {
     std::env::var(format!("SCAFFOLD_MATRIX_FBA_PROJECTION_API_{name}")).unwrap()
 }
