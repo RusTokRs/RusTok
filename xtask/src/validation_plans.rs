@@ -85,7 +85,10 @@ fn module_test_package_targets(preview: &ModulePublishDryRunPreview) -> Vec<(&st
     )];
     for (role, package) in [
         ("admin ui crate", preview.ui_packages.admin.as_ref()),
-        ("storefront ui crate", preview.ui_packages.storefront.as_ref()),
+        (
+            "storefront ui crate",
+            preview.ui_packages.storefront.as_ref(),
+        ),
     ] {
         if let Some(package) = package {
             targets.push((
@@ -131,8 +134,8 @@ pub(crate) fn build_module_test_scope(
             .with_context(|| format!("Required owner '{slug}' is absent from the project"))?;
         let path = module_package_manifest_path(manifest_path, spec)
             .with_context(|| format!("Required owner '{slug}' has no materialized package"))?;
-        let raw =
-            fs::read_to_string(&path).with_context(|| format!("Failed to read {}", path.display()))?;
+        let raw = fs::read_to_string(&path)
+            .with_context(|| format!("Failed to read {}", path.display()))?;
         let package = DeploymentPackage::parse(&raw)
             .with_context(|| format!("Failed to parse {}", path.display()))?;
         for (provider, contract) in &package.manifest.dependencies {
