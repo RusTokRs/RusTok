@@ -150,7 +150,9 @@ async fn bounded_unread_aggregate_matches_large_fixture_and_plan_contract_on_pos
         let tenant_id = Uuid::new_v4();
         let reader_id = Uuid::new_v4();
         let (category_id, topic_ids) =
-            seed_production_sized_read_fixture(&context.db, tenant_id, reader_id).await?;
+            seed_production_sized_read_fixture(&context.db, tenant_id, reader_id)
+                .await
+                .map_err(|error| fixture_diagnostic("seed", error))?;
         let mut taxonomy = TestTaxonomy::new();
         taxonomy.tenant = tenant_id;
         taxonomy.category = category_id;
@@ -165,12 +167,13 @@ async fn bounded_unread_aggregate_matches_large_fixture_and_plan_contract_on_pos
         let summaries = ForumReadModelService::new(context.db.clone())
             .with_taxonomy_port(taxonomy)
             .summarize_topic_ids(tenant_id, security, projection_ids.clone())
-            .await?;
+            .await
+            .map_err(|error| fixture_diagnostic("owner summary", error))?;
         if summaries.len() != PROJECTION_TOPIC_COUNT {
-            return Err(test_error(format!(
+            return Err(fixture_diagnostic("owner summary", test_error(format!(
                 "bounded unread projection returned {} rows instead of {PROJECTION_TOPIC_COUNT}",
                 summaries.len()
-            )));
+            ))));
         }
 
         for (index, summary) in summaries.iter().enumerate() {
@@ -185,9 +188,9 @@ async fn bounded_unread_aggregate_matches_large_fixture_and_plan_contract_on_pos
                         || summary.has_unread_topic_revision
                         || !summary.is_unread
                     {
-                        return Err(test_error(format!(
+                        return Err(fixture_diagnostic("owner summary", test_error(format!(
                             "reply-unread fixture mismatch at index {index}: {summary:?}"
-                        )));
+                        ))));
                     }
                 }
                 32..=63 => {
@@ -196,9 +199,9 @@ async fn bounded_unread_aggregate_matches_large_fixture_and_plan_contract_on_pos
                         || !summary.has_unread_topic_revision
                         || !summary.is_unread
                     {
-                        return Err(test_error(format!(
+                        return Err(fixture_diagnostic("owner summary", test_error(format!(
                             "revision-unread fixture mismatch at index {index}: {summary:?}"
-                        )));
+                        ))));
                     }
                 }
                 64..=95 => {
@@ -207,9 +210,9 @@ async fn bounded_unread_aggregate_matches_large_fixture_and_plan_contract_on_pos
                         || summary.has_unread_topic_revision
                         || summary.is_unread
                     {
-                        return Err(test_error(format!(
+                        return Err(fixture_diagnostic("owner summary", test_error(format!(
                             "read fixture mismatch at index {index}: {summary:?}"
-                        )));
+                        ))));
                     }
                 }
                 _ => {
@@ -218,32 +221,50 @@ async fn bounded_unread_aggregate_matches_large_fixture_and_plan_contract_on_pos
                         || !summary.has_unread_topic_revision
                         || !summary.is_unread
                     {
-                        return Err(test_error(format!(
+                        return Err(fixture_diagnostic("owner summary", test_error(format!(
                             "unseen fixture mismatch at index {index}: {summary:?}"
-                        )));
+                        ))));
                     }
                 }
             }
         }
 
         let sql = unread_summary_proof_sql(tenant_id, reader_id, &projection_ids);
-        let natural_plan = explain_json(&context.db, &sql, true).await?;
-        assert_plan_is_bounded(&natural_plan, PROJECTION_TOPIC_COUNT as i64)?;
+        let natural_plan = explain_json(&context.db, &sql, true).await
+            .map_err(|error| fixture_diagnostic("natural EXPLAIN", error))?;
+        writeln!(std::io::stdout().lock(), "FORUM_READ_STATE_NATURAL_PLAN={natural_plan}")?;
+        assert_plan_is_bounded(&natural_plan, PROJECTION_TOPIC_COUNT as i64)
+            .map_err(|error| fixture_diagnostic("natural plan contract", error))?;
 
         execute(&context.db, "SET enable_seqscan = off").await?;
         let index_plan_result = explain_json(&context.db, &sql, false).await;
         let reset_result = execute(&context.db, "RESET enable_seqscan").await;
-        let index_plan = index_plan_result?;
+        let index_plan = index_plan_result.map_err(|error| fixture_diagnostic("index EXPLAIN", error))?;
         reset_result?;
-        assert_index_capability(&index_plan)?;
-        // Emit exact, machine-readable plans to the CI log after assertions.
-        let mut log = std::io::stdout().lock();
-        writeln!(log, "FORUM_READ_STATE_NATURAL_PLAN={natural_plan}")?;
-        writeln!(log, "FORUM_READ_STATE_INDEX_PLAN={index_plan}")?;
+        writeln!(std::io::stdout().lock(), "FORUM_READ_STATE_INDEX_PLAN={index_plan}")?;
+        assert_index_capability(&index_plan)
+            .map_err(|error| fixture_diagnostic("index plan contract", error))?;
 
         Ok(())
     })
     .await
+}
+
+// All values in these stages are synthetic and fixture-owned. Keep the
+// supervisor's redacted error and retain the original error for inspection,
+// while emitting this deliberate owner-local diagnostic before cleanup.
+fn fixture_diagnostic<E>(stage: &str, error: E) -> E
+where
+    E: std::fmt::Display,
+{
+    // The diagnostic write must not replace the causal test error.
+    if let Err(write_error) = writeln!(
+        std::io::stderr().lock(),
+        "Forum read-state {stage}: {error}"
+    ) {
+        tracing::warn!(%write_error, "unable to write synthetic Forum proof diagnostic");
+    }
+    error
 }
 
 async fn seed_concurrency_topic(
