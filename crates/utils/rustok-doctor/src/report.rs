@@ -592,6 +592,20 @@ pub(crate) fn prepare_patch<'a>(
     })
 }
 
+// The patch header needs both the physical line count and the existing
+// newline convention. Inspect each line once before streaming the patch.
+fn patch_line_shape(source: &str) -> (usize, &'static str) {
+    let mut count = 0;
+    let mut newline = "\n";
+    for line in source.split_inclusive('\n') {
+        count += 1;
+        if newline == "\n" && line.ends_with("\r\n") {
+            newline = "\r\n";
+        }
+    }
+    (count, newline)
+}
+
 impl PatchPlan<'_> {
     pub(crate) fn write(&self, output: &mut impl Write) -> io::Result<()> {
         for PatchFile {
@@ -601,13 +615,8 @@ impl PatchPlan<'_> {
         } in &self.files
         {
             let findings = &self.findings[findings.clone()];
-            let newline = if source.contains("\r\n") {
-                "\r\n"
-            } else {
-                "\n"
-            };
+            let (original_count, newline) = patch_line_shape(source);
             let lines = source.split_inclusive('\n');
-            let original_count = lines.clone().count();
             let lacks_newline = !source.ends_with('\n');
             let new_count = original_count + findings.len() + 1;
             write!(
@@ -782,6 +791,24 @@ mod tests {
         assert!(annotations.contains("file=source.rs,line=1,title=P-FIXTURE"));
         let present = format!("file=source.rs,line=2,col={maximum},title=P-FIXTURE");
         assert!(annotations.contains(&present));
+    }
+
+    #[test]
+    fn patch_line_shape_preserves_physical_counts_and_newline_choice() {
+        for (source, expected) in [
+            ("", (0, "\n")),
+            ("x", (1, "\n")),
+            ("\n", (1, "\n")),
+            ("\r", (1, "\n")),
+            ("x\r", (1, "\n")),
+            ("x\n\n", (2, "\n")),
+            ("x\r\ny", (2, "\r\n")),
+            ("x\ny\r\nz\n", (3, "\r\n")),
+            ("\r\n\r\n", (2, "\r\n")),
+            ("日本語\n🦀", (2, "\n")),
+        ] {
+            assert_eq!(patch_line_shape(source), expected, "{source:?}");
+        }
     }
 
     #[test]
