@@ -49,6 +49,14 @@ fn manifest(workspace: &Value) -> Result<String> {
         ADMIN.into(),
         shared::path_dependency(OWNER, "/admin", &["ssr"]),
     );
+    deps.get_mut("rustok-core")
+        .context("Missing core dependency")?
+        .as_table_mut()
+        .context("Core dependency must be a table")?
+        .insert(
+            "features".into(),
+            Value::Array(vec![Value::String("server".into())]),
+        );
     Ok(toml::to_string_pretty(&manifest)?)
 }
 
@@ -216,6 +224,10 @@ mod tests {
         let workspace: Value = toml::from_str(include_str!("../../../../Cargo.toml")).unwrap();
         let manifest: Value = toml::from_str(&manifest(&workspace).unwrap()).unwrap();
         assert!(manifest["dependencies"].get(ADMIN).is_some());
+        assert_eq!(
+            manifest["dependencies"]["rustok-core"]["features"][0].as_str(),
+            Some("server")
+        );
         assert!(
             manifest["dependencies"]
                 .get("rustok-scaffold-matrix-fba-projection-api-storefront")
