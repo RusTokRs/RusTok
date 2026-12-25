@@ -2249,3 +2249,173 @@ async fn published_admission_binds_exact_oci_and_runtime_payload_before_commit()
     assert!(!replay.created);
     assert_eq!(replay.installation_id, committed.installation_id);
 }
+
+#[derive(Default)]
+struct InitialAdmissionTestAuthorizer {
+    deny_commit: bool,
+    deny_replay: bool,
+    identities: std::sync::atomic::AtomicUsize,
+    authorizations: std::sync::atomic::AtomicUsize,
+}
+
+#[async_trait]
+impl crate::ArtifactInitialAdmissionAuthorizer for InitialAdmissionTestAuthorizer {
+    async fn authorize_identity(
+        &self,
+        _tx: &sea_orm::DatabaseTransaction,
+        scope: &ModuleInstallationScope,
+        context: &crate::ModuleCommandContext,
+    ) -> Result<(), ModuleInstallationError> {
+        assert!(
+            matches!(scope, ModuleInstallationScope::Tenant { tenant_id } if Some(*tenant_id) == context.tenant_id)
+        );
+        self.identities
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(())
+    }
+
+    async fn authorize_admission(
+        &self,
+        _tx: &sea_orm::DatabaseTransaction,
+        _scope: &ModuleInstallationScope,
+        _context: &crate::ModuleCommandContext,
+    ) -> Result<(), ModuleInstallationError> {
+        let n = self
+            .authorizations
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        assert!(self.identities.load(std::sync::atomic::Ordering::SeqCst) > n);
+        if self.deny_replay {
+            return Err(ModuleInstallationError::AdmissionAuthorizationDenied);
+        }
+        Ok(())
+    }
+
+    async fn ensure_authority_at_commit(
+        &self,
+        tx: &sea_orm::DatabaseTransaction,
+        _scope: &ModuleInstallationScope,
+        _context: &crate::ModuleCommandContext,
+    ) -> Result<(), ModuleInstallationError> {
+        let row = tx
+            .query_one_raw(Statement::from_string(
+                DbBackend::Sqlite,
+                "SELECT COUNT(*) AS count FROM module_artifact_admissions",
+            ))
+            .await
+            .unwrap()
+            .unwrap();
+        if self.deny_commit && row.try_get::<i64>("", "count").unwrap() > 0 {
+            return Err(ModuleInstallationError::AdmissionAuthorizationDenied);
+        }
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn artifact_initial_admission_authorizes_commit_and_receipt_without_registry() {
+    let (db, owner, tenant_id) = dependency_review_fixture().await;
+    let scope = ModuleInstallationScope::Tenant { tenant_id };
+    let item = dependency_review_package("authorized_admission", 'a', &[]);
+    let command = reviewed_admission_command(&owner, &item, scope.clone()).await;
+    let receipt_request = crate::ArtifactAdmissionReceiptRequest {
+        scope,
+        context: command.context.clone(),
+        slug: item.descriptor.slug.clone(),
+        version: item.descriptor.version.clone(),
+        request_digest: command.request_digest().unwrap(),
+    };
+    let denied = Arc::new(InitialAdmissionTestAuthorizer {
+        deny_commit: true,
+        ..Default::default()
+    });
+    let result = owner
+        .authorized_artifact_installer(
+            FixtureRegistry(item.clone()),
+            InMemoryArtifactBlobStore::default(),
+            trust_verifier(),
+            trust_policy(),
+            AllowArtifactPermissionRegistrar,
+            denied.clone(),
+        )
+        .admit(command.clone())
+        .await;
+    assert!(matches!(
+        result,
+        Err(ModuleInstallationError::AdmissionAuthorizationDenied)
+    ));
+    assert!(
+        denied
+            .authorizations
+            .load(std::sync::atomic::Ordering::SeqCst)
+            >= 2
+    );
+    let counts = db.query_one_raw(Statement::from_string(DbBackend::Sqlite,
+        "SELECT (SELECT COUNT(*) FROM module_artifact_admissions) AS admitted, (SELECT COUNT(*) FROM module_artifact_admission_commands) AS receipts, (SELECT COUNT(*) FROM sys_events WHERE event_type='module.artifact.admitted') AS events"
+    )).await.unwrap().unwrap();
+    for field in ["admitted", "receipts", "events"] {
+        assert_eq!(counts.try_get::<i64>("", field).unwrap(), 0, "{field}");
+    }
+
+    let allowed = Arc::new(InitialAdmissionTestAuthorizer::default());
+    let committed = owner
+        .authorized_artifact_installer(
+            FixtureRegistry(item),
+            InMemoryArtifactBlobStore::default(),
+            trust_verifier(),
+            trust_policy(),
+            AllowArtifactPermissionRegistrar,
+            allowed.clone(),
+        )
+        .admit(command)
+        .await
+        .unwrap();
+    assert!(committed.created);
+    assert!(matches!(
+        owner
+            .replay_published_artifact_admission(
+                receipt_request.clone(),
+                AllowArtifactPermissionRegistrar,
+                Arc::new(InitialAdmissionTestAuthorizer {
+                    deny_replay: true,
+                    ..Default::default()
+                }),
+            )
+            .await,
+        Err(ModuleInstallationError::AdmissionAuthorizationDenied)
+    ));
+    let mut wrong = receipt_request.clone();
+    wrong.slug = "other_module".into();
+    assert!(matches!(
+        owner
+            .replay_published_artifact_admission(
+                wrong,
+                AllowArtifactPermissionRegistrar,
+                allowed.clone()
+            )
+            .await,
+        Err(ModuleInstallationError::AdmissionRevisionConflict(_))
+    ));
+    let mut wrong = receipt_request.clone();
+    wrong.request_digest = format!("sha256:{}", "e".repeat(64));
+    assert!(matches!(
+        owner
+            .replay_published_artifact_admission(
+                wrong,
+                AllowArtifactPermissionRegistrar,
+                allowed.clone()
+            )
+            .await,
+        Err(ModuleInstallationError::AdmissionRevisionConflict(_))
+    ));
+    let result = owner
+        .replay_published_artifact_admission(
+            receipt_request,
+            AllowArtifactPermissionRegistrar,
+            allowed,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(result.installation_id, committed.installation_id);
+    assert!(!result.created);
+}

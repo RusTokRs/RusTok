@@ -20,11 +20,10 @@ use rustok_core::field_schema::CustomFieldsSchema;
 use rustok_core::field_schema::FlexError;
 #[cfg(all(feature = "mod-product", feature = "mod-flex"))]
 use rustok_product_ports::PRODUCT_ENTITY_TYPE;
+#[cfg(any(feature = "mod-taxonomy", test))]
+use rustok_taxonomy_ports::TAXONOMY_CATEGORY_ENTITY_TYPE;
 #[cfg(feature = "mod-taxonomy")]
-use rustok_taxonomy_ports::{
-    SharedTaxonomyCategoryRevisionPort, TAXONOMY_CATEGORY_ENTITY_TYPE,
-    verify_category_revision_batch,
-};
+use rustok_taxonomy_ports::{SharedTaxonomyCategoryRevisionPort, verify_category_revision_batch};
 const USER_ENTITY_TYPE: &str = "user";
 #[cfg(any(feature = "mod-order", test))]
 const ORDER_ENTITY_TYPE: &str = "order";

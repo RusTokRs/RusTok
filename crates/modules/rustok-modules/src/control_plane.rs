@@ -423,6 +423,62 @@ impl ModuleControlPlane {
         .with_infrastructure(self.infrastructure.clone())
     }
 
+    /// Production host entry: bind a request-scoped owner transaction
+    /// authorizer rather than trusting a permission checked before OCI I/O.
+    pub fn authorized_artifact_installer<R, B, P>(
+        &self,
+        registry: R,
+        blobs: B,
+        verifier: Arc<dyn TrustVerifier>,
+        trust_policy: crate::TrustPolicyRevision,
+        permission_registrar: P,
+        authorizer: Arc<dyn crate::ArtifactInitialAdmissionAuthorizer>,
+    ) -> crate::ModuleInstaller<R, SeaOrmArtifactInstallationStore, B, P>
+    where
+        R: ArtifactRegistry,
+        B: DurableArtifactBlobStore,
+        P: rustok_api::ArtifactPermissionRegistrationPort,
+    {
+        crate::ModuleInstaller::new(
+            registry,
+            self.installation()
+                .with_initial_admission_authorizer(authorizer),
+            blobs,
+            verifier,
+            trust_policy,
+            permission_registrar,
+        )
+        .with_infrastructure(self.infrastructure.clone())
+    }
+
+    /// Exact scoped receipt replay, including permission repair, before any
+    /// live registry, current catalog, or verification-worker lookup.
+    pub async fn replay_published_artifact_admission<
+        P: rustok_api::ArtifactPermissionRegistrationPort,
+    >(
+        &self,
+        request: crate::ArtifactAdmissionReceiptRequest,
+        permission_registrar: P,
+        authorizer: Arc<dyn crate::ArtifactInitialAdmissionAuthorizer>,
+    ) -> Result<Option<crate::ArtifactAdmissionResult>, crate::ModuleInstallationError> {
+        let store = self
+            .installation()
+            .with_initial_admission_authorizer(authorizer);
+        let Some(replay) = store.find_admission_receipt_for_selection(&request).await? else {
+            return Ok(None);
+        };
+        Ok(Some(
+            crate::installation::complete_admission_permission_registration(
+                &store,
+                &permission_registrar,
+                replay.result,
+                &request.scope,
+                &replay.descriptor,
+            )
+            .await,
+        ))
+    }
+
     /// Returns the owner-run reverification boundary bound to the isolated
     /// verifier and the policy revisions currently selected by the host.
     /// Admission evidence is never accepted through this factory or its

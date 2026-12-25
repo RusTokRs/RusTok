@@ -1065,9 +1065,13 @@ contract. The commit revalidates the host, manifest, descriptor, payload and
 media type under the owner fences. The uploaded source checksum of a
 platform-built release is not its executable payload identity; both security
 and registry authority use the published runtime digest. The owner review
-and installer factory are wired; the authorized server-host initial
-admission entry, egress allowlist, current grant policy and reserved native
-namespace check remain pending.
+and authorized installer factory are wired into the tenant server REST
+preview/confirm. That host requires an exact deployment-approved release
+policy and OCI host allowlist, denies reserved native roots and dependencies,
+and binds current direct-session/RBAC authority into the owner transaction
+and receipt recovery. Platform-wide initial admission, private registry
+credential-broker composition, live rollout/PG proof and both Admin initial
+admission surfaces remain pending.
 Every required artifact must match the policy's installation/graph/capability
 facts and active observed assignment on the same node and reconciliation
 revision. The owner checks the observed-head revision before and after the

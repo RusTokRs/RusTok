@@ -24,16 +24,18 @@ pub use blob_gc::{
 pub(crate) use commands::GovernedArtifactActivation;
 pub use commands::{
     ArtifactActivationRequest, ArtifactActivationResult, ArtifactAdmissionCommand,
-    ArtifactAdmissionReverificationCandidate, ArtifactAdmissionReverificationCommand,
-    ArtifactAdmissionReverificationPage, ArtifactDeactivationRequest, ArtifactDeactivationResult,
-    ArtifactMigrationCheckpointRequest, ArtifactMigrationRollbackMode, ArtifactRollbackRequest,
-    ArtifactRollbackResult, ArtifactTenantDisableRequest, ArtifactTenantDisableResult,
-    ArtifactTenantEnableRequest, ArtifactTenantEnableResult, ArtifactTenantLifecycleSnapshot,
-    ArtifactUninstallRequest, ArtifactUninstallResult, TransitionRollbackRequest,
+    ArtifactAdmissionReceiptRequest, ArtifactAdmissionReverificationCandidate,
+    ArtifactAdmissionReverificationCommand, ArtifactAdmissionReverificationPage,
+    ArtifactDeactivationRequest, ArtifactDeactivationResult, ArtifactMigrationCheckpointRequest,
+    ArtifactMigrationRollbackMode, ArtifactRollbackRequest, ArtifactRollbackResult,
+    ArtifactTenantDisableRequest, ArtifactTenantDisableResult, ArtifactTenantEnableRequest,
+    ArtifactTenantEnableResult, ArtifactTenantLifecycleSnapshot, ArtifactUninstallRequest,
+    ArtifactUninstallResult, TransitionRollbackRequest,
 };
 pub use error::ModuleInstallationError;
 #[cfg(any(test, feature = "test-support"))]
 pub use in_memory_blob_store::InMemoryArtifactBlobStore;
+pub(crate) use installer::complete_admission_permission_registration;
 pub use installer::{ArtifactAdmissionReverificationService, ModuleInstaller};
 pub use locks::ArtifactSelectionGeneration;
 pub(crate) use locks::{
@@ -51,7 +53,8 @@ pub(crate) use store::{
 };
 pub use traits::{
     ArtifactAdmissionStore, ArtifactBlobGcCandidateStore, ArtifactBlobRetentionPolicy,
-    ArtifactBlobStore, ArtifactRegistry, DurableArtifactBlobStore,
+    ArtifactBlobStore, ArtifactInitialAdmissionAuthorizer, ArtifactRegistry,
+    DurableArtifactBlobStore,
 };
 pub use types::{
     ArtifactAdmissionLimits, ArtifactAdmissionReplay, ArtifactAdmissionResult,

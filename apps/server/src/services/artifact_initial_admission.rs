@@ -1,0 +1,759 @@
+//! Tenant-scoped, explicitly deployment-authorized marketplace admission.
+//! No caller supplies OCI egress, verifier policy, or sandbox grants.
+use std::{collections::BTreeSet, sync::Arc};
+
+use rustok_api::{AuthContext, AuthPrincipalContext};
+use rustok_modules::{
+    ArtifactAdmissionCommand, ArtifactAdmissionReceiptRequest, ArtifactAdmissionResult,
+    ArtifactInitialAdmissionAuthorizer, ControlPlaneInfrastructure, ModuleCommandContext,
+    ModuleControlPlane, ModuleInstallationError, ModuleInstallationScope,
+    OciDistributionArtifactRegistry, PublishedArtifactDependencyReview, TrustPolicyRevision,
+};
+use rustok_rbac::RbacArtifactPermissionCatalog;
+use rustok_sandbox::{CapabilityGrant, SandboxLimits, SandboxPolicy};
+use rustok_verification_transport::GrpcTrustVerifier;
+use rustok_worker_transport::MutualTlsClientConfig;
+use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
+use uuid::Uuid;
+
+use crate::{
+    error::{Error, Result, http_error},
+    services::{
+        artifact_security::{
+            ArtifactSecurityAuthorizationError, ServerArtifactSecurityAuthorizer,
+            artifact_security_authority_provider, authorize_artifact_security_operator,
+        },
+        event_bus::transactional_event_bus_from_context,
+        server_runtime_context::ServerRuntimeContext,
+    },
+};
+
+const MAX_POLICY_BYTES: usize = 1024 * 1024;
+const MAX_REGISTRIES: usize = 32;
+const MAX_RELEASE_POLICIES: usize = 512;
+const MAX_CONCURRENT_INITIAL_ADMISSIONS: usize = 2;
+
+#[derive(Clone)]
+struct InitialAdmissionConfig {
+    endpoint: String,
+    tls: MutualTlsClientConfig,
+    policy: InitialAdmissionPolicy,
+    admission_slots: Arc<tokio::sync::Semaphore>,
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct InitialAdmissionPolicy {
+    trust_policy_revision: u64,
+    capability_policy_revision: u64,
+    registries: Vec<AllowedRegistry>,
+    releases: Vec<ApprovedReleasePolicy>,
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AllowedRegistry {
+    registry_id: String,
+    host: String,
+}
+
+/// One explicit release approval for one tenant. An empty grant list is an
+/// explicit deny-all policy, not a silent fallback from descriptor claims.
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ApprovedReleasePolicy {
+    tenant_id: Uuid,
+    slug: String,
+    version: String,
+    manifest_digest: String,
+    payload_digest: String,
+    capability_grant_revision: u64,
+    grants: Vec<CapabilityGrant>,
+    limits: SandboxLimits,
+}
+
+#[derive(Clone)]
+struct RuntimeInitialAdmissionConfig(Option<Arc<InitialAdmissionConfig>>);
+
+impl InitialAdmissionConfig {
+    fn load() -> std::result::Result<Option<Self>, ()> {
+        let endpoint = match std::env::var("RUSTOK_MODULE_INITIAL_ADMISSION_VERIFICATION_ENDPOINT")
+        {
+            Ok(value) => value,
+            Err(std::env::VarError::NotPresent) => return Ok(None),
+            Err(_) => return Err(()),
+        };
+        let url = url::Url::parse(&endpoint).map_err(|_| ())?;
+        if url.scheme() != "https"
+            || url.host().is_none()
+            || !url.username().is_empty()
+            || url.password().is_some()
+            || url.query().is_some()
+            || url.fragment().is_some()
+            || url.path() != "/"
+        {
+            return Err(());
+        }
+        let policy =
+            std::env::var("RUSTOK_MODULE_INITIAL_ADMISSION_POLICY_JSON").map_err(|_| ())?;
+        let policy = InitialAdmissionPolicy::parse(&policy)?;
+        let tls =
+            MutualTlsClientConfig::from_env_prefix("RUSTOK_MODULE_INITIAL_ADMISSION_VERIFICATION")
+                .map_err(|_| ())?;
+        Ok(Some(Self {
+            endpoint,
+            tls,
+            policy,
+            admission_slots: Arc::new(tokio::sync::Semaphore::new(
+                MAX_CONCURRENT_INITIAL_ADMISSIONS,
+            )),
+        }))
+    }
+
+    async fn verifier(&self) -> Result<Arc<GrpcTrustVerifier>> {
+        let endpoint = tonic::transport::Endpoint::from_shared(self.endpoint.clone())
+            .map_err(|_| unavailable())?;
+        let verifier = GrpcTrustVerifier::connect_with_tls(endpoint, self.tls.tls_config())
+            .await
+            .map_err(|_| unavailable())?;
+        verifier
+            .check_readiness()
+            .await
+            .map_err(|_| unavailable())?;
+        Ok(Arc::new(verifier))
+    }
+}
+
+/// Validate opt-in deployment configuration before an application host serves
+/// requests; no request-time environment lookup can change that authority.
+pub(crate) fn initialize(ctx: &ServerRuntimeContext) -> Result<()> {
+    if ctx.shared_get::<RuntimeInitialAdmissionConfig>().is_some() {
+        return Ok(());
+    }
+    let config = InitialAdmissionConfig::load()
+        .map_err(|()| {
+            Error::Message(
+                "Invalid deployment-owned initial artifact admission configuration".into(),
+            )
+        })?
+        .map(Arc::new);
+    if config.is_some() && ctx.shared_get::<rustok_storage::StorageRuntime>().is_none() {
+        return Err(Error::Message(
+            "Configured initial artifact admission requires durable storage".into(),
+        ));
+    }
+    ctx.shared_get_or_insert(RuntimeInitialAdmissionConfig(config));
+    Ok(())
+}
+
+fn configured(ctx: &ServerRuntimeContext) -> Result<Arc<InitialAdmissionConfig>> {
+    ctx.shared_get::<RuntimeInitialAdmissionConfig>()
+        .and_then(|config| config.0)
+        .ok_or_else(unavailable)
+}
+
+fn positive_revision(value: u64) -> bool {
+    value > 0 && value <= i64::MAX as u64
+}
+
+fn canonical_digest(value: &str) -> bool {
+    value.strip_prefix("sha256:").is_some_and(|value| {
+        value.len() == 64
+            && value
+                .bytes()
+                .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+    })
+}
+
+fn valid_selection(slug: &str, version: &str) -> bool {
+    rustok_api::is_valid_module_slug(slug)
+        && version.len() <= 128
+        && semver::Version::parse(version).is_ok()
+}
+
+fn reserved_native_slug(slug: &str) -> bool {
+    static RESERVED: std::sync::LazyLock<BTreeSet<&'static str>> = std::sync::LazyLock::new(|| {
+        crate::modules::manifest::builtin_module_catalog()
+            .into_keys()
+            .collect()
+    });
+    RESERVED.contains(slug)
+}
+
+fn valid_registry_host(host: &str) -> bool {
+    !host.is_empty()
+        && host.len() <= 253
+        && !host.bytes().any(|byte| byte.is_ascii_whitespace())
+        && !host.contains(['/', '@', '?', '#', '\\'])
+        && url::Url::parse(&format!("https://{host}")).is_ok_and(|url| {
+            url.host().is_some()
+                && url.username().is_empty()
+                && url.password().is_none()
+                && url.path() == "/"
+                && url.query().is_none()
+                && url.fragment().is_none()
+        })
+}
+
+impl InitialAdmissionPolicy {
+    fn parse(raw: &str) -> std::result::Result<Self, ()> {
+        if raw.len() > MAX_POLICY_BYTES {
+            return Err(());
+        }
+        let policy: Self = serde_json::from_str(raw).map_err(|_| ())?;
+        let mut registry_ids = BTreeSet::new();
+        let mut releases = BTreeSet::new();
+        if !positive_revision(policy.trust_policy_revision)
+            || !positive_revision(policy.capability_policy_revision)
+            || policy.registries.is_empty()
+            || policy.registries.len() > MAX_REGISTRIES
+            || policy.releases.is_empty()
+            || policy.releases.len() > MAX_RELEASE_POLICIES
+        {
+            return Err(());
+        }
+        for registry in &policy.registries {
+            if rustok_modules::normalize_module_registry_id(&registry.registry_id).as_deref()
+                != Some(registry.registry_id.as_str())
+                || !valid_registry_host(&registry.host)
+                || !registry_ids.insert(&registry.registry_id)
+            {
+                return Err(());
+            }
+        }
+        for release in &policy.releases {
+            if release.tenant_id.is_nil()
+                || !valid_selection(&release.slug, &release.version)
+                || reserved_native_slug(&release.slug)
+                || !canonical_digest(&release.manifest_digest)
+                || !canonical_digest(&release.payload_digest)
+                || !positive_revision(release.capability_grant_revision)
+                || !releases.insert((release.tenant_id, &release.slug, &release.version))
+            {
+                return Err(());
+            }
+        }
+        Ok(policy)
+    }
+
+    fn select(&self, tenant_id: Uuid, slug: &str, version: &str) -> Result<&ApprovedReleasePolicy> {
+        self.releases
+            .iter()
+            .find(|release| {
+                release.tenant_id == tenant_id && release.slug == slug && release.version == version
+            })
+            .ok_or_else(|| {
+                Error::Forbidden(
+                    "No deployment-approved policy for this tenant and published release".into(),
+                )
+            })
+    }
+
+    fn trust_policy(&self, release: &ApprovedReleasePolicy) -> TrustPolicyRevision {
+        TrustPolicyRevision {
+            trust_policy_revision: self.trust_policy_revision,
+            capability_policy_revision: self.capability_policy_revision,
+            capability_grant_revision: release.capability_grant_revision,
+        }
+    }
+
+    fn command(
+        &self,
+        release: &ApprovedReleasePolicy,
+        preview: PublishedArtifactDependencyReview,
+        context: ModuleCommandContext,
+    ) -> Result<ArtifactAdmissionCommand> {
+        if context.tenant_id != Some(release.tenant_id)
+            || preview.descriptor.slug != release.slug
+            || preview.descriptor.version != release.version
+            || preview.descriptor.module_kind != rustok_modules::ArtifactModuleKind::Optional
+            || preview.reference.digest != release.manifest_digest
+            || preview.descriptor.artifact_digest != release.payload_digest
+            || !self.registries.iter().any(|registry| {
+                registry.registry_id == preview.registry_id
+                    && registry.host == preview.reference.registry
+            })
+            || reserved_native_slug(&preview.descriptor.slug)
+            || preview
+                .dependency_review
+                .dependency_lock
+                .nodes
+                .iter()
+                .any(|node| reserved_native_slug(&node.slug))
+        {
+            return Err(Error::Forbidden(
+                "Published release or dependency is outside deployment admission policy".into(),
+            ));
+        }
+        let command = ArtifactAdmissionCommand {
+            reference: preview.reference,
+            scope: ModuleInstallationScope::Tenant {
+                tenant_id: release.tenant_id,
+            },
+            dependency_lock: preview.dependency_review.dependency_lock,
+            platform_version: env!("CARGO_PKG_VERSION").into(),
+            dependency_review_digest: Some(preview.dependency_review.review_digest),
+            sandbox_policy: SandboxPolicy {
+                grants: release.grants.clone(),
+                limits: release.limits,
+            },
+            context,
+        };
+        command
+            .validate_policy_for_descriptor(&preview.descriptor)
+            .map_err(map_owner_error)?;
+        Ok(command)
+    }
+}
+
+fn unavailable() -> Error {
+    http_error(rustok_web::HttpError::service_unavailable(
+        "artifact_admission_unavailable",
+        "Initial artifact admission is not configured or temporarily unavailable",
+    ))
+}
+
+fn map_owner_error(error: ModuleInstallationError) -> Error {
+    match error {
+        ModuleInstallationError::AdmissionAuthorizationDenied => {
+            Error::Forbidden("Current artifact admission authority required".into())
+        }
+        ModuleInstallationError::AdmissionRevisionConflict(_)
+        | ModuleInstallationError::DependencyLock(_)
+        | ModuleInstallationError::DependencyResolution(_)
+        | ModuleInstallationError::RegistryIdentityMismatch { .. }
+        | ModuleInstallationError::InvalidSandboxPolicy(_)
+        | ModuleInstallationError::UndeclaredCapability(_)
+        | ModuleInstallationError::VerificationMismatch(_)
+        | ModuleInstallationError::StaticPromotionRequired => {
+            Error::Conflict("Published artifact or its reviewed admission policy changed".into())
+        }
+        ModuleInstallationError::Registry(_) | ModuleInstallationError::TrustVerification(_) => {
+            unavailable()
+        }
+        _ => Error::InternalServerError,
+    }
+}
+
+fn map_authorization_error(error: ArtifactSecurityAuthorizationError) -> Error {
+    match error {
+        ArtifactSecurityAuthorizationError::DirectSessionRequired
+        | ArtifactSecurityAuthorizationError::ModulesManageRequired => {
+            Error::Forbidden("A direct session with modules:manage is required".into())
+        }
+        ArtifactSecurityAuthorizationError::PermissionCheckFailed => Error::InternalServerError,
+    }
+}
+
+fn context(auth: &AuthContext, tenant_id: Uuid, idempotency_key: Uuid) -> ModuleCommandContext {
+    ModuleCommandContext {
+        actor_id: auth.user_id,
+        tenant_id: Some(tenant_id),
+        trace_id: format!("artifact-initial-admission:{idempotency_key}"),
+        correlation_id: idempotency_key,
+        idempotency_key,
+    }
+}
+
+fn control_plane(ctx: &ServerRuntimeContext) -> ModuleControlPlane {
+    ModuleControlPlane::with_infrastructure(
+        ctx.db_clone(),
+        ControlPlaneInfrastructure::for_database(ctx.db_clone())
+            .with_transactional_event_writer(Arc::new(transactional_event_bus_from_context(ctx))),
+    )
+}
+
+async fn authorize(
+    ctx: &ServerRuntimeContext,
+    auth: &AuthContext,
+    principal: AuthPrincipalContext,
+    tenant_id: Uuid,
+) -> Result<Arc<dyn ArtifactInitialAdmissionAuthorizer>> {
+    authorize_artifact_security_operator(ctx.db(), auth, principal, tenant_id)
+        .await
+        .map_err(map_authorization_error)?;
+    let provider = artifact_security_authority_provider(ctx).map_err(map_authorization_error)?;
+    let authorizer = ServerArtifactSecurityAuthorizer::new(provider, auth, principal, tenant_id)
+        .await
+        .map_err(map_authorization_error)?;
+    Ok(Arc::new(authorizer))
+}
+
+async fn prepare(
+    owner: &ModuleControlPlane,
+    policy: &InitialAdmissionPolicy,
+    context: ModuleCommandContext,
+    slug: &str,
+    version: &str,
+) -> Result<(ArtifactAdmissionCommand, String, TrustPolicyRevision)> {
+    let tenant_id = context
+        .tenant_id
+        .ok_or_else(|| Error::Forbidden("Tenant admission requires a tenant".into()))?;
+    let release = policy.select(tenant_id, slug, version)?;
+    let trust = policy.trust_policy(release);
+    let preview = owner
+        .review_published_artifact_dependencies(
+            slug,
+            version,
+            ModuleInstallationScope::Tenant { tenant_id },
+            1,
+            trust,
+        )
+        .await
+        .map_err(map_owner_error)?;
+    let payload_digest = preview.descriptor.artifact_digest.clone();
+    let command = policy.command(release, preview, context)?;
+    Ok((command, payload_digest, trust))
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ArtifactAdmissionPreviewView {
+    pub slug: String,
+    pub version: String,
+    pub manifest_digest: String,
+    pub payload_digest: String,
+    pub confirmation_digest: String,
+    pub dependencies: Vec<ArtifactAdmissionDependencyView>,
+    pub granted_capabilities: Vec<String>,
+    pub trust_policy_revision: String,
+    pub capability_policy_revision: String,
+    pub capability_grant_revision: String,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ArtifactAdmissionDependencyView {
+    pub slug: String,
+    pub version: String,
+    pub manifest_digest: String,
+    pub payload_digest: String,
+}
+
+pub async fn preview(
+    ctx: &ServerRuntimeContext,
+    tenant_id: Uuid,
+    auth: &AuthContext,
+    principal: AuthPrincipalContext,
+    slug: &str,
+    version: &str,
+) -> Result<ArtifactAdmissionPreviewView> {
+    if !valid_selection(slug, version) {
+        return Err(Error::BadRequest("Invalid module slug or version".into()));
+    }
+    // Preview is a read, but the same direct-session permission floor applies.
+    authorize_artifact_security_operator(ctx.db(), auth, principal, tenant_id)
+        .await
+        .map_err(map_authorization_error)?;
+    let config = configured(ctx)?;
+    let owner = control_plane(ctx);
+    let (command, payload_digest, trust) = prepare(
+        &owner,
+        &config.policy,
+        context(auth, tenant_id, Uuid::new_v4()),
+        slug,
+        version,
+    )
+    .await?;
+    Ok(ArtifactAdmissionPreviewView {
+        slug: slug.into(),
+        version: version.into(),
+        manifest_digest: command.reference.digest.clone(),
+        payload_digest,
+        confirmation_digest: command.request_digest().map_err(map_owner_error)?,
+        dependencies: command
+            .dependency_lock
+            .nodes
+            .iter()
+            .map(|node| ArtifactAdmissionDependencyView {
+                slug: node.slug.clone(),
+                version: node.version.clone(),
+                manifest_digest: node.manifest_digest.clone(),
+                payload_digest: node.payload_digest.clone(),
+            })
+            .collect(),
+        granted_capabilities: command
+            .sandbox_policy
+            .grants
+            .iter()
+            .map(|grant| grant.name.as_str().to_string())
+            .collect(),
+        trust_policy_revision: trust.trust_policy_revision.to_string(),
+        capability_policy_revision: trust.capability_policy_revision.to_string(),
+        capability_grant_revision: trust.capability_grant_revision.to_string(),
+    })
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ArtifactAdmissionConfirmation {
+    pub slug: String,
+    pub version: String,
+    pub confirmation_digest: String,
+    pub idempotency_key: Uuid,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ArtifactAdmissionReceiptView {
+    pub installation_id: Uuid,
+    pub created: bool,
+    pub permission_registration: String,
+}
+
+impl From<ArtifactAdmissionResult> for ArtifactAdmissionReceiptView {
+    fn from(result: ArtifactAdmissionResult) -> Self {
+        Self {
+            installation_id: result.installation_id,
+            created: result.created,
+            permission_registration: result.permission_registration.as_str().into(),
+        }
+    }
+}
+
+pub async fn confirm(
+    ctx: &ServerRuntimeContext,
+    tenant_id: Uuid,
+    auth: &AuthContext,
+    principal: AuthPrincipalContext,
+    input: ArtifactAdmissionConfirmation,
+) -> Result<ArtifactAdmissionReceiptView> {
+    if !valid_selection(&input.slug, &input.version)
+        || !canonical_digest(&input.confirmation_digest)
+        || input.idempotency_key.is_nil()
+    {
+        return Err(Error::BadRequest(
+            "Invalid artifact admission confirmation".into(),
+        ));
+    }
+    let authorizer = authorize(ctx, auth, principal, tenant_id).await?;
+    let owner = control_plane(ctx);
+    let registrar = RbacArtifactPermissionCatalog::new(ctx.db_clone());
+    let command_context = context(auth, tenant_id, input.idempotency_key);
+    // Terminal replay does not need current listing, configured OCI endpoint,
+    // storage, or an online verifier; it still requires current authority.
+    if let Some(receipt) = owner
+        .replay_published_artifact_admission(
+            ArtifactAdmissionReceiptRequest {
+                scope: ModuleInstallationScope::Tenant { tenant_id },
+                context: command_context.clone(),
+                slug: input.slug.clone(),
+                version: input.version.clone(),
+                request_digest: input.confirmation_digest.clone(),
+            },
+            registrar.clone(),
+            Arc::clone(&authorizer),
+        )
+        .await
+        .map_err(map_owner_error)?
+    {
+        return Ok(receipt.into());
+    }
+    let config = configured(ctx)?;
+    let (command, _, trust) = prepare(
+        &owner,
+        &config.policy,
+        command_context,
+        &input.slug,
+        &input.version,
+    )
+    .await?;
+    if command.request_digest().map_err(map_owner_error)? != input.confirmation_digest {
+        return Err(Error::Conflict(
+            "Artifact admission preview is stale; review again".into(),
+        ));
+    }
+    // Per-host limit before external I/O. Receipt recovery above never waits
+    // for a download permit. The request timeout drops this RAII permit.
+    let _slot = config.admission_slots.try_acquire().map_err(|_| {
+        http_error(rustok_web::HttpError::service_unavailable(
+            "artifact_admission_busy",
+            "Artifact admission is busy; retry the same confirmation",
+        ))
+    })?;
+    let storage = ctx
+        .shared_get::<rustok_storage::StorageRuntime>()
+        .ok_or_else(unavailable)?;
+    let verifier = config.verifier().await?;
+    // Strict HTTPS anonymous reads are enabled only by the exact deployment
+    // allowlist. Private credential-broker composition is deliberately not
+    // inferred from a catalog record or caller input.
+    let registry = OciDistributionArtifactRegistry::strict_anonymous().map_err(map_owner_error)?;
+    let installer = owner.authorized_artifact_installer(
+        registry,
+        owner.artifact_blob_store(storage),
+        verifier,
+        trust,
+        registrar,
+        authorizer,
+    );
+    Ok(installer
+        .admit(command)
+        .await
+        .map_err(map_owner_error)?
+        .into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn artifact_initial_admission_policy(tenant: Uuid) -> serde_json::Value {
+        serde_json::json!({
+            "trust_policy_revision": 3, "capability_policy_revision": 5,
+            "registries": [{"registry_id":"official","host":"registry.example"}],
+            "releases": [{
+                "tenant_id":tenant, "slug":"test_published_module", "version":"1.0.0",
+                "manifest_digest":format!("sha256:{}", "a".repeat(64)),
+                "payload_digest":format!("sha256:{}", "b".repeat(64)),
+                "capability_grant_revision":7, "grants":[],
+                "limits":SandboxLimits::default(),
+            }]
+        })
+    }
+
+    fn preview_fixture() -> PublishedArtifactDependencyReview {
+        PublishedArtifactDependencyReview {
+            reference: rustok_modules::OciArtifactReference {
+                registry: "registry.example".into(),
+                repository: "modules/test".into(),
+                digest: format!("sha256:{}", "a".repeat(64)),
+            },
+            descriptor: rustok_modules::ModuleArtifactDescriptor {
+                schema_version: rustok_modules::MODULE_ARTIFACT_DESCRIPTOR_SCHEMA_VERSION,
+                slug: "test_published_module".into(),
+                version: "1.0.0".into(),
+                payload_kind: rustok_modules::ArtifactPayloadKind::Rhai,
+                module_kind: rustok_modules::ArtifactModuleKind::Optional,
+                runtime_abi: "rustok:module/runtime@1".into(),
+                platform_compatibility: "^0.1".into(),
+                required_features: vec![],
+                artifact_digest: format!("sha256:{}", "b".repeat(64)),
+                entrypoint: "main".into(),
+                capabilities: vec![rustok_sandbox::CapabilityName::new("platform.events").unwrap()],
+                bindings: vec![],
+                dependencies: vec![],
+                permissions: vec![],
+                schema_documents: vec![],
+                settings_schema_digest: None,
+                data_schema_digest: None,
+                localization_catalogs: vec![],
+                ui_contributions: vec![],
+                persistence_contract: None,
+            },
+            registry_id: "official".into(),
+            payload_media_type: "application/vnd.rustok.rhai.source.v1".into(),
+            dependency_review: rustok_modules::ArtifactDependencyReview {
+                dependency_lock: rustok_modules::ModuleDependencyLockGraph::create(1, vec![])
+                    .unwrap(),
+                review_digest: format!("sha256:{}", "c".repeat(64)),
+            },
+        }
+    }
+
+    #[test]
+    fn artifact_initial_admission_requires_exact_tenant_registry_release_policy() {
+        let tenant = Uuid::new_v4();
+        let source = artifact_initial_admission_policy(tenant);
+        let policy = InitialAdmissionPolicy::parse(&source.to_string()).unwrap();
+        assert!(
+            policy
+                .select(Uuid::new_v4(), "test_published_module", "1.0.0")
+                .is_err()
+        );
+        assert!(
+            policy
+                .select(tenant, "test_published_module", "2.0.0")
+                .is_err()
+        );
+        let release = policy
+            .select(tenant, "test_published_module", "1.0.0")
+            .unwrap();
+        let context = ModuleCommandContext {
+            actor_id: Uuid::new_v4(),
+            tenant_id: Some(tenant),
+            trace_id: "test".into(),
+            correlation_id: Uuid::new_v4(),
+            idempotency_key: Uuid::new_v4(),
+        };
+        let approved = policy
+            .command(release, preview_fixture(), context.clone())
+            .unwrap();
+        assert!(approved.sandbox_policy.grants.is_empty());
+        let mut wrong_host = preview_fixture();
+        wrong_host.reference.registry = "other.example".into();
+        assert!(
+            policy
+                .command(release, wrong_host, context.clone())
+                .is_err()
+        );
+        let mut wrong_registry = preview_fixture();
+        wrong_registry.registry_id = "other".into();
+        assert!(
+            policy
+                .command(release, wrong_registry, context.clone())
+                .is_err()
+        );
+        let mut wrong_manifest = preview_fixture();
+        wrong_manifest.reference.digest = format!("sha256:{}", "d".repeat(64));
+        assert!(
+            policy
+                .command(release, wrong_manifest, context.clone())
+                .is_err()
+        );
+        let mut core = preview_fixture();
+        core.descriptor.module_kind = rustok_modules::ArtifactModuleKind::Core;
+        assert!(policy.command(release, core, context.clone()).is_err());
+        let mut wrong_payload = preview_fixture();
+        wrong_payload.descriptor.artifact_digest = format!("sha256:{}", "c".repeat(64));
+        assert!(
+            policy
+                .command(release, wrong_payload, context.clone())
+                .is_err()
+        );
+        // Even a configuration change under the same grant revision changes
+        // the exact bytes covered by the confirmation.
+        let mut changed = source.clone();
+        changed["releases"][0]["grants"] =
+            serde_json::json!([{"name":"platform.events","constraints":{}}]);
+        let changed = InitialAdmissionPolicy::parse(&changed.to_string()).unwrap();
+        let release = changed
+            .select(tenant, "test_published_module", "1.0.0")
+            .unwrap();
+        let changed = changed
+            .command(release, preview_fixture(), context)
+            .unwrap();
+        assert_ne!(
+            approved.request_digest().unwrap(),
+            changed.request_digest().unwrap()
+        );
+    }
+
+    #[test]
+    fn artifact_initial_admission_rejects_malformed_or_ambiguous_deployment_policy() {
+        let tenant = Uuid::new_v4();
+        let base = artifact_initial_admission_policy(tenant);
+        let mut invalid = base.clone();
+        invalid["registries"][0]["host"] = serde_json::json!("https://registry.example/path");
+        assert!(InitialAdmissionPolicy::parse(&invalid.to_string()).is_err());
+        let mut duplicate = base.clone();
+        duplicate["releases"]
+            .as_array_mut()
+            .unwrap()
+            .push(base["releases"][0].clone());
+        assert!(InitialAdmissionPolicy::parse(&duplicate.to_string()).is_err());
+        let mut missing_grants = base.clone();
+        missing_grants["releases"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("grants");
+        assert!(InitialAdmissionPolicy::parse(&missing_grants.to_string()).is_err());
+        let mut zero = base.clone();
+        zero["trust_policy_revision"] = serde_json::json!(0);
+        assert!(InitialAdmissionPolicy::parse(&zero.to_string()).is_err());
+        let mut reserved = base;
+        reserved["releases"][0]["slug"] = serde_json::json!("auth");
+        assert!(InitialAdmissionPolicy::parse(&reserved.to_string()).is_err());
+    }
+}

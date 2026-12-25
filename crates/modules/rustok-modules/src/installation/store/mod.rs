@@ -46,6 +46,8 @@ pub(super) use reverification::{
 pub struct SeaOrmArtifactInstallationStore {
     pub(super) db: DatabaseConnection,
     pub(super) infrastructure: ControlPlaneInfrastructure,
+    pub(super) initial_admission_authorizer:
+        Option<std::sync::Arc<dyn super::traits::ArtifactInitialAdmissionAuthorizer>>,
 }
 
 /// Resolves the host-owned durable sandbox policy for one exact admitted
@@ -73,7 +75,19 @@ impl SeaOrmArtifactInstallationStore {
         db: DatabaseConnection,
         infrastructure: ControlPlaneInfrastructure,
     ) -> Self {
-        Self { db, infrastructure }
+        Self {
+            db,
+            infrastructure,
+            initial_admission_authorizer: None,
+        }
+    }
+
+    pub(crate) fn with_initial_admission_authorizer(
+        mut self,
+        authorizer: std::sync::Arc<dyn super::traits::ArtifactInitialAdmissionAuthorizer>,
+    ) -> Self {
+        self.initial_admission_authorizer = Some(authorizer);
+        self
     }
 
     pub(super) fn infrastructure_now(&self) -> DateTime<Utc> {

@@ -11,7 +11,7 @@ use crate::backend::SupportedBackend;
 use super::super::blob_gc::{
     ARTIFACT_BLOB_PUBLICATION_RESERVATION_LEASE_SECONDS, ArtifactBlobGcCandidateState,
 };
-use super::super::commands::ArtifactAdmissionCommand;
+use super::super::commands::{ArtifactAdmissionCommand, ArtifactAdmissionReceiptRequest};
 use super::super::error::ModuleInstallationError;
 use super::super::helpers::{
     admission_insert_sql, admission_values, configure_rls_scope, installation_insert_sql,
@@ -31,22 +31,45 @@ use super::blob_gc::{
     load_blob_gc_candidate, lock_blob_gc_revision, validate_blob_publication_reservation,
 };
 
-#[async_trait]
-impl ArtifactAdmissionStore for SeaOrmArtifactInstallationStore {
-    async fn find_admission_replay(
+impl SeaOrmArtifactInstallationStore {
+    pub(crate) async fn find_admission_receipt_for_selection(
         &self,
-        command: &ArtifactAdmissionCommand,
-        request_digest: &str,
+        request: &ArtifactAdmissionReceiptRequest,
     ) -> Result<Option<ArtifactAdmissionReplay>, ModuleInstallationError> {
-        let transaction = self
-            .db
-            .begin()
-            .await
-            .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
-        configure_rls_scope(&transaction, &command.scope).await?;
+        request.validate()?;
+        self.find_admission_receipt(
+            &request.scope,
+            &request.context,
+            &request.request_digest,
+            None,
+            Some((&request.slug, &request.version)),
+        )
+        .await
+    }
+
+    async fn find_admission_receipt(
+        &self,
+        scope: &ModuleInstallationScope,
+        context: &crate::ModuleCommandContext,
+        request_digest: &str,
+        reference: Option<&crate::OciArtifactReference>,
+        selection: Option<(&str, &str)>,
+    ) -> Result<Option<ArtifactAdmissionReplay>, ModuleInstallationError> {
+        let transaction = if self.initial_admission_authorizer.is_some() {
+            crate::backend::begin_fenced_transaction(&self.db).await
+        } else {
+            self.db.begin().await
+        }
+        .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
+        configure_rls_scope(&transaction, scope).await?;
         let backend = SupportedBackend::new(transaction.get_database_backend())
             .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
-        let (scope_kind, scope_tenant_key) = admission_command_scope(command);
+        let (scope_kind, scope_tenant_key) = admission_scope_key(scope);
+        if let Some(authorizer) = &self.initial_admission_authorizer {
+            authorizer
+                .authorize_identity(&transaction, scope, context)
+                .await?;
+        }
         let row = transaction
             .query_one_raw(Statement::from_sql_and_values(
                 backend.db_backend(),
@@ -63,13 +86,23 @@ impl ArtifactAdmissionStore for SeaOrmArtifactInstallationStore {
                 vec![
                     scope_kind.into(),
                     scope_tenant_key.into(),
-                    backend.uuid_value(command.context.actor_id),
-                    backend.uuid_value(command.context.idempotency_key),
+                    backend.uuid_value(context.actor_id),
+                    backend.uuid_value(context.idempotency_key),
                 ],
             ))
             .await
             .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
+        if let Some(authorizer) = &self.initial_admission_authorizer {
+            authorizer
+                .authorize_admission(&transaction, scope, context)
+                .await?;
+        }
         let Some(row) = row else {
+            if let Some(authorizer) = &self.initial_admission_authorizer {
+                authorizer
+                    .ensure_authority_at_commit(&transaction, scope, context)
+                    .await?;
+            }
             transaction
                 .commit()
                 .await
@@ -89,25 +122,34 @@ impl ArtifactAdmissionStore for SeaOrmArtifactInstallationStore {
                 "committed admission command is missing its installation identity".into(),
             )
         })?;
-        let facts = stored_admission_permission_facts(
-            &transaction,
-            backend,
-            installation_id,
-            &command.scope,
-        )
-        .await?
-        .ok_or_else(|| {
-            ModuleInstallationError::Store(
-                "committed admission command is missing its scoped installation".into(),
-            )
-        })?;
-        if facts.registry != command.reference.registry
-            || facts.repository != command.reference.repository
-            || facts.manifest_digest != command.reference.digest
-        {
+        let facts =
+            stored_admission_permission_facts(&transaction, backend, installation_id, scope)
+                .await?
+                .ok_or_else(|| {
+                    ModuleInstallationError::Store(
+                        "committed admission command is missing its scoped installation".into(),
+                    )
+                })?;
+        if reference.is_some_and(|reference| {
+            facts.registry != reference.registry
+                || facts.repository != reference.repository
+                || facts.manifest_digest != reference.digest
+        }) {
             return Err(ModuleInstallationError::Store(
                 "committed admission command is bound to a different artifact reference".into(),
             ));
+        }
+        if selection.is_some_and(|(slug, version)| {
+            facts.descriptor.slug != slug || facts.descriptor.version != version
+        }) {
+            return Err(ModuleInstallationError::AdmissionRevisionConflict(
+                "admission receipt release does not match confirmed selection".into(),
+            ));
+        }
+        if let Some(authorizer) = &self.initial_admission_authorizer {
+            authorizer
+                .ensure_authority_at_commit(&transaction, scope, context)
+                .await?;
         }
         transaction
             .commit()
@@ -121,6 +163,24 @@ impl ArtifactAdmissionStore for SeaOrmArtifactInstallationStore {
             },
             descriptor: facts.descriptor,
         }))
+    }
+}
+
+#[async_trait]
+impl ArtifactAdmissionStore for SeaOrmArtifactInstallationStore {
+    async fn find_admission_replay(
+        &self,
+        command: &ArtifactAdmissionCommand,
+        request_digest: &str,
+    ) -> Result<Option<ArtifactAdmissionReplay>, ModuleInstallationError> {
+        self.find_admission_receipt(
+            &command.scope,
+            &command.context,
+            request_digest,
+            Some(&command.reference),
+            None,
+        )
+        .await
     }
 
     async fn mark_permission_registration_complete(
@@ -341,6 +401,11 @@ impl ArtifactAdmissionStore for SeaOrmArtifactInstallationStore {
         configure_rls_scope(&transaction, &artifact.scope).await?;
         let backend = SupportedBackend::new(transaction.get_database_backend())
             .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
+        if let Some(authorizer) = &self.initial_admission_authorizer {
+            authorizer
+                .authorize_identity(&transaction, &command.scope, &command.context)
+                .await?;
+        }
         let committed_at = self.infrastructure.now();
         let (scope_kind, scope_tenant_key) = admission_command_scope(command);
         let reservation = transaction
@@ -361,6 +426,11 @@ impl ArtifactAdmissionStore for SeaOrmArtifactInstallationStore {
             .await
             .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
         if reservation.rows_affected() != 1 {
+            if let Some(authorizer) = &self.initial_admission_authorizer {
+                authorizer
+                    .authorize_admission(&transaction, &command.scope, &command.context)
+                    .await?;
+            }
             let result = replay_committed_admission(
                 &transaction,
                 backend,
@@ -371,6 +441,11 @@ impl ArtifactAdmissionStore for SeaOrmArtifactInstallationStore {
                 committed_at,
             )
             .await?;
+            if let Some(authorizer) = &self.initial_admission_authorizer {
+                authorizer
+                    .ensure_authority_at_commit(&transaction, &command.scope, &command.context)
+                    .await?;
+            }
             transaction
                 .commit()
                 .await
@@ -384,6 +459,11 @@ impl ArtifactAdmissionStore for SeaOrmArtifactInstallationStore {
             evidence,
         )
         .await?;
+        if let Some(authorizer) = &self.initial_admission_authorizer {
+            authorizer
+                .authorize_admission(&transaction, &command.scope, &command.context)
+                .await?;
+        }
         fence_blob_gc_candidate_for_admission(&transaction, backend, staged, committed_at).await?;
         transaction
             .execute_raw(Statement::from_sql_and_values(
@@ -464,6 +544,11 @@ impl ArtifactAdmissionStore for SeaOrmArtifactInstallationStore {
             )
             .await
             .map_err(|error| ModuleInstallationError::Outbox(error.to_string()))?;
+        if let Some(authorizer) = &self.initial_admission_authorizer {
+            authorizer
+                .ensure_authority_at_commit(&transaction, &command.scope, &command.context)
+                .await?;
+        }
         transaction
             .commit()
             .await
@@ -566,7 +651,11 @@ async fn replay_committed_admission(
 }
 
 fn admission_command_scope(command: &ArtifactAdmissionCommand) -> (&'static str, String) {
-    match &command.scope {
+    admission_scope_key(&command.scope)
+}
+
+fn admission_scope_key(scope: &ModuleInstallationScope) -> (&'static str, String) {
+    match scope {
         ModuleInstallationScope::Platform => ("platform", "platform".to_string()),
         ModuleInstallationScope::Tenant { tenant_id } => ("tenant", tenant_id.to_string()),
     }

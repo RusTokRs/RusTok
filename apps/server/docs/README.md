@@ -3655,6 +3655,56 @@ the spawned worker. Regression tests cover both missing and registered state.
 
 Formatting, compilation and tests remain unrun at the maintainer's request.
 
+## Tenant initial artifact admission (2026-12-25)
+
+The normal application host mounts an operator-only REST preview/confirm
+boundary using the Modules owner; worker and registry-only hosts do not mount it.
+
+- `POST /api/modules/artifact-admission/preview` with `slug`, `version`.
+  Returns the exact manifest/payload and dependency identities, selected grant
+  names and policy revisions, and a `confirmationDigest`.
+- `POST /api/modules/artifact-admission` with the same `slug`, `version`,
+  `confirmationDigest` and a non-nil `idempotencyKey`. Reuse the exact
+  confirmation and key when retrying an uncertain response.
+
+Both requests require the routed active tenant, a direct authenticated
+session and current `modules:manage` authority. No client-supplied tenant,
+scope, OCI host, graph, grant, descriptor, or verifier policy is accepted.
+The deployment selects an exact tenant/release/digest approval and registry
+ID/host pair. Only Optional runtime artifacts are eligible; reserved
+first-party native slugs (including dependencies) are denied. The server derives a fresh owner review and confirmation digest
+over the exact selected graph and explicit sandbox policy before any OCI
+request, then uses strict HTTPS anonymous reads of the approved registry,
+the isolated mTLS verifier, durable CAS and the real RBAC registrar. At most
+two fresh admissions perform external I/O concurrently per host; exact
+receipt recovery does not consume a download permit. A successful response returns the installation identity and registration
+status; it is not a serving activation or grant to a user role.
+
+The transaction-bound owner authorizer admits the direct credential prefix
+before composition/slug fences, checks current RBAC/policy after those
+fences and checks the credential deadline at both new-write and receipt
+commit. Exact scoped receipt recovery runs before configuration/current
+listing/OCI/verifier lookup, and may repair the immutable permission
+projection. Application router bootstrap validates opted-in deployment
+configuration and requires durable storage. Disabled configuration,
+unavailable verifier/storage or authorization denies a new admission. Responses are
+private and non-cacheable. See the
+[deployment configuration reference](../../../docs/operations/configuration-reference.md#52-initial-artifact-admission)
+for the opt-in policy and mTLS settings.
+
+Focused verification (base `495d7b8c`): seven initial-admission tests, ten
+additional artifact-security tests and one selected-donor regression passed
+under the no-default-feature server profile. The server explicitly enables
+the Modules OCI adapter; no workspace-wide tests were run.
+
+This is a tenant-scoped REST operator entry, not a platform-composition
+mutation. Platform-wide admission, private registry credential-broker
+composition, both marketplace Admin entry surfaces, current-policy
+activation/recovery authorization and fleet PostgreSQL/real mounted OCI
+verification remain open. Timeout/transport loss does not prove that a
+commit failed; retry the original confirmation/key. No production rollout
+or activation is inferred from successful admission.
+
 ## Server follow-up — global artifact release security API (2026-11-27)
 
 The server now exposes the Modules owner's global release-security aggregate through

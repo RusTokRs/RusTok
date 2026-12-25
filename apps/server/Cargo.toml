@@ -196,7 +196,7 @@ rustok-taxonomy-ports.workspace = true
 rustok-customer-ports = { workspace = true, optional = true }
 libc.workspace = true
 rustok-core = { workspace = true, features = ["redis-cache", "server"] }
-rustok-modules.workspace = true
+rustok-modules = { workspace = true, features = ["oci-distribution"] }
 rustok-settings.workspace = true
 rustok-sandbox = { workspace = true, features = ["wasm-component"] }
 rustok-sandbox-transport.workspace = true

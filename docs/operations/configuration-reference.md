@@ -150,6 +150,70 @@ for initial fill and replay requirements.
 
 ---
 
+### 5.2 Initial artifact admission
+
+Optional tenant-scoped artifact admission uses a deployment-owned policy,
+not operator-supplied network addresses or grants. The application host
+validates and caches this configuration before mounting the application
+router; changes require a process restart on all replicas. Unset configuration
+disables new admission; explicitly malformed configuration or missing
+durable storage with admission enabled fails application router bootstrap.
+Authorized exact committed receipt recovery remains available on a running
+host with admission disabled.
+
+| Environment variable | Purpose |
+| :--- | :--- |
+| `RUSTOK_MODULE_INITIAL_ADMISSION_VERIFICATION_ENDPOINT` | Explicit HTTPS gRPC worker endpoint; absence disables new admissions. |
+| `RUSTOK_MODULE_INITIAL_ADMISSION_VERIFICATION_CLIENT_CERT_PEM` | Client certificate file path. |
+| `RUSTOK_MODULE_INITIAL_ADMISSION_VERIFICATION_CLIENT_KEY_PEM` | Client private key file path. |
+| `RUSTOK_MODULE_INITIAL_ADMISSION_VERIFICATION_SERVER_CA_PEM` | Trusted verifier CA file path. |
+| `RUSTOK_MODULE_INITIAL_ADMISSION_VERIFICATION_SERVER_DOMAIN` | Expected verifier TLS server identity. |
+| `RUSTOK_MODULE_INITIAL_ADMISSION_POLICY_JSON` | Bounded strict JSON: trust/capability revisions, approved registry IDs/hosts and exact per-tenant release policies. |
+
+The policy shape is:
+
+```json
+{
+  "trust_policy_revision": 1,
+  "capability_policy_revision": 1,
+  "registries": [{"registry_id": "official", "host": "<deployed-registry-host>"}],
+  "releases": [{
+    "tenant_id": "<tenant-uuid>",
+    "slug": "<published-module-slug>",
+    "version": "1.0.0",
+    "manifest_digest": "<canonical-sha256-digest>",
+    "payload_digest": "<canonical-sha256-digest>",
+    "capability_grant_revision": 1,
+    "grants": [],
+    "limits": {
+      "wall_clock_ms": 100,
+      "instruction_budget": 50000,
+      "max_memory_bytes": 67108864,
+      "max_output_bytes": 1048576,
+      "max_concurrency": 1
+    }
+  }]
+}
+```
+
+Replace placeholders with the exact owner-published identities. An empty
+grant list explicitly denies all host capabilities; nonempty grants must
+name declared capabilities with their concrete constraints. Neither
+descriptor capability claims nor registry metadata create permissions.
+Advance policy/grant revisions when the corresponding authority changes.
+The server compares the exact actual policy/graph confirmation digest on
+every new write. Only approved public/anonymous strict HTTPS registry reads
+are composed in this slice; no private credential or arbitrary remote host
+fallback is available. Durable storage and strict transactional event
+publishing must be configured. The normal HTTP timeout bounds an admission
+attempt; use the original digest and idempotency UUID to recover an uncertain
+response rather than assuming the operation did not commit.
+
+The endpoints and remaining boundaries are documented in the
+[server README](../../apps/server/docs/README.md#tenant-initial-artifact-admission-2026-12-25).
+
+---
+
 ## 6. Rate Limiting & Protection
 
 | Key | Environment Variable | Default | Description |

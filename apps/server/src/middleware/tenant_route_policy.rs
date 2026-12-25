@@ -71,6 +71,16 @@ mod tests {
     }
 
     #[test]
+    fn artifact_initial_admission_requires_routed_tenant() {
+        for path in [
+            "/api/modules/artifact-admission",
+            "/api/modules/artifact-admission/preview",
+        ] {
+            assert_eq!(tenant_route_scope(path), TenantRouteScope::TenantBound);
+        }
+    }
+
+    #[test]
     fn route_policy_distinguishes_global_and_self_resolving_surfaces() {
         assert_eq!(
             tenant_route_scope("/api/operator/tenants"),

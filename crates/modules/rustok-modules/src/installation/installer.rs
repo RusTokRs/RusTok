@@ -68,16 +68,6 @@ where
             .await
     }
 
-    async fn mark_permission_registration_complete(
-        &self,
-        installation_id: Uuid,
-        scope: &ModuleInstallationScope,
-    ) -> Result<(), ModuleInstallationError> {
-        self.store
-            .mark_permission_registration_complete(installation_id, scope)
-            .await
-    }
-
     async fn admit(
         &self,
         artifact: &InstalledModuleArtifact,
@@ -488,77 +478,96 @@ where
 
     async fn complete_permission_registration(
         &self,
-        mut result: ArtifactAdmissionResult,
+        result: ArtifactAdmissionResult,
         scope: &ModuleInstallationScope,
         descriptor: &ModuleArtifactDescriptor,
     ) -> ArtifactAdmissionResult {
-        if result.permission_registration == ArtifactPermissionRegistrationStatus::Registered {
-            return result;
-        }
-        // An empty descriptor has no grants to project, but still needs a
-        // release completeness witness before it can participate in continuity.
-        // Legacy NotRequired is not evidence that this witness exists.
-        if self
-            .register_admitted_permissions(result.installation_id, scope, descriptor)
+        complete_admission_permission_registration(
+            &self.admission.store,
+            &self.permission_registrar,
+            result,
+            scope,
+            descriptor,
+        )
+        .await
+    }
+}
+/// Even an empty vocabulary needs a durable RBAC registration witness;
+/// both the new admission and an exact receipt replay can repair it.
+pub(crate) async fn complete_admission_permission_registration<
+    S: ArtifactAdmissionStore,
+    P: ArtifactPermissionRegistrationPort,
+>(
+    store: &S,
+    permission_registrar: &P,
+    mut result: ArtifactAdmissionResult,
+    scope: &ModuleInstallationScope,
+    descriptor: &ModuleArtifactDescriptor,
+) -> ArtifactAdmissionResult {
+    if result.permission_registration != ArtifactPermissionRegistrationStatus::Registered
+        && register_admitted_permissions(
+            permission_registrar,
+            result.installation_id,
+            scope,
+            descriptor,
+        )
+        .await
+        .is_ok()
+        && store
+            .mark_permission_registration_complete(result.installation_id, scope)
             .await
             .is_ok()
-            && self
-                .admission
-                .mark_permission_registration_complete(result.installation_id, scope)
-                .await
-                .is_ok()
-        {
-            result.permission_registration = ArtifactPermissionRegistrationStatus::Registered;
-        }
-        result
+    {
+        result.permission_registration = ArtifactPermissionRegistrationStatus::Registered;
     }
+    result
+}
 
-    async fn register_admitted_permissions(
-        &self,
-        installation_id: Uuid,
-        scope: &ModuleInstallationScope,
-        descriptor: &ModuleArtifactDescriptor,
-    ) -> Result<(), ModuleInstallationError> {
-        let scope = match scope {
-            ModuleInstallationScope::Platform => ArtifactPermissionScope::Platform,
-            ModuleInstallationScope::Tenant { tenant_id } => ArtifactPermissionScope::Tenant {
-                tenant_id: *tenant_id,
-            },
-        };
-        self.permission_registrar
-            .admit_release_permissions(ReleasePermissionAdmissionRequest {
-                module_slug: descriptor.slug.clone(),
-                release_digest: descriptor.artifact_digest.clone(),
-                permissions: descriptor
-                    .permissions
-                    .iter()
-                    .map(|permission| ArtifactPermissionRegistration {
-                        key: permission.key.clone(),
-                        localizations: permission.localizations.clone(),
-                    })
-                    .collect(),
-            })
-            .await
-            .map_err(|error| {
-                ModuleInstallationError::PermissionRegistration(format!(
-                    "{}: {}",
-                    error.code, error.message
-                ))
-            })?;
+async fn register_admitted_permissions<P: ArtifactPermissionRegistrationPort>(
+    permission_registrar: &P,
+    installation_id: Uuid,
+    scope: &ModuleInstallationScope,
+    descriptor: &ModuleArtifactDescriptor,
+) -> Result<(), ModuleInstallationError> {
+    let scope = match scope {
+        ModuleInstallationScope::Platform => ArtifactPermissionScope::Platform,
+        ModuleInstallationScope::Tenant { tenant_id } => ArtifactPermissionScope::Tenant {
+            tenant_id: *tenant_id,
+        },
+    };
+    permission_registrar
+        .admit_release_permissions(ReleasePermissionAdmissionRequest {
+            module_slug: descriptor.slug.clone(),
+            release_digest: descriptor.artifact_digest.clone(),
+            permissions: descriptor
+                .permissions
+                .iter()
+                .map(|permission| ArtifactPermissionRegistration {
+                    key: permission.key.clone(),
+                    localizations: permission.localizations.clone(),
+                })
+                .collect(),
+        })
+        .await
+        .map_err(|error| {
+            ModuleInstallationError::PermissionRegistration(format!(
+                "{}: {}",
+                error.code, error.message
+            ))
+        })?;
 
-        self.permission_registrar
-            .project_scoped_permissions(ScopedPermissionProjectionRequest {
-                scope,
-                installation_id,
-                module_slug: descriptor.slug.clone(),
-                release_digest: descriptor.artifact_digest.clone(),
-            })
-            .await
-            .map_err(|error| {
-                ModuleInstallationError::PermissionRegistration(format!(
-                    "{}: {}",
-                    error.code, error.message
-                ))
-            })
-    }
+    permission_registrar
+        .project_scoped_permissions(ScopedPermissionProjectionRequest {
+            scope,
+            installation_id,
+            module_slug: descriptor.slug.clone(),
+            release_digest: descriptor.artifact_digest.clone(),
+        })
+        .await
+        .map_err(|error| {
+            ModuleInstallationError::PermissionRegistration(format!(
+                "{}: {}",
+                error.code, error.message
+            ))
+        })
 }

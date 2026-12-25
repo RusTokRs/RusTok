@@ -52,6 +52,7 @@ pub fn build_application_router(
 
     let router = router
         .merge(crate::controllers::marketplace_registry::router())
+        .merge(crate::controllers::artifact_initial_admission::router())
         .merge(crate::controllers::artifact_http::router())
         .merge(crate::controllers::artifact_permissions::router())
         .merge(crate::controllers::artifact_security::router())
@@ -181,6 +182,54 @@ mod tests {
             let response = app.clone().oneshot(req).await.unwrap();
             assert_ne!(response.status(), StatusCode::NOT_FOUND, "{path}");
             assert_ne!(response.status(), StatusCode::METHOD_NOT_ALLOWED, "{path}");
+        }
+    }
+
+    #[tokio::test]
+    async fn artifact_initial_admission_is_mounted_only_on_application_hosts() {
+        for (mode, mounted) in [
+            (RuntimeHostMode::Api, true),
+            (RuntimeHostMode::Worker, false),
+            (RuntimeHostMode::RegistryOnly, false),
+        ] {
+            let settings = RustokSettings::default();
+            let router = build_application_router(mode, &settings);
+            let db = rustok_test_utils::setup_test_db().await;
+            let ctx =
+                crate::services::server_runtime_context::ServerRuntimeContext::new(db, settings);
+            let app = router.with_state(ServerAuthRuntime::without_auth(ctx));
+            for path in [
+                "/api/modules/artifact-admission/preview",
+                "/api/modules/artifact-admission",
+            ] {
+                let mut request = Request::builder()
+                    .method("POST")
+                    .uri(path)
+                    .header("Content-Type", "application/json")
+                    .body(axum::body::Body::from("{}"))
+                    .unwrap();
+                // Supply the routed tenant, but deliberately no authenticated
+                // principal; an application host must fail before admission.
+                request
+                    .extensions_mut()
+                    .insert(crate::context::TenantContextExtension(
+                        crate::context::TenantContext {
+                            id: uuid::Uuid::new_v4(),
+                            name: "Test".into(),
+                            slug: "test".into(),
+                            domain: None,
+                            settings: serde_json::json!({}),
+                            default_locale: "en".into(),
+                            is_active: true,
+                        },
+                    ));
+                let response = app.clone().oneshot(request).await.unwrap();
+                if mounted {
+                    assert_eq!(response.status(), StatusCode::UNAUTHORIZED, "{path}");
+                } else {
+                    assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path}");
+                }
+            }
         }
     }
 
