@@ -749,11 +749,12 @@ fn selected_finding(options: &Options, finding: &Finding) -> bool {
 // Security reports keep location and stable diagnostic metadata but never
 // emit captured source snippets or potentially source-derived cause/fix
 // text. Escape untrusted path control characters and spreadsheet formula
-// prefixes in the displayed path only. Baseline identity is compared first.
+// prefixes in the displayed path only. Preserve literal escape markers so
+// distinct source paths remain distinguishable. Baseline identity is compared first.
 fn security_display_path(path: &str) -> String {
     let mut escaped = String::with_capacity(path.len());
-    for ch in path.chars() {
-        if report::display_control(ch) {
+    for (index, ch) in path.chars().enumerate() {
+        if report::display_control(ch) || ch == '\\' || (index == 0 && ch == '\'') {
             escaped.extend(ch.escape_default());
         } else {
             escaped.push(ch);
@@ -2167,5 +2168,10 @@ mod security_display_tests {
             super::security_display_path("src/tenant.rs"),
             "src/tenant.rs"
         );
+        assert_eq!(super::security_display_path("src/a\n.rs"), r"src/a\n.rs");
+        assert_eq!(super::security_display_path(r"src/a\n.rs"), r"src/a\\n.rs");
+        assert_eq!(super::security_display_path("=file.rs"), "'=file.rs");
+        assert_eq!(super::security_display_path("'=file.rs"), r"\'=file.rs");
+        assert_eq!(super::security_display_path("src/it's.rs"), "src/it's.rs");
     }
 }

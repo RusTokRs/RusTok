@@ -4283,6 +4283,27 @@ Repository Ruleset Contract and automatic Rust Formatting checks passed.
 No full package/workspace test suite, Clippy, corpus run, local build or
 external analyzer run is claimed. No general CI gate or scanner changed.
 
+### D06.5: distinguish security report locations — 2026-12-25
+
+Input main `4ce1d37f9df41302044131c528cbd4ad8e21721f`, refreshed
+through `fa3f4dbd665efbcaa597c2a1f34b1cb94190d587`; concurrent changes
+are outside the Doctor boundary and retained.
+Security display uses escape markers and a leading spreadsheet
+text prefix. Source names containing these literal markers could
+previously collapse to the displayed location of a different file.
+Escape literal backslashes and leading apostrophes before applying
+the existing prefix policy. This only changes display metadata for
+affected names; matching, rule selection, source evidence redaction,
+ordinary report identity and gate semantics are unchanged.
+
+The existing focused workflow now reads a small tracked selection file
+(`tests/focused-tests.txt`) on push. It admits only one to three exact
+library or CLI test names; manual dispatch still admits one. This keeps
+per-slice verification short without repeatedly editing workflow code.
+No general CI trigger or gate is changed. Tests for literal escape
+markers, actual incomplete-source report locations and baseline
+identity are pending on the exact revision.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.

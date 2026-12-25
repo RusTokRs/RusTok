@@ -85,8 +85,10 @@ by the distinct IDs in the final filtered findings (empty when none);
 the values match the profiles in `coverage --security --json`.
 Ordinary hygiene and coverage JSON omit these new fields. Displayed
 paths keep location metadata while escaping control/bidirectional
-characters and spreadsheet formula prefixes; incomplete analysis
-messages are also redacted. Execution failures do not echo potentially
+characters and spreadsheet formula prefixes. Literal backslashes and
+leading apostrophes are escaped too, so different source names do not
+collapse to the same displayed location; incomplete analysis messages
+are also redacted. Execution failures do not echo potentially
 sensitive scanner details in security mode. No raw source excerpts,
 compiler message strings or patches are emitted by this projection.
 Paths are still location metadata, so protect reports appropriately.

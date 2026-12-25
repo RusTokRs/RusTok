@@ -1,0 +1,3 @@
+lib cli::security_display_tests::security_display_path_escapes_controls_and_formula_prefixes
+cli security_report_keeps_distinct_display_locations
+cli security_projection_compiler_and_baseline_identity

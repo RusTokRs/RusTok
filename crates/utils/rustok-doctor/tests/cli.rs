@@ -7462,6 +7462,31 @@ fn admission(scope: PermissionScope) -> bool {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn security_report_keeps_distinct_display_locations() {
+    use std::collections::BTreeSet;
+
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    for name in ["arc\nive.rs", r"arc\nive.rs", "=name.rs", "'=name.rs"] {
+        fs::write(root.join(name), "fn incomplete(").unwrap();
+    }
+    let output = doctor(root, &["security", "--path", ".", "--strict", "--json"]);
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let failures = report["ast_parse_failures"].as_array().unwrap();
+    assert_eq!(failures.len(), 4);
+    let paths = failures
+        .iter()
+        .map(|failure| failure["file"].as_str().unwrap())
+        .collect::<BTreeSet<_>>();
+    assert_eq!(
+        paths,
+        BTreeSet::from([r"arc\nive.rs", r"arc\\nive.rs", "'=name.rs", r"\'=name.rs"])
+    );
+}
+
 #[test]
 fn security_projection_compiler_and_baseline_identity() {
     let dir = TempDir::new().unwrap();
