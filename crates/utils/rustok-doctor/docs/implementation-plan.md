@@ -4113,6 +4113,176 @@ changes, dependencies or gate changes. Full workspace/runtime tests
 remain with maintainer. D07.5 remains evidence-led; D08 conditional
 on managed Rust CodeQL evidence.
 
+### D07.7: SIEM batch allocation admission — 2026-12-25
+
+Input main `2c7fa80e565a0df2485e1ba5be23ad37031a93af` (refreshed through `9bf301bb`, Next lockfiles only).
+The core audit processor `crates/libs/rustok-core/src/security/audit.rs`
+selects an unrestricted `SiemWebhookConfig::batch_size: usize` from
+the Webhook variant (line 455), applies only `.max(1)`, and immediately
+allocates `Vec<AuditEvent>::with_capacity(batch_size)` (line 459).
+The disabled arm selects one. This value also controls accumulation
+before flushing, so an arbitrary configured maximum is not a
+bounded resource policy. A standalone Rust witness with the same
+match and typed vector compiles under locked Clippy with warnings
+denied; `try_reserve_exact(usize::MAX)` confirms capacity overflow
+without intentionally requesting a large allocation. This is a
+configuration admission candidate, not evidence of attacker control
+or deployed SIEM use. The optional exporter remains disabled by default.
+
+Reuse `P-UNBOUNDED-ALLOC-OOM` with the resource family and existing
+gate policy. Match the exact SecurityAudit owner, typed configuration,
+two-arm Webhook/Disabled match, immutable size binding, adjacent
+typed event vector allocation, and the known optional preceding
+exporter construction. The startup macro is bounded to literal/shallow
+fields and still admits the URL-redacted form. Abstain on unrelated
+types, shadowed roots, local items, intervening validation, upper
+clamps, fixed capacities and other control flow. This covers the
+owner-specific resource policy rather than duplicating a generalized
+allocation or configuration analysis. No new executable rule ID,
+runtime owner changes, dependencies or gate changes.
+
+**Verification:** three focused SIEM source tests and 55 security CLI
+tests passed (58 targeted tests). Strict scoped Clippy, fmt, docs,
+remediation gate and strict new-hygiene delta pass. 46 owner scopes,
+5,027 Rust files, all 1,938 previous findings preserved plus exactly
+one SIEM allocation candidate, no AST parse failures. Security
+coverage remains 56 IDs; the resource rule description now includes
+the SIEM owner. Full workspace/runtime tests remain with maintainer.
+D07.7 remains evidence-led; D08 conditional on managed Rust CodeQL.
+
+### D07.5/D07.6: SIEM webhook redirect authority — 2026-12-25
+
+Input main `1e7bd2ef04707230e86b4d0d0930c0cdc744b07c`.
+The core optional `SiemWebhookExporter::new` (audit.rs line 84)
+builds a reqwest client with the default redirect policy and
+`unwrap_or_default()`. Its `send_batch` serializes AuditEvent
+values and POSTs JSON to the configured webhook URL (line 110),
+with optional Authorization and arbitrary configured headers
+(lines 112–118). An initial destination is not a redirect
+authority constraint. The actual enabled configuration was not
+inspected; SIEM is disabled by default.
+
+The locked reqwest 0.13.5 and tower-http 0.6.11 archives were
+verified against Cargo.lock. Reqwest serializes JSON into
+reusable body bytes, clones reusable bodies for redirect handling,
+defaults to ten hops, and removes only its listed sensitive
+headers when authority changes. Tower's 307/308 branch preserves
+the method and reusable body. A standalone loopback fixture with
+reqwest 0.13.5, tower-http 0.6.11 and Tokio 1.54.1 checked both
+307/308 statuses: the second ephemeral listener receives the
+synthetic JSON POST and nonstandard marker header under the
+default client, but not the standard Authorization marker.
+`Policy::none()` with no fallback returns the redirect response
+and sends zero follow-up requests for both statuses.
+The fixture passed strict Clippy and ran successfully. No real
+endpoint, configured SIEM or credential was exercised. The
+general CodeQL SSRF and transmission queries remain independent.
+
+Reuse the stable `P-RUST-CREDENTIAL-FORM-REDIRECT` advisory ID
+for this second concrete destination-authority witness, not a
+new general JSON or URL-flow rule. Reuse the existing bounded
+reqwest policy selector (including the independent default
+fallback path and last known policy). At the exact owner, require
+the typed exporter fields, immutable client local returned in
+Self, typed audit event slice, success-preserving serialization,
+same client POST/JSON request and immediately awaited send.
+Admit only the observed optional standard/custom header builder
+steps; unknown mutations, shadowed symbols, unrelated owner or
+event types, explicit nonredirecting clients without fallback
+and unknown/custom policies remain outside the proof. The
+security report stays advisory and redacts source evidence.
+
+**Verification:** five focused SIEM/form source tests and 56 security
+CLI tests passed (61 targeted tests). Strict scoped Clippy, fmt,
+docs, remediation gate and strict new-hygiene delta pass. In 46
+owner scopes, 5,027 Rust files, all 1,939 previous findings were
+preserved plus exactly one new SIEM candidate; no AST parse
+failures. Security coverage stays at 56 IDs, with only this rule's
+observation/remediation description extended. No runtime,
+dependencies or gate changes; full workspace/runtime tests remain
+with maintainer. D07 remains evidence-led, D08 conditional on
+managed Rust CodeQL evidence.
+
+### D07.7: retained audit sender prevents EOF and final SIEM flush — 2026-12-25
+
+Input main `44a21f7321d3afbec7e416ed011f36a083e7cc9c` includes the
+concurrent dependency lock update; it is retained. Refreshed through
+`4b2d4b4a` (module build settlement and owner-review catalog);
+affected server/modules scopes were rescanned on both binaries. The exact core
+`AuditLogger::new` constructs one bounded Tokio mpsc pair (line 346);
+the sender is stored in the logger, the receiver is returned.
+`SecurityAudit::with_siem` stores both in the processor (lines
+422–427). `run(mut self)` retains its logger while awaiting
+`self.receiver.recv()` in the loop (line 461), and has a final
+partial SIEM batch flush only after receiver EOF (lines 482–487).
+The retained sender prevents producer-drop EOF, independently of
+channel capacity, HTTP timeout or redirect policy. Ordinary log
+admission uses try_send with local logging fallback, so this is
+not a claim that producers block. SIEM is optional and no active
+host use was established.
+
+A standalone locked Tokio 1.54.1 fixture with the same paired
+bounded channel and one buffered event observed a pending joined
+task after external producers dropped, then aborted the test task.
+Releasing the internal producer before waiting allowed the same
+loop to return the remaining event. Both focused tests and
+strict Clippy passed; no real sink or credentials were used.
+The compiler and standard Clippy allow both ownership shapes.
+Generic channel-capacity and task-spawn rules do not express
+this owner EOF/flush contract. Managed CodeQL comparison remains
+conditional rather than asserting its absence of alerts.
+
+Add `P-SIEM-AUDIT-RETAINED-SENDER` (Source, ContractReview,
+ResourceSafety, PotentialVulnerability) for this distinct
+live owner witness. Admit only the exact file, canonical Tokio
+mpsc import, typed paired sender and receiver, direct constructor
+binding/store shapes, by-value async run, direct receive loop
+and the post-loop flush guard and send. The prefix and loop
+body must not contain another owner use that could release the
+sender or close/delegate the receiver. Permit the known tracing
+macros with bounded shallow tokens; abstain on unknown macros,
+local items or alternative control flow. Explicit release,
+closure, unrelated channel types or owners and changed drains
+are clean controls. This is not generic channel liveness analysis
+or evidence of an active deployment. Existing allocation and
+redirect candidates are independent, not repeated findings.
+
+**Verification:** five focused SIEM source tests and 57 security
+CLI tests passed (62 targeted tests), plus two independent Tokio
+probe tests. Strict scoped Clippy, fmt, docs, remediation gate and
+strict new-hygiene delta pass. Across 46 owner scopes and 5,028
+Rust files, all 1,940 previous findings preserved plus one new
+candidate, with no AST parse failures. The security coverage
+map is now 57 IDs (56 source, one compiler; 36 contract review);
+all existing profiles remain byte-identical. Ordinary inventory
+is 864 entries (244 native, 12 compiler, 608 owner-review).
+No runtime or gate changes; full workspace/runtime tests remain
+with maintainer. D07.7 evidence-led; D08 conditional on managed
+Rust CodeQL evidence.
+
+### D06.5/D09: consistent human-readable report display — 2026-12-25
+
+Input main `86565be6a80b0ff698ff1bfefd33a40cf723fb95`. Ordinary text
+and Markdown previously used different control-character policies from
+the security location projection. Reuse a single display-control predicate
+for these presentation boundaries, retaining existing Markdown separator
+and prose escaping and ordinary JSON/CSV location identity. This is report
+maintenance, not a new scanner rule, security profile or gate.
+
+**Verification:** [Doctor Focused Tests run 51702024225](https://github.com/RusTokRs/RusTok/actions/runs/51702024225)
+on `1b996b8b22838dfb4d3b55b476a9bf62eafaf67c` passed Doctor
+formatting and exactly three tests (one test per invocation, zero failures):
+`report::tests::human_report_values_escape_controls`,
+`cli::security_display_tests::security_display_path_escapes_controls_and_formula_prefixes`,
+and `markdown_escapes_unusual_source_paths` (CLI integration). The
+new focused workflow uses a read-only runner, pinned Rust 1.100.1, an
+eight-minute limit and exact-name matching; it rejects zero-test results.
+Its bootstrap push runs the three regression tests above; manual dispatch
+selects one exact library or CLI test. The existing Workflow Quality,
+Repository Ruleset Contract and automatic Rust Formatting checks passed.
+No full package/workspace test suite, Clippy, corpus run, local build or
+external analyzer run is claimed. No general CI gate or scanner changed.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.

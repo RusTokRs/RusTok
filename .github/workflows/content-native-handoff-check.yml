@@ -1,0 +1,148 @@
+name: Content Native Handoff Check
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/content-native-handoff-check.yml"
+      - ".github/workflows/content-demo-native.yml"
+      - "scripts/ci/content-native-handoff.py"
+      - "modules.content.toml"
+  pull_request:
+    paths:
+      - ".github/workflows/content-native-handoff-check.yml"
+      - ".github/workflows/content-demo-native.yml"
+      - "scripts/ci/content-native-handoff.py"
+      - "modules.content.toml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: content-native-handoff-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  stage:
+    name: Stage a synthetic unsigned handoff
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+      checksums-sha256: ${{ steps.bind.outputs.checksums-sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Bind synthetic bytes with the production handoff command
+        id: bind
+        shell: bash
+        run: |
+          set -euo pipefail
+          pair="$RUNNER_TEMP/synthetic-content-pair"
+          mkdir -m 0700 "$pair"
+          cp modules.content.toml "$pair/modules.toml"
+          printf '{"fixture":"synthetic; no release admission"}\n' > "$pair/unsigned-build-evidence.json"
+          for binary in rustok-server rustok-cli rustok-artifact-node-controller \
+            rustok-artifact-node-agent postgres_base_distribution_import; do
+            printf 'Synthetic nonexecutable payload: %s\n' "$binary" > "$pair/$binary"
+          done
+          digest=$(python3 scripts/ci/content-native-handoff.py stage \
+            --directory "$pair" --manifest modules.content.toml --commit "$GITHUB_SHA")
+          [[ "$digest" =~ ^[0-9a-f]{64}$ ]]
+          printf 'checksums-sha256=%s\n' "$digest" >> "$GITHUB_OUTPUT"
+      - name: Upload only synthetic fixture bytes
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: synthetic-content-handoff-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/synthetic-content-pair/
+          if-no-files-found: error
+          retention-days: 1
+
+  verify:
+    name: Download and reject altered handoffs without compiling Rust
+    needs: stage
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Require exact artifact identity and hash
+        shell: bash
+        env:
+          BUILD_ARTIFACT_ID: ${{ needs.stage.outputs.artifact-id }}
+          EXPECTED_CHECKSUMS_SHA256: ${{ needs.stage.outputs.checksums-sha256 }}
+        run: |
+          set -euo pipefail
+          [[ "$BUILD_ARTIFACT_ID" =~ ^[0-9]+$ ]]
+          [[ "$EXPECTED_CHECKSUMS_SHA256" =~ ^[0-9a-f]{64}$ ]]
+      - name: Download only the stage job artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          artifact-ids: ${{ needs.stage.outputs.artifact-id }}
+          github-token: ${{ github.token }}
+          run-id: ${{ github.run_id }}
+          path: ${{ runner.temp }}/synthetic-content-pair
+          digest-mismatch: error
+      - name: Verify exact downloaded bytes and fail closed on changes
+        shell: bash
+        env:
+          EXPECTED_CHECKSUMS_SHA256: ${{ needs.stage.outputs.checksums-sha256 }}
+        run: |
+          set -euo pipefail
+          pair="$RUNNER_TEMP/synthetic-content-pair"
+          verify() {
+            python3 scripts/ci/content-native-handoff.py verify \
+              --directory "$1" --manifest "$2" --commit "$3" \
+              --expected-checksums-sha256 "$EXPECTED_CHECKSUMS_SHA256"
+          }
+          expect_fail() {
+            local error="$1"
+            shift
+            if verify "$@" > "$RUNNER_TEMP/rejected-handoff.log" 2>&1; then
+              echo "::error::Invalid handoff was accepted" >&2
+              exit 1
+            fi
+            grep -Fx "$error" "$RUNNER_TEMP/rejected-handoff.log"
+          }
+          verify "$pair" modules.content.toml "$GITHUB_SHA"
+
+          copy="$RUNNER_TEMP/altered"
+          cp -a "$pair" "$copy"
+          printf 'altered\n' >> "$copy/rustok-server"
+          expect_fail "Handoff payload checksum mismatch" "$copy" modules.content.toml "$GITHUB_SHA"
+          rm -rf "$copy"
+
+          cp -a "$pair" "$copy"
+          printf 'altered\n' >> "$copy/SHA256SUMS"
+          expect_fail "Checksum manifest digest mismatch" "$copy" modules.content.toml "$GITHUB_SHA"
+          rm -rf "$copy"
+
+          cp -a "$pair" "$copy"
+          rm "$copy/rustok-cli"
+          expect_fail "Unexpected or missing handoff file" "$copy" modules.content.toml "$GITHUB_SHA"
+          rm -rf "$copy"
+
+          cp -a "$pair" "$copy"
+          touch "$copy/unexpected"
+          expect_fail "Unexpected or missing handoff file" "$copy" modules.content.toml "$GITHUB_SHA"
+          rm -rf "$copy"
+
+          cp -a "$pair" "$copy"
+          rm "$copy/rustok-cli"
+          ln -s "$pair/rustok-cli" "$copy/rustok-cli"
+          expect_fail "Invalid handoff file: rustok-cli" "$copy" modules.content.toml "$GITHUB_SHA"
+          rm -rf "$copy"
+
+          printf 'not the reviewed manifest\n' > "$RUNNER_TEMP/other-manifest.toml"
+          expect_fail "Reviewed Content manifest mismatch" "$pair" "$RUNNER_TEMP/other-manifest.toml" "$GITHUB_SHA"
+          other_commit=0000000000000000000000000000000000000000
+          test "$other_commit" != "$GITHUB_SHA"
+          expect_fail "Source commit mismatch" "$pair" modules.content.toml "$other_commit"
+          echo "PASS: exact transfer and seven rejected handoff cases (no native execution)"

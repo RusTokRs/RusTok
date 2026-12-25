@@ -7,7 +7,7 @@ consumer group on the dedicated `module-build` topic. It holds an opaque Events
 `ContractConsumer` across receive and acknowledgement, so `process_and_acknowledge`
 commits an offset only after remote worker delivery and owner result persistence
 succeed. A completed replay must validate the exact owner record and result
-digest. An active execution claim is not completion evidence; it leaves the
+digest. The owner retains the exact original claim and revision on newly completed rows; claim-bearing result replay cannot substitute another claim. Historical completed read evidence does not certify a missing claim identity. An active execution claim is not completion evidence; it leaves the
 offset uncommitted until the exact original claim is settled. Expiry alone
 never grants replay authority. Redelivery calls read-only recovery; if no
 matching receipt is available, the cursor remains blocked.

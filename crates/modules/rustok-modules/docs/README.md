@@ -3650,3 +3650,30 @@ attachment can advance the reviewed revision. Independent owner evidence
 remains independent; it cannot advance a different running job. Authorized
 enqueue recovers expired or unproven running jobs. SQLite migration SQL was
 checked directly; full runtime and PostgreSQL verification remain pending.
+
+
+### Retained module build settlement identity (2026-12-25)
+
+Migration 000353 transfers the current running claim UUID to the terminal
+owner row, without reconstructing historical missing UUIDs. Exact claim
+and predecessor revision are required for a completed replay; terminal
+evidence is reloaded before the completion event commits. Request content,
+terminal evidence and retained rows are protected against ordinary rewrites,
+delete, SQLite replacement and PostgreSQL truncate. Completed evidence
+readers and promotion use one lifecycle check. Global diagnostic inventory
+exposes only the original domain-separated fence digest when available.
+Historical completed rows retain their validated result but have no
+claim-bearing replay authority. Stop old writers before migrating.
+Physical provider settlement and the audited operator resolution command
+remain unimplemented; expiry cannot authorize either.
+
+
+Bounded operator diagnostics (2026-12-25): the owner exposes independent
+request-ID keyset pages and exact tenant/request lookup on the same complete-
+visibility snapshot decoder. The CLI reports only the diagnostic identity,
+observed state/times and fence digest; a page is not cross-page consistency,
+absence, or settlement evidence. Settlement is a separate owner operation:
+it scans bounded 256-row pages under a single retained write fence and
+complete visibility, refusing overflow of an explicit total budget of
+1..=1,000,000 rows. The same decoder verifies every row, including the final
+page. Independent diagnostics cannot authorize cross-page settlement.

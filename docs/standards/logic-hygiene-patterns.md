@@ -4082,7 +4082,7 @@ Detect mixed features with
 `cargo tree -e features -i rustls -p rustok-artifact-node-controller`;
 verify the configured listener with a real mTLS handshake.
 
-## P-UNBOUNDED-ALLOC-OOM — Validate length before allocating network buffers
+## P-UNBOUNDED-ALLOC-OOM — Validate length before allocating buffers
 
 - **Category:** Memory bounds and DoS prevention.
 - **Logic dimensions:** Preconditions and bounds, calculation correctness.
@@ -4110,6 +4110,17 @@ if payload.len() > MAX_IFRAME_MESSAGE_BYTES {
 }
 let message: BridgeMessage = serde_json::from_str(payload)?;
 ```
+
+The exact [core SIEM audit processor](../../crates/libs/rustok-core/src/security/audit.rs)
+also allocates a typed event vector from `SiemWebhookConfig::batch_size`.
+The configuration field is an unrestricted `usize`; `.max(1)` is a
+minimum, not an allocation ceiling. An excessively large configured
+value may fail during initial vector allocation, before any audit event.
+Doctor recognizes the direct Webhook match and adjacent typed allocation
+in `SecurityAudit::run`; arbitrary configuration/allocator flows are
+not inferred. Use an explicit owner maximum for capacity and batch
+accumulation, with predictable rejection or bounded normalization.
+SIEM is optional; the candidate is not a claim about active deployments.
 
 Detection: `cargo xtask doctor hygiene`, `rg -n 'from_(be|le)_bytes' crates/ apps/`, or
 `rg -n 'serde_json::from_str|postMessage|onmessage' crates/ apps/`.
@@ -4967,7 +4978,8 @@ and [RBAC role fences](../../crates/modules/rustok-rbac/src/role_grant_revision.
 ### P-RUST-CREDENTIAL-FORM-REDIRECT — do not replay a credential form outside provider authority
 
 - **Category:** Information exposure and HTTP destination authority. **Review:** A visible file-local reqwest Client constructor permits the default redirect policy (including a default-client fallback after a configured builder failure), and the same typed owner sends an explicit configured credential in a form to a fixed HTTPS provider endpoint. HTTP 307/308 may replay the request body to the redirect target. The bounded selector requires a direct client field and constructor, a matching owned credential field in a literal form pair, a direct awaited POST/form/send chain, and no opaque mutation of the form. A simple optional remote-IP enrichment is supported. Custom clients, unknown redirect policies, unrelated form inputs, unrecognized transformations and ambiguous symbols remain owner review. This is not generic URL taint, transport encryption or provider identity verification.
-- **Correction:** Reject redirects for credential-bearing forms, including failure fallback clients, or prove a separate destination-bound policy that cannot replay the secret outside authorized authority. Preserve bounded failure semantics without disclosing credentials.
+- **SIEM owner extension:** Keep the stable form-rule ID for the same destination-authority defect in the exact [core SIEM webhook exporter](../../crates/libs/rustok-core/src/security/audit.rs). The typed configuration stores a configured URL, and the visible client is used for a direct audit-event JSON batch POST with optional authorization and extra headers. Reqwest strips standard sensitive headers on authority changes, but its replayable JSON body and arbitrary nonstandard credential headers are not thereby protected. Require the owner constructor, exact event serialization and direct send, with only the recognized header steps admitted. The finding is not evidence of deployed SIEM.
+- **Correction:** Reject redirects for credential-bearing forms and SIEM webhooks, including failure fallback clients, or prove a separate destination-bound policy that cannot replay sensitive data outside authorized authority. Preserve bounded failure semantics without disclosing credentials.
 - **Evidence:** [Security HTTP verification adapters](../../crates/modules/rustok-security/src/adapters/captcha.rs). Isolated loopback HTTP 307/308 responses replay synthetic form bytes under reqwest default behavior; explicit redirect rejection prevents the second request. No real providers or credentials are exercised.
 
 ### P-RUST-MANAGED-CHILD-AMBIENT-ENVIRONMENT — explicit child inputs do not clear inherited environment
@@ -5040,6 +5052,14 @@ Reference: [Tokio spawn_blocking](https://docs.rs/tokio/latest/tokio/task/fn.spa
 - **Canonical remediation:** use bounded channels with an explicit full-queue policy, admission control, and observable backpressure. Keep an unbounded channel only when an independent and enforceable bound exists.
 - **Doctor detection:** a heuristic AST review candidate recognizes qualified unbounded channel constructors. Constructor evidence alone is not a defect: producer rates, message lifetime and any external capacity bound still require owner review.
 - **Regression:** sustain producers faster than a deliberately slow consumer and verify bounded memory, rejection/backpressure behavior, and shutdown drainage.
+
+### P-SIEM-AUDIT-RETAINED-SENDER — Release the processor-owned producer before EOF drainage
+
+- **Category:** Resource lifecycle and audit-event delivery; advisory resource-safety review.
+- **Observed behavior:** The [core security audit processor](../../crates/libs/rustok-core/src/security/audit.rs) constructs a paired Tokio bounded channel through AuditLogger, stores its sender in the logger and its receiver in SecurityAudit, then consumes the owner in `run`. It awaits receiver EOF before flushing the remaining SIEM batch while retaining the internal sender. Dropping all external producers therefore does not terminate the receive loop. A partially accumulated batch may remain pending.
+- **Remediation:** Release the processor-owned sender before draining, or explicitly close the receiver from an owned shutdown signal and drain admitted events before final flush. Preserve local audit logging and the configured external sink contract.
+- **Doctor detection:** At the exact owner file, verify the canonical Tokio mpsc import, typed paired sender/receiver fields, direct channel and audit constructors, by-value async run, direct receiver loop and post-loop SIEM flush. Abstain for visible sender release, receiver closure, unknown owner usages/macros, alternative control flow, or unrelated channel identities. This is not an assertion that SIEM is enabled or a generic concurrency/liveness analyzer.
+- **Regression:** An isolated bounded Tokio channel with a retained owner sender stays pending after external producers drop; releasing the retained sender lets the same loop drain the final partial batch.
 
 ### P-RUST-ASYNC-BUSY-WAIT — Avoid non-cooperative spinning inside async tasks
 
@@ -7510,6 +7530,51 @@ root during recovery. Sync the existing directory name before accepting it.
 Verify with terminal_receipt_rejects_aliases_permissions_and_attempt_root_replacement.
 
 
+
+### P-BUILD-TERMINAL-FENCE — result equality does not prove the original claim
+
+- **Observed defect:** Recording a completed build cleared the original
+  execution claim UUID; replay compared result hashes alone and could not
+  distinguish another claim presenting the same bytes. Ordinary owner SQL
+  could also rewrite immutable request and terminal result evidence.
+- **Remediation:** Atomically transfer the original private claim into the
+  terminal row, require its revision and identity for claim-bearing replay,
+  and recheck the exact persisted result before the completion event. Guard
+  writes, deletion, SQLite replacement and PostgreSQL truncate. Preserve
+  historical results without fabricating lost claim identities. Correlate
+  diagnostic evidence by digest, not by exposing claim authority.
+- **Verification:** terminal_replay_requires_original_claim_and_inventory_retains_fence_digest,
+  sqlite_module_build_settlement_guards_exact_transfer,
+  postgres_module_build_settlement_guards_exact_transfer.
+
+### P-BUILD-BOUNDED-DIAGNOSTICS — a settlement budget must not hide history
+
+- **Observed defect:** The only global build inventory rejects more than
+  4096 rows, including immutable completed history; operators could not
+  inspect a single outstanding claim once that total was reached.
+- **Remediation:** Use the same exact owner decoder for bounded request-ID
+  keyset diagnostics and exact tenant/request lookup. Require complete
+  visibility for each independent snapshot and distinguish invalid evidence.
+  A continuation is not a complete proof; preserve the separate fenced
+  settlement total budget. Do not expose private claim or payloads.
+- **Verification:** build_obligation_pages_are_bounded_and_exact_lookup_never_proves_settlement,
+  postgres_build_obligation_diagnostics_refuse_rls_filtered_visibility,
+  diagnostic_cli_reads_bounded_owner_page_and_exact_request_without_payload.
+
+### P-BUILD-FENCED-PAGED-SETTLEMENT — bound memory, not the diagnostic history
+
+- **Observed defect:** The 4096-row diagnostic cap was also a hard limit on
+  offline settlement of an immutable build ledger. A completely terminal
+  history could permanently block a journal rebind.
+- **Remediation:** Separate the explicit total settlement budget from the
+  diagnostic cap, and scan bounded keyset pages under one retained owner
+  write fence and complete visibility. Validate all evidence, fail closed on
+  any unresolved row or lookahead overflow, and use the same owner limit in
+  both offline composition manifests. Independent diagnostic pages, counts
+  and truncation cannot authorize settlement.
+- **Verification:** sqlite_fenced_settlement_scans_history_above_diagnostic_limit,
+  postgres_fenced_settlement_retains_write_fence_across_pages,
+  module_build_manifest_accepts_explicit_larger_settlement_budget.
 
 ### P-BUILD-COLD-CARGO-CACHE — resolved identities do not verify cached source
 

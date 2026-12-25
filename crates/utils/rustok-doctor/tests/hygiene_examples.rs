@@ -12271,3 +12271,233 @@ impl SecurityAudit {
         .is_empty()
     );
 }
+
+#[test]
+fn siem_batch_allocation_requires_an_upper_admission_bound() {
+    let path = "crates/libs/rustok-core/src/security/audit.rs";
+    let source = r#"struct AuditEvent { id: u64 }
+struct SiemWebhookConfig { url: String, batch_size: usize }
+struct SiemWebhookExporter { config: SiemWebhookConfig, client: reqwest::Client }
+enum SiemConfig { Disabled, Webhook(SiemWebhookConfig) }
+struct SecurityAudit { siem: SiemConfig }
+impl SecurityAudit {
+    async fn run(mut self) {
+        let exporter = match &self.siem {
+            SiemConfig::Webhook(cfg) => {
+                tracing::info!(url = %cfg.url, batch_size = cfg.batch_size, "enabled");
+                Some(SiemWebhookExporter::new(cfg.clone()))
+            }
+            SiemConfig::Disabled => None,
+        };
+        let batch_size = match &self.siem {
+            SiemConfig::Webhook(cfg) => cfg.batch_size.max(1),
+            SiemConfig::Disabled => 1,
+        };
+        let mut batch: Vec<AuditEvent> = Vec::with_capacity(batch_size);
+    }
+}
+"#;
+    let selected = |path: &str, source: &str| {
+        rustok_doctor::scan_source(Path::new(path), source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-UNBOUNDED-ALLOC-OOM")
+            .map(|f| f.line)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(selected(path, source), [19]);
+    assert_eq!(
+        selected(path, &source.replace("url = %cfg.url, ", "")),
+        [19]
+    );
+    assert_eq!(selected(path, &source.replace("%cfg.url", "true")), [19]);
+    assert_eq!(
+        selected(path, &source.replace("url: String", "url: SafeUrl")),
+        [19]
+    );
+    assert!(selected("src/audit.rs", source).is_empty());
+    for clean in [
+        source.replace("cfg.batch_size.max(1)", "cfg.batch_size.clamp(1, 1024)"),
+        source.replace(
+            "cfg.batch_size.max(1)",
+            "cfg.batch_size.max(1).min(MAX_BATCH_SIZE)",
+        ),
+        source.replace(
+            "let mut batch:",
+            "if batch_size > MAX_BATCH_SIZE { return; }\n        let mut batch:",
+        ),
+        source.replace(
+            "let exporter =",
+            "validate_batch(&self.siem)?;\n        let exporter =",
+        ),
+        source.replace("Vec::with_capacity(batch_size)", "Vec::with_capacity(10)"),
+        source.replace("Vec<AuditEvent>", "Vec<OtherEvent>"),
+        source.replace("batch_size: usize", "batch_size: BoundedBatchSize"),
+        source.replace(
+            "struct SecurityAudit { siem: SiemConfig }",
+            "struct SecurityAudit { siem: OtherConfig }",
+        ),
+        format!("use other::Vec;\n{source}"),
+        source.replace("let mut batch:", "use other::Vec;\n        let mut batch:"),
+        source.replace(
+            "let exporter =",
+            "#[cfg(feature = \"other\")] let exporter =",
+        ),
+    ] {
+        assert!(selected(path, &clean).is_empty(), "{clean}");
+    }
+}
+
+#[test]
+fn siem_webhook_redirect_review_requires_owned_json_event_send() {
+    let path = "crates/libs/rustok-core/src/security/audit.rs";
+    let source = r#"struct AuditEvent { id: u64 }
+struct SiemWebhookConfig { url: String, auth_header: Option<String>, extra_headers: std::collections::HashMap<String, String>, timeout_secs: u64 }
+struct SiemWebhookExporter { config: SiemWebhookConfig, client: reqwest::Client }
+impl SiemWebhookExporter {
+    fn new(config: SiemWebhookConfig) -> Self {
+        let client = reqwest::Client::builder().timeout(Duration::from_secs(config.timeout_secs)).build().unwrap_or_default();
+        Self { client, config }
+    }
+    async fn send_batch(&self, events: &[AuditEvent]) {
+        if events.is_empty() { return; }
+        let payload = match serde_json::to_value(events) {
+            Ok(v) => v,
+            Err(e) => { return; }
+        };
+        let mut req = self.client.post(&self.config.url).json(&payload);
+        if let Some(auth) = &self.config.auth_header {
+            req = req.header(reqwest::header::AUTHORIZATION, auth);
+        }
+        for (k, v) in &self.config.extra_headers {
+            req = req.header(k.as_str(), v.as_str());
+        }
+        match req.send().await { Ok(resp) => {}, Err(e) => {} }
+    }
+}
+"#;
+    let selected = |path: &str, source: &str| {
+        rustok_doctor::scan_source(Path::new(path), source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-RUST-CREDENTIAL-FORM-REDIRECT")
+            .map(|f| f.line)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(selected(path, source), [6]);
+    assert_eq!(
+        selected(
+            path,
+            &source.replace(
+                ".build()",
+                ".redirect(reqwest::redirect::Policy::none()).build()"
+            )
+        ),
+        [6]
+    );
+    assert_eq!(selected(path, &source.replace(".build().unwrap_or_default()", ".redirect(reqwest::redirect::Policy::none()).redirect(reqwest::redirect::Policy::limited(2)).build().unwrap()")), [6]);
+    assert!(selected("src/audit.rs", source).is_empty());
+    for clean in [
+        source.replace(
+            ".build().unwrap_or_default()",
+            ".redirect(reqwest::redirect::Policy::none()).build().unwrap()",
+        ),
+        source.replace(
+            ".build().unwrap_or_default()",
+            ".redirect(custom_policy()).build().unwrap()",
+        ),
+        source.replace("req.send().await", "other.send().await"),
+        source.replace("let mut req = self.client", "let mut req = other.client"),
+        source.replace(".json(&payload)", ".json(&other)"),
+        source.replace(
+            "serde_json::to_value(events)",
+            "serde_json::to_value(other)",
+        ),
+        source.replace("let mut req =", "let payload = sanitized; let mut req ="),
+        source.replace("match req.send()", "req = other; match req.send()"),
+        source.replace("client: reqwest::Client", "client: other::Client"),
+        source.replace("events: &[AuditEvent]", "events: &[OtherEvent]"),
+        format!("use other as reqwest;\n{source}"),
+        format!("use other as serde_json;\n{source}"),
+        source.replace("let client =", "use other as reqwest; let client ="),
+    ] {
+        assert!(selected(path, &clean).is_empty(), "{clean}");
+    }
+}
+
+#[test]
+fn siem_audit_drain_detects_only_the_paired_retained_sender() {
+    let path = "crates/libs/rustok-core/src/security/audit.rs";
+    let source = r#"use tokio::sync::mpsc;
+struct AuditEvent { id: u64 }
+struct SiemWebhookConfig { url: String, batch_size: usize }
+struct SiemWebhookExporter { config: SiemWebhookConfig, client: reqwest::Client }
+enum SiemConfig { Disabled, Webhook(SiemWebhookConfig) }
+struct AuditLogger { sender: mpsc::Sender<AuditEvent>, enabled: bool }
+impl AuditLogger {
+    fn new(enabled: bool) -> (Self, mpsc::Receiver<AuditEvent>) {
+        let (sender, receiver) = mpsc::channel(1000);
+        (Self { sender, enabled }, receiver)
+    }
+}
+struct SecurityAudit { logger: AuditLogger, receiver: mpsc::Receiver<AuditEvent>, siem: SiemConfig }
+impl SecurityAudit {
+    fn with_siem(enabled: bool, siem: SiemConfig) -> Self {
+        let (logger, receiver) = AuditLogger::new(enabled);
+        Self { logger, receiver, siem }
+    }
+    async fn run(mut self) {
+        let exporter = match &self.siem {
+            SiemConfig::Webhook(cfg) => Some(SiemWebhookExporter::new(cfg.clone())),
+            SiemConfig::Disabled => None,
+        };
+        let mut batch = Vec::new();
+        while let Some(event) = self.receiver.recv().await {
+            tracing::info!("event");
+            batch.push(event);
+        }
+        if let Some(ref exp) = exporter && !batch.is_empty() {
+            exp.send_batch(&batch).await;
+        }
+    }
+}
+"#;
+    let selected = |path: &str, source: &str| {
+        rustok_doctor::scan_source(Path::new(path), source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-SIEM-AUDIT-RETAINED-SENDER")
+            .map(|f| f.line)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(selected(path, source), [25]);
+    assert!(selected("src/audit.rs", source).is_empty());
+    for clean in [
+        source.replace("let mut batch =", "drop(self.logger); let mut batch ="),
+        source.replace("let mut batch =", "self.receiver.close(); let mut batch ="),
+        source.replace("let mut batch =", "self.release_logger(); let mut batch ="),
+        source.replace(
+            "batch.push(event);",
+            "batch.push(event); if finished() { break; }",
+        ),
+        source.replace(
+            "batch.push(event);",
+            "tokio::select! { _ = shutdown => break, }",
+        ),
+        source.replace(
+            "batch.push(event);",
+            "self.receiver.close(); batch.push(event);",
+        ),
+        source.replace("mpsc::Sender<AuditEvent>", "other::Sender<AuditEvent>"),
+        source.replace("mpsc::Receiver<AuditEvent>", "other::Receiver<AuditEvent>"),
+        source.replace("AuditLogger::new(enabled)", "other::new(enabled)"),
+        source.replace("mpsc::channel(1000)", "other::channel(1000)"),
+        source.replace(
+            "while let Some(event) = self.receiver.recv().await",
+            "while let Some(event) = other.recv().await",
+        ),
+        source.replace("exp.send_batch(&batch).await;", "drop(batch);"),
+        source.replace("use tokio::sync::mpsc;", "use other::mpsc;"),
+        format!("use other as tracing;\n{source}"),
+        source.replace("async fn run(mut self)", "async fn run(&mut self)"),
+    ] {
+        assert!(selected(path, &clean).is_empty(), "{clean}");
+    }
+}

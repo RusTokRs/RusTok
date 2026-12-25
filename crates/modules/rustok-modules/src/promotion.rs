@@ -17,7 +17,7 @@ use uuid::Uuid;
 use rustok_events::DomainEvent;
 
 use crate::backend::SupportedBackend;
-use crate::build::{read_build_request, read_build_result};
+use crate::build::read_completed_build;
 use crate::governance::{
     SeaOrmModuleGovernanceService, staging_alloy::parent_release_from_stage_row,
 };
@@ -611,26 +611,24 @@ pub(crate) async fn load_platform_build_evidence<C: ConnectionTrait>(
         .query_one_raw(Statement::from_sql_and_values(
             backend.db_backend(),
             format!(
-                "SELECT request, request_hash, project_id, idempotency_key, attempt, result, result_hash, status FROM module_build_requests
+                "SELECT request, request_hash, project_id, idempotency_key, attempt, result, result_hash, status, revision, execution_claim_id, settled_claim_id, lease_expires_at, claimed_at, completed_at, {} AS observed_at FROM module_build_requests
                  WHERE request_id = {} AND tenant_id = {}{lock}",
-                backend.placeholder(1), backend.placeholder(2),
+                backend.lease_now_sql(), backend.placeholder(1), backend.placeholder(2),
             ),
             vec![backend.uuid_value(build_request_id), backend.uuid_value(tenant_id)],
         ))
         .await
         .map_err(store_error)?
         .ok_or(ModuleStaticPromotionError::BuildEvidenceMissing)?;
-    let build_status: String = build.try_get("", "status").map_err(store_error)?;
-    let request = read_build_request(&build, tenant_id, build_request_id)
+    let completed = read_completed_build(&build, backend, tenant_id, build_request_id)
         .map_err(|_| ModuleStaticPromotionError::BuildEvidenceMissing)?;
-    let result = read_build_result(&build, &request)
-        .map_err(|_| ModuleStaticPromotionError::BuildEvidenceMissing)?;
+    let request = completed.request;
+    let result = completed.result;
     let publication = result
         .publication
         .as_ref()
         .ok_or(ModuleStaticPromotionError::BuildEvidenceMissing)?;
-    if build_status != "completed"
-        || !matches!(&result.outcome, ModuleBuildOutcome::Succeeded)
+    if !matches!(&result.outcome, ModuleBuildOutcome::Succeeded)
         || request.context.tenant_id != Some(tenant_id)
         || request.request_id != build_request_id
         || request.expected_module_slug != module_slug

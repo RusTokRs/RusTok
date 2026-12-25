@@ -47,6 +47,7 @@
 ## Verification
 
 - Pure Rust unit tests: `cargo test -p rustok-docs`.
+- The [Docs CRDT Owner Evidence workflow](../../../../.github/workflows/docs-crdt-owner-evidence.yml) runs the exact snapshot/concurrent-delta regression with the locked graph; it verifies owner convergence, idempotent delta replay and snapshot restoration without a PostgreSQL deployment.
 - Module validation gate: `cargo xtask module validate docs`.
 - SeaORM snapshot and delta replay tests on PostgreSQL.
 

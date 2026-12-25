@@ -25,12 +25,13 @@ use rustok_module_template::{
     ModuleTemplateInput, RUST_TOOLCHAIN, RenderedModule, TEMPLATE_VERSION, render,
 };
 use rustok_modules::{
-    MODULE_ARTIFACT_SOURCE_MANIFEST_FILE, MODULE_ARTIFACT_WASM_COMPONENT_MEDIA_TYPE,
-    MODULE_BUILD_COMPONENT_TARGET, MODULE_BUILD_RUNTIME_ABI, MODULE_BUILD_WIT_VERSION,
-    MODULE_BUILD_WIT_WORLD, ModuleArtifactSourceManifest, ModuleAuthoringBuildCommand,
-    ModuleAuthoringBuildError, ModuleAuthoringPublishCommand, ModuleAuthoringSourceArchiveBuilder,
-    ModuleBuildScenario, ModuleCommandContext, ModulePublishBundleFiles,
-    SeaOrmModuleAuthoringBuildService, SeaOrmModuleAuthoringPublishService,
+    MAX_BUILD_INVENTORY_ROWS, MODULE_ARTIFACT_SOURCE_MANIFEST_FILE,
+    MODULE_ARTIFACT_WASM_COMPONENT_MEDIA_TYPE, MODULE_BUILD_COMPONENT_TARGET,
+    MODULE_BUILD_RUNTIME_ABI, MODULE_BUILD_WIT_VERSION, MODULE_BUILD_WIT_WORLD,
+    ModuleArtifactSourceManifest, ModuleAuthoringBuildCommand, ModuleAuthoringBuildError,
+    ModuleAuthoringPublishCommand, ModuleAuthoringSourceArchiveBuilder, ModuleBuildScenario,
+    ModuleCommandContext, ModulePublishBundleFiles, SeaOrmModuleAuthoringBuildService,
+    SeaOrmModuleAuthoringPublishService, SeaOrmModuleBuildService,
     SharedModuleAuthoringBuildControl, SharedModuleAuthoringPublishControl, SourceTreeFile,
     build_module_publish_bundle,
 };
@@ -159,6 +160,11 @@ impl CommandProvider for ModuleCommandProvider {
                 "inspect",
                 "Inspect a module source project or strict source archive",
             ),
+            CommandDescriptor::new(
+                "module",
+                "build-obligations",
+                "Inspect owner build obligations (trusted read-only diagnostic)",
+            ),
         ]
     }
 
@@ -171,6 +177,7 @@ impl CommandProvider for ModuleCommandProvider {
             ("module", "package") => package_project(request),
             ("module", "publish") => self.publish_project(request).await,
             ("module", "inspect") => inspect_path(request),
+            ("module", "build-obligations") => self.build_obligations(request).await,
             _ => Err(CliCoreError::UnknownCommand {
                 namespace: request.namespace,
                 name: request.name,
@@ -186,6 +193,88 @@ pub fn command_provider(runtime: &RuntimeComposition) -> Box<dyn CommandProvider
 }
 
 impl ModuleCommandProvider {
+    async fn build_obligations(&self, request: CommandRequest) -> CliCoreResult<CommandOutcome> {
+        if request.dry_run {
+            return Err(CliCoreError::DryRunNotSupported {
+                namespace: request.namespace,
+                name: request.name,
+            });
+        }
+        let args = NormalizedArgs::parse(&request.args)?;
+        args.reject_unknown_options(&["tenant_id", "request_id", "after_request_id", "limit"])?;
+        if !args.positionals.is_empty() {
+            return Err(invalid_input(
+                "module build-obligations accepts named options only",
+            ));
+        }
+        let parse_id = |name: &str| -> CliCoreResult<Uuid> {
+            Uuid::parse_str(args.required_option(name)?)
+                .ok()
+                .filter(|id| !id.is_nil())
+                .ok_or_else(|| {
+                    invalid_input(format!(
+                        "--{} must be a non-nil UUID",
+                        name.replace('_', "-")
+                    ))
+                })
+        };
+        let exact =
+            args.options.contains_key("tenant_id") || args.options.contains_key("request_id");
+        let (ids, after, limit) = if exact {
+            if args.options.contains_key("after_request_id") || args.options.contains_key("limit") {
+                return Err(invalid_input(
+                    "exact request lookup cannot use pagination options",
+                ));
+            }
+            (
+                Some((parse_id("tenant_id")?, parse_id("request_id")?)),
+                None,
+                1,
+            )
+        } else {
+            let after = if args.options.contains_key("after_request_id") {
+                Some(parse_id("after_request_id")?)
+            } else {
+                None
+            };
+            let limit = if args.options.contains_key("limit") {
+                args.required_option("limit")?
+                    .parse::<u32>()
+                    .ok()
+                    .filter(|limit| (1..=MAX_BUILD_INVENTORY_ROWS).contains(limit))
+                    .ok_or_else(|| {
+                        invalid_input(format!("--limit must be in 1..={MAX_BUILD_INVENTORY_ROWS}"))
+                    })?
+            } else {
+                100
+            };
+            (None, after, limit)
+        };
+        let host = self.runtime.require_host().map_err(|error| {
+            command_failed(format!(
+                "module build-obligations requires trusted maintenance database runtime: {error}"
+            ))
+        })?;
+        let owner = SeaOrmModuleBuildService::new(db_clone(host));
+        let data = if let Some((tenant_id, request_id)) = ids {
+            let entry = owner
+                .inspect_build_obligation(tenant_id, request_id)
+                .await
+                .map_err(command_failed)?;
+            serde_json::json!({"diagnostic_only": true, "obligation": serde_json::to_value(entry).map_err(command_failed)?})
+        } else {
+            let page = owner
+                .inspect_build_obligation_page(after, limit)
+                .await
+                .map_err(command_failed)?;
+            serde_json::json!({"diagnostic_only": true, "page": serde_json::to_value(page).map_err(command_failed)?})
+        };
+        Ok(
+            CommandOutcome::success("Build obligation diagnostic (not settlement authority)")
+                .with_data(data),
+        )
+    }
+
     async fn build_project(&self, request: CommandRequest) -> CliCoreResult<CommandOutcome> {
         let args = NormalizedArgs::parse(&request.args)?;
         args.reject_unknown_options(&[
@@ -1580,7 +1669,7 @@ mod tests {
     #[test]
     fn provider_exposes_authoring_commands() {
         let commands = test_provider().commands();
-        assert_eq!(commands.len(), 7);
+        assert_eq!(commands.len(), 8);
         assert_eq!(commands[0].namespace, "module");
         assert_eq!(commands[0].name, "init");
         assert!(commands[0].supports_dry_run);
@@ -1595,6 +1684,8 @@ mod tests {
         assert!(commands[5].supports_dry_run);
         assert_eq!(commands[6].name, "inspect");
         assert!(!commands[6].supports_dry_run);
+        assert_eq!(commands[7].name, "build-obligations");
+        assert!(!commands[7].supports_dry_run);
     }
 
     #[test]

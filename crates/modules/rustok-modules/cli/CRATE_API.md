@@ -20,6 +20,7 @@
 - `module test`: Execute local sandbox scenarios.
 - `module build` / `module package`: Deterministic offline compilation and USTAR CAS archiving.
 - `module publish`: Stage module build receipts and trigger publication pipelines.
+- `module build-obligations`: Trusted bounded owner diagnostic page or exact tenant/request observation; no mutation or execution authority.
 
 ### Domain Invariants
 - Deterministic archive creation enforces canonical file ordering, fixed timestamps, and length-framed limits.

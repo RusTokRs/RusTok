@@ -301,3 +301,62 @@ Linux procfs plus an attempt filesystem supporting O_TMPFILE, linkat and
 durable file/directory sync are deployment prerequisites. Protected ancestors,
 host identity and provider-side settlement are still required; this local
 record cannot establish distributed job absence.
+
+## Retained owner settlement identity (2026-12-25)
+
+Completion previously cleared the only execution claim identity, allowing
+claim-bearing replay to compare just the result digest rather than its
+original fence. Retain the exact original private claim UUID in the same
+completed owner row, transfer it atomically from the running claim, and
+require the exact original revision and claim on result replay. The owner
+rechecks the persisted running claim before execution and the terminal outcome before publishing the completion fact.
+There is no second receipt table or new execution authority.
+
+Migration 000353 permits only exact running-to-completed claim transfer;
+request identity/content and completed evidence cannot be rewritten.
+PostgreSQL TRUNCATE cannot bypass the retained history. Older already
+completed rows whose original UUID was lost keep their validated historical
+result but cannot confirm a claim-bearing replay or claim digest. Do not
+invent an identity during migration. Diagnostic inventory exposes only the
+domain-separated fence digest when the owner has valid evidence, never the
+claim UUID or payload. An unresolved running claim still permits read-only
+recovery only. This is not proof that the physical provider job stopped;
+missing remote outcomes still require independently verified reconciliation.
+Drain old dispatcher writers before migrating.
+
+## Bounded operator diagnostics (2026-12-25)
+
+Immutable build history eventually exceeds the bounded global settlement
+inventory. The diagnostic operator must still be able to inspect a known
+tenant/request or traverse a bounded request-ID keyset page. Each diagnostic
+query uses its own current, complete-visibility read snapshot; continuation
+is not a cross-page snapshot or a settlement proof. Invalid evidence is not
+presented as a completed claim. The separate transaction-bound settlement
+check still rejects an inventory above its explicit budget.
+
+The selected distribution exposes `rustok-cli module build-obligations`
+through the module-local CLI adapter. It uses the typed owner read path with
+a trusted maintenance database role; RLS-limited visibility is refused.
+Only the request/tenant, revision, attempt and observed lifecycle timestamps,
+classification and diagnostic execution fence digest are disclosed. No
+request/result payload, raw claim UUID, worker credentials, execution,
+broker acknowledgement or mutation is available from this command. Missing
+receipt or provider quiescence still requires separate audited reconciliation;
+neither an expired lease nor a diagnostic page grants replay authority.
+
+
+## Fenced streaming settlement (2026-12-25)
+
+An immutable completed ledger must not make ordinary offline rebind impossible
+at the 4096-row diagnostic cap. The owner separates that diagnostic cap from
+the explicit total settlement budget (1..=1,000,000 rows). Settlement scans
+256-row request-ID keyset pages, including one lookahead row, under one
+retained transaction-bound write fence and complete-visibility check. It
+validates every request/result with the same owner decoder; incomplete,
+invalid or nonterminal evidence and budget overflow still refuse settlement.
+Neither independent diagnostic snapshots nor row counts suffice. The budget
+is supplied in both offline operator manifests; no automatic expansion or
+ledger deletion is authorized. This bounds memory independently of history
+size; scanning time grows with history, so operators must reserve an offline
+maintenance window. Histories above the explicit maximum still require a
+future audited retention/settlement strategy.

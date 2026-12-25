@@ -7,7 +7,9 @@ use rustok_events_module::{
     OfflineContractBoundary, OfflineContractDrainObserver, OfflineIggyConfig,
     OfflineOwnerRouteSettlement, OfflineSubscriptionSettlement,
 };
-use rustok_modules::{MODULE_BUILD_CONSUMER_GROUP, SeaOrmModuleBuildService};
+use rustok_modules::{
+    MAX_BUILD_SETTLEMENT_ROWS, MODULE_BUILD_CONSUMER_GROUP, SeaOrmModuleBuildService,
+};
 use rustok_social_graph::{
     index_consumer::SOCIAL_GRAPH_INDEX_CONSUMER_GROUP,
     index_dlq_receipt::{
@@ -445,14 +447,21 @@ async fn load_manifest(path: &Path) -> eyre::Result<(Manifest, sea_orm::Database
     if manifest.old_route == manifest.target_route
         || manifest.old_route.trim().is_empty()
         || manifest.target_route.trim().is_empty()
-        || !(1..=4096).contains(&manifest.module_build_max_rows)
     {
-        return Err(eyre::eyre!(
-            "Invalid preflight route or Module Build inventory budget"
-        ));
+        return Err(eyre::eyre!("Invalid preflight route"));
     }
+    require_module_build_budget(manifest.module_build_max_rows)?;
     let db = connect_writer_database().await?;
     Ok((manifest, db))
+}
+
+fn require_module_build_budget(max_rows: u32) -> eyre::Result<()> {
+    if !(1..=MAX_BUILD_SETTLEMENT_ROWS).contains(&max_rows) {
+        return Err(eyre::eyre!(
+            "Module Build settlement row budget must be in 1..={MAX_BUILD_SETTLEMENT_ROWS}"
+        ));
+    }
+    Ok(())
 }
 
 fn read_manifest(reader: impl Read) -> eyre::Result<Manifest> {
@@ -498,11 +507,10 @@ pub async fn adopt_historical_subscription_manifest(
     }
     let manifest: HistoricalSubscriptionManifest = serde_json::from_slice(&bytes)
         .map_err(|_| eyre::eyre!("Invalid adoption manifest JSON"))?;
-    if manifest.route.trim().is_empty() || !(1..=4096).contains(&manifest.module_build_max_rows) {
-        return Err(eyre::eyre!(
-            "Invalid adoption route or Module Build inventory budget"
-        ));
+    if manifest.route.trim().is_empty() {
+        return Err(eyre::eyre!("Invalid adoption route"));
     }
+    require_module_build_budget(manifest.module_build_max_rows)?;
     let social = SocialGraphHistoricalSubscriptionSettlement;
     let forum = ForumSearchOfflineRouteSettlement;
     let build = ModuleBuildOfflineRouteSettlement {
@@ -712,6 +720,16 @@ fn finish_observation(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn module_build_manifest_accepts_explicit_larger_settlement_budget() {
+        for budget in [1, 4096, 4100, MAX_BUILD_SETTLEMENT_ROWS] {
+            assert!(require_module_build_budget(budget).is_ok());
+        }
+        for budget in [0, MAX_BUILD_SETTLEMENT_ROWS + 1, u32::MAX] {
+            assert!(require_module_build_budget(budget).is_err());
+        }
+    }
 
     #[test]
     fn manifest_read_rejects_oversized_input_before_parsing() {

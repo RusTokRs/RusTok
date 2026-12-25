@@ -927,6 +927,42 @@ Recovery/SMTP runtime remain maintainer-owned acceptance evidence. Do not
 treat the synthetic group cases or compilation alone as proof of those flows.
 
 
+## Direct-child output evidence (2026-12-25)
+
+- [x] Reinspect existing supervised child output callers from main
+  `86565be6a80b0ff698ff1bfefd33a40cf723fb95`. Modules can first take
+  interactive stdout and then collect remaining stderr; retain this behavior.
+  No owner retries an already-attempted output collection.
+- [x] Prevent repeated output collection from reporting successful empty
+  streams after the original bytes have been taken. Claim collection under
+  the child lock, keep the claim after failure/cancellation, and allow
+  subsequent status inspection and reap. Add synthetic tests for success,
+  overflow and cancellation; synchronize API and owner documentation.
+- [ ] Execute the exact child-output regressions via scoped GitHub Actions.
+  The main-only [child output workflow](../../../../.github/workflows/test-utils-child-output.yml)
+  runs the child registry suite, not the full workspace or live services.
+  Do not infer native acceptance or PostgreSQL runtime evidence from it.
+
+Pinned rustfmt 1.100.1, locked Cargo metadata (29 direct consumers, all dev),
+architecture dependency guard, diff invariants and diff whitespace checks
+passed locally. Rust test execution and clippy remain CI evidence. Main
+advanced to `1b996b8b22838dfb4d3b55b476a9bf62eafaf67c`; the affected crate,
+plan and original workflow are unchanged between those base revisions.
+
+The final [PR #4943 Test utilities run 51644514569](https://github.com/RusTokRs/RusTok/actions/runs/51644514569)
+on `72fe62e3be53c82bf469806e22d836822e38541c` passed all eight jobs;
+its disposable PostgreSQL job ran eight actual fixture tests, the migration
+observer and the exact database-only Modules drain test. Subsequent merged
+PR #4944 [run 51654314665](https://github.com/RusTokRs/RusTok/actions/runs/51654314665)
+on `d3282d3` passed all eight jobs including the Content selector, the
+1/2/3-store group and the database-only drain after the stack correction.
+This is earlier-head evidence, not a linked Content server run. Native/TLS and
+server-owned runtime remain separate. The current direct-main source scan
+still identifies specialized migration role/template harnesses and an
+independent Outbox owner supervisor; do not change protected migration
+infrastructure or claim they are shared-supervisor adopters. PR #4945 owns
+the concurrent Forum/Moderation migration; do not duplicate those changes.
+
 ## Verification
 
 Run in the agent's checkout. Record revision, features, command, executed

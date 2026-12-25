@@ -284,7 +284,12 @@ async fn generic_placement_cannot_move_module_owned_categories() {
 async fn generic_category_delete_cannot_bypass_module_owner_cleanup() {
     struct UnexpectedCleanup;
     #[async_trait::async_trait]
-    impl rustok_taxonomy::TaxonomyCategoryDeleteCleanupPort<sea_orm::DatabaseTransaction, rustok_taxonomy::TaxonomyError> for UnexpectedCleanup {
+    impl
+        rustok_taxonomy::TaxonomyCategoryDeleteCleanupPort<
+            sea_orm::DatabaseTransaction,
+            rustok_taxonomy::TaxonomyError,
+        > for UnexpectedCleanup
+    {
         async fn cleanup_in_tx(
             &self,
             _txn: &sea_orm::DatabaseTransaction,
@@ -323,7 +328,12 @@ async fn generic_category_delete_cannot_bypass_module_owner_cleanup() {
 async fn transactional_module_leaf_delete_rejects_stale_revision_before_cleanup() {
     struct UnexpectedCleanup;
     #[async_trait::async_trait]
-    impl rustok_taxonomy::TaxonomyCategoryDeleteCleanupPort<sea_orm::DatabaseTransaction, rustok_taxonomy::TaxonomyError> for UnexpectedCleanup {
+    impl
+        rustok_taxonomy::TaxonomyCategoryDeleteCleanupPort<
+            sea_orm::DatabaseTransaction,
+            rustok_taxonomy::TaxonomyError,
+        > for UnexpectedCleanup
+    {
         async fn cleanup_in_tx(
             &self,
             _txn: &sea_orm::DatabaseTransaction,

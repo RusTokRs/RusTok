@@ -129,14 +129,20 @@ fn scorecard(findings: &[Finding]) -> Vec<(&str, [usize; 5])> {
     result
 }
 
+// Shared predicate for human-readable report values and security locations.
+pub(crate) fn display_control(ch: char) -> bool {
+    ch.is_control()
+        || matches!(ch, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+}
+
 // Keep untrusted report data on one visible line.
 pub(crate) fn text_value(value: &str) -> Cow<'_, str> {
-    if !value.chars().any(char::is_control) {
+    if !value.chars().any(display_control) {
         return Cow::Borrowed(value);
     }
     let mut escaped = String::with_capacity(value.len());
     for ch in value.chars() {
-        if ch.is_control() {
+        if display_control(ch) {
             escaped.extend(ch.escape_default());
         } else {
             escaped.push(ch);
@@ -275,12 +281,19 @@ pub(crate) fn csv(findings: &[Finding], output: &mut impl Write) -> io::Result<(
 // Keep table separators and inline-code delimiters structural, even when
 // paths, compiler diagnostics or source snippets contain those characters.
 fn markdown_cell(value: &str) -> String {
-    value
-        .replace('\\', "\\\\")
-        .replace('|', "\\|")
-        .replace('`', "'")
-        .replace('\r', "\\r")
-        .replace('\n', "\\n")
+    let mut escaped = String::with_capacity(value.len());
+    for ch in value.chars() {
+        match ch {
+            '\\' | '|' => {
+                escaped.push('\\');
+                escaped.push(ch);
+            }
+            '`' => escaped.push('\''),
+            ch if display_control(ch) => escaped.extend(ch.escape_default()),
+            ch => escaped.push(ch),
+        }
+    }
+    escaped
 }
 
 // Prose cells must also neutralize Markdown links, emphasis and raw HTML.
@@ -297,7 +310,7 @@ fn markdown_prose(value: &str) -> String {
             }
             '\r' => escaped.push_str("\\r"),
             '\n' => escaped.push_str("\\n"),
-            ch if ch.is_control() => escaped.extend(ch.escape_default()),
+            ch if display_control(ch) => escaped.extend(ch.escape_default()),
             ch => escaped.push(ch),
         }
     }
@@ -603,6 +616,18 @@ pub(crate) fn write_buffered(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn human_report_values_escape_controls() {
+        let raw = "日本語\t\u{2028}\u{202e}\u{001b}";
+        let expected = r"日本語\t\u{2028}\u{202e}\u{1b}";
+        assert_eq!(text_value(raw), expected);
+        assert_eq!(markdown_cell(raw), expected);
+        assert_eq!(markdown_prose(raw), expected);
+        assert!(matches!(text_value("日本語"), Cow::Borrowed(_)));
+        assert_eq!(markdown_cell("a|b"), r"a\|b");
+        assert_eq!(markdown_prose("<a>"), "&lt;a&gt;");
+    }
 
     #[test]
     fn csv_preserves_the_empty_header_and_reports_flush_errors() {

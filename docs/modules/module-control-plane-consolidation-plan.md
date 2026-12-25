@@ -4886,3 +4886,27 @@ changed, unbounded or non-private receipts and syncs the existing name.
 Local scope v8 fences pathname-based receipts; external wire schemas are
 unchanged. Require Linux O_TMPFILE/linkat and durable sync support; actual
 remote settlement and audited operator reconciliation remain open.
+
+
+Owner settlement identity continuation (2026-12-25): migration 000353
+retains the exact original claim on completion and makes request and
+terminal evidence immutable against ordinary SQL writers. Owner completion
+rechecks the exact persisted row before the event, and completed replay
+requires the original claim/revision. Global diagnostic inventory includes
+the exact fence digest without granting authority. Historical completed rows
+remain readable without inventing lost claim evidence. Promotion uses the
+same completed lifecycle check. Physical provider settlement and audited
+operator reconciliation remain open.
+
+
+Bounded operator diagnosis continuation (2026-12-25): immutable build
+history can exceed the total settlement row budget. The owner now offers
+independent bounded request-ID pages and exact tenant/request lookup through
+the selected module operations CLI without exposing raw claim identity or
+payloads. PostgreSQL RLS-limited views are refused; the separate complete
+settlement fence still rejects overflow. The owner now separates the
+4096-row diagnostic cap from the operator-selected settlement budget
+(1..=1,000,000 rows), scanning 256-row pages under one retained writer fence
+and complete visibility. Both server offline manifests use that owner limit.
+A missing provider receipt, actual multi-owner rebind with large history,
+and retention beyond the maximum remain unproven.

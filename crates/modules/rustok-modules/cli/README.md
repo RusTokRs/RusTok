@@ -8,7 +8,8 @@ adapters for standalone module components.
 ## Responsibilities
 
 - Expose `module init`, `module validate`, `module test`, `module build`,
-  `module package`, `module publish`, and `module inspect` through
+  `module package`, `module publish`, `module inspect`, and the trusted
+  read-only `module build-obligations` diagnostic through
   `rustok-cli-core`.
 - Create projects with create-new filesystem semantics. The source
   materializer owns cleanup of its partial write; after successful

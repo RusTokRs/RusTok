@@ -238,8 +238,19 @@ Use the smallest relevant Actions workflow rather than compiling every module:
 | Actual signed native installs | [Content Demo Native Pilot](../../.github/workflows/content-demo-native.yml), `signed_install=true` | Independently signed Content fixtures, disposable PostgreSQL, real installer and anonymous public readback for demo off and on. The default `false` runs preflights only. |
 
 The last row is intentionally manual and expensive; do not launch it for
-every source change. For a release decision, require both successful
-installation receipts and the three explicit PASS lines in the bounded
+every source change. The native build job links the exact Content pair and
+operations/fixture binaries once and hands them to the signed installation
+job as a checksum-bound unsigned artifact for the same workflow run. If the
+installation job fails after a successful build, use **Re-run failed jobs**
+within the artifact's seven-day retention window, rather than rebuilding
+all binaries. A new source commit requires a new build; the artifact carries
+no release authority, runtime data or TLS identities. The lightweight
+[Content Native Handoff Check](../../.github/workflows/content-native-handoff-check.yml)
+exercises the same stage/verify command and exact artifact ID transfer with
+synthetic bytes; it rejects altered, missing, unexpected, symlinked and
+wrong-source payloads without compiling or executing native code.
+For a release decision, require both successful installation receipts and
+the three explicit PASS lines in the bounded
 `content-demo-native-<commit>-<attempt>` artifact. A failed managed startup
 must remain a failed admission: a classified last-entered stage helps
 diagnosis but does not prove the root cause or a serving deployment. The

@@ -304,8 +304,10 @@ and makes injected clock/ID/event-writer infrastructure request-dependent.
 - `SeaOrmModuleBuildService::verify_global_settlement_in_tx` is the trusted
   transaction-bound owner check. It excludes concurrent queue writers and
   row-locking readers on PostgreSQL, refuses stale or filtered visibility,
-  and rejects every nonterminal or invalid obligation. SQLite reserves the
-  writer. The caller must retain the same transaction through commit and
+  and rejects every nonterminal or invalid obligation. It scans 256-row
+  pages under one fence with an explicit total budget up to
+  `MAX_BUILD_SETTLEMENT_ROWS` (1,000,000), independently of the public
+  diagnostic page limit. SQLite reserves the writer. The caller must retain the same transaction through commit and
   roll back on any error; this grants no independent checkpoint authority.
 - `SeaOrmModuleStaticDistributionRolloutService`,
   `SeaOrmModuleArtifactSecurityService`, `SeaOrmArtifactSecretUseService`,
@@ -771,3 +773,23 @@ settle the original claim, including after expiry. No result means unresolved
 evidence, not a retry permit. Migration 000352 prevents old claim replacement
 and destructive reset paths. Provider quiescence and operator resolution
 remain explicit deployment requirements.
+
+
+### Retained build settlement evidence
+
+The completed owner row retains the exact original private claim UUID.
+Claim-bearing replay checks both that UUID and the original revision plus
+validated result; historical completed rows with no retained UUID cannot
+certify a claim replay. Diagnostic `ModuleBuildObligation.execution_fence_digest`
+correlates live, expired and known completed fences without exposing their
+private UUID or granting execution authority. Owner loading and transaction-
+bound promotion share the completed lifecycle/evidence decoder.
+
+
+`inspect_build_obligation_page(after_request_id, max_rows)` returns an
+independent bounded snapshot and optional next request-ID cursor.
+`inspect_build_obligation(tenant_id, request_id)` reads an exact owner row
+under the same complete-visibility maintenance requirement. Valid records
+expose the observed attempt and lifecycle times; invalid records do not
+certify those values. Neither result grants settlement authority, and the
+complete fenced settlement read continues to fail above its total budget.

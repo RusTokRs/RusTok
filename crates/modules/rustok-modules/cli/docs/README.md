@@ -15,6 +15,8 @@ rustok-cli module build <path> --tenant-id <uuid> --actor-id <identity> --projec
 rustok-cli module package <path> --output <archive.tar>
 rustok-cli module publish <path> --tenant-id <uuid> --actor-id <identity> --build-request-id <uuid> --trace-id <identity> --correlation-id <identity> --idempotency-key <uuid> --name <display-name> --description <plain-text> --license <spdx-expression> [--default-locale <locale>] [--category <token>] [--tags <comma-separated-tokens>]
 rustok-cli module inspect <project-or-archive>
+rustok-cli module build-obligations [--limit <1..4096>] [--after-request-id <uuid>]
+rustok-cli module build-obligations --tenant-id <uuid> --request-id <uuid>
 ```
 
 `module init --dry-run` validates the identity and reports the exact file set
@@ -130,3 +132,27 @@ performs validation and destination checks without creating the archive.
 hashes and scans a regular non-symlink archive with the same strict parser used
 by build workers. Archive inspection is read-only and does not imply upload,
 publication, trust admission, or marketplace approval.
+
+
+### Inspecting unresolved production builds
+
+Run `module build-obligations` only in the trusted operations CLI with the
+maintenance database connection for the intended instance (the normal
+`RUSTOK_DATABASE_URL` runtime; PostgreSQL requires complete table visibility).
+The default page size is 100; repeat with the returned
+`next_after_request_id` when present. Each page is its own observation, not
+one global proof. A known request can be looked up using both exact UUIDs,
+without scanning completed history. The two selectors are mutually exclusive.
+The output is diagnostic only: revision, attempt, observed lifecycle times,
+classification and the domain-separated execution fence digest when valid.
+No worker token or request/result payload is exposed. An RLS-filtered view,
+invalid identity or missing exact request is an error rather than evidence of
+absence.
+
+For a live or expired claim, compare that digest with the original deployment's
+supervisor/worker evidence. If an exact terminal receipt is available, the
+existing dispatcher can settle it by redelivery through RecoverCompleted.
+Do not reset the claim, remove its workspace, skip a broker offset, or
+restart execution merely because a lease expired or the receipt is absent.
+Provider-side quiescence and audited resolution of missing receipts remain
+separate operations that this diagnostic cannot perform.

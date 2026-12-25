@@ -1,0 +1,83 @@
+name: RusToK Doctor Focused Tests
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/doctor-focused.yml'
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Test binary
+        type: choice
+        required: true
+        options: [lib, cli]
+        default: lib
+      test_name:
+        description: Exact Rust test name (no wildcards)
+        type: string
+        required: true
+        default: report::tests::human_report_values_escape_controls
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+  RUSTFLAGS: "-Dwarnings"
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+jobs:
+  focused:
+    name: Exact Doctor tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: "1.100.1"
+          components: rustfmt
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          key: doctor-acceptance
+      - name: Record revision
+        run: git rev-parse HEAD
+      - name: Check Doctor formatting
+        run: cargo fmt -p rustok-doctor -- --check
+      - name: Run exact Doctor tests
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          TEST_TARGET: ${{ inputs.target }}
+          TEST_NAME: ${{ inputs.test_name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          run_exact() {
+            local target="$1" test_name="$2" result
+            local -a target_args
+            case "$target" in
+              lib) target_args=(--lib) ;;
+              cli) target_args=(--test cli) ;;
+              *) echo "Unsupported test target"; return 1 ;;
+            esac
+            if [[ ! "$test_name" =~ ^[a-zA-Z0-9_]+(::[a-zA-Z0-9_]+)*$ ]]; then
+              echo "An exact Rust test name is required"
+              return 1
+            fi
+            result="$(mktemp)"
+            cargo test --locked -p rustok-doctor "${target_args[@]}" "$test_name" -- --exact | tee "$result"
+            grep -Fq 'test result: ok. 1 passed; 0 failed;' "$result"
+          }
+          if [[ "$EVENT_NAME" == push ]]; then
+            run_exact lib report::tests::human_report_values_escape_controls
+            run_exact lib cli::security_display_tests::security_display_path_escapes_controls_and_formula_prefixes
+            run_exact cli markdown_escapes_unusual_source_paths
+          else
+            run_exact "$TEST_TARGET" "$TEST_NAME"
+          fi

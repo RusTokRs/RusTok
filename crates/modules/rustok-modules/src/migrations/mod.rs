@@ -178,6 +178,7 @@ mod m20261224_000349_registry_validation_job_claims;
 mod m20261224_000350_registry_decision_receipts;
 mod m20261224_000351_registry_command_receipts;
 pub(crate) mod m20261224_000352_module_build_execution_fence;
+pub(crate) mod m20261225_000353_module_build_settlement;
 
 use sea_orm_migration::prelude::MigrationTrait;
 
@@ -363,6 +364,7 @@ pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         Box::new(m20261224_000350_registry_decision_receipts::Migration),
         Box::new(m20261224_000351_registry_command_receipts::Migration),
         Box::new(m20261224_000352_module_build_execution_fence::Migration),
+        Box::new(m20261225_000353_module_build_settlement::Migration),
     ]
 }
 

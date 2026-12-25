@@ -38,7 +38,7 @@ another tool.
 
 `doctor security` (standalone or `cargo xtask doctor security`) selects
 the explicit primary security families in the executable rule catalog.
-The current map contains 55 source diagnostics and one optional compiler
+The current map contains 56 source diagnostics and one optional compiler
 diagnostic. `doctor coverage --security [--json]` lists classified IDs,
 source/compiler ownership, primary family, conservative evidence level,
 static observed-pattern description, review guidance, and whether they
@@ -233,6 +233,17 @@ redirect policy shapes are considered. An explicitly non-redirecting
 client without permissive fallback, unknown/custom policies, arbitrary
 URLs and transformed forms are outside this selector.
 
+The stable rule ID also covers the exact core SIEM JSON webhook owner
+as a second destination-authority witness. Its typed exporter stores a
+visible reqwest client and serializes the typed AuditEvent batch before
+the direct POST/JSON/send; only the recognized optional authorization
+and extra-header builder steps may intervene. Redirect replay can carry
+the JSON body and nonstandard credential headers to another authority
+even though reqwest removes standard Authorization on authority changes.
+An explicit no-redirect policy without a default fallback, unknown
+client or payload flows, and unrelated JSON senders are not candidates.
+The rule does not infer deployed SIEM or arbitrary URL taint.
+
 The `P-RUST-MANAGED-CHILD-AMBIENT-ENVIRONMENT` advisory recognizes
 a directly constructed std/Tokio managed child whose executable and
 explicit environment map are sibling fields of a config parameter, and
@@ -287,6 +298,25 @@ types and visible match/source shape, canonical tracing macro, and
 short direct field expressions. URL-redacted and bounded error
 facts are clean. This does not infer generic secret logging or
 whether SIEM is enabled in a deployment.
+
+The existing `P-UNBOUNDED-ALLOC-OOM` resource check additionally
+recognizes the SIEM audit processor's configured batch length:
+`SiemWebhookConfig::batch_size: usize`, selected from the Webhook
+variant with only `.max(1)`, immediately used for a typed
+`Vec<AuditEvent>` capacity. Require that exact owner and local
+allocation shape (including the known exporter initialization).
+A bounded clamp, intervening validation, unrelated vector or
+noncanonical owner is outside this candidate. This does not infer
+generic configuration taint or a deployed denial of service.
+
+The distinct `P-SIEM-AUDIT-RETAINED-SENDER` advisory reviews the
+same audit processor's channel ownership, not allocation. It requires
+the canonical bounded Tokio channel's paired typed logger/receiver
+constructors and the by-value receive loop preceding final batch
+flush. Its owned logger keeps a sender alive, so producer-drop EOF
+cannot arrive without explicit release or closure. Alternate shutdown
+flows, opaque macros or owner uses and unrelated channels are excluded.
+The check does not infer a deployed SIEM configuration.
 
 The cryptography family includes two advisory Auth owner contracts:
 `P-AUTH-PHC-REHASH-DIMENSIONS` detects the recognized password rehash
@@ -811,10 +841,11 @@ untracked reports can still be updated) or outside the checkout, then
 review and explicitly copy any report intended for version control.
 These conflicts return exit code 2 before any report is written. The
 preflight is not a lock against concurrent filesystem or index changes.
-Existing destinations must be regular files; dangling output symlinks and multiply linked destinations on Unix are rejected before reports are written. Markdown escapes table separators and line breaks in source paths and content, while machine-readable reports retain the original values.
+Existing destinations must be regular files; dangling output symlinks and multiply linked destinations on Unix are rejected before reports are written. Markdown escapes table separators and display-control characters in source paths and content, while machine-readable reports retain the original values.
 Markdown includes the diagnostic message separately from its recommendation,
-with prose escaped for literal display. Text reports escape control characters
-in report data; JSON and CSV retain original values. GitHub annotations include
+with prose escaped for literal display. Text and Markdown use the same control,
+Unicode line/paragraph separator and bidirectional character classification as
+security location displays. Ordinary JSON and CSV retain original values. GitHub annotations include
 remediation guidance when used with `--suggest-fixes`.
 GitHub annotations and JSON use separate invocations. Unknown or ambiguous
 crate selectors return an operational error.
