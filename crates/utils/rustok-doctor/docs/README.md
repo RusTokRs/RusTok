@@ -28,8 +28,11 @@ ID in a catalog table; a prose reference alone is not an entry. Headings
 require complete pattern-ID tokens; a first-column ID must be bare or
 enclosed in a balanced pair of inline-code backticks. Partial IDs and
 unmatched table-cell backticks do not count. Headings and table rows
-inside top-level fenced code examples do not register entries.
-This is a narrow catalog convention, not a general Markdown parser. A missing catalog entry
+inside top-level fenced code examples do not register entries. Catalog
+table rows require the repository's explicit outer pipes and a contiguous
+header and matching delimiter row; detached rows after blank lines or
+prose do not count. This is a narrow catalog convention, not a general
+Markdown parser. A missing catalog entry
 for an active rule returns exit code 2. Both ordinary and security coverage
 admit at most 8 MiB of working-tree catalog text through Doctor's bounded
 regular-file reader. An oversized or invalid UTF-8 catalog returns exit 2

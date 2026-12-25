@@ -3194,7 +3194,6 @@ The evidence column describes how to verify the invariant at its owner. “Manua
 | `P-NIL-UUID-COMPARE` | Identity invariants | Nil UUID checks use `.is_nil()` rather than direct `==` / `!= Uuid::nil()` equality | P2 heuristic: `== Uuid::nil()` or `!= Uuid::nil()` |
 | `P-GRPC-DEADLINE-STATUS` | Transport timeouts | gRPC error mapping treats `Code::Cancelled` alongside `Code::DeadlineExceeded` as timeout | High: match arm with `Code::DeadlineExceeded` missing `Code::Cancelled` |
 | `P-SLOP-COMMENT` | Code clarity | Comments explain non-obvious domain invariants rather than restating adjacent code | Medium: mechanical captain-obvious comment prefixes (`// create a new ...`, `// helper function to ...`, etc.) |
-
 | `P-RUST-SELECT-CANCEL-UNSAFE` | Async cancellation | Dropped select branches do not lose progress or queue position | Heuristic AST: known cancellation-unsafe methods in branch futures |
 | `P-RUST-UNSAFE-SEND-SYNC-CONTRACT` | Memory safety | Manual Send/Sync implementations uphold ownership, aliasing and synchronization invariants | Heuristic AST: every manual unsafe Send/Sync impl requires owner review |
 | `P-RUST-FFI-UNWIND-BOUNDARY` | FFI reliability | Rust panics and foreign exceptions respect the selected ABI unwind contract | Heuristic AST: direct panic-capable operation inside non-unwinding ABI function |

@@ -1,3 +1,3 @@
+lib catalog::tests::catalog_table_entries_require_contiguous_header_and_delimiter
 lib catalog::tests::catalog_entries_require_complete_pattern_ids
 cli coverage_reports_the_repository_catalog_and_detects_missing_documentation
-cli security_coverage_reconciles_every_rule_with_family_and_full_catalog
