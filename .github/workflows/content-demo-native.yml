@@ -81,12 +81,15 @@ jobs:
       - name: Verify bounded termination retains failed admission
         run: cargo test --locked -p rustok-artifact-node-agent --lib native_process::termination
 
-  native-demo:
-    name: Signed fixture Content with demo off and on
+  native-build:
+    name: Link exact unsigned Content pilot binaries
     needs: [static-settings, native-process]
     if: ${{ inputs.signed_install }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+      checksums-sha256: ${{ steps.stage.outputs.checksums-sha256 }}
     steps:
       - name: Require exact main fixture run
         run: test "$GITHUB_REF" = refs/heads/main
@@ -100,19 +103,6 @@ jobs:
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
         with:
           toolchain: "1.100.1"
-
-      - name: Ensure disposable PostgreSQL tooling
-        run: |
-          set -euo pipefail
-          pg_bin=/usr/lib/postgresql/16/bin
-          if [[ ! -x "$pg_bin/initdb" ]]; then
-            sudo apt-get update
-            sudo apt-get install -y --no-install-recommends postgresql-16
-          fi
-          for tool in initdb pg_ctl pg_dump pg_restore createdb; do
-            test -x "$pg_bin/$tool"
-          done
-          printf 'RUSTOK_PILOT_PG_BIN=%s\n' "$pg_bin" >> "$GITHUB_ENV"
 
       - name: Build and verify the exact Content server and CLI
         run: |
@@ -148,9 +138,115 @@ jobs:
           print(executables[0])
           PY
           )
-          printf 'RUSTOK_PREPARED_CORE_TEST_CONTROLLER=%s\n' "$target/release/rustok-artifact-node-controller" >> "$GITHUB_ENV"
-          printf 'RUSTOK_NATIVE_FIRST_INSTALL_AGENT_BINARY=%s\n' "$target/release/rustok-artifact-node-agent" >> "$GITHUB_ENV"
-          printf 'RUSTOK_PILOT_TEST_BINARY=%s\n' "$fixture" >> "$GITHUB_ENV"
+          # Preserve only the linked executables, their reviewed manifest,
+          # and unsigned build evidence. No database or TLS identities exist yet.
+          pair="$RUNNER_TEMP/content-pair"
+          install -m 0700 "$target/release/rustok-artifact-node-controller" "$pair/rustok-artifact-node-controller"
+          install -m 0700 "$target/release/rustok-artifact-node-agent" "$pair/rustok-artifact-node-agent"
+          install -m 0700 "$fixture" "$pair/postgres_base_distribution_import"
+
+      - name: Bind the immutable pilot handoff to the exact source and files
+        id: stage
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/content-pair"
+          printf '%s\n' "$GITHUB_SHA" > source-commit.txt
+          sha256sum modules.toml unsigned-build-evidence.json source-commit.txt \
+            rustok-server rustok-cli rustok-artifact-node-controller \
+            rustok-artifact-node-agent postgres_base_distribution_import > SHA256SUMS
+          printf 'checksums-sha256=%s\n' "$(sha256sum SHA256SUMS | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
+      - name: Archive unsigned binaries for this run only
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: content-native-build-${{ github.sha }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/content-pair/modules.toml
+            ${{ runner.temp }}/content-pair/unsigned-build-evidence.json
+            ${{ runner.temp }}/content-pair/source-commit.txt
+            ${{ runner.temp }}/content-pair/SHA256SUMS
+            ${{ runner.temp }}/content-pair/rustok-server
+            ${{ runner.temp }}/content-pair/rustok-cli
+            ${{ runner.temp }}/content-pair/rustok-artifact-node-controller
+            ${{ runner.temp }}/content-pair/rustok-artifact-node-agent
+            ${{ runner.temp }}/content-pair/postgres_base_distribution_import
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  # A failed installation can be retried on the same workflow run without
+  # linking the exact Content pair and operations binaries again.
+  native-demo:
+    name: Signed fixture Content with demo off and on
+    needs: native-build
+    if: ${{ inputs.signed_install }}
+    permissions:
+      contents: read
+      actions: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Require exact main fixture run
+        run: test "$GITHUB_REF" = refs/heads/main
+
+      - name: Checkout exact source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Require a specific successful build output
+        shell: bash
+        env:
+          BUILD_ARTIFACT_ID: ${{ needs.native-build.outputs.artifact-id }}
+          EXPECTED_CHECKSUMS_SHA256: ${{ needs.native-build.outputs.checksums-sha256 }}
+        run: |
+          set -euo pipefail
+          [[ "$BUILD_ARTIFACT_ID" =~ ^[0-9]+$ ]]
+          [[ "$EXPECTED_CHECKSUMS_SHA256" =~ ^[0-9a-f]{64}$ ]]
+
+      - name: Download only the successful build job artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          artifact-ids: ${{ needs.native-build.outputs.artifact-id }}
+          github-token: ${{ github.token }}
+          run-id: ${{ github.run_id }}
+          path: ${{ runner.temp }}/content-pair
+          digest-mismatch: error
+
+      - name: Verify exact source and handoff before executing any binary
+        shell: bash
+        env:
+          EXPECTED_CHECKSUMS_SHA256: ${{ needs.native-build.outputs.checksums-sha256 }}
+        run: |
+          set -euo pipefail
+          pair="$RUNNER_TEMP/content-pair"
+          cd "$pair"
+          [[ "$EXPECTED_CHECKSUMS_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          printf '%s  SHA256SUMS\n' "$EXPECTED_CHECKSUMS_SHA256" | sha256sum --strict --check -
+          sha256sum --strict --check SHA256SUMS
+          test "$(cat source-commit.txt)" = "$GITHUB_SHA"
+          cmp modules.toml "$GITHUB_WORKSPACE/modules.content.toml"
+          chmod 0700 rustok-server rustok-cli rustok-artifact-node-controller \
+            rustok-artifact-node-agent postgres_base_distribution_import
+          printf 'RUSTOK_PREPARED_CORE_TEST_CONTROLLER=%s\n' "$pair/rustok-artifact-node-controller" >> "$GITHUB_ENV"
+          printf 'RUSTOK_NATIVE_FIRST_INSTALL_AGENT_BINARY=%s\n' "$pair/rustok-artifact-node-agent" >> "$GITHUB_ENV"
+          printf 'RUSTOK_PILOT_TEST_BINARY=%s\n' "$pair/postgres_base_distribution_import" >> "$GITHUB_ENV"
+
+      - name: Ensure disposable PostgreSQL tooling
+        run: |
+          set -euo pipefail
+          pg_bin=/usr/lib/postgresql/16/bin
+          if [[ ! -x "$pg_bin/initdb" ]]; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends postgresql-16
+          fi
+          for tool in initdb pg_ctl pg_dump pg_restore createdb; do
+            test -x "$pg_bin/$tool"
+          done
+          printf 'RUSTOK_PILOT_PG_BIN=%s\n' "$pg_bin" >> "$GITHUB_ENV"
 
       - name: Provision isolated mTLS test identities
         run: |
@@ -220,4 +316,5 @@ jobs:
         if: always()
         run: |
           rm -rf -- "$RUNNER_TEMP/content-demo-tls"
-          rm -f -- "$RUNNER_TEMP/content-pilot.log" "$RUNNER_TEMP/fixture-messages.jsonl"
+          rm -f -- "$RUNNER_TEMP/content-pilot.log"
+          rm -rf -- "$RUNNER_TEMP/content-pair"
