@@ -218,7 +218,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for profile in minimal translation fallback axum jwt mixed-core; do
+          for profile in minimal translation fallback axum jwt mixed-core git-minimal; do
           feature_flags=()
           if test "$profile" = fallback; then feature_flags=(--features test-transport-fallback); fi
           fixture="$(mktemp -d "$RUNNER_TEMP/independent-consumer.XXXXXX")"
@@ -241,13 +241,15 @@ jobs:
           else
             cp "crates/utils/rustok-test-utils/tests/$target.rs" "$fixture/tests/$target.rs"
           fi
-          if test "$profile" = minimal; then
+          if test "$profile" = minimal || test "$profile" = git-minimal; then
             cp crates/utils/rustok-test-utils/tests/events.rs "$fixture/tests/events.rs"
           fi
           cp Cargo.lock "$fixture/Cargo.lock"
           python3 - "$fixture" "$profile" <<'PY'
           import json
+          import os
           import pathlib
+          import re
           import sys
           import tomllib
 
@@ -255,7 +257,35 @@ jobs:
           fixture = pathlib.Path(sys.argv[1])
           profile = sys.argv[2]
           translation = profile == "translation"
-          lock = tomllib.loads((root / "Cargo.lock").read_text())
+          git_profile = profile == "git-minimal"
+          lock_text = (root / "Cargo.lock").read_text()
+          lock = tomllib.loads(lock_text)
+          remote = f'{os.environ["GITHUB_SERVER_URL"]}/{os.environ["GITHUB_REPOSITORY"]}.git'
+          revision = os.environ["GITHUB_SHA"]
+          git_source = f"git+{remote}?rev={revision}#{revision}"
+
+          def dependency(path):
+              if git_profile:
+                  return f'git = {json.dumps(remote)}, rev = {json.dumps(revision)}'
+              return f'path = {json.dumps(str(root / path))}'
+
+          if git_profile:
+              # Seed the independent resolution with the SDK's locked versions,
+              # translating only workspace/path package identities to the Git
+              # source. Registry checksums and dependency references are intact.
+              path_names = {p["name"] for p in lock["package"] if "source" not in p}
+              assert all(sum(p["name"] == name for p in lock["package"]) == 1 for name in path_names)
+              def git_identity(match):
+                  section = match.group(0)
+                  package = tomllib.loads(section)["package"][0]
+                  if "source" in package:
+                      return section
+                  return re.sub(r'^version = "[^"]+"$', lambda m: m.group() + f'\nsource = "{git_source}"',
+                                section, count=1, flags=re.M)
+              (fixture / "Cargo.lock").write_text(
+                  re.sub(r'^\[\[package\]\]\n.*?(?=^\[\[package\]\]|\Z)', git_identity,
+                         lock_text, flags=re.M | re.S)
+              )
           def pinned(name):
               versions = {p["version"] for p in lock["package"] if p["name"] == name}
               assert len(versions) == 1, (name, versions)
@@ -295,25 +325,29 @@ jobs:
           else:
               core_features = ', features = ["test-transport-fallback"]' if profile == "mixed-core" else ""
               extra = common + (
-                  f'rustok-core = {{ path = {json.dumps(str(root / "crates/libs/rustok-core"))}{core_features} }}\n'
-                  f'rustok-events = {{ path = {json.dumps(str(root / "crates/libs/rustok-events"))} }}\n'
+                  f'rustok-core = {{ {dependency("crates/libs/rustok-core")}{core_features} }}\n'
+                  f'rustok-events = {{ {dependency("crates/libs/rustok-events")} }}\n'
                   f'async-trait = "{pinned("async-trait")}"\n'
               )
           (fixture / "Cargo.toml").write_text(
               '[package]\nname = "independent-observatory-fixture"\nversion = "0.0.0"\nedition = "2024"\npublish = false\n'
               '[workspace]\n' + local_features + '[dev-dependencies]\n'
-              f'rustok-test-utils = {{ path = {json.dumps(str(root / "crates/utils/rustok-test-utils"))}{feature} }}\n'
+              f'rustok-test-utils = {{ {dependency("crates/utils/rustok-test-utils")}{feature} }}\n'
               + extra + '[patch.crates-io]\n'
-              + "".join(f'{name} = {{ path = {json.dumps(str(root / patches[name]["path"]))} }}\n'
+              + "".join(f'{name} = {{ {dependency(patches[name]["path"])} }}\n'
                         for name in ("fluent-bundle", "fluent-syntax"))
           )
           PY
           # A new package must resolve once, using the copied SDK lock. Do not
           # require a warm registry index; verify the resolved lock before testing.
           host="$(rustc -vV | sed -n 's/^host: //p')"
-          cargo metadata --filter-platform "$host" --format-version 1 --manifest-path "$fixture/Cargo.toml" "${feature_flags[@]}" > "$fixture/metadata.json"
+          consumer_cargo() {
+            (cd "$fixture" && CARGO_NET_GIT_FETCH_WITH_CLI=true CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target" cargo "$@")
+          }
+          consumer_cargo metadata --filter-platform "$host" --format-version 1 "${feature_flags[@]}" > "$fixture/metadata.json"
           # Reject every new registry version or local owner implementation.
           python3 - "$fixture" "$profile" <<'PY'
+          import os
           import pathlib
           import sys
           import tomllib
@@ -322,17 +356,43 @@ jobs:
           fixture = pathlib.Path(sys.argv[1])
           profile = sys.argv[2]
           translation = profile == "translation"
+          git_profile = profile == "git-minimal"
+          remote = f'{os.environ["GITHUB_SERVER_URL"]}/{os.environ["GITHUB_REPOSITORY"]}.git'
+          revision = os.environ["GITHUB_SHA"]
+          git_source = f"git+{remote}?rev={revision}#{revision}"
           fallback = profile == "fallback"
           core_fallback = fallback or profile == "mixed-core"
           def entries(path):
               return tomllib.loads(path.read_text())["package"]
-          allowed = {(p["name"], p["version"], p.get("source")) for p in entries(root / "Cargo.lock")}
+          allowed = {(p["name"], p["version"], p.get("source", git_source if git_profile else None))
+                     for p in entries(root / "Cargo.lock")}
           consumer = entries(fixture / "Cargo.lock")
           assert all((p["name"], p["version"], p.get("source")) in allowed or p["name"] == "independent-observatory-fixture" for p in consumer)
           import json
           graph = json.loads((fixture / "metadata.json").read_text())
           names = {package["name"] for package in graph["packages"]}
           assert ("rustok-translation-targets" in names) == translation, names
+          if git_profile:
+              # A detached manifest must actually use the remote revision, not
+              # silently resolve local paths or unpatched registry locale crates.
+              sdk_packages = {"rustok-test-utils", "rustok-core", "rustok-events",
+                              "rustok-api", "fluent-bundle", "fluent-syntax"}
+              for name in sdk_packages:
+                  selected = [p for p in graph["packages"] if p["name"] == name]
+                  assert len(selected) == 1 and selected[0]["source"] == git_source, name
+              utility = next(p for p in graph["packages"] if p["name"] == "rustok-test-utils")
+              sdk_root = pathlib.Path(utility["manifest_path"]).parents[3]
+              assert sdk_root != root and not sdk_root.is_relative_to(fixture), sdk_root
+              for p in graph["packages"]:
+                  if p["name"] == "independent-observatory-fixture":
+                      assert p["source"] is None and pathlib.Path(p["manifest_path"]) == fixture / "Cargo.toml"
+                  elif p["source"] == git_source:
+                      assert pathlib.Path(p["manifest_path"]).is_relative_to(sdk_root), p["name"]
+                  else:
+                      assert p["source"] and p["source"].startswith("registry+"), p["name"]
+              print(f"Git consumer resolved all SDK contracts and both locale patches at {revision}.")
+          else:
+              sdk_root = root
           nodes = {node["id"]: node for node in graph["resolve"]["nodes"]}
           packages = {package["id"]: package["name"] for package in graph["packages"]}
           for package in graph["packages"]:
@@ -358,7 +418,7 @@ jobs:
           for package in graph["packages"]:
               path = pathlib.Path(package["manifest_path"])
               try:
-                  parts = path.relative_to(root).parts
+                  parts = path.relative_to(sdk_root).parts
               except ValueError:
                   continue
               if parts[:2] == ("crates", "modules"):
@@ -367,38 +427,40 @@ jobs:
           print("Independent manifest uses only the locked SDK foundation and public ports.")
           PY
           if test "$profile" = translation; then
-            CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target" cargo test --locked --manifest-path "$fixture/Cargo.toml" --test translation_contract | tee "$RUNNER_TEMP/independent-translation.log"
+            consumer_cargo test --locked --test translation_contract | tee "$RUNNER_TEMP/independent-translation.log"
             grep -Eq '^test result: ok\. 13 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/independent-translation.log"
           elif test "$profile" = fallback; then
-            CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target" cargo test --locked --manifest-path "$fixture/Cargo.toml" "${feature_flags[@]}" --test events mock_transactional_fallback_matches_requested_feature -- --exact | tee "$RUNNER_TEMP/independent-fallback.log"
+            consumer_cargo test --locked "${feature_flags[@]}" --test events mock_transactional_fallback_matches_requested_feature -- --exact | tee "$RUNNER_TEMP/independent-fallback.log"
             grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/independent-fallback.log"
-            CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target" cargo test --locked --manifest-path "$fixture/Cargo.toml" "${feature_flags[@]}" --test events malformed_envelopes_cannot_be_recorded_as_accepted -- --exact | tee "$RUNNER_TEMP/independent-fallback-schema.log"
+            consumer_cargo test --locked "${feature_flags[@]}" --test events malformed_envelopes_cannot_be_recorded_as_accepted -- --exact | tee "$RUNNER_TEMP/independent-fallback-schema.log"
             grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/independent-fallback-schema.log"
-            CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target" cargo test --locked --manifest-path "$fixture/Cargo.toml" "${feature_flags[@]}" --test events strict_fixture_rejects_transaction_fallback_even_when_enabled -- --exact | tee "$RUNNER_TEMP/independent-strict-with-fallback.log"
+            consumer_cargo test --locked "${feature_flags[@]}" --test events strict_fixture_rejects_transaction_fallback_even_when_enabled -- --exact | tee "$RUNNER_TEMP/independent-strict-with-fallback.log"
             grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/independent-strict-with-fallback.log"
           elif test "$profile" = axum || test "$profile" = jwt || test "$profile" = mixed-core; then
             expected=1
             if test "$profile" = axum; then expected=3; fi
             if test "$profile" = jwt; then expected=2; fi
-            CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target" cargo test --locked --manifest-path "$fixture/Cargo.toml" --test "$target" | tee "$RUNNER_TEMP/independent-$profile.log"
+            consumer_cargo test --locked --test "$target" | tee "$RUNNER_TEMP/independent-$profile.log"
             grep -Eq "^test result: ok\. $expected passed; 0 failed; 0 ignored;" "$RUNNER_TEMP/independent-$profile.log"
             if test "$profile" = jwt; then
               grep -F 'test independent_consumer_rejects_public_signing_malformed_key_and_tampered_algorithm ... ok' "$RUNNER_TEMP/independent-$profile.log"
             fi
           else
-            CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target" cargo test --locked --manifest-path "$fixture/Cargo.toml" --test events mock_transactional_fallback_matches_requested_feature -- --exact | tee "$RUNNER_TEMP/independent-default-events.log"
-            grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/independent-default-events.log"
-            CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target" cargo test --locked --manifest-path "$fixture/Cargo.toml" --test events public_event_recorder_debug_redacts_payloads_and_identities -- --exact | tee "$RUNNER_TEMP/independent-event-debug.log"
-            grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/independent-event-debug.log"
-            CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target" cargo test --locked --manifest-path "$fixture/Cargo.toml" --test events dispatch_fence_rejection_and_cancellation_leave_no_record -- --exact | tee "$RUNNER_TEMP/independent-event-fence.log"
-            grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/independent-event-fence.log"
-            CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target" cargo test --locked --manifest-path "$fixture/Cargo.toml" --test events malformed_envelopes_cannot_be_recorded_as_accepted -- --exact | tee "$RUNNER_TEMP/independent-event-schema.log"
-            grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/independent-event-schema.log"
-            CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target" cargo test --locked --manifest-path "$fixture/Cargo.toml" --test events strict_fixture_rejects_transaction_fallback_even_when_enabled -- --exact | tee "$RUNNER_TEMP/independent-strict-default.log"
-            grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/independent-strict-default.log"
-            CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target" cargo test --locked --manifest-path "$fixture/Cargo.toml" --test independent_consumer -- --exact independent_consumer_supplies_its_own_schema_requests_and_expectations | tee "$RUNNER_TEMP/independent-consumer.log"
-            grep -F 'test independent_consumer_supplies_its_own_schema_requests_and_expectations ... ok' "$RUNNER_TEMP/independent-consumer.log"
-            grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/independent-consumer.log"
+            label=independent
+            if test "$profile" = git-minimal; then label=git-consumer; fi
+            consumer_cargo test --locked --test events mock_transactional_fallback_matches_requested_feature -- --exact | tee "$RUNNER_TEMP/$label-default-events.log"
+            grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/$label-default-events.log"
+            consumer_cargo test --locked --test events public_event_recorder_debug_redacts_payloads_and_identities -- --exact | tee "$RUNNER_TEMP/$label-event-debug.log"
+            grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/$label-event-debug.log"
+            consumer_cargo test --locked --test events dispatch_fence_rejection_and_cancellation_leave_no_record -- --exact | tee "$RUNNER_TEMP/$label-event-fence.log"
+            grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/$label-event-fence.log"
+            consumer_cargo test --locked --test events malformed_envelopes_cannot_be_recorded_as_accepted -- --exact | tee "$RUNNER_TEMP/$label-event-schema.log"
+            grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/$label-event-schema.log"
+            consumer_cargo test --locked --test events strict_fixture_rejects_transaction_fallback_even_when_enabled -- --exact | tee "$RUNNER_TEMP/$label-strict-default.log"
+            grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/$label-strict-default.log"
+            consumer_cargo test --locked --test independent_consumer -- --exact independent_consumer_supplies_its_own_schema_requests_and_expectations | tee "$RUNNER_TEMP/$label-consumer.log"
+            grep -F 'test independent_consumer_supplies_its_own_schema_requests_and_expectations ... ok' "$RUNNER_TEMP/$label-consumer.log"
+            grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/$label-consumer.log"
           fi
           done
       - name: Default and explicit mock fallback contracts

@@ -312,6 +312,13 @@ PostgreSQL and direct-child suites exercise the real disposable server
 and process lifecycle; see the precise revisions in the plan. These are
 scoped results, not a claim of a workspace-wide defect-free state.
 
+A pinned Git-source consumer must resolve the utility and any direct public
+RusToK contracts from the same revision; the consumer-root Fluent patches use
+that revision as well. See the [consumer manifest recipes](README.md#independent-module-usage).
+Registry packaging remains blocked by the path-only SDK dependencies. A Git
+resolution is not evidence of published crates or unrestricted compatibility
+with newer registry dependencies.
+
 ## Minimum Contract Set
 
 ### Input DTOs/Commands

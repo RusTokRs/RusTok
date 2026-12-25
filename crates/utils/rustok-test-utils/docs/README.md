@@ -7,6 +7,13 @@ behavior, depend on a concrete module implementation, or assume its schema.
 Consumers own their domain fixtures and migrations. The generic helper
 accepts those through public interfaces.
 
+See the [independent Cargo setup](../README.md#independent-module-usage)
+for pinned Git and local path recipes. Use one Git revision for the utility,
+any direct SDK contract dependencies, and both consumer-root locale patches.
+The independent test graph must not depend on a stock module implementation
+or on the platform checkout being adjacent to the consumer. Registry
+publication requires separate foundation packaging work.
+
 Use it from test/dev dependencies for database, event/outbox, tenancy/RBAC, and
 common fixture setup. The active migration and contract work is recorded in the
 [implementation plan](./implementation-plan.md). The [HTTP and GraphQL test interface](./implementation-plan.md#mounted-consumer-tests)

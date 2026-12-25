@@ -2349,6 +2349,41 @@ private-key copy handling and owner-specific validation and persistence
 remain caller responsibilities.
 
 
+## Follow-up: pinned Git-source consumer (2026-12-25)
+
+The original 105-item implementation and behavioral review remains complete.
+The separate distribution follow-up verifies use without an adjacent checkout
+or a consumer path dependency. Publication to a package registry is deliberately
+out of scope.
+
+- [x] Resolve an independent manifest from the public Git repository at one full
+  revision, using the same source for the two foundation locale patches; preserve
+  locked registry versions and reject local package substitutions.
+- [x] Document one-revision Git and path usage, the consumer-root patch
+  requirement, and concrete registry packaging blockers.
+- [ ] Execute the Git-only external consumer profile through the targeted public
+  boundary GitHub Actions workflow, confirm the resolved source identities,
+  owner-neutral package graph and all six exact runtime test invocations, and
+  record the tested revision and result.
+
+Local metadata resolved at `6bfbf550d36dcdf21e5e5d9b4eec353f75e6d93e` from a
+fresh Git dependency checkout outside the SDK workspace, including patched
+`fluent-bundle` and `fluent-syntax` and the SDK foundation. After refreshing
+main, the final workflow's manifest generator and graph checks also passed
+against `c5bc21e86f4056da229c8b696c2f178c350ce8c2`, followed by locked
+metadata resolution. The copied SDK lock
+is only a reproducible version seed: its path identities are translated to
+the one Git source and the independently resolved consumer lock is checked
+before tests. The new CI profile repeats the existing private-schema,
+typed request, response and strict event evidence with direct Core and Events
+contracts from the same Git revision. No Rust test execution is inferred
+from metadata. Local `cargo package --offline --no-verify -p rustok-test-utils`
+rejected the manifest because `rustok-api` has no version requirement. The
+other three direct foundation paths likewise omit versions. Enabling registry
+publication requires a coordinated foundation release and compatible locale
+distribution; neither version-only manifest edits nor a publish command are
+part of this follow-up.
+
 ## Verification
 
 Run focused Rust checks through GitHub Actions at the exact tested checkout;
@@ -2366,7 +2401,7 @@ corresponding check open.
 | Digital Keys | `cargo test --locked -p rustok-digital-key --lib bridge_router_bounds_receipt_and_delivery_to_the_authenticated_oauth_client` plus the new replay cases |
 | PostgreSQL fixture | `cargo test --locked -p rustok-test-utils --test postgres_fixture -- --ignored` and the serial `--test postgres_acquisition -- --ignored --test-threads=1` on an explicitly disposable job-local server only. |
 | Child process fixture | `cargo test --locked -p rustok-test-utils --lib postgres_fixture::child::tests::` in the targeted child-output workflow. |
-| Public adapter profile | Use `test-utils-public-boundary.yml` for separately resolved consumers and exact default/opt-in Translation, RSA and Axum targets. |
+| Public adapter profile | Use `test-utils-public-boundary.yml` for separately resolved path and pinned Git consumers and exact default/opt-in Translation, RSA and Axum targets. |
 | Transaction evidence | `cargo test --locked -p rustok-outbox --test transactional_events_integration_test` in a separate invocation. Confirm the rejection case actually runs: `cargo test --locked -p rustok-outbox --no-default-features --test transactional_events_integration_test test_transactional_publish_rejects_non_transactional_transport -- --exact`. |
 
 Use `cargo metadata --locked --no-deps --format-version 1` to check every
