@@ -5953,6 +5953,33 @@ workspace Rust Formatting failed while scoped Doctor formatting passed.
 No full package/workspace tests, Clippy, local build or external
 analyzer was manually initiated.
 
+### D09: reuse source readers for working manifest lookup — 2026-12-25
+
+Input main `f9457bcae4e2cef58be30b4c7ff83bd24817f58b`.
+Working Cargo.toml lookups formerly constructed a temporary Target
+and SourceReader and joined the same path for regular-file admission
+and reading. Use the existing SourceReader across each manifest
+inventory pass and its joined path for both operations. Share UTF-8
+decoding with other bounded source reads. Preserve missing/nonregular
+manifest behavior, symlink handling, input limits, error context,
+manifest identity and lazy Git snapshot reading. No measured RSS
+or throughput improvement is claimed.
+
+**Verification:** [Doctor Focused Tests run 51819397903](https://github.com/RusTokRs/RusTok/actions/runs/51819397903)
+(job 160202554607) on `30ef02fb880a315511e46a634d44167167d95f4c`
+passed Doctor formatting and exactly three tests with zero failures:
+`discovery::tests::working_manifest_reader_reuses_paths_and_preserves_admission`,
+`deep_working_manifest_lookup_does_not_copy_missing_ancestor_paths`,
+and `crate_selection_uses_package_names_and_rejects_non_packages`.
+The real-file control checks reused path storage, missing and directory
+paths, Unix symlink absence, invalid UTF-8 and no working-file Git batch.
+Existing deep ancestor and crate selection controls pass. Test commands
+took about 26 seconds including compilation. Repository Ruleset Contract
+passed; automatic workspace Rust Formatting failed while scoped Doctor
+formatting passed. Concurrent owner changes were retained. No full
+package/workspace tests, Clippy, local build or external analyzer
+was manually initiated.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.
