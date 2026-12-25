@@ -1285,11 +1285,25 @@ publication of the SDK packages is separate from Git-dependency consumption.
   Auth and require its real document builder to admit both generations.
 - [x] Update live API/README contracts, verify all repository call sites
   are cut over, and add scoped public/owner CI checks.
-- [ ] Record exact public key-material, Auth fixture and existing focused
+- [x] Record exact public key-material, Auth fixture and existing focused
   authentication contracts from GitHub Actions. Host runtime and heavyweight
   native integration suites are separate admission evidence; the shared
   owner test source is compiled by the Auth fixture, and host test paths are
   checked statically.
+
+Exact [key-material run 51746052809](https://github.com/RusTokRs/RusTok/actions/runs/51746052809)
+on `32a07b1ab70423ed306636ee4d2166d4fcb91463` succeeded: six
+separately filtered Rust invocations (two generic RSA cases, Auth-owned
+fixture, complete document round-trip/reuse rejection, retirement/rotation,
+independent purpose ring), each 1 passed, 0 failed, 0 ignored. Exact SHA,
+formatting, dependency boundary and owner test import path checks, and
+reusable RSA Clippy passed. The separate [public boundary run 51746052785](https://github.com/RusTokRs/RusTok/actions/runs/51746052785)
+on the same commit independently repeated all 88 Rust cases (61 strict,
+one independent Cargo consumer, one default and one explicit opt-in,
+24 doctests), six architecture guard regressions, locked dependency
+closure, formatting and all-feature library Clippy without failures.
+Host runtime/native integration was not executed; only its test-source
+import paths were verified.
 
 Base `b25dcb70a5e150a3949b574a404d911a96437b3c`: pinned rustfmt,
 locked metadata, dependency guard, owner test-import path checks, no shared
