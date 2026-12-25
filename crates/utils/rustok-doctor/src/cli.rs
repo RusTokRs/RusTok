@@ -498,7 +498,7 @@ fn load_dev_only_crates_by_manifest<'a>(
                         .get(&path)
                         .map(|manifest| reader.read(manifest))
                         .transpose()?,
-                    None => discovery::read_manifest(root, &path)?,
+                    None => reader.read_working_manifest(&path)?,
                 };
                 if let Some(content) = content {
                     let dev_only = parse_dev_only_crates(&content)

@@ -597,7 +597,7 @@ fn changed_manifest_dirs(
     let mut reader = SourceReader::new(root);
     let mut changed = BTreeSet::new();
     for path in manifests {
-        let current = read_manifest(root, &path)?;
+        let current = reader.read_working_manifest(&path)?;
         let dev_only = |manifest: &str| {
             parse_dev_only_crates(manifest).map_err(|error| format!("{}: {error}", path.display()))
         };
@@ -634,18 +634,6 @@ fn manifest_context(
         return Ok(None);
     };
     Ok(parse_dev_only_crates(text).ok())
-}
-
-pub(crate) fn read_manifest(root: &Path, path: &Path) -> Result<Option<String>, String> {
-    if !is_working_file(root, path)? {
-        return Ok(None);
-    }
-    SourceReader::new(root)
-        .read(&Target {
-            path: path.to_path_buf(),
-            blob: None,
-        })
-        .map(Some)
 }
 
 fn baseline_tree_paths<'a>(sources: impl Iterator<Item = &'a Path>) -> Option<BTreeSet<PathBuf>> {
@@ -794,7 +782,10 @@ fn is_rust_file(path: &Path) -> bool {
 }
 
 fn is_working_file(root: &Path, path: &Path) -> Result<bool, String> {
-    let file = root.join(path);
+    is_working_file_at(&root.join(path))
+}
+
+fn is_working_file_at(file: &Path) -> Result<bool, String> {
     match file.symlink_metadata() {
         Ok(metadata) => Ok(metadata.is_file()),
         // An old tree path may now sit below a regular file that replaced
@@ -1126,6 +1117,7 @@ pub(crate) fn crates(root: &Path, names: &str) -> Result<Vec<PathBuf>, String> {
         mut budget,
     } = workspace_packages(root)?;
     // Standalone packages can be excluded from the root Cargo workspace.
+    let mut reader = SourceReader::new(root);
     for base in [
         "crates/modules",
         "crates/libs",
@@ -1153,7 +1145,7 @@ pub(crate) fn crates(root: &Path, names: &str) -> Result<Vec<PathBuf>, String> {
                 continue;
             }
             let manifest = path.join("Cargo.toml");
-            if let Some(content) = read_manifest(root, &manifest)? {
+            if let Some(content) = reader.read_working_manifest(&manifest)? {
                 let document: toml::Table = toml::from_str(&content)
                     .map_err(|error| format!("{}: {error}", manifest.display()))?;
                 if let Some(name) = document
@@ -1312,6 +1304,18 @@ pub(crate) fn join_path_in<'a>(scratch: &'a mut PathBuf, root: &Path, file: &Pat
     scratch.as_path()
 }
 
+fn decode_bounded_text(
+    path: &Path,
+    bytes: Admission<Vec<u8>>,
+) -> Result<Admission<String>, String> {
+    match bytes {
+        Admission::Admitted(bytes) => String::from_utf8(bytes)
+            .map(Admission::Admitted)
+            .map_err(|error| format!("{}: {error}", path.display())),
+        Admission::Skipped(reason) => Ok(Admission::Skipped(reason)),
+    }
+}
+
 /// One lazy batch per reader. Working-tree reads never start Git.
 pub(crate) struct SourceReader<'a> {
     root: &'a Path,
@@ -1352,11 +1356,23 @@ impl<'a> SourceReader<'a> {
         target: &Target,
         limit: u64,
     ) -> Result<Admission<String>, String> {
-        match self.read_bounded_bytes(target, limit)? {
-            Admission::Admitted(bytes) => String::from_utf8(bytes)
-                .map(Admission::Admitted)
-                .map_err(|error| format!("{}: {error}", target.path.display())),
-            Admission::Skipped(reason) => Ok(Admission::Skipped(reason)),
+        let bytes = self.read_bounded_bytes(target, limit)?;
+        decode_bounded_text(&target.path, bytes)
+    }
+
+    // Manifest lookup treats a missing or nonregular final path as absent.
+    // Reuse the reader's joined path for both admission and reading instead
+    // of constructing a temporary Target or a second reader.
+    pub(crate) fn read_working_manifest(&mut self, path: &Path) -> Result<Option<String>, String> {
+        let file = join_path_in(&mut self.working_path, self.root, path);
+        if !is_working_file_at(file)? {
+            return Ok(None);
+        }
+        let bytes = read_working_bounded(file, MAX_MANIFEST_BYTES)
+            .map_err(|error| format!("{}: working-tree read: {error}", path.display()))?;
+        match decode_bounded_text(path, bytes)? {
+            Admission::Admitted(text) => Ok(Some(text)),
+            Admission::Skipped(reason) => Err(format!("{}: {reason}", path.display())),
         }
     }
 
@@ -1646,6 +1662,46 @@ mod tests {
         };
         assert!(bytes.is_empty());
         assert_eq!(bytes.capacity(), 0);
+    }
+
+    #[test]
+    fn working_manifest_reader_reuses_paths_and_preserves_admission() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir(root.join("nested")).unwrap();
+        let first = Path::new("nested/Cargo.toml");
+        let second = Path::new("Cargo.toml");
+        let content = "[package]\nname = \"example\"\n";
+        fs::write(root.join(first), content).unwrap();
+        fs::write(root.join(second), content).unwrap();
+        let mut reader = SourceReader::new(root);
+        let text = reader.read_working_manifest(first).unwrap();
+        assert_eq!(text.as_deref(), Some(content));
+        let pointer = reader.working_path.as_os_str().as_encoded_bytes().as_ptr();
+        let text = reader.read_working_manifest(second).unwrap();
+        assert_eq!(text.as_deref(), Some(content));
+        assert_eq!(
+            reader.working_path.as_os_str().as_encoded_bytes().as_ptr(),
+            pointer
+        );
+
+        fs::remove_file(root.join(second)).unwrap();
+        assert!(reader.read_working_manifest(second).unwrap().is_none());
+        fs::create_dir(root.join(second)).unwrap();
+        assert!(reader.read_working_manifest(second).unwrap().is_none());
+        fs::remove_dir(root.join(second)).unwrap();
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(first, root.join(second)).unwrap();
+            assert!(reader.read_working_manifest(second).unwrap().is_none());
+            fs::remove_file(root.join(second)).unwrap();
+        }
+        fs::write(root.join(second), [0xff]).unwrap();
+        let error = reader.read_working_manifest(second).unwrap_err();
+        assert!(error.starts_with("Cargo.toml:"));
+        assert!(error.contains("utf-8"));
+        assert!(reader.batch.is_none());
+        reader.finish().unwrap();
     }
 
     #[test]
