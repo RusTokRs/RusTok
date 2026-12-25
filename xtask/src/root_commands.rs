@@ -82,6 +82,8 @@ pub(crate) fn generate_registry() -> Result<()> {
 /// The hosts and registry document the union of shipped packages. This view
 /// cannot be used for feature selection, dependency closure or tenant defaults.
 fn workspace_package_inventory(manifest_path: &Path, stock: &Manifest) -> Result<Manifest> {
+    rustok_manifest::validate_modules_manifest(stock)?;
+    validate_project_package_dependencies(manifest_path, stock)?;
     let mut inventory = Manifest {
         schema: stock.schema,
         app: stock.app.clone(),
@@ -97,9 +99,12 @@ fn workspace_package_inventory(manifest_path: &Path, stock: &Manifest) -> Result
         "modules.runtime-local.toml",
         "modules.toml.example",
     ] {
-        let composition = load_manifest_from(&manifest_path.with_file_name(profile))?;
+        let profile_path = manifest_path.with_file_name(profile);
+        let composition = load_manifest_from(&profile_path)?;
         rustok_manifest::validate_modules_manifest(&composition)
             .with_context(|| format!("Invalid module composition in {profile}"))?;
+        validate_project_package_dependencies(&profile_path, &composition)
+            .with_context(|| format!("Invalid package dependencies in {profile}"))?;
         for (slug, spec) in composition.modules {
             if let Some(other) = inventory.modules.get(&slug) {
                 anyhow::ensure!(

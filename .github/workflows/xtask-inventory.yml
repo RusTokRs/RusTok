@@ -6,6 +6,7 @@ on:
     paths:
       - '.github/workflows/xtask-inventory.yml'
       - 'xtask/src/root_commands.rs'
+      - 'xtask/src/module_semantics.rs'
       - 'xtask/src/ui_inventory_contracts.rs'
       - 'xtask/src/docs_registry_contracts.rs'
   workflow_dispatch:
@@ -34,10 +35,8 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
           key: xtask-inventory
-      - name: Record revision and check xtask formatting
-        run: |
-          git rev-parse HEAD
-          cargo fmt -p xtask -- --check
+      - name: Record revision
+        run: git rev-parse HEAD
       - name: Verify exact inventory regressions
         shell: bash
         run: |
@@ -45,8 +44,14 @@ jobs:
           for test_name in \
             root_commands::inventory_tests::workspace_inventory_keeps_dedicated_packages_out_of_stock_selection \
             root_commands::inventory_tests::shipped_inventory_matches_host_ui_and_central_registry \
+            module_semantics::tests::digital_case_project_dependencies_reject_edge_and_version_drift \
             tests::contracts::validate_host_ui_inventory_contract_rejects_orphan_module_ui_dependency
           do
             cargo test --locked -p xtask --bin xtask "$test_name" -- --exact | tee "$RUNNER_TEMP/xtask-inventory.log"
             grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/xtask-inventory.log"
           done
+      - name: Verify stock manifest
+        run: cargo run --locked -p xtask -- validate-manifest
+      - name: Check xtask formatting
+        if: always()
+        run: cargo fmt -p xtask -- --check

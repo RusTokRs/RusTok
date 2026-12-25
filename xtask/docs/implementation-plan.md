@@ -52,7 +52,7 @@ Local observations on 2026-12-23 using `target/debug/xtask` on the
 `c6a85ef09b` checkout. The Blog dry run listed five commands. It did
 not execute them. Resolve two failures before relying on these checks.
 
-- [ ] `module test accounting --dry-run` reported `Accounting` as the slug.
+- [x] `module test accounting --dry-run` reported `Accounting` as the slug.
   The [owner](../../crates/modules/rustok-accounting/src/module.rs)
   returns [a constant](../../crates/modules/rustok-accounting/src/migrations/mod.rs)
   with value `accounting`. The [source reader](../src/runtime_parsing_helpers.rs)
@@ -63,8 +63,10 @@ not execute them. Resolve two failures before relying on these checks.
   crate-root and child-module string constants; unresolved expressions
   cannot read another method. [Focused metadata CI](../../../.github/workflows/xtask-runtime-metadata.yml)
   covers Accounting, literal escaping and mismatch/refusal controls, then
-  exercises the Accounting and Blog dry runs. Verification is pending.
-- [ ] `validate-manifest` rejected `rustok-marketplace-listing-admin`.
+  exercises the Accounting and Blog dry runs. [Run 51821682845](https://github.com/RusTokRs/RusTok/actions/runs/51821682845)
+  on `5c6566af52bad34e1df04baa82c369b7d34b9859` passed all five exact
+  regressions, both dry runs and scoped xtask formatting.
+- [x] `validate-manifest` rejected `rustok-marketplace-listing-admin`.
   The [UI declaration](../../crates/modules/rustok-marketplace-listing/rustok-module.toml)
   exists in a package selected by [Marketplace](../../modules.marketplace.toml).
   Reconcile the [package inventory](../src/root_commands.rs) with shipped
@@ -76,8 +78,8 @@ not execute them. Resolve two failures before relying on these checks.
   Digital Case, conflicts, and the existing undeclared-UI control.
   [Run 51820862626](https://github.com/RusTokRs/RusTok/actions/runs/51820862626)
   on `0b3305a571c090b761e1dc4a5b8756f847017248` passed all three exact
-  regressions and scoped xtask formatting. The CLI validation is still
-  pending; this does not establish build or runtime acceptance.
+  regressions and scoped xtask formatting. The same metadata CI also passed
+  `validate-manifest`. This does not establish build or runtime acceptance.
 - [ ] Exercise [module semantics](../src/module_semantics.rs) with each
   checked-in project manifest. [Manifest loading](../src/manifest_io.rs)
   defaults to stock. The inventory also reads browser-smoke, Digital Case,
@@ -85,7 +87,12 @@ not execute them. Resolve two failures before relying on these checks.
   ignored local overrides only when supplied explicitly.
   Compare each project's required edges to its own packages before merging
   facts. Cover a missing DigiSeller prerequisite, a spurious dependency and
-  a version mismatch. See the [profile results](../../docs/modules/module-presets-plan.md#module-interaction-review).
+  a version mismatch. Each tracked profile now validates the selected local
+  package identity, semantics, mandatory edges and declared provider versions
+  before contributing to the package inventory. The new exact Digital Case
+  regression covers missing providers, missing/spurious edges and version
+  mismatch; [focused CI](../../../.github/workflows/xtask-inventory.yml) is
+  pending. See the [profile results](../../docs/modules/module-presets-plan.md#module-interaction-review).
 
 ### Extend the planner
 
