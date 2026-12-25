@@ -18,7 +18,7 @@ rustdoc-args = ["--cfg", "docsrs"]
 [dependencies]
 rustok-workflow-ports.workspace = true
 rustok-api = { workspace = true, features = ["server"] }
-rustok-tenant.workspace = true
+rustok-tenant-ports.workspace = true
 rustok-web.workspace = true
 async-graphql.workspace = true
 axum.workspace = true

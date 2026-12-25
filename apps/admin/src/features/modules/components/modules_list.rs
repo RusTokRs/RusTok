@@ -109,7 +109,7 @@ fn format_registry_last_success(unix_ms: Option<u64>) -> String {
 }
 
 fn pretty_json(value: &str) -> String {
-    serde_json::from_str::<serde_json::Value>(value)
+    rustok_settings::parse_settings_json(value)
         .ok()
         .and_then(|json| serde_json::to_string_pretty(&json).ok())
         .unwrap_or_else(|| value.to_string())
@@ -118,7 +118,7 @@ fn pretty_json(value: &str) -> String {
 fn parse_settings_object(
     value: &str,
 ) -> Result<serde_json::Map<String, serde_json::Value>, String> {
-    match serde_json::from_str::<serde_json::Value>(value) {
+    match rustok_settings::parse_settings_json(value) {
         Ok(serde_json::Value::Object(object)) => Ok(object),
         _ => Err("The stored module settings snapshot is not a valid JSON object. Refresh or repair it before editing.".to_string()),
     }
@@ -138,15 +138,7 @@ fn setting_field_draft_value(
             .and_then(serde_json::Value::as_str)
             .unwrap_or_default()
             .to_string(),
-        "integer" => value
-            .and_then(|value| {
-                value
-                    .as_i64()
-                    .map(|number| number.to_string())
-                    .or_else(|| value.as_u64().map(|number| number.to_string()))
-            })
-            .unwrap_or_default(),
-        "number" => value
+        "integer" | "number" => value
             .and_then(serde_json::Value::as_number)
             .map(ToString::to_string)
             .unwrap_or_default(),
@@ -195,16 +187,7 @@ fn validate_settings_snapshot(
         let Some(value) = object.get(&field.key) else {
             continue;
         };
-        let representable = match field.value_type.as_str() {
-            "string" => value.is_string(),
-            "integer" => value.is_i64() || value.is_u64(),
-            "number" => value.is_number(),
-            "boolean" => value.is_boolean(),
-            "object" => value.is_object(),
-            "array" => value.is_array(),
-            "json" | "any" => true,
-            _ => false,
-        };
+        let representable = rustok_settings::setting_value_matches_type(&field.value_type, value);
         if !representable || (!field.options.is_empty() && !field.options.contains(value)) {
             return Err(format!(
                 "Stored setting '{}' cannot be represented by its current form",
@@ -427,7 +410,7 @@ fn schema_settings_payload(
                     payload.remove(&field.key);
                     continue;
                 }
-                let parsed = serde_json::from_str::<serde_json::Value>(trimmed).map_err(|err| {
+                let parsed = rustok_settings::parse_settings_json(trimmed).map_err(|err| {
                     format!("{} must be valid JSON: {}", humanize_label(&field.key), err)
                 })?;
                 if !parsed.is_object() {
@@ -443,7 +426,7 @@ fn schema_settings_payload(
                     payload.remove(&field.key);
                     continue;
                 }
-                let parsed = serde_json::from_str::<serde_json::Value>(trimmed).map_err(|err| {
+                let parsed = rustok_settings::parse_settings_json(trimmed).map_err(|err| {
                     format!("{} must be valid JSON: {}", humanize_label(&field.key), err)
                 })?;
                 if !parsed.is_array() {
@@ -459,7 +442,7 @@ fn schema_settings_payload(
                     payload.remove(&field.key);
                     continue;
                 }
-                serde_json::from_str::<serde_json::Value>(trimmed).map_err(|err| {
+                rustok_settings::parse_settings_json(trimmed).map_err(|err| {
                     format!("{} must be valid JSON: {}", humanize_label(&field.key), err)
                 })?
             }
@@ -3399,6 +3382,42 @@ mod tests {
     }
 
     #[test]
+    fn settings_forms_preserve_integral_float_snapshots_and_reject_nested_overflow() {
+        let field = numeric_field("limit", "integer");
+        let source = tenant_settings(r#"{"limit":1.0,"other":18446744073709551615}"#);
+        let baseline =
+            validate_settings_snapshot(std::slice::from_ref(&field), Some(&source)).unwrap();
+        let initial = HashMap::from([(
+            "limit".into(),
+            setting_field_draft_value(&field, baseline.get("limit")),
+        )]);
+        assert_eq!(initial["limit"], "1.0");
+        let changed = HashMap::from([("limit".into(), "1e0".into())]);
+        let payload = schema_settings_payload(&[field], &changed, &initial, baseline).unwrap();
+        let parsed = parse_settings_object(&payload).unwrap();
+        assert!(parsed["limit"].is_f64());
+        assert_eq!(parsed["other"].as_u64(), Some(u64::MAX));
+        for raw in [
+            "-9223372036854775809",
+            "1.00000000000000001",
+            "9007199254740993.0",
+        ] {
+            assert!(parse_scalar_input_value(raw, "integer").is_none());
+            let nested = format!(r#"[{{"limit":{raw}}}]"#);
+            let draft = HashMap::from([("rules".into(), nested)]);
+            assert!(
+                schema_settings_payload(
+                    &[numeric_field("rules", "array")],
+                    &draft,
+                    &HashMap::new(),
+                    serde_json::Map::new()
+                )
+                .is_err()
+            );
+        }
+    }
+
+    #[test]
     fn settings_forms_preserve_large_integer_and_number_values() {
         let integer_field = numeric_field("integer", "integer");
         let number_field = numeric_field("number", "number");
@@ -3461,7 +3480,8 @@ mod tests {
             "[]",
             "{",
             "{\"limit\":\"3\"}",
-            "{\"limit\":1.0}",
+            "{\"limit\":1.5}",
+            "{\"limit\":-9223372036854775809}",
         ] {
             assert!(
                 validate_settings_snapshot(

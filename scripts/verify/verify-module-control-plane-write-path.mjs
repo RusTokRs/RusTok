@@ -2693,7 +2693,7 @@ try {
   const staticLifecycleContextFields =
     staticLifecycleWriter.match(/pub context: ModuleCommandContext,/g) ?? [];
   if (
-    staticLifecycleContextFields.length !== 3 ||
+    staticLifecycleContextFields.length !== 4 ||
     !staticLifecycleWriter.includes(
       "command.context.tenant_id != Some(command.tenant_id)",
     ) ||
@@ -2714,6 +2714,16 @@ try {
     fail(
       "static lifecycle toggle, recovery, and settings commands must use a tenant-matched ModuleCommandContext and retain its trace/correlation evidence in durable replay identity",
     );
+  }
+
+  if (
+    !staticLifecycleWriter.includes("pub struct NativeModuleGrantCommand") ||
+    !staticLifecycleWriter.includes("pub acting_tenant_id: Uuid,") ||
+    !staticLifecycleWriter.includes("idempotency::OwnerOperationScope::Tenant(tenant_id)") ||
+    !staticLifecycleWriter.includes("command.acting_tenant_id,\n                command.context.actor_id,") ||
+    !staticLifecycleWriter.includes("TenantModuleStateStore::persist_allowed(&tx,")
+  ) {
+    fail("native module assignment must bind the acting tenant and actor to a target-scoped Modules receipt");
   }
 
   if (

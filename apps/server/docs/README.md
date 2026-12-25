@@ -260,6 +260,11 @@ the same base classification. The resolver independently intersects the
 admitted credential-limited permission set with durable/scoped RBAC, checks
 the exact active tenant, and never widens the credential by a later grant.
 Native and GraphQL exact static settings reads share the same request ceiling.
+GraphQL module settings updates and both documents in reviewed CAS use
+`rustok_settings::parse_settings_json` before owner normalization and receipt
+admission. Out-of-range integer literals fail as bad input without exposing
+the submitted document. The receipt hash format is unchanged. An integral
+float that would change value on JSON readback uses the exact integer spelling.
 Platform operators, direct-session operations and transaction-bound owner
 checks still require their stronger authority. The reviewed settings CAS
 invalidates the local effective policy cache after success, including replay;

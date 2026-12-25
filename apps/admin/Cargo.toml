@@ -234,6 +234,7 @@ rustok-core = { workspace = true, optional = true }
 rustok-modules = { workspace = true, optional = true }
 rustok-rbac = { workspace = true, optional = true }
 rustok-search = { workspace = true, optional = true }
+rustok-settings.workspace = true
 rustok-storage = { workspace = true, optional = true }
 rustok-tenant = { workspace = true, optional = true }
 rustok-web = { workspace = true, optional = true }

@@ -33,7 +33,7 @@ use crate::services::{
 /// it, and the harness seeds no channel, which is the only Blog dependency that does.
 const TENANT_MODULES_DDL: &str = r#"
 CREATE TABLE IF NOT EXISTS tenant_modules (
-    tenant_id TEXT NOT NULL,
+    allowed BOOLEAN NOT NULL DEFAULT TRUE, tenant_id TEXT NOT NULL,
     module_slug TEXT NOT NULL,
     enabled INTEGER NOT NULL DEFAULT 1,
     settings TEXT NOT NULL DEFAULT '{}',

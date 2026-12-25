@@ -60,15 +60,12 @@ impl ModuleSettingsCasMutation {
             )
         })?;
 
-        let expected_settings = serde_json::from_str(&expected_settings).map_err(|error| {
-            <FieldError as GraphQLError>::bad_user_input(&format!(
-                "Invalid JSON in expected settings: {error}"
-            ))
-        })?;
-        let settings = serde_json::from_str(&settings).map_err(|error| {
-            <FieldError as GraphQLError>::bad_user_input(&format!(
-                "Invalid JSON in settings: {error}"
-            ))
+        let expected_settings =
+            rustok_settings::parse_settings_json(&expected_settings).map_err(|_| {
+                <FieldError as GraphQLError>::bad_user_input("Invalid JSON in expected settings")
+            })?;
+        let settings = rustok_settings::parse_settings_json(&settings).map_err(|_| {
+            <FieldError as GraphQLError>::bad_user_input("Invalid JSON in settings")
         })?;
         let registry = ctx.data::<ModuleRegistry>()?;
 

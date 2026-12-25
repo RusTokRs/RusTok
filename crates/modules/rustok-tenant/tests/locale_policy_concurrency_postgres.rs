@@ -591,7 +591,7 @@ async fn postgres_live_tenant_language_policy_preserves_channel_subsets() -> Tes
     let result = async {
         let db = &test_db.db_a;
         // Channel migrations require the historically installed OAuth and module tables.
-        db.execute_unprepared("CREATE TABLE oauth_apps (id UUID PRIMARY KEY, tenant_id UUID NOT NULL, name TEXT NOT NULL, slug TEXT NOT NULL, app_type TEXT NOT NULL DEFAULT 'machine', is_active BOOLEAN NOT NULL DEFAULT TRUE, revoked_at TIMESTAMPTZ, created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP, updated_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP, UNIQUE(tenant_id,id)); CREATE TABLE tenant_modules (tenant_id UUID NOT NULL, module_slug TEXT NOT NULL, settings JSONB NOT NULL DEFAULT '{}', enabled BOOLEAN DEFAULT TRUE);").await?;
+        db.execute_unprepared("CREATE TABLE oauth_apps (id UUID PRIMARY KEY, tenant_id UUID NOT NULL, name TEXT NOT NULL, slug TEXT NOT NULL, app_type TEXT NOT NULL DEFAULT 'machine', is_active BOOLEAN NOT NULL DEFAULT TRUE, revoked_at TIMESTAMPTZ, created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP, updated_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP, UNIQUE(tenant_id,id)); CREATE TABLE tenant_modules (allowed BOOLEAN NOT NULL DEFAULT TRUE, tenant_id UUID NOT NULL, module_slug TEXT NOT NULL, settings JSONB NOT NULL DEFAULT '{}', enabled BOOLEAN DEFAULT TRUE);").await?;
         for migration in rustok_channel::migrations::migrations() {
             migration.up(&SchemaManager::new(db)).await.map_err(|err| test_error(&format!("{}: {err}",migration.name())))?;
         }

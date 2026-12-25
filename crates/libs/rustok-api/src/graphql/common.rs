@@ -392,13 +392,13 @@ mod tests {
         let tenant_id = Uuid::new_v4();
         let db = Database::connect("sqlite::memory:").await.unwrap();
         db.execute_unprepared(
-            "CREATE TABLE tenant_modules (tenant_id TEXT, module_slug TEXT, enabled INTEGER)",
+            "CREATE TABLE tenant_modules (allowed BOOLEAN NOT NULL DEFAULT TRUE, tenant_id TEXT, module_slug TEXT, enabled INTEGER)",
         )
         .await
         .unwrap();
         db.execute_raw(Statement::from_sql_and_values(
             DbBackend::Sqlite,
-            "INSERT INTO tenant_modules VALUES (?1, 'forum', 1)",
+            "INSERT INTO tenant_modules (tenant_id, module_slug, enabled) VALUES (?1, 'forum', 1)",
             [tenant_id.to_string().into()],
         ))
         .await

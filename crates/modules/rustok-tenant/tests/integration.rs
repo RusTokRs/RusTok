@@ -43,7 +43,7 @@ async fn create_sqlite_test_tables(db: &DatabaseConnection) {
             updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
         )",
         "CREATE TABLE IF NOT EXISTS tenant_modules (
-            id TEXT PRIMARY KEY NOT NULL,
+            allowed BOOLEAN NOT NULL DEFAULT TRUE, id TEXT PRIMARY KEY NOT NULL,
             tenant_id TEXT NOT NULL,
             module_slug TEXT NOT NULL,
             enabled INTEGER DEFAULT 1,
@@ -83,6 +83,94 @@ async fn create_sqlite_test_tables(db: &DatabaseConnection) {
         .await
         .expect("failed to create tenant test table");
     }
+    rustok_tenant::migrations::migrations()
+        .into_iter()
+        .find(|migration| migration.name() == "m20261225_000010_root_tenant")
+        .unwrap()
+        .up(&SchemaManager::new(db))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn root_tenant_binding_is_permanent_and_protects_only_the_root() {
+    let db = setup_db().await;
+    rustok_tenant::migrations::migrations()
+        .into_iter()
+        .find(|migration| migration.name() == "m20261127_000015_preserve_tenant_uuid")
+        .unwrap()
+        .up(&SchemaManager::new(&db))
+        .await
+        .unwrap();
+    let service = TenantService::with_event_bus(
+        db.clone(),
+        TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone()))),
+    );
+    let root = service
+        .create_tenant(CreateTenantInput {
+            slug: "root-workspace".into(),
+            name: "Root".into(),
+            domain: None,
+        })
+        .await
+        .unwrap();
+    let other = service
+        .create_tenant(CreateTenantInput {
+            slug: "other".into(),
+            name: "Other".into(),
+            domain: None,
+        })
+        .await
+        .unwrap();
+    let transaction = db.begin().await.unwrap();
+    assert!(matches!(
+        service
+            .create_tenant_in_transaction(
+                &transaction,
+                CreateTenantInput {
+                    name: "Duplicate".into(),
+                    slug: root.slug.clone(),
+                    domain: None,
+                },
+            )
+            .await,
+        Err(TenantError::SlugAlreadyExists(slug)) if slug == root.slug
+    ));
+    TenantService::bind_root_tenant_in_transaction(&transaction, root.id)
+        .await
+        .unwrap();
+    TenantService::bind_root_tenant_in_transaction(&transaction, root.id)
+        .await
+        .unwrap();
+    transaction.commit().await.unwrap();
+    assert_eq!(
+        TenantService::root_tenant_id(&db).await.unwrap(),
+        Some(root.id)
+    );
+    assert!(service.has_other_tenants(root.id).await.unwrap());
+
+    let transaction = db.begin().await.unwrap();
+    assert!(
+        TenantService::bind_root_tenant_in_transaction(&transaction, other.id)
+            .await
+            .is_err()
+    );
+    transaction.rollback().await.unwrap();
+    let pause = || UpdateTenantInput {
+        name: None,
+        domain: None,
+        is_active: Some(false),
+        settings: None,
+    };
+    assert!(service.update_tenant(root.id, pause()).await.is_err());
+    assert!(service.get_tenant(root.id).await.unwrap().is_active);
+    assert!(
+        !service
+            .update_tenant(other.id, pause())
+            .await
+            .unwrap()
+            .is_active
+    );
 }
 
 fn locale_port_context(tenant_id: uuid::Uuid, idempotency_key: Option<&str>) -> PortContext {

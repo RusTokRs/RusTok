@@ -7,7 +7,7 @@ use std::marker::PhantomData;
 use rustok_core::ModuleRegistry;
 
 use crate::context::TenantContextExt;
-use crate::services::effective_module_policy::EffectiveModulePolicyService;
+use crate::services::effective_module_policy::ServerEffectiveModulePolicyReader;
 use crate::services::server_runtime_context::ServerRuntimeContext;
 
 pub trait ModuleSlug {
@@ -33,16 +33,17 @@ where
             StatusCode::INTERNAL_SERVER_ERROR,
             "Static module registry unavailable",
         ))?;
-        let cache = ctx.effective_policy_cache();
-        let is_enabled = EffectiveModulePolicyService::is_enabled_cached(
-            ctx.db(),
-            &registry,
-            tenant_id,
-            M::SLUG,
-            &cache,
-        )
-        .await
-        .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "Database error"))?;
+        let reader = ServerEffectiveModulePolicyReader::shared(ctx.db_clone(), registry);
+        let policy = reader.0.resolve(tenant_id).await.map_err(|_| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Module policy unavailable",
+            )
+        })?;
+        let is_enabled = policy
+            .decisions
+            .iter()
+            .any(|decision| decision.module_slug == M::SLUG && decision.enabled);
 
         if is_enabled {
             Ok(Self(PhantomData))

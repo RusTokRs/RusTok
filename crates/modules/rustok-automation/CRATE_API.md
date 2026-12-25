@@ -24,8 +24,10 @@ The runtime uses Workflow ScenarioFactory and StepProviders from
 
 ## Domain Collaborations
 
-The registered TenantReadFactory resolves active webhook destinations with
-a five-second deadline and no default-tenant fallback. Workflow verifies
+The registered portable `TenantReadFactory<C>` resolves active webhook
+destinations without linking the Tenant owner runtime. Automation passes and
+independently enforces a five-second lookup deadline, verifies the exact
+active tenant response, and never falls back to a default tenant. Workflow verifies
 the signature over the original bytes against its persisted secret and dispatches the selected plan.
 A missing Tenant or Workflow binding returns unavailable; repeated signature
 headers are refused. Condition comparisons require a value for eq/ne and

@@ -648,7 +648,7 @@ mod tests {
             .await
             .expect("Forum HTTP lifecycle evidence DB should connect");
         db.execute_unprepared(
-            "CREATE TABLE tenant_modules (             tenant_id TEXT NOT NULL,             module_slug TEXT NOT NULL,             enabled INTEGER NOT NULL,             settings TEXT NOT NULL DEFAULT '{}',             PRIMARY KEY (tenant_id, module_slug))",
+            "CREATE TABLE tenant_modules (             allowed BOOLEAN NOT NULL DEFAULT TRUE, tenant_id TEXT NOT NULL,             module_slug TEXT NOT NULL,             enabled INTEGER NOT NULL,             settings TEXT NOT NULL DEFAULT '{}',             PRIMARY KEY (tenant_id, module_slug))",
         )
         .await
         .expect("tenant module evidence table should exist");

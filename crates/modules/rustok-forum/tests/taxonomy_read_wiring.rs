@@ -100,13 +100,13 @@ async fn fixture_with_permissions(
         .unwrap();
     }
     db.execute_unprepared(
-        "CREATE TABLE tenant_modules (tenant_id TEXT, module_slug TEXT, enabled INTEGER)",
+        "CREATE TABLE tenant_modules (allowed BOOLEAN NOT NULL DEFAULT TRUE, tenant_id TEXT, module_slug TEXT, enabled INTEGER)",
     )
     .await
     .unwrap();
     db.execute_raw(Statement::from_sql_and_values(
         DatabaseBackend::Sqlite,
-        "INSERT INTO tenant_modules VALUES (?, 'forum', 1)",
+        "INSERT INTO tenant_modules (tenant_id, module_slug, enabled) VALUES (?, 'forum', 1)",
         [port.tenant.to_string().into()],
     ))
     .await

@@ -93,7 +93,10 @@
 - Public `*Error`/`*Result` types of the module define the failure contract and must not lose semantics when mapped to HTTP/GraphQL/CLI.
 - For validation/auth/conflict/not-found scenarios, a stable error-class must be maintained, used by tests and adapters.
 
-The installed Tenant module publishes `TenantReadFactory` through its runtime
-extensions. Consumers may resolve this factory from the host to bind the
-selected owner read projection, without constructing their own tenant service.
-Lookup requests still require the ordinary bounded read deadline.
+The installed Tenant module publishes the portable `TenantReadFactory<C>`
+through its runtime extensions. The native host supplies its concrete
+connection type (`DatabaseConnection`); the owner implementation stays in
+Tenant. Consumers may resolve this factory from the host to bind the selected
+owner read projection without depending on or constructing their own tenant
+service. Lookup requests still require the ordinary bounded read deadline;
+consumers also enforce their local wait budget.

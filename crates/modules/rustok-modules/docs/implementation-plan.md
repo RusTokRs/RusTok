@@ -15,12 +15,15 @@ requires acceptance before splitting the current [lifecycle aggregate](../../../
   a second registration or a pre-created assignment per tenant. Preserve
   pagination and consistent revisions. Return only permitted entries to
   customer administration.
-- [ ] Extend the existing tenant/module association through a Modules command
-  for the [Tenant workspace](../../rustok-tenant/docs/implementation-plan.md#tenant-workspace).
-  Define `allowed` independently of nullable `enabled`. Preserve the unique
-  tenant/slug key and inherited intent. Protect mandatory Core membership.
-  Inventory existing installations before choosing grant defaults. Require
-  explicit policy for new customer grants. Deny an unauthorized self-grant.
+- [x] Add the optional native-module assignment command on the existing
+  tenant/slug association. `allowed` is independent of nullable `enabled`.
+  The [accepted decision](../../../../DECISIONS/2026-12-25-root-tenant-module-grants.md)
+  establishes inherited allowance, current Root authority and immutable Core.
+  The command uses the same lifecycle CAS as tenant toggles and durable receipts.
+  The shared SQLite and PostgreSQL owner scenario verified grant withdrawal,
+  CAS, exact replay, preserved intent and independent policy for the second
+  tenant. It also exercised the transaction-held static policy reader and
+  rejected new enable and settings commands after withdrawal.
 - [ ] Include grant changes in [effective policy](../../../../DECISIONS/2026-07-22-effective-module-policy-decision.md)
   decisions, reasons, revisions and transactional invalidations. Test grant
   removal during a toggle, pending job and warm read. Reject stale work across
@@ -487,10 +490,11 @@ reject `f64` bounds with absolute value at least 2^53, where the declared value
 may already have rounded before owner validation. This is deliberately
 conservative and also rejects exactly representable large bounds. Schema bounds
 remain `f64`, so an exact schema-boundary contract and migration across manifest
-and UI projections remain open. The [Settings baseline](../../../libs/rustok-settings/docs/implementation-plan.md#baseline-evidence)
-records the signed overflow at JSON admission and the difference between the
-owner and the Leptos editor for an integral float. The scoped owner tests
-passed on SQLite and retained the existing receipt fingerprint.
+and UI projections remain open. The [Settings library](../../../libs/rustok-settings/docs/README.md)
+checks integer literals before decoding and preserves integral floats in
+the existing receipt representation. The SQLite replay fixture writes the
+original representation and resubmits through the shared parser using the
+same key, actor and expected revision.
 
 ## Current verification evidence
 

@@ -134,8 +134,11 @@ pending, so availability accepts only results stamped with the current ready
 client-auth scope generation and refresh generation. The resource result does
 not serialize credentials. Rust, hydration, and scope-switch runtime tests are
 still required to verify this path; server authorization remains authoritative.
-Generated settings forms retain JSON i64/u64 integers instead of converting them
-to f64; floating-point decimals still use `serde_json`'s number representation.
+Generated and raw settings forms share `rustok-settings` parsing with the
+server. They retain JSON i64/u64 integers, reject overflow in nested documents,
+and display integral floats such as `1.0` in integer fields. Unchanged fields
+keep their original number representation. Floating-point decimals still use
+`serde_json`'s number representation.
 Top-level numeric controls retain incomplete input as text so it is rejected on
 save instead of being silently sanitized by the browser to an empty field.
 Structured nested numeric values, including numeric options and untyped numbers,

@@ -3,14 +3,6 @@ use uuid::Uuid;
 
 pub use rustok_tenant_ports::*;
 
-/// Installed Tenant owner factory. Consumers resolve this published runtime
-/// binding instead of constructing a local TenantService or silently falling
-/// back to the embedded owner when the selected binding is missing.
-#[derive(Clone, Copy)]
-pub struct TenantReadFactory(
-    pub fn(sea_orm::DatabaseConnection) -> std::sync::Arc<dyn TenantReadPort>,
-);
-
 pub(crate) fn tenant_read_port(
     db: sea_orm::DatabaseConnection,
 ) -> std::sync::Arc<dyn TenantReadPort> {

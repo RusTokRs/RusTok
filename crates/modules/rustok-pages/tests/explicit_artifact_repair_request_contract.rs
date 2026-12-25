@@ -73,7 +73,7 @@ async fn setup_graphql_db(tenant_id: Uuid) -> TestResult<DatabaseConnection> {
     let db = Database::connect(options).await?;
     db.execute_raw(Statement::from_string(
         DbBackend::Sqlite,
-        "CREATE TABLE tenant_modules (tenant_id TEXT NOT NULL, module_slug TEXT NOT NULL, enabled INTEGER NOT NULL)".to_string(),
+        "CREATE TABLE tenant_modules (allowed BOOLEAN NOT NULL DEFAULT TRUE, tenant_id TEXT NOT NULL, module_slug TEXT NOT NULL, enabled INTEGER NOT NULL)".to_string(),
     ))
     .await?;
     db.execute_raw(Statement::from_sql_and_values(

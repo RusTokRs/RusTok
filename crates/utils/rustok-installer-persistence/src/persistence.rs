@@ -484,6 +484,12 @@ impl InstallerPersistenceService {
             ..Default::default()
         };
         if state == InstallState::Completed {
+            let tenant_id = current.tenant_id.ok_or_else(|| {
+                sea_orm::DbErr::Custom("verified installation must identify its Root Tenant".into())
+            })?;
+            rustok_tenant::TenantService::bind_root_tenant_in_transaction(&txn, tenant_id)
+                .await
+                .map_err(|error| sea_orm::DbErr::Custom(error.to_string()))?;
             active.completed_at = Set(Some(now));
         }
 
@@ -583,7 +589,18 @@ impl InstallerPersistenceService {
     /// Only a completed installation identifies a workspace. Repeated attempts for
     /// that workspace agree, whereas missing or conflicting identities fail closed.
     pub async fn installed_tenant_id(&self) -> Result<Option<Uuid>, sea_orm::DbErr> {
-        let ids = install_session::Entity::find()
+        let ids = self.completed_tenant_ids().await?;
+        match ids.as_slice() {
+            [] => Ok(None),
+            [Some(id)] if !id.is_nil() => Ok(Some(*id)),
+            _ => Err(sea_orm::DbErr::Custom(
+                "Completed installations must identify one non-nil tenant".into(),
+            )),
+        }
+    }
+
+    async fn completed_tenant_ids(&self) -> Result<Vec<Option<Uuid>>, sea_orm::DbErr> {
+        install_session::Entity::find()
             .select_only()
             .column(install_session::Column::TenantId)
             .distinct()
@@ -593,14 +610,40 @@ impl InstallerPersistenceService {
             .limit(2)
             .into_tuple::<Option<Uuid>>()
             .all(&self.db)
-            .await?;
-        match ids.as_slice() {
-            [] => Ok(None),
-            [Some(id)] if !id.is_nil() => Ok(Some(*id)),
-            _ => Err(sea_orm::DbErr::Custom(
-                "Completed installations must identify one non-nil tenant".into(),
-            )),
+            .await
+    }
+
+    /// Adopt legacy installations only from the Installer's unique completed identity.
+    pub async fn reconcile_root_tenant(&self) -> Result<Option<Uuid>, sea_orm::DbErr> {
+        let root = rustok_tenant::TenantService::root_tenant_id(&self.db)
+            .await
+            .map_err(|error| sea_orm::DbErr::Custom(error.to_string()))?;
+        if root.is_some() {
+            return Ok(root);
         }
+        let ids = self.completed_tenant_ids().await?;
+        let [Some(tenant_id)] = ids.as_slice() else {
+            return Ok(None);
+        };
+        if tenant_id.is_nil() {
+            return Ok(None);
+        }
+        let tenant_id = *tenant_id;
+        let tx = self.db.begin().await?;
+        match rustok_tenant::TenantService::bind_root_tenant_in_transaction(&tx, tenant_id).await {
+            Ok(()) => {}
+            Err(
+                rustok_tenant::TenantError::NotFound | rustok_tenant::TenantError::Validation(_),
+            ) => {
+                tx.rollback().await?;
+                return rustok_tenant::TenantService::root_tenant_id(&self.db)
+                    .await
+                    .map_err(|error| sea_orm::DbErr::Custom(error.to_string()));
+            }
+            Err(error) => return Err(sea_orm::DbErr::Custom(error.to_string())),
+        }
+        tx.commit().await?;
+        Ok(Some(tenant_id))
     }
 
     pub async fn has_completed_session(&self) -> Result<bool, sea_orm::DbErr> {

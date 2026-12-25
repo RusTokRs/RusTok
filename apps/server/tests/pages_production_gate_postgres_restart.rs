@@ -329,7 +329,7 @@ async fn search_refresh_reads_the_current_page_after_delayed_unpublish() -> Test
     };
     let db = database.connection().await?;
     db.execute_unprepared(
-        "CREATE TABLE tenant_modules (id UUID PRIMARY KEY, tenant_id UUID NOT NULL,
+        "CREATE TABLE tenant_modules (allowed BOOLEAN NOT NULL DEFAULT TRUE, id UUID PRIMARY KEY, tenant_id UUID NOT NULL,
          module_slug TEXT NOT NULL, enabled BOOLEAN, settings JSONB NOT NULL,
          created_at TIMESTAMPTZ NOT NULL, updated_at TIMESTAMPTZ NOT NULL)",
     )

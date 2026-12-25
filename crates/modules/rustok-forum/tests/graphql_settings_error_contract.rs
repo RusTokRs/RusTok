@@ -86,7 +86,7 @@ async fn test_schema(mode: SettingsMode) -> (TestSchema, Arc<AtomicUsize>) {
     // Deliberately omit Forum source/projection/outbox tables. Settings cases
     // must stop before owner reads; selected-read cases exercise typed DB errors.
     db.execute_unprepared(
-        "CREATE TABLE tenant_modules (tenant_id TEXT, module_slug TEXT, enabled INTEGER)",
+        "CREATE TABLE tenant_modules (allowed BOOLEAN NOT NULL DEFAULT TRUE, tenant_id TEXT, module_slug TEXT, enabled INTEGER)",
     )
     .await
     .unwrap();
@@ -94,7 +94,7 @@ async fn test_schema(mode: SettingsMode) -> (TestSchema, Arc<AtomicUsize>) {
     let actor = Uuid::new_v4();
     db.execute_raw(Statement::from_sql_and_values(
         DatabaseBackend::Sqlite,
-        "INSERT INTO tenant_modules VALUES (?, 'forum', 1)",
+        "INSERT INTO tenant_modules (tenant_id, module_slug, enabled) VALUES (?, 'forum', 1)",
         [tenant.to_string().into()],
     ))
     .await

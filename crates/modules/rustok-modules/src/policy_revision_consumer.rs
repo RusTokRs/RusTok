@@ -147,13 +147,15 @@ impl SeaOrmModulePolicyRevisionConsumer {
             ));
         }
 
+        let inputs = load_tenant_policy_inputs(transaction, tenant_id).await?;
         let policy = ModuleEffectivePolicyQuery::new_with_context(
             &catalog,
             default_enabled_modules,
-            load_tenant_overrides(transaction, tenant_id).await?,
+            inputs.overrides,
             Vec::new(),
             None,
         )
+        .with_grant_denials(inputs.denied_native)
         .with_corequisites(co_requisites)
         .execute()
         .map_err(ModuleLifecycleDbWriterError::Policy)?;
@@ -665,21 +667,37 @@ async fn persist_cursor_state<C: ConnectionTrait>(
     })
 }
 
-pub(crate) async fn load_tenant_overrides<C: ConnectionTrait>(
-    connection: &C,
+#[derive(Clone)]
+pub(crate) struct TenantModulePolicyInputs {
+    pub(crate) overrides: Vec<TenantModuleOverride>,
+    pub(crate) denied_native: std::collections::BTreeSet<String>,
+}
+
+#[cfg(test)]
+pub(crate) async fn load_tenant_overrides(
+    connection: &impl ConnectionTrait,
     tenant_id: Uuid,
 ) -> Result<Vec<TenantModuleOverride>, ModuleLifecycleDbWriterError> {
+    Ok(load_tenant_policy_inputs(connection, tenant_id)
+        .await?
+        .overrides)
+}
+
+pub(crate) async fn load_tenant_policy_inputs<C: ConnectionTrait>(
+    connection: &C,
+    tenant_id: Uuid,
+) -> Result<TenantModulePolicyInputs, ModuleLifecycleDbWriterError> {
     let backend = SupportedBackend::new(connection.get_database_backend())
         .map_err(|error| ModuleLifecycleDbWriterError::Database(error.to_string()))?;
     let limit = crate::lifecycle_writer::MAX_TENANT_MODULE_OVERRIDES + 1;
     let tenant_keys = crate::backend::sqlite_uuid_keys("?1", "?2");
     let sql = match backend {
         SupportedBackend::Postgres => format!(
-            "SELECT module_slug, enabled FROM tenant_modules WHERE tenant_id = $1 LIMIT {limit}"
+            "SELECT module_slug, enabled, allowed FROM tenant_modules WHERE tenant_id = $1 LIMIT {limit}"
         ),
         SupportedBackend::Sqlite => format!(
             "WITH identity AS (SELECT COUNT(*) AS parent_count FROM tenant_identity_keys WHERE id COLLATE NOCASE IN ({tenant_keys})) \
-             SELECT t.module_slug AS matched_module, t.module_slug AS module_slug, t.enabled, identity.parent_count, \
+             SELECT t.module_slug AS matched_module, t.module_slug AS module_slug, t.enabled, t.allowed, identity.parent_count, \
              (t.tenant_id = (SELECT id FROM tenant_identity_keys WHERE id COLLATE NOCASE IN ({tenant_keys}) LIMIT 1)) AS matches_parent, \
              (EXISTS(SELECT 1 FROM tenant_modules WHERE tenant_id COLLATE NOCASE = ?1) AND \
               EXISTS(SELECT 1 FROM tenant_modules WHERE tenant_id COLLATE NOCASE = ?2)) AS mixed_identity, \
@@ -705,6 +723,7 @@ pub(crate) async fn load_tenant_overrides<C: ConnectionTrait>(
     }
     let mut slugs = std::collections::HashSet::with_capacity(rows.len());
     let mut overrides = Vec::with_capacity(rows.len());
+    let mut denied_native = std::collections::BTreeSet::new();
     for row in rows {
         if matches!(backend, SupportedBackend::Sqlite)
             && !crate::backend::sqlite_tenant_module_identity(&row)
@@ -723,6 +742,12 @@ pub(crate) async fn load_tenant_overrides<C: ConnectionTrait>(
         let enabled: Option<bool> = row
             .try_get("", "enabled")
             .map_err(|error| ModuleLifecycleDbWriterError::Database(error.to_string()))?;
+        if !row
+            .try_get::<bool>("", "allowed")
+            .map_err(|error| ModuleLifecycleDbWriterError::Database(error.to_string()))?
+        {
+            denied_native.insert(module_slug.clone());
+        }
         if let Some(enabled) = enabled {
             overrides.push(TenantModuleOverride {
                 module_slug,
@@ -730,7 +755,10 @@ pub(crate) async fn load_tenant_overrides<C: ConnectionTrait>(
             });
         }
     }
-    Ok(overrides)
+    Ok(TenantModulePolicyInputs {
+        overrides,
+        denied_native,
+    })
 }
 
 fn validate_request(

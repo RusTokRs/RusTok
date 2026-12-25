@@ -209,10 +209,10 @@ pub(crate) fn test_extensions() -> ModuleRuntimeExtensions {
 #[cfg(test)]
 pub(crate) async fn enable_test_author(db: &DatabaseConnection, tenant: Uuid) {
     use sea_orm::ConnectionTrait;
-    db.execute_unprepared("CREATE TABLE IF NOT EXISTS tenant_modules (tenant_id text, module_slug text, enabled integer)").await.unwrap();
+    db.execute_unprepared("CREATE TABLE IF NOT EXISTS tenant_modules (allowed BOOLEAN NOT NULL DEFAULT TRUE, tenant_id text, module_slug text, enabled integer)").await.unwrap();
     db.execute_raw(sea_orm::Statement::from_sql_and_values(
         sea_orm::DbBackend::Sqlite,
-        "INSERT INTO tenant_modules VALUES (?1, 'workflow', 1), (?1, 'test-author', 1)",
+        "INSERT INTO tenant_modules (tenant_id, module_slug, enabled) VALUES (?1, 'workflow', 1), (?1, 'test-author', 1)",
         [tenant.to_string().into()],
     ))
     .await

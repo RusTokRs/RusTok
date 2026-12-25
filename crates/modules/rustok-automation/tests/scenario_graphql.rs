@@ -53,7 +53,7 @@ async fn template_uses_one_journal_and_withdrawal_is_tenant_local() {
         migration.up(&SchemaManager::new(&db)).await.unwrap();
     }
     db.execute_unprepared(
-        "CREATE TABLE tenant_modules(tenant_id text, module_slug text, enabled integer)",
+        "CREATE TABLE tenant_modules(allowed BOOLEAN NOT NULL DEFAULT TRUE, tenant_id text, module_slug text, enabled integer)",
     )
     .await
     .unwrap();
@@ -62,7 +62,7 @@ async fn template_uses_one_journal_and_withdrawal_is_tenant_local() {
     for id in [tenant, other] {
         db.execute_raw(Statement::from_sql_and_values(
             db.get_database_backend(),
-            "INSERT INTO tenant_modules VALUES (?1, 'workflow', 1), (?1, 'automation', 1)",
+            "INSERT INTO tenant_modules (tenant_id, module_slug, enabled) VALUES (?1, 'workflow', 1), (?1, 'automation', 1)",
             [id.to_string().into()],
         ))
         .await

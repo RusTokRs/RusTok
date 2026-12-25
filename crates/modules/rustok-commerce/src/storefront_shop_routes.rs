@@ -309,7 +309,7 @@ mod tests {
             "CREATE TABLE tenants (id TEXT PRIMARY KEY NOT NULL);
              CREATE VIEW tenant_identity_keys AS SELECT id FROM tenants;
              CREATE TABLE tenant_modules (
-                id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, module_slug TEXT NOT NULL,
+                allowed BOOLEAN NOT NULL DEFAULT TRUE, id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, module_slug TEXT NOT NULL,
                 enabled BOOLEAN, settings TEXT, created_at TEXT, updated_at TEXT
             )",
         )
@@ -324,7 +324,7 @@ mod tests {
         .unwrap();
         db.execute_raw(Statement::from_sql_and_values(
             DbBackend::Sqlite,
-            "INSERT INTO tenant_modules VALUES (?, ?, 'commerce', 1, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
+            "INSERT INTO tenant_modules (id, tenant_id, module_slug, enabled, settings, created_at, updated_at) VALUES (?, ?, 'commerce', 1, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
             [
                 Uuid::new_v4().to_string().into(),
                 tenant.to_string().into(),

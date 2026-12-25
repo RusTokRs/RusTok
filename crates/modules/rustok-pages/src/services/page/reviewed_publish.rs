@@ -448,7 +448,9 @@ impl PageService {
         let module = TenantService::new(self.db.clone())
             .find_tenant_module(tenant_id, "pages")
             .await?;
-        if !builder_publish_enabled(module.as_ref().map(|module| &module.settings)) {
+        if module.as_ref().is_some_and(|module| !module.allowed)
+            || !builder_publish_enabled(module.as_ref().map(|module| &module.settings))
+        {
             return Ok(None);
         }
 
@@ -693,7 +695,9 @@ async fn ensure_builder_publish_enabled_in_tx(
     tenant_id: Uuid,
 ) -> PagesResult<()> {
     let module = TenantService::find_tenant_module_locked_in_tx(txn, tenant_id, "pages").await?;
-    if !builder_publish_enabled(module.as_ref().map(|module| &module.settings)) {
+    if module.as_ref().is_some_and(|module| !module.allowed)
+        || !builder_publish_enabled(module.as_ref().map(|module| &module.settings))
+    {
         return Err(PagesError::feature_disabled("builder.publish.enabled"));
     }
     Ok(())

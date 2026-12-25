@@ -253,6 +253,95 @@ async fn fixed_installation_retries_setup_and_serves_warm_requests_without_a_dat
 
 #[tokio::test]
 #[serial]
+async fn root_tenant_survives_single_to_multi_profile_transition() {
+    use rustok_installer::{InstallSessionRecord, InstallState};
+    use rustok_installer_persistence::{InstallerPersistenceService, entities::install_session};
+
+    let db = rustok_test_utils::db::setup_test_db_with_migrations::<Migrator>().await;
+    let root = insert_tenant(&db, "root-site", None, true).await;
+    let verified = install_session::ActiveModel {
+        id: Set(Uuid::new_v4()),
+        tenant_id: Set(Some(root.id)),
+        status: Set("verified".into()),
+        profile: Set("monolith".into()),
+        environment: Set("local".into()),
+        database_engine: Set("sqlite".into()),
+        seed_profile: Set("minimal".into()),
+        plan_snapshot: Set(serde_json::json!({})),
+        attempt_generation: Set(1),
+        lock_owner: Set(Some("profile-transition-fixture".into())),
+        lock_expires_at: Set(Some(chrono::Utc::now() + chrono::Duration::minutes(5))),
+        ..Default::default()
+    }
+    .insert(&db)
+    .await
+    .unwrap();
+    InstallerPersistenceService::new(db.clone())
+        .set_state(
+            &InstallSessionRecord {
+                id: verified.id,
+                tenant_id: verified.tenant_id,
+                status: verified.status,
+                attempt_generation: verified.attempt_generation,
+                lock_owner: verified.lock_owner,
+                lock_expires_at: verified.lock_expires_at,
+            },
+            InstallState::Completed,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        rustok_tenant::TenantService::root_tenant_id(&db)
+            .await
+            .unwrap(),
+        Some(root.id)
+    );
+
+    let mut fixed = RustokSettings::default();
+    fixed.tenant.profile = TenantRuntimeProfile::SingleTenant;
+    let (_, fixed_ctx, app) = setup_tenant_router_on(fixed, db.clone()).await;
+    tenant::validate_persisted_tenant_profile(&fixed_ctx)
+        .await
+        .unwrap();
+    assert_eq!(
+        login_options(&app).await,
+        serde_json::json!({"mode":"fixed", "slug":"root-site"})
+    );
+    assert_eq!(
+        request_tenant_slug(&app, "another").await,
+        (StatusCode::OK, Some(root.slug.clone()))
+    );
+    shutdown_runtime_workers(&fixed_ctx).await.unwrap();
+
+    let mut multi = RustokSettings::default();
+    multi.tenant.profile = TenantRuntimeProfile::MultiTenant;
+    let (_, multi_ctx, app) = setup_tenant_router_on(multi, db.clone()).await;
+    tenant::validate_persisted_tenant_profile(&multi_ctx)
+        .await
+        .unwrap();
+    let second = insert_tenant(&db, "second-site", None, true).await;
+    for (id, slug) in [(root.id, root.slug), (second.id, second.slug)] {
+        assert_eq!(
+            request_tenant_slug(&app, &id.to_string()).await,
+            (StatusCode::OK, Some(slug))
+        );
+    }
+    assert_eq!(
+        rustok_tenant::TenantService::root_tenant_id(&db)
+            .await
+            .unwrap(),
+        Some(root.id)
+    );
+    assert!(
+        tenant::validate_persisted_tenant_profile(&fixed_ctx)
+            .await
+            .is_err()
+    );
+    shutdown_runtime_workers(&multi_ctx).await.unwrap();
+}
+
+#[tokio::test]
+#[serial]
 async fn single_tenant_login_and_requests_share_the_runtime_cache() {
     let db = rustok_test_utils::db::setup_test_db_with_migrations::<Migrator>().await;
     let site = insert_tenant(&db, "real-site", None, true).await;

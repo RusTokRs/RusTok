@@ -20,7 +20,7 @@ async fn setup() -> (PageService, Uuid, SecurityContext) {
         .expect("outbox migrations");
     db.execute_raw(Statement::from_string(
         DbBackend::Sqlite,
-        "CREATE TABLE tenant_modules (\
+        "CREATE TABLE tenant_modules (allowed BOOLEAN NOT NULL DEFAULT TRUE, \
             id TEXT PRIMARY KEY NOT NULL, \
             tenant_id TEXT NOT NULL, \
             module_slug TEXT NOT NULL, \

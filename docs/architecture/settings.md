@@ -544,6 +544,11 @@ Changing authority, writes or activation requires an accepted contract first.
    Verify a fixed Root installation, controlled transition to multiple tenants,
    current SuperAdmin authority and separate module grants. Revoke a grant
    while a second tenant continues to use the same module.
+   The [accepted Root and native grant decision](../../DECISIONS/2026-12-25-root-tenant-module-grants.md)
+   governs the embedded server API, persistence, and current policy. Follow the
+   [runtime profile instructions](../operations/tenant-runtime-profiles.md#root-tenant-administration)
+   to apply the profile across the deployment. The Admin workspace and
+   profile rollout evidence remain in the Tenant owner plan.
 4. [ ] **Prove one complete native owner.** Pilot Blog's manifest settings,
    including `comments_mode` and `use_reactions`. Move the whole document
    together. Trace existing storefront, authoring, Search and event readers.
@@ -577,6 +582,9 @@ read `tenant_modules` and `platform_settings` in one statement. They report
 aggregate counts without tenant IDs, stored values or unknown key names.
 An absent identity in the report means no matching rows. An empty document,
 a non-object, unreadable JSON and an undeclared key have separate counters.
+For typed array items the report aggregates declared paths such as
+`rules[].limit` across elements. Open objects contribute their declared
+field count without exposing their contents.
 The platform field list is a review aid. A secret candidate includes a
 non-empty Redis URL and needs secure inspection before deciding on rotation.
 

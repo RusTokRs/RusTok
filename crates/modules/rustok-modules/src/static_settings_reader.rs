@@ -20,7 +20,7 @@ pub fn postgres_discovery_tenants(module_slug: &str, setting: &str) -> Result<St
     }
     Ok(format!(
         "SELECT tenant_id FROM tenant_modules WHERE module_slug = '{module_slug}' \
-         AND enabled IS TRUE AND settings -> '{setting}' = 'true'::jsonb"
+         AND allowed IS TRUE AND enabled IS TRUE AND settings -> '{setting}' = 'true'::jsonb"
     ))
 }
 
@@ -62,7 +62,7 @@ impl StaticModuleSettingsReader for DatabaseStaticModuleSettingsReader {
         let query = match backend {
             SupportedBackend::Sqlite => {
                 format!("WITH identity AS (SELECT COUNT(*) AS parent_count FROM tenant_identity_keys WHERE id COLLATE NOCASE IN ({tenant_keys})) \
-                 SELECT t.module_slug AS matched_module, t.enabled, CAST(t.settings AS TEXT) AS settings_json, \
+                 SELECT t.module_slug AS matched_module, CASE WHEN t.allowed THEN t.enabled ELSE FALSE END AS enabled, CAST(t.settings AS TEXT) AS settings_json, \
                  identity.parent_count, \
                  (t.tenant_id = (SELECT id FROM tenant_identity_keys WHERE id COLLATE NOCASE IN ({tenant_keys}) LIMIT 1)) AS matches_parent, \
                  (EXISTS(SELECT 1 FROM tenant_modules WHERE tenant_id COLLATE NOCASE = ?1) AND \
@@ -73,7 +73,7 @@ impl StaticModuleSettingsReader for DatabaseStaticModuleSettingsReader {
                  ON t.tenant_id COLLATE NOCASE IN ({tenant_keys}) AND t.module_slug = ?2 LIMIT 2")
             }
             SupportedBackend::Postgres => {
-                "SELECT enabled, settings::text AS settings_json FROM tenant_modules WHERE tenant_id = $1 AND module_slug = $2 LIMIT 2".to_string()
+                "SELECT CASE WHEN allowed THEN enabled ELSE FALSE END AS enabled, settings::text AS settings_json FROM tenant_modules WHERE tenant_id = $1 AND module_slug = $2 LIMIT 2".to_string()
             }
         };
 
@@ -193,7 +193,7 @@ impl StaticModuleSettingsTransactionReader for DatabaseStaticModuleSettingsReade
             SupportedBackend::Sqlite => {
                 format!(
                     "WITH identity AS (SELECT COUNT(*) AS parent_count FROM tenant_identity_keys WHERE id COLLATE NOCASE IN ({tenant_keys})) \
-                 SELECT t.module_slug AS matched_module, t.enabled, CAST(t.settings AS TEXT) AS settings_json, \
+                 SELECT t.module_slug AS matched_module, CASE WHEN t.allowed THEN t.enabled ELSE FALSE END AS enabled, CAST(t.settings AS TEXT) AS settings_json, \
                  identity.parent_count, \
                  (t.tenant_id = (SELECT id FROM tenant_identity_keys WHERE id COLLATE NOCASE IN ({tenant_keys}) LIMIT 1)) AS matches_parent, \
                  (EXISTS(SELECT 1 FROM tenant_modules WHERE tenant_id COLLATE NOCASE = ?1) AND \
@@ -207,7 +207,7 @@ impl StaticModuleSettingsTransactionReader for DatabaseStaticModuleSettingsReade
             SupportedBackend::Postgres => {
                 let lock = if postgres_lock_row { " FOR SHARE" } else { "" };
                 format!(
-                    "SELECT enabled, settings::text AS settings_json                  FROM tenant_modules WHERE tenant_id = $1 AND module_slug = $2 LIMIT 2{lock}"
+                    "SELECT CASE WHEN allowed THEN enabled ELSE FALSE END AS enabled, settings::text AS settings_json                  FROM tenant_modules WHERE tenant_id = $1 AND module_slug = $2 LIMIT 2{lock}"
                 )
             }
         };
@@ -293,7 +293,7 @@ mod tests {
             .expect("tenant schema");
         db.execute_unprepared(
             "CREATE TABLE tenant_modules (
-                tenant_id TEXT NOT NULL,
+                allowed BOOLEAN NOT NULL DEFAULT TRUE, tenant_id TEXT NOT NULL,
                 module_slug TEXT NOT NULL,
                 enabled BOOLEAN NULL,
                 settings TEXT NOT NULL,
@@ -324,7 +324,7 @@ mod tests {
         db.execute_unprepared(
             "CREATE TEMP TABLE tenant_modules (
                 tenant_id UUID NOT NULL, module_slug TEXT NOT NULL,
-                enabled BOOLEAN, settings JSONB NOT NULL,
+                enabled BOOLEAN, allowed BOOLEAN NOT NULL DEFAULT TRUE, settings JSONB NOT NULL,
                 PRIMARY KEY (tenant_id, module_slug)
             )",
         )
@@ -410,7 +410,7 @@ mod tests {
         let mut db = db().await;
         let tenant = Uuid::new_v4();
         db.execute_unprepared(&format!(
-            r#"INSERT INTO tenant_modules VALUES
+            r#"INSERT INTO tenant_modules (tenant_id, module_slug, enabled, settings) VALUES
             ('{tenant}', 'empty', NULL, '{{}}'),
             ('{tenant}', 'legacy', 0, '{{"unknown":true}}'),
             ('{tenant}', 'broken', 1, '{{'),

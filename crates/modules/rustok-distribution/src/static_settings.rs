@@ -180,9 +180,9 @@ fn settings_schema(
             "compiled package identity does not match registered module {slug}"
         ));
     }
-    let value = serde_json::to_value(package.settings.unwrap_or_default())
-        .map_err(|error| format!("compiled settings schema is invalid for {slug}: {error}"))?;
-    let schema = serde_json::from_value(value)
+    let table = package.settings.unwrap_or_default().into_iter().collect();
+    let schema = toml::Value::Table(table)
+        .try_into()
         .map_err(|error| format!("compiled settings schema is invalid for {slug}: {error}"))?;
     rustok_settings::validate_module_settings_schema(slug, &schema)
         .map_err(|error| error.to_string())?;
@@ -208,6 +208,36 @@ pub(crate) fn settings_schema_digests(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn compiled_settings_reject_nonfinite_toml_bounds() {
+        for bound in ["nan", "+inf", "-inf"] {
+            let raw = format!(
+                "[module]\nslug = \"fixture\"\nversion = \"0.1.0\"\n\
+                 [settings.limit]\ntype = \"number\"\nmin = {bound}\n"
+            );
+            let error = settings_schema("fixture", "0.1.0", &raw).unwrap_err();
+            assert!(error.contains("min/max must be finite"), "{error}");
+        }
+    }
+
+    #[test]
+    fn compiled_settings_reject_nonfinite_toml_defaults_and_options() {
+        for (value_type, entry) in [
+            ("json", "default = { entries = [nan] }"),
+            ("number", "options = [+inf]"),
+        ] {
+            let raw = format!(
+                "[module]\nslug = \"fixture\"\nversion = \"0.1.0\"\n\
+                 [settings.limit]\ntype = \"{value_type}\"\n{entry}\n"
+            );
+            let error = settings_schema("fixture", "0.1.0", &raw).unwrap_err();
+            assert!(
+                error.contains("defaults and options require finite numbers"),
+                "{error}"
+            );
+        }
+    }
 
     #[test]
     fn compiled_settings_admission_matches_shared_fixtures() {

@@ -485,7 +485,7 @@ mod tests {
 
         let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
         db.execute_unprepared(
-            "CREATE TABLE tenant_modules (tenant_id TEXT, module_slug TEXT, enabled BOOLEAN)",
+            "CREATE TABLE tenant_modules (allowed BOOLEAN NOT NULL DEFAULT TRUE, tenant_id TEXT, module_slug TEXT, enabled BOOLEAN)",
         )
         .await
         .unwrap();
@@ -507,7 +507,7 @@ mod tests {
         for slug in ["commerce", "cart"] {
             db.execute_raw(Statement::from_sql_and_values(
                 DatabaseBackend::Sqlite,
-                "INSERT INTO tenant_modules VALUES (?, ?, 1)",
+                "INSERT INTO tenant_modules (tenant_id, module_slug, enabled) VALUES (?, ?, 1)",
                 vec![tenant.into(), slug.into()],
             ))
             .await
@@ -683,7 +683,7 @@ mod tests {
         }
         let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
         db.execute_unprepared(
-            "CREATE TABLE tenant_modules (tenant_id TEXT, module_slug TEXT, enabled BOOLEAN)",
+            "CREATE TABLE tenant_modules (allowed BOOLEAN NOT NULL DEFAULT TRUE, tenant_id TEXT, module_slug TEXT, enabled BOOLEAN)",
         )
         .await
         .unwrap();
@@ -691,7 +691,7 @@ mod tests {
         for slug in ["commerce", "cart"] {
             db.execute_raw(Statement::from_sql_and_values(
                 DbBackend::Sqlite,
-                "INSERT INTO tenant_modules VALUES (?, ?, 1)",
+                "INSERT INTO tenant_modules (tenant_id, module_slug, enabled) VALUES (?, ?, 1)",
                 [tenant.into(), slug.into()],
             ))
             .await

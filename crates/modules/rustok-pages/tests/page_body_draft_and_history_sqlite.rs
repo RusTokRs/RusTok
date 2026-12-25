@@ -1619,7 +1619,7 @@ async fn setup_db_at_url(database_url: String) -> TestResult<DatabaseConnection>
     let db = Database::connect(options).await?;
     db.execute_unprepared(
         "CREATE TABLE tenant_modules (
-            id TEXT PRIMARY KEY NOT NULL,
+            allowed BOOLEAN NOT NULL DEFAULT TRUE, id TEXT PRIMARY KEY NOT NULL,
             tenant_id TEXT NOT NULL,
             module_slug TEXT NOT NULL,
             enabled INTEGER NOT NULL,

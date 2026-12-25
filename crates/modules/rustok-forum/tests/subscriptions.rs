@@ -481,12 +481,12 @@ async fn topic_subscription_get_hides_denied_and_absent_topics_equally() {
     }
 
     db.execute_unprepared(
-        "CREATE TABLE tenant_modules (tenant_id TEXT, module_slug TEXT, enabled INTEGER)",
+        "CREATE TABLE tenant_modules (allowed BOOLEAN NOT NULL DEFAULT TRUE, tenant_id TEXT, module_slug TEXT, enabled INTEGER)",
     )
     .await
     .expect("GraphQL module enablement table");
     db.execute_unprepared(&format!(
-        "INSERT INTO tenant_modules VALUES ('{tenant_id}', 'forum', 1)"
+        "INSERT INTO tenant_modules (tenant_id, module_slug, enabled) VALUES ('{tenant_id}', 'forum', 1)"
     ))
     .await
     .expect("GraphQL module enablement row");
@@ -583,12 +583,12 @@ async fn graphql_category_subscription_returns_post_write_flag_and_denies_hidden
         .await
         .expect("visible category");
     db.execute_unprepared(
-        "CREATE TABLE tenant_modules (tenant_id TEXT, module_slug TEXT, enabled INTEGER)",
+        "CREATE TABLE tenant_modules (allowed BOOLEAN NOT NULL DEFAULT TRUE, tenant_id TEXT, module_slug TEXT, enabled INTEGER)",
     )
     .await
     .expect("GraphQL module enablement table");
     db.execute_unprepared(&format!(
-        "INSERT INTO tenant_modules VALUES ('{tenant_id}', 'forum', 1)"
+        "INSERT INTO tenant_modules (tenant_id, module_slug, enabled) VALUES ('{tenant_id}', 'forum', 1)"
     ))
     .await
     .expect("GraphQL module enablement row");

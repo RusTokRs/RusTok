@@ -764,10 +764,9 @@ pub fn compose_application_router(
     let graphql_schema = runtime.graphql_schema.ok_or_else(|| {
         Error::Message("Serving host requires a composed GraphQL schema".to_string())
     })?;
-    let effective_policy_reader = ServerEffectiveModulePolicyReader::shared_cached(
+    let effective_policy_reader = ServerEffectiveModulePolicyReader::shared(
         middleware_runtime_ctx.db_clone(),
         runtime.registry.clone(),
-        middleware_runtime_ctx.effective_policy_cache(),
     );
     let static_module_lifecycle_reader = ServerStaticModuleLifecycleReader::shared(
         middleware_runtime_ctx.db_clone(),

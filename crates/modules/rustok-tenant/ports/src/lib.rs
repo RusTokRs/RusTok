@@ -51,6 +51,19 @@ pub trait TenantReadPort: Send + Sync {
     ) -> Result<TenantReadProjection, PortError>;
 }
 
+/// Installed Tenant owner factory for a selected native host connection type.
+/// Consumers resolve the host binding and never construct an owner runtime.
+/// The connection is supplied by the host, not the portable package.
+pub struct TenantReadFactory<C>(pub fn(C) -> Arc<dyn TenantReadPort>);
+
+// A function pointer is copyable even when its connection argument is not.
+impl<C> Copy for TenantReadFactory<C> {}
+impl<C> Clone for TenantReadFactory<C> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
 /// One canonical tenant locale-policy entry.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TenantLocalePolicyEntry {

@@ -292,7 +292,7 @@ async fn setup_db(tenant_id: Uuid) -> TestResult<DatabaseConnection> {
     .await?;
     db.execute_raw(Statement::from_string(
         DbBackend::Sqlite,
-        "CREATE TABLE tenant_modules (\
+        "CREATE TABLE tenant_modules (allowed BOOLEAN NOT NULL DEFAULT TRUE, \
             id TEXT PRIMARY KEY NOT NULL, \
             tenant_id TEXT NOT NULL, \
             module_slug TEXT NOT NULL, \

@@ -260,7 +260,7 @@ mod tests {
         db.execute_unprepared(
             "CREATE TABLE tenants (id UUID PRIMARY KEY, is_active BOOLEAN, updated_at TEXT);
              CREATE TABLE tenant_identity_keys (id UUID PRIMARY KEY);
-             CREATE TABLE tenant_modules (tenant_id UUID, module_slug TEXT, enabled BOOLEAN);
+             CREATE TABLE tenant_modules (allowed BOOLEAN NOT NULL DEFAULT TRUE, tenant_id UUID, module_slug TEXT, enabled BOOLEAN);
              CREATE TABLE platform_state (id TEXT PRIMARY KEY, revision INTEGER, manifest_json TEXT,
                  manifest_hash TEXT, updated_by TEXT, created_at TEXT, updated_at TEXT);
              CREATE TABLE module_policy_revision_cursors (tenant_id TEXT, consumer_key TEXT,

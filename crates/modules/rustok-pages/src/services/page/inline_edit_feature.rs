@@ -18,6 +18,7 @@ impl PageService {
         let settings = TenantService::new(self.db.clone())
             .find_tenant_module(tenant_id, "pages")
             .await?
+            .filter(|module| module.allowed)
             .map(|module| module.settings);
         let enabled = settings
             .as_ref()

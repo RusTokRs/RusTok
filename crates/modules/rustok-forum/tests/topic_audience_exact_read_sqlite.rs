@@ -524,8 +524,8 @@ async fn graphql_storefront_list_uses_guest_gate_but_keeps_authorized_viewer_rea
         .expect("fixture topic")
         .id;
     db.execute_unprepared(&format!(
-        "CREATE TABLE tenant_modules (tenant_id TEXT NOT NULL, module_slug TEXT NOT NULL, enabled INTEGER NOT NULL); \
-         INSERT INTO tenant_modules VALUES ('{tenant_id}', 'forum', 1);"
+        "CREATE TABLE tenant_modules (allowed BOOLEAN NOT NULL DEFAULT TRUE, tenant_id TEXT NOT NULL, module_slug TEXT NOT NULL, enabled INTEGER NOT NULL); \
+         INSERT INTO tenant_modules (tenant_id, module_slug, enabled) VALUES ('{tenant_id}', 'forum', 1);"
     )).await.expect("module enablement fixture");
 
     let settings_reader = Arc::new(ClosedGraphqlForumSettings);

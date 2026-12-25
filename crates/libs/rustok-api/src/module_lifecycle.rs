@@ -49,13 +49,13 @@ pub struct SharedStaticModuleSettingsAdminReader(pub Arc<dyn StaticModuleSetting
 
 /// Normalized static settings state for one exact tenant/module scope.
 ///
-/// Settings remain readable while the module is disabled; `enabled` is lifecycle
-/// truth and must not be inferred from the presence of settings.
+/// Settings remain readable to trusted consumers while the module is unavailable.
+/// The presence of settings does not establish availability.
 #[derive(Clone, Debug, PartialEq)]
 pub struct StaticModuleSettingsSnapshot {
-    /// Recorded tenant enablement intent, or `None` when the tenant has
-    /// recorded no intent and the module inherits the platform default
-    /// (tri-state `tenant_modules.enabled`).
+    /// The runtime projection applies a tenant grant denial before the
+    /// recorded tri-state enablement intent. `None` inherits the platform default.
+    /// Resolve full availability through the Modules policy reader.
     pub enabled: Option<bool>,
     pub settings: Value,
 }

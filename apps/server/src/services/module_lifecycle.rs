@@ -81,6 +81,8 @@ pub enum ModuleOperationRecoveryError {
 
 #[derive(Debug, Error)]
 pub enum ToggleModuleError {
+    #[error("the tenant has no grant for this native module")]
+    TenantGrantDenied,
     #[error("Module lifecycle command identity is invalid")]
     InvalidCommandIdentity,
     #[error("Module lifecycle command context is invalid")]
@@ -487,6 +489,7 @@ fn validate_forum_module_settings(
 
 fn map_toggle_validation_error(error: ModuleToggleValidationError) -> ToggleModuleError {
     match error {
+        ModuleToggleValidationError::TenantGrantDenied => ToggleModuleError::TenantGrantDenied,
         ModuleToggleValidationError::InvalidModuleSlug(module_slug) => {
             ToggleModuleError::InvalidModuleSlug(module_slug)
         }
@@ -829,7 +832,9 @@ mod tests {
         ModuleLifecycleService, UpdateModuleSettingsError, map_lifecycle_settings_receipt_error,
     };
     use crate::models::tenants;
-    use crate::modules::{ManifestManager, ManifestModuleSpec, ModulesManifest, build_registry};
+    use crate::modules::{
+        ManifestManager, ModulesManifest, build_registry, manifest::builtin_module_catalog,
+    };
     use rustok_core::ModuleRegistry;
     use rustok_index::IndexModule;
     use rustok_migrations::SqliteTestMigrator as Migrator;
@@ -840,7 +845,6 @@ mod tests {
     use rustok_test_utils::db::setup_test_db_with_migrations;
     use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter};
     use serial_test::serial;
-    use std::collections::HashMap;
     use tempfile::tempdir;
     use uuid::Uuid;
 
@@ -972,17 +976,38 @@ mod tests {
     }
 
     fn build_settings_registry() -> ModuleRegistry {
-        build_test_registry().register(OptionalSettingsModule)
+        let registry = build_registry();
+        if registry.get("content").is_some() {
+            registry
+        } else {
+            registry.register(OptionalSettingsModule)
+        }
     }
 
-    fn path_module(crate_name: &str, path: &str, required: bool) -> ManifestModuleSpec {
-        ManifestModuleSpec {
-            source: "path".to_string(),
-            crate_name: crate_name.to_string(),
-            path: Some(path.to_string()),
-            required,
+    fn settings_manifest(root: &std::path::Path) -> std::path::PathBuf {
+        // Bootstrap validates the compiled registry, even when a reduced build
+        // uses a synthetic content module for the lifecycle operation itself.
+        let mut catalog = builtin_module_catalog();
+        let modules = build_registry()
+            .list()
+            .into_iter()
+            .map(|module| {
+                let slug = module.slug();
+                (
+                    slug.to_string(),
+                    catalog.remove(slug).expect("compiled module declaration"),
+                )
+            })
+            .collect();
+        let manifest = ModulesManifest {
+            schema: 2,
+            app: "rustok-server".to_string(),
+            modules,
             ..Default::default()
-        }
+        };
+        let path = root.join("modules.toml");
+        ManifestManager::save_to_path(&path, &manifest).expect("save manifest");
+        path
     }
 
     fn set_manifest_env(path: &std::path::Path) -> Option<String> {
@@ -1059,19 +1084,7 @@ mod tests {
             "content",
             "posts_per_page = { type = \"integer\", min = 1, max = 100 }",
         );
-        let manifest_path = temp.path().join("modules.toml");
-        let mut modules = HashMap::new();
-        modules.insert(
-            "content".to_string(),
-            path_module("rustok-content", "crates/modules/rustok-content", false),
-        );
-        let manifest = ModulesManifest {
-            schema: 2,
-            app: "rustok-server".to_string(),
-            modules,
-            ..Default::default()
-        };
-        ManifestManager::save_to_path(&manifest_path, &manifest).expect("save manifest");
+        let manifest_path = settings_manifest(temp.path());
         let previous = set_manifest_env(&manifest_path);
 
         let result = ModuleLifecycleService::update_module_settings(
@@ -1111,19 +1124,7 @@ mod tests {
             "content",
             "posts_per_page = { type = \"integer\", min = 1, max = 100 }",
         );
-        let manifest_path = temp.path().join("modules.toml");
-        let mut modules = HashMap::new();
-        modules.insert(
-            "content".to_string(),
-            path_module("rustok-content", "crates/modules/rustok-content", false),
-        );
-        let manifest = ModulesManifest {
-            schema: 2,
-            app: "rustok-server".to_string(),
-            modules,
-            ..Default::default()
-        };
-        ManifestManager::save_to_path(&manifest_path, &manifest).expect("save manifest");
+        let manifest_path = settings_manifest(temp.path());
         let previous = set_manifest_env(&manifest_path);
 
         ModuleLifecycleService::toggle_module(
@@ -1141,13 +1142,14 @@ mod tests {
 
         let settings_actor = uuid::Uuid::new_v4();
         let settings_idempotency_key = uuid::Uuid::new_v4();
+        let legacy = r#"{"posts_per_page":20.0}"#;
         let updated = ModuleLifecycleService::update_module_settings(
             &db,
             std::sync::Arc::new(rustok_outbox::OutboxTransport::new(db.clone())),
             &registry,
             tenant.id,
             "content",
-            serde_json::json!({ "posts_per_page": 20 }),
+            serde_json::from_str(legacy).unwrap(),
             test_context(tenant.id, settings_actor, settings_idempotency_key),
             1,
         )
@@ -1159,7 +1161,7 @@ mod tests {
             &registry,
             tenant.id,
             "content",
-            serde_json::json!({ "posts_per_page": 20 }),
+            rustok_settings::parse_settings_json(legacy).unwrap(),
             test_context(tenant.id, settings_actor, settings_idempotency_key),
             1,
         )
@@ -1192,7 +1194,8 @@ mod tests {
         restore_manifest_env(previous);
 
         assert!(updated.enabled);
-        assert_eq!(updated.settings["posts_per_page"], serde_json::json!(20));
+        assert_eq!(updated.settings["posts_per_page"], serde_json::json!(20.0));
+        assert_eq!(updated.settings, replayed.settings);
         assert_eq!(updated.revision, 2);
         assert_eq!(replayed.revision, 2);
         assert!(matches!(
@@ -1223,19 +1226,7 @@ mod tests {
             "tenant",
             "workspace_name = { type = \"string\" }",
         );
-        let manifest_path = temp.path().join("modules.toml");
-        let mut modules = HashMap::new();
-        modules.insert(
-            "tenant".to_string(),
-            path_module("rustok-tenant", "crates/modules/rustok-tenant", true),
-        );
-        let manifest = ModulesManifest {
-            schema: 2,
-            app: "rustok-server".to_string(),
-            modules,
-            ..Default::default()
-        };
-        ManifestManager::save_to_path(&manifest_path, &manifest).expect("save manifest");
+        let manifest_path = settings_manifest(temp.path());
         let previous = set_manifest_env(&manifest_path);
 
         let updated = ModuleLifecycleService::update_module_settings(
@@ -1300,19 +1291,7 @@ show_summaries = { type = "boolean", default = true }
 "#,
         );
 
-        let manifest_path = temp.path().join("modules.toml");
-        let mut modules = HashMap::new();
-        modules.insert(
-            "content".to_string(),
-            path_module("rustok-content", "crates/modules/rustok-content", false),
-        );
-        let manifest = ModulesManifest {
-            schema: 2,
-            app: "rustok-server".to_string(),
-            modules,
-            ..Default::default()
-        };
-        ManifestManager::save_to_path(&manifest_path, &manifest).expect("save manifest");
+        let manifest_path = settings_manifest(temp.path());
         let previous = set_manifest_env(&manifest_path);
 
         ModuleLifecycleService::toggle_module(

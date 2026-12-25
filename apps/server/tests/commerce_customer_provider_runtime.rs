@@ -474,6 +474,7 @@ async fn storefront_cart_writes_keep_external_buyer_identity_without_customer_st
             id: Set(Uuid::new_v4()),
             tenant_id: Set(tenant_id),
             module_slug: Set(slug.into()),
+            allowed: sea_orm::NotSet,
             enabled: Set(Some(true)),
             settings: Set(json!({})),
             created_at: Set(now),

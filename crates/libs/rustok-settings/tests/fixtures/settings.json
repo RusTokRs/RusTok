@@ -1,5 +1,11 @@
 [
   {
+    "schema": {"mode": {"type": "integer", "min": 1, "default": 1, "options": [0, 1]}},
+    "input": {},
+    "error": "schema",
+    "key": "mode"
+  },
+  {
     "schema": {
       "rules": {
         "type": "array",
@@ -56,6 +62,26 @@
     "input": {},
     "error": "schema",
     "key": "limit"
+  },
+  {
+    "schema": {
+      "rule": {"type": "object", "default": {"limit": 0}, "properties": {"limit": {"type": "integer", "min": 1}}}
+    },
+    "input": {"rule": {"limit": 2}},
+    "error": "schema",
+    "key": "rule.limit"
+  },
+  {
+    "schema": {
+      "rules": {
+        "type": "array",
+        "default": [{"limit": 0}],
+        "items": {"type": "object", "properties": {"limit": {"type": "integer", "min": 1}}}
+      }
+    },
+    "input": {"rules": [{"limit": 2}]},
+    "error": "schema",
+    "key": "rules[0].limit"
   },
   {
     "schema": {"badKey": {"type": "string"}},

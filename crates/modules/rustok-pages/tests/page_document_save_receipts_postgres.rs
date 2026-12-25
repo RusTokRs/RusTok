@@ -55,7 +55,7 @@ impl ScopedPg {
         }
         db.execute_unprepared(
             "CREATE TABLE IF NOT EXISTS tenant_modules (
-                id UUID PRIMARY KEY,
+                allowed BOOLEAN NOT NULL DEFAULT TRUE, id UUID PRIMARY KEY,
                 tenant_id UUID NOT NULL,
                 module_slug TEXT NOT NULL,
                 enabled BOOLEAN NOT NULL,

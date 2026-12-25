@@ -13,6 +13,19 @@ profiles use the [same CacheService path](../../../../apps/server/docs/CACHE_STA
 for generation-checked resolution and locale settings. Changing the site
 language does not require a new installation or a login form field.
 
+## Root Tenant
+
+Tenant stores one permanent installation binding. Installer establishes it
+on verified completion or reconciles unique completed installation evidence.
+The selected tenant remains active and its UUID survives runtime profile
+changes. The tenant owner rejects suspension and the schema protects the
+binding and its referenced row.
+
+The [Root administration API](../../../../docs/operations/tenant-runtime-profiles.md#root-tenant-administration)
+uses a current direct Root Tenant SuperAdmin session. Tenant owns identity
+and lifecycle. Auth and RBAC own the principal, and Modules owns native
+module grants and their effective policy.
+
 ## Purpose
 
 - publish the canonical tenant identity, lifecycle and tenant-module read surfaces;
@@ -32,6 +45,9 @@ language does not require a new installation or a login form field.
   returns the committed tenant rather than leaking a DB error. A supplied
   nonblank canonical domain must agree with the existing row on either replay
   path; reuse never renames a tenant or rewrites its domain;
+- explicit tenant creation resolves both unique violations and empty SQLite
+  `INSERT … RETURNING` results from the natural-key guard after rolling back its
+  savepoint. A duplicate slug or domain returns the corresponding owner conflict;
 - incremental locale-policy migration that seeds one enabled default row for any
   legacy tenant created before `tenant_locales` existed, before new invariants are installed;
 - cross-backend locale-policy constraints: PostgreSQL and SQLite use filtered unique

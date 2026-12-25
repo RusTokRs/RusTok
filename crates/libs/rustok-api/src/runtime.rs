@@ -57,7 +57,7 @@ impl SharedStaticModuleSettingsTransactionReader {
 /// intent (NULL) does not count as enabled: optional modules are off until
 /// the tenant explicitly enables them.
 ///
-/// This is the stored override, not effective module availability. Host-backed
+/// This checks the stored override and tenant grant. Host-backed
 /// GraphQL consults the Modules owner's policy instead; this raw check does not
 /// account for deployment defaults, dependencies, channels, or maintenance.
 pub async fn is_tenant_module_enabled(
@@ -68,10 +68,10 @@ pub async fn is_tenant_module_enabled(
     let backend = db.get_database_backend();
     let query = match backend {
         sea_orm::DbBackend::Sqlite => {
-            "SELECT 1 FROM tenant_modules WHERE (tenant_id = ?1 OR tenant_id = ?2) AND module_slug = ?3 AND enabled = 1 LIMIT 1"
+            "SELECT 1 FROM tenant_modules WHERE (tenant_id = ?1 OR tenant_id = ?2) AND module_slug = ?3 AND allowed = 1 AND enabled = 1 LIMIT 1"
         }
         _ => {
-            "SELECT 1 FROM tenant_modules WHERE tenant_id = $1 AND module_slug = $2 AND enabled = true LIMIT 1"
+            "SELECT 1 FROM tenant_modules WHERE tenant_id = $1 AND module_slug = $2 AND allowed = TRUE AND enabled = true LIMIT 1"
         }
     };
 
@@ -95,8 +95,8 @@ pub async fn is_tenant_module_enabled(
 
 /// Returns the settings snapshot for one exact tenant module that is not
 /// explicitly disabled, while participating in a caller-owned transaction.
-/// A row without recorded enablement intent (NULL, "settings without
-/// intent") exposes its settings; only an explicit disable hides them.
+/// A granted row without recorded enablement intent (NULL) exposes
+/// its settings. An explicit disable or grant denial hides them.
 ///
 /// PostgreSQL and MySQL use a shared row lock so a domain transaction cannot
 /// decide on stale module intent while lifecycle state is being changed.
@@ -108,13 +108,13 @@ pub async fn tenant_module_settings_in_tx(
     let backend = txn.get_database_backend();
     let query = match backend {
         sea_orm::DbBackend::Sqlite => {
-            "SELECT CAST(settings AS TEXT) AS settings_json FROM tenant_modules WHERE (tenant_id = ?1 OR tenant_id = ?2) AND module_slug = ?3 AND enabled IS NOT 0 LIMIT 1"
+            "SELECT CAST(settings AS TEXT) AS settings_json FROM tenant_modules WHERE (tenant_id = ?1 OR tenant_id = ?2) AND module_slug = ?3 AND allowed = 1 AND enabled IS NOT 0 LIMIT 1"
         }
         sea_orm::DbBackend::Postgres => {
-            "SELECT settings::text AS settings_json FROM tenant_modules WHERE tenant_id = $1 AND module_slug = $2 AND enabled IS NOT FALSE LIMIT 1 FOR SHARE"
+            "SELECT settings::text AS settings_json FROM tenant_modules WHERE tenant_id = $1 AND module_slug = $2 AND allowed IS TRUE AND enabled IS NOT FALSE LIMIT 1 FOR SHARE"
         }
         sea_orm::DbBackend::MySql => {
-            "SELECT CAST(settings AS CHAR) AS settings_json FROM tenant_modules WHERE tenant_id = ? AND module_slug = ? AND enabled IS NOT FALSE LIMIT 1 FOR SHARE"
+            "SELECT CAST(settings AS CHAR) AS settings_json FROM tenant_modules WHERE tenant_id = ? AND module_slug = ? AND allowed IS TRUE AND enabled IS NOT FALSE LIMIT 1 FOR SHARE"
         }
         _ => {
             return Err(DbErr::Custom(format!(
@@ -169,13 +169,13 @@ pub async fn tenant_module_settings(
     let backend = db.get_database_backend();
     let query = match backend {
         sea_orm::DbBackend::Sqlite => {
-            "SELECT CAST(settings AS TEXT) AS settings_json FROM tenant_modules WHERE (tenant_id = ?1 OR tenant_id = ?2) AND module_slug = ?3 AND enabled IS NOT 0 LIMIT 1"
+            "SELECT CAST(settings AS TEXT) AS settings_json FROM tenant_modules WHERE (tenant_id = ?1 OR tenant_id = ?2) AND module_slug = ?3 AND allowed = 1 AND enabled IS NOT 0 LIMIT 1"
         }
         sea_orm::DbBackend::Postgres => {
-            "SELECT settings::text AS settings_json FROM tenant_modules WHERE tenant_id = $1 AND module_slug = $2 AND enabled IS NOT FALSE LIMIT 1"
+            "SELECT settings::text AS settings_json FROM tenant_modules WHERE tenant_id = $1 AND module_slug = $2 AND allowed IS TRUE AND enabled IS NOT FALSE LIMIT 1"
         }
         _ => {
-            "SELECT CAST(settings AS CHAR) AS settings_json FROM tenant_modules WHERE tenant_id = ? AND module_slug = ? AND enabled IS NOT FALSE LIMIT 1"
+            "SELECT CAST(settings AS CHAR) AS settings_json FROM tenant_modules WHERE tenant_id = ? AND module_slug = ? AND allowed IS TRUE AND enabled IS NOT FALSE LIMIT 1"
         }
     };
 
@@ -287,7 +287,7 @@ mod tests {
         db.execute_unprepared(
             r#"
 CREATE TABLE tenant_modules (
-    tenant_id TEXT NOT NULL,
+    allowed BOOLEAN NOT NULL DEFAULT TRUE, tenant_id TEXT NOT NULL,
     module_slug TEXT NOT NULL,
     enabled INTEGER NULL,
     settings TEXT NOT NULL DEFAULT '{}',

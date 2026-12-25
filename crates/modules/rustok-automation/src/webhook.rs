@@ -7,10 +7,12 @@ use axum::{
 use rustok_web::{HttpError, HttpResult};
 use tracing::info;
 
-use rustok_tenant::{
+use rustok_tenant_ports::{
     PortActor, PortContext, PortError, PortErrorKind, TenantReadFactory, TenantReadRequest,
     TenantReadSelector,
 };
+
+const TENANT_LOOKUP_BUDGET: std::time::Duration = std::time::Duration::from_secs(5);
 
 #[derive(serde::Serialize)]
 pub struct WebhookResponse {
@@ -36,27 +38,42 @@ async fn receive(
 ) -> HttpResult<Json<WebhookResponse>> {
     // Resolve only the installed Tenant owner binding. The read port has
     // mandatory deadline semantics; a missing deadline rejects every webhook.
-    let tenant_factory = runtime.shared_get::<TenantReadFactory>().ok_or_else(|| {
-        HttpError::new(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "automation_tenant_provider_unavailable",
-            "Tenant provider unavailable",
-        )
-    })?;
+    let tenant_factory = runtime
+        .shared_get::<TenantReadFactory<_>>()
+        .ok_or_else(|| {
+            HttpError::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "automation_tenant_provider_unavailable",
+                "Tenant provider unavailable",
+            )
+        })?;
     let db = runtime.db_clone();
     let tenant_port = (tenant_factory.0)(db.clone());
     let context = PortContext::new("", PortActor::system(), "en", "workflow_webhook")
-        .with_deadline(std::time::Duration::from_secs(5));
-    let tenant = tenant_port
-        .read_tenant(
+        .with_deadline(TENANT_LOOKUP_BUDGET);
+    // Independently enforce the same deadline: a selected alternate provider
+    // cannot keep the signed webhook waiting merely by ignoring its context.
+    let tenant = tokio::time::timeout(
+        TENANT_LOOKUP_BUDGET,
+        tenant_port.read_tenant(
             context,
             TenantReadRequest {
                 selector: TenantReadSelector::Slug(tenant_slug.clone()),
                 include_inactive: false,
             },
+        ),
+    )
+    .await
+    .map_err(|_| {
+        map_tenant_lookup_error(
+            PortError::timeout(
+                "tenant.read_deadline_exceeded",
+                "Tenant lookup deadline exceeded",
+            ),
+            &tenant_slug,
         )
-        .await
-        .map_err(|err| map_tenant_lookup_error(err, &tenant_slug))?;
+    })?
+    .map_err(|err| map_tenant_lookup_error(err, &tenant_slug))?;
     if tenant.id.is_nil() || !tenant.is_active || tenant.slug != tenant_slug.trim().to_lowercase() {
         return Err(HttpError::not_found(
             "automation_unavailable",
@@ -124,11 +141,13 @@ fn map_tenant_lookup_error(err: PortError, tenant_slug: &str) -> HttpError {
             "workflow_tenant_not_found",
             format!("Tenant not found: {tenant_slug}"),
         ),
-        PortErrorKind::Timeout | PortErrorKind::Unavailable => HttpError::new(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "automation_tenant_provider_unavailable",
-            "Tenant lookup unavailable",
-        ),
+        PortErrorKind::Timeout | PortErrorKind::Unavailable | PortErrorKind::InvariantViolation => {
+            HttpError::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "automation_tenant_provider_unavailable",
+                "Tenant lookup unavailable",
+            )
+        }
         _ => HttpError::bad_request("workflow_operation_failed", "Tenant lookup failed"),
     }
 }
@@ -138,23 +157,26 @@ mod tests {
     use super::*;
     use axum::http::StatusCode;
 
-    struct TestTenant;
+    struct TestTenant {
+        slug: &'static str,
+        active: bool,
+    }
     #[async_trait::async_trait]
-    impl rustok_tenant::TenantReadPort for TestTenant {
+    impl rustok_tenant_ports::TenantReadPort for TestTenant {
         async fn read_tenant(
             &self,
             context: PortContext,
             request: TenantReadRequest,
-        ) -> Result<rustok_tenant::TenantReadProjection, PortError> {
-            context.require_policy(rustok_tenant::PortCallPolicy::read())?;
+        ) -> Result<rustok_tenant_ports::TenantReadProjection, PortError> {
+            context.require_policy(rustok_tenant_ports::PortCallPolicy::read())?;
             assert!(!request.include_inactive);
             assert_eq!(request.selector, TenantReadSelector::Slug("Example".into()));
-            Ok(rustok_tenant::TenantReadProjection {
+            Ok(rustok_tenant_ports::TenantReadProjection {
                 id: uuid::Uuid::from_u128(1),
                 name: "Example".into(),
-                slug: "example".into(),
+                slug: self.slug.into(),
                 domain: None,
-                is_active: true,
+                is_active: self.active,
                 default_locale: "en".into(),
                 settings: serde_json::Value::Null,
             })
@@ -163,7 +185,7 @@ mod tests {
         async fn read_default_active_tenant(
             &self,
             _: PortContext,
-        ) -> Result<rustok_tenant::TenantReadProjection, PortError> {
+        ) -> Result<rustok_tenant_ports::TenantReadProjection, PortError> {
             panic!("Webhook must never fall back to a default tenant")
         }
     }
@@ -213,7 +235,12 @@ mod tests {
         assert_eq!(missing.status, StatusCode::SERVICE_UNAVAILABLE);
 
         let host = host
-            .with_shared_value(TenantReadFactory(|_| Arc::new(TestTenant)))
+            .with_shared_value(TenantReadFactory::<sea_orm::DatabaseConnection>(|_| {
+                Arc::new(TestTenant {
+                    slug: "example",
+                    active: true,
+                })
+            }))
             .with_shared_value(rustok_workflow_ports::ScenarioFactory(|_, _, _| {
                 Arc::new(TestScenario)
             }))
@@ -242,6 +269,80 @@ mod tests {
         assert_eq!(duplicate.status, StatusCode::UNAUTHORIZED);
     }
 
+    struct StalledTenant;
+    #[async_trait::async_trait]
+    impl rustok_tenant_ports::TenantReadPort for StalledTenant {
+        async fn read_tenant(
+            &self,
+            _: PortContext,
+            _: TenantReadRequest,
+        ) -> Result<rustok_tenant_ports::TenantReadProjection, PortError> {
+            std::future::pending().await
+        }
+        async fn read_default_active_tenant(
+            &self,
+            _: PortContext,
+        ) -> Result<rustok_tenant_ports::TenantReadProjection, PortError> {
+            panic!("Webhook must never fall back to a default tenant")
+        }
+    }
+
+    #[tokio::test]
+    async fn webhook_bounds_a_stalled_selected_tenant_provider() {
+        let host = rustok_api::HostRuntimeContext::new(sea_orm::DatabaseConnection::default())
+            .with_shared_value(TenantReadFactory::<sea_orm::DatabaseConnection>(|_| {
+                std::sync::Arc::new(StalledTenant)
+            }));
+        let result = tokio::time::timeout(
+            std::time::Duration::from_secs(7),
+            receive(
+                State(host),
+                Path(("Example".into(), "hook".into())),
+                HeaderMap::new(),
+                Bytes::new(),
+            ),
+        )
+        .await
+        .expect("Webhook must enforce its own selected-provider deadline")
+        .err()
+        .unwrap();
+        assert_eq!(result.status, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(result.code, "automation_tenant_provider_unavailable");
+    }
+
+    #[tokio::test]
+    async fn webhook_rejects_wrong_or_inactive_owner_response_before_dispatch() {
+        use std::sync::Arc;
+        for factory in [
+            TenantReadFactory::<sea_orm::DatabaseConnection>(|_| {
+                Arc::new(TestTenant {
+                    slug: "other",
+                    active: true,
+                })
+            }),
+            TenantReadFactory::<sea_orm::DatabaseConnection>(|_| {
+                Arc::new(TestTenant {
+                    slug: "example",
+                    active: false,
+                })
+            }),
+        ] {
+            let host = rustok_api::HostRuntimeContext::new(sea_orm::DatabaseConnection::default())
+                .with_shared_value(factory);
+            let error = receive(
+                State(host),
+                Path(("Example".into(), "hook".into())),
+                HeaderMap::new(),
+                Bytes::new(),
+            )
+            .await
+            .err()
+            .unwrap();
+            assert_eq!(error.status, StatusCode::NOT_FOUND);
+            assert_eq!(error.code, "automation_unavailable");
+        }
+    }
+
     #[test]
     fn maps_tenant_not_found_to_http_404() {
         let err = map_tenant_lookup_error(
@@ -251,6 +352,16 @@ mod tests {
         assert_eq!(err.status, StatusCode::NOT_FOUND);
         assert_eq!(err.code, "workflow_tenant_not_found");
         assert!(err.message.contains("unknown-tenant"));
+    }
+
+    #[test]
+    fn maps_tenant_contract_corruption_to_unavailable() {
+        let err = map_tenant_lookup_error(
+            PortError::invariant_violation("tenant", "invalid response"),
+            "tenant-1",
+        );
+        assert_eq!(err.status, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(err.code, "automation_tenant_provider_unavailable");
     }
 
     #[test]
