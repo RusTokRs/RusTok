@@ -683,6 +683,15 @@ fn matched_with_literals<'a>(
     })
 }
 
+// Keep already normalized owned keys instead of duplicating their text.
+fn normalize_dependency_key(key: String) -> String {
+    if key.contains('-') {
+        key.replace('-', "_")
+    } else {
+        key
+    }
+}
+
 /// Parse a `Cargo.toml` manifest and return normalized crate identifiers declared
 /// exclusively in `[dev-dependencies]` (or `[target.*.dev-dependencies]`), not in `[dependencies]`.
 pub fn parse_dev_only_crates(manifest: &str) -> Result<BTreeSet<String>, toml::de::Error> {
@@ -708,10 +717,10 @@ pub fn parse_dev_only_crates(manifest: &str) -> Result<BTreeSet<String>, toml::d
     for table in std::iter::once(manifest.package).chain(manifest.target.into_values()) {
         // Cargo exposes a renamed dependency under its local key.
         for key in table.dependencies.into_keys() {
-            normal.insert(key.replace('-', "_"));
+            normal.insert(normalize_dependency_key(key));
         }
         for key in table.dev_dependencies.into_keys() {
-            development.insert(key.replace('-', "_"));
+            development.insert(normalize_dependency_key(key));
         }
     }
     development.retain(|key| !normal.contains(key));
