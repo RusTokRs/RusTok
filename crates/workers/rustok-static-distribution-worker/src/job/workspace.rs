@@ -148,7 +148,8 @@ fn validate_native_package_selection(
 ) -> Result<(), StaticDistributionJobError> {
     let invalid = StaticDistributionJobError::InvalidInput;
     let manifest = parse_modules_manifest(
-        std::str::from_utf8(manifest).map_err(|_| invalid("native manifest is not UTF-8".into()))?,
+        std::str::from_utf8(manifest)
+            .map_err(|_| invalid("native manifest is not UTF-8".into()))?,
     )
     .map_err(|error| invalid(format!("invalid native manifest: {error}")))?;
     validate_modules_manifest(&manifest)
@@ -162,7 +163,9 @@ fn validate_native_package_selection(
             .as_ref()
             .filter(|_| spec.source == "path")
             .ok_or_else(|| {
-                invalid(format!("Module '{slug}' package evidence is not materialized"))
+                invalid(format!(
+                    "Module '{slug}' package evidence is not materialized"
+                ))
             })?;
         let directory = root.join(validated_relative_path(relative)?);
         let canonical = fs::canonicalize(&directory).map_err(io_error)?;
@@ -177,7 +180,9 @@ fn validate_native_package_selection(
         let cargo = std::str::from_utf8(&cargo)
             .map_err(|_| invalid(format!("Module '{slug}' Cargo manifest is not UTF-8")))?;
         let cargo: toml::Value = toml::from_str(cargo).map_err(|error| {
-            invalid(format!("Module '{slug}' Cargo manifest is invalid: {error}"))
+            invalid(format!(
+                "Module '{slug}' Cargo manifest is invalid: {error}"
+            ))
         })?;
         if cargo
             .get("package")
@@ -885,7 +890,11 @@ inventory = { crate = "rustok-inventory", source = "path", path = "crates/invent
         let escaped = manifest.replace("crates/product", "../source/crates/product");
         let error =
             validate_native_package_selection(&files.workspace, escaped.as_bytes()).unwrap_err();
-        assert!(error.to_string().contains("generated output path is unsafe"));
+        assert!(
+            error
+                .to_string()
+                .contains("generated output path is unsafe")
+        );
     }
 
     #[test]
