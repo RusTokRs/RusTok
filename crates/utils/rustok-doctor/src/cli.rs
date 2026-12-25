@@ -685,7 +685,7 @@ fn scan_source_version<'a, 'b>(
 ) -> Result<(ScannedSource, Option<ScanPermit<'b>>), String> {
     // Reserve the bounded read envelope before opening the file or reading
     // a Git blob. A file may grow after a metadata estimate; don't rely on
-    // one for admission. Shrink the reservation to admitted source bytes.
+    // one for admission. Shrink the reservation to retained buffer capacity.
     let mut buffer = buffers.acquire(SOURCE_READ_RESERVATION)?;
     match reader.read_rust(target)? {
         discovery::Admission::Skipped(reason) => Ok((
@@ -697,7 +697,7 @@ fn scan_source_version<'a, 'b>(
             None,
         )),
         discovery::Admission::Admitted(source) => {
-            buffer.shrink_to(source.len())?;
+            buffer.shrink_to_source_capacity(&source)?;
             // The buffer reservation remains held throughout waiting and
             // lexical/AST work. The existing active-work budget is separate.
             let _permit = admission.acquire(source.len())?;
@@ -841,7 +841,7 @@ const ACTIVE_SOURCE_BUDGET: usize = 512 * 1024;
 const MIN_SOURCE_WEIGHT: usize = 16 * 1024;
 const SOURCE_READ_RESERVATION: usize = crate::source::MAX_RUST_SOURCE_BYTES as usize + 1;
 // Four maximum-size reads, with the extra byte used for rejecting growth.
-// Small successful reads release their unused reservation immediately.
+// Successful reads release only the reservation not backing their buffers.
 const BUFFERED_SOURCE_BUDGET: usize = 4 * SOURCE_READ_RESERVATION;
 
 struct ScanAdmission {
@@ -891,6 +891,12 @@ struct ScanPermit<'a> {
 }
 
 impl ScanPermit<'_> {
+    // A short read may retain a larger allocation after the file shrinks
+    // or a buffer grows. Do not release permits for that still-owned space.
+    fn shrink_to_source_capacity(&mut self, source: &String) -> Result<(), String> {
+        self.shrink_to(source.capacity())
+    }
+
     fn shrink_to(&mut self, bytes: usize) -> Result<(), String> {
         let weight = self.admission.weight(bytes);
         let released = self
@@ -2186,6 +2192,28 @@ mod scan_worker_tests {
             worker.join().unwrap();
         });
         assert_eq!(*admission.used.lock().unwrap(), 0);
+    }
+
+    #[test]
+    fn buffered_source_admission_charges_retained_capacity_not_short_read_length() {
+        let buffers = ScanAdmission::new(BUFFERED_SOURCE_BUDGET);
+        let active = ScanAdmission::default();
+        let mut source = String::with_capacity(256 * 1024);
+        source.push_str("fn example() {}");
+        let mut buffer = buffers.acquire(SOURCE_READ_RESERVATION).unwrap();
+        buffer.shrink_to_source_capacity(&source).unwrap();
+        assert_eq!(*buffers.used.lock().unwrap(), source.capacity());
+
+        // Parsing work remains based on source length, not spare capacity.
+        let work = active.acquire(source.len()).unwrap();
+        assert_eq!(*active.used.lock().unwrap(), MIN_SOURCE_WEIGHT);
+        drop(work);
+        assert_eq!(*active.used.lock().unwrap(), 0);
+
+        // Once the allocation is actually released, so is its reservation.
+        drop(source);
+        drop(buffer);
+        assert_eq!(*buffers.used.lock().unwrap(), 0);
     }
 
     #[test]
