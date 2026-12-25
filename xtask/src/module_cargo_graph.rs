@@ -93,9 +93,7 @@ fn parse_package_graph(output: &str) -> Result<Vec<ModuleCargoGraphPackage>> {
             continue;
         }
         let line = line.strip_suffix(" (*)").unwrap_or(line);
-        let (display, features) = line
-            .split_once('\t')
-            .context("Malformed Cargo graph row")?;
+        let (display, features) = line.split_once('\t').context("Malformed Cargo graph row")?;
         let mut identity = display.split_whitespace();
         let name = identity
             .next()
@@ -127,7 +125,10 @@ fn parse_package_graph(output: &str) -> Result<Vec<ModuleCargoGraphPackage>> {
     Ok(packages.into_iter().collect())
 }
 
-fn validate_graph_root_and_isolation(root: &str, packages: &[ModuleCargoGraphPackage]) -> Result<()> {
+fn validate_graph_root_and_isolation(
+    root: &str,
+    packages: &[ModuleCargoGraphPackage],
+) -> Result<()> {
     anyhow::ensure!(
         packages.iter().any(|package| package.package == root),
         "Cargo graph did not include requested package '{root}'"
@@ -146,7 +147,10 @@ pub(crate) fn resolve_module_test_graphs(
     plan: &mut ModuleTestPlanPreview,
     manifest: &Manifest,
 ) -> Result<()> {
-    let scope = plan.scope.as_mut().context("Module test scope is missing")?;
+    let scope = plan
+        .scope
+        .as_mut()
+        .context("Module test scope is missing")?;
     let declared_owners = scope
         .selected_owners
         .iter()
@@ -213,7 +217,9 @@ pub(crate) fn resolve_module_test_graphs(
     scope
         .unresolved
         .retain(|item| *item != "resolved_transitive_cargo_packages_and_features");
-    scope.unresolved.push("actual_compiled_and_linked_package_units");
+    scope
+        .unresolved
+        .push("actual_compiled_and_linked_package_units");
     plan.cargo_graphs = Some(graphs);
     Ok(())
 }
@@ -255,8 +261,14 @@ mod tests {
         assert!(test.argv.iter().any(|arg| arg == "--locked"));
         assert!(graph_request(&command(&["cargo", "test", "--workspace"])).is_err());
         assert!(
-            graph_request(&command(&["cargo", "check", "-p", "rustok-blog", "--all-features"]))
-                .is_err()
+            graph_request(&command(&[
+                "cargo",
+                "check",
+                "-p",
+                "rustok-blog",
+                "--all-features"
+            ]))
+            .is_err()
         );
     }
 
@@ -271,10 +283,9 @@ mod tests {
         assert_eq!(packages.len(), 3);
         validate_graph_root_and_isolation("rustok-blog", &packages).unwrap();
         assert!(validate_graph_root_and_isolation("unselected", &packages).is_err());
-        let host = parse_package_graph(
-            "rustok-blog v0.1.0\tserver\nrustok-server v0.1.0\tdefault\n",
-        )
-        .unwrap();
+        let host =
+            parse_package_graph("rustok-blog v0.1.0\tserver\nrustok-server v0.1.0\tdefault\n")
+                .unwrap();
         assert!(validate_graph_root_and_isolation("rustok-blog", &host).is_err());
         assert!(parse_package_graph("not a valid row").is_err());
     }
