@@ -39,7 +39,10 @@ pub use db::{
     create_postgres_database, drop_postgres_database_if_exists, postgres_database_url,
     setup_test_db, unique_postgres_database_name,
 };
-pub use events::{MockEventBus, MockEventTransport, mock_event_bus, mock_transactional_event_bus};
+pub use events::{
+    MockEventBus, MockEventTransport, mock_event_bus, mock_transactional_event_bus,
+    strict_mock_transactional_event_bus,
+};
 pub use helpers::{
     admin_context, customer_context, json_payload, manager_context, super_admin_context,
     unique_email, unique_slug, unique_test_id, user_context, wait_for, with_roles,

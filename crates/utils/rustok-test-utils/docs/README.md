@@ -87,9 +87,13 @@ transport reports `InMemory` and no transactional-write capability. Owners
 that deliberately test the non-durable publish-in-transaction fallback must
 opt in on their dev dependency, forwarded to canonical Core (not Outbox).
 The explicit fallback may leave records after rollback; strict append, root
-writer and write-once still refuse the mock. Cargo feature unification can
-enable Core fallback through another dependency; use a separate, inspected
-feature graph for strict rejection and commit/rollback proofs.
+writer and write-once still refuse the mock. The default utility helper
+rejects when another dependency enables Core fallback without selecting the
+utility feature. Use `strict_mock_transactional_event_bus()` or
+`TransactionalEventBus::new_strict(transport)` to enforce the same restriction
+even when the utility feature is unified. Inspect the graph; the historical
+Core `new` remains feature-dependent. A real owner writer is always needed
+for commit/rollback proof.
 
 The opt-in `jwt` feature provides `jwt::RsaKeyPairFixture::generate()` for
 fresh RSA-2048 PEM pairs. It returns a redacted `KeyGenerationError` rather

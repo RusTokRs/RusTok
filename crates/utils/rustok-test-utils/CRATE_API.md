@@ -85,9 +85,11 @@
   by default. The explicit `test-transport-fallback` feature forwards to Core
   only for deliberately non-durable mock publication; a recorded envelope
   can survive transaction rollback. Strict append, root writer and write-once
-  methods always reject a nontransactional transport. Cargo unifies features
-  across a selected graph; verify no Core fallback activation for actual
-  commit/rollback or rejection evidence, in separate invocations.
+  methods always reject a nontransactional transport. The default utility
+  helper does not inherit fallback merely because Core's feature was
+  activated independently. Since Cargo can also unify the utility feature,
+  use the explicitly strict fixture for unconditional rejection. Real
+  commit/rollback evidence always requires an actual transactional writer.
 - `events`: Event bus mocking and assertion helpers.
   - `MockEventTransport`: Implements `rustok_core::EventTransport` with
     `ReliabilityLevel::InMemory` and no transactional-write capability.
@@ -100,6 +102,12 @@
     payload.
   - `mock_event_bus() -> MockEventBus`
   - `mock_transactional_event_bus() -> TransactionalEventBus`
+    selects non-durable compatibility only when the utility feature is active.
+  - `strict_mock_transactional_event_bus() -> TransactionalEventBus` always
+    rejects unsupported transactional writes. For caller-owned records, pass
+    the transport to `TransactionalEventBus::new_strict`, which preserves
+    strictness when cloned and does not disable explicit outside-transaction
+    publish. The historical Core `new` remains feature-dependent.
 - `response::ResponseCheck`: dependency-neutral HTTP response assertions. Supply
   the expected and actual status, content type, bounded body collection result
   and byte limit. Check scalar/typed JSON, JSON pointers, explicit null or

@@ -24,7 +24,7 @@ fn count_for_tenant(events: &[rustok_outbox::SysEvent], tenant_id: Uuid) -> usiz
 async fn test_transactional_event_publishing_rollback() {
     let db = setup_test_db().await;
     let transport = Arc::new(OutboxTransport::new(db.clone()));
-    let event_bus = TransactionalEventBus::new(transport.clone());
+    let event_bus = TransactionalEventBus::new_strict(transport.clone());
 
     let tenant_id = Uuid::new_v4();
     let user_id = Uuid::new_v4();
@@ -52,7 +52,7 @@ async fn test_transactional_event_publishing_rollback() {
 async fn test_transactional_event_publishing_commit() {
     let db = setup_test_db().await;
     let transport = Arc::new(OutboxTransport::new(db.clone()));
-    let event_bus = TransactionalEventBus::new(transport.clone());
+    let event_bus = TransactionalEventBus::new_strict(transport.clone());
 
     let tenant_id = Uuid::new_v4();
     let user_id = Uuid::new_v4();
@@ -231,13 +231,12 @@ async fn test_pending_status_after_publish() {
     assert_eq!(pending_count, 1);
 }
 
-#[cfg(not(feature = "test-transport-fallback"))]
 #[tokio::test]
 async fn test_transactional_publish_rejects_non_transactional_transport() {
     use rustok_core::{Error, events::MemoryTransport};
 
     let db = setup_test_db().await;
-    let event_bus = TransactionalEventBus::new(Arc::new(MemoryTransport::new()));
+    let event_bus = TransactionalEventBus::new_strict(Arc::new(MemoryTransport::new()));
     let txn = db.begin().await.unwrap();
 
     let result = event_bus

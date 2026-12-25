@@ -161,13 +161,13 @@ impl MockEventTransport {
 ///
 /// This is a convenience function for creating a TransactionalEventBus
 /// that records events without requiring a real database.
-/// Unsupported transactional writes are rejected by default. Explicitly
-/// enabling the `test-transport-fallback` feature on the resolved Core graph
-/// permits non-durable publication via the legacy publish-in-transaction
-/// methods, even if the transaction rolls back. This is never commit proof.
-/// Strict append/write-once methods still reject the in-memory transport.
-/// Cargo features are additive: isolate strict tests from fallback-enabled
-/// dependencies.
+/// Unsupported transactional writes reject unless the utility's own
+/// `test-transport-fallback` feature is selected. Enabling Core's feature
+/// through another dependency alone does not opt this helper in.
+/// A fallback record can survive rollback; it is never commit proof.
+/// Cargo features are additive, so use `strict_mock_transactional_event_bus`
+/// to require rejection even when another consumer enables the utility's
+/// compatibility feature. Strict append/write-once always reject the mock.
 ///
 /// # Example
 ///
@@ -178,8 +178,22 @@ impl MockEventTransport {
 /// let bus: TransactionalEventBus = mock_transactional_event_bus();
 /// ```
 pub fn mock_transactional_event_bus() -> TransactionalEventBus {
-    let transport = Arc::new(MockEventTransport::new());
-    TransactionalEventBus::new(transport)
+    #[cfg(feature = "test-transport-fallback")]
+    {
+        TransactionalEventBus::new(Arc::new(MockEventTransport::new()))
+    }
+    #[cfg(not(feature = "test-transport-fallback"))]
+    {
+        strict_mock_transactional_event_bus()
+    }
+}
+
+/// Always rejects unsupported transactional writes, even when Cargo
+/// unifies the public utility's or Core's compatibility feature.
+/// Use `TransactionalEventBus::new_strict` with a caller-owned
+/// `MockEventTransport` when recorded envelopes must remain inspectable.
+pub fn strict_mock_transactional_event_bus() -> TransactionalEventBus {
+    TransactionalEventBus::new_strict(Arc::new(MockEventTransport::new()))
 }
 
 /// A mock event bus that records attempted and accepted publications separately.

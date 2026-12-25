@@ -150,6 +150,15 @@ non-transactional transport refuses the append even when the testing
 fallback is enabled. The writer does not commit or roll back the owner
 transaction. Root envelopes use `TransactionalEventWriter::write_event`.
 
+`TransactionalEventBus::new_strict(transport)` also refuses nontransactional
+writes through all `publish*_in_tx` methods (root, typed and caused) even
+when the compiled graph enables `test-transport-fallback`. The per-instance
+restriction survives cloning and does not disable explicit outside-
+transaction publication or real transactional transports. The historical
+`new` constructor retains feature-dependent test compatibility until its
+non-durable callers are migrated; do not use it for strict mixed-graph
+proofs.
+
 `EventTransport::write_contract_once_in_transaction` accepts a canonical
 contract envelope in the caller's transaction. It returns the same UUID for
 an exact replay, `ContractEventWriteOnceError::Conflict` for a different fact

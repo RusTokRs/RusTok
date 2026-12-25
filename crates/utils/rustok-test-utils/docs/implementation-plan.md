@@ -1561,6 +1561,47 @@ and `rustok-doctor/src/discovery.rs`. Pinned formatting for the changed
 Core and utility Rust files passed. No full owner/host/production suite
 was run.
 
+## Instance-level strict event profile (2026-12-25)
+
+- [x] Add a canonical per-instance strict Core constructor that cannot
+  use the compatibility fallback through root, typed or caused publication
+  even after Cargo feature unification. Cloning preserves the restriction;
+  real transactional transports and deliberate outside-transaction
+  publication still work.
+- [x] Make the default public helper refuse unsupported writes when only
+  Core's compatibility feature is enabled by another dependency. Expose
+  an unconditional strict fixture and caller-owned strict recorder recipe
+  when the utility feature itself is unified on. Preserve existing
+  explicitly opted-in callers without adding owner-specific dependencies.
+- [x] Prove all transaction entry paths under strict and compatibility
+  graphs, and add a sixth independent Cargo profile that enables Core
+  fallback without the utility feature. The external test requires a
+  positive compatibility witness and verifies both strict helpers refuse.
+- [x] Exercise real Outbox commit, rollback, rejection and wrapped
+  root/caused typed writes with the strict constructor under both graph
+  selections. Keep the ordinary owner compatibility cases intact.
+- [ ] Record exact CI counts, independent graph evidence, strict rejection
+  and actual transactional writer evidence for both feature selections.
+
+The historical Core `new` still honors the global test feature for existing
+non-durable test consumers; it is not an unconditional strict constructor.
+Repository inventory found 555 constructor references and 70 files using
+the public mock helper, including explicitly opted-in older owners. A
+complete cutover to an explicit non-durable constructor requires migration
+and verification of those owner-local call sites; this slice establishes
+the safe per-instance path and the default utility's Core-only isolation
+without silently changing existing opted-in owners. Do not treat the
+historical constructor or a compatibility mock as durable proof.
+
+Base `5fc975470216ad84919e8e15a1e0a8ce53475b01`: pinned rustfmt,
+locked no-deps metadata, architecture guard, seven Python regressions,
+remediation diff/dependency gates, workflow YAML/shell/Python syntax and
+all six generated manifest shapes passed. The actual sixth independent
+manifest was resolved locally with Cargo metadata: Core fallback true,
+utility fallback false, locked foundation/public-port closure and no
+other optional adapter selected. No local Rust test was executed;
+the behavioral and real-writer proof remains with targeted Actions.
+
 ## Verification
 
 Run in the agent's checkout. Record revision, features, command, executed

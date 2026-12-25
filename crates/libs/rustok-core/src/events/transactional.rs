@@ -13,6 +13,8 @@ use uuid::Uuid;
 #[derive(Clone)]
 pub struct TransactionalEventBus {
     transport: Option<Arc<dyn EventTransport>>,
+    #[cfg(feature = "test-transport-fallback")]
+    allow_test_transport_fallback: bool,
 }
 
 #[async_trait::async_trait]
@@ -36,16 +38,36 @@ impl TransactionalEventWriter for TransactionalEventBus {
 }
 
 impl TransactionalEventBus {
+    /// Constructs a host-selected bus. The historical test feature enables
+    /// non-durable publication for this constructor; strict callers use
+    /// `new_strict` even if another dependency enables that feature.
     pub fn new(transport: Arc<dyn EventTransport>) -> Self {
         Self {
             transport: Some(transport),
+            #[cfg(feature = "test-transport-fallback")]
+            allow_test_transport_fallback: true,
+        }
+    }
+
+    /// Requires transactional transport writes even in a feature-unified
+    /// test graph. Cloning preserves the restriction; it does not change
+    /// the selected transport or restrict explicit non-transactional publish.
+    pub fn new_strict(transport: Arc<dyn EventTransport>) -> Self {
+        Self {
+            transport: Some(transport),
+            #[cfg(feature = "test-transport-fallback")]
+            allow_test_transport_fallback: false,
         }
     }
 
     /// Allows a read facade to reuse an owner service without opening a delivery transport.
     /// An unexpected write fails even when the test transport fallback is enabled.
     pub fn read_only() -> Self {
-        Self { transport: None }
+        Self {
+            transport: None,
+            #[cfg(feature = "test-transport-fallback")]
+            allow_test_transport_fallback: false,
+        }
     }
 
     /// Identifies the selected delivery transport for capability-specific
@@ -89,13 +111,11 @@ impl TransactionalEventBus {
             transport.write_root_in_transaction(txn, envelope).await?;
         } else {
             #[cfg(feature = "test-transport-fallback")]
-            {
+            if self.allow_test_transport_fallback {
                 transport.publish(envelope).await?;
+                return Ok(envelope_id);
             }
-            #[cfg(not(feature = "test-transport-fallback"))]
-            {
-                return Err(transactional_transport_required(transport));
-            }
+            return Err(transactional_transport_required(transport));
         }
 
         Ok(envelope_id)
@@ -294,13 +314,11 @@ impl TransactionalEventBus {
                 .await?;
         } else {
             #[cfg(feature = "test-transport-fallback")]
-            {
+            if self.allow_test_transport_fallback {
                 transport.publish_contract(envelope).await?;
+                return Ok(envelope_id);
             }
-            #[cfg(not(feature = "test-transport-fallback"))]
-            {
-                return Err(transactional_transport_required(transport));
-            }
+            return Err(transactional_transport_required(transport));
         }
         Ok(envelope_id)
     }
