@@ -4524,6 +4524,33 @@ test commands took about 18 seconds including compilation. Repository
 Ruleset Contract and automatic Rust Formatting passed. No full
 package/workspace tests, Clippy, local build or external analyzer ran.
 
+### D09: account for the retained crate inventory — 2026-12-25
+
+Input main `63459fb65ace39f92dcea836da21be23f87b83a5`.
+The bounded Cargo response does not bound the retained combined package
+map, especially the separate discovery of standalone manifests. Apply a
+32 MiB accounted inventory budget to package-directory paths, package
+names and map-record slots from both sources before retaining each entry.
+Identical records are charged once; conflicting names for one directory
+or a budget violation reject selection before reading sources or emitting
+reports. Keep package-name matching, standalone discovery and source
+selection semantics unchanged for valid inputs. This inventory accounting
+is distinct from the process-output and filesystem-selection budgets,
+not an exact total allocation or RSS limit.
+
+**Verification:** [Doctor Focused Tests run 51740969999](https://github.com/RusTokRs/RusTok/actions/runs/51740969999)
+(job 159951546124) on `abce462d158c3d79ed0f8d3276c8b94c29fd6f2c`
+passed Doctor formatting and exactly three tests with zero failures:
+`discovery::tests::package_inventory_charges_unique_entries_and_rejects_conflicting_names`,
+`crate_selection_uses_package_names_and_rejects_non_packages`, and
+`crate_resolution_and_reports_use_the_same_findings`. The regression
+covers exact and insufficient budgets, duplicate records and conflicting
+identity without mutating the retained inventory. CLI controls cover
+Cargo workspace and standalone crate lookup and existing report behavior.
+The three commands took about 22 seconds including compilation. Repository
+Ruleset Contract and automatic Rust Formatting passed. No full
+package/workspace tests, Clippy, local build or external analyzer ran.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.
