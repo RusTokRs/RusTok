@@ -6,12 +6,12 @@ use anyhow::{Context, Result, ensure};
 use std::{fs, path::Path, process::Command};
 use toml::Value;
 
-const OWNER: &str = "rustok-scaffold-matrix-fba-projection-api";
-const SLUG: &str = "scaffold_matrix_fba_projection_api";
-const ADMIN: &str = "rustok-scaffold-matrix-fba-projection-api-admin";
-const PORTS: &str = "rustok-scaffold-matrix-fba-projection-api-ports";
+pub(super) const OWNER: &str = "rustok-scaffold-matrix-fba-projection-api";
+pub(super) const SLUG: &str = "scaffold_matrix_fba_projection_api";
+pub(super) const ADMIN: &str = "rustok-scaffold-matrix-fba-projection-api-admin";
+pub(super) const PORTS: &str = "rustok-scaffold-matrix-fba-projection-api-ports";
 const CASE: &str = "postgres_selected_remote_admin_transport";
-const FIXTURE: &[&str] = &[
+pub(super) const FIXTURE: &[&str] = &[
     SLUG,
     "--with-db",
     "--entity",
@@ -24,12 +24,12 @@ const FIXTURE: &[&str] = &[
     "admin",
 ];
 const SOURCE: &str = include_str!("selected_fba_admin_fixture.rs.in");
-const SUPPORT: &str = include_str!("selected_fba_admin_support.rs.in");
-const WIRE: &str = include_str!("selected_fba_admin_wire.rs.in");
+pub(super) const SUPPORT: &str = include_str!("selected_fba_admin_support.rs.in");
+pub(super) const WIRE: &str = include_str!("selected_fba_admin_wire.rs.in");
 const FAILURE: &str = "generated remote admin mounted title";
 const WRONG_TITLE: &str = "wrong remote admin title";
 
-fn manifest(workspace: &Value) -> Result<String> {
+pub(super) fn manifest(workspace: &Value) -> Result<String> {
     let mut manifest: Value =
         toml::from_str(&shared::harness_manifest(workspace, OWNER, SLUG, true)?)?;
     manifest["package"]["name"] = Value::String("scaffold-selected-remote-admin".into());
@@ -89,7 +89,7 @@ pub(super) fn preview(offline: bool, postgres: bool) -> serde_json::Value {
     })
 }
 
-fn configure(command: &mut Command) -> Result<()> {
+pub(super) fn configure(command: &mut Command) -> Result<()> {
     select_remote(command)?;
     command.env(
         "SCAFFOLD_MATRIX_FBA_PROJECTION_API_ADMIN_TOKEN",
@@ -99,21 +99,7 @@ fn configure(command: &mut Command) -> Result<()> {
 }
 
 impl Matrix {
-    pub(super) fn generated_selected_fba_admin_api_tests(&self, scratch: &Path) -> Result<()> {
-        self.generate_with_matching_previews(FIXTURE)?;
-        let harness = scratch.join("selected-fba-admin");
-        fs::create_dir_all(harness.join("tests/support"))?;
-        fs::create_dir(harness.join("src"))?;
-        fs::write(harness.join("src/lib.rs"), "")?;
-        fs::write(harness.join("tests/admin_transport.rs"), SOURCE)?;
-        fs::write(harness.join("tests/support/admin.rs"), SUPPORT)?;
-        fs::write(harness.join("tests/support/wire.rs"), WIRE)?;
-        let workspace: Value =
-            toml::from_str(&fs::read_to_string(self.source.join("Cargo.toml"))?)?;
-        fs::write(harness.join("Cargo.toml"), manifest(&workspace)?)?;
-        fs::copy(self.source.join("Cargo.lock"), harness.join("Cargo.lock"))?;
-        let manifest = harness.join("Cargo.toml");
-        let manifest = manifest.to_str().context("Harness manifest is not UTF-8")?;
+    pub(super) fn assert_selected_admin_graph(&self, manifest: &str) -> Result<()> {
         let graph = self
             .cargo_process("tree")
             .args(&port_api::external_graph(manifest)[1..])
@@ -165,6 +151,25 @@ impl Matrix {
                 "Missing {feature}"
             );
         }
+        Ok(())
+    }
+
+    pub(super) fn generated_selected_fba_admin_api_tests(&self, scratch: &Path) -> Result<()> {
+        self.generate_with_matching_previews(FIXTURE)?;
+        let harness = scratch.join("selected-fba-admin");
+        fs::create_dir_all(harness.join("tests/support"))?;
+        fs::create_dir(harness.join("src"))?;
+        fs::write(harness.join("src/lib.rs"), "")?;
+        fs::write(harness.join("tests/admin_transport.rs"), SOURCE)?;
+        fs::write(harness.join("tests/support/admin.rs"), SUPPORT)?;
+        fs::write(harness.join("tests/support/wire.rs"), WIRE)?;
+        let workspace: Value =
+            toml::from_str(&fs::read_to_string(self.source.join("Cargo.toml"))?)?;
+        fs::write(harness.join("Cargo.toml"), manifest(&workspace)?)?;
+        fs::copy(self.source.join("Cargo.lock"), harness.join("Cargo.lock"))?;
+        let manifest = harness.join("Cargo.toml");
+        let manifest = manifest.to_str().context("Harness manifest is not UTF-8")?;
+        self.assert_selected_admin_graph(manifest)?;
         let run = || -> Result<(bool, String)> {
             let mut command = self.cargo_process("test");
             command.args(args(manifest));

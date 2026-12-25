@@ -503,6 +503,16 @@ fail at its exact assertion. External PostgreSQL, selected gRPC service
 and explicit fixture policy/key material are visible in the dry run; this
 does not certify a separate broker deployment or production host middleware.
 
+Use `cargo xtask module verify-scaffold --generated-selected-next-admin-api-tests-only --postgres`
+for the actual generated Next Admin TypeScript transport with the existing
+host Apollo executor, supervised Node 24+ and two disposable PostgreSQL DBs.
+The fixture's loopback GraphQL bridge deliberately discards a committed reply,
+then observes exact UUID replay; reauthorization denial on a retry must not
+create another receipt. It also checks edit/publication and mounted Leptos
+read parity. Install only the pinned mandatory Apollo closure from the
+host lock. No full Next browser host, default platform or production
+authentication middleware is exercised.
+
 Use `cargo xtask module verify-scaffold --generated-selected-fba-admin-api-tests-only --postgres`
 for actual generated remote FBA administration through GraphQL and mounted
 JSON. Two separately provisioned PostgreSQL databases and a supervised

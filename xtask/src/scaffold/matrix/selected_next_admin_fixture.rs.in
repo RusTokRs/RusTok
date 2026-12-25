@@ -1,0 +1,231 @@
+// Reuse the actual selected remote admin fixture and its independent wire
+// types; no decoding or mock owner in the Node client.
+#![allow(dead_code, unused_imports, unused_macros)]
+include!("support/admin.rs");
+include!("support/bridge.rs");
+
+#[tokio::test]
+#[ignore = "requires Node 24+, disposable PostgreSQL and loopback generated service"]
+async fn postgres_selected_next_admin_graphql_client() {
+    let url = std::env::var("RUSTOK_SCAFFOLD_TEST_POSTGRES_URL").unwrap();
+    let owner = unique_postgres_database_name("scaffold_next_admin_owner");
+    let host = unique_postgres_database_name("scaffold_next_admin_host");
+    with_postgres_databases(&url, [&owner, &host], |[owner, host]| async move {
+        contract(owner, host).await;
+        Ok::<_, sea_orm::DbErr>(())
+    })
+    .await
+    .unwrap();
+}
+
+async fn contract(owner: PostgresDatabase, host_db: PostgresDatabase) {
+    let _ = any_spawner::Executor::init_tokio();
+    let db = owner.connection();
+    let host_db = host_db.connection();
+    let tenants = [Uuid::new_v4(), Uuid::new_v4()];
+    prepare(&db, &host_db, tenants).await;
+    let actor = auth(tenants[0]);
+    let foreign = auth(tenants[1]);
+    let service = start(&owner, tenants);
+    ready(&service, &actor).await;
+    let host = composition(&host_db);
+    let bridge = Bridge::new(schema(host.clone()), actor.clone(), foreign);
+    let (server, url) = Server::start(bridge.clone()).await;
+    let mut command = Command::new("node");
+    command
+        .current_dir(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../ws/apps/next-admin"
+        ))
+        .args(["--experimental-strip-types", "scaffold-next-api-client.mjs"])
+        .env("RUSTOK_NEXT_API_URL", url)
+        .env("RUSTOK_NEXT_PRIMARY", tenants[0].to_string())
+        .env("RUSTOK_NEXT_FOREIGN", tenants[1].to_string())
+        .env("RUSTOK_NEXT_ACTOR_TOKEN", &bridge.tokens[0])
+        .env("RUSTOK_NEXT_REVOKED_TOKEN", &bridge.tokens[1])
+        .env("RUSTOK_NEXT_FOREIGN_TOKEN", &bridge.tokens[2])
+        .env("RUSTOK_NEXT_REVOKE_AFTER_TOKEN", &bridge.tokens[3])
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    let node = owner.spawn_child(&mut command).unwrap();
+    let output = tokio::time::timeout(
+        Duration::from_secs(60),
+        node.wait_with_output_bounded(64 * 1024),
+    )
+    .await
+    .expect("Node client must finish")
+    .unwrap();
+    assert!(
+        output.status.success(),
+        "actual generated Next admin client failed:\n{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    server.stop().await;
+    let result: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let created: Record = next_record(result["created"].clone());
+    let edited: Record = next_record(result["edited"].clone());
+    let published: Record = next_record(result["published"].clone());
+    assert_eq!(created.id, edited.id);
+    assert_eq!(edited.id, published.id);
+    let calls = bridge.calls.lock().unwrap().clone();
+    let matching = |title: &str| {
+        calls
+            .iter()
+            .filter(|call| call.variables["input"]["title"] == title)
+            .collect::<Vec<_>>()
+    };
+    let replay = matching("Next uncertain commit");
+    assert_eq!(replay.len(), 2);
+    assert!(replay[0].discarded && !replay[1].discarded);
+    assert_eq!(
+        replay[0].variables, replay[1].variables,
+        "retry must preserve all variables and operation UUID"
+    );
+    assert_eq!(replay[0].reply, replay[1].reply);
+    assert_eq!(replay[0].token_mode, "actor");
+    let key = |call: &Call| {
+        call.variables["idempotencyKey"]
+            .as_str()
+            .unwrap()
+            .parse::<Uuid>()
+            .unwrap()
+    };
+    let create_key = key(replay[0]);
+    assert!(!create_key.is_nil());
+    receipt(
+        &db,
+        &actor,
+        create_key,
+        "create",
+        None,
+        &RecordOperation::Create(SaveTitle {
+            locale: "en".into(),
+            title: "Next uncertain commit".into(),
+        }),
+        &created,
+    )
+    .await;
+
+    let edit = matching("Titre modifié");
+    assert_eq!(edit.len(), 1);
+    receipt(
+        &db,
+        &actor,
+        key(edit[0]),
+        "save_title",
+        Some(created.id),
+        &RecordOperation::SaveTitle {
+            id: created.id,
+            revision: 1,
+            input: SaveTitle {
+                locale: "fr".into(),
+                title: "Titre modifié".into(),
+            },
+        },
+        &edited,
+    )
+    .await;
+    let publish = calls
+        .iter()
+        .filter(|call| call.variables["published"] == true)
+        .collect::<Vec<_>>();
+    assert_eq!(publish.len(), 1);
+    receipt(
+        &db,
+        &actor,
+        key(publish[0]),
+        "set_publication",
+        Some(created.id),
+        &RecordOperation::SetPublication {
+            id: created.id,
+            revision: 2,
+            published: true,
+            locale: "fr".into(),
+        },
+        &published,
+    )
+    .await;
+
+    let denied = matching("Must not commit");
+    assert_eq!(
+        denied.len(),
+        1,
+        "terminal permission denial cannot trigger a resend"
+    );
+    assert_eq!(
+        denied[0].reply["errors"][0]["extensions"]["code"],
+        "PERMISSION_DENIED"
+    );
+    let revoked = matching("Next commit then revoked");
+    assert_eq!(revoked.len(), 2);
+    assert!(revoked[0].discarded && !revoked[1].discarded);
+    assert_eq!(revoked[0].variables, revoked[1].variables);
+    assert_eq!(
+        revoked[1].reply["errors"][0]["extensions"]["code"],
+        "PERMISSION_DENIED"
+    );
+    let uncertain: Record =
+        next_record(revoked[0].reply["data"][CREATE.trim_start_matches('/')].clone());
+    assert_ne!(uncertain.id, created.id);
+    assert_eq!(
+        (uncertain.title.as_str(), uncertain.revision.as_str()),
+        ("Next commit then revoked", "1")
+    );
+    receipt(
+        &db,
+        &actor,
+        key(revoked[0]),
+        "create",
+        None,
+        &RecordOperation::Create(SaveTitle {
+            locale: "en".into(),
+            title: "Next commit then revoked".into(),
+        }),
+        &uncertain,
+    )
+    .await;
+    assert_eq!(
+        receipt_count(&db).await,
+        4,
+        "two creates, one edit, one publication only"
+    );
+    let facts = SysEvents::find().all(&db).await.unwrap();
+    assert_eq!(facts.len(), 1);
+    let envelope: rustok_events::ContractEventEnvelope =
+        serde_json::from_value(facts[0].payload.clone()).unwrap();
+    assert_eq!(envelope.actor_id(), Some(actor.user_id));
+    let rustok_events::ContractEventPayload::LocalizedIndexRefresh(fact) =
+        envelope.payload().unwrap()
+    else {
+        panic!("expected publication refresh")
+    };
+    assert_eq!((fact.record_id, fact.source_version), (published.id, 3));
+
+    // A second, real mounted client observes the same remote data, without
+    // using the Node client result to configure or replace the owner port.
+    let mounted: Record = mounted(
+        &host,
+        "record",
+        actor.tenant_id,
+        &actor,
+        json!({"id":created.id,"locale":"fr"}),
+    )
+    .await;
+    assert_eq!(mounted, published);
+    service.terminate().await.unwrap();
+}
+
+// Apollo legitimately requests __typename in addition to the exact emitted
+// fields. Validate just that metadata; every other extra field is rejected
+// by the independent Record decoder.
+fn next_record(mut value: Value) -> Record {
+    if let Some(typename) = value
+        .as_object_mut()
+        .expect("record object")
+        .remove("__typename")
+    {
+        assert_eq!(typename, "ScaffoldMatrixFbaProjectionApiAdminRecord");
+    }
+    serde_json::from_value(value).unwrap()
+}

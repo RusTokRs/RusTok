@@ -442,6 +442,25 @@ The fixture uses actual database settings and explicit fixture delegation
 and request authority; does not claim production authentication middleware.
 The mounted title mutation is an independent negative control.
 
+**Generated Next Admin live client increment.** After the selected
+remote administration fixture, the dedicated
+`--generated-selected-next-admin-api-tests-only --postgres` profile runs the
+actual emitted Next Admin TypeScript transport and the existing host Apollo
+GraphQL executor in a supervised Node process. Install only the locked
+mandatory Apollo dependency closure, not a full Next host. A loopback
+test-only HTTP bridge executes the actual generated GraphQL schema on the
+selected host against the independently supervised gRPC owner and separate
+PostgreSQL databases. Discard a successful create response after owner
+commit, verify the client repeats the exact operation UUID and variables,
+observe one durable receipt, then repeat with authority revoked before the
+retry and require a typed denial without another owner write. Check
+localized read/edit/publication, settings-driven pagination, foreign tenant
+denial, and the real mounted Leptos read of the same owner result. Prove an
+isolated generated client title mutation fails the actual consumer
+assertion. This is a real Node/HTTP/client/owner contract with explicit
+fixture request authority, not a mounted Next browser or production RBAC.
+Record exact executable evidence separately.
+
 **Selected remote FBA projection transport increment.** Generate an
 external selected Distribution profile with the actual gRPC owner
 entrypoint and two separately provisioned PostgreSQL databases. The

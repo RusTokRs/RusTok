@@ -1,0 +1,170 @@
+use axum::{Json, Router, extract::State, http::HeaderMap, routing::post};
+use std::sync::{
+    Mutex,
+    atomic::{AtomicBool, Ordering},
+};
+
+#[derive(Clone, Debug)]
+struct Call {
+    token_mode: &'static str,
+    variables: Value,
+    reply: Value,
+    discarded: bool,
+}
+
+#[derive(Clone)]
+struct Bridge {
+    schema: AdminSchema,
+    actor: AuthContext,
+    foreign: AuthContext,
+    tokens: [String; 4],
+    uncertain_discarded: Arc<AtomicBool>,
+    revoke_discarded: Arc<AtomicBool>,
+    calls: Arc<Mutex<Vec<Call>>>,
+}
+impl Bridge {
+    fn new(schema: AdminSchema, actor: AuthContext, foreign: AuthContext) -> Self {
+        Self {
+            schema,
+            actor,
+            foreign,
+            tokens: std::array::from_fn(|_| Uuid::new_v4().simple().to_string()),
+            uncertain_discarded: Arc::new(AtomicBool::new(false)),
+            revoke_discarded: Arc::new(AtomicBool::new(false)),
+            calls: Arc::new(Mutex::new(vec![])),
+        }
+    }
+}
+
+// Test-only HTTP trust boundary. Real generated GraphQL schema, composed
+// gateway, gRPC owner and database execute every admitted operation.
+// The bridge maps fixture credentials to explicit contexts, not production login.
+async fn bridge(
+    State(state): State<Bridge>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> axum::response::Response {
+    let header = |name: &str| {
+        headers
+            .get(name)
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or("")
+    };
+    let bearer = header("authorization")
+        .strip_prefix("Bearer ")
+        .unwrap_or("");
+    let Some(index) = state.tokens.iter().position(|token| token == bearer) else {
+        return StatusCode::UNAUTHORIZED.into_response();
+    };
+    let mode = ["actor", "revoked", "foreign", "revoke-after"][index];
+    let mut actor = if index == 2 {
+        state.foreign.clone()
+    } else {
+        state.actor.clone()
+    };
+    if index == 1 || (index == 3 && state.revoke_discarded.load(Ordering::SeqCst)) {
+        actor.permissions.clear();
+    }
+    let Ok(scope) = header("x-tenant-id").parse::<Uuid>() else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    if header("x-tenant-slug") != scope.to_string()
+        || !["en", "fr"].contains(&header("accept-language"))
+    {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
+    let Some(query) = body["query"].as_str() else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    let variables = body["variables"].clone();
+    let result = state
+        .schema
+        .execute(
+            request(query, variables.clone(), scope, Some(&actor)).data(RequestContext {
+                tenant_id: scope,
+                user_id: Some(actor.user_id),
+                channel_id: None,
+                channel_slug: None,
+                channel_resolution_source: None,
+                locale: header("accept-language").into(),
+                correlation_id: Uuid::new_v4().to_string(),
+            }),
+        )
+        .await;
+    let succeeded = result.errors.is_empty();
+    let reply = serde_json::to_value(result).unwrap();
+    let title = variables["input"]["title"].as_str();
+    let discard = succeeded
+        && match (mode, title) {
+            ("actor", Some("Next uncertain commit")) => {
+                !state.uncertain_discarded.swap(true, Ordering::SeqCst)
+            }
+            ("revoke-after", Some("Next commit then revoked")) => {
+                !state.revoke_discarded.swap(true, Ordering::SeqCst)
+            }
+            _ => false,
+        };
+    state.calls.lock().unwrap().push(Call {
+        token_mode: mode,
+        variables,
+        reply: reply.clone(),
+        discarded: discard,
+    });
+    if discard {
+        // A committed GraphQL operation with an unknown transport outcome
+        // to the consumer, not an artificial successful response.
+        return (
+            StatusCode::BAD_GATEWAY,
+            "fixture dropped committed response",
+        )
+            .into_response();
+    }
+    Json(reply).into_response()
+}
+
+struct Server {
+    shutdown: Option<tokio::sync::oneshot::Sender<()>>,
+    task: Option<tokio::task::JoinHandle<()>>,
+}
+impl Server {
+    async fn start(state: Bridge) -> (Self, String) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let (shutdown, stop) = tokio::sync::oneshot::channel();
+        let task = tokio::spawn(async move {
+            axum::serve(
+                listener,
+                Router::new()
+                    .route("/api/graphql", post(bridge))
+                    .with_state(state),
+            )
+            .with_graceful_shutdown(async {
+                let _ = stop.await;
+            })
+            .await
+            .unwrap();
+        });
+        (
+            Self {
+                shutdown: Some(shutdown),
+                task: Some(task),
+            },
+            format!("http://{address}/api/graphql"),
+        )
+    }
+    async fn stop(mut self) {
+        self.shutdown.take().unwrap().send(()).unwrap();
+        tokio::time::timeout(Duration::from_secs(5), self.task.as_mut().unwrap())
+            .await
+            .unwrap()
+            .unwrap();
+        self.task.take();
+    }
+}
+impl Drop for Server {
+    fn drop(&mut self) {
+        if let Some(task) = self.task.take() {
+            task.abort();
+        }
+    }
+}

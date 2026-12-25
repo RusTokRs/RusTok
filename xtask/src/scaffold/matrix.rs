@@ -17,9 +17,10 @@ mod public_mounted_api;
 mod remote_port_api;
 mod selected_fba_admin_api;
 mod selected_fba_public_projection_api;
+mod selected_next_admin_api;
 mod selected_public_projection_api;
 
-pub(crate) const USAGE: &str = "cargo xtask module verify-scaffold [--offline] [--generated-api-tests-only | --generated-fba-api-tests-only | --generated-mounted-api-tests-only | --generated-public-mounted-api-tests-only | --generated-fba-public-mounted-api-tests-only | --generated-fba-public-collection-api-tests-only | --generated-port-api-tests-only | --generated-remote-port-api-tests-only | --generated-selected-public-projection-api-tests-only | --generated-selected-fba-public-projection-api-tests-only | --generated-selected-fba-admin-api-tests-only | --record-ports-only | --flex-donor-only | --public-index-only | --public-search-only | --public-cache-only | --public-events-only | --standalone-outbox-only | --standalone-projections-only | --composition-only | --admin-clients-only | --storefront-browser-only] [--postgres (generated API tests only)] [--dry-run (generated API tests only)]";
+pub(crate) const USAGE: &str = "cargo xtask module verify-scaffold [--offline] [--generated-api-tests-only | --generated-fba-api-tests-only | --generated-mounted-api-tests-only | --generated-public-mounted-api-tests-only | --generated-fba-public-mounted-api-tests-only | --generated-fba-public-collection-api-tests-only | --generated-port-api-tests-only | --generated-remote-port-api-tests-only | --generated-selected-public-projection-api-tests-only | --generated-selected-fba-public-projection-api-tests-only | --generated-selected-fba-admin-api-tests-only | --generated-selected-next-admin-api-tests-only | --record-ports-only | --flex-donor-only | --public-index-only | --public-search-only | --public-cache-only | --public-events-only | --standalone-outbox-only | --standalone-projections-only | --composition-only | --admin-clients-only | --storefront-browser-only] [--postgres (generated API tests only)] [--dry-run (generated API tests only)]";
 
 const GENERATED_FBA_API_OWNER: &str = "rustok-scaffold-matrix-fba-api";
 const GENERATED_FBA_API_TEST: &str = "generated_fba_admin_graphql_receipts";
@@ -265,6 +266,7 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
             | "--generated-selected-public-projection-api-tests-only"
             | "--generated-selected-fba-public-projection-api-tests-only"
             | "--generated-selected-fba-admin-api-tests-only"
+            | "--generated-selected-next-admin-api-tests-only"
             | "--record-ports-only"
             | "--flex-donor-only"
             | "--public-index-only"
@@ -299,6 +301,7 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
     let selected_fba_projection_api =
         profile == Some("--generated-selected-fba-public-projection-api-tests-only");
     let selected_fba_admin_api = profile == Some("--generated-selected-fba-admin-api-tests-only");
+    let selected_next_admin_api = profile == Some("--generated-selected-next-admin-api-tests-only");
     let explicit_api = generated_api
         || mounted_api
         || public_mounted_api
@@ -308,13 +311,17 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
         || fba_public_collection_api
         || selected_projection_api
         || selected_fba_projection_api
-        || selected_fba_admin_api;
+        || selected_fba_admin_api
+        || selected_next_admin_api;
     ensure!(
         !remote_port_api || generated_postgres || dry_run,
         "Remote RecordPort requires explicit --postgres and a disposable PostgreSQL fixture"
     );
     ensure!(
-        !(selected_projection_api || selected_fba_projection_api || selected_fba_admin_api)
+        !(selected_projection_api
+            || selected_fba_projection_api
+            || selected_fba_admin_api
+            || selected_next_admin_api)
             || generated_postgres
             || dry_run,
         "Selected remote or public projection API requires explicit --postgres and a disposable PostgreSQL fixture"
@@ -326,6 +333,8 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
     let preview = || {
         if mounted_api {
             mounted_api::preview(offline, generated_postgres)
+        } else if selected_next_admin_api {
+            selected_next_admin_api::preview(offline, generated_postgres)
         } else if selected_fba_admin_api {
             selected_fba_admin_api::preview(offline, generated_postgres)
         } else if selected_fba_projection_api {
@@ -445,6 +454,8 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
         );
     } else if mounted_api {
         matrix.generated_mounted_api_tests(generated_postgres)?;
+    } else if selected_next_admin_api {
+        matrix.generated_selected_next_admin_api_tests(&scratch.root)?;
     } else if selected_fba_admin_api {
         matrix.generated_selected_fba_admin_api_tests(&scratch.root)?;
     } else if selected_fba_projection_api {

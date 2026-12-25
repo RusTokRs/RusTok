@@ -1,0 +1,60 @@
+// Resolve only the existing Next alias and the generated TS module's
+// extensionless operation import. Execute both actual sources unchanged.
+import assert from 'node:assert/strict';
+import { registerHooks } from 'node:module';
+
+const transport = new URL('./packages/scaffold-matrix-fba-projection-api/src/transport.ts', import.meta.url);
+const graphql = new URL('./src/shared/api/graphql.ts', import.meta.url);
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    if (context.parentURL === transport.href && specifier === '@/shared/api/graphql') {
+      return nextResolve(graphql.href, context);
+    }
+    if (context.parentURL === transport.href && specifier === './operations') {
+      return nextResolve(new URL('./operations.ts', transport).href, context);
+    }
+    return nextResolve(specifier, context);
+  }
+});
+
+const client = await import(transport.href);
+const { GraphqlError } = await import(graphql.href);
+const primary = process.env.RUSTOK_NEXT_PRIMARY;
+const secondary = process.env.RUSTOK_NEXT_FOREIGN;
+const opts = (token, tenantId = primary, locale = 'fr') => ({
+  token, tenantId, tenantSlug: tenantId, locale,
+  graphqlUrl: process.env.RUSTOK_NEXT_API_URL
+});
+const admitted = opts(process.env.RUSTOK_NEXT_ACTOR_TOKEN);
+const revoked = opts(process.env.RUSTOK_NEXT_REVOKED_TOKEN);
+const foreign = opts(process.env.RUSTOK_NEXT_FOREIGN_TOKEN, secondary);
+const revokeAfterCommit = opts(process.env.RUSTOK_NEXT_REVOKE_AFTER_TOKEN);
+const code = expected => error => error instanceof GraphqlError && error.code === expected;
+
+// The loopback bridge really commits before discarding the first response.
+const created = await client.createDraft({ locale: 'en', title: 'Next uncertain commit' }, admitted);
+assert.equal(created.title, 'Next uncertain commit', 'generated Next actual owner title');
+assert.equal(created.revision, '1');
+assert.equal(created.published, false);
+assert.deepEqual(await client.getRecord(created.id, 'en', admitted), created);
+const page = await client.listRecords({ page: 1, order: 'NEWEST_FIRST' }, {...admitted, locale: 'en'});
+assert.deepEqual([page.total, page.page, page.perPage, page.items], [1, 1, 1, [created]]);
+await assert.rejects(client.getRecord(created.id, 'en', foreign), code('NOT_FOUND'));
+await assert.rejects(client.createDraft({ locale: 'en', title: 'Must not commit' }, revoked), code('PERMISSION_DENIED'));
+
+const edited = await client.saveTitle(created, { locale: 'fr', title: 'Titre modifié' }, admitted);
+assert.equal(edited.title, 'Titre modifié');
+assert.equal(edited.revision, '2');
+assert.deepEqual(edited.availableLocales, ['en', 'fr']);
+const published = await client.setPublication(edited, admitted);
+assert.equal(published.published, true);
+assert.equal(published.revision, '3');
+assert.deepEqual(await client.getRecord(created.id, 'fr', admitted), published);
+
+await assert.rejects(
+  client.createDraft({ locale: 'en', title: 'Next commit then revoked' }, revokeAfterCommit),
+  code('PERMISSION_DENIED')
+);
+// That first call committed. A denial of the retry is not evidence it did
+// not execute; the Rust fixture independently observes the durable receipt.
+console.log(JSON.stringify({ created, edited, published }));
