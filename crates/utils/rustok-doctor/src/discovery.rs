@@ -963,25 +963,31 @@ pub(crate) fn walk(root: &Path, path: &Path, selection: &mut PathSelection) -> R
     // handles or recursive call frames. The selection set preserves order.
     selection.reserve(PathSelection::pending_bytes(path))?;
     let mut pending = vec![path.to_path_buf()];
+    let mut scratch = PathBuf::new();
     while let Some(directory) = pending.pop() {
         let entries = fs::read_dir(&directory)
             .map_err(|error| format!("{}: {error}", directory.display()))?;
         for entry in entries {
             let entry = entry.map_err(|error| format!("{}: {error}", directory.display()))?;
-            let path = entry.path();
             let file_type = entry
                 .file_type()
-                .map_err(|error| format!("{}: {error}", path.display()))?;
+                .map_err(|error| format!("{}: {error}", entry.path().display()))?;
             if file_type.is_dir() {
-                if !matches!(
-                    entry.file_name().to_str(),
-                    Some("target" | "node_modules" | ".git")
-                ) {
+                let name = entry.file_name();
+                if !matches!(name.to_str(), Some("target" | "node_modules" | ".git")) {
+                    let path = directory.join(name);
                     selection.reserve(PathSelection::pending_bytes(&path))?;
                     pending.push(path);
                 }
-            } else if file_type.is_file() && is_rust_file(&path) {
-                selection.select(root, &path)?;
+            } else if file_type.is_file() {
+                // Check the final name before joining the full path.
+                // Only admitted source paths need retained owned copies.
+                let name = entry.file_name();
+                let name = Path::new(&name);
+                if is_rust_file(name) {
+                    let path = join_path_in(&mut scratch, &directory, name);
+                    selection.select(root, path)?;
+                }
             }
         }
         // The current directory is still retained while its children are
@@ -1982,6 +1988,50 @@ mod tests {
                 .unwrap_err()
                 .contains("Git selection exceeds")
         );
+    }
+
+    #[test]
+    fn filesystem_walk_preserves_extension_and_directory_selection() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let directories = [
+            "nested",
+            "dir.rs",
+            "target",
+            "node_modules",
+            ".git",
+            "target-extra",
+        ];
+        for name in directories {
+            fs::create_dir(root.join(name)).unwrap();
+            fs::write(root.join(name).join("file.rs"), "").unwrap();
+        }
+        let files = ["a.rs", "日本語.rs", "upper.RS", ".rs"];
+        fs::write(root.join("notes.txt"), "").unwrap();
+        fs::write(root.join("file.rs.bak"), "").unwrap();
+        for name in files {
+            fs::write(root.join(name), "").unwrap();
+        }
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink("a.rs", root.join("alias.rs")).unwrap();
+            std::os::unix::fs::symlink("nested", root.join("alias-dir")).unwrap();
+        }
+        let mut selection = PathSelection::default();
+        walk(root, root, &mut selection).unwrap();
+        let targets: Vec<_> = selection
+            .into_targets()
+            .into_iter()
+            .map(|target| target.path)
+            .collect();
+        let expected = BTreeSet::from([
+            PathBuf::from("target-extra/file.rs"),
+            PathBuf::from("a.rs"),
+            PathBuf::from("dir.rs/file.rs"),
+            PathBuf::from("nested/file.rs"),
+            PathBuf::from("日本語.rs"),
+        ]);
+        assert_eq!(targets, expected.into_iter().collect::<Vec<_>>());
     }
 
     #[test]
