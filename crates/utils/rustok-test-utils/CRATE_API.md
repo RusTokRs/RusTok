@@ -81,10 +81,13 @@
   and ignored unmatched calls fail at teardown. Closing/dropping the owner
   closes escaped handles even during unwinding. A poisoned recorder fails
   closed with a typed redacted error; `remaining()`, `unexpected()` and
-  `is_poisoned()` expose counts/state without formatting consumer data. Repeated identical inputs
-  consume expectations in order. Equality must be non-reentrant and must not
-  wait on the owner (comparisons serialize matching under the recorder lock);
-  matched input destructors execute after releasing the lock. Never treats a matched call as a durable
+  `is_poisoned()` and `is_reentrant()` expose counts/state without
+  formatting consumer data. Repeated identical inputs consume expectations
+  in order. Comparisons serialize matching under the recorder lock;
+  same-thread reentry (including a cycle through another recorder) rejects
+  and closes the affected recorder, with every rejected invocation counted.
+  Equality must not wait for another thread that needs the same recorder.
+  Matched input destructors execute after releasing the lock. Never treats a matched call as a durable
   effect or intercepts clients that were not injected with the recorder.
 - The default feature set is empty. Unsupported transactional writes reject
   by default. The explicit `test-transport-fallback` feature forwards to Core
@@ -101,7 +104,9 @@
     Both envelope kinds pass the canonical registered-schema validator
     and any active dispatch fence before recording. Invalid envelopes
     return redacted validation errors; rejected or cancelled admission
-    leaves no recorded event.
+    leaves no recorded event. The inherited `publish_batch` is sequential
+    and non-atomic: a failed batch retains the accepted prefix, not the
+    rejected envelope or untouched suffix.
   - `MockEventBus`: Wraps the canonical in-memory `rustok_core::EventBus`.
     Attempts and accepted snapshots share attempt admission order, not
     necessarily concurrent subscriber receipt order. Join publishers before
@@ -110,6 +115,9 @@
     an old send cannot restore a cleared attempt. Domain fixture selectors
     accept canonical names and PascalCase derived from dot/underscore
     separators, retaining the earlier dot-only alias. Contract names remain exact.
+    Channel capacity limits pending subscriber messages, not history.
+    A lagged receiver can lose messages even when every send was accepted;
+    history is retained until explicit clear or fixture drop.
   - Recorder `Debug` (compact and pretty) includes only stream/attempt/
     acceptance counts. Contended or poisoned recorder locks yield an
     unavailable marker without waiting or exposing partial records. Explicit

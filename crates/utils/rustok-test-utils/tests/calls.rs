@@ -246,3 +246,169 @@ fn matched_key_destructor_can_reenter_without_deadlocking() {
         .expect("key destructor must not hold the recorder lock");
     worker.join().unwrap();
 }
+
+// Hooks deliberately violate ordinary equality purity. All fixtures are
+// constructed in the worker: no Send/Sync bounds are added to public keys.
+struct CallbackKey(Option<Box<dyn Fn()>>);
+
+impl PartialEq for CallbackKey {
+    fn eq(&self, _: &Self) -> bool {
+        if let Some(compare) = &self.0 {
+            compare();
+        }
+        true
+    }
+}
+
+fn bounded_comparison_test(test: impl FnOnce() + Send + 'static) {
+    use std::{sync::mpsc, thread};
+    let (sent, done) = mpsc::channel();
+    let worker = thread::spawn(move || {
+        test();
+        sent.send(()).unwrap();
+    });
+    done.recv_timeout(Duration::from_secs(5))
+        .expect("comparison must return or reject before deadline");
+    worker.join().unwrap();
+}
+
+#[test]
+fn comparison_reentry_rejects_without_consuming_any_response() {
+    use rustok_test_utils::calls::CallRecorder;
+    use std::{cell::RefCell, rc::Rc};
+
+    bounded_comparison_test(|| {
+        let handle = Rc::new(RefCell::new(None::<CallRecorder<CallbackKey, i32>>));
+        let callback_handle = handle.clone();
+        let owner = ExpectedCalls::new(
+            "fixture",
+            [
+                (
+                    CallbackKey(Some(Box::new(move || {
+                        let recorder = callback_handle.borrow().as_ref().unwrap().clone();
+                        let first = recorder.reject();
+                        assert!(first.is_reentrant());
+                        assert!(!first.is_poisoned());
+                        assert_eq!(first.remaining(), 2);
+                        assert_eq!(first.unexpected(), 1);
+                        let second = recorder.take(&CallbackKey(None)).unwrap_err();
+                        assert!(second.is_reentrant());
+                        assert_eq!(second.remaining(), 2);
+                        assert_eq!(second.unexpected(), 2);
+                    }))),
+                    42,
+                ),
+                (
+                    CallbackKey(Some(Box::new(|| {
+                        panic!("closed recorder must not compare subsequent keys")
+                    }))),
+                    99,
+                ),
+            ],
+        );
+        let recorder = owner.recorder();
+        *handle.borrow_mut() = Some(recorder.clone());
+        let outer = recorder.take(&CallbackKey(None)).unwrap_err();
+        assert!(outer.is_reentrant());
+        assert!(!outer.is_poisoned());
+        assert_eq!(outer.remaining(), 2);
+        assert_eq!(outer.unexpected(), 3);
+        let finish = owner.finish().unwrap_err();
+        assert_eq!(finish, outer);
+        assert!(
+            finish
+                .to_string()
+                .contains("reentered during input comparison")
+        );
+        *handle.borrow_mut() = None;
+    });
+}
+
+#[test]
+fn comparison_can_finish_its_owner_only_as_typed_rejection() {
+    use std::{cell::RefCell, rc::Rc};
+
+    bounded_comparison_test(|| {
+        let handle = Rc::new(RefCell::new(None::<ExpectedCalls<CallbackKey, i32>>));
+        let callback_handle = handle.clone();
+        let owner = ExpectedCalls::new(
+            "fixture",
+            [(
+                CallbackKey(Some(Box::new(move || {
+                    let owner = callback_handle.borrow_mut().take().unwrap();
+                    let error = owner.finish().unwrap_err();
+                    assert!(error.is_reentrant());
+                    assert_eq!(error.remaining(), 1);
+                    assert_eq!(error.unexpected(), 1);
+                }))),
+                42,
+            )],
+        );
+        let recorder = owner.recorder();
+        *handle.borrow_mut() = Some(owner);
+        let error = recorder.take(&CallbackKey(None)).unwrap_err();
+        assert!(error.is_reentrant());
+        assert_eq!(error.remaining(), 1);
+        assert_eq!(error.unexpected(), 2);
+        assert!(handle.borrow().is_none());
+        assert_eq!(
+            recorder.take(&CallbackKey(None)).unwrap_err().unexpected(),
+            3
+        );
+    });
+}
+
+#[test]
+fn comparison_guard_distinguishes_independent_and_cyclic_recorders() {
+    use rustok_test_utils::calls::CallRecorder;
+    use std::{cell::RefCell, rc::Rc};
+
+    bounded_comparison_test(|| {
+        let independent = ExpectedCalls::new("independent", [(CallbackKey(None), 7)]);
+        let independent_recorder = independent.recorder();
+        let first = ExpectedCalls::new(
+            "first",
+            [(
+                CallbackKey(Some(Box::new(move || {
+                    assert_eq!(independent_recorder.take(&CallbackKey(None)).unwrap(), 7);
+                }))),
+                42,
+            )],
+        );
+        assert_eq!(first.recorder().take(&CallbackKey(None)).unwrap(), 42);
+        first.finish().unwrap();
+        independent.finish().unwrap();
+
+        let first_handle = Rc::new(RefCell::new(None::<CallRecorder<CallbackKey, i32>>));
+        let nested_handle = first_handle.clone();
+        let second = ExpectedCalls::new(
+            "second",
+            [(
+                CallbackKey(Some(Box::new(move || {
+                    let error = nested_handle.borrow().as_ref().unwrap().reject();
+                    assert!(error.is_reentrant());
+                }))),
+                7,
+            )],
+        );
+        let second_recorder = second.recorder();
+        let first = ExpectedCalls::new(
+            "first",
+            [(
+                CallbackKey(Some(Box::new(move || {
+                    assert_eq!(second_recorder.take(&CallbackKey(None)).unwrap(), 7);
+                }))),
+                42,
+            )],
+        );
+        let recorder = first.recorder();
+        *first_handle.borrow_mut() = Some(recorder.clone());
+        let error = recorder.take(&CallbackKey(None)).unwrap_err();
+        assert!(error.is_reentrant());
+        assert_eq!(error.remaining(), 1);
+        assert_eq!(error.unexpected(), 2);
+        assert_eq!(first.finish().unwrap_err(), error);
+        second.finish().unwrap();
+        *first_handle.borrow_mut() = None;
+    });
+}

@@ -1950,9 +1950,15 @@ also passed. This closes Slice B, not all repository tests.
   use bounded witnesses so deadlock fails rather than hangs indefinitely.
 - [ ] Verify the new regressions, default/fallback independent consumers and
   real owner event/transaction scenarios via targeted Actions.
-- [ ] Continue reviewing remaining call/event failure and capacity boundaries.
-  Equality callbacks are documented as non-reentrant and are currently
-  serialized under the matching lock; receipt and recorder order are distinct.
+- [x] Review remaining same-thread comparison reentry and event capacity
+  boundaries. Close and reject reentry into an active recorder before taking
+  its lock, including cycles across independent recorders and owner finish.
+  Count rejected operations and expose a typed redacted reentry diagnostic.
+  Permit unrelated nested recorders and preserve generic keys with no new
+  bounds. Prove actual channel lag (accepted history is not delivery) and
+  sequential batch failure retaining only its admitted prefix.
+- [ ] Verify the five additional call/reentry and event history regressions
+  through exact public Actions and selected typed-port owner cases.
 
 Base `f38fba091558e77168767cf8bb680afa87f26b06`, refreshed
 `c876841dda71bc03d5a630e5555132e22bc8599a` with no affected paths changed.
@@ -1968,6 +1974,36 @@ dependencies or storage semantics. Existing non-durable acceptance is
 not evidence of owner commit. Actual subscriber delivery remains separately
 observable. The shared recorder is not a bounded streaming sink; its
 history lasts until caller clear/drop. No local Rust tests are claimed.
+
+The [first Slice C public run 51791533668](https://github.com/RusTokRs/RusTok/actions/runs/51791533668)
+on `091ab61fba8505c1db10d5b10466e72eb189250f` passed **160**
+Rust invocations, zero failed or ignored, including all seven new cases,
+three trace-process witnesses, six external profiles, seven Python
+architecture regressions and all-feature Clippy.
+[Formatting](https://github.com/RusTokRs/RusTok/actions/runs/51791533708),
+[workflow quality](https://github.com/RusTokRs/RusTok/actions/runs/51791533765)
+and [ruleset](https://github.com/RusTokRs/RusTok/actions/runs/51791533689)
+passed. The [owner event profiles](https://github.com/RusTokRs/RusTok/actions/runs/51791533656),
+[explicit non-durable consumers](https://github.com/RusTokRs/RusTok/actions/runs/51791533726)
+and [selected public consumers](https://github.com/RusTokRs/RusTok/actions/runs/51791533787)
+are still running/queued; the corresponding verification checkbox stays open.
+
+Follow-up source review found that arbitrary `PartialEq` code can synchronously
+reenter a recorder via a clone, through another recorder, or by consuming its
+owner. The already-held non-reentrant mutex would block indefinitely. A
+fixture-address-local comparison stack detects the cycle before locking,
+closes the affected recorder and counts rejection without exposing keys,
+responses or addresses in diagnostics. Unrelated nested comparisons still
+work; cross-thread equality callbacks must not wait on a caller needing the
+same lock. The event history proofs exercise the actual broadcast channel's
+lag error and the transport trait's sequential, non-atomic batch implementation;
+history is not constrained by subscriber capacity or evidence of receipt.
+No dependency or owner adapter is added. Base
+`e1da3098e943f76c8b1338071bed1f740a9f1491`, refreshed
+`e80d2c48e1e88dcfd83383412b5c2572a0aa9997` with no overlapping paths.
+Pinned scoped rustfmt, locked no-deps metadata, seven Python architecture
+regressions, staged remediation/dependency gates, workflow YAML/Bash syntax,
+and diff checks passed. No local Rust tests executed.
 
 ### Further slices (not yet claimed)
 - [ ] SQLite and PostgreSQL/child supervision: exclusive acquisition,
