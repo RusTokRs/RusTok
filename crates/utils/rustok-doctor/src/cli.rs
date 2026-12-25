@@ -1992,19 +1992,14 @@ mod scan_worker_tests {
             "[dev-dependencies]\nchild-helper = \"1\"",
         )
         .unwrap();
-        let mixed_targets = ["child/deep/a.rs", "src/a.rs", "child/deep/b.rs"]
-            .map(|path| discovery::Target {
+        let mixed_targets =
+            ["child/deep/a.rs", "src/a.rs", "child/deep/b.rs"].map(|path| discovery::Target {
                 path: PathBuf::from(path),
                 blob: None,
             });
         let mut mixed_budget = ManifestContextBudget::new(4096);
-        let mixed = load_dev_only_crates_by_manifest(
-            root,
-            &mixed_targets,
-            None,
-            &mut mixed_budget,
-        )
-        .unwrap();
+        let mixed = load_dev_only_crates_by_manifest(root, &mixed_targets, None, &mut mixed_budget)
+            .unwrap();
         assert_eq!(
             dev_only_crates_for_target(Path::new("child/deep/a.rs"), &mixed),
             Some(&BTreeSet::from(["child_helper".to_owned()]))
