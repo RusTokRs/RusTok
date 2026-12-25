@@ -221,15 +221,19 @@ pub(crate) fn git_root(cwd: &Path) -> Result<Option<PathBuf>, String> {
 }
 
 #[cfg(unix)]
-pub(crate) fn path_from_bytes(bytes: &[u8]) -> Result<PathBuf, String> {
-    use std::os::unix::ffi::OsStringExt;
-    Ok(PathBuf::from(OsString::from_vec(bytes.to_vec())))
+fn borrowed_git_path(bytes: &[u8]) -> Result<&Path, String> {
+    use std::os::unix::ffi::OsStrExt;
+    Ok(Path::new(OsStr::from_bytes(bytes)))
 }
 
 #[cfg(not(unix))]
-pub(crate) fn path_from_bytes(bytes: &[u8]) -> Result<PathBuf, String> {
+fn borrowed_git_path(bytes: &[u8]) -> Result<&Path, String> {
     let text = std::str::from_utf8(bytes).map_err(|error| format!("invalid Git path: {error}"))?;
-    Ok(PathBuf::from(OsString::from(text)))
+    Ok(Path::new(text))
+}
+
+pub(crate) fn path_from_bytes(bytes: &[u8]) -> Result<PathBuf, String> {
+    borrowed_git_path(bytes).map(Path::to_path_buf)
 }
 
 // A diff against a commit can label an unmerged path as modified, or omit
@@ -469,30 +473,30 @@ fn select_working(
         let Some((path, blob)) = regular_tree_entry(record, paths.as_ref())? else {
             continue;
         };
-        if !is_rust_file(&path) {
+        if !is_rust_file(path) {
             continue;
         }
-        if requested.contains(path.as_path()) {
-            selected.budget.reserve_target(&path, blob.len())?;
-            old_sources.insert(path, blob.to_owned());
+        if requested.contains(path) {
+            selected.budget.reserve_target(path, blob.len())?;
+            old_sources.insert(path.to_path_buf(), blob.to_owned());
             continue;
         }
         if !affected.is_empty()
-            && !selected.paths.contains(&path)
+            && !selected.paths.contains(path)
             && path
                 .ancestors()
                 .skip(1)
                 .find(|dir| affected.contains(*dir) || boundaries.contains(dir))
                 .is_some_and(|dir| affected.contains(dir))
-            && is_working_file(root, &path)?
+            && is_working_file(root, path)?
         {
-            selected.insert(&path)?;
+            selected.insert(path)?;
             if compare_findings {
-                selected.budget.reserve_target_entry(&path, blob)?;
+                selected.budget.reserve_target_entry(path, blob)?;
                 previous.insert(
-                    path.clone(),
+                    path.to_path_buf(),
                     Target {
-                        path,
+                        path: path.to_path_buf(),
                         blob: Some(blob.to_owned()),
                     },
                 );
@@ -652,15 +656,17 @@ fn tree_at(
 fn regular_tree_entry<'a>(
     record: &'a [u8],
     paths: Option<&BTreeSet<PathBuf>>,
-) -> Result<Option<(PathBuf, &'a str)>, String> {
+) -> Result<Option<(&'a Path, &'a str)>, String> {
     let Some(separator) = record.iter().position(|byte| *byte == b'\t') else {
         return Err("invalid Git tree record".to_owned());
     };
-    let path = path_from_bytes(&record[separator + 1..])?;
+    // Both path and blob borrow the complete tree capture. Only retained
+    // targets need owned copies, after selection and budget admission.
+    let path = borrowed_git_path(&record[separator + 1..])?;
     // A requested path may have been a directory in the base. Only exact
     // requested paths are relevant to a narrow tree query.
-    if paths.is_some_and(|paths| !paths.contains(&path))
-        || (!is_rust_file(&path) && !path.ends_with("Cargo.toml"))
+    if paths.is_some_and(|paths| !paths.contains(path))
+        || (!is_rust_file(path) && !path.ends_with("Cargo.toml"))
     {
         return Ok(None);
     }
@@ -685,11 +691,11 @@ fn tree_manifests(
         if let Some((path, blob)) = regular_tree_entry(record, paths)?
             && path.ends_with("Cargo.toml")
         {
-            budget.reserve_target_entry(&path, blob)?;
+            budget.reserve_target_entry(path, blob)?;
             manifests.insert(
-                path.clone(),
+                path.to_path_buf(),
                 Target {
-                    path,
+                    path: path.to_path_buf(),
                     blob: Some(blob.to_owned()),
                 },
             );
@@ -1485,6 +1491,31 @@ mod tests {
             assert_eq!(reader.read(&target).unwrap(), "fn example() {}\n");
         }
         reader.finish().unwrap();
+    }
+
+    #[test]
+    fn baseline_tree_entries_borrow_paths_until_retained() {
+        let record = b"100644 blob deadbeef\tnested/file.rs";
+        let (path, blob) = regular_tree_entry(record, None).unwrap().unwrap();
+        assert_eq!(path, Path::new("nested/file.rs"));
+        assert_eq!(blob, "deadbeef");
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStrExt;
+            let start = record.iter().position(|&byte| byte == b'\t').unwrap() + 1;
+            let bytes = path.as_os_str().as_bytes();
+            assert_eq!(bytes.as_ptr(), record[start..].as_ptr());
+            let unusual = b"100644 blob deadbeef\tnested/\xff.rs";
+            let (path, _) = regular_tree_entry(unusual, None).unwrap().unwrap();
+            assert_eq!(path.as_os_str().as_bytes(), b"nested/\xff.rs");
+        }
+        let exact = BTreeSet::from([PathBuf::from("nested/other.rs")]);
+        assert!(regular_tree_entry(record, Some(&exact)).unwrap().is_none());
+        assert!(
+            regular_tree_entry(b"100644 blob deadbeef\tnested/readme.md", None)
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[test]
