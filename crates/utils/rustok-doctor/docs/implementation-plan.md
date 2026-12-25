@@ -4551,6 +4551,30 @@ The three commands took about 22 seconds including compilation. Repository
 Ruleset Contract and automatic Rust Formatting passed. No full
 package/workspace tests, Clippy, local build or external analyzer ran.
 
+### D09: bound the text report's retained examples — 2026-12-25
+
+Input main `f1c0ec93d4310b312fd8b982198e6241bb3440a1`.
+The ordinary text report displays at most ten examples per pattern,
+severity and rule-name group, yet grouping retained a reference to every
+finding. Count every occurrence while retaining references only to the
+first ten examples per group. Preserve the existing group keys, order,
+occurrence counts and omitted-example message. Markdown uses the same
+grouping with no example limit; machine-readable reports, underlying
+findings, selection, and gates are unchanged.
+
+**Verification:** [Doctor Focused Tests run 51741795563](https://github.com/RusTokRs/RusTok/actions/runs/51741795563)
+(job 159954185122) on `08333e12ae6ac55243d693418c59fa13acd77b97`
+passed Doctor formatting and exactly three tests with zero failures:
+`report::tests::text_groups_retain_only_displayed_examples_and_exact_counts`,
+`report_groups_do_not_mislabel_mixed_severity_for_one_pattern`, and
+`text_reports_keep_untrusted_path_data_on_one_line`. The new test
+verifies exact counts, first-ten order, omitted examples and all
+thirteen Markdown rows. Existing CLI controls preserve mixed-severity
+grouping and single-line human display. The three test commands took
+about 23 seconds including compilation. Repository Ruleset Contract
+and automatic Rust Formatting passed. No full package/workspace tests,
+Clippy, local build or external analyzer ran.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.
