@@ -151,6 +151,24 @@ pub fn native_server_signature_descriptor(
     artifact_manifest: &[u8],
     signature_manifest: &[u8],
 ) -> Result<NativeServerSignatureDescriptor, NativeServerPublicationError> {
+    native_server_referrer_descriptor(
+        artifact,
+        signature,
+        artifact_manifest,
+        signature_manifest,
+        NATIVE_SERVER_SIGNATURE_MEDIA_TYPE,
+        MAX_NATIVE_SERVER_SIGNATURE_BUNDLE_BYTES,
+    )
+}
+
+pub(crate) fn native_server_referrer_descriptor(
+    artifact: &OciArtifactReference,
+    signature: &OciArtifactReference,
+    artifact_manifest: &[u8],
+    signature_manifest: &[u8],
+    media_type: &str,
+    max_bytes: u64,
+) -> Result<NativeServerSignatureDescriptor, NativeServerPublicationError> {
     let rejected = || NativeServerPublicationError::VerificationRejected;
     if artifact.validate().is_err()
         || signature.validate().is_err()
@@ -171,7 +189,7 @@ pub fn native_server_signature_descriptor(
     };
     if manifest.schema_version != 2
         || manifest.media_type != OCI_IMAGE_MEDIA_TYPE
-        || manifest.artifact_type != NATIVE_SERVER_SIGNATURE_MEDIA_TYPE
+        || manifest.artifact_type != media_type
         || !manifest.subject.is_exact(
             OCI_IMAGE_MEDIA_TYPE,
             &artifact.digest,
@@ -180,11 +198,11 @@ pub fn native_server_signature_descriptor(
         || !manifest
             .config
             .is_exact(EMPTY_CONFIG_MEDIA_TYPE, &sha256_digest(b"{}"), 2)
-        || layer.media_type != NATIVE_SERVER_SIGNATURE_MEDIA_TYPE
+        || layer.media_type != media_type
         || layer.urls.is_some()
         || layer.annotations.is_some()
         || !is_sha256_digest(&layer.digest)
-        || !(1..=MAX_NATIVE_SERVER_SIGNATURE_BUNDLE_BYTES).contains(&layer.size)
+        || !(1..=max_bytes).contains(&layer.size)
     {
         return Err(rejected());
     }

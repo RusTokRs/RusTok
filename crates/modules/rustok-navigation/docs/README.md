@@ -27,6 +27,10 @@ read and Channel identity read have a two-second deadline; an unavailable
 policy cannot be converted into an empty successful menu. Requests without a
 resolved channel retain tenant-scoped reads by menu ID. Navigation admits
 only its own public read scope; writes still require their existing grants.
+The owner location-existence query is tenant-scoped and checks the exact
+location without a fallback; it uses SeaORM's `SelectExt::exists` and the
+scoped owner relation. The menu service regression exercises missing,
+present, different-location and different-tenant cases.
 Administrative menu binding in HTTP and GraphQL requires Navigation update
 permission and an active Channel in the current tenant, checked through
 `ChannelActiveIdentityReadPort`. A public Navigation denial on that channel

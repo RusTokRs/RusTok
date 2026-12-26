@@ -13,7 +13,7 @@ fn lease() -> NativeCandidateLease {
     }
 }
 
-fn fixture() -> (tempfile::TempDir, Journal, NativeServerPublicationCommand) {
+fn fixture() -> (tempfile::TempDir, Journal, SignedCommand) {
     let dir = tempfile::tempdir().unwrap();
     #[cfg(unix)]
     {
@@ -47,11 +47,18 @@ fn fixture() -> (tempfile::TempDir, Journal, NativeServerPublicationCommand) {
         request,
         lease,
     };
-    (dir, journal, command)
+    let signed = SignedCommand {
+        command,
+        build_evidence: rustok_modules::NativeServerBuildEvidenceReference {
+            artifact: reference('c'),
+            signature: reference('d'),
+        },
+    };
+    (dir, journal, signed)
 }
 
 #[test]
-fn native_server_handoff_journal_preserves_exact_signed_command() {
+fn native_build_evidence_handoff_journal_preserves_exact_signed_command() {
     let (_dir, mut journal, command) = fixture();
     assert!(matches!(
         journal.open_or_reserve().unwrap(),
@@ -63,8 +70,11 @@ fn native_server_handoff_journal_preserves_exact_signed_command() {
     ));
 
     let mut foreign = command.clone();
-    foreign.lease_id = Uuid::new_v4();
+    foreign.command.lease_id = Uuid::new_v4();
     assert!(journal.store_signed(&foreign).is_err());
+    let mut alias = command.clone();
+    alias.build_evidence.artifact = command.command.artifact.clone();
+    assert!(journal.store_signed(&alias).is_err());
     journal.store_signed(&command).unwrap();
     // A renewed lease changes its deadline only, not journal identity.
     journal.lease.expires_at_ms += 30_000;
@@ -73,7 +83,7 @@ fn native_server_handoff_journal_preserves_exact_signed_command() {
     };
     assert_eq!(recovered, command);
     foreign = command.clone();
-    foreign.signature.digest = format!("sha256:{}", "c".repeat(64));
+    foreign.build_evidence.signature.digest = format!("sha256:{}", "e".repeat(64));
     assert!(journal.store_signed(&foreign).is_err());
     let JournalState::Signed(recovered) = journal.open_or_reserve().unwrap() else {
         panic!("signed command missing")
@@ -84,7 +94,7 @@ fn native_server_handoff_journal_preserves_exact_signed_command() {
 }
 
 #[test]
-fn native_server_handoff_journal_refuses_torn_or_foreign_attempt() {
+fn native_build_evidence_handoff_journal_refuses_torn_or_foreign_attempt() {
     let (dir, journal, _) = fixture();
     fs::write(dir.path().join("foreign-workspace"), b"foreign").unwrap();
     assert!(journal.open_or_reserve().is_err());

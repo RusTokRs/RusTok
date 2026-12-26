@@ -132,6 +132,33 @@ requireMarkers("crates/workers/rustok-verification-worker/src/cosign_environment
   'std::env::var("RUSTOK_COSIGN_ENV_NAMES_JSON")',
 ]);
 
+// Private first-party trust is not a fallback for Marketplace transparency.
+const verificationPolicy = read("crates/workers/rustok-verification-worker/src/policy.rs");
+const verificationSource = read("crates/workers/rustok-verification-worker/src/cosign.rs").split("#[cfg(test)]")[0];
+const privateRootStart = verificationSource.indexOf("VerificationTrustRoot::PrivateKmsKey {");
+const privateRootEnd = verificationSource.indexOf("async fn find_verified_trust_root", privateRootStart);
+const privateRoot = verificationSource.slice(privateRootStart, privateRootEnd);
+if (privateRootStart < 0 || privateRootEnd < 0
+    || !privateRoot.includes("self.policy.matches_repository(&request.reference)")
+    || privateRoot.indexOf("self.policy.matches_repository(&request.reference)") > privateRoot.indexOf("--rekor-threshold=0")
+    || countMarker(verificationSource, "--rekor-threshold=0") !== 1
+    || !verificationPolicy.includes("private key-only and transparency trust roots cannot overlap")
+    || !verificationPolicy.includes("duplicate trust repository")) {
+  failures.push("verification worker: private key-only trust must be exact-repository scoped and isolated from transparency trust");
+}
+requireMarkers("crates/workers/rustok-verification-worker/src/main.rs", [
+  "RUSTOK_VERIFICATION_POLICIES_JSON", "VerificationRouter::new(policies"
+]);
+requireMarkers("crates/workers/rustok-verification-worker/src/service.rs", [
+  "verification repository belongs to multiple policies",
+  "route.policy.matches_repository(&request.reference)",
+  "route.verify(request).await",
+  "!self.policy.matches_repository(&request.reference)",
+]);
+for (const marker of ["--allow-insecure-registry", "--insecure-ignore-tlog", "--insecure-ignore-sct"]) {
+  if (verificationSource.includes(marker)) failures.push(`verification worker: forbidden implicit trust bypass ${marker}`);
+}
+
 requireMarkers("crates/workers/rustok-module-build-transport/src/server.rs", [
   "pub struct ModuleBuildGrpcService",
   "admission: WorkerAdmission",

@@ -14,7 +14,7 @@ pub use executor::{
 pub use job::{
     NativeAdminToolchain, NativeCandidateServerArtifact, NativeIggyBrokerArtifact,
     NativeIggyBrokerInput, NativeServerHandoff, NativeServerHandoffError,
-    NativeServerHandoffRequest, PreparedNativeCandidateWorkspace,
+    NativeServerHandoffReceipt, NativeServerHandoffRequest, PreparedNativeCandidateWorkspace,
     PreparedStaticDistributionWorkspace, StaticDistributionJobConfig, StaticDistributionJobError,
     StaticDistributionJobPaths, StaticDistributionPublicationReceipt,
     StaticDistributionPublisherRequest, StaticDistributionTestEvidence,

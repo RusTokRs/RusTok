@@ -75,7 +75,11 @@ async fn main() {
         Ok(true) => {}
         Ok(false) => std::process::exit(1),
         Err(error) => {
-            eprintln!("Translation reference verification failed: {error}");
+            writeln!(
+                io::stderr().lock(),
+                "Translation reference verification failed: {error}"
+            )
+            .unwrap_or_else(|_| std::process::exit(1));
             std::process::exit(1);
         }
     }

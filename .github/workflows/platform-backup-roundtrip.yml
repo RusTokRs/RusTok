@@ -189,11 +189,12 @@ jobs:
           echo "RUSTOK_BACKUP_CONTROL_SYSTEM_IDENTIFIER=$RUSTOK_BACKUP_CONTROL_SYSTEM_IDENTIFIER" >> "$GITHUB_ENV"
           echo "RUSTOK_BACKUP_CONTROL_DATABASE_OID=$RUSTOK_BACKUP_CONTROL_DATABASE_OID" >> "$GITHUB_ENV"
           cargo run --locked -p rustok-backup --bin rustok-backup-control -- init --confirm
+          target/debug/rustok-backup-control init-catalog --confirm
       - name: Forward migration of restored historical data with canonical runner
         shell: bash
         run: |
           set -euo pipefail
-          cargo test --locked -p rustok-backup-archive --test forward_roundtrip \
+          cargo test --locked -p rustok-backup-archive --features catalog-control --test forward_roundtrip \
             older_archive_forward_migrates_on_newer_composition -- --ignored --exact --nocapture \
             | tee "$RUNNER_TEMP/backup-forward.log"
           grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/backup-forward.log"
@@ -236,7 +237,8 @@ jobs:
                       "owner_coverage_matches_exact_database_journal_and_root", "owner_coverage_refuses_missing_duplicate_foreign_and_failed",
                       "storage_library_async_restore_and_verify_inside_existing_runtime",
                       "independent_verification_attestation_and_live_recheck", "independent_verification_attestation_refuses_scope_policy_key_and_expiry_drift",
-                      "independent_backup_control_ledger_persisted_actual_recovery_checkpoints"):
+                      "independent_backup_control_ledger_persisted_actual_recovery_checkpoints",
+                      "actual_archive_catalog_integrity_retry_and_pagination"):
               assert result[key] is True
           result["revision"] = os.environ["GITHUB_SHA"]
           (temp / "backup-forward-evidence.json").write_text(json.dumps(result, indent=2) + "\n")
@@ -247,6 +249,19 @@ jobs:
           set -euo pipefail
           cargo test --locked -p rustok-backup --test operation_ledger operation_ledger_refuses_conflicts_and_persists_exact_retries -- --ignored --exact | tee "$RUNNER_TEMP/backup-control-ledger.log"
           grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/backup-control-ledger.log"
+          target/debug/rustok-backup-control archives > "$RUNNER_TEMP/backup-control-catalog.json"
+          python3 - <<'PY_CATALOG'
+          import json, os, subprocess
+          from pathlib import Path
+          page = json.loads((Path(os.environ["RUNNER_TEMP"]) / "backup-control-catalog.json").read_text())
+          assert len(page["records"]) == 2 and page["next_after"] is None
+          for record in page["records"]:
+              facts = record["facts"]
+              assert facts["module_count"] == 2 and facts["object_count"] == 1
+              assert facts["archive_bytes"] > facts["database_bytes"] > 0
+              exact = subprocess.check_output(["target/debug/rustok-backup-control", "archive", "--sha256", facts["archive_sha256"]])
+              assert json.loads(exact) == record
+          PY_CATALOG
           target/debug/rustok-backup-control status --operation-id 00000000-0000-0000-0000-000000000001 > "$RUNNER_TEMP/backup-control-status.json"
           python3 - <<'PYTHON'
           import json, os

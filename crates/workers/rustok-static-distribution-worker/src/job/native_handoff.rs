@@ -6,9 +6,10 @@ use std::{future::Future, path::Path, sync::Arc, time::Duration};
 
 use rustok_modules::{
     NativeCandidateLease, NativeCandidateLeaseAuthorizer, NativeCandidateLeaseError,
-    NativeCandidateLeaseRequest, NativeCandidateLeaseService, NativeServerPublicationAuthorizer,
-    NativeServerPublicationCommand, NativeServerPublicationError, NativeServerPublicationReceipt,
-    NativeServerPublicationService, NativeServerPublicationVerifier,
+    NativeCandidateLeaseRequest, NativeCandidateLeaseService, NativeServerBuildEvidenceReference,
+    NativeServerPublicationAuthorizer, NativeServerPublicationCommand,
+    NativeServerPublicationError, NativeServerPublicationReceipt, NativeServerPublicationService,
+    NativeServerPublicationVerifier,
 };
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -23,7 +24,7 @@ use crate::{StaticDistributionPublisherError, publish_signed_native_server};
 const HEARTBEAT: Duration = Duration::from_secs(60);
 const RENEW_TIMEOUT: Duration = Duration::from_secs(30);
 mod journal;
-use journal::{Journal, JournalState};
+use journal::{Journal, JournalState, SignedCommand};
 
 #[cfg(test)]
 mod tests;
@@ -37,6 +38,14 @@ pub struct NativeServerHandoffRequest {
     pub lease_request: NativeCandidateLeaseRequest,
     pub publication_id: Uuid,
     pub policy_revision: String,
+}
+
+/// The server is independently receipted; evidence coordinates remain
+/// publisher output until a separate release verifier checks them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NativeServerHandoffReceipt {
+    pub publication: NativeServerPublicationReceipt,
+    pub build_evidence: NativeServerBuildEvidenceReference,
 }
 
 #[derive(Debug, Error)]
@@ -81,7 +90,7 @@ impl NativeServerHandoff<'_> {
         request: NativeServerHandoffRequest,
         leases: &NativeCandidateLeaseService<A>,
         publications: &NativeServerPublicationService<B, V>,
-    ) -> Result<NativeServerPublicationReceipt, NativeServerHandoffError>
+    ) -> Result<NativeServerHandoffReceipt, NativeServerHandoffError>
     where
         A: NativeCandidateLeaseAuthorizer,
         B: NativeServerPublicationAuthorizer,
@@ -111,7 +120,7 @@ impl NativeServerHandoff<'_> {
             move || journal.open_or_reserve()
         })
         .await?;
-        let command = match state {
+        let signed = match state {
             JournalState::Signed(existing) => existing,
             JournalState::Reserved => {
                 let prepared = with_heartbeat(
@@ -163,20 +172,28 @@ impl NativeServerHandoff<'_> {
                     signature: published.signature,
                     policy_revision: journal.request.policy_revision.clone(),
                 };
+                let signed = SignedCommand {
+                    command,
+                    build_evidence: published.build_evidence,
+                };
                 blocking({
                     let journal = journal.clone();
-                    let command = command.clone();
-                    move || journal.store_signed(&command)
+                    let signed = signed.clone();
+                    move || journal.store_signed(&signed)
                 })
                 .await?;
-                command
+                signed
             }
         };
         renew_once(&mut lease, &renew).await?;
-        with_heartbeat(&mut lease, &renew, HEARTBEAT, async {
-            Ok(publications.record_verified(command).await?)
+        let publication = with_heartbeat(&mut lease, &renew, HEARTBEAT, async {
+            Ok(publications.record_verified(signed.command).await?)
         })
-        .await
+        .await?;
+        Ok(NativeServerHandoffReceipt {
+            publication,
+            build_evidence: signed.build_evidence,
+        })
     }
 }
 

@@ -697,7 +697,13 @@ structurally rather than through a broad text allowlist.
      independent PostgreSQL cluster, with exact physical pin, immutable
      binding, predecessor checks and exact retry. The signed changed-scope
      CLI records review before DDL, completion and attested verification
-     before reporting success. Targeted third-cluster evidence is pending.
+     before reporting success. [Run 52008424888](https://github.com/RusTokRs/RusTok/actions/runs/52008424888) on `fba4f628` passed 21
+     targeted invocations and formatting with actual third-cluster checkpoint
+     persistence, conflict and replay refusal/verification.
+     The additive immutable archive catalog now indexes verified exact bytes
+     through the optional typed offline archive adapter, with bounded listing
+     and stable replay. Catalog CI pending; availability, coordinated capture,
+     holds and retention remain open.
      Production issuer and authenticated placement, complete roster,
      revocation, control-store rollback protection, external reconciliation,
      operation claims, full Core registration and serving remain separate.

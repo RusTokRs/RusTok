@@ -6,8 +6,11 @@ Runs artifact trust verification outside the server and module runtime.
 
 ## Responsibilities
 
-- enforce mounted signer and policy-revision constraints;
+- route by exact OCI registry/repository before enforcing mounted signer,
+  policy-revision and evidence constraints;
 - host Cosign, SLSA, and CycloneDX verification adapters;
+- isolate explicitly approved private first-party key trust to exact registry
+  repositories, without weakening ordinary Marketplace transparency trust;
 - return only typed redacted decisions with independent signature, provenance,
   SBOM, license-policy, and vulnerability-policy outcomes to `rustok-modules`.
 
@@ -27,7 +30,7 @@ requests forced cleanup. One monotonic deadline covers all signer/root
 alternatives, signature and attestation commands. Retiring roots must be
 live at result admission, even when their signer identity overlaps the
 active root. The child receives only explicitly selected deployment inputs
-plus a private 0700 home/TUF generation. Cache admission uses the same
+plus a private 0700 home/TUF generation per repository policy. Cache admission uses the same
 deadline; uncertain or failed commands abandon the old generation.
 
 ## Known Limitations / Pending Implementation
@@ -41,7 +44,9 @@ escaped descendants, host loss, mounted provider files, metadata identity
 and external registry/KMS effects remain separate proofs. The verifier does
 not have a publication broker lease or signing authority. Cold-cache
 Sigstore initialization, air-gapped bootstrap, real registry/KMS deployments
-and stronger OS containment remain outstanding.
+and stronger OS containment remain outstanding. One process shares its
+selected deployment credential environment across routes; separate deployments
+are required for independent OS/provider credential authority.
 
 ## Entry points
 
@@ -50,7 +55,7 @@ and stronger OS containment remain outstanding.
 
 ## Documentation
 
-See [local documentation](./docs/README.md).
+See the [public API contract](./CRATE_API.md), [developer guide](./docs/README.md), and [verification instructions](./docs/README.md#verification).
 
 
 ### Native server signature adapter
@@ -80,8 +85,7 @@ let verifier = OciNativeServerPublicationVerifier::strict(auth, signer)?;
 let publication = plane.native_server_publication(authorizer, verifier, source_cas);
 ```
 
-This is the native publication owner's production adapter composition. It
-does not expose the signature-only gate as a generic module admission API.
+This is the native publication owner's production adapter composition. The same digest-pinned signature port verifies the distinct build-evidence referrer through OciNativeServerPublicationVerifier::verify_build_evidence, with an owner-read server receipt, approved plan and independently current authority. It checks evidence integrity and binding, not test verdicts, dependency policy or release admission. It does not expose the signature-only gate as a generic module admission API.
 
 The targeted integration
 `cargo test -p rustok-verification-worker --lib native_signature::tests::native_server_signature_actual_cosign_bundle -- --exact --ignored --nocapture`

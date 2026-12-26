@@ -1501,8 +1501,69 @@ main changes are backup/restore migration execution and docs, not the
 selected native worker/Modules code. Final sync `0c2423b3` adds the
 backup-only package and migration scope-execution dependency; the generated
 PostgreSQL 18.7 profile was started from the earlier `4e5bb099` snapshot
-with the changed native fixture. Its missing-file-proof refusal is a separate
-targeted run, not counted as completed here. No general tests, live KMS or activation.
+with the changed native fixture. After the first compiled harness was unable to connect to the separately stopped local daemon, the exact generated test was retried with disposable PostgreSQL in the same execution session: **PASS 1/1**, 70.91s, log SHA-256 b178b384dc5758566c403d69645c29e6aa79465420edfad3de805b75dd285263. Missing file proof refused without a receipt; exact artifact reverified, serving unchanged. This requalifies the prior named case (38 historical cases), not a new Core release. No general tests, live KMS or activation.
+
+
+### Native selected Cargo build evidence and signed referrer
+
+The native worker captures the actual successful fixed Cargo invocation's
+bounded JSON compiler stream under the same owned process group and deadline.
+A missing root executable, failed or incomplete compiler completion, changed
+lock, unsupported source identity, missing reviewed feature or default
+feature activation must fail closed. Derive the CycloneDX build-input SBOM
+from observed compiler-artifact package IDs joined to the reviewed lock,
+rather than describing every workspace lock entry as built; include the
+observed features and registry checksums. Retain the private compiler
+transcript and bind its digest into SLSA provenance with the server reference,
+executable digest, source, overlay, approved lock, toolchain, candidate lease
+and actual fixed Cargo arguments. Built package evidence does not attest
+runtime linkage or passing tests.
+
+Publish a separate immutable evidence referrer of the exact server, signed
+over its own OCI reference by the native KMS-only signing protocol. Persist
+evidence and signature coordinates in the same durable native handoff
+journal before owner settlement. Independently verify the separate
+signature binding, exact referrer subject/config/layer, full bounded payload,
+the existing verified server receipt and owner-approved command plan. Neither
+the signed evidence nor a valid signature over the server substitutes for
+actual Core tests, dependency policy, selected role-set admission or
+deployment activation. No fallback to an old journal or custom versioned
+contract. Qualify the actual local Cargo fixture with one selected and one
+unselected workspace dependency, altered/missing evidence and bounded
+process output; no general suite, production registry or production KMS.
+
+
+
+**Executed build-evidence qualification, 2026-12-27 (MSK).** Targeted
+worker profile `cargo test --locked -p rustok-static-distribution-worker --lib native_build_evidence -- --nocapture`
+**PASS 5/5** (36 filtered, no general suite), log SHA-256
+`550377dd2bfa4baccf9572553f87bbaf61c9d12a672ab3f3c493efb45fdc5e2c`.
+The first compile exposed stale fixture manifests without materialized package
+evidence; fixed the local fixtures, not the production gate. Real offline
+Cargo compiled the selected fixture dependency and not the unused lock entry.
+Exact executable, command, compiler transcript, receipt/plan, SBOM and
+provenance bindings accepted; changed subject, shipped file, overlay, command,
+signature coordinate, missing components and incomplete compiler output
+rejected. Actual bounded child output overflow terminated the process group;
+journal replay retained both evidence coordinates.
+
+The selected actual Cosign integration
+`native_signature::tests::native_server_signature_actual_cosign_bundle`
+**PASS 1/1** after synchronizing main `148fa993` (38 other verifier tests
+filtered; no static worker test selected by this exact filter). Log SHA-256
+`b2be59b0a694febad41a35185cb7345da1a22ccefb4d04c60a4781ebcfe81c53`.
+Official Cosign SHA-256
+`51c91de4d1a42872db0067b48518175e8cb08f6c1d53c21bdc8cb1c552f53afe`.
+Actual disposable key signed the separate fixture evidence OCI manifest
+`sha256:167c6276764d71244110f2bf33b27417b1f5c5ebdd15804e7abc68ed1082fb74`;
+signature referrer
+`sha256:993c05c79d1a0d13a03603422f85a3071887d0efa57fc3b41e8897bf34bbb0d4`;
+bundle
+`sha256:25ceb8510afaf210661fcc9dc264828f1c0865a3e39e07a1fd2296a91287948c`.
+A real valid signature over the server substituted for the evidence signature
+was rejected even with an exact referrer for the evidence. This uses a
+synthetic OCI fixture (not a deployed registry), not actual production KMS
+or actual Core/Storefront release admission. Doctor 0 new findings.
 
 
 ## Module authoring sequence

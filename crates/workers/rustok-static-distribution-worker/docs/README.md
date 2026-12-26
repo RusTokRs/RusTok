@@ -237,7 +237,7 @@ broker layer. The native signer uses KMS-backed Cosign blob signing over the
 canonical, domain-separated OCI reference (registry, repository and digest).
 It publishes the resulting Sigstore bundle as a single digest-pinned OCI
 referrer of that artifact, not a signature discovered through a mutable tag.
-The native signer returns artifact and exact signature referrer references,
+The native signer returns artifact, exact signature referrer and separately signed build-evidence references,
 not a complete release admission or installation receipt. The Modules owner
 now has a separate verified native-server publication receipt boundary.
 It requires a separately authorized worker, independent signature verifier
@@ -246,8 +246,7 @@ requires the independently transferred and hashed exact ordered executable
 layers (including the explicitly selected Iggy broker), and retains the
 verified signed inventory immutably. The strict registry adapter streams each
 layer under the signed size bound, rejecting short, missing or altered bytes.
-It does not manufacture
-SBOM, provenance, release-test evidence, or serving activation.
+The server publication receipt does not acknowledge release-test evidence or serving activation. The separate build-evidence verifier below checks signed SBOM/provenance identity without admitting a release.
 
 The rollout controller must still verify this inventory and materialize the
 companion at the configured executable path. A successful native build or
@@ -262,15 +261,45 @@ The handoff claims the exact native candidate, renews before expensive work
 and signing and every 60 seconds during long stages, and bounds a renewal
 to 30 seconds. Renewal refusal stops progression; a lease renewal cannot
 pause an owner settlement holding the very fence it needs. The worker saves
-the original publication UUID and immutable artifact/signature references to
+the original publication UUID, immutable artifact/signature references and both build-evidence coordinates to
 a create-new, fsynced journal before submitting them to the owner. Retry the
 same request in the same directory under the same live lease: it re-verifies
 with the owner without rebuilding, republishing or resigning. A torn or
 unsettled attempt before the signed record is durable must be reconciled,
 not silently replaced. This is **server publication only**. The external
 native worker transport/launcher, any required Storefront output, Core
-release tests, SBOM/provenance, signed complete role bundle, release admission
+release tests, dependency-policy qualification, signed complete role bundle, release admission
 and installer rollout remain separate tasks.
+
+## Native selected build evidence
+
+The actual fixed offline server Cargo invocation emits bounded JSON compiler
+messages. The worker captures them through the owned process group under the
+same deadline, rejects overflow or incomplete/failed completion, and retains
+the private transcript by create-new, fsynced write. The observed executable
+must match the selected output and the requested features must be present
+without default features. Every observed package must resolve to the reviewed
+lock identity (registry checksums required; unsupported git source identities
+fail closed). Uncompiled workspace lock entries are not reported as built.
+The CycloneDX document is a build-input SBOM, including actual build/proc-macro
+inputs; it is not an assertion of exact runtime dynamic linkage. The SLSA
+in-toto document binds the server OCI reference and executable digest, review
+source/overlay/lock, toolchain, worker lease, exact fixed Cargo invocation and
+private transcript digest.
+
+The publisher attaches both documents in one unversioned build-evidence OCI
+referrer of the exact server and signs that distinct manifest with the
+deployment-owned native KMS key. The same exact immutable OCI signature
+protocol is used for both subjects; signatures cannot be transferred between
+server and evidence references. The handoff journals both evidence references
+with the server command and returns the owner-verified server receipt plus
+publisher evidence coordinates, never a release receipt. Replaying a journal
+does not sign new evidence. The Modules adapter checks the precise evidence
+signature, full referrer bytes, subject, reviewed server identity and approved
+Cargo plan against a caller-supplied current policy and owner-read receipt.
+This is evidence integrity/binding; actual Core/Storefront release tests,
+independent dependency policy, complete required role-set admission and
+deployment remain separate and must not be inferred from compilation.
 
 ## Verification
 

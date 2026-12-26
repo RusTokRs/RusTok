@@ -236,6 +236,64 @@ async fn native_server_signature_actual_cosign_bundle() {
             .unwrap()
             .verified
     );
+    // Build evidence uses the very same current exact-reference signature
+    // protocol but over a distinct OCI referrer whose subject is the server.
+    // A server signature copied onto that evidence must fail even if the
+    // referrer's metadata points at the correct evidence digest.
+    let evidence_payload = br#"{"contract":"rustok.native-server.build-evidence","fixture":true}"#;
+    let evidence_manifest = serde_json::to_vec(&json!({
+        "schemaVersion": 2, "mediaType": "application/vnd.oci.image.manifest.v1+json",
+        "artifactType": rustok_modules::NATIVE_SERVER_BUILD_EVIDENCE_MEDIA_TYPE,
+        "config": {"mediaType": "application/vnd.oci.empty.v1+json", "digest": sha256(b"{}"), "size": 2},
+        "layers": [{"mediaType": rustok_modules::NATIVE_SERVER_BUILD_EVIDENCE_MEDIA_TYPE,
+            "digest": sha256(evidence_payload), "size": evidence_payload.len()}],
+        "subject": {"mediaType": "application/vnd.oci.image.manifest.v1+json",
+            "digest": good.artifact.digest, "size": artifact_manifest.len()},
+    })).unwrap();
+    let evidence_ref = OciArtifactReference {
+        digest: sha256(&evidence_manifest),
+        ..good.artifact.clone()
+    };
+    let descriptor = rustok_modules::native_server_build_evidence_descriptor(
+        &good.artifact,
+        &evidence_ref,
+        &artifact_manifest,
+        &evidence_manifest,
+    )
+    .unwrap();
+    assert_eq!(descriptor.digest, sha256(evidence_payload));
+    std::fs::remove_file(dir.join("correct.bundle.json")).unwrap();
+    let evidence = signed_fixture(&program, dir, evidence_manifest.clone(), "correct").await;
+    let mut evidence_cmd = cmd.clone();
+    evidence_cmd.artifact = evidence.artifact.clone();
+    evidence_cmd.signature = evidence.signature_reference();
+    let refs = rustok_modules::NativeServerBuildEvidenceReference {
+        artifact: evidence_cmd.artifact.clone(),
+        signature: evidence_cmd.signature.clone(),
+    };
+    refs.validate_for(&cmd.artifact, &cmd.signature).unwrap();
+    assert!(
+        make(evidence.clone())
+            .verify_signature(&evidence_cmd, &auth)
+            .await
+            .unwrap()
+            .verified
+    );
+    let swapped = registry(good.bundle.clone(), evidence_manifest);
+    evidence_cmd.signature = swapped.signature_reference();
+    assert!(
+        make(swapped)
+            .verify_signature(&evidence_cmd, &auth)
+            .await
+            .is_err()
+    );
+    println!(
+        "NATIVE_BUILD_EVIDENCE_SIGNATURE artifact={} signature={} bundle={} server_signature_substitution_rejected=true",
+        evidence.artifact.digest,
+        evidence.signature_reference().digest,
+        sha256(&evidence.bundle)
+    );
+
     // Wrong key signed the SAME canonical payload, so metadata alone passes.
     assert!(
         make(bad_key.clone())

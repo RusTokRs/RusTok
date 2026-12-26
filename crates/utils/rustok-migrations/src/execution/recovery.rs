@@ -289,26 +289,26 @@ fn plan_restored_migrations_inner(
     }
     let mut retained_source_binding = None;
     let mut deferred_target_binding = None;
-    if review_scope_change {
-        if let DeclaredInstallationBinding::StandardScoped { marker } = &binding.target {
-            let entry = target
-                .get(marker.as_str())
-                .ok_or_else(|| invalid("target scope marker missing"))?;
-            // Omitting a fresh-only marker must not bypass *any* declared
-            // prerequisite or hide unsupported transaction semantics.
-            if entry.use_transaction != Some(true)
-                || !entry.after.is_empty()
-                || inventory
-                    .entries()
-                    .iter()
-                    .any(|step| step.after.contains(marker))
-            {
-                return Err(invalid(
-                    "target scope marker participates in migration prerequisites or unsupported execution",
-                ));
-            }
-            deferred_target_binding = Some(marker.clone());
+    if review_scope_change
+        && let DeclaredInstallationBinding::StandardScoped { marker } = &binding.target
+    {
+        let entry = target
+            .get(marker.as_str())
+            .ok_or_else(|| invalid("target scope marker missing"))?;
+        // Omitting a fresh-only marker must not bypass *any* declared
+        // prerequisite or hide unsupported transaction semantics.
+        if entry.use_transaction != Some(true)
+            || !entry.after.is_empty()
+            || inventory
+                .entries()
+                .iter()
+                .any(|step| step.after.contains(marker))
+        {
+            return Err(invalid(
+                "target scope marker participates in migration prerequisites or unsupported execution",
+            ));
         }
+        deferred_target_binding = Some(marker.clone());
     }
     let mut retained_excluded = Vec::new();
     let mut selected = BTreeSet::new();

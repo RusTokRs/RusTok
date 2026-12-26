@@ -15,3 +15,10 @@ checkpoints, not cutover or serving permission.
   evidence digests with immutable operation binding and predecessor checks;
   exact retry returns the earlier record.
 - `RecoveryLedger::status`: read the requested operation's ordered history.
+
+- `RecoveryLedger::initialize_catalog`: explicit additive catalog schema
+  initialization; refuses replacement.
+- `ArchiveFacts` / `register_archive`: trusted verified-stream diagnostic
+  projection, immutable by exact digest with stable replay; does not own
+  archive bytes, prove capture coordination, or authorize retention.
+- `archive` / `archives`: exact lookup and bounded digest-keyset listing.

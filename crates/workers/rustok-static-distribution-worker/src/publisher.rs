@@ -28,6 +28,7 @@ use crate::{
 };
 
 mod evidence;
+pub(crate) mod native_evidence;
 pub(crate) use evidence::{build_cyclonedx_sbom, build_slsa_provenance};
 
 const PUBLISHER_CONFIG_CONTRACT: &str = "rustok.static_distribution.publisher_config";
@@ -357,6 +358,7 @@ fn serialize_artifact_config(
 pub struct SignedNativeServerArtifact {
     pub artifact: rustok_modules::OciArtifactReference,
     pub signature: rustok_modules::OciArtifactReference,
+    pub build_evidence: rustok_modules::NativeServerBuildEvidenceReference,
 }
 
 /// Build the exact signed file inventory from the checked candidate outputs.
@@ -490,9 +492,79 @@ pub async fn publish_signed_native_server(
             .await
             .map_err(|error| StaticDistributionPublisherError::Publication(error.to_string()))?;
         authority.ensure()?;
+        let evidence_inventory: NativeServerInventory =
+            serde_json::from_slice(&artifact_config.bytes).map_err(|_| {
+                StaticDistributionPublisherError::InvalidInput(
+                    "signed native inventory could not be decoded".into(),
+                )
+            })?;
+        let observed = candidate.observation().clone();
+        let evidence_server = artifact.clone();
+        let evidence_server_signature = signature.clone();
+        let max_evidence_bytes = config.max_evidence_bytes;
+        let bytes = tokio::task::spawn_blocking(move || {
+            native_evidence::build_native_evidence(
+                &evidence_inventory,
+                &evidence_server,
+                &evidence_server_signature,
+                &observed,
+                max_evidence_bytes,
+            )
+        })
+        .await
+        .map_err(|_| {
+            StaticDistributionPublisherError::Publication(
+                "native evidence preparation did not settle".into(),
+            )
+        })??;
+        authority.ensure()?;
+        let evidence = publisher
+            .publish_build_referrer(
+                &target,
+                &artifact,
+                publication_blob(
+                    rustok_modules::NATIVE_SERVER_BUILD_EVIDENCE_MEDIA_TYPE,
+                    bytes,
+                ),
+                config.max_evidence_bytes,
+            )
+            .await
+            .map_err(|error| StaticDistributionPublisherError::Publication(error.to_string()))?;
+        authority.ensure()?;
+        // Native signing uses the complete immutable OCI reference. This
+        // signs the distinct evidence manifest (and therefore its subject
+        // and document), not the server a second time.
+        let evidence_bundle = signer
+            .sign_native_server_bundle_until(&evidence, &credentials, deadline)
+            .await
+            .map_err(|error| StaticDistributionPublisherError::Publication(error.to_string()))?;
+        authority.ensure()?;
+        let evidence_signature = publisher
+            .publish_build_referrer(
+                &target,
+                &evidence,
+                publication_blob(
+                    rustok_modules::NATIVE_SERVER_SIGNATURE_MEDIA_TYPE,
+                    evidence_bundle,
+                ),
+                config
+                    .max_evidence_bytes
+                    .min(rustok_modules::MAX_NATIVE_SERVER_SIGNATURE_BUNDLE_BYTES),
+            )
+            .await
+            .map_err(|error| StaticDistributionPublisherError::Publication(error.to_string()))?;
+        let build_evidence = rustok_modules::NativeServerBuildEvidenceReference {
+            artifact: evidence,
+            signature: evidence_signature,
+        };
+        build_evidence
+            .validate_for(&artifact, &signature)
+            .map_err(|error| StaticDistributionPublisherError::InvalidInput(error.to_string()))?;
+        authority.ensure()?;
         Ok(SignedNativeServerArtifact {
             artifact,
             signature,
+            build_evidence,
         })
     };
     let result = timeout_at(deadline, publish).await.map_err(|_| {

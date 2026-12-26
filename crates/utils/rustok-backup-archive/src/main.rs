@@ -43,6 +43,31 @@ fn storage_executor() -> Result<tokio::runtime::Runtime> {
 fn main() -> Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let (manifest, outcome) = match args.as_slice() {
+        #[cfg(feature = "catalog-control")]
+        [command, flag, expected, path]
+            if command == "catalog-register" && flag == "--archive-sha256" =>
+        {
+            let expected = expected.to_str().context("archive SHA-256 must be UTF-8")?;
+            let facts = rustok_backup_archive::verified_catalog_facts(
+                open_archive(Path::new(path))?,
+                expected,
+            )?;
+            let record = storage_executor()?.block_on(async {
+                let ledger = rustok_backup::RecoveryLedger::connect(
+                    rustok_backup::ControlDatabaseConfig::from_env()?,
+                )
+                .await?;
+                let result = ledger.register_archive(&facts).await;
+                ledger.close().await?;
+                result
+            })?;
+            writeln!(
+                io::stdout().lock(),
+                "{}",
+                serde_json::to_string_pretty(&record)?
+            )?;
+            return Ok(());
+        }
         [command, path] if command == "verify" => (
             rustok_backup_archive::verify(open_archive(Path::new(path))?)?,
             "Integrity verified",
@@ -324,7 +349,7 @@ fn main() -> Result<()> {
             )
         }
         _ => bail!(
-            "usage: rustok-backup-archive observe-migration-journal | verify <archive.tar> | preview-restore <archive.tar> <target-modules.toml> [target-migration-plan.json [target-evidence-dir]] | prepare-standard-scope-review --full|--partial <archive.tar> <receipt-staging-dir> <target-modules.toml> <target-migration-plan.json> <target-evidence-dir> | preview-full-restore <archive.tar> <target-modules.toml> | restore-db-full --isolated-target --trusted-archive --acknowledge <sha256> <archive.tar> <private-parent> <target-modules.toml> | prepare-full-migrations <archive.tar> <receipt-staging-dir> <target-modules.toml> <target-migration-plan.json> <target-evidence-dir> | preview-partial-restore <archive.tar> <target-modules.toml> <missing-module>... | prepare-partial-migrations <archive.tar> <receipt-staging-dir> <target-modules.toml> <target-migration-plan.json> <target-evidence-dir> | restore-db-partial --isolated-target --trusted-archive --acknowledge <sha256> <archive.tar> <private-parent> <target-modules.toml> <missing-module>... | stage-restore <archive.tar> <private-parent> | restore-db --isolated-target --trusted-archive <archive.tar> <private-parent> | restore-local-storage <archive.tar> <private-parent> | verify-local-storage --writers-drained --archive-sha256 <sha256> <archive.tar> <existing-private-root> | pack <staging-dir> <archive.tar> | capture --writers-drained <storage-staging-dir> <archive.tar>"
+            "usage: rustok-backup-archive observe-migration-journal | verify <archive.tar> | preview-restore <archive.tar> <target-modules.toml> [target-migration-plan.json [target-evidence-dir]] | prepare-standard-scope-review --full|--partial <archive.tar> <receipt-staging-dir> <target-modules.toml> <target-migration-plan.json> <target-evidence-dir> | preview-full-restore <archive.tar> <target-modules.toml> | restore-db-full --isolated-target --trusted-archive --acknowledge <sha256> <archive.tar> <private-parent> <target-modules.toml> | prepare-full-migrations <archive.tar> <receipt-staging-dir> <target-modules.toml> <target-migration-plan.json> <target-evidence-dir> | preview-partial-restore <archive.tar> <target-modules.toml> <missing-module>... | prepare-partial-migrations <archive.tar> <receipt-staging-dir> <target-modules.toml> <target-migration-plan.json> <target-evidence-dir> | restore-db-partial --isolated-target --trusted-archive --acknowledge <sha256> <archive.tar> <private-parent> <target-modules.toml> <missing-module>... | stage-restore <archive.tar> <private-parent> | restore-db --isolated-target --trusted-archive <archive.tar> <private-parent> | restore-local-storage <archive.tar> <private-parent> | verify-local-storage --writers-drained --archive-sha256 <sha256> <archive.tar> <existing-private-root> | pack <staging-dir> <archive.tar> | capture --writers-drained <storage-staging-dir> <archive.tar> | catalog-register --archive-sha256 <sha256> <archive.tar> (requires catalog-control feature)"
         ),
     };
     writeln!(

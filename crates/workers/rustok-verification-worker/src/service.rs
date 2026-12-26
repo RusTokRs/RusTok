@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use async_trait::async_trait;
 use rustok_modules::{
     TrustVerificationDecision, TrustVerificationError, TrustVerificationRequest, TrustVerifier,
@@ -26,8 +28,9 @@ where
 }
 
 impl<V> VerificationWorker<V> {
-    pub fn new(verifier: V, policy: VerificationPolicy) -> Self {
-        Self { verifier, policy }
+    pub fn new(verifier: V, policy: VerificationPolicy) -> Result<Self, String> {
+        policy.validate()?;
+        Ok(Self { verifier, policy })
     }
 }
 
@@ -40,6 +43,13 @@ where
         &self,
         request: TrustVerificationRequest,
     ) -> Result<TrustVerificationDecision, TrustVerificationError> {
+        if request.reference.validate().is_err()
+            || !self.policy.matches_repository(&request.reference)
+        {
+            return Err(TrustVerificationError::InvalidRequest(
+                VerificationWorkerError::RepositoryDenied.to_string(),
+            ));
+        }
         if request.trust_policy_revision != self.policy.trust_policy_revision
             || request.capability_policy_revision != self.policy.capability_policy_revision
         {
@@ -69,8 +79,67 @@ where
     }
 }
 
+/// One bounded deployment routing table. Repository identity, not the
+/// requested revision or result signer, selects exactly one complete policy.
+/// A rejected or unavailable route never invokes any other verifier.
+pub struct VerificationRouter<V> {
+    routes: Vec<VerificationWorker<V>>,
+}
+
+impl<V> VerificationRouter<V> {
+    /// Validate the entire mounted routing table before constructing any
+    /// external verifier. Each policy has its own verifier and trust cache.
+    pub fn new(
+        policies: Vec<VerificationPolicy>,
+        mut build_verifier: impl FnMut(VerificationPolicy) -> Result<V, String>,
+    ) -> Result<Self, String> {
+        if policies.is_empty() || policies.len() > 32 {
+            return Err("verification router requires 1..=32 policies".into());
+        }
+        let mut repositories = HashSet::new();
+        for policy in &policies {
+            policy.validate()?;
+            for repository in &policy.repositories {
+                if !repositories.insert(repository) {
+                    return Err("verification repository belongs to multiple policies".into());
+                }
+            }
+        }
+
+        let routes = policies
+            .into_iter()
+            .map(|policy| {
+                let verifier = build_verifier(policy.clone())?;
+                VerificationWorker::new(verifier, policy)
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        Ok(Self { routes })
+    }
+}
+
+#[async_trait]
+impl<V: TrustVerifier> TrustVerifier for VerificationRouter<V> {
+    async fn verify(
+        &self,
+        request: TrustVerificationRequest,
+    ) -> Result<TrustVerificationDecision, TrustVerificationError> {
+        let route = self
+            .routes
+            .iter()
+            .find(|route| route.policy.matches_repository(&request.reference))
+            .ok_or_else(|| {
+                TrustVerificationError::InvalidRequest(
+                    VerificationWorkerError::RepositoryDenied.to_string(),
+                )
+            })?;
+        route.verify(request).await
+    }
+}
+
 #[derive(Debug, Error)]
 pub enum VerificationWorkerError {
+    #[error("verification repository has no authorized trust policy")]
+    RepositoryDenied,
     #[error("verification request policy revisions do not match worker policy")]
     PolicyRevisionMismatch,
     #[error("verification signer identity is not allowed")]

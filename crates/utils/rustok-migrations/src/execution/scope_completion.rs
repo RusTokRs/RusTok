@@ -332,15 +332,14 @@ async fn verify_scope_completion_inner(
     let review = review_standard_scope_request(&inventory, preview, acknowledgement)?;
     let authority = authorization.verify_historical_signature(preview, trusted_key_base64)?;
     let phase = &preview.request.phase;
-    if let Some((evidence, _)) = schema {
-        if evidence.digest()? != authorization.payload.target_schema_evidence_digest
+    if let Some((evidence, _)) = schema
+        && (evidence.digest()? != authorization.payload.target_schema_evidence_digest
             || evidence.target_inventory_sha256 != preview.request.target_inventory_sha256
-            || evidence.reference_database_identity == phase.database_identity
-        {
-            return Err(invalid(
-                "schema reference differs from signed independent evidence",
-            ));
-        }
+            || evidence.reference_database_identity == phase.database_identity)
+    {
+        return Err(invalid(
+            "schema reference differs from signed independent evidence",
+        ));
     }
     let selected: BTreeSet<_> = review
         .migration_plan

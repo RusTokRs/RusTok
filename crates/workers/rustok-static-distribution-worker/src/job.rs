@@ -18,9 +18,12 @@ use crate::{
 };
 
 mod native_admin;
+mod native_build_evidence;
+pub(crate) use native_build_evidence::NativeBuildObservation;
 mod native_handoff;
 pub use native_handoff::{
-    NativeServerHandoff, NativeServerHandoffError, NativeServerHandoffRequest,
+    NativeServerHandoff, NativeServerHandoffError, NativeServerHandoffReceipt,
+    NativeServerHandoffRequest,
 };
 mod native_plan;
 mod native_server;

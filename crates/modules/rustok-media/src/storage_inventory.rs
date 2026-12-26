@@ -8,9 +8,8 @@ use object_store::{ObjectMeta, ObjectStoreExt, path::Path};
 use rustok_core::migrations::{RestoredOwnerReferenceObservation, observe_restored_database};
 use rustok_storage::{ObjectZone, StorageRuntime};
 use sea_orm::{
-    AccessMode, ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, DbBackend,
-    EntityTrait, IsolationLevel, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect,
-    TransactionTrait,
+    AccessMode, ColumnTrait, Condition, DatabaseConnection, DbBackend, EntityTrait, IsolationLevel,
+    PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, TransactionTrait,
 };
 use serde::Serialize;
 use sha2::{Digest, Sha256};

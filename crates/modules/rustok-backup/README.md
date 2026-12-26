@@ -18,6 +18,7 @@ application backup/restore domains. Use trusted deployment configuration
     export RUSTOK_BACKUP_CONTROL_SYSTEM_IDENTIFIER=<pinned-cluster-system-id>
     export RUSTOK_BACKUP_CONTROL_DATABASE_OID=<pinned-database-oid>
     rustok-backup-control init --confirm
+    rustok-backup-control init-catalog --confirm
     rustok-backup-control status --operation-id <uuid>
 
 Initialize explicitly once, never during application recovery. The ledger
@@ -53,10 +54,43 @@ authority. Missing/failed independent storage prevents the trusted CLI from
 reporting a successful journaled stage. An interrupted data migration can
 be reconciled by the exact reviewed request; no automatic cutover is emitted.
 
+### Verification
+
+[Run 52008424888](https://github.com/RusTokRs/RusTok/actions/runs/52008424888) on `fba4f628` passed all 21 targeted invocations and affected formatting.
+Three independent PostgreSQL 16 clusters exercised actual signed recovery,
+the control CLI, exact replay, conflicting concurrent writes, wrong physical
+placement and immutable journal refusal. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52008424888/artifacts/17934694816).
+
+## Archive catalog
+
+The additive catalog is initialized explicitly in the existing independent
+control database; reinitialization is refused without touching the ledger.
+Using the offline archive utility with the optional typed catalog adapter:
+
+    cargo run --locked -p rustok-backup-archive --features catalog-control -- catalog-register --archive-sha256 <expected-sha256> archive.tar
+    rustok-backup-control archive --sha256 <sha256>
+    rustok-backup-control archives
+    rustok-backup-control archives --after <next_after>
+
+The complete verified tar stream is read once for registration; its SHA-256
+and length are bound to manifest-derived archive format, PostgreSQL major,
+composition digest, module and object counts and database payload length.
+Registration compares the independently provided expected digest before any
+catalog write. An exact replay returns the original record and UTC
+registration time; conflicting facts for the same digest are refused.
+The index is immutable and lists a bounded page of at most 100 entries in
+digest order. New concurrent registrations may require a new scan. The
+catalog records no path or credentials and does not guarantee the file
+is still available, its provenance, actual capture time, coordinated
+capture or recovery/serving authority. The archived manifest, not the
+catalog, owns the exact module inventory. All actual restores must verify
+archive bytes again. Retention, holds, deletion and location management
+remain unimplemented; no removal is exposed. Targeted catalog CI pending.
+
 ## Known limitations / pending implementation
 
 Actual Core composition, connected CLI and both Admin UIs, durable schedules,
-archive catalog/retention/operation claims, current operator authorization,
+archive location/retention/holds/operation claims, current operator authorization,
 issuer revocation, authenticated endpoint and independent rollback
 protection, external effect reconciliation and explicit cutover remain open.
 The ledger does not currently journal every capture or ordinary restored

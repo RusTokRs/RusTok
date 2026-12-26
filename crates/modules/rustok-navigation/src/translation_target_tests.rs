@@ -100,9 +100,10 @@ async fn translation_target_schema_supports_up_down_up() {
         .expect("Navigation translation journal ordering migration should reapply");
 
     let service = MenuService::new(database);
+    let storage = rustok_api::StorageScope::try_from(Uuid::new_v4()).unwrap();
     service
         .create(
-            Uuid::new_v4(),
+            storage,
             SecurityContext::system(),
             "en",
             source_menu_input(),

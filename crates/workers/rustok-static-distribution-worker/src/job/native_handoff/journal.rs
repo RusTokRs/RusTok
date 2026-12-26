@@ -1,6 +1,8 @@
 use super::{NativeServerHandoffError, NativeServerHandoffRequest};
 use crate::job::{read_bounded_regular, validate_directory, write_attempt_marker};
-use rustok_modules::{NativeCandidateLease, NativeServerPublicationCommand};
+use rustok_modules::{
+    NativeCandidateLease, NativeServerBuildEvidenceReference, NativeServerPublicationCommand,
+};
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
@@ -27,9 +29,16 @@ struct AttemptMarker {
     worker_id: Uuid,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct SignedCommand {
+    pub(super) command: NativeServerPublicationCommand,
+    pub(super) build_evidence: NativeServerBuildEvidenceReference,
+}
+
 pub(super) enum JournalState {
     Reserved,
-    Signed(NativeServerPublicationCommand),
+    Signed(SignedCommand),
 }
 
 impl Journal {
@@ -101,10 +110,15 @@ impl Journal {
         }
     }
 
-    fn check_command(
-        &self,
-        command: &NativeServerPublicationCommand,
-    ) -> Result<(), NativeServerHandoffError> {
+    fn check_command(&self, signed: &SignedCommand) -> Result<(), NativeServerHandoffError> {
+        let command = &signed.command;
+        if signed
+            .build_evidence
+            .validate_for(&command.artifact, &command.signature)
+            .is_err()
+        {
+            return Err(NativeServerHandoffError::InvalidAttempt);
+        }
         if command.publication_id != self.request.publication_id
             || command.lease_request != self.request.lease_request
             || command.lease_id != self.lease.lease_id
@@ -122,14 +136,14 @@ impl Journal {
 
     pub(super) fn store_signed(
         &self,
-        command: &NativeServerPublicationCommand,
+        signed: &SignedCommand,
     ) -> Result<(), NativeServerHandoffError> {
-        self.check_command(command)?;
+        self.check_command(signed)?;
         let marker: AttemptMarker = read_json(&self.dir.join(ATTEMPT))?;
         if marker != self.marker() {
             return Err(NativeServerHandoffError::InvalidAttempt);
         }
-        write_json_new(&self.dir.join(SIGNED), command)
+        write_json_new(&self.dir.join(SIGNED), signed)
     }
 }
 

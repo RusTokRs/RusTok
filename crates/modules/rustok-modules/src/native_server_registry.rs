@@ -67,6 +67,69 @@ impl<S: NativeServerSignatureVerifier> OciNativeServerPublicationVerifier<S> {
         })
     }
 
+    /// Verify the separate signed build-evidence subject and its binding to
+    /// an owner-read server receipt and plan. The caller provides current
+    /// authorized policy; this checks evidence only, not release admission.
+    pub async fn verify_build_evidence(
+        &self,
+        receipt: &crate::NativeServerPublicationReceipt,
+        authority: &NativeServerPublicationAuthority,
+        plan: &rustok_build::BuildExecutionPlan,
+        evidence: &crate::NativeServerBuildEvidenceReference,
+    ) -> Result<Vec<u8>, NativeServerPublicationError> {
+        evidence.validate_for(&receipt.command.artifact, &receipt.command.signature)?;
+        if authority != &receipt.authority {
+            return Err(NativeServerPublicationError::Unauthorized);
+        }
+        let operation = async {
+            // The existing native signature port verifies an exact OCI
+            // subject; no server publication command is settled for evidence.
+            let mut subject = receipt.command.clone();
+            subject.artifact = evidence.artifact.clone();
+            subject.signature = evidence.signature.clone();
+            let decision = self.signer.verify_signature(&subject, authority).await?;
+            if !decision.verified
+                || decision.artifact != subject.artifact
+                || decision.signature != subject.signature
+                || decision.policy_revision != authority.policy_revision
+                || decision.signer_identity != authority.signer_identity
+            {
+                return Err(NativeServerPublicationError::VerificationRejected);
+            }
+            let reader = OciNativeServerSignatureBundleReader {
+                client: self.client.clone(),
+                auth: self.auth.clone(),
+            };
+            let (_, server_manifest) = reader.manifest(&receipt.command.artifact).await?;
+            let (reference, evidence_manifest) = reader.manifest(&evidence.artifact).await?;
+            let descriptor = crate::native_server_build_evidence_descriptor(
+                &receipt.command.artifact,
+                &evidence.artifact,
+                &server_manifest,
+                &evidence_manifest,
+            )?;
+            let empty = reader
+                .blob(&reference, &crate::trust::sha256_digest(b"{}"), 2, 2)
+                .await?;
+            if empty != b"{}" {
+                return Err(NativeServerPublicationError::VerificationRejected);
+            }
+            let bytes = reader
+                .blob(
+                    &reference,
+                    &descriptor.digest,
+                    descriptor.bytes,
+                    crate::MAX_NATIVE_SERVER_BUILD_EVIDENCE_BYTES,
+                )
+                .await?;
+            crate::validate_native_server_build_evidence(receipt, plan, &bytes)?;
+            Ok(bytes)
+        };
+        tokio::time::timeout(VERIFICATION_TIMEOUT, operation)
+            .await
+            .map_err(|_| NativeServerPublicationError::VerificationUnavailable)?
+    }
+
     async fn read_verified_artifact(
         &self,
         artifact: &OciArtifactReference,
@@ -300,8 +363,9 @@ impl OciNativeServerSignatureBundleReader {
         reference: &RegistryReference,
         digest: &str,
         size: u64,
+        max_bytes: u64,
     ) -> Result<Vec<u8>, NativeServerPublicationError> {
-        if !(1..=crate::MAX_NATIVE_SERVER_SIGNATURE_BUNDLE_BYTES).contains(&size) {
+        if !(1..=max_bytes).contains(&size) {
             return Err(NativeServerPublicationError::VerificationRejected);
         }
         let mut stream = self
@@ -344,13 +408,18 @@ impl NativeServerSignatureBundleReader for OciNativeServerSignatureBundleReader 
                 &signature_manifest,
             )?;
             let empty = self
-                .blob(&reference, &crate::trust::sha256_digest(b"{}"), 2)
+                .blob(&reference, &crate::trust::sha256_digest(b"{}"), 2, 2)
                 .await?;
             if empty != b"{}" {
                 return Err(NativeServerPublicationError::VerificationRejected);
             }
             let bundle = self
-                .blob(&reference, &descriptor.digest, descriptor.bytes)
+                .blob(
+                    &reference,
+                    &descriptor.digest,
+                    descriptor.bytes,
+                    crate::MAX_NATIVE_SERVER_SIGNATURE_BUNDLE_BYTES,
+                )
                 .await?;
             descriptor.verify_bundle(artifact, &bundle)?;
             Ok(bundle)

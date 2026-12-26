@@ -906,6 +906,10 @@ async fn confirm_scoped(
 }
 
 #[cfg(test)]
+#[path = "artifact_initial_admission_mounted_tests.rs"]
+mod mounted_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

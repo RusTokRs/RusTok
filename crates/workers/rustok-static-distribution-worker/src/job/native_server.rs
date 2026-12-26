@@ -15,7 +15,8 @@ use super::{
     native_admin::{
         admin_assets_digest, build_admin_assets, requires_embedded_admin, validate_admin_plan,
     },
-    pipeline::run_fixed_cargo,
+    native_build_evidence::{MAX_CARGO_TRANSCRIPT_BYTES, NativeBuildObservation, observe_build},
+    pipeline::run_fixed_cargo_with_stdout,
     validate_directory,
     workspace::{NativeCandidateFiles, validate_native_workspace_plan},
 };
@@ -46,6 +47,7 @@ impl NativeIggyBrokerArtifact {
 pub struct NativeCandidateServerArtifact {
     binary: PathBuf,
     digest: String,
+    observation: NativeBuildObservation,
     admin_assets_digest: Option<String>,
     iggy_broker: Option<NativeIggyBrokerArtifact>,
     lock_digest: String,
@@ -64,6 +66,9 @@ impl NativeCandidateServerArtifact {
     }
     pub fn digest(&self) -> &str {
         &self.digest
+    }
+    pub(crate) fn observation(&self) -> &NativeBuildObservation {
+        &self.observation
     }
     pub fn admin_assets_digest(&self) -> Option<&str> {
         self.admin_assets_digest.as_deref()
@@ -150,7 +155,7 @@ pub async fn compile_native_candidate_server(
     } else {
         None
     };
-    let (binary, digest) = compile_server(
+    let (binary, digest, observation) = compile_server(
         &prepared.files,
         plan,
         release.manifest_bytes(),
@@ -166,6 +171,7 @@ pub async fn compile_native_candidate_server(
     Ok(NativeCandidateServerArtifact {
         binary,
         digest,
+        observation,
         admin_assets_digest,
         iggy_broker,
         lock_digest: prepared.source_lock_digest.clone(),
@@ -286,7 +292,7 @@ async fn compile_server(
     config: &StaticDistributionJobConfig,
     max_binary_bytes: u64,
     admin_digest: Option<&str>,
-) -> Result<(PathBuf, String), StaticDistributionJobError> {
+) -> Result<(PathBuf, String, NativeBuildObservation), StaticDistributionJobError> {
     validate_release_plan(files, plan, manifest, lock_digest, config)?;
     verify_admin_assets(&files.workspace, plan, admin_digest)?;
 
@@ -299,12 +305,15 @@ async fn compile_server(
     validate_directory(job_dir, "native candidate job directory")?;
     let execution_dir = job_dir.join("native-server-execution");
     fs::create_dir(&execution_dir).map_err(io_error)?;
-    let outcome = run_fixed_cargo(
-        &server_args(plan, &config.build_target),
+    let args = rustok_modules::native_server_build_cargo_args(plan, &config.build_target)
+        .map_err(|_| invalid("invalid reviewed Cargo build args"))?;
+    let (outcome, transcript) = run_fixed_cargo_with_stdout(
+        &args,
         &files.workspace,
         config,
         &execution_dir,
-        Some(&files.manifest_path),
+        &files.manifest_path,
+        MAX_CARGO_TRANSCRIPT_BYTES,
     )
     .await?;
     match outcome {
@@ -340,27 +349,31 @@ async fn compile_server(
     }
     #[cfg(not(unix))]
     drop(metadata);
-    let digest = digest_file(&binary)?;
-    Ok((binary, digest))
-}
-
-fn server_args(plan: &BuildExecutionPlan, target: &str) -> Vec<String> {
-    let mut args = [
-        "build",
-        "--locked",
-        "--offline",
-        "--release",
-        "-p",
-        "rustok-server",
-        "--bin",
-        "rustok-server",
-        "--target",
-        target,
-    ]
-    .map(str::to_owned)
-    .to_vec();
-    rustok_build::execution::append_cargo_selection(&mut args, true, &plan.cargo_features);
-    args
+    let workspace = files.workspace.clone();
+    let features = plan.cargo_features.clone();
+    let lock_digest = lock_digest.to_owned();
+    // Hashing a large executable, resolving lock identities and fsyncing the
+    // bounded transcript must not stall the lease heartbeat.
+    tokio::task::spawn_blocking(move || {
+        let digest = digest_file(&binary)?;
+        let observation = observe_build(
+            &workspace,
+            &binary,
+            &features,
+            args,
+            &lock_digest,
+            &transcript,
+        )?;
+        // Preserve the original transcript privately for authorized audit,
+        // not path-bearing compiler diagnostics in the published evidence.
+        super::write_attempt_marker(
+            &execution_dir.join("cargo-build-transcript.jsonl"),
+            &transcript,
+        )?;
+        Ok((binary, digest, observation))
+    })
+    .await
+    .map_err(|_| invalid("native build evidence task did not settle"))?
 }
 
 fn verify_source_lock(workspace: &Path, expected: &str) -> Result<(), StaticDistributionJobError> {
@@ -544,6 +557,24 @@ embed-admin = []
             )
             .unwrap();
             fs::write(workspace.join("apps/server/Cargo.toml"), SERVER_TOML).unwrap();
+            // Minimal materialized module package evidence for the fixture's
+            // reviewed manifest, not actual platform modules. The owner
+            // validation must run unchanged before the real Cargo fixture.
+            for slug in ["blog", "forum", "ai"] {
+                let package = workspace.join("fixtures").join(slug);
+                fs::create_dir_all(&package).unwrap();
+                fs::write(
+                    package.join("Cargo.toml"),
+                    format!("[package]\nname = 'rustok-{slug}'\nversion = '0.1.0'\n"),
+                )
+                .unwrap();
+                fs::write(
+                    package.join("rustok-module.toml"),
+                    format!("[module]\nslug = '{slug}'\nversion = '0.1.0'\n"),
+                )
+                .unwrap();
+            }
+
             fs::write(workspace.join("Cargo.lock"), SOURCE_LOCK).unwrap();
             fs::write(workspace.join("modules.toml"), SOURCE_DEFAULT).unwrap();
             fs::write(
@@ -586,9 +617,9 @@ target = "{target}"
 [build.server]
 embed_admin = {embed}
 [modules]
-blog = {{ crate = "rustok-blog" }}
-forum = {{ crate = "rustok-forum" }}
-ai = {{ crate = "rustok-ai" }}
+blog = {{ crate = "rustok-blog", source = "path", path = "fixtures/blog" }}
+forum = {{ crate = "rustok-forum", source = "path", path = "fixtures/forum" }}
+ai = {{ crate = "rustok-ai", source = "path", path = "fixtures/ai" }}
 "#
             )
             .into_bytes();
@@ -672,7 +703,9 @@ ai = {{ crate = "rustok-ai" }}
             }
         }
 
-        async fn compile(&self) -> Result<(PathBuf, String), StaticDistributionJobError> {
+        async fn compile(
+            &self,
+        ) -> Result<(PathBuf, String, NativeBuildObservation), StaticDistributionJobError> {
             compile_server(
                 &self.files,
                 &self.plan,
@@ -694,20 +727,7 @@ ai = {{ crate = "rustok-ai" }}
         }
     }
 
-    #[tokio::test]
-    async fn pinned_offline_cargo_links_exact_candidate_fixture_and_rejects_output_reuse() {
-        let fixture = Fixture::new(false);
-        let (binary, digest) = fixture.compile().await.unwrap();
-        assert_eq!(digest, digest_file(&binary).unwrap());
-        let output = Command::new(binary).output().unwrap();
-        assert!(output.status.success());
-        assert_eq!(output.stdout, fixture.manifest);
-        assert_eq!(
-            fs::read(fixture.files.workspace.join("modules.toml")).unwrap(),
-            SOURCE_DEFAULT
-        );
-        assert!(fixture.compile().await.is_err());
-    }
+    mod evidence;
 
     #[tokio::test]
     async fn native_stage_refuses_modified_lock_and_missing_embedded_admin_before_cargo() {
@@ -828,7 +848,7 @@ printf 'fresh snippet' > apps/admin/dist/snippets/runtime.js
         fs::write(&source, program.replace(
             "fn main() {", "fn main() { assert_eq!(include_str!(\"../../admin/dist/index.html\"), \"Admin for Blog + Forum\");"
         )).unwrap();
-        let (_, _) = compile_server(
+        let (_, _, _) = compile_server(
             &fixture.files,
             &fixture.plan,
             &fixture.manifest,

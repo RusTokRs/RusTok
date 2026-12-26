@@ -1,5 +1,10 @@
 //! Offline packing, verification, and restore staging of PostgreSQL + Storage backups.
 
+#[cfg(feature = "catalog-control")]
+mod catalog;
+#[cfg(feature = "catalog-control")]
+pub use catalog::verified_catalog_facts;
+
 mod capture;
 mod composition;
 mod identity;

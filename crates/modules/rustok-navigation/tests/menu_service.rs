@@ -79,6 +79,41 @@ fn localized_menu() -> CreateMenuInput {
 }
 
 #[tokio::test]
+async fn menu_existence_is_scoped_to_tenant_and_exact_location() {
+    let (_db, service, tenant_id) = setup().await;
+    let storage = rustok_api::StorageScope::try_from(tenant_id).unwrap();
+    let other = rustok_api::StorageScope::try_from(Uuid::new_v4()).unwrap();
+    assert!(
+        !service
+            .has_menu_for_location(storage, &SecurityContext::system(), MenuLocation::Header)
+            .await
+            .unwrap()
+    );
+    service
+        .create(storage, SecurityContext::system(), "en", localized_menu())
+        .await
+        .unwrap();
+    assert!(
+        service
+            .has_menu_for_location(storage, &SecurityContext::system(), MenuLocation::Header)
+            .await
+            .unwrap()
+    );
+    assert!(
+        !service
+            .has_menu_for_location(storage, &SecurityContext::system(), MenuLocation::Footer)
+            .await
+            .unwrap()
+    );
+    assert!(
+        !service
+            .has_menu_for_location(other, &SecurityContext::system(), MenuLocation::Header)
+            .await
+            .unwrap()
+    );
+}
+
+#[tokio::test]
 async fn menu_round_trip_uses_exact_host_selected_locale() {
     let (_db, service, tenant_id) = setup().await;
     let storage = rustok_api::StorageScope::try_from(tenant_id).unwrap();

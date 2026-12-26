@@ -351,6 +351,33 @@ impl CosignTrustVerifier {
                     .await?;
                 Ok((signer_identity.clone(), evidence))
             }
+            VerificationTrustRoot::PrivateKmsKey {
+                key_reference,
+                signer_identity,
+            } => {
+                if !self.policy.matches_repository(&request.reference) {
+                    return Err(VerificationAttemptError::Rejected(
+                        "artifact is outside the private key-only trust repositories".into(),
+                    ));
+                }
+                // Zero Rekor threshold is an explicit private trust decision.
+                // It skips only the public transparency log; signature, subject,
+                // provenance, SBOM and TLS verification remain mandatory.
+                // Only this explicit private trust mode can select the flag.
+                let evidence = self
+                    .verify_with_flags(
+                        request,
+                        trust_root,
+                        vec![
+                            "--key".to_string(),
+                            key_reference.clone(),
+                            "--rekor-threshold=0".to_string(),
+                        ],
+                        window,
+                    )
+                    .await?;
+                Ok((signer_identity.clone(), evidence))
+            }
         }
     }
 
@@ -622,6 +649,18 @@ fn verified_evidence_reference(
     }
 }
 
+/// Cosign's pinned tagged-evidence path produces an in-toto Statement v0.1
+/// envelope even for a SLSA Provenance v1 predicate (verified with Cosign
+/// v3.1.7). Both known statement envelope versions carry the same subject,
+/// predicateType and predicate fields checked below. This does not accept
+/// older SLSA predicates, arbitrary statement types, or unverified evidence.
+fn recognized_cosign_statement(statement: &Value) -> bool {
+    matches!(
+        statement.get("_type").and_then(Value::as_str),
+        Some("https://in-toto.io/Statement/v1" | "https://in-toto.io/Statement/v0.1")
+    )
+}
+
 fn subject_matches(statement: &Value, expected_digest: &str) -> bool {
     statement
         .get("subject")
@@ -661,8 +700,7 @@ fn validate_slsa_with_alloy(
             let source_ref = statement
                 .pointer("/predicate/buildDefinition/externalParameters/source/ref")
                 .and_then(Value::as_str);
-            statement.get("_type").and_then(Value::as_str)
-                == Some("https://in-toto.io/Statement/v1")
+            recognized_cosign_statement(&statement)
                 && statement.get("predicateType").and_then(Value::as_str)
                     == Some("https://slsa.dev/provenance/v1")
                 && subject_matches(&statement, expected_digest)
@@ -797,8 +835,7 @@ fn validate_cyclonedx(
             let bom = statement
                 .pointer("/predicate/bom")
                 .unwrap_or_else(|| statement.get("predicate").unwrap_or(&Value::Null));
-            statement.get("_type").and_then(Value::as_str)
-                == Some("https://in-toto.io/Statement/v1")
+            recognized_cosign_statement(&statement)
                 && statement.get("predicateType").and_then(Value::as_str)
                     == Some("https://cyclonedx.org/bom")
                 && subject_matches(&statement, expected_digest)
@@ -833,6 +870,7 @@ impl TrustVerifier for CosignTrustVerifier {
         if request.trust_policy_revision != self.policy.trust_policy_revision
             || request.capability_policy_revision != self.policy.capability_policy_revision
             || request.reference.validate().is_err()
+            || !self.policy.matches_repository(&request.reference)
             || request.descriptor.validate().is_err()
             || request.reference.registry.starts_with('-')
             || !request
@@ -913,6 +951,7 @@ fn requires_transparency_bundle(trust_root: &VerificationTrustRoot) -> bool {
             require_transparency_bundle,
             ..
         } => *require_transparency_bundle,
+        VerificationTrustRoot::PrivateKmsKey { .. } => false,
     }
 }
 
@@ -1145,6 +1184,127 @@ esac
         }
 
         #[tokio::test]
+        async fn repository_routes_isolate_roots_revisions_evidence_and_cosign_homes() {
+            let mut private = policy();
+            private.trust_root.active = VerificationTrustRoot::PrivateKmsKey {
+                key_reference: "/mounted/private.pub".into(),
+                signer_identity: "private-release".into(),
+            };
+            let mut public = policy();
+            public.repositories[0].repository = "marketplace/sample".into();
+            public.trust_policy_revision = 2;
+            public.capability_policy_revision = 3;
+            public.trust_root.active = VerificationTrustRoot::KmsKey {
+                key_reference: "/mounted/marketplace.pub".into(),
+                signer_identity: "marketplace-release".into(),
+                require_transparency_bundle: true,
+            };
+            let mut restricted = public.clone();
+            restricted.repositories[0].repository = "marketplace/restricted".into();
+            restricted.allowed_licenses = vec!["MIT".into()];
+
+            let mut fixtures = Vec::new();
+            let router =
+                crate::VerificationRouter::new(vec![private, public, restricted], |policy| {
+                    let Fixture { dir, verifier, .. } =
+                        Fixture::new(policy, Duration::from_secs(5), "");
+                    fixtures.push(dir);
+                    Ok(verifier)
+                })
+                .unwrap();
+            let calls = |index: usize| {
+                fs::read_to_string(fixtures[index].path().join("calls")).unwrap_or_default()
+            };
+            let homes = |index: usize| {
+                fs::read_to_string(fixtures[index].path().join("homes")).unwrap_or_default()
+            };
+
+            let mut unknown = request();
+            unknown.reference.repository = "modules/sample/other".into();
+            assert!(router.verify(unknown).await.is_err());
+            let mut wrong_revision = request();
+            wrong_revision.reference.repository = "marketplace/sample".into();
+            assert!(router.verify(wrong_revision).await.is_err());
+            assert!((0..3).all(|index| calls(index).is_empty()));
+
+            let private_request = request();
+            let decision = router.verify(private_request.clone()).await.unwrap();
+            assert!(decision.admitted_for(&private_request));
+            assert_eq!(decision.signer_identity, "private-release");
+            assert_eq!(calls(0).lines().count(), 3);
+            assert!(
+                calls(0)
+                    .lines()
+                    .all(|line| line.contains("--rekor-threshold=0"))
+            );
+
+            let mut public_request = request();
+            public_request.reference.repository = "marketplace/sample".into();
+            public_request.trust_policy_revision = 2;
+            public_request.capability_policy_revision = 3;
+            let decision = router.verify(public_request.clone()).await.unwrap();
+            assert!(decision.admitted_for(&public_request));
+            assert_eq!(decision.signer_identity, "marketplace-release");
+            assert_eq!(calls(1).lines().count(), 3);
+            assert!(calls(1).lines().all(|line| line.contains("--offline")
+                && !line.contains("--rekor-threshold")
+                && line.contains("/mounted/marketplace.pub")));
+            assert_ne!(homes(0).lines().next(), homes(1).lines().next());
+
+            // Apache-2.0 in the signed fixture is permitted by the first
+            // policies but denied by this route. Neither successful route
+            // may be retried after the local evidence rejection.
+            let mut rejected = public_request;
+            rejected.reference.repository = "marketplace/restricted".into();
+            assert!(router.verify(rejected).await.is_err());
+            assert_eq!(calls(2).lines().count(), 3);
+            assert_eq!(calls(0).lines().count(), 3);
+            assert_eq!(calls(1).lines().count(), 3);
+        }
+
+        #[tokio::test]
+        async fn private_key_only_flags_require_exact_repository_before_any_cosign_execution() {
+            let mut private = policy();
+            private.trust_root.active = VerificationTrustRoot::PrivateKmsKey {
+                key_reference: "/mounted/private.pub".into(),
+                signer_identity: "private-release".into(),
+            };
+            let fixture = Fixture::new(private, Duration::from_secs(5), "");
+            let mut unrelated = request();
+            unrelated.reference.repository = "modules/sample/other".into();
+            assert!(fixture.verifier.verify(unrelated).await.is_err());
+            assert!(fixture.calls().is_empty());
+            assert!(
+                fixture
+                    .verifier
+                    .verify(request())
+                    .await
+                    .unwrap()
+                    .admitted_for(&request())
+            );
+            let calls = fixture.calls();
+            assert_eq!(calls.lines().count(), 3);
+            assert!(
+                calls
+                    .lines()
+                    .all(|line| line.contains("--rekor-threshold=0")
+                        && line.contains("--key /mounted/private.pub"))
+            );
+
+            let ordinary = Fixture::new(policy(), Duration::from_secs(5), "");
+            assert!(
+                ordinary
+                    .verifier
+                    .verify(request())
+                    .await
+                    .unwrap()
+                    .admitted_for(&request())
+            );
+            assert_eq!(ordinary.calls().lines().count(), 3);
+            assert!(!ordinary.calls().contains("--rekor-threshold"));
+        }
+
+        #[tokio::test]
         async fn bounded_explicit_root_fallback_accepts_only_exact_verified_outputs() {
             let fixture = Fixture::new(
                 rotating_policy(wall_time().unwrap().as_secs() + 60),
@@ -1336,6 +1496,10 @@ esac
 
     fn policy() -> VerificationPolicy {
         VerificationPolicy {
+            repositories: vec![crate::TrustRepository {
+                registry: "registry.example".into(),
+                repository: "modules/sample".into(),
+            }],
             trust_policy_revision: 1,
             capability_policy_revision: 1,
             trust_root: VerificationTrustRoots {
@@ -1367,6 +1531,51 @@ esac
 
     fn cosign_output_value(statement: &serde_json::Value) -> Vec<u8> {
         cosign_output(&serde_json::to_string(statement).expect("statement JSON"))
+    }
+
+    #[test]
+    fn tagged_cosign_legacy_envelope_preserves_v1_predicate_and_policy_checks() {
+        let mut slsa = statement(include_str!("../fixtures/slsa-statement.json"));
+        slsa["_type"] = json!("https://in-toto.io/Statement/v0.1");
+        assert!(
+            validate_slsa_with_alloy(&cosign_output_value(&slsa), DIGEST, &policy(), None).is_ok()
+        );
+        let mut old_predicate = slsa.clone();
+        old_predicate["predicateType"] = json!("https://slsa.dev/provenance/v0.2");
+        assert!(
+            validate_slsa_with_alloy(
+                &cosign_output_value(&old_predicate),
+                DIGEST,
+                &policy(),
+                None
+            )
+            .is_err()
+        );
+        let mut wrong_builder = slsa.clone();
+        wrong_builder["predicate"]["runDetails"]["builder"]["id"] =
+            json!("https://unapproved.example");
+        assert!(
+            validate_slsa_with_alloy(
+                &cosign_output_value(&wrong_builder),
+                DIGEST,
+                &policy(),
+                None
+            )
+            .is_err()
+        );
+        slsa["_type"] = json!("https://in-toto.io/Statement/v0.2");
+        assert!(
+            validate_slsa_with_alloy(&cosign_output_value(&slsa), DIGEST, &policy(), None).is_err()
+        );
+
+        let mut bom = statement(include_str!("../fixtures/cyclonedx-statement.json"));
+        bom["_type"] = json!("https://in-toto.io/Statement/v0.1");
+        assert!(validate_cyclonedx(&cosign_output_value(&bom), DIGEST, &policy()).is_ok());
+        let mut denied_license = policy();
+        denied_license.allowed_licenses = vec!["MIT".into()];
+        assert!(validate_cyclonedx(&cosign_output_value(&bom), DIGEST, &denied_license).is_err());
+        bom["_type"] = json!("unrecognized");
+        assert!(validate_cyclonedx(&cosign_output_value(&bom), DIGEST, &policy()).is_err());
     }
 
     #[test]

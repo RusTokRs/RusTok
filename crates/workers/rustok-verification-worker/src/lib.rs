@@ -1,4 +1,4 @@
-//! Isolated execution boundary for artifact trust verification.
+#![doc = include_str!("../CRATE_API.md")]
 
 pub mod cosign;
 mod cosign_environment;
@@ -13,9 +13,9 @@ pub use cosign::CosignTrustVerifier;
 pub use cosign_environment::CosignExecutionEnvironment;
 pub use native_signature::{CosignNativeServerSignatureVerifier, NativeServerSignaturePolicy};
 pub use policy::{
-    VerificationPolicy, VerificationRetiringTrustRoot, VerificationTrustRoot,
+    TrustRepository, VerificationPolicy, VerificationRetiringTrustRoot, VerificationTrustRoot,
     VerificationTrustRoots,
 };
 pub use rustok_verification_transport::VerificationGrpcService;
 pub use rustok_worker_transport::MutualTlsListenerConfig;
-pub use service::{VerificationWorker, VerificationWorkerError};
+pub use service::{VerificationRouter, VerificationWorker, VerificationWorkerError};

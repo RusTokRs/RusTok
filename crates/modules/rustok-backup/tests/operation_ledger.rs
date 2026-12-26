@@ -65,9 +65,11 @@ async fn operation_ledger_refuses_conflicts_and_persists_exact_retries() {
             .await,
         Err(LedgerError::Prerequisite)
     ));
+    let left_digest = "d".repeat(64);
+    let right_digest = "f".repeat(64);
     let (left, right) = tokio::join!(
-        control.record_migrated(&binding, &"d".repeat(64)),
-        other_handle.record_migrated(&binding, &"f".repeat(64))
+        control.record_migrated(&binding, &left_digest),
+        other_handle.record_migrated(&binding, &right_digest)
     );
     let (completed, evidence) = match (left, right) {
         (Ok(event), Err(LedgerError::Conflict)) => (event, "d".repeat(64)),

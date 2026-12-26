@@ -20,6 +20,53 @@ Run [Doctor coverage](#doctor-coverage) for the current detection mode of every
 pattern ID in this file. The examples below apply whether the rule has an
 automatic diagnostic or requires evidence from the owner.
 
+### P-TRUST-ENVELOPE-PREDICATE — Separate signed carrier format from evidence policy
+
+An authentic Cosign legacy OCI attestation can use in-toto Statement/v0.1
+while carrying the exact SLSA Provenance v1 predicate. Conflating the carrier
+version with the predicate rejects valid signed artifacts; accepting an
+arbitrary carrier or older predicate weakens trust. Accept only known
+carrier formats, then independently enforce canonical subject digest, exact
+predicate URI, schema and all policy fields. Category: trust and immutable
+identity; affected dimensions: correctness, admission policy, fail-closed
+authorization.
+
+```rust
+recognized_cosign_statement(&statement)
+    && statement["predicateType"] == "https://slsa.dev/provenance/v1"
+    && subject_matches(&statement, expected_manifest_digest)
+```
+
+Do not recover from missing
+transparency evidence by trying a weaker root: first-party key-only trust
+must be separately selected and constrained to exact dedicated repositories.
+See the [isolated verifier](../../crates/workers/rustok-verification-worker/src/cosign.rs).
+Review boundaries with `rg -n 'Statement/v0.1|Statement/v1|predicateType|rekor-threshold' crates/workers/rustok-verification-worker/src/cosign.rs`.
+
+### P-TRUST-REPOSITORY-ROUTING — Select the trust class before verification
+
+A deployment that admits both first-party private releases and public
+Marketplace releases cannot safely try all configured trust roots until one
+succeeds. The previous single-policy verifier could not represent both trust
+classes; combining root alternatives would make failed transparency checks
+fall through to key-only trust. Category: authority routing and immutable
+identity; affected dimensions: preconditions, branch completeness, isolation.
+
+Select the exact canonical repository from a unique mounted route table
+before checking policy revisions or executing evidence verification. Keep
+rotation and retries inside that policy. A duplicate repository, unknown
+route, rejected evidence or unavailable verifier cannot authorize another
+route.
+
+```rust
+let route = routes.iter().find(|route| route.policy.matches_repository(&request.reference))
+    .ok_or(TrustVerificationError::InvalidRequest("repository denied".into()))?;
+route.verify(request).await
+```
+
+Review the [verification router](../../crates/workers/rustok-verification-worker/src/service.rs)
+with `rg -n 'matches_repository|route.verify|multiple policies|rekor-threshold' crates/workers/rustok-verification-worker/src`.
+
 ### P-SCOPED-UPDATE — Preserve isolation on the write itself
 
 Storage isolation affects preconditions and concurrency. A scoped read
