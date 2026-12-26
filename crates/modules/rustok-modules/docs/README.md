@@ -1120,8 +1120,14 @@ pull-only worker; exact reviewed references and independently verified local
 payload staging remain owner input. The worker is the only credential
 consumer, and no private error falls back to an anonymous client. Application
 admission owns temporary files across verification, CAS, and cancellation.
-Production credential issuer/signing and mounted platform-specific OCI/PG/rollout
-proof remain pending.
+The opt-in [signed admission rehearsal](../../../../scripts/verify/run-signed-private-admission-fixture.py)
+uses authenticated HTTPS Distribution, actual Cosign, distinct mTLS workers
+and migrated PostgreSQL with durable CAS/RBAC/outbox; it demonstrates one
+inactive admission, fail-closed rejected evidence and exact replay after
+worker loss. The test-support-only catalog fixture seeds published read
+facts, not governance publication. Production provider IAM/KMS signing,
+Marketplace transparency, mixed trust-policy routing and fleet rollout
+remain pending.
 Every required artifact must match the policy's installation/graph/capability
 facts and active observed assignment on the same node and reconciliation
 revision. The owner checks the observed-head revision before and after the

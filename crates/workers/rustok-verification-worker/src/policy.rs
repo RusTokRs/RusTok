@@ -42,7 +42,7 @@ pub struct VerificationRetiringTrustRoot {
 /// One concrete trust-root mode. Keyless Sigstore and first-party KMS keys
 /// never share an implicit fallback path.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum VerificationTrustRoot {
     KeylessSigstore {
         allowed_signer_identities: Vec<String>,
@@ -54,6 +54,42 @@ pub enum VerificationTrustRoot {
         signer_identity: String,
         require_transparency_bundle: bool,
     },
+    /// Explicit first-party private key trust without a public transparency
+    /// log. The key must be deployment-owned and the repositories must be
+    /// dedicated to first-party releases. This is never a fallback from
+    /// keyless or ordinary KMS transparency verification.
+    PrivateKmsKey {
+        key_reference: String,
+        signer_identity: String,
+        repositories: Vec<PrivateTrustRepository>,
+    },
+}
+
+/// Exact private registry/repository authorization for key-only trust.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PrivateTrustRepository {
+    pub registry: String,
+    pub repository: String,
+}
+
+impl PrivateTrustRepository {
+    fn validate(&self) -> Result<(), String> {
+        if self.repository.len() > 512 {
+            return Err("private trust repository exceeds bound".into());
+        }
+        rustok_modules::OciArtifactReference {
+            registry: self.registry.clone(),
+            repository: self.repository.clone(),
+            digest: format!("sha256:{}", "0".repeat(64)),
+        }
+        .validate()
+        .map_err(|_| "invalid private trust repository".into())
+    }
+
+    pub(crate) fn matches(&self, reference: &rustok_modules::OciArtifactReference) -> bool {
+        self.registry == reference.registry && self.repository == reference.repository
+    }
 }
 
 impl VerificationPolicy {
@@ -86,6 +122,31 @@ impl VerificationPolicy {
                 );
             }
             validate_trust_root(&retiring.root)?;
+            // Rotation cannot silently transition to a weaker transparency
+            // requirement when the active trust root rejects a release.
+            if matches!(
+                self.trust_root.active,
+                VerificationTrustRoot::PrivateKmsKey { .. }
+            ) != matches!(retiring.root, VerificationTrustRoot::PrivateKmsKey { .. })
+            {
+                return Err("private key-only and transparency trust roots cannot overlap".into());
+            }
+            if let (
+                VerificationTrustRoot::PrivateKmsKey {
+                    repositories: active,
+                    ..
+                },
+                VerificationTrustRoot::PrivateKmsKey {
+                    repositories: previous,
+                    ..
+                },
+            ) = (&self.trust_root.active, &retiring.root)
+                && previous
+                    .iter()
+                    .any(|repository| !active.contains(repository))
+            {
+                return Err("retiring private trust must not restore a removed repository".into());
+            }
         }
         for (name, values) in required {
             validate_values(name, values)?;
@@ -138,21 +199,41 @@ fn validate_trust_root(trust_root: &VerificationTrustRoot) -> Result<(), String>
             key_reference,
             signer_identity,
             ..
+        } => validate_key_reference(key_reference, signer_identity)?,
+        VerificationTrustRoot::PrivateKmsKey {
+            key_reference,
+            signer_identity,
+            repositories,
         } => {
-            if !canonical_value(key_reference)
-                || !canonical_value(signer_identity)
-                || !(Path::new(key_reference).is_absolute()
-                    || ["awskms://", "azurekms://", "gcpkms://", "hashivault://"]
-                        .iter()
-                        .any(|prefix| {
-                            key_reference
-                                .strip_prefix(prefix)
-                                .is_some_and(|suffix| !suffix.trim().is_empty())
-                        }))
-            {
-                return Err("verification policy requires an explicit absolute public key path or supported KMS reference and signer identity".into());
+            validate_key_reference(key_reference, signer_identity)?;
+            if repositories.is_empty() || repositories.len() > 64 {
+                return Err("private key-only trust requires exact bounded repositories".into());
+            }
+            let mut unique = HashSet::new();
+            for repository in repositories {
+                repository.validate()?;
+                if !unique.insert(repository) {
+                    return Err("duplicate private trust repository".into());
+                }
             }
         }
+    }
+    Ok(())
+}
+
+fn validate_key_reference(key_reference: &str, signer_identity: &str) -> Result<(), String> {
+    if !canonical_value(key_reference)
+        || !canonical_value(signer_identity)
+        || !(Path::new(key_reference).is_absolute()
+            || ["awskms://", "azurekms://", "gcpkms://", "hashivault://"]
+                .iter()
+                .any(|prefix| {
+                    key_reference
+                        .strip_prefix(prefix)
+                        .is_some_and(|suffix| !suffix.trim().is_empty())
+                }))
+    {
+        return Err("verification policy requires an explicit absolute public key path or supported KMS reference and signer identity".into());
     }
     Ok(())
 }
@@ -166,6 +247,10 @@ fn signer_is_allowed(trust_root: &VerificationTrustRoot, signer_identity: &str) 
             .iter()
             .any(|identity| identity == signer_identity),
         VerificationTrustRoot::KmsKey {
+            signer_identity: configured,
+            ..
+        }
+        | VerificationTrustRoot::PrivateKmsKey {
             signer_identity: configured,
             ..
         } => configured == signer_identity,
@@ -268,6 +353,107 @@ mod tests {
         assert!(policy.validate().is_err());
         policy.trust_policy_revision = 1;
         policy.allowed_licenses.push("MIT".into());
+        assert!(policy.validate().is_err());
+    }
+
+    #[test]
+    fn private_key_only_mode_requires_exact_unique_repository_and_is_not_a_kms_default() {
+        let target = super::PrivateTrustRepository {
+            registry: "private.example:8443".into(),
+            repository: "first-party/modules".into(),
+        };
+        let root = |repositories| VerificationTrustRoot::PrivateKmsKey {
+            key_reference: "/mounted/first-party.pub".into(),
+            signer_identity: "private-release".into(),
+            repositories,
+        };
+        assert!(policy(root(vec![])).validate().is_err());
+        assert!(
+            policy(root(vec![target.clone(), target.clone()]))
+                .validate()
+                .is_err()
+        );
+        assert!(
+            policy(root(vec![super::PrivateTrustRepository {
+                registry: "user@private.example".into(),
+                ..target.clone()
+            }]))
+            .validate()
+            .is_err()
+        );
+        assert!(policy(root(vec![target.clone()])).validate().is_ok());
+        let reference = rustok_modules::OciArtifactReference {
+            registry: target.registry.clone(),
+            repository: target.repository.clone(),
+            digest: format!("sha256:{}", "a".repeat(64)),
+        };
+        assert!(target.matches(&reference));
+        assert!(!target.matches(&rustok_modules::OciArtifactReference {
+            repository: "first-party/modules/other".into(),
+            ..reference.clone()
+        }));
+        assert!(!target.matches(&rustok_modules::OciArtifactReference {
+            registry: "other.example".into(),
+            ..reference
+        }));
+        // A typo or transparency-ignoring field must not be silently accepted
+        // by either the ordinary root or private-key-only root.
+        assert!(serde_json::from_value::<VerificationTrustRoot>(serde_json::json!({
+            "kind":"kms_key", "key_reference":"/mounted/key.pub", "signer_identity":"test",
+            "require_transparency_bundle":false, "repositories":[{"registry":"private.example","repository":"first-party/modules"}]
+        })).is_err());
+        assert!(serde_json::from_value::<VerificationTrustRoot>(serde_json::json!({
+            "kind":"private_kms_key", "key_reference":"/mounted/key.pub", "signer_identity":"test",
+            "require_transparency_bundle":true, "repositories":[{"registry":"private.example","repository":"first-party/modules"}]
+        })).is_err());
+    }
+
+    #[test]
+    fn private_key_only_rotation_cannot_overlap_transparency_roots() {
+        let private = VerificationTrustRoot::PrivateKmsKey {
+            key_reference: "/mounted/first-party.pub".into(),
+            signer_identity: "private-release".into(),
+            repositories: vec![super::PrivateTrustRepository {
+                registry: "private.example".into(),
+                repository: "first-party/modules".into(),
+            }],
+        };
+        let transparent = VerificationTrustRoot::KmsKey {
+            key_reference: "/mounted/marketplace.pub".into(),
+            signer_identity: "marketplace-release".into(),
+            require_transparency_bundle: true,
+        };
+        for (active, retiring) in [
+            (private.clone(), transparent.clone()),
+            (transparent, private.clone()),
+        ] {
+            let mut policy = policy(active);
+            policy.trust_root.retiring = Some(VerificationRetiringTrustRoot {
+                root: retiring,
+                retire_after_unix_seconds: u64::MAX,
+            });
+            assert!(policy.validate().is_err());
+        }
+        let mut policy = policy(private.clone());
+        let mut retired = private;
+        if let VerificationTrustRoot::PrivateKmsKey { key_reference, .. } = &mut retired {
+            *key_reference = "/mounted/previous.pub".into();
+        }
+        policy.trust_root.retiring = Some(VerificationRetiringTrustRoot {
+            root: retired,
+            retire_after_unix_seconds: u64::MAX,
+        });
+        assert!(policy.validate().is_ok());
+        if let Some(VerificationRetiringTrustRoot {
+            root: VerificationTrustRoot::PrivateKmsKey { repositories, .. },
+            ..
+        }) = &mut policy.trust_root.retiring
+        {
+            repositories.push(super::PrivateTrustRepository {
+                registry: "private.example".into(),
+                repository: "first-party/removed".into(),
+            });
+        }
         assert!(policy.validate().is_err());
     }
 

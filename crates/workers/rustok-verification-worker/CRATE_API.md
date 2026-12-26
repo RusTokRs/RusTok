@@ -7,7 +7,8 @@ Isolated execution boundary for OCI artifact trust verification. Operates as an 
 - `CosignTrustVerifier`: Concrete adapter for running bounded Cosign verification commands against OCI artifacts and parsing in-toto statements.
 - `CosignExecutionEnvironment`: Explicit deployment environment name selection and private per-generation child HOME/TUF configuration; no request-controlled environment.
 - `VerificationPolicy`: Strongly typed verification policy specifying active and retiring trust roots, allowed builders, repositories, refs, build types, licenses, CycloneDX versions, and vulnerability severity ceilings.
-- `VerificationTrustRoots`, `VerificationTrustRoot`, `VerificationRetiringTrustRoot`: Active trust root specification (Keyless Sigstore with OIDC issuers or KMS key reference) with optional time-bounded retiring root for zero-downtime key rotation.
+- `VerificationTrustRoots`, `VerificationTrustRoot`, `VerificationRetiringTrustRoot`: Active trust root specification (keyless Sigstore with OIDC issuers, KMS with transparency verification, or explicitly repository-scoped private first-party key trust) with optional time-bounded retiring root for zero-downtime key rotation.
+- `PrivateTrustRepository`: Exact registry/repository identity required by private key-only trust; no implicit fallback or cross-mode rotation.
 - `VerificationWorker<V>`: Generic verification orchestrator enforcing request policy revisions, allowed signers, and full evidence admission preconditions before delegating to inner verifier.
 - `VerificationWorkerError`: Strongly typed failure reasons (`PolicyRevisionMismatch`, `SignerDenied`, `RequiredEvidenceMissing`).
 - `VerificationGrpcService`: Re-exported from `rustok-verification-transport` for gRPC listener composition.
@@ -41,6 +42,14 @@ Isolated execution boundary for OCI artifact trust verification. Operates as an 
 ### Errors / Failure Codes
 - `TrustVerificationError::InvalidRequest`: Policy revision mismatch, unauthorized signer, or missing mandatory evidence.
 - `TrustVerificationError::Unavailable`: Process timeout, failure to start Cosign, or missing/rejected trust root.
+
+## Platform Capability Bindings
+- `rustok-runtime`: Exact owned native-child lifecycle, digest verification and bounded command supervision.
+- `rustok-worker-transport`: mTLS listener and bounded worker admission.
+- `rustok-verification-transport`: Typed gRPC verification request and redacted response.
+
+## Domain Collaborations
+- `rustok-modules`: Owns the `TrustVerifier` port, exact artifact identity, policy revisions and durable admission decisions. The worker has no database or CAS write authority.
 
 ## Verification & Test Coverage
 - Unit and contract tests verify SLSA fixture validation, CycloneDX license/vulnerability enforcement, Alloy workspace receipt binding, expiring trust root cutoff, malformed payload rejection, and Cargo/API documentation compliance.

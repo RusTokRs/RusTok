@@ -1789,6 +1789,36 @@ rollback without relying on workspace source composition.
   scenario). The
   PostgreSQL scenarios prove concurrent owner admission/replay and selection
   fencing, not private registry ingress into the production owner.
+- [x] Rehearse signed first-party private admission through the real
+  application admission service, independent verifier, owner PostgreSQL,
+  durable CAS, RBAC and transactional outbox. On 2026-12-26 (base
+  `ebd93a8af1`) the opt-in
+  [mounted fixture](../../scripts/verify/run-signed-private-admission-fixture.py)
+  used actual Distribution 2.8.3 with authenticated HTTPS, Cosign 3.1.7
+  with a disposable first-party key, isolated mTLS pull and verifier
+  processes, PostgreSQL 17.12 and the local fsync-backed CAS. The seven
+  immutable release cases accepted two correctly signed releases at the
+  verifier and rejected unsigned, wrong-key, denied-builder,
+  denied-license and unapproved-repository cases. Host Manage admission
+  stored exactly one inactive installation, registered permission and
+  platform outbox event, with exact digest readback; five denied releases
+  and stale confirmation created no admission/receipt/RBAC/outbox/CAS
+  effects. After physically terminating both workers, fresh admission
+  failed and an independently connected disabled host recovered the same
+  receipt and installation ID without catalog or storage; foreign actors
+  could not replay it. The catalog's already-published projection is seeded
+  in a single disposable session, not a test of the publication writer.
+  This is mounted local admission evidence, not real provider KMS,
+  Marketplace transparency, production registry IAM or fleet rollout.
+  Scoped regressions: 35 isolated verifier policy/parser/process tests and
+  48 no-default-feature server admission, lifecycle, security and host-authority
+  checks passed. Repeated the mounted test with the rebuilt verifier and again
+  on `99c1311dd8` after the concurrent registry request-ID-width migration
+  (`m20261226_000355_registry_request_id_width`) entered main. The latter
+  applied the current linked migration inventory and additionally asserted
+  exact platform installation counts, persisted manifest/payload/media
+  identity and policy revisions. All 48 selected server regressions passed
+  again. The full workspace suite was not run.
 - [ ] Deliver private authenticated registry initial admission and mounted
   platform-specific verification. The 2026-12-25 expanded verification on `ccb5204c17` exercised
   71 PostgreSQL owner/integration cases (including real migration and lock
@@ -1812,7 +1842,10 @@ rollback without relying on workspace source composition.
   before expiry and retained the local launch fence without a restart.
   Authenticated production registry, signed production artifacts, production
   placement and production different-inventory migration acceptance remain
-  pending. The owner now
+  pending. One mounted verification policy/endpoint currently selects one
+  trust class; simultaneous independent private first-party and Marketplace
+  transparency policies require explicit routing, never cross-mode fallback.
+  The owner now
   implements separate Recovery lease/continuity and retained-release atomic
   activation gates. Separate signed Recovery installer commands, execution
   mTLS RPCs and the Recovery-only host/agent renewable handoff are mounted.
@@ -2015,8 +2048,15 @@ of an admitted blob.
   after fail-closed startup validation, so deployment supervision uses the
   authenticated transport rather than a plaintext health port. The transport
   supports mTLS client configuration and readiness probing. The mounted typed
-  policy selects either keyless Sigstore identities/issuers or a
-  first-party KMS key reference; neither mode falls back to the other.
+  policy selects keyless Sigstore identities/issuers, a first-party KMS key
+  with ordinary transparency verification, or explicit first-party
+  `private_kms_key` trust for exact dedicated registry/repository identities.
+  Only the latter permits zero Rekor threshold; private key-only and
+  transparency modes cannot overlap even during bounded rotation. Cosign
+  3.1.7 signed legacy OCI attestations use in-toto Statement/v0.1 even with
+  the exact SLSA v1 predicate. Verification accepts the two known envelope
+  versions, not older predicate types; subject, builder, source/ref, build
+  type, license and vulnerability policy remain mandatory.
   Fixture-backed tests cover accepted statements and denied digest, license,
   vulnerability, keyless-policy, and KMS-policy cases.
 - Alloy/Rhai drafts are not marketplace-installable and do not require this
@@ -2026,7 +2066,7 @@ of an admitted blob.
 1. Resolve catalog release to immutable manifest digest.
 2. Fetch descriptor/config without executing payload.
 3. Verify manifest digest and descriptor schema.
-4. Verify signature, signer identity, trust root, and transparency evidence.
+4. Verify signature, signer identity, trust root, and required transparency evidence (except the explicitly approved first-party private key-only repository policy).
 5. Fetch and verify SBOM/provenance/test attestations.
 6. Evaluate platform/runtime ABI compatibility.
 7. Resolve module dependencies against platform installation state.
@@ -3093,13 +3133,16 @@ identity.
   logs.
 - [x] Define accepted trust roots, signer identities, certificate constraints,
   transparency-log policy, offline verification behavior, and key rotation.
-  The isolated verifier has keyless-Sigstore and KMS root modes, identity/OIDC
-  allow-lists, optional transparency-bundle offline verification, policy
-  revisions, and fail-closed SLSA/CycloneDX allow-lists. `VerificationTrustRoots`
-  requires one active root and permits only one explicit retiring root, which is
-  evaluated with the same mode-specific checks strictly before its configured
-  Unix-second expiry and admitted only within the original monotonic root
-  window; it is never an unbounded fallback.
+  The isolated verifier has keyless-Sigstore, ordinary KMS and explicitly
+  scoped first-party private key-only root modes, identity/OIDC or exact
+  repository allow-lists, optional transparency-bundle offline verification,
+  policy revisions, and fail-closed SLSA/CycloneDX allow-lists.
+  `VerificationTrustRoots` requires one active root and permits only one
+  explicit retiring root, which is evaluated with the same mode-specific
+  checks strictly before its configured Unix-second expiry and admitted only
+  within the original monotonic root window. Private key-only trust cannot
+  overlap transparent trust or revive a repository removed from the active
+  policy; it is never an unbounded fallback.
 - [x] Separate author signature, build-service attestation, marketplace approval,
   and platform admission decisions. `ModuleBuildPublicationReceipt` v6 now
   records only `build_service` as its signature authority; author signature and

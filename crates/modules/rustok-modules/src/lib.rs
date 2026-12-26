@@ -138,6 +138,8 @@ impl Drop for ArtifactStagingFile {
     }
 }
 
+#[cfg(feature = "test-support")]
+pub mod admission_test_fixture;
 mod lifecycle_transition_fence;
 #[cfg(feature = "oci-distribution")]
 mod oci_transport;

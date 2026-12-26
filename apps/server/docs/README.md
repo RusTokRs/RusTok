@@ -3746,13 +3746,19 @@ credential exchange and permits exact peer/repository pairs only. The server
 receives bounded descriptor/payload frames, verifies the returned identity and
 digest again, and reuses the same authorized installer, independent verifier,
 CAS and idempotent receipt path. Private failure never triggers anonymous
-fallback; exact committed replay still precedes worker access. Production
-credential issuer, signed verifier and fleet-wide mounted OCI/host proof
-remain open. The separate disposable HTTPS Distribution 2.8.3 rehearsal
-verified the actual mTLS pull-worker process, credential helper, denied
-peer/repository/lease and wrong authentication, and multi-frame digest
-readback with cleaned staging. It did not mount the application DB/CAS or
-production Cosign verifier. With the private reader wired, 14
+fallback; exact committed replay still precedes worker access. The separate
+disposable HTTPS Distribution 2.8.3 rehearsal verified the actual mTLS
+pull-worker process, credential helper, denied peer/repository/lease and
+wrong authentication, and multi-frame digest readback with cleaned staging.
+The subsequent [signed admission rehearsal](../../../scripts/verify/run-signed-private-admission-fixture.py)
+adds the real independent Cosign 3.1.7 verifier, PostgreSQL 17.12, local
+durable CAS, RBAC and transactional outbox. It mounts the host admission
+service after an already-published catalog projection is seeded and verifies
+five signature/trust/provenance/SBOM/repository denials without persisted
+admission, stale confirmation, one inactive signed release, and exact replay
+through a different database pool with both workers physically unavailable.
+Production credential issuer, KMS signing, Marketplace transparency and
+fleet-wide rollout remain separate acceptance gates. With the private reader wired, 14
 initial-admission checks and 34 distinct related platform lifecycle, artifact
 security, and host-authority checks passed under the no-default-feature server
 profile (48 total). On the previous platform-lifecycle slice the no-default-feature

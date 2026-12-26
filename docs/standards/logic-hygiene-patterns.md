@@ -20,6 +20,29 @@ Run [Doctor coverage](#doctor-coverage) for the current detection mode of every
 pattern ID in this file. The examples below apply whether the rule has an
 automatic diagnostic or requires evidence from the owner.
 
+### P-TRUST-ENVELOPE-PREDICATE — Separate signed carrier format from evidence policy
+
+An authentic Cosign legacy OCI attestation can use in-toto Statement/v0.1
+while carrying the exact SLSA Provenance v1 predicate. Conflating the carrier
+version with the predicate rejects valid signed artifacts; accepting an
+arbitrary carrier or older predicate weakens trust. Accept only known
+carrier formats, then independently enforce canonical subject digest, exact
+predicate URI, schema and all policy fields. Category: trust and immutable
+identity; affected dimensions: correctness, admission policy, fail-closed
+authorization.
+
+```rust
+recognized_cosign_statement(&statement)
+    && statement["predicateType"] == "https://slsa.dev/provenance/v1"
+    && subject_matches(&statement, expected_manifest_digest)
+```
+
+Do not recover from missing
+transparency evidence by trying a weaker root: first-party key-only trust
+must be separately selected and constrained to exact dedicated repositories.
+See the [isolated verifier](../../crates/workers/rustok-verification-worker/src/cosign.rs).
+Review boundaries with `rg -n 'Statement/v0.1|Statement/v1|predicateType|rekor-threshold' crates/workers/rustok-verification-worker/src/cosign.rs`.
+
 ### P-SCOPED-UPDATE — Preserve isolation on the write itself
 
 Storage isolation affects preconditions and concurrency. A scoped read

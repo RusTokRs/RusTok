@@ -16,8 +16,8 @@ use rustok_storage::{
     object_store::{self, ObjectStore, ObjectStoreExt, PutMode, path::Path},
 };
 use sea_orm::{
-    AccessMode, ColumnTrait, ConnectionTrait, DatabaseConnection, DbBackend, EntityTrait,
-    IsolationLevel, QueryFilter, QueryOrder, QuerySelect, Set, TransactionTrait,
+    AccessMode, ColumnTrait, DatabaseConnection, DbBackend, EntityTrait, IsolationLevel,
+    QueryFilter, QueryOrder, QuerySelect, Set, TransactionTrait,
     sea_query::{Condition, Expr, OnConflict},
 };
 use serde::{Deserialize, Serialize};

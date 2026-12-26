@@ -132,6 +132,24 @@ requireMarkers("crates/workers/rustok-verification-worker/src/cosign_environment
   'std::env::var("RUSTOK_COSIGN_ENV_NAMES_JSON")',
 ]);
 
+// Private first-party trust is not a fallback for Marketplace transparency.
+const verificationPolicy = read("crates/workers/rustok-verification-worker/src/policy.rs");
+const verificationSource = read("crates/workers/rustok-verification-worker/src/cosign.rs").split("#[cfg(test)]")[0];
+const privateRootStart = verificationSource.indexOf("VerificationTrustRoot::PrivateKmsKey {");
+const privateRootEnd = verificationSource.indexOf("async fn find_verified_trust_root", privateRootStart);
+const privateRoot = verificationSource.slice(privateRootStart, privateRootEnd);
+if (privateRootStart < 0 || privateRootEnd < 0
+    || !privateRoot.includes("repository.matches(&request.reference)")
+    || privateRoot.indexOf("repository.matches(&request.reference)") > privateRoot.indexOf("--rekor-threshold=0")
+    || countMarker(verificationSource, "--rekor-threshold=0") !== 1
+    || !verificationPolicy.includes("private key-only and transparency trust roots cannot overlap")
+    || !verificationPolicy.includes("retiring private trust must not restore a removed repository")) {
+  failures.push("verification worker: private key-only trust must be exact-repository scoped and isolated from transparency trust");
+}
+for (const marker of ["--allow-insecure-registry", "--insecure-ignore-tlog", "--insecure-ignore-sct"]) {
+  if (verificationSource.includes(marker)) failures.push(`verification worker: forbidden implicit trust bypass ${marker}`);
+}
+
 requireMarkers("crates/workers/rustok-module-build-transport/src/server.rs", [
   "pub struct ModuleBuildGrpcService",
   "admission: WorkerAdmission",

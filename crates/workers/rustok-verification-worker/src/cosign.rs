@@ -348,6 +348,37 @@ impl CosignTrustVerifier {
                     .await?;
                 Ok((signer_identity.clone(), evidence))
             }
+            VerificationTrustRoot::PrivateKmsKey {
+                key_reference,
+                signer_identity,
+                repositories,
+            } => {
+                if !repositories
+                    .iter()
+                    .any(|repository| repository.matches(&request.reference))
+                {
+                    return Err(VerificationAttemptError::Rejected(
+                        "artifact is outside the private key-only trust repositories".into(),
+                    ));
+                }
+                // Zero Rekor threshold is an explicit private trust decision.
+                // It skips only the public transparency log; signature, subject,
+                // provenance, SBOM and TLS verification remain mandatory.
+                // Only this explicit private trust mode can select the flag.
+                let evidence = self
+                    .verify_with_flags(
+                        request,
+                        trust_root,
+                        vec![
+                            "--key".to_string(),
+                            key_reference.clone(),
+                            "--rekor-threshold=0".to_string(),
+                        ],
+                        window,
+                    )
+                    .await?;
+                Ok((signer_identity.clone(), evidence))
+            }
         }
     }
 
@@ -619,6 +650,18 @@ fn verified_evidence_reference(
     }
 }
 
+/// Cosign's pinned tagged-evidence path produces an in-toto Statement v0.1
+/// envelope even for a SLSA Provenance v1 predicate (verified with Cosign
+/// v3.1.7). Both known statement envelope versions carry the same subject,
+/// predicateType and predicate fields checked below. This does not accept
+/// older SLSA predicates, arbitrary statement types, or unverified evidence.
+fn recognized_cosign_statement(statement: &Value) -> bool {
+    matches!(
+        statement.get("_type").and_then(Value::as_str),
+        Some("https://in-toto.io/Statement/v1" | "https://in-toto.io/Statement/v0.1")
+    )
+}
+
 fn subject_matches(statement: &Value, expected_digest: &str) -> bool {
     statement
         .get("subject")
@@ -658,8 +701,7 @@ fn validate_slsa_with_alloy(
             let source_ref = statement
                 .pointer("/predicate/buildDefinition/externalParameters/source/ref")
                 .and_then(Value::as_str);
-            statement.get("_type").and_then(Value::as_str)
-                == Some("https://in-toto.io/Statement/v1")
+            recognized_cosign_statement(&statement)
                 && statement.get("predicateType").and_then(Value::as_str)
                     == Some("https://slsa.dev/provenance/v1")
                 && subject_matches(&statement, expected_digest)
@@ -794,8 +836,7 @@ fn validate_cyclonedx(
             let bom = statement
                 .pointer("/predicate/bom")
                 .unwrap_or_else(|| statement.get("predicate").unwrap_or(&Value::Null));
-            statement.get("_type").and_then(Value::as_str)
-                == Some("https://in-toto.io/Statement/v1")
+            recognized_cosign_statement(&statement)
                 && statement.get("predicateType").and_then(Value::as_str)
                     == Some("https://cyclonedx.org/bom")
                 && subject_matches(&statement, expected_digest)
@@ -910,6 +951,7 @@ fn requires_transparency_bundle(trust_root: &VerificationTrustRoot) -> bool {
             require_transparency_bundle,
             ..
         } => *require_transparency_bundle,
+        VerificationTrustRoot::PrivateKmsKey { .. } => false,
     }
 }
 
@@ -1142,6 +1184,52 @@ esac
         }
 
         #[tokio::test]
+        async fn private_key_only_flags_require_exact_repository_before_any_cosign_execution() {
+            let mut private = policy();
+            private.trust_root.active = VerificationTrustRoot::PrivateKmsKey {
+                key_reference: "/mounted/private.pub".into(),
+                signer_identity: "private-release".into(),
+                repositories: vec![crate::PrivateTrustRepository {
+                    registry: "registry.example".into(),
+                    repository: "modules/sample".into(),
+                }],
+            };
+            let fixture = Fixture::new(private, Duration::from_secs(5), "");
+            let mut unrelated = request();
+            unrelated.reference.repository = "modules/sample/other".into();
+            assert!(fixture.verifier.verify(unrelated).await.is_err());
+            assert!(fixture.calls().is_empty());
+            assert!(
+                fixture
+                    .verifier
+                    .verify(request())
+                    .await
+                    .unwrap()
+                    .admitted_for(&request())
+            );
+            let calls = fixture.calls();
+            assert_eq!(calls.lines().count(), 3);
+            assert!(
+                calls
+                    .lines()
+                    .all(|line| line.contains("--rekor-threshold=0")
+                        && line.contains("--key /mounted/private.pub"))
+            );
+
+            let ordinary = Fixture::new(policy(), Duration::from_secs(5), "");
+            assert!(
+                ordinary
+                    .verifier
+                    .verify(request())
+                    .await
+                    .unwrap()
+                    .admitted_for(&request())
+            );
+            assert_eq!(ordinary.calls().lines().count(), 3);
+            assert!(!ordinary.calls().contains("--rekor-threshold"));
+        }
+
+        #[tokio::test]
         async fn bounded_explicit_root_fallback_accepts_only_exact_verified_outputs() {
             let fixture = Fixture::new(
                 rotating_policy(wall_time().unwrap().as_secs() + 60),
@@ -1364,6 +1452,51 @@ esac
 
     fn cosign_output_value(statement: &serde_json::Value) -> Vec<u8> {
         cosign_output(&serde_json::to_string(statement).expect("statement JSON"))
+    }
+
+    #[test]
+    fn tagged_cosign_legacy_envelope_preserves_v1_predicate_and_policy_checks() {
+        let mut slsa = statement(include_str!("../fixtures/slsa-statement.json"));
+        slsa["_type"] = json!("https://in-toto.io/Statement/v0.1");
+        assert!(
+            validate_slsa_with_alloy(&cosign_output_value(&slsa), DIGEST, &policy(), None).is_ok()
+        );
+        let mut old_predicate = slsa.clone();
+        old_predicate["predicateType"] = json!("https://slsa.dev/provenance/v0.2");
+        assert!(
+            validate_slsa_with_alloy(
+                &cosign_output_value(&old_predicate),
+                DIGEST,
+                &policy(),
+                None
+            )
+            .is_err()
+        );
+        let mut wrong_builder = slsa.clone();
+        wrong_builder["predicate"]["runDetails"]["builder"]["id"] =
+            json!("https://unapproved.example");
+        assert!(
+            validate_slsa_with_alloy(
+                &cosign_output_value(&wrong_builder),
+                DIGEST,
+                &policy(),
+                None
+            )
+            .is_err()
+        );
+        slsa["_type"] = json!("https://in-toto.io/Statement/v0.2");
+        assert!(
+            validate_slsa_with_alloy(&cosign_output_value(&slsa), DIGEST, &policy(), None).is_err()
+        );
+
+        let mut bom = statement(include_str!("../fixtures/cyclonedx-statement.json"));
+        bom["_type"] = json!("https://in-toto.io/Statement/v0.1");
+        assert!(validate_cyclonedx(&cosign_output_value(&bom), DIGEST, &policy()).is_ok());
+        let mut denied_license = policy();
+        denied_license.allowed_licenses = vec!["MIT".into()];
+        assert!(validate_cyclonedx(&cosign_output_value(&bom), DIGEST, &denied_license).is_err());
+        bom["_type"] = json!("unrecognized");
+        assert!(validate_cyclonedx(&cosign_output_value(&bom), DIGEST, &policy()).is_err());
     }
 
     #[test]

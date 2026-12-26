@@ -9,6 +9,14 @@ requires every outcome and binds them into the immutable admission fingerprint.
 It never publishes CAS blobs, writes admission rows, executes module payloads,
 or exposes trust credentials to the server.
 
+## Contents
+
+- [Configure the mTLS worker](#deployment-contract)
+- [Mount Cosign registry and trust material](#cosign-child-environment-and-trust-material)
+- [Choose explicit first-party private key trust](#explicit-first-party-private-key-trust)
+- [Review verified execution boundaries](#rollout)
+- [Run verification tests and the mounted rehearsal](#verification)
+
 ## Deployment contract
 
 Pin the verifier and publisher to Cosign versions supporting the OCI
@@ -127,6 +135,44 @@ The mounted public-key file and KMS key identity must remain protected;
 use immutable key references rather than silently retargeting aliases.
 No new credential broker or signing authority is introduced.
 
+### Explicit first-party private key trust
+
+Use `kind: "private_kms_key"` only for dedicated private repositories whose
+first-party release key is an explicitly approved trust root. This is distinct
+from `kms_key` and `keyless_sigstore`: those modes retain normal Cosign
+transparency verification (bundled where required). The private mode accepts
+only exact registry/repository pairs, with no wildcard or prefix matching.
+A nonmatching reference is denied before Cosign is launched. Example active
+root (the surrounding policy still requires all existing allow-lists):
+
+```json
+{
+  "kind": "private_kms_key",
+  "key_reference": "/run/trust/first-party.pub",
+  "signer_identity": "first-party-release",
+  "repositories": [
+    {"registry": "private.example:443", "repository": "first-party/modules"}
+  ]
+}
+```
+
+With the pinned Cosign 3.x legacy OCI verification path, this mode explicitly
+sets `--rekor-threshold=0`. It does not disable TLS, signature verification,
+digest binding, SLSA provenance or CycloneDX SBOM policy. It must not be
+selected for third-party Marketplace artifacts. Active and retiring roots
+cannot mix private key-only and transparency modes; a mode transition requires
+a reviewed policy revision, not a fallback. A retiring private root may cover
+only repositories still approved by the active root; rotation cannot revive
+a withdrawn repository. Real private KMS/provider IAM and
+operator trust approval remain deployment responsibilities.
+
+Cosign constructs the signed in-toto statement itself. Cosign 3.1.7 legacy OCI
+attestation output uses the `Statement/v0.1` envelope even for the exact
+`https://slsa.dev/provenance/v1` predicate. The verifier accepts only known
+`Statement/v1` and `Statement/v0.1` envelopes and continues enforcing the
+exact predicate URI, subject manifest SHA-256, provenance and SBOM policies.
+The build-publication input contract remains SLSA v1.
+
 Transport preserves invalid-request/policy rejection as `FAILED_PRECONDITION`
 (or malformed request framing as `INVALID_ARGUMENT`), and infrastructure
 unavailability as `UNAVAILABLE`. Both sides return category-safe diagnostics;
@@ -152,8 +198,9 @@ failures into `FAILED_PRECONDITION`.
 5. Complete: the mounted policy has one active trust root and may name one
    explicitly retiring root with a hard `retire_after_unix_seconds` deadline.
    Both roots use their own keyless-Sigstore identity/OIDC allow-lists or KMS
-   key reference and signer identity; a retiring root is ignored at and after
-   its deadline. There is no unbounded or implicit fallback between root modes.
+   key reference and signer identity, including explicitly scoped private
+   key-only roots. A retiring root is ignored at and after its deadline;
+   private key-only and transparency roots cannot overlap.
 6. Complete: fixture-backed tests cover accepted SLSA/CycloneDX statements;
    exact subject, builder, build type, source, and ref binding; required SBOM
    schema, component-license, and vulnerability-rating fields; denied license
@@ -163,3 +210,33 @@ failures into `FAILED_PRECONDITION`.
 7. Complete: the worker exposes a mTLS-protected gRPC readiness RPC on the
    verification listener. It becomes available only after fail-closed startup
    validation; no unauthenticated operational endpoint is bound.
+
+## Verification
+
+Run the isolated policy, parser, process lifetime and transport-contract
+regressions without exercising unrelated workspace packages:
+
+```sh
+cargo test -p rustok-verification-worker --lib
+```
+
+The opt-in mounted rehearsal requires an HTTPS Distribution registry, pinned
+Cosign 3.x, PostgreSQL (with its matching share directory), the actual pull
+and verification worker executables, OpenSSL and disposable loopback ports.
+It starts after publication: catalog read facts are isolated in a temporary
+database session, while the application admission service, owner database,
+CAS, permissions and outbox remain real. No production registry or key is
+used. Run from the repository root:
+
+```sh
+cargo build -p rustok-verification-worker --bin rustok-verification-worker
+cargo build -p rustok-registry-validation-worker --bin rustok-registry-pull-worker
+python3 scripts/verify/run-signed-private-admission-fixture.py \
+  --registry /path/to/docker-registry --cosign /path/to/cosign \
+  --pull-worker target/debug/rustok-registry-pull-worker \
+  --verification-worker target/debug/rustok-verification-worker \
+  --pg-bindir /path/to/postgresql/bin --pg-sharedir /path/to/postgresql/share
+```
+
+The explicit local-key fixture is not a live provider KMS, transparency-log,
+IAM, or production rollout certification.

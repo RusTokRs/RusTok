@@ -214,7 +214,15 @@ read-only credential helper. See the
 [isolated pull worker configuration](../../crates/workers/rustok-registry-validation-worker/README.md#isolated-initial-admission-pull-worker).
 The independent trust verifier still requires its own approved read-only
 registry access for signature and attestation evidence; the pull worker does
-not grant verifier or serving authority.
+not grant verifier or serving authority. Registry access mode and trust-root
+mode are independent: private transport alone never disables transparency
+checking. For an explicitly approved first-party private key-only deployment,
+configure the verifier's dedicated `private_kms_key` policy with exact
+repository identities and pinned Cosign 3.x, as described in the
+[verification worker deployment contract](../../crates/workers/rustok-verification-worker/docs/README.md#explicit-first-party-private-key-trust).
+The application currently selects one mounted verification policy/endpoint;
+do not mix third-party Marketplace and first-party key-only artifacts under
+that policy or use root rotation as a cross-mode fallback.
 
 The `tenant_id` field is mandatory: a nonnil UUID approves only that tenant and explicit
 JSON `null` approves only platform scope. Omission is invalid; the same
