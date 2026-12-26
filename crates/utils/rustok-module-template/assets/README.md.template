@@ -2,7 +2,11 @@
 
 This project is a standalone RusToK module component with slug `{{slug}}`.
 It uses the canonical generated guest SDK and receives platform access only
-through declared brokered capabilities.
+through declared brokered capabilities. The WASI P2 guest uses `no_std`
+and the SDK's guest runtime; allocation uses its own linear memory and panic
+traps rather than invoking WASI environment, IO, clocks or process services.
+Use `alloc` and `core` in guest code; native host tests can use `std`. Do not
+add dependencies that introduce ambient WASI imports.
 
 ## Authoring
 

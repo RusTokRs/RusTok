@@ -1,3 +1,13 @@
+#![cfg_attr(
+    all(target_arch = "wasm32", target_os = "wasi", target_env = "p2"),
+    no_std
+)]
+
+extern crate alloc;
+use alloc::string::String;
+
+rustok_module_sdk::guest_runtime!();
+
 struct Module;
 
 impl rustok_module_sdk::Guest for Module {
@@ -12,11 +22,7 @@ impl rustok_module_sdk::Guest for Module {
             "}",
         ]
         .concat();
-        rustok_module_sdk::rustok::module::host::invoke(
-            "platform.events",
-            "publish",
-            &event,
-        )?;
+        rustok_module_sdk::rustok::module::host::invoke("platform.events", "publish", &event)?;
         Ok(input)
     }
 }

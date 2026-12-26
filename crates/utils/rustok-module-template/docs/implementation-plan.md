@@ -51,6 +51,14 @@ admission to identify the difference without relaxing policy. This fixture
 does not bypass or claim the canonical CLI's strict published lockfile policy,
 full worker WIT decoding, or deployment acceptance.
 
+[Run 51893633393](https://github.com/RusTokRs/RusTok/actions/runs/51893633393)
+showed fourteen ambient WASI imports (environment, exit, console/terminal,
+clock and IO) alongside the intended broker import. The rendered guest
+now uses target-gated `no_std`, `alloc::string::String` and the SDK's
+`guest_runtime!()` macro, preserving native host-test behavior and the
+same external WIT contract. The new compile and worker root-interface
+run remains pending; no ambient capability allowance is added.
+
 The SDK and template package manifests declare their own unchanged
 `0.1.0` release identities in accordance with the
 [accepted worker decision](../../../../DECISIONS/2026-07-16-module-build-worker-transport.md#consequences).

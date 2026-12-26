@@ -797,6 +797,49 @@ scriptless Leptos document does not establish embedded hydration parity.
 Use `--next-admin-only` instead of `--leptos-admin` only for the narrower
 Next Admin live gate; it does not certify both hosts.
 
+### Standalone FBA browser form acceptance (Linux)
+
+For the scriptless FBA record form gate, prepare the disposable source and
+Core-plus-one manifest as in mounted live Admin acceptance, but generate
+the **wired FBA admin-only** owner instead of the native dual fixture:
+
+```bash
+args=(scaffold_matrix_localized --with-db --entity product --fba-resource Posts --admin-resource Posts --ui admin)
+"$work/cli-target/debug/xtask" scaffold "${args[@]}" --dry-run > "$work/preview-1"
+"$work/cli-target/debug/xtask" module new "${args[@]}" --dry-run > "$work/preview-2"
+cmp "$work/preview-1" "$work/preview-2"
+"$work/cli-target/debug/xtask" module new "${args[@]}"
+# Construct the selected manifest as above; embed_admin and embed_storefront
+# must both be false. Resolve only the disposable generated lockfile.
+export RUSTOK_MODULES_MANIFEST="$PWD/modules.scaffold-live.toml"
+cargo tree -p rustok-server --no-default-features \
+  --features redis-cache,mod-translation,mod-scaffold_matrix_localized --prefix none
+cargo build --locked -p rustok-server --bin rustok-server --no-default-features \
+  --features redis-cache,mod-translation,mod-scaffold_matrix_localized
+cargo build --locked -p rustok-admin --bin rustok-admin --no-default-features --features ssr
+python3 "$root/scripts/verify/verify-scaffold-live-storefront.py" \
+  --profile standalone-form --leptos-admin "$CARGO_TARGET_DIR/debug/rustok-admin" \
+  --workspace "$work/ws" --server "$CARGO_TARGET_DIR/debug/rustok-server" \
+  --manifest "$RUSTOK_MODULES_MANIFEST" --pg-bin "$PG_BIN" \
+  --next-dependencies "$root/apps/next-admin/node_modules" \
+  --chromium "$CHROMIUM" --log-dir "$work/standalone-form-logs"
+```
+
+For this profile the dependency path may contain only the installed
+lock-matched `@playwright/test`, `playwright`, and `playwright-core` packages;
+the launcher checks their versions and copies only those packages. It
+starts no Next process, no embedded client or projection check, uses a
+fresh private PostgreSQL database and real Auth/RBAC/Modules host services.
+The browser has JavaScript disabled. The generated form submissions prove
+real cookie login, actual HTML redirects and the original operation UUID.
+Resubmit the captured complete form POST from the authenticated browser
+context, without reconstructing it from current data. Historical
+publication receipts must not resurrect a withdrawn record; current
+module admission, wrong actor, unauthenticated and cross-origin submissions
+must fail. The HTTP resubmission is distinguished from DOM navigation.
+This case does not certify a separate remote gRPC provider or hydrated
+browser; those are independent profiles.
+
 ### Mounted embedded Admin CSR acceptance (Linux)
 
 The current embedded Admin host serves a WASM CSR document at `/admin`.

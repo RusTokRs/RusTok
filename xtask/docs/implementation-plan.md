@@ -781,6 +781,25 @@ worker, selected graph, named commands and negative control before execution.
 This does not claim a deployed browser or full host middleware acceptance.
 Record exact executable evidence separately.
 
+**Live standalone FBA browser form increment.** Add a reduced
+`standalone-form` profile to the existing isolated live browser launcher.
+Select only Core and the freshly generated wired admin-only FBA owner,
+with no embedded host, Next process or public projection test. Run the
+actual standalone Leptos Admin and selected backend binaries, private
+PostgreSQL and Chromium with JavaScript disabled; authenticate via the
+real login form and verify the HttpOnly cookie. Submit actual generated
+HTML controls for create/edit/publication/withdrawal, capture original
+form body and UUID, compare owner GraphQL state, and replay the unchanged
+body using the real browser context cookie jar. Observe exactly one
+record, expected revisions and historical replay without resurrection.
+Current module admission, actor precondition, cross-origin metadata
+and missing cookie must reject the captured form. Restore allowance
+before confirming replay. The dependency preparation copies only the
+three lock-matched Playwright runner packages. Distinguish actual
+browser DOM navigation from explicit HTTP resubmission, and embedded
+owner execution from the independent remote provider acceptance.
+Record exact executable evidence separately.
+
 **Selected remote FBA projection transport increment.** Generate an
 external selected Distribution profile with the actual gRPC owner
 entrypoint and two separately provisioned PostgreSQL databases. The

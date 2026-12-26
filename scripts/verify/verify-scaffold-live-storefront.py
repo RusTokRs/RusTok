@@ -8,9 +8,11 @@ processes; it never uses an ambient DATABASE_URL or an existing server.
 from __future__ import annotations
 
 import argparse
+import json
 import os
 from pathlib import Path
 import secrets
+import shutil
 import socket
 import subprocess
 import sys
@@ -39,9 +41,39 @@ def port():
         return sock.getsockname()[1]
 
 
+PLAYWRIGHT_PACKAGES = ("@playwright/test", "playwright", "playwright-core")
+
+
+def install_standalone_playwright(app, dependencies):
+    """Copy only the lockfile's three mandatory browser-runner packages."""
+    lock = json.loads((app / "package-lock.json").read_text())["packages"]
+    modules = app / "node_modules"
+    if modules.is_symlink():
+        raise ValueError("Browser fixture node_modules must be disposable")
+    sources = []
+    for name in PLAYWRIGHT_PACKAGES:
+        entry = lock[f"node_modules/{name}"]
+        source = dependencies / name
+        actual = json.loads((source / "package.json").read_text())
+        if actual["name"] != name or actual["version"] != entry["version"] or not entry.get("integrity"):
+            raise ValueError(f"Browser runner {name} does not match lockfile")
+        sources.append((name, source))
+    for name, source in sources:
+        destination = modules / name
+        if destination.exists():
+            installed = json.loads((destination / "package.json").read_text())
+            if installed["version"] != lock[f"node_modules/{name}"]["version"]:
+                raise ValueError(f"Browser fixture contains an unrelated {name}")
+        else:
+            shutil.copytree(source, destination)
+    return modules
+
+
 def install_fixture(app, dependencies, profile):
     modules = app / "node_modules"
-    if not modules.exists():
+    if profile == "standalone-form":
+        install_standalone_playwright(app, dependencies)
+    elif not modules.exists():
         run("node", "-e",
             "require('node:fs').cpSync(process.argv[1], 'node_modules', "
             "{recursive:true, verbatimSymlinks:true})", dependencies, cwd=app)
@@ -124,6 +156,13 @@ def verify(workspace, binary, pg, dependencies, manifest, chromium, log_dir, pro
         raise ValueError("The test composition must select Core and the profile-specific owners")
     if profile in ("embedded-admin", "hydrated-admin") and not composition["build"]["server"]["embed_admin"]:
         raise ValueError("Embedded Admin verification requires the selected server mount")
+    if profile == "standalone-form":
+        if leptos_admin is None or any(composition["build"]["server"].get(flag) for flag in ("embed_admin", "embed_storefront")):
+            raise ValueError("Standalone form verification needs an independent Admin host and no embedded client")
+        owner = workspace / "crates/modules" / OWNER
+        form = owner / "admin/src/transport/form.rs"
+        if not (owner / "ports/Cargo.toml").is_file() or not form.is_file() or "idempotency_key: Uuid" not in form.read_text():
+            raise ValueError("Standalone form verification needs a freshly generated wired FBA admin owner")
     app = workspace / ("apps/next-frontend" if profile == "storefront" else "apps/next-admin")
     browser_config = install_fixture(app, dependencies, profile)
     log_dir.mkdir(parents=True, exist_ok=True)
@@ -137,7 +176,11 @@ def verify(workspace, binary, pg, dependencies, manifest, chromium, log_dir, pro
             backend_port = port()
         base = f"http://127.0.0.1:{backend_port}"
         db_password = secrets.token_hex(24)
-        db_url = f"postgresql://scaffold:{db_password}@127.0.0.1:{pg_port}/scaffold_live"
+        # initdb itself creates a fresh postgres database in this private
+        # cluster. The standalone form case needs no client utilities or
+        # separate projection reader; other profiles retain their original DB.
+        db_name = "postgres" if profile == "standalone-form" else "scaffold_live"
+        db_url = f"postgresql://scaffold:{db_password}@127.0.0.1:{pg_port}/{db_name}"
         password_file = work / "pg-password"
         password_file.write_text(db_password + "\n")
         password_file.chmod(0o600)
@@ -156,8 +199,9 @@ def verify(workspace, binary, pg, dependencies, manifest, chromium, log_dir, pro
                 "-o", f"-h 127.0.0.1 -k {work} -p {pg_port}", "-w", "start", env=pg_env)
             started = True
             sql_env = {**pg_env, "PGPASSWORD": db_password}
-            run(pg / "createdb", "-h", "127.0.0.1", "-p", pg_port, "-U", "scaffold",
-                "-w", "scaffold_live", env=sql_env)
+            if profile != "standalone-form":
+                run(pg / "createdb", "-h", "127.0.0.1", "-p", pg_port, "-U", "scaffold",
+                    "-w", db_name, env=sql_env)
             config = work / "config"
             config.mkdir()
             jwt = work / "jwt.json"
@@ -168,6 +212,8 @@ def verify(workspace, binary, pg, dependencies, manifest, chromium, log_dir, pro
                 "    search:\n      enabled: false\n      driver: memory": "    search:\n      enabled: true\n      driver: postgres",
                 "search_indexing: false": "search_indexing: true",
             }
+            if profile == "standalone-form":
+                replacements = {"auto_migrate: false": "auto_migrate: true"}
             for previous, current in replacements.items():
                 if source.count(previous) != 1:
                     raise ValueError("The canonical browser-smoke config changed: " + previous)
@@ -185,6 +231,8 @@ def verify(workspace, binary, pg, dependencies, manifest, chromium, log_dir, pro
                 "SUPERADMIN_EMAIL": email, "SUPERADMIN_PASSWORD": password,
                 "SUPERADMIN_TENANT_SLUG": tenant, "SUPERADMIN_TENANT_NAME": "Scaffold fixture",
             }
+            if profile == "standalone-form":
+                host_env["SCAFFOLD_MATRIX_LOCALIZED_INDEX_PROVIDER"] = "embedded"
             if profile == "hydrated-admin":
                 # Native Auth BFF calls the selected real backend, not an ambient instance.
                 host_env["RUSTOK_API_URL"] = base
@@ -267,10 +315,11 @@ def main():
     parser.add_argument("--server", type=Path, required=True)
     parser.add_argument("--manifest", type=Path, required=True)
     parser.add_argument("--pg-bin", type=Path, required=True)
-    parser.add_argument("--next-dependencies", type=Path, required=True)
+    parser.add_argument("--next-dependencies", type=Path, required=True,
+                        help="Installed Next dependencies, or only the lock-matched Playwright closure for standalone-form")
     parser.add_argument("--chromium", type=Path)
     parser.add_argument("--log-dir", type=Path, required=True)
-    parser.add_argument("--profile", choices=("storefront", "admin", "embedded-admin", "hydrated-admin"), default="storefront")
+    parser.add_argument("--profile", choices=("storefront", "admin", "embedded-admin", "hydrated-admin", "standalone-form"), default="storefront")
     parser.add_argument("--leptos-admin", type=Path, help="Standalone native SSR Admin binary for the selected module")
     parser.add_argument("--release-assets", action="store_true", help="Require fingerprinted release client assets and cache semantics on the isolated test host (not production deployment)")
     parser.add_argument("--replica", action="store_true", help="Run a second hydrated Admin host on the same PostgreSQL database")
@@ -278,7 +327,10 @@ def main():
     args = parser.parse_args()
     if (args.replica or args.release_assets) and args.profile != "hydrated-admin":
         parser.error("--replica and --release-assets require --profile hydrated-admin")
-    if args.profile == "admin":
+    if args.profile == "standalone-form":
+        if not args.leptos_admin or args.next_admin_only:
+            parser.error("Standalone form profile requires --leptos-admin and no Next-only option")
+    elif args.profile == "admin":
         if bool(args.leptos_admin) == args.next_admin_only:
             parser.error("Admin profile requires exactly one of --leptos-admin or --next-admin-only")
     elif args.leptos_admin or args.next_admin_only:
