@@ -615,8 +615,14 @@ SDK itself to appear as a registry package in the actual fixture lock.
 The unchanged production cold-cache stage and seed verification then cover
 all five registry archives, not four plus a fabricated SDK entry. Local mode
 keeps the SDK as an explicitly patched local package and inspects the local
-archive separately. Registry-positive execution is pending publication; the
-manual workflow does not publish or execute a remote OCI worker.
+archive separately. [Run 51949970457](https://github.com/RusTokRs/RusTok/actions/runs/51949970457)
+on `beb66bb` passed both prepublication paths, 35 exact Rust invocations
+and four exact Python index controls. The new local archive's SHA-256 was
+`9717cd3248075058d54b14bbf9c07d7aba4b4105c4ac6a9df5c889b4933dd0c0`,
+20,245 bytes, accepted independently by the strict parser; four registry
+archives, unchanged seed and actual component checks remained green.
+Registry-positive execution is pending publication; the manual workflow
+neither publishes nor executes a remote OCI worker.
 
 The resolved metadata package identities and edges must be a subset of the
 exact verified lock graph; ambiguous short dependency identities, unknown

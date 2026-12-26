@@ -251,9 +251,19 @@ The Alloy fixture resolves its own lock with Cargo. Both require the SDK
 from crates.io, not a local override; full exact five-archive closure (SDK
 plus its four dependencies), source bytes, strict cache stage/seed and actual
 WIT/Wasmtime must pass. The prepublication matrix retains local evidence
-and now tests registry identity denial controls and command compilation.
-Registry-positive execution remains blocked by the unpublished SDK, not
-claimed from local archives. See the [registry-mode command](./README.md#verify-an-already-published-sdk).
+and tests registry identity denial controls and command compilation.
+[Run 51949970457](https://github.com/RusTokRs/RusTok/actions/runs/51949970457)
+on `beb66bbc35ee96a85b35745a41bcb29c9abf2d67` passed 35 exact Rust
+invocations (16 Template, 19 Alloy), four exact Python index controls (two
+per job), pinned generation, scoped formatting and the owner CLI dry-run.
+Both exact local archives produced 20,245 bytes and identical SHA-256
+`9717cd3248075058d54b14bbf9c07d7aba4b4105c4ac6a9df5c889b4933dd0c0`;
+archive parser, four registry archives and verified seed, WIT, component
+hashes and Wasmtime outcomes matched the preceding prepublication evidence.
+This archive is from the later exact revision, not the previous candidate
+on `43d3e70`. Registry-positive execution remains blocked by the unpublished
+SDK, not claimed from local archives. Publication is deferred to the
+coordinated first platform release; qualify its exact candidate again. See the [registry-mode command](./README.md#verify-an-already-published-sdk).
 
 The SDK and template package manifests declare their own unchanged
 `0.1.0` release identities in accordance with the

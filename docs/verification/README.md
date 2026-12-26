@@ -464,9 +464,12 @@ archive, validates the exact standalone source through the real module-init
 owner command without regenerating its lock, and compiles both guests with
 no Cargo patch. The unchanged worker stage must accept all five registry
 archives and verify the seed. Prepublication CI exercises the exact registry
-identity negative controls and owner CLI dry-run compilation; the positive
-registry path requires the SDK release and has not run. No publication command
-is in the workflow. See the [SDK registry mode](../../crates/utils/rustok-module-sdk/docs/README.md#verify-an-already-published-sdk).
+identity negative controls and owner CLI dry-run compilation.
+[Run 51949970457](https://github.com/RusTokRs/RusTok/actions/runs/51949970457)
+on `beb66bb` passed 35 exact Rust invocations, four exact Python controls,
+both identical local packages, strict cache/seed, WIT and Wasmtime verification.
+The positive registry path requires the SDK release and has not run. No
+publication command is in the workflow. See the [SDK registry mode](../../crates/utils/rustok-module-sdk/docs/README.md#verify-an-already-published-sdk).
 
 Dependency-specific checks on manifest/lockfile changes, release workflows,
 and required repository approval evaluators retain their own triggers.
