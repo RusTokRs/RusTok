@@ -216,7 +216,6 @@ default_enabled=["fixture_media"]
     fs::write(
         staging.join("capture.json"),
         serde_json::to_vec(&serde_json::json!({
-            "source_release":"backup-fixture",
             "postgres_major":16,
             "objects":inventory,
         }))
@@ -257,6 +256,47 @@ default_enabled=["fixture_media"]
         );
     }
 
+    // A missing journal cannot produce an archive advertised as a RusTok recovery point.
+    let missing = root.path().join("missing-journal.tar");
+    assert!(
+        !archive_args(
+            SOURCE,
+            "backup_source",
+            "backup_source",
+            &[
+                "capture",
+                "--writers-drained",
+                path(&staging),
+                path(&missing)
+            ]
+        )
+        .status
+        .success()
+    );
+    assert!(!missing.exists());
+    sql(SOURCE, "backup_source", "backup_source",
+        "CREATE TABLE public.seaql_migrations (version varchar(255) PRIMARY KEY, applied_at bigint NOT NULL);
+        INSERT INTO public.seaql_migrations VALUES ('m_fixture_second', 20), ('m_fixture_first', 10)");
+    let observed = success(
+        archive_args(
+            SOURCE,
+            "backup_source",
+            "backup_source",
+            &["observe-migration-journal"],
+        ),
+        "observe source journal",
+    );
+    let observed: rustok_backup_archive::MigrationJournal =
+        serde_json::from_str(&observed).unwrap();
+    assert_eq!(
+        observed
+            .entries
+            .iter()
+            .map(|entry| (entry.version.as_str(), entry.applied_at))
+            .collect::<Vec<_>>(),
+        [("m_fixture_first", 10), ("m_fixture_second", 20)]
+    );
+
     // The fixture performs no writes during the operator-drained capture.
     let archive = root.path().join("backup.tar");
     let capture_started = Instant::now();
@@ -277,6 +317,8 @@ default_enabled=["fixture_media"]
     let capture_ms = capture_started.elapsed().as_millis();
     let manifest = rustok_backup_archive::verify(fs::File::open(&archive).unwrap()).unwrap();
     assert_eq!(manifest.postgres_major, 16);
+    assert_eq!(manifest.source_release, None);
+    assert_eq!(manifest.migration_journal, observed);
     assert_eq!(
         manifest
             .composition
@@ -347,6 +389,41 @@ default_enabled=[]
     );
     assert_eq!(preview["membership_complete"], false);
     assert_eq!(preview["restore_authorized"], false);
+    assert_eq!(
+        preview["source_migration_journal"],
+        serde_json::to_value(&observed).unwrap()
+    );
+    assert!(preview["migration_name_preview"].is_null());
+    let target_inventory = root.path().join("target-migration-plan.json");
+    fs::write(&target_inventory, br#"{"schema_version":1,"migrations":["m_fixture_first","m_fixture_second","m_fixture_new"],"entries":[{"migration":"m_fixture_first"},{"migration":"m_fixture_second"},{"migration":"m_fixture_new"}]}"#).unwrap();
+    let preview_newer = success(
+        archive_args(
+            TARGET,
+            "restore_operator",
+            "postgres",
+            &[
+                "preview-restore",
+                path(&archive),
+                path(&target_manifest),
+                path(&target_inventory),
+            ],
+        ),
+        "preview declared newer migration inventory",
+    );
+    let preview_newer: serde_json::Value = serde_json::from_str(&preview_newer).unwrap();
+    assert_eq!(
+        preview_newer["migration_name_preview"]["target_not_applied"],
+        serde_json::json!(["m_fixture_new"])
+    );
+    assert_eq!(
+        preview_newer["migration_name_preview"]["journal_membership_complete"],
+        true
+    );
+    assert_eq!(
+        preview_newer["migration_name_preview"]["migration_authorized"],
+        false
+    );
+    assert_eq!(preview_newer["restore_authorized"], false);
     assert_eq!(database_count(), "0");
 
     // Changes after the recovery point must not appear in the restored copy
@@ -355,7 +432,7 @@ default_enabled=[]
         SOURCE,
         "backup_source",
         "backup_source",
-        "INSERT INTO receipt (tenant,request_id) VALUES (1,'after-backup')",
+        "INSERT INTO receipt (tenant,request_id) VALUES (1,'after-backup'); INSERT INTO public.seaql_migrations VALUES ('m_fixture_after_capture', 30)",
     );
     fs::write(staging.join("objects/00000000"), b"after backup payload").unwrap();
     let before = digest(&fs::read(&archive).unwrap());
@@ -613,6 +690,83 @@ default_enabled=[]
         "untouched"
     );
 
+    // Both independently restored databases have the capture-point journal,
+    // not the later migration on the source.
+    for database in [&db, &repeat_db] {
+        assert_eq!(
+            sql(
+                TARGET,
+                "restore_operator",
+                database,
+                "SELECT version || '|' || applied_at FROM public.seaql_migrations ORDER BY version COLLATE \"C\""
+            ),
+            "m_fixture_first|10\nm_fixture_second|20"
+        );
+    }
+    assert_eq!(
+        sql(
+            SOURCE,
+            "backup_source",
+            "backup_source",
+            "SELECT count(*) FROM public.seaql_migrations"
+        ),
+        "3"
+    );
+
+    // A structurally valid archive can have genuine bytes and a forged or
+    // mismatched journal claim. Isolated DB import must not report success.
+    let mismatch_staging =
+        rustok_backup_archive::stage_restore(fs::File::open(&archive).unwrap(), &restore_parent)
+            .unwrap();
+    fs::copy(
+        staging.join("capture.json"),
+        mismatch_staging.join("capture.json"),
+    )
+    .unwrap();
+    fs::copy(
+        staging.join("modules.toml"),
+        mismatch_staging.join("modules.toml"),
+    )
+    .unwrap();
+    let mut entries = observed.entries.clone();
+    entries[0].applied_at = 99;
+    let mismatch_journal = rustok_backup_archive::MigrationJournal::new(entries).unwrap();
+    fs::write(
+        mismatch_staging.join("migration-journal.json"),
+        serde_json::to_vec(&mismatch_journal).unwrap(),
+    )
+    .unwrap();
+    let mismatch_archive = root.path().join("journal-mismatch.tar");
+    rustok_backup_archive::pack(&mismatch_staging, &mismatch_archive).unwrap();
+    let mismatch = archive_args(
+        TARGET,
+        "restore_operator",
+        "postgres",
+        &[
+            "restore-db",
+            "--isolated-target",
+            "--trusted-archive",
+            path(&mismatch_archive),
+            path(&restore_parent),
+        ],
+    );
+    assert!(!mismatch.status.success());
+    assert!(
+        String::from_utf8_lossy(&mismatch.stderr)
+            .contains("migration journal mismatch in isolated database")
+    );
+    assert!(mismatch.stdout.is_empty());
+    assert_eq!(database_count(), "3"); // failed target remains for manual inspection, never selected
+    assert_eq!(
+        sql(
+            TARGET,
+            "restore_operator",
+            &db,
+            "SELECT count(*) FROM public.seaql_migrations"
+        ),
+        "2"
+    );
+
     println!(
         "backup-roundtrip: {}",
         serde_json::json!({
@@ -637,6 +791,13 @@ default_enabled=[]
             "declared_module_inventory_verified": true,
             "missing_default_disabled_and_extra_module_diagnostics": true,
             "composition_preview_authorized_no_restore": true,
+            "source_build_label_optional": true,
+            "missing_source_journal_refused": true,
+            "journal_entries": manifest.migration_journal.entries.len(),
+            "both_restored_journals_match_capture": true,
+            "post_capture_migration_excluded": true,
+            "mismatched_journal_refused_after_isolated_import": true,
+            "newer_migration_names_preview_no_authority": true,
         })
     );
 }

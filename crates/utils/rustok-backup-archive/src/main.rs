@@ -5,6 +5,14 @@ use std::{
     path::Path,
 };
 
+#[derive(serde::Serialize)]
+struct PreviewReport {
+    #[serde(flatten)]
+    composition: rustok_backup_archive::RestoreCompositionPreview,
+    source_migration_journal: rustok_backup_archive::MigrationJournal,
+    migration_name_preview: Option<rustok_backup_archive::MigrationNamePreview>,
+}
+
 fn open_archive(path: &Path) -> Result<BufReader<File>> {
     let file = File::open(path).context("open archive")?;
     ensure!(file.metadata()?.is_file(), "archive must be a regular file");
@@ -18,15 +26,37 @@ fn main() -> Result<()> {
             rustok_backup_archive::verify(open_archive(Path::new(path))?)?,
             "Integrity verified",
         ),
-        [command, path, target] if command == "preview-restore" => {
+        [command] if command == "observe-migration-journal" => {
+            let journal = rustok_backup_archive::observe_source_journal()?;
+            writeln!(
+                io::stdout().lock(),
+                "{}",
+                serde_json::to_string_pretty(&journal)?
+            )?;
+            return Ok(());
+        }
+        [command, path, target] | [command, path, target, _] if command == "preview-restore" => {
             let manifest = rustok_backup_archive::verify(open_archive(Path::new(path))?)?;
             let target = rustok_backup_archive::CompositionPassport::read(Path::new(target))?;
             let report =
                 rustok_backup_archive::preview_composition(&manifest.composition, &target)?;
+            let migration_name_preview = args
+                .get(3)
+                .map(|path| {
+                    rustok_backup_archive::preview_migration_names(
+                        &manifest.migration_journal,
+                        Path::new(path),
+                    )
+                })
+                .transpose()?;
             writeln!(
                 io::stdout().lock(),
                 "{}",
-                serde_json::to_string_pretty(&report)?
+                serde_json::to_string_pretty(&PreviewReport {
+                    composition: report,
+                    source_migration_journal: manifest.migration_journal,
+                    migration_name_preview,
+                })?
             )?;
             return Ok(());
         }
@@ -79,7 +109,7 @@ fn main() -> Result<()> {
             )
         }
         _ => bail!(
-            "usage: rustok-backup-archive verify <archive.tar> | preview-restore <archive.tar> <target-modules.toml> | stage-restore <archive.tar> <private-parent> | restore-db --isolated-target --trusted-archive <archive.tar> <private-parent> | restore-local-storage <archive.tar> <private-parent> | pack <staging-dir> <archive.tar> | capture --writers-drained <storage-staging-dir> <archive.tar>"
+            "usage: rustok-backup-archive observe-migration-journal | verify <archive.tar> | preview-restore <archive.tar> <target-modules.toml> [target-migration-plan.json] | stage-restore <archive.tar> <private-parent> | restore-db --isolated-target --trusted-archive <archive.tar> <private-parent> | restore-local-storage <archive.tar> <private-parent> | pack <staging-dir> <archive.tar> | capture --writers-drained <storage-staging-dir> <archive.tar>"
         ),
     };
     writeln!(

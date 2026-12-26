@@ -500,6 +500,13 @@ structurally rather than through a broad text allowlist.
   schedule, catalog, retention and authenticated operator management belong
   to a future required Core module, not this utility. The offline path remains
   usable if the application is unavailable.
+  Format 3 records the bounded installed PostgreSQL migration journal (names
+  and applied timestamps) before/after drained capture and checks it after
+  isolated restore. The optional target inventory preview reports missing
+  applied names and new declared names without granting DDL authority.
+  Source build label is optional. Targeted CI evidence is pending;
+  actual module versions, owner attribution and executable migration source
+  digests remain separate work.
   Remaining work, in order:
   1. Bind each recovery point to capture time, actual stable module/data-owner
      identity, version, applied migration identities/digests, shared platform
