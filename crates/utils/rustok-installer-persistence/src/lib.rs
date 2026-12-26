@@ -73,11 +73,12 @@ pub use update_ingress::{
 };
 
 pub use update_activation::{
-    CORE_UPDATE_ACTIVATION_CONTRACT, CoreUpdateActivation, CoreUpdateActivationPayload,
-    inspect_core_update_activation,
+    CORE_RECOVERY_ACTIVATION_CONTRACT, CORE_UPDATE_ACTIVATION_CONTRACT, CoreUpdateActivation,
+    CoreUpdateActivationPayload, inspect_core_recovery_activation, inspect_core_update_activation,
 };
 pub use update_serving::{
-    CORE_UPDATE_SERVING_CONTRACT, CoreUpdateServing, CoreUpdateServingPayload,
+    CORE_RECOVERY_SERVING_CONTRACT, CORE_UPDATE_SERVING_CONTRACT, CoreRecoveryServing,
+    CoreRecoveryServingPayload, CoreUpdateServing, CoreUpdateServingPayload,
     inspect_core_update_serving,
 };
 

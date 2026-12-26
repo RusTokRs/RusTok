@@ -556,9 +556,10 @@ production readiness. The documented implementation and operational gaps include
   healthy Recovery serving, exact host continuity, renewable generations
   and atomic retained-release activation gates over the same durable state,
   with the Recovery journal bound to post-activation continuity. Sustained
-  Recovery still needs the independently signed installer commands,
-  distinct execution mTLS and Recovery control-frame/supervisor composition;
-  the existing temporary Recovery runtime grants do not perform activation.
+  Recovery uses independently signed installer commands, distinct execution
+  mTLS and Recovery control-frame/agent supervision. Temporary Recovery
+  runtime grants still do not perform activation, and the opt-in Recovery
+  serving lease must be acknowledged and renewed before activation.
 - Release-safety closure still needs the release-admission installer and update
   coordinator, admission/recovery reconcilers and executor prefetch/readiness,
   authenticated outside-candidate deployment/process supervision, singular

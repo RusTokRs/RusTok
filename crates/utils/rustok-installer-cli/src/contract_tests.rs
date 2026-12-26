@@ -53,6 +53,10 @@ mod tests {
             "update-serving",
             "update-activate-plan",
             "update-activate",
+            "recovery-serving-plan",
+            "recovery-serving",
+            "recovery-activate-plan",
+            "recovery-activate",
         ];
         let mut expected =
             std::collections::BTreeSet::from([("seed", "apply"), ("starter", "import")]);

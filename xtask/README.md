@@ -963,6 +963,43 @@ the exact successor cookie, distinct private document markers and genuine
 owner data, then runs the unchanged single-origin browser matrix. No
 credentials are printed. Production deployment remains outside this debug fixture.
 
+### Embedded hydrated FBA Admin acceptance (Linux)
+
+For the retained FBA write journal use the **wired FBA admin-only**
+generator arguments in standalone form acceptance, then construct the
+Core + Content + generated-owner embedded Admin manifest from the hydration
+procedure above. Resolve the generated lockfile and build/stage the same
+actual hydrated WASM and selected `embed-admin-hydrate` server. Install the
+lock-matched Tailwind dependencies in the disposable Leptos Admin app for
+asset staging. Only the three lock-matched Playwright packages are required
+from Next Admin; no Next process is started. PostgreSQL server tools and
+`psql` are required for the private owner database and effect witness.
+
+```bash
+python3 "$root/scripts/verify/verify-scaffold-live-storefront.py" \
+  --profile hydrated-fba-admin --workspace "$work/ws" \
+  --server "$CARGO_TARGET_DIR/debug/rustok-server" \
+  --manifest "$RUSTOK_MODULES_MANIFEST" --pg-bin "$PG_BIN" \
+  --next-dependencies "$root/apps/next-admin/node_modules" \
+  --chromium "$CHROMIUM" --log-dir "$work/hydrated-fba-admin-logs"
+```
+
+This distinct browser case requires actual SSR login and protected-record
+DOM identity after hydration, independent Auth, Modules and owner-read
+comparison. The test forwards each native generated FBA write to the real
+host before dropping **both** committed replies (original and immediate
+retry), then explicitly reopens its journal slot in the same browser tab
+after a full document load and real same-actor login. Exact native payload
+and UUID replay, current authority, historical publication receipt without
+resurrection, and one record at revision 4 are checked independently.
+The launcher additionally inspects four completed generated-owner receipts
+and two durable localized refresh facts at revisions 3 and 4 in the
+disposable database. A scriptless record-form or owner GraphQL browser
+fallback is a failure. This is opt-in debug hydration acceptance, not
+packaged release assets, replica, production HTTPS or deployed remote TLS.
+
+### Packaged embedded hydration assets acceptance (Linux)
+
 For the explicit release-assets gate (not a promotion of the default),
 use the same digest-checked composition and the main target directory.
 Native registration puts generated features under

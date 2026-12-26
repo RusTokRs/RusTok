@@ -95,6 +95,13 @@ struct ServingOffer {
     initial_expires_at: Option<chrono::DateTime<chrono::Utc>>,
 }
 
+struct ServingBridge<'a> {
+    work: &'a ModuleStaticNativeIngressWorkItem,
+    ingress: &'a LocalIngress,
+    original: ListeningSocket,
+    recovery: bool,
+}
+
 pub struct NativeSuccessorIngress<'a> {
     pub observer: &'a mut NativeReadinessObserver,
     pub port: u16,
@@ -489,7 +496,15 @@ impl ManagedSuccessorBoot {
         &mut self,
         lease: &ModuleStaticNativeServingLease,
     ) -> Result<(), String> {
-        if self.recovery
+        self.confirm_serving_handoff_for(lease, false).await
+    }
+
+    async fn confirm_serving_handoff_for(
+        &mut self,
+        lease: &ModuleStaticNativeServingLease,
+        recovery: bool,
+    ) -> Result<(), String> {
+        if self.recovery != recovery
             || self.serving_attempted
             || self.admitted_traffic_key != Some(lease.bridge.traffic_decision_key)
             || self.admitted_worker_key != Some(lease.bridge.worker_admission_key)
@@ -506,8 +521,12 @@ impl ManagedSuccessorBoot {
             traffic_decision_key: lease.bridge.traffic_decision_key,
             lease_key: lease.lease_key,
             loopback_port: self.loopback_port,
+        };
+        let frame = if recovery {
+            frame.encode_recovery()
+        } else {
+            frame.encode()
         }
-        .encode()
         .map_err(|_| "invalid successor serving frame")?;
         self.serving_attempted = true;
         self.confirm_control_frame(frame, Duration::from_secs(2))
@@ -714,22 +733,7 @@ impl ManagedSuccessorBoot {
                     let adopted = tokio::select! {
                         biased;
                         _ = &mut shutdown => return Ok(IngressExit::Ordinary),
-                        result = timeout_at(deadline, async {
-                            let sent = Instant::now();
-                            let granted = timeout(INGRESS_IO_BUDGET, observer.read_successor_serving(&work, offered.key))
-                                .await.map_err(|_| "successor serving offer could not be confirmed in time")??;
-                            if granted.generation != 1
-                                || offered.initial_expires_at.is_some_and(|expiry| expiry != granted.expires_at)
-                            {
-                                return Err("successor serving handoff requires the exact original lease generation and expiry".into());
-                            }
-                            let until = ingress_deadline(sent, granted.remaining_window())?;
-                            timeout_at(until, async {
-                                self.confirm_serving_handoff(&granted).await?;
-                                self.check_ingress_listener(&ingress, original_socket).await
-                            }).await.map_err(|_| "successor serving lease expired during the application handoff")??;
-                            Ok::<_, String>((granted, until))
-                        }) => result.map_err(|_| "temporary bridge expired during serving handoff")??,
+                        result = timeout_at(deadline, self.adopt_serving_offer(observer, &work, &ingress, original_socket, offered, false)) => result.map_err(|_| "temporary bridge expired during serving handoff")??,
                     };
                     // Only an exact application acknowledgement can transfer the
                     // still-live bridge to an independently confirmed owner lease.
@@ -791,24 +795,7 @@ impl ManagedSuccessorBoot {
                         self.check_ingress_listener(&ingress, original_socket).await?;
                         let sent = Instant::now();
                         if let Some(current) = lease.as_ref() {
-                            let observed = observer.read_successor_serving(&work, current.lease_key).await?;
-                            let bounded = checked_serving_deadline(current, &observed, sent, Some(deadline))?;
-                            if bounded < deadline {
-                                super::publish_local_deadline(&ingress, &self.control, bounded)?;
-                                deadline = bounded;
-                            }
-                            if bounded.saturating_duration_since(Instant::now()) > SERVING_RENEW_BEFORE {
-                                return Ok::<_, String>(None);
-                            }
-                            let (renewed, until) = timeout_at(bounded, async {
-                                let proof = self.measure_ingress(&work, &ingress, original_socket).await?;
-                                let sent = Instant::now();
-                                let next = observer.renew_successor_serving(&work, &observed, proof).await?;
-                                self.check_ingress_listener(&ingress, original_socket).await?;
-                                let until = checked_serving_deadline(&observed, &next, sent, None)?;
-                                Ok::<_, String>((next, until))
-                            }).await.map_err(|_| "successor serving lease expired before renewal")??;
-                            Ok(Some((Some(renewed), until)))
+                            Ok::<_, String>(self.refresh_serving_lease(observer, ServingBridge { work: &work, ingress: &ingress, original: original_socket, recovery: false }, current, &mut deadline).await?.map(|(next, until)| (Some(next), until)))
                         } else {
                             let current = observer.claim_successor_ingress(self.receipt.rollout_id, publication_key, dispatch_key)
                                 .await?.ok_or("owner withdrew successor ingress")?;
@@ -846,6 +833,84 @@ impl ManagedSuccessorBoot {
         }
         closed?;
         running
+    }
+
+    /// A serving offer never opens a new listener. Both Update and Recovery
+    /// preserve their distinct owner channel and exact child control frame.
+    async fn adopt_serving_offer(
+        &mut self,
+        observer: &mut NativeReadinessObserver,
+        work: &ModuleStaticNativeIngressWorkItem,
+        ingress: &LocalIngress,
+        original: ListeningSocket,
+        offered: ServingOffer,
+        recovery: bool,
+    ) -> Result<(ModuleStaticNativeServingLease, Instant), String> {
+        let sent = Instant::now();
+        let granted = timeout(
+            INGRESS_IO_BUDGET,
+            observer.read_serving_for(work, offered.key, recovery),
+        )
+        .await
+        .map_err(|_| "serving offer could not be confirmed in time")??;
+        if granted.generation != 1
+            || offered
+                .initial_expires_at
+                .is_some_and(|expiry| expiry != granted.expires_at)
+        {
+            return Err(
+                "serving handoff requires the exact original lease generation and expiry".into(),
+            );
+        }
+        let until = ingress_deadline(sent, granted.remaining_window())?;
+        timeout_at(until, async {
+            self.confirm_serving_handoff_for(&granted, recovery).await?;
+            self.check_ingress_listener(ingress, original).await
+        })
+        .await
+        .map_err(|_| "serving lease expired during the application handoff")??;
+        Ok((granted, until))
+    }
+
+    async fn refresh_serving_lease(
+        &mut self,
+        observer: &mut NativeReadinessObserver,
+        bridge: ServingBridge<'_>,
+        current: &ModuleStaticNativeServingLease,
+        deadline: &mut Instant,
+    ) -> Result<Option<(ModuleStaticNativeServingLease, Instant)>, String> {
+        let ServingBridge {
+            work,
+            ingress,
+            original,
+            recovery,
+        } = bridge;
+        self.check_ingress_listener(ingress, original).await?;
+        let sent = Instant::now();
+        let observed = observer
+            .read_serving_for(work, current.lease_key, recovery)
+            .await?;
+        let bounded = checked_serving_deadline(current, &observed, sent, Some(*deadline))?;
+        if bounded < *deadline {
+            super::publish_local_deadline(ingress, &self.control, bounded)?;
+            *deadline = bounded;
+        }
+        if bounded.saturating_duration_since(Instant::now()) > SERVING_RENEW_BEFORE {
+            return Ok(None);
+        }
+        let (renewed, until) = timeout_at(bounded, async {
+            let proof = self.measure_ingress(work, ingress, original).await?;
+            let sent = Instant::now();
+            let next = observer
+                .renew_serving_for(work, &observed, proof, recovery)
+                .await?;
+            self.check_ingress_listener(ingress, original).await?;
+            let until = checked_serving_deadline(&observed, &next, sent, None)?;
+            Ok::<_, String>((next, until))
+        })
+        .await
+        .map_err(|_| "serving lease expired before renewal")??;
+        Ok(Some((renewed, until)))
     }
 
     async fn check_ingress_listener(
@@ -1594,45 +1659,51 @@ fn exact_serving_reply(
 }
 
 impl NativeReadinessObserver {
-    async fn read_successor_serving(
+    async fn read_serving_for(
         &mut self,
         work: &ModuleStaticNativeIngressWorkItem,
         key: Uuid,
+        recovery: bool,
     ) -> Result<ModuleStaticNativeServingLease, String> {
         if key.is_nil() {
             return Err("successor serving offer has no valid lease key".into());
         }
-        let response = self
-            .controller
-            .read_successor_serving(ReadSuccessorServingRequest {
-                protocol_revision: REVISION,
-                rollout_id: work.boot.rollout_id.to_string(),
-                lease_key: key.to_string(),
-            })
-            .await
-            .map_err(rpc_error)?
-            .into_inner();
+        let request = ReadSuccessorServingRequest {
+            protocol_revision: REVISION,
+            rollout_id: work.boot.rollout_id.to_string(),
+            lease_key: key.to_string(),
+        };
+        let response = if recovery {
+            self.controller.read_recovery_serving(request).await
+        } else {
+            self.controller.read_successor_serving(request).await
+        }
+        .map_err(rpc_error)?
+        .into_inner();
         exact_serving_reply(response, work, key)
     }
 
-    async fn renew_successor_serving(
+    async fn renew_serving_for(
         &mut self,
         work: &ModuleStaticNativeIngressWorkItem,
         lease: &ModuleStaticNativeServingLease,
         observation: ModuleStaticNativeIngressObservation,
+        recovery: bool,
     ) -> Result<ModuleStaticNativeServingLease, String> {
-        let response = self
-            .controller
-            .renew_successor_serving(RenewSuccessorServingRequest {
-                protocol_revision: REVISION,
-                lease_key: lease.lease_key.to_string(),
-                expected_generation: lease.generation,
-                observation_json: serde_json::to_vec(&observation)
-                    .map_err(|_| "could not encode renewed successor ingress evidence")?,
-            })
-            .await
-            .map_err(rpc_error)?
-            .into_inner();
+        let request = RenewSuccessorServingRequest {
+            protocol_revision: REVISION,
+            lease_key: lease.lease_key.to_string(),
+            expected_generation: lease.generation,
+            observation_json: serde_json::to_vec(&observation)
+                .map_err(|_| "could not encode renewed successor ingress evidence")?,
+        };
+        let response = if recovery {
+            self.controller.renew_recovery_serving(request).await
+        } else {
+            self.controller.renew_successor_serving(request).await
+        }
+        .map_err(rpc_error)?
+        .into_inner();
         exact_serving_reply(response, work, lease.lease_key)
     }
 

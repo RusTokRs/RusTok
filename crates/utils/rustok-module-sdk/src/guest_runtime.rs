@@ -3,7 +3,12 @@
 use alloc::alloc::{Layout, alloc, dealloc, realloc};
 use core::ptr;
 
-pub use dlmalloc::GlobalDlmalloc as GuestAllocator;
+pub use talc::wasm::WasmDynamicTalc as GuestAllocator;
+
+/// Create the single-threaded Wasm allocator using only linear-memory growth.
+pub const fn new_guest_allocator() -> GuestAllocator {
+    talc::wasm::new_wasm_dynamic_allocator()
+}
 
 fn checked_layout(size: usize, align: usize) -> Layout {
     match Layout::from_size_align(size, align) {

@@ -497,6 +497,26 @@ Set `RUSTOK_NATIVE_STOCK_RECOVERY_CUTOVER=1` with the live Recovery bridge
 fixture to run the signed preflight and check refusal after expiry. This is
 not a permanent Recovery activation or release transition.
 
+For renewable Recovery, configure the optional fresh absolute
+`ingress.serving_handoff_file` in the Recovery agent. Run
+`install recovery-serving-plan`, independently sign
+`rustok.core_recovery_serving` binding the exact ingress receipt and
+`expected_cutover_plan_digest`, then run `install recovery-serving`.
+These use `RUSTOK_INSTALL_RECOVERY_SERVING_CONFIG` (controller endpoint,
+placement, target, tools, node ID, receipt file and serving file) and
+`RUSTOK_INSTALL_RECOVERY_SERVING_SUPERVISOR_PUBLIC_KEY`. Deliver the exact
+handoff atomically to the agent. Only the retained host can acknowledge
+continuity; only its execution mTLS identity can renew. A separate
+`install recovery-activate-plan` reads the renewed generation. Independently
+sign `rustok.core_recovery_activation` and run `install recovery-activate`
+using `RUSTOK_INSTALL_RECOVERY_ACTIVATION_CONFIG` (controller endpoint,
+placement, target, tools, node ID, rollout ID, lease key, activation file)
+and `RUSTOK_INSTALL_RECOVERY_ACTIVATION_SUPERVISOR_PUBLIC_KEY`.
+No degraded override is valid in Recovery. A serving grant alone does not
+reselect the retained release. Both stages require a live owner and the
+exact signed deployment target. The stock opt-in physical fixture is
+`RUSTOK_NATIVE_STOCK_RECOVERY_SERVING_CUTOVER=1` with the Recovery bridge.
+
 Set `RUSTOK_NATIVE_STOCK_RECOVERY_TRAFFIC=1` alongside the healthy SMTP
 worker fixture to exercise this stage. On the 826-entry Content journal,
 the stock CLI refused a stale or degraded sample, a cross-channel Update

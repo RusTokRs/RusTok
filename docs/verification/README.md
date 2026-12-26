@@ -376,9 +376,49 @@ on `58608be` passed both diagnostics: 38 checksummed archives,
 12 independent build-script refusals and full cache-stage refusal in each
 fixture. The WIT extraction diagnostic now runs independently pinned
 actual `wasm-tools 1.263.0` on the same verified component, parses the
-decoded root and records the unchanged comparator decision; results are
-pending. Neither an expected dependency refusal nor a diagnostic WIT
-result is production build admission or deployment.
+decoded root and records the unchanged comparator decision.
+[Run 51903936673](https://github.com/RusTokRs/RusTok/actions/runs/51903936673)
+failed both actual extractor calls. The released input decoder treats an
+explicit dash as a filename; the worker now omits the positional input,
+retaining exact stdin and nonzero-exit refusal. The checksum-verified
+concrete-component decoder source also confirms the synthetic unversioned
+`root:component/root` label; the worker now compares complete function
+signatures and actual root names to the exact canonical owner WIT contract.
+The fixture CI adds four identity/signature/root regression targets and
+requires actual extracted-WIT acceptance.
+[Run 51905888829](https://github.com/RusTokRs/RusTok/actions/runs/51905888829)
+on `fe27bdf` extracted both unchanged components but the former comparator
+returned `wit_contract_mismatch`. [Run 51907985233](https://github.com/RusTokRs/RusTok/actions/runs/51907985233)
+on `f7d4a16` passed 28 exact invocations (12 template, 16 Alloy), scoped
+formatting and real canonical WIT acceptance for both components. The four
+identity/signature/root regressions and two subprocess regressions passed in
+each job. Both extracted WITs have the same 290-byte SHA-256
+`354f1cd66902875f2bfcd2af0ce38df9a8d621c2dc236da24ad9990b7e71f3a6`;
+component, canonical WIT and executable digests are retained in the
+[worker evidence](../../crates/workers/rustok-module-build-worker/docs/README.md).
+Actual Wasmtime successes/refusals repeated; both complete cache stages again
+refused the 12 build-script violations. Neither expected dependency refusal
+nor local WIT acceptance is production build admission or deployment.
+
+The new SDK source removes the guest codegen dependency closure by shipping
+pinned maintainer-generated Rust, and replaces the allocator with
+`talc 5.1.1`. The rendered CI regenerates those bytes with the exact pinned
+`wit-bindgen-cli 0.63.0` executable and Rustfmt 1.100.1 before compiling the
+unchanged fixtures. It must accept all four registry archives with the
+unchanged worker policy, reconstruct and recheck the cold seed, verify
+actual extracted WIT and prove linear-memory growth on a larger UTF-8
+round trip. [Run 51942456814](https://github.com/RusTokRs/RusTok/actions/runs/51942456814)
+on `298648d` passed 30 exact invocations (13 Template, 17 Alloy), scoped
+formatting and byte-for-byte generator reproducibility. Each actual lock
+had four checksummed registry archives (184,439 compressed bytes), zero
+denials and verified immutable seed digest
+`sha256:37c380589e20465239455b2bbb1b5685bb1c7e325d67eb0b3980a190da9c54e3`.
+Both explicit build-script and native-link refusals passed with exact
+archive checksums. Actual component sizes fell to 4,714 and 7,611 bytes;
+identical extracted WIT and larger UTF-8 memory growth passed in real
+Wasmtime. See [SDK evidence](../../crates/utils/rustok-module-sdk/docs/implementation-plan.md#script-free-guest-dependency-closure).
+Previous refusal remains historical evidence. Publication and full isolated
+worker admission remain separate.
 
 Dependency-specific checks on manifest/lockfile changes, release workflows,
 and required repository approval evaluators retain their own triggers.

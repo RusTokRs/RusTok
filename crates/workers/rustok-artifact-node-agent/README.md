@@ -46,7 +46,13 @@ receipt transfers it to the original bounded hold. The Update worker hold
 narrows to the temporary traffic and ingress budgets, then renews only
 with exact serving adoption or next-generation owner evidence. Recovery
 has a non-renewable diagnostic hold and a separately bounded temporary
-traffic/ingress subwindow. Partial frames, missing host acknowledgement,
+traffic/ingress subwindow by default. An optional fresh absolute
+`ingress.serving_handoff_file` lets the exact retained process acknowledge
+a separately approved Recovery lease on its private control pipe. The
+agent renews only through Recovery-specific execution mTLS RPCs using the
+same observed process and listener; successful acknowledgement switches
+both local deadlines to the independently bounded serving lease. Partial
+frames, missing host acknowledgement,
 lost owner authority and watchdog EOF cannot certify clean stop.
 Closing any stock managed control writer now also triggers a separately
 scheduled 15-second ordinary-shutdown grace period. If the owner has not

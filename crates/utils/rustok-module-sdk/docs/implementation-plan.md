@@ -21,6 +21,10 @@ or host infrastructure.
 - [x] Prove the resulting component satisfies the canonical worker root
   interface without ambient imports in prepublication CI.
 - [x] Execute the exact generated guest in the real Wasmtime authoring sandbox.
+- [x] Verify actual extracted WIT against the canonical SDK signatures for both
+  rendered authoring fixtures in prepublication CI.
+- [x] Verify the script-free guest registry dependency closure and immutable
+  cold cache seed through the unchanged production worker policy in CI.
 - [x] Publish SDK/template identity into the canonical module init/build CLI
   flow. `rustok module init` invokes the template renderer, returns exact SDK
   and template versions in its owner-local outcome, and produces the pinned
@@ -41,9 +45,9 @@ canonical SDK WIT contract; the retained evidence binds source-file digests,
 fixture lockfile, source revision and component digest.
 
 This is **prepublication** evidence, not a published SDK lock, actual
-`module init` success through crates.io, full worker WIT decoding,
-remote build admission or deployment. Local Wasmtime execution evidence is
-recorded separately below.
+`module init` success through crates.io, complete isolated worker build
+admission or deployment. Local WIT extraction and Wasmtime execution evidence
+is recorded separately below.
 [Run 51891598797](https://github.com/RusTokRs/RusTok/actions/runs/51891598797)
 on `d1155b6` passed the real ten-file renderer, exact generated host
 contract test, source guards and native WASI P2 build, preserving the
@@ -89,14 +93,13 @@ Alloy's 13,133-byte binary, SHA-256
 `e942487430c338e99bd734c3b2b8dbaf0ae099c1a22d40b65667610444c65043`,
 also imports only the broker and exports only `run`. It passed the
 same three successful requests and both denial controls.
-Production worker admission remains open. Published lockfile and strict
-dependency policy admission are still separate; pinned `wit-bindgen`
-includes a registry dependency build script, and `dlmalloc` locks
-the non-Wasm Unix dependency `libc`, which also has a build script.
+Production worker admission remains open. The previous SDK lock included
+the pinned `wit-bindgen` build-script-bearing registry graph, and `dlmalloc`
+locked the non-Wasm Unix dependency `libc`, which also has a build script.
 The worker checks every lock archive, not just selected target packages.
-A focused CI diagnostic now checks each actual fixture lock's fetched,
+A focused CI diagnostic checked each actual fixture lock's fetched,
 checksum-verified registry archive with the worker's existing parser and
-requires refusal by the complete cache-staging gate with the unchanged
+required refusal by the complete cache-staging gate with the unchanged
 policy. [Run 51902013907](https://github.com/RusTokRs/RusTok/actions/runs/51902013907)
 on `58608be` passed both diagnostic jobs: each checked 38 registry
 archives, 6,141,646 compressed bytes, lock digest
@@ -105,9 +108,86 @@ Twelve exact build-script denials and the complete cache-stage refusal
 are recorded in the [worker evidence](../../../workers/rustok-module-build-worker/docs/README.md#verified-cold-cargo-cache-current-worker-contract).
 The checkout SDK is not a published registry archive, and no policy
 exception is introduced. A separate diagnostic uses the real pinned
-`wasm-tools component wit -` on the exact compiled guest, records the
-decoded root identity and the unchanged worker WIT comparator outcome;
-its CI result is pending.
+`wasm-tools component wit` on the exact compiled guest, records the
+decoded root identity and the unchanged worker WIT comparator outcome.
+[Run 51903936673](https://github.com/RusTokRs/RusTok/actions/runs/51903936673)
+on `8dbb62c` showed that the previous explicit-dash invocation exited
+unsuccessfully on both real components. The checksum-verified release's
+input decoder treats the dash as a filename despite its CLI help; the
+worker now omits the positional input, still sending digest-verified bytes
+over stdin, without relaxing extraction failure classification.
+[Run 51905888829](https://github.com/RusTokRs/RusTok/actions/runs/51905888829)
+on `fe27bdf` successfully extracted WIT from both actual binaries; the former
+comparator rejected the derived root label with `wit_contract_mismatch`.
+The concrete-component decoder's verified source assigns an
+unversioned `root:component/root` label because the original source world
+label is not encoded in a concrete binary. The worker now binds the request
+to the exact SDK identity and compares the entire decoded shape, including
+the versioned broker, each function and its ordered parameters/result,
+against this canonical WIT. It recognizes only that decoder label or the
+exact canonical identity, rejects arbitrary substitutions, and requires
+the real fixture comparator to pass.
+[Run 51907985233](https://github.com/RusTokRs/RusTok/actions/runs/51907985233)
+on `f7d4a160d865e22670788b83e5bcb0e343398d92` passed 12 template and 16
+Alloy exact test invocations plus scoped formatting. Both unchanged components
+produced 290 bytes of WIT with SHA-256
+`354f1cd66902875f2bfcd2af0ce38df9a8d621c2dc236da24ad9990b7e71f3a6`,
+against canonical WIT SHA-256
+`ccbf131a80302368355a92525463a1d6ed5f98b4a04bb7bf7192a3bcd3b89438`.
+Each decoded `root:component/root` with only import
+`rustok:module/host@1.0.0` and export `run`; the production signature comparator
+accepted both. All four identity, signature and root-drift tests passed in
+each job, and the pinned stdin and nonzero-exit tests, real Wasmtime successes
+and capability refusals repeated successfully. The 38-archive diagnostics
+again proved 12 build-script denials and complete cache-stage refusal for each
+fixture. That evidence describes the former SDK dependency graph.
+
+## Script-free guest dependency closure
+
+The SDK now generates its guest Rust before release, using the checksum-pinned
+Bytecode Alliance `wit-bindgen-cli 0.63.0` and pinned Rustfmt. The emitted
+`src/module_runtime.rs` is a deterministic projection of the sole WIT source,
+not a second hand-maintained ABI. CI independently regenerates and compares
+the exact bytes. The SDK supplies only the required link/constructor hooks;
+the guest compiler no longer depends on `wit-bindgen` or its macro/build
+graph. The WASI P2-only allocator changes from `dlmalloc` (which locks Unix
+`libc`) to `talc 5.1.1`'s upstream single-threaded dynamic Wasm allocator,
+without a new native dependency or ambient host import. The public SDK
+contract, version and WIT are unchanged.
+
+A dependency-only Cargo 1.100.1 preflight using the checkout SDK generated
+a four-archive registry closure: `talc 5.1.1`, `allocator-api2 0.4.0`,
+`lock_api 0.4.14`, and `scopeguard 1.2.0`. All four exact archives match
+their registry checksums and lack enabled build scripts or native link
+declarations. This local preflight is metadata/source inspection, not worker admission.
+[Run 51942456814](https://github.com/RusTokRs/RusTok/actions/runs/51942456814)
+on `298648d653d4878d0595f27ac2ec57d699aa0d41` independently regenerated
+identical Rust bytes and passed all 30 exact invocations (13 Template,
+17 Alloy) and scoped formatting. Each realized fixture lock contained the
+four exact registry archives, 184,439 compressed bytes, down from 6,141,646;
+zero denials, actual cache-stage success and immutable cold seed verification.
+The common lock digest is
+`sha256:f08338e93f22e101e9fa0596d17c1caacf814da74f2649327b02c09f4eaef7d3`,
+the verified snapshot/seed digest is
+`sha256:37c380589e20465239455b2bbb1b5685bb1c7e325d67eb0b3980a190da9c54e3`.
+Exact archive checksums and negative policy controls are retained in the
+[worker evidence](../../../workers/rustok-module-build-worker/docs/README.md#verified-cold-cargo-cache-current-worker-contract).
+The new Template component is 4,714 bytes (formerly 10,154), SHA-256
+`51b6e1af09d57187cfd49db5a82bbde9ea3a0f2e31ec943378f2c013b41dbabd`;
+Alloy is 7,611 bytes (formerly 13,133), SHA-256
+`f4736be2308fa7fd170d4696863516fb7401f8832ef9ca5686f0686734f73223`.
+Both retained the identical 290-byte extracted WIT SHA-256
+`354f1cd66902875f2bfcd2af0ce38df9a8d621c2dc236da24ad9990b7e71f3a6`,
+accepted canonical signatures, one broker import, one `run` export and zero
+ambient WASI imports. The two exact successes and larger 4,096-repeat UTF-8
+round trip each made one broker call, with both grant/topic refusal controls.
+The larger scenario digest is
+`sha256:6bdcb512de78851fa3b5c0e248fae10f7371ed12ea540a20b9864e3f9721c0f6`.
+Template consumed 2,154 / 2,154 / 43,283 fuel with peak linear-memory bytes
+1,179,648 / 1,179,648 / 1,245,184. Alloy consumed 2,827 / 2,827 / 86,018
+fuel and 1,179,648 / 1,179,648 / 1,310,720 bytes. These are the exact
+fixture scenarios, not general performance or full worker admission.
+Publication and the complete registry-backed lock/build remain open.
 
 The SDK and template package manifests declare their own unchanged
 `0.1.0` release identities in accordance with the

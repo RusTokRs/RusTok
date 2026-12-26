@@ -34,6 +34,7 @@ const RECOVERY_WORKER_PREFIX: u8 = b'R';
 const TRAFFIC_PREFIX: u8 = b'V';
 const RECOVERY_TRAFFIC_PREFIX: u8 = b'X';
 const SERVING_PREFIX: u8 = b'Q';
+const RECOVERY_SERVING_PREFIX: u8 = b'Y';
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -163,12 +164,28 @@ pub struct ManagedUpdateServingAdmission {
 
 impl ManagedUpdateServingAdmission {
     pub fn encode(&self) -> io::Result<Vec<u8>> {
+        self.encode_for(SERVING_PREFIX)
+    }
+
+    pub fn encode_recovery(&self) -> io::Result<Vec<u8>> {
+        self.encode_for(RECOVERY_SERVING_PREFIX)
+    }
+
+    fn encode_for(&self, prefix: u8) -> io::Result<Vec<u8>> {
         self.validate()?;
-        encode_frame(SERVING_PREFIX, self)
+        encode_frame(prefix, self)
     }
 
     pub fn read(input: impl BufRead) -> io::Result<Option<Self>> {
-        let frame: Option<Self> = read_frame(SERVING_PREFIX, input)?;
+        Self::read_for(SERVING_PREFIX, input)
+    }
+
+    pub fn read_recovery(input: impl BufRead) -> io::Result<Option<Self>> {
+        Self::read_for(RECOVERY_SERVING_PREFIX, input)
+    }
+
+    fn read_for(prefix: u8, input: impl BufRead) -> io::Result<Option<Self>> {
+        let frame: Option<Self> = read_frame(prefix, input)?;
         if let Some(frame) = &frame {
             frame.validate()?;
         }
@@ -246,6 +263,34 @@ fn invalid_frame() -> io::Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recovery_serving_frame_cannot_enter_update_or_temporary_traffic() {
+        let serving = ManagedUpdateServingAdmission {
+            launch_dispatch: Uuid::new_v4(),
+            process_id: 42,
+            traffic_decision_key: Uuid::new_v4(),
+            lease_key: Uuid::new_v4(),
+            loopback_port: 4852,
+        };
+        let recovery = serving.encode_recovery().unwrap();
+        let update = serving.encode().unwrap();
+        assert_eq!(
+            ManagedUpdateServingAdmission::read_recovery(recovery.as_slice()).unwrap(),
+            Some(serving)
+        );
+        assert!(ManagedUpdateServingAdmission::read(recovery.as_slice()).is_err());
+        assert!(ManagedUpdateServingAdmission::read_recovery(update.as_slice()).is_err());
+        assert!(ManagedUpdateTrafficAdmission::read_recovery(recovery.as_slice()).is_err());
+        assert!(
+            ManagedUpdateServingAdmission::read_recovery(&recovery[..recovery.len() - 1]).is_err()
+        );
+        assert!(
+            ManagedUpdateServingAdmission::read_recovery(std::io::empty())
+                .unwrap()
+                .is_none()
+        );
+    }
 
     #[test]
     fn recovery_traffic_frames_are_not_update_or_worker_frames() {

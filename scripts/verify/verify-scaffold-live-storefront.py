@@ -42,6 +42,9 @@ def port():
 
 
 PLAYWRIGHT_PACKAGES = ("@playwright/test", "playwright", "playwright-core")
+EMBEDDED_ADMIN_PROFILES = ("embedded-admin", "hydrated-admin", "hydrated-fba-admin")
+FBA_BROWSER_PROFILES = ("standalone-form", "next-fba-admin", "hydrated-fba-admin")
+BROWSER_ONLY_PROFILES = ("standalone-form", "hydrated-fba-admin")
 
 
 def install_standalone_playwright(app, dependencies):
@@ -71,7 +74,7 @@ def install_standalone_playwright(app, dependencies):
 
 def install_fixture(app, dependencies, profile):
     modules = app / "node_modules"
-    if profile == "standalone-form":
+    if profile in BROWSER_ONLY_PROFILES:
         install_standalone_playwright(app, dependencies)
     elif not modules.exists():
         run("node", "-e",
@@ -80,8 +83,8 @@ def install_fixture(app, dependencies, profile):
     if modules.is_symlink() or not (modules / "@playwright/test/cli.js").is_file():
         raise ValueError("Install the lockfile's Next dependencies inside the disposable app")
     tests = app / "tests/scaffold-matrix"
-    tests.mkdir(exist_ok=True)
-    embedded = profile in ("embedded-admin", "hydrated-admin")
+    tests.mkdir(parents=True, exist_ok=True)
+    embedded = profile in EMBEDDED_ADMIN_PROFILES
     fixture = profile.replace("-", "_")
     config = f"playwright.scaffold-{profile}.config.ts" if embedded else "playwright.scaffold-live.config.ts"
     spec = f"live-{profile}.spec.ts" if embedded else "live.spec.ts"
@@ -144,28 +147,73 @@ def wait_projections(pg, env, pg_port):
     raise RuntimeError("Index/Search withdrawal did not settle: " + result)
 
 
-def verify(workspace, binary, pg, dependencies, manifest, chromium, log_dir, profile="storefront", leptos_admin=None, replica=False, release_assets=False):
-    if (replica or release_assets) and profile != "hydrated-admin":
-        raise ValueError("Replica/release verification requires the hydrated Admin profile")
-    if workspace == ROOT or not (workspace / "crates/modules" / OWNER / "rustok-module.toml").is_file():
-        raise ValueError("Use a disposable workspace with the freshly scaffolded dual module")
+def verify_hydrated_fba_effects(pg, env, pg_port):
+    # Query only this disposable generated owner. Core/bootstrap and
+    # Modules toggles can legitimately create other receipts/outbox rows.
+    statement = """
+        SELECT json_build_object(
+          'receipts', (SELECT count(*) FROM owner_operation_receipts
+                        WHERE owner_slug = 'scaffold_matrix_localized'),
+          'completed', (SELECT count(*) FROM owner_operation_receipts
+                        WHERE owner_slug = 'scaffold_matrix_localized'
+                          AND status = 'completed' AND response_json IS NOT NULL),
+          'operations', (SELECT json_agg(operation ORDER BY operation)
+                        FROM owner_operation_receipts
+                        WHERE owner_slug = 'scaffold_matrix_localized'),
+          'keys', (SELECT count(DISTINCT idempotency_key) FROM owner_operation_receipts
+                        WHERE owner_slug = 'scaffold_matrix_localized'),
+          'facts', (SELECT json_agg((payload->'event'->'event'->>'source_version')::bigint
+                         ORDER BY (payload->'event'->'event'->>'source_version')::bigint)
+                        FROM sys_events
+                        WHERE event_type = 'index.localized_record.refresh_requested'
+                          AND payload->'event'->'event'->>'module_slug' = 'scaffold_matrix_localized'),
+          'subjects', (SELECT count(DISTINCT payload->'event'->'event'->>'record_id')
+                        FROM sys_events
+                        WHERE event_type = 'index.localized_record.refresh_requested'
+                          AND payload->'event'->'event'->>'module_slug' = 'scaffold_matrix_localized')
+        )
+    """
+    observed = json.loads(run(pg / "psql", "-XAt", "-v", "ON_ERROR_STOP=1",
+                             "-h", "127.0.0.1", "-p", pg_port, "-U", "scaffold",
+                             "-d", "postgres", "-c", statement, env=env, capture=True))
+    expected = {"receipts": 4, "completed": 4, "keys": 4,
+                "operations": ["create", "save_title", "set_publication", "set_publication"],
+                "facts": [3, 4], "subjects": 1}
+    if observed != expected:
+        raise RuntimeError("Hydrated FBA durable effects mismatch: " + json.dumps(observed))
+    print("PASS: four completed owner receipts and two localized refresh facts at revisions 3 and 4")
+
+
+def validate_composition(workspace, manifest, profile, leptos_admin):
     composition = tomllib.loads(manifest.read_text())
     selected = composition["modules"]
-    extra = {SLUG, "content"} if profile in ("embedded-admin", "hydrated-admin") else {SLUG}
+    extra = {SLUG, "content"} if profile in EMBEDDED_ADMIN_PROFILES else {SLUG}
     if {slug for slug, spec in selected.items() if not spec.get("required")} != extra:
         raise ValueError("The test composition must select Core and the profile-specific owners")
-    if profile in ("embedded-admin", "hydrated-admin") and not composition["build"]["server"]["embed_admin"]:
+    if profile in EMBEDDED_ADMIN_PROFILES and not composition["build"]["server"]["embed_admin"]:
         raise ValueError("Embedded Admin verification requires the selected server mount")
-    fba_browser = profile in ("standalone-form", "next-fba-admin")
+    fba_browser = profile in FBA_BROWSER_PROFILES
     if fba_browser:
-        if any(composition["build"]["server"].get(flag) for flag in ("embed_admin", "embed_storefront")):
-            raise ValueError("FBA browser verification requires an independent client and no embedded host")
+        build = composition["build"]["server"]
+        if build.get("embed_storefront") or bool(build.get("embed_admin")) != (profile == "hydrated-fba-admin"):
+            raise ValueError("FBA browser verification requires exactly the selected Admin mount and no embedded storefront")
         if (profile == "standalone-form") != (leptos_admin is not None):
             raise ValueError("Select only the requested real Admin host")
         owner = workspace / "crates/modules" / OWNER
         form = owner / "admin/src/transport/form.rs"
         if not (owner / "ports/Cargo.toml").is_file() or not form.is_file() or "idempotency_key: Uuid" not in form.read_text():
             raise ValueError("FBA browser verification needs a freshly generated wired FBA admin owner")
+
+
+def verify(workspace, binary, pg, dependencies, manifest, chromium, log_dir, profile="storefront", leptos_admin=None, replica=False, release_assets=False):
+    if (replica or release_assets) and profile != "hydrated-admin":
+        raise ValueError("Replica/release verification requires the hydrated Admin profile")
+    if workspace == ROOT or not (workspace / "crates/modules" / OWNER / "rustok-module.toml").is_file():
+        raise ValueError("Use a disposable workspace with the freshly scaffolded module")
+    validate_composition(workspace, manifest, profile, leptos_admin)
+    fba_browser = profile in FBA_BROWSER_PROFILES
+    if profile == "hydrated-fba-admin" and not (pg / "psql").is_file():
+        raise ValueError("Hydrated FBA browser verification requires psql for durable effect inspection")
     app = workspace / ("apps/next-frontend" if profile == "storefront" else "apps/next-admin")
     browser_config = install_fixture(app, dependencies, profile)
     log_dir.mkdir(parents=True, exist_ok=True)
@@ -180,8 +228,8 @@ def verify(workspace, binary, pg, dependencies, manifest, chromium, log_dir, pro
         base = f"http://127.0.0.1:{backend_port}"
         db_password = secrets.token_hex(24)
         # initdb itself creates a fresh postgres database in this private
-        # cluster. The standalone form case needs no client utilities or
-        # separate projection reader; other profiles retain their original DB.
+        # cluster. FBA browser cases do not need createdb;
+        # the hydrated case separately inspects durable effects with psql.
         db_name = "postgres" if fba_browser else "scaffold_live"
         db_url = f"postgresql://scaffold:{db_password}@127.0.0.1:{pg_port}/{db_name}"
         password_file = work / "pg-password"
@@ -198,7 +246,7 @@ def verify(workspace, binary, pg, dependencies, manifest, chromium, log_dir, pro
         admin = None
         replica_server = None
         try:
-            # The independent scriptless case uses only authenticated TCP.
+            # The FBA browser cases use only authenticated TCP.
             # It also runs in sandboxes where Unix socket creation is denied.
             socket_option = "-c unix_socket_directories=''" if fba_browser else f"-k {work}"
             run(pg / "pg_ctl", "-D", work / "pgdata", "-l", log_dir / "postgres.log",
@@ -239,7 +287,7 @@ def verify(workspace, binary, pg, dependencies, manifest, chromium, log_dir, pro
             }
             if fba_browser:
                 host_env["SCAFFOLD_MATRIX_LOCALIZED_INDEX_PROVIDER"] = "embedded"
-            if profile == "hydrated-admin":
+            if profile in ("hydrated-admin", "hydrated-fba-admin"):
                 # Native Auth BFF calls the selected real backend, not an ambient instance.
                 host_env["RUSTOK_API_URL"] = base
                 host_env["RUSTOK_GRAPHQL_URL"] = base + "/api/graphql"
@@ -295,6 +343,8 @@ def verify(workspace, binary, pg, dependencies, manifest, chromium, log_dir, pro
                     f"--config={browser_config}", cwd=app, env=browser_env)
                 if profile == "storefront":
                     wait_projections(pg, sql_env, pg_port)
+                elif profile == "hydrated-fba-admin":
+                    verify_hydrated_fba_effects(pg, sql_env, pg_port)
         except Exception:
             tail(server_log)
             if replica:
@@ -322,10 +372,10 @@ def main():
     parser.add_argument("--manifest", type=Path, required=True)
     parser.add_argument("--pg-bin", type=Path, required=True)
     parser.add_argument("--next-dependencies", type=Path, required=True,
-                        help="Installed Next dependencies, or only the lock-matched Playwright closure for standalone-form")
+                        help="Installed Next dependencies, or only the lock-matched Playwright closure for standalone-form / hydrated-fba-admin")
     parser.add_argument("--chromium", type=Path)
     parser.add_argument("--log-dir", type=Path, required=True)
-    parser.add_argument("--profile", choices=("storefront", "admin", "embedded-admin", "hydrated-admin", "standalone-form", "next-fba-admin"), default="storefront")
+    parser.add_argument("--profile", choices=("storefront", "admin", "embedded-admin", "hydrated-admin", "standalone-form", "next-fba-admin", "hydrated-fba-admin"), default="storefront")
     parser.add_argument("--leptos-admin", type=Path, help="Standalone native SSR Admin binary for the selected module")
     parser.add_argument("--release-assets", action="store_true", help="Require fingerprinted release client assets and cache semantics on the isolated test host (not production deployment)")
     parser.add_argument("--replica", action="store_true", help="Run a second hydrated Admin host on the same PostgreSQL database")

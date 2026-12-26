@@ -6,7 +6,9 @@ Public surface and contract invariants are documented in [CRATE_API.md](CRATE_AP
 
 `rustok-module-sdk` is the product-neutral Rust author SDK for untrusted RusToK
 module components. It packages the canonical WIT world and generates guest
-bindings with Bytecode Alliance `wit-bindgen` tooling.
+bindings with Bytecode Alliance `wit-bindgen` tooling. Maintainers regenerate
+the checked-in Rust source from canonical WIT before release; guest builds do
+not execute binding generators or depend on their build scripts.
 
 ## Responsibilities
 
@@ -37,5 +39,14 @@ project separately; the SDK remains the sole WIT/bindings owner.
 - `rustok::module::host::invoke`
 - `export!(ComponentType)` and `guest_runtime!()`
 - `SDK_VERSION`, `WIT_PACKAGE`, `WIT_WORLD`, and `WIT_SOURCE`
+
+## Known Limitations / Pending Implementation
+
+Both rendered checkout-SDK fixtures now pass strict four-archive cold cache
+and immutable seed verification, actual WIT signatures and Wasmtime execution.
+The previous lock contained 38 registry archives and 12 denied build scripts.
+SDK/template publication, canonical registry-backed CLI lockfile, full isolated
+worker build and deployment evidence remain open.
+See the [implementation evidence](./docs/implementation-plan.md#script-free-guest-dependency-closure).
 
 See the [local documentation](./docs/README.md).

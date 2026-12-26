@@ -61,13 +61,32 @@ impl rustok_module_sdk::Guest for Module {
 rustok_module_sdk::export!(Module);
 ```
 
-The synchronous generated bindings disable the `wit-bindgen` standard-library
-and async features. `guest_runtime!()` is opt-in at the `no_std` guest crate
-root: it installs the target-local `dlmalloc` linear-memory allocator, a
-trap-only panic handler and the canonical ABI realloc export. Native host
-tests expand it to nothing. Do not install a second allocator or panic
-handler or use ambient WASI via dependencies. The worker remains the
-authority for admission.
+The synchronous guest Rust is generated from the single WIT source with
+maintainer-side `wit-bindgen-cli 0.63.0` and Rustfmt 1.100.1. The guest
+does not depend on the generator, its proc macro or runtime build script.
+The generated `src/module_runtime.rs` must never be hand-edited. Use the
+pinned Linux x86_64 release archive (SHA-256
+`bf4efe883ab70d34a4740253911dda20caf895d58a003af58369506b04684cbe`)
+and the pinned toolchain:
+```sh
+wit-bindgen rust crates/utils/rustok-module-sdk/wit --world module-runtime \
+  --pub-export-macro --runtime-path crate::bindings_runtime --format \
+  --out-dir crates/utils/rustok-module-sdk/src
+rustfmt --edition 2024 crates/utils/rustok-module-sdk/src/module_runtime.rs
+node scripts/verify/verify-module-sdk-wit.mjs --check-generated /path/to/wit-bindgen
+```
+CI checks the exact generator executable digest, independently regenerates
+and compares every byte. SDK-owned link and constructor hooks do not duplicate
+WIT functions or canonical lowering/lifting. The native host still generates
+bindings from this exact WIT file.
+
+`guest_runtime!()` is opt-in at the `no_std` guest crate root: it installs
+the target-local, single-threaded `talc 5.1.1` dynamic Wasm allocator using
+linear-memory growth, a trap-only panic handler, and the canonical ABI realloc
+export. Native host tests expand it to nothing. Do not install another
+allocator or panic handler, enable guest threads, or introduce ambient WASI.
+The worker checks every locked archive, including inactive targets; no policy
+exception is made for the SDK.
 
 The build worker compiles guest crates with the pinned component toolchain and
 then derives the WIT surface from the produced component. Admission rejects an

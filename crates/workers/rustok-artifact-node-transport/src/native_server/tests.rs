@@ -112,6 +112,8 @@ struct RecordingPort {
     recovery_ingress_observations: Mutex<Vec<ModuleStaticNativeIngressObservationCommand>>,
     serving_reads: Mutex<Vec<ModuleStaticNativeServingReadCommand>>,
     serving_renewals: Mutex<Vec<ModuleStaticNativeServingRenewCommand>>,
+    recovery_serving_reads: Mutex<Vec<ModuleStaticNativeServingReadCommand>>,
+    recovery_serving_renewals: Mutex<Vec<ModuleStaticNativeServingRenewCommand>>,
     drain_claims: Mutex<Vec<ModuleStaticNativeDrainClaimCommand>>,
     recovery_drain_claims: Mutex<Vec<ModuleStaticNativeDrainClaimCommand>>,
     recovery_exits: Mutex<Vec<(rustok_modules::ModuleStaticNativeRecoveryExit, String, Uuid)>>,
@@ -209,6 +211,22 @@ impl ModuleStaticDistributionAgentPort for RecordingPort {
         command: ModuleStaticNativeServingRenewCommand,
     ) -> Result<ModuleStaticNativeServingLease, ModuleStaticDistributionRolloutError> {
         self.serving_renewals.lock().unwrap().push(command);
+        Err(ModuleStaticDistributionRolloutError::ClaimConflict)
+    }
+
+    async fn read_native_recovery_serving(
+        &self,
+        command: ModuleStaticNativeServingReadCommand,
+    ) -> Result<ModuleStaticNativeServingLease, ModuleStaticDistributionRolloutError> {
+        self.recovery_serving_reads.lock().unwrap().push(command);
+        Err(ModuleStaticDistributionRolloutError::ClaimConflict)
+    }
+
+    async fn renew_native_recovery_serving(
+        &self,
+        command: ModuleStaticNativeServingRenewCommand,
+    ) -> Result<ModuleStaticNativeServingLease, ModuleStaticDistributionRolloutError> {
+        self.recovery_serving_renewals.lock().unwrap().push(command);
         Err(ModuleStaticDistributionRolloutError::ClaimConflict)
     }
 
@@ -777,10 +795,26 @@ async fn native_rpc_requires_its_own_certificate_and_binds_claim_heartbeat_and_r
                 .code(),
             tonic::Code::PermissionDenied
         );
+        assert_eq!(
+            client
+                .read_recovery_serving(read_request.clone())
+                .await
+                .unwrap_err()
+                .code(),
+            tonic::Code::PermissionDenied
+        );
+        assert_eq!(
+            client
+                .renew_recovery_serving(renewal.clone())
+                .await
+                .unwrap_err()
+                .code(),
+            tonic::Code::PermissionDenied
+        );
     }
     assert_eq!(
         executor
-            .read_successor_serving(read_request)
+            .read_successor_serving(read_request.clone())
             .await
             .unwrap_err()
             .code(),
@@ -788,7 +822,23 @@ async fn native_rpc_requires_its_own_certificate_and_binds_claim_heartbeat_and_r
     );
     assert_eq!(
         executor
-            .renew_successor_serving(renewal)
+            .renew_successor_serving(renewal.clone())
+            .await
+            .unwrap_err()
+            .code(),
+        tonic::Code::Aborted
+    );
+    assert_eq!(
+        executor
+            .read_recovery_serving(read_request)
+            .await
+            .unwrap_err()
+            .code(),
+        tonic::Code::Aborted
+    );
+    assert_eq!(
+        executor
+            .renew_recovery_serving(renewal)
             .await
             .unwrap_err()
             .code(),
@@ -804,6 +854,20 @@ async fn native_rpc_requires_its_own_certificate_and_binds_claim_heartbeat_and_r
         assert_eq!(renewals[0].node_id, execution_principal.node_id);
         assert_eq!(renewals[0].expected_generation, 1);
         assert_eq!(renewals[0].observation, observation);
+    }
+    {
+        let recovery_reads = port.recovery_serving_reads.lock().unwrap();
+        let recovery_renewals = port.recovery_serving_renewals.lock().unwrap();
+        assert_eq!(recovery_reads.len(), 1);
+        assert_eq!(recovery_reads[0].executor_id, execution_principal.actor_id);
+        assert_eq!(recovery_reads[0].node_id, execution_principal.node_id);
+        assert_eq!(recovery_renewals.len(), 1);
+        assert_eq!(
+            recovery_renewals[0].executor_id,
+            execution_principal.actor_id
+        );
+        assert_eq!(recovery_renewals[0].node_id, execution_principal.node_id);
+        assert_eq!(recovery_renewals[0].observation, observation);
     }
 
     let drain_request = RecordPredecessorDrainRequest {

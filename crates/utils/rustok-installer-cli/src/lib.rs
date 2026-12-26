@@ -24,14 +24,14 @@ use rustok_installer::{
 };
 use rustok_installer_persistence::{
     CoreInstallPreparation, CoreInstallTarget, CoreRecoveryCutover, CoreRecoveryDrainTarget,
-    CoreUpdateActivation, CoreUpdateHost, CoreUpdateIngress, CoreUpdateMaintenance,
-    CoreUpdatePreparation, CoreUpdateRollbackRehearsal, CoreUpdateServing, CoreUpdateTraffic,
-    CoreUpdateTrafficHost, CoreUpdateWorkers, InstallerDeployment, InstallerOperationsTools,
-    InstallerPersistenceService, InstallerStaticModuleSettings, PreparedCoreFiles,
-    SeaOrmInstallerApplyPorts, SeaOrmInstallerBootstrapPorts, SeaOrmInstallerPorts,
-    authorize_core_recovery_launch_file, authorize_core_update_launch_file,
-    inspect_core_recovery_cutover, inspect_core_recovery_ingress, inspect_core_update_activation,
-    inspect_core_update_ingress, inspect_core_update_serving,
+    CoreRecoveryServing, CoreUpdateActivation, CoreUpdateHost, CoreUpdateIngress,
+    CoreUpdateMaintenance, CoreUpdatePreparation, CoreUpdateRollbackRehearsal, CoreUpdateServing,
+    CoreUpdateTraffic, CoreUpdateTrafficHost, CoreUpdateWorkers, InstallerDeployment,
+    InstallerOperationsTools, InstallerPersistenceService, InstallerStaticModuleSettings,
+    PreparedCoreFiles, SeaOrmInstallerApplyPorts, SeaOrmInstallerBootstrapPorts,
+    SeaOrmInstallerPorts, authorize_core_recovery_launch_file, authorize_core_update_launch_file,
+    inspect_core_recovery_activation, inspect_core_recovery_cutover, inspect_core_recovery_ingress,
+    inspect_core_update_activation, inspect_core_update_ingress, inspect_core_update_serving,
 };
 use rustok_runtime::{RuntimeComposition, db_clone};
 use rustok_worker_transport::MutualTlsClientConfig;
@@ -713,16 +713,20 @@ struct CoreUpdateServingConfig {
     serving_file: std::path::PathBuf,
 }
 
-async fn install_update_serving_command(
+async fn install_serving_command(
     args: &serde_json::Value,
     inspect: bool,
+    recovery: bool,
 ) -> CliCoreResult<CommandOutcome> {
     let (root, reference) = update_target_options(args, false)?;
-    let path = std::env::var_os("RUSTOK_INSTALL_UPDATE_SERVING_CONFIG").ok_or_else(|| {
-        failed("no independently provisioned RUSTOK_INSTALL_UPDATE_SERVING_CONFIG")
-    })?;
-    let config: CoreUpdateServingConfig =
-        load_provisioned_json(Path::new(&path), "RUSTOK_INSTALL_UPDATE_SERVING_CONFIG")?;
+    let config_name = if recovery {
+        "RUSTOK_INSTALL_RECOVERY_SERVING_CONFIG"
+    } else {
+        "RUSTOK_INSTALL_UPDATE_SERVING_CONFIG"
+    };
+    let path = std::env::var_os(config_name)
+        .ok_or_else(|| failed(format!("no independently provisioned {config_name}")))?;
+    let config: CoreUpdateServingConfig = load_provisioned_json(Path::new(&path), config_name)?;
     let url = update_database_url(reference)?;
     let host = CoreUpdateTrafficHost {
         instance_root: Path::new(&root),
@@ -733,12 +737,28 @@ async fn install_update_serving_command(
     };
     let receipt =
         load_provisioned_json(&config.receipt_file, "native ingress observation receipt")?;
-    let data = if inspect {
+    let data = if inspect && recovery {
+        serde_json::to_value(
+            inspect_core_recovery_cutover(host, &url, &receipt, config.node_id)
+                .await
+                .map_err(failed)?,
+        )
+    } else if inspect {
         serde_json::to_value(
             inspect_core_update_serving(host, &url, &receipt, config.node_id)
                 .await
                 .map_err(failed)?,
         )
+    } else if recovery {
+        let key = std::env::var("RUSTOK_INSTALL_RECOVERY_SERVING_SUPERVISOR_PUBLIC_KEY").map_err(|_| failed("no independently provisioned RUSTOK_INSTALL_RECOVERY_SERVING_SUPERVISOR_PUBLIC_KEY"))?;
+        let evidence: CoreRecoveryServing =
+            load_provisioned_json(&config.serving_file, "Recovery serving evidence")?;
+        if evidence.payload.node_id != config.node_id || evidence.payload.receipt != receipt {
+            return Err(failed(
+                "signed Recovery serving approval differs from the provisioned node receipt",
+            ));
+        }
+        serde_json::to_value(evidence.authorize(host, &url, &key).await.map_err(failed)?)
     } else {
         let key = std::env::var("RUSTOK_INSTALL_SERVING_SUPERVISOR_PUBLIC_KEY").map_err(|_| {
             failed("no independently provisioned RUSTOK_INSTALL_SERVING_SUPERVISOR_PUBLIC_KEY")
@@ -768,25 +788,30 @@ struct CoreUpdateActivationConfig {
     activation_file: std::path::PathBuf,
 }
 
-async fn install_update_activation_command(
+async fn install_activation_command(
     args: &serde_json::Value,
     inspect: bool,
+    recovery: bool,
 ) -> CliCoreResult<CommandOutcome> {
     let (root, reference) = update_target_options(args, false)?;
-    let path = std::env::var_os("RUSTOK_INSTALL_UPDATE_ACTIVATION_CONFIG").ok_or_else(|| {
-        failed("no independently provisioned RUSTOK_INSTALL_UPDATE_ACTIVATION_CONFIG")
-    })?;
-    let config: CoreUpdateActivationConfig =
-        load_provisioned_json(Path::new(&path), "RUSTOK_INSTALL_UPDATE_ACTIVATION_CONFIG")?;
+    let config_name = if recovery {
+        "RUSTOK_INSTALL_RECOVERY_ACTIVATION_CONFIG"
+    } else {
+        "RUSTOK_INSTALL_UPDATE_ACTIVATION_CONFIG"
+    };
+    let path = std::env::var_os(config_name)
+        .ok_or_else(|| failed(format!("no independently provisioned {config_name}")))?;
+    let config: CoreUpdateActivationConfig = load_provisioned_json(Path::new(&path), config_name)?;
     let approval = if inspect {
         None
     } else {
-        let key =
-            std::env::var("RUSTOK_INSTALL_ACTIVATION_SUPERVISOR_PUBLIC_KEY").map_err(|_| {
-                failed(
-                    "no independently provisioned RUSTOK_INSTALL_ACTIVATION_SUPERVISOR_PUBLIC_KEY",
-                )
-            })?;
+        let key_name = if recovery {
+            "RUSTOK_INSTALL_RECOVERY_ACTIVATION_SUPERVISOR_PUBLIC_KEY"
+        } else {
+            "RUSTOK_INSTALL_ACTIVATION_SUPERVISOR_PUBLIC_KEY"
+        };
+        let key = std::env::var(key_name)
+            .map_err(|_| failed(format!("no independently provisioned {key_name}")))?;
         let evidence: CoreUpdateActivation =
             load_provisioned_json(&config.activation_file, "native activation evidence")?;
         if evidence.payload.node_id != config.node_id
@@ -808,9 +833,26 @@ async fn install_update_activation_command(
         controller: update_controller(config.controller_endpoint)?,
     };
     let data = match approval {
+        Some((evidence, key)) if recovery => serde_json::to_value(
+            evidence
+                .authorize_recovery(host, &url, &key)
+                .await
+                .map_err(failed)?,
+        ),
         Some((evidence, key)) => {
             serde_json::to_value(evidence.authorize(host, &url, &key).await.map_err(failed)?)
         }
+        None if recovery => serde_json::to_value(
+            inspect_core_recovery_activation(
+                host,
+                &url,
+                config.rollout_id,
+                config.lease_key,
+                config.node_id,
+            )
+            .await
+            .map_err(failed)?,
+        ),
         None => serde_json::to_value(
             inspect_core_update_activation(
                 host,
@@ -951,6 +993,10 @@ impl CommandProvider for InstallerCommandProvider {
             CommandDescriptor::new(
                 "install", "update-activate", "Activate the exact successor with an independent signed decision",
             ).with_explicit_target(),
+            CommandDescriptor::new("install", "recovery-serving-plan", "Read the exact healthy Recovery bridge for a separate serving decision").with_explicit_target(),
+            CommandDescriptor::new("install", "recovery-serving", "Authorize one signed renewable Recovery serving lease").with_explicit_target(),
+            CommandDescriptor::new("install", "recovery-activate-plan", "Read the retained process's current renewed Recovery generation").with_explicit_target(),
+            CommandDescriptor::new("install", "recovery-activate", "Activate the exact retained release with an independent signed Recovery decision").with_explicit_target(),
             CommandDescriptor::new(
                 "install",
                 "status",
@@ -1059,16 +1105,28 @@ impl CommandProvider for InstallerCommandProvider {
                 return install_ingress_command(&request.args, false, true).await;
             }
             ("install", "update-serving-plan") => {
-                return install_update_serving_command(&request.args, true).await;
+                return install_serving_command(&request.args, true, false).await;
             }
             ("install", "update-serving") => {
-                return install_update_serving_command(&request.args, false).await;
+                return install_serving_command(&request.args, false, false).await;
             }
             ("install", "update-activate-plan") => {
-                return install_update_activation_command(&request.args, true).await;
+                return install_activation_command(&request.args, true, false).await;
             }
             ("install", "update-activate") => {
-                return install_update_activation_command(&request.args, false).await;
+                return install_activation_command(&request.args, false, false).await;
+            }
+            ("install", "recovery-serving-plan") => {
+                return install_serving_command(&request.args, true, true).await;
+            }
+            ("install", "recovery-serving") => {
+                return install_serving_command(&request.args, false, true).await;
+            }
+            ("install", "recovery-activate-plan") => {
+                return install_activation_command(&request.args, true, true).await;
+            }
+            ("install", "recovery-activate") => {
+                return install_activation_command(&request.args, false, true).await;
             }
             ("install", "status") => return self.install_status_command(&request.args).await,
             ("starter", "import") => {

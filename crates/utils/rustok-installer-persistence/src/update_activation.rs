@@ -19,6 +19,7 @@ use crate::{
 };
 
 pub const CORE_UPDATE_ACTIVATION_CONTRACT: &str = "rustok.core_update_activation";
+pub const CORE_RECOVERY_ACTIVATION_CONTRACT: &str = "rustok.core_recovery_activation";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -54,12 +55,38 @@ pub async fn inspect_core_update_activation(
     lease_key: Uuid,
     node_id: Uuid,
 ) -> Result<ModuleStaticNativeActivationPlan, InstallExecutionError> {
+    inspect_activation_for(host, url, rollout_id, lease_key, node_id, false).await
+}
+
+pub async fn inspect_core_recovery_activation(
+    host: CoreUpdateTrafficHost<'_>,
+    url: &str,
+    rollout_id: Uuid,
+    lease_key: Uuid,
+    node_id: Uuid,
+) -> Result<ModuleStaticNativeActivationPlan, InstallExecutionError> {
+    inspect_activation_for(host, url, rollout_id, lease_key, node_id, true).await
+}
+
+async fn inspect_activation_for(
+    host: CoreUpdateTrafficHost<'_>,
+    url: &str,
+    rollout_id: Uuid,
+    lease_key: Uuid,
+    node_id: Uuid,
+    recovery: bool,
+) -> Result<ModuleStaticNativeActivationPlan, InstallExecutionError> {
     let (db, _) = host.connect_live_update(url).await?;
-    let plan = ModuleControlPlane::new(db)
-        .static_distribution_rollout(ActivationAuthority(None), ())
-        .inspect_native_activation(rollout_id, lease_key)
-        .await
-        .map_err(|cause| error(format!("native activation plan unavailable: {cause}")))?;
+    let owner =
+        ModuleControlPlane::new(db).static_distribution_rollout(ActivationAuthority::ReadOnly, ());
+    let plan = if recovery {
+        owner
+            .inspect_native_recovery_activation(rollout_id, lease_key)
+            .await
+    } else {
+        owner.inspect_native_activation(rollout_id, lease_key).await
+    }
+    .map_err(|cause| error(format!("native activation plan unavailable: {cause}")))?;
     if plan.lease.bridge.boot.node_id != node_id.to_string() {
         return Err(error(
             "activation plan does not belong to the provisioned node",
@@ -74,11 +101,34 @@ impl CoreUpdateActivation {
         key: &str,
         now: DateTime<Utc>,
     ) -> Result<String, InstallExecutionError> {
+        self.verified_digest_for(key, now, false)
+    }
+
+    fn verified_digest_for(
+        &self,
+        key: &str,
+        now: DateTime<Utc>,
+        recovery: bool,
+    ) -> Result<String, InstallExecutionError> {
         let p = &self.payload;
-        let (signer, digest) =
-            verify_core_supervisor_evidence(p, key, &self.signature, "update activation")?;
-        if p.contract != CORE_UPDATE_ACTIVATION_CONTRACT
+        let (signer, digest) = verify_core_supervisor_evidence(
+            p,
+            key,
+            &self.signature,
+            if recovery {
+                "Recovery activation"
+            } else {
+                "update activation"
+            },
+        )?;
+        if p.contract
+            != if recovery {
+                CORE_RECOVERY_ACTIVATION_CONTRACT
+            } else {
+                CORE_UPDATE_ACTIVATION_CONTRACT
+            }
             || signer != p.signer_key_digest
+            || (recovery && p.allow_degraded)
             || [
                 p.rollout_id,
                 p.lease_key,
@@ -108,8 +158,31 @@ impl CoreUpdateActivation {
         url: &str,
         key: &str,
     ) -> Result<ModuleStaticNativeActivationReceipt, InstallExecutionError> {
+        self.authorize_for(host, url, key, false).await
+    }
+
+    pub async fn authorize_recovery(
+        &self,
+        host: CoreUpdateTrafficHost<'_>,
+        url: &str,
+        key: &str,
+    ) -> Result<ModuleStaticNativeActivationReceipt, InstallExecutionError> {
+        self.authorize_for(host, url, key, true).await
+    }
+
+    async fn authorize_for(
+        &self,
+        host: CoreUpdateTrafficHost<'_>,
+        url: &str,
+        key: &str,
+        recovery: bool,
+    ) -> Result<ModuleStaticNativeActivationReceipt, InstallExecutionError> {
         let p = &self.payload;
-        let evidence_digest = self.verified_digest(key, Utc::now())?;
+        let evidence_digest = if recovery {
+            self.verified_digest_for(key, Utc::now(), true)?
+        } else {
+            self.verified_digest(key, Utc::now())?
+        };
         if &p.target != host.target
             || &p.placement != host.placement
             || p.operations_release_id != host.tools.release.payload.release_id
@@ -136,23 +209,42 @@ impl CoreUpdateActivation {
             context: ModuleCommandContext {
                 actor_id: p.actor_id,
                 tenant_id: None,
-                trace_id: format!("native-update-activation:{}", p.rollout_id),
+                trace_id: format!(
+                    "native-{}-activation:{}",
+                    if recovery { "recovery" } else { "update" },
+                    p.rollout_id
+                ),
                 correlation_id: p.rollout_id,
                 idempotency_key: Uuid::new_v5(
                     &Uuid::NAMESPACE_OID,
-                    format!("rustok.native.update.activation:{evidence_digest}").as_bytes(),
+                    format!(
+                        "rustok.native.{}.activation:{evidence_digest}",
+                        if recovery { "recovery" } else { "update" }
+                    )
+                    .as_bytes(),
                 ),
             },
         };
-        ModuleControlPlane::new(db)
-            .static_distribution_rollout(ActivationAuthority(Some(command.clone())), ())
-            .activate_native_serving(command)
-            .await
-            .map_err(|cause| error(format!("native activation denied: {cause}")))
+        let authority = if recovery {
+            ActivationAuthority::Recovery(command.clone())
+        } else {
+            ActivationAuthority::Update(command.clone())
+        };
+        let owner = ModuleControlPlane::new(db).static_distribution_rollout(authority, ());
+        if recovery {
+            owner.activate_native_recovery_serving(command).await
+        } else {
+            owner.activate_native_serving(command).await
+        }
+        .map_err(|cause| error(format!("native activation denied: {cause}")))
     }
 }
 
-struct ActivationAuthority(Option<ModuleStaticNativeActivationCommand>);
+enum ActivationAuthority {
+    ReadOnly,
+    Update(ModuleStaticNativeActivationCommand),
+    Recovery(ModuleStaticNativeActivationCommand),
+}
 
 fn denied() -> ModuleStaticDistributionRolloutError {
     ModuleStaticDistributionRolloutError::AuthorizationDenied(
@@ -167,7 +259,22 @@ impl ModuleStaticDistributionRolloutAuthorizer for ActivationAuthority {
         _: &DatabaseTransaction,
         command: &ModuleStaticNativeActivationCommand,
     ) -> Result<(), ModuleStaticDistributionRolloutError> {
-        if self.0.as_ref() == Some(command) && Utc::now() < command.expires_at {
+        if matches!(self, Self::Update(reviewed) if reviewed == command)
+            && Utc::now() < command.expires_at
+        {
+            Ok(())
+        } else {
+            Err(denied())
+        }
+    }
+    async fn authorize_native_recovery_activation_intent(
+        &self,
+        _: &DatabaseTransaction,
+        command: &ModuleStaticNativeActivationCommand,
+    ) -> Result<(), ModuleStaticDistributionRolloutError> {
+        if matches!(self, Self::Recovery(reviewed) if reviewed == command)
+            && Utc::now() < command.expires_at
+        {
             Ok(())
         } else {
             Err(denied())
@@ -260,6 +367,17 @@ mod tests {
         };
         let approval = sign(payload.clone());
         assert!(approval.verified_digest(&key, now).is_ok());
+        assert!(approval.verified_digest_for(&key, now, true).is_err());
+        let mut recovery = payload.clone();
+        recovery.contract = CORE_RECOVERY_ACTIVATION_CONTRACT.into();
+        let approved = sign(recovery.clone());
+        assert!(approved.verified_digest_for(&key, now, true).is_ok());
+        assert!(approved.verified_digest(&key, now).is_err());
+        let mut changed = approved;
+        changed.payload.lease_key = Uuid::new_v4();
+        assert!(changed.verified_digest_for(&key, now, true).is_err());
+        recovery.allow_degraded = true;
+        assert!(sign(recovery).verified_digest_for(&key, now, true).is_err());
         assert!(approval.verified_digest(&key, payload.expires_at).is_err());
         assert!(
             approval

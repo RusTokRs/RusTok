@@ -14,10 +14,11 @@ use rustok_modules::{
     ModuleStaticNativeLaunchBootCommand, ModuleStaticNativeLaunchBootReceipt,
     ModuleStaticNativeServingLease, ModuleStaticNativeTrafficCommand,
     ModuleStaticNativeTrafficWindow, ModuleStaticNativeWorkerConsumeCommand,
-    confirm_native_serving_continuity, consume_native_recovery_traffic,
-    consume_native_recovery_worker_admission, consume_native_traffic,
-    consume_native_worker_admission, record_native_launch_boot, record_native_recovery_launch_boot,
-    revalidate_native_recovery_traffic, revalidate_native_traffic, verify_native_serving_lease,
+    confirm_native_recovery_serving_continuity, confirm_native_serving_continuity,
+    consume_native_recovery_traffic, consume_native_recovery_worker_admission,
+    consume_native_traffic, consume_native_worker_admission, record_native_launch_boot,
+    record_native_recovery_launch_boot, revalidate_native_recovery_traffic,
+    revalidate_native_traffic, verify_native_recovery_serving_lease, verify_native_serving_lease,
 };
 use rustok_runtime::{
     InstanceLayout, ManagedUpdateServingAdmission, ManagedUpdateTrafficAdmission,
@@ -174,11 +175,14 @@ pub async fn run_managed_update() -> Result<()> {
     run_with_shutdown(true, Some(admission), Some(startup), lifetime).await
 }
 
-/// The Recovery pipe admits one worker decision and one independent local
-/// traffic decision. It never accepts Update frames or a serving lease.
+/// Recovery accepts only its own worker, temporary traffic and renewable
+/// serving frames. The original diagnostic hold can be superseded only by
+/// an exact live owner acknowledgement, never by an Update frame.
 pub async fn run_managed_recovery() -> Result<()> {
     let (request, incoming) = tokio::sync::oneshot::channel();
     let (traffic_request, incoming_traffic) = tokio::sync::oneshot::channel();
+    let (serving_request, incoming_serving) = tokio::sync::oneshot::channel();
+    let (adopted, adoption) = tokio::sync::oneshot::channel();
     let (finished, ended) = tokio::sync::oneshot::channel();
     let (permit, admission) = tokio::sync::watch::channel(CoreAdmission::Waiting);
     let pipe_permit = permit.clone();
@@ -197,6 +201,12 @@ pub async fn run_managed_recovery() -> Result<()> {
                     return Ok(());
                 };
                 if traffic_request.send(frame).is_err() {
+                    return Ok(());
+                }
+                let Some(frame) = ManagedUpdateServingAdmission::read_recovery(&mut input)? else {
+                    return Ok(());
+                };
+                if serving_request.send(frame).is_err() {
                     return Ok(());
                 }
                 read_managed_shutdown(input)
@@ -239,6 +249,17 @@ pub async fn run_managed_recovery() -> Result<()> {
             biased;
             result = &mut shutdown => result,
             _ = sleep_until(deadline) => Ok(()),
+            accepted = adoption => {
+                if accepted.is_ok() {
+                    shutdown.await
+                } else {
+                    tokio::select! {
+                        biased;
+                        result = &mut shutdown => result,
+                        _ = sleep_until(deadline) => Ok(()),
+                    }
+                }
+            },
         };
         permit.send_replace(CoreAdmission::Closed);
         result
@@ -278,23 +299,32 @@ pub async fn run_managed_recovery() -> Result<()> {
         launch_expires_at,
     };
     // The shared host enforces loopback, the admitted database and no
-    // migrations. No path here accepts or renews a serving or ingress lease.
+    // migrations. The Recovery-only serving acknowledgement replaces the
+    // diagnostic hold with its independently validated lease monitor.
     let active = async {
         let traffic = async {
             match incoming_traffic.await {
                 Ok(decision) => {
                     verified
-                        .serve_recovery_local_traffic(decision, &frame, &permit)
+                        .serve_local_traffic_for(
+                            decision,
+                            &frame,
+                            incoming_serving,
+                            &permit,
+                            true,
+                            Some(adopted),
+                        )
                         .await
                 }
-                Err(_) => Ok(()),
+                Err(_) => Ok(false),
             }
         };
         let result = tokio::select! {
             biased;
             result = &mut lifetime => result,
             result = traffic => match result {
-                Ok(()) => lifetime.await,
+                Ok(true) => Ok(()),
+                Ok(false) => lifetime.await,
                 Err(error) => Err(error),
             },
         };
@@ -399,11 +429,25 @@ impl VerifiedBoot {
         &self,
         decision: ManagedUpdateTrafficAdmission,
         workers: &ManagedUpdateWorkerAdmission,
-        mut incoming_serving: tokio::sync::oneshot::Receiver<ManagedUpdateServingAdmission>,
+        incoming_serving: tokio::sync::oneshot::Receiver<ManagedUpdateServingAdmission>,
         permit: &tokio::sync::watch::Sender<CoreAdmission>,
     ) -> Result<()> {
+        self.serve_local_traffic_for(decision, workers, incoming_serving, permit, false, None)
+            .await
+            .map(|_| ())
+    }
+
+    async fn serve_local_traffic_for(
+        &self,
+        decision: ManagedUpdateTrafficAdmission,
+        workers: &ManagedUpdateWorkerAdmission,
+        mut incoming_serving: tokio::sync::oneshot::Receiver<ManagedUpdateServingAdmission>,
+        permit: &tokio::sync::watch::Sender<CoreAdmission>,
+        recovery: bool,
+        adopted: Option<tokio::sync::oneshot::Sender<()>>,
+    ) -> Result<bool> {
         let (command, window, deadline) = self
-            .open_local_traffic(decision, workers, permit, false)
+            .open_local_traffic(decision, workers, permit, recovery)
             .await?;
         loop {
             tokio::select! {
@@ -412,49 +456,28 @@ impl VerifiedBoot {
                 serving = &mut incoming_serving => {
                     if let Ok(serving) = serving
                         && let Some((lease, serving_deadline)) =
-                            self.try_serving_handoff(serving, &command, deadline, permit).await?
+                            self.try_serving_handoff(serving, &command, deadline, permit, recovery).await?
                     {
-                        self.monitor_serving_lease(&command, lease, serving_deadline, permit).await;
+                        if let Some(adopted) = adopted {
+                            adopted.send(()).map_err(|_| Error::Message("Recovery hold already ended".into()))?;
+                        }
+                        self.monitor_serving_lease(&command, lease, serving_deadline, permit, recovery).await;
+                        Self::close_local_traffic(permit);
+                        return Ok(true);
                     }
                     break;
                 }
                 _ = sleep(Duration::from_millis(250)) => {}
             }
             if !self
-                .local_traffic_is_current(&command, window, deadline, false)
+                .local_traffic_is_current(&command, window, deadline, recovery)
                 .await
             {
                 break;
             }
         }
         Self::close_local_traffic(permit);
-        Ok(())
-    }
-
-    async fn serve_recovery_local_traffic(
-        &self,
-        decision: ManagedUpdateTrafficAdmission,
-        workers: &ManagedUpdateWorkerAdmission,
-        permit: &tokio::sync::watch::Sender<CoreAdmission>,
-    ) -> Result<()> {
-        let (command, window, deadline) = self
-            .open_local_traffic(decision, workers, permit, true)
-            .await?;
-        loop {
-            tokio::select! {
-                biased;
-                _ = sleep_until(deadline) => break,
-                _ = sleep(Duration::from_millis(250)) => {}
-            }
-            if !self
-                .local_traffic_is_current(&command, window, deadline, true)
-                .await
-            {
-                break;
-            }
-        }
-        Self::close_local_traffic(permit);
-        Ok(())
+        Ok(false)
     }
 
     async fn local_traffic_is_current(
@@ -495,6 +518,7 @@ impl VerifiedBoot {
         traffic: &ModuleStaticNativeTrafficCommand,
         current_deadline: Instant,
         permit: &tokio::sync::watch::Sender<CoreAdmission>,
+        recovery: bool,
     ) -> Result<Option<(ModuleStaticNativeServingLease, Instant)>> {
         if frame.launch_dispatch != self.receipt.dispatch_key
             || frame.process_id != self.receipt.process_id
@@ -504,7 +528,7 @@ impl VerifiedBoot {
             return Ok(None);
         }
         let Some((lease, deadline)) = self
-            .current_serving_window(traffic, frame.lease_key, current_deadline, true)
+            .current_serving_window(traffic, frame.lease_key, current_deadline, true, recovery)
             .await
         else {
             return Ok(None);
@@ -516,7 +540,12 @@ impl VerifiedBoot {
         }
         {
             let mut pipe = std::io::stdout().lock();
-            pipe.write_all(&frame.encode()?)?;
+            let reply = if recovery {
+                frame.encode_recovery()?
+            } else {
+                frame.encode()?
+            };
+            pipe.write_all(&reply)?;
             pipe.flush()?;
         }
         Ok(Some((lease, deadline)))
@@ -528,6 +557,7 @@ impl VerifiedBoot {
         lease_key: Uuid,
         hard_limit: Instant,
         confirm_continuity: bool,
+        recovery: bool,
     ) -> Option<(ModuleStaticNativeServingLease, Instant)> {
         let entered = Instant::now();
         if entered >= hard_limit {
@@ -540,7 +570,17 @@ impl VerifiedBoot {
                 if target != self.launch.payload.target {
                     return None;
                 }
-                if confirm_continuity {
+                if recovery && confirm_continuity {
+                    confirm_native_recovery_serving_continuity(&self.db, traffic, lease_key).await
+                } else if recovery {
+                    verify_native_recovery_serving_lease(
+                        &self.db,
+                        &self.receipt,
+                        traffic.loopback_port,
+                        lease_key,
+                    )
+                    .await
+                } else if confirm_continuity {
                     confirm_native_serving_continuity(&self.db, traffic, lease_key).await
                 } else {
                     verify_native_serving_lease(
@@ -572,6 +612,7 @@ impl VerifiedBoot {
         mut lease: ModuleStaticNativeServingLease,
         mut deadline: Instant,
         permit: &tokio::sync::watch::Sender<CoreAdmission>,
+        recovery: bool,
     ) {
         loop {
             tokio::select! {
@@ -580,7 +621,7 @@ impl VerifiedBoot {
                 _ = sleep(Duration::from_millis(200)) => {}
             }
             let Some((current, proposed)) = self
-                .current_serving_window(traffic, lease.lease_key, deadline, false)
+                .current_serving_window(traffic, lease.lease_key, deadline, false, recovery)
                 .await
             else {
                 break;

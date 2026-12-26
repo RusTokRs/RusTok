@@ -990,7 +990,7 @@ mod tests {
     #[test]
     fn candidate_scope_does_not_create_states_or_guess_aliased_authority() {
         let missing = unique_prefix("candidate-missing");
-        assert!(candidate_generation_scopes(&[missing.clone()]).is_err());
+        assert!(candidate_generation_scopes(std::slice::from_ref(&missing)).is_err());
         assert!(!backend_generations().lock().unwrap().contains_key(&missing));
 
         let unique = unique_prefix("candidate-unique");

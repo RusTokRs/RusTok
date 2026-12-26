@@ -51,6 +51,8 @@ pub fn CacheAdmin() -> impl IntoView {
             (generation, ready, result)
         },
     );
+    let deployment_title = labels.deployment_title.clone();
+    let health_title = labels.health_title.clone();
     let deployment_labels = Arc::clone(&labels);
     let health_labels = Arc::clone(&labels);
 
@@ -62,7 +64,7 @@ pub fn CacheAdmin() -> impl IntoView {
             </header>
             <div class="grid gap-4 md:grid-cols-2">
                 <Card>
-                    <CardHeader><CardTitle>{labels.deployment_title.clone()}</CardTitle></CardHeader>
+                    <CardHeader><CardTitle>{deployment_title.clone()}</CardTitle></CardHeader>
                     <CardContent>
                         {move || {
                             let scope = deployment_auth.client_scope();
@@ -89,7 +91,7 @@ pub fn CacheAdmin() -> impl IntoView {
                     </CardContent>
                 </Card>
                 <Card>
-                    <CardHeader><CardTitle>{labels.health_title.clone()}</CardTitle></CardHeader>
+                    <CardHeader><CardTitle>{health_title.clone()}</CardTitle></CardHeader>
                     <CardContent>
                         {move || {
                             let scope = auth.client_scope();

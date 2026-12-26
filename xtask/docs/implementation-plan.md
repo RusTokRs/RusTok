@@ -870,6 +870,36 @@ module disable/restore. Scoped TypeScript 7.0.2 check and the launcher
 tests (2/2) passed. This was not a general Next suite, full hydrated
 Leptos browser, or deployed remote TLS acceptance.
 
+**Embedded hydrated FBA Admin browser increment.** Add the dedicated
+`hydrated-fba-admin` live launcher profile, limited to Core, Content and
+one generated wired FBA admin owner. It stages the actual hydration bundle,
+requires the original SSR login and protected record DOM to survive after
+Auth, policy and owner-read comparison, and drives only the generated native
+server-function writes. Drop both genuine committed replies of create,
+title and publication, then require explicit same-tab journal recovery across
+new documents and real same-actor reauthentication. Check exact UUID/payload
+replay, no scriptless or owner GraphQL browser fallback, current actor,
+tenant and module admission, historical publication replay after withdrawal,
+four completed owner receipts and two durable refresh facts. The debug
+embedded provider case is distinct from separate deployed TLS or release
+asset qualification. Runtime evidence is recorded separately after execution. The host's fixed
+Admin UI packages and schema features (including Product schema) remain
+compiled even when their owners are absent from the selected runtime
+composition; this is not the isolated RecordPort consumer graph.
+
+**Hydrated FBA harness preparation, 2026-12-26.** The two canonical
+scaffold previews agree; generated architecture and publish metadata pass.
+With the selected manifest the actual hydration WASM library compiled,
+including the generated FBA Admin package, and the exact-lockfile
+wasm-bindgen 0.2.130 staged the JS/WASM assets. The host graph was unchanged
+for the WASM rebuild on main `298648d6`; the later `5de08c03` sync changes
+documentation only. Strict TypeScript 7.0.2 passes and the isolated
+Playwright collection contains one case. The six focused Python launcher
+tests pass. PostgreSQL 18.7 with psql executed the receipt/fact witness
+against a disposable synthetic witness table and rejected a deliberately
+duplicated fact; that does not claim real owner or browser evidence.
+The actual selected server/browser case is still separate runtime evidence.
+
 **Selected remote FBA projection transport increment.** Generate an
 external selected Distribution profile with the actual gRPC owner
 entrypoint and two separately provisioned PostgreSQL databases. The

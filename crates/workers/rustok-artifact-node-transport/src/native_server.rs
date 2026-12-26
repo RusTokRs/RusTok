@@ -316,6 +316,64 @@ impl<P: ModuleStaticDistributionAgentPort, A: ModuleArtifactNodeAgentAuthenticat
         }))
     }
 
+    async fn read_serving_for(
+        &self,
+        request: Request<ReadSuccessorServingRequest>,
+        recovery: bool,
+    ) -> Result<Response<SuccessorServingResponse>, Status> {
+        let principal = self.authenticate(&request)?;
+        let request = request.into_inner();
+        validate_protocol_revision(request.protocol_revision)?;
+        require_serving_executor(&principal)?;
+        let _permit = self.admission.acquire().await?;
+        let command = ModuleStaticNativeServingReadCommand {
+            rollout_id: serving_uuid(&request.rollout_id)?,
+            lease_key: serving_uuid(&request.lease_key)?,
+            node_id: principal.node_id,
+            executor_id: principal.actor_id,
+        };
+        let lease = if recovery {
+            self.port.read_native_recovery_serving(command).await
+        } else {
+            self.port.read_native_serving(command).await
+        }
+        .map_err(native_owner_status)?;
+        encode_serving_lease(lease)
+    }
+
+    async fn renew_serving_for(
+        &self,
+        request: Request<RenewSuccessorServingRequest>,
+        recovery: bool,
+    ) -> Result<Response<SuccessorServingResponse>, Status> {
+        let principal = self.authenticate(&request)?;
+        let request = request.into_inner();
+        validate_protocol_revision(request.protocol_revision)?;
+        require_serving_executor(&principal)?;
+        if request.expected_generation == 0 || request.observation_json.len() > 4096 {
+            return Err(Status::invalid_argument(
+                "invalid serving generation or observation length",
+            ));
+        }
+        let observation = serde_json::from_slice(&request.observation_json)
+            .map_err(|_| Status::invalid_argument("invalid native serving observation"))?;
+        let _permit = self.admission.acquire().await?;
+        let command = ModuleStaticNativeServingRenewCommand {
+            lease_key: serving_uuid(&request.lease_key)?,
+            expected_generation: request.expected_generation,
+            observation,
+            node_id: principal.node_id,
+            executor_id: principal.actor_id,
+        };
+        let lease = if recovery {
+            self.port.renew_native_recovery_serving(command).await
+        } else {
+            self.port.renew_native_serving(command).await
+        }
+        .map_err(native_owner_status)?;
+        encode_serving_lease(lease)
+    }
+
     async fn claim_native_launch_for(
         &self,
         request: Request<ClaimSuccessorLaunchRequest>,
@@ -478,52 +536,28 @@ where
         &self,
         request: Request<ReadSuccessorServingRequest>,
     ) -> Result<Response<SuccessorServingResponse>, Status> {
-        let principal = self.authenticate(&request)?;
-        let request = request.into_inner();
-        validate_protocol_revision(request.protocol_revision)?;
-        require_serving_executor(&principal)?;
-        let _permit = self.admission.acquire().await?;
-        let lease = self
-            .port
-            .read_native_serving(ModuleStaticNativeServingReadCommand {
-                rollout_id: serving_uuid(&request.rollout_id)?,
-                lease_key: serving_uuid(&request.lease_key)?,
-                node_id: principal.node_id,
-                executor_id: principal.actor_id,
-            })
-            .await
-            .map_err(native_owner_status)?;
-        encode_serving_lease(lease)
+        self.read_serving_for(request, false).await
     }
 
     async fn renew_successor_serving(
         &self,
         request: Request<RenewSuccessorServingRequest>,
     ) -> Result<Response<SuccessorServingResponse>, Status> {
-        let principal = self.authenticate(&request)?;
-        let request = request.into_inner();
-        validate_protocol_revision(request.protocol_revision)?;
-        require_serving_executor(&principal)?;
-        if request.expected_generation == 0 || request.observation_json.len() > 4096 {
-            return Err(Status::invalid_argument(
-                "invalid serving generation or observation length",
-            ));
-        }
-        let observation = serde_json::from_slice(&request.observation_json)
-            .map_err(|_| Status::invalid_argument("invalid native serving observation"))?;
-        let _permit = self.admission.acquire().await?;
-        let lease = self
-            .port
-            .renew_native_serving(ModuleStaticNativeServingRenewCommand {
-                lease_key: serving_uuid(&request.lease_key)?,
-                expected_generation: request.expected_generation,
-                observation,
-                node_id: principal.node_id,
-                executor_id: principal.actor_id,
-            })
-            .await
-            .map_err(native_owner_status)?;
-        encode_serving_lease(lease)
+        self.renew_serving_for(request, false).await
+    }
+
+    async fn read_recovery_serving(
+        &self,
+        request: Request<ReadSuccessorServingRequest>,
+    ) -> Result<Response<SuccessorServingResponse>, Status> {
+        self.read_serving_for(request, true).await
+    }
+
+    async fn renew_recovery_serving(
+        &self,
+        request: Request<RenewSuccessorServingRequest>,
+    ) -> Result<Response<SuccessorServingResponse>, Status> {
+        self.renew_serving_for(request, true).await
     }
 
     async fn claim_predecessor_drain(

@@ -1932,9 +1932,10 @@ backend preflight.
   diagnostic hold; an exact boot receipt must arrive while live.
   Update narrows to the temporary traffic and ingress budgets, and can
   extend only with exact Q acknowledgement in the incumbent window or
-  next-generation owner renewal. Recovery does not adopt serving and
-  retains diagnostic-only operation until its original hold after temporary
-  traffic/ingress closes. Uncertain multi-byte frames or cancelled host
+  next-generation owner renewal. Recovery retains diagnostic-only operation
+  until its original hold after temporary traffic/ingress closes unless
+  an explicitly configured, independently approved Recovery lease is
+  acknowledged by the exact retained host using the distinct Y frame. Uncertain multi-byte frames or cancelled host
   replies withdraw the writer instead of retrying. Owner loss or expiry
   preserves the fence even after ordinary exit. Actual stock writer closure
   independently starts the finite 15-second graceful-shutdown timer.
@@ -2151,8 +2152,20 @@ backend preflight.
   incumbent, advances the observed rollout/assignment and writes Recovery
   convergence events. Post-activation validation binds immutable serving
   authority and the exact live PostgreSQL journal. This owner implementation
-  is not yet mounted through the Recovery CLI, mTLS, host control frame or
-  renewable agent supervisor, so durable physical cutover remains open.
+  is mounted behind separate signed Recovery serving/activation CLI commands,
+  execution-only mTLS read/renew RPCs, an exact Recovery-only private `Y`
+  frame, and an opt-in renewable same-process agent bridge. The temporary
+  mode remains the default; a read-only cutover preflight is not authority.
+  The local compatible Core rehearsal passed normal sustained Recovery,
+  controller loss after activation and temporary-only Recovery using
+  independently linked same-source Core server images, the exact 13-module
+  CLI composition, actual mTLS controller/agent and PostgreSQL 17.12.
+  Recovery reselected the retained release and served persisted reads/writes
+  on the same PID/port past temporary expiry, preserving the journal.
+  On controller loss ingress withdrew before lease expiry and the local
+  fence remained; without the serving handoff the old temporary mode
+  still expires without a release transition. Production deployment and
+  different-inventory recovery remain open.
   The 2026-12-26 compatible Core rehearsal independently linked the
   predecessor at `3ce867fb48` and successor at `5041c7c835` (13 exact
   modules, different executable digests) and exercised real PostgreSQL

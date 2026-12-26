@@ -451,10 +451,10 @@ and makes injected clock/ID/event-writer infrastructure request-dependent.
   the observed rollout and assignment, and emits Recovery convergence
   with the immutable authority and migration journal continuity proof.
   Recovery and Update read, renew, handoff and activation paths are
-  non-interchangeable. These are trusted owner/host ports only: the
-  stock Recovery CLI, mTLS RPCs, host control frame and agent renewable
-  supervisor are not yet composed for sustained Recovery and must not
-  treat read-only cutover preflight as activation authority.
+  non-interchangeable. The stock Recovery CLI, execution mTLS RPCs and
+  private host frame consume these owner/host ports through an explicitly
+  configured renewable agent bridge. Read-only cutover preflight cannot
+  authorize the lease or activation.
 - `SeaOrmModuleTransitionService` (via `ModuleControlPlane::transitions()`)
   owns durable transition checkpoints and the governed artifact transition:
   `start_governed_automatic_artifact_transition` accepts a

@@ -368,6 +368,22 @@ impl RetainedPredecessorProbe {
         }
     }
 
+    /// Verify data on the actual retained managed PID after Recovery
+    /// activation, without starting a second ordinary host.
+    pub(super) async fn verify_active_recovery(
+        &self,
+        db: &DatabaseConnection,
+        fixture: &SuccessorBootFixture,
+        port: u16,
+    ) {
+        assert_eq!(migration_journal(db).await, self.journal);
+        verify_account(fixture, port).await;
+        login_and_read(port, &self.successor_account).await;
+        let recovered = register(port, "Created on the managed Recovery").await;
+        login_and_read(port, &recovered).await;
+        assert_eq!(migration_journal(db).await, self.journal);
+    }
+
     pub(super) async fn verify_after_shutdown(
         self,
         db: &DatabaseConnection,
