@@ -1303,6 +1303,7 @@ async fn older_archive_forward_migrates_on_newer_composition() {
         failing.apply_next().await,
         Err(ExecutionError::Migration { .. })
     ));
+    assert!(failing.observe_standard_scope_completion().await.is_err());
     failing.close().await.unwrap();
     assert_eq!(
         sql(
@@ -1330,11 +1331,77 @@ async fn older_archive_forward_migrates_on_newer_composition() {
             .collect::<Vec<_>>(),
         [BACKFILL]
     );
+    assert!(
+        scoped_runner
+            .observe_standard_scope_completion()
+            .await
+            .is_err()
+    );
     assert_eq!(
         scoped_runner.apply_next().await.unwrap().as_deref(),
         Some(BACKFILL)
     );
     assert!(scoped_runner.apply_next().await.unwrap().is_none());
+    let completion = scoped_runner
+        .observe_standard_scope_completion()
+        .await
+        .unwrap();
+    completion.validate_integrity().unwrap();
+    assert_eq!(completion.payload.operation_id, permit.payload.operation_id);
+    assert_eq!(
+        completion.payload.reviewed_request_sha256,
+        scope_candidate.acknowledgement_sha256
+    );
+    assert_eq!(
+        completion.payload.signed_authorization_sha256,
+        rustok_api::manifest_hash::hash_manifest(&permit).unwrap()
+    );
+    assert_eq!(
+        completion.payload.captured_journal_sha256,
+        captured.migration_journal.entries_sha256
+    );
+    assert_eq!(
+        completion.payload.completed_data_steps,
+        [EARLY_EXTRA, BACKFILL]
+    );
+    assert_eq!(
+        completion.payload.deferred_target_binding.as_deref(),
+        Some(SCOPE_TARGET)
+    );
+    assert_eq!(completion.payload.terminal_journal.len(), 4);
+    assert!(
+        !completion.payload.serving_authorized
+            && !completion.payload.storage_verified
+            && !completion.payload.active_schema_verified
+    );
+    let receipt_file = scope_dir.join("scope-completion.json");
+    completion.write_new(&receipt_file).unwrap();
+    let initial_receipt_bytes = fs::read(&receipt_file).unwrap();
+    assert!(completion.write_new(&receipt_file).is_err());
+    assert_eq!(fs::read(&receipt_file).unwrap(), initial_receipt_bytes);
+    let read_back = rustok_migrations::execution::StandardScopeCompletionReceipt::read(
+        initial_receipt_bytes.as_slice(),
+    )
+    .unwrap();
+    assert_eq!(read_back, completion);
+    let mut tampered_completion = completion.clone();
+    tampered_completion.payload.serving_authorized = true;
+    tampered_completion.receipt_sha256 =
+        rustok_api::manifest_hash::hash_manifest(&tampered_completion.payload).unwrap();
+    assert!(tampered_completion.validate_integrity().is_err());
+    let mut changed_history = completion.clone();
+    changed_history
+        .payload
+        .terminal_journal
+        .iter_mut()
+        .find(|row| row.version == BASE)
+        .unwrap()
+        .applied_at += 1;
+    changed_history.payload.terminal_journal_sha256 =
+        digest(&serde_json::to_vec(&changed_history.payload.terminal_journal).unwrap());
+    changed_history.receipt_sha256 =
+        rustok_api::manifest_hash::hash_manifest(&changed_history.payload).unwrap();
+    assert!(changed_history.validate_integrity().is_err());
     scoped_runner.close().await.unwrap();
     let mut replay_scope = StepRunner::connect_authorized_standard_scope(
         &scope_url,
@@ -1347,6 +1414,13 @@ async fn older_archive_forward_migrates_on_newer_composition() {
     .await
     .unwrap();
     assert!(replay_scope.apply_next().await.unwrap().is_none());
+    assert_eq!(
+        replay_scope
+            .observe_standard_scope_completion()
+            .await
+            .unwrap(),
+        completion
+    );
     replay_scope.close().await.unwrap();
     let scope_history: rustok_backup_archive::MigrationJournal = serde_json::from_str(&success(
         invoke(
@@ -1359,6 +1433,10 @@ async fn older_archive_forward_migrates_on_newer_composition() {
     ))
     .unwrap();
     assert_eq!(scope_history.entries.len(), 4);
+    assert_eq!(
+        scope_history.entries_sha256,
+        completion.payload.terminal_journal_sha256
+    );
     for row in &captured.migration_journal.entries {
         assert!(scope_history.entries.contains(row));
     }
@@ -2145,6 +2223,8 @@ async fn older_archive_forward_migrates_on_newer_composition() {
         "standard_scope_candidate_refuses_deferred_prerequisite_and_wrong_request",
         "signed_scope_execution_refuses_untrusted_stale_or_different_authority",
         "signed_scope_execution_commits_only_data_steps_resumes_and_preserves_history",
+        "signed_scope_terminal_receipt_exact_and_no_clobber",
+        "signed_scope_partial_or_tampered_completion_refused",
     ] {
         evidence[key] = json!(true);
     }

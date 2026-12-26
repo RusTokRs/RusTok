@@ -186,7 +186,8 @@ jobs:
                       "standard_scope_candidate_preserves_history_without_executing_marker",
                       "standard_scope_candidate_refuses_deferred_prerequisite_and_wrong_request",
                       "signed_scope_execution_refuses_untrusted_stale_or_different_authority",
-                      "signed_scope_execution_commits_only_data_steps_resumes_and_preserves_history"):
+                      "signed_scope_execution_commits_only_data_steps_resumes_and_preserves_history",
+                      "signed_scope_terminal_receipt_exact_and_no_clobber", "signed_scope_partial_or_tampered_completion_refused"):
               assert result[key] is True
           result["revision"] = os.environ["GITHUB_SHA"]
           (temp / "backup-forward-evidence.json").write_text(json.dumps(result, indent=2) + "\n")
@@ -240,8 +241,13 @@ jobs:
           if DATABASE_URL=fixture-unusable target/debug/rustok-migrate restore-phase --schema standard --isolated-target --acknowledge "$(cat "$RUNNER_TEMP/stock-scope-ack")" "$RUNNER_TEMP/stock-scope-request.json" > "$RUNNER_TEMP/stock-scope-refusal.log" 2>&1; then exit 1; fi
           grep -Fq 'explicit rebinding is required' "$RUNNER_TEMP/stock-scope-refusal.log"
           unset RUSTOK_RESTORE_AUTHORITY_PUBLIC_KEY
-          if DATABASE_URL=fixture-unusable target/debug/rustok-migrate restore-standard-scope --isolated-target --acknowledge "$(cat "$RUNNER_TEMP/stock-scope-ack")" --authorization "$RUNNER_TEMP/nonexistent-permit.json" "$RUNNER_TEMP/stock-scope-request.json" > "$RUNNER_TEMP/stock-permit-refusal.log" 2>&1; then exit 1; fi
+          if DATABASE_URL=fixture-unusable target/debug/rustok-migrate restore-standard-scope --isolated-target --acknowledge "$(cat "$RUNNER_TEMP/stock-scope-ack")" --authorization "$RUNNER_TEMP/nonexistent-permit.json" --completion "$RUNNER_TEMP/stock-scope-completion.json" "$RUNNER_TEMP/stock-scope-request.json" > "$RUNNER_TEMP/stock-permit-refusal.log" 2>&1; then exit 1; fi
           grep -Fq 'independent RUSTOK_RESTORE_AUTHORITY_PUBLIC_KEY is required' "$RUNNER_TEMP/stock-permit-refusal.log"
+          printf 'do not overwrite' > "$RUNNER_TEMP/stock-scope-completion.json"
+          if RUSTOK_RESTORE_AUTHORITY_PUBLIC_KEY=fixture-key DATABASE_URL=fixture-unusable target/debug/rustok-migrate restore-standard-scope --isolated-target --acknowledge "$(cat "$RUNNER_TEMP/stock-scope-ack")" --authorization "$RUNNER_TEMP/nonexistent-permit.json" --completion "$RUNNER_TEMP/stock-scope-completion.json" "$RUNNER_TEMP/stock-scope-request.json" > "$RUNNER_TEMP/stock-completion-refusal.log" 2>&1; then exit 1; fi
+          grep -Fq 'scope completion destination already exists' "$RUNNER_TEMP/stock-completion-refusal.log"
+          test "$(cat "$RUNNER_TEMP/stock-scope-completion.json")" = 'do not overwrite'
+
 
       - name: Check affected package formatting
         if: always()
@@ -251,6 +257,7 @@ jobs:
             crates/utils/rustok-migrations/src/execution.rs \
             crates/utils/rustok-migrations/src/execution/recovery.rs \
             crates/utils/rustok-migrations/src/execution/scope_authorization.rs \
+            crates/utils/rustok-migrations/src/execution/scope_completion.rs \
             crates/utils/rustok-migrations/src/bin/rustok_migrate.rs
       - name: Retain redacted fixture evidence only
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

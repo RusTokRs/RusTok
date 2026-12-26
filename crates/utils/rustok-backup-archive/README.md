@@ -640,8 +640,17 @@ The changed-scope candidate can now be submitted through the separate
 provisioned trusted key. See the
 [migration owner contract](../rustok-migrations/README.md#signed-isolated-standard-scope-execution).
 The archive utility neither issues the authorization nor supplies the key.
-The issuer/admission and serving workflow remains open; targeted genuine
-PostgreSQL signed fixture execution is pending CI.
+The issuer/admission and serving workflow remains open.
+[Run 51989425801](https://github.com/RusTokRs/RusTok/actions/runs/51989425801)
+on `d6b8901c` passed fifteen exact unit invocations, both physical fixtures,
+stock Core CLI checks and formatting. The real signed isolated fixture
+committed two domain steps, rolled back a deliberately failed step,
+resumed and replayed, preserved original history and never ran the
+new binding marker. Stale/foreign/modified authorizations failed.
+[Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51989425801/artifacts/17927718999).
+The executor now requires a new private completion receipt path and
+observes the actual terminal journal under the same lock before writing
+a no-clobber document. Targeted terminal receipt evidence is pending.
 
 ## Stage an archive for restore without touching the installation
 

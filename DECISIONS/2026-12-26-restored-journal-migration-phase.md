@@ -225,8 +225,12 @@ An expired permit cannot start more DDL; reconnection with fresh valid
 authority for the exact same reviewed request reconciles the committed
 prefix. The same locked StepRunner executes only the domain data steps,
 retains the historical marker and never writes the new marker. The ordinary
-runner still refuses changed binding. The terminal result remains isolated
-journal evidence; independent issuer integration, durable authenticated
+runner still refuses changed binding. The terminal result is a private, create-only scope completion receipt
+from the exact locked observed journal, binding the operation, signed
+permit digest, archive/request/inventory/release, physical database,
+original and terminal journal digests and rows, retained/deferred binding
+and completed data identities. It is an unsigned diagnostic evidence
+document, never a serving receipt. Independent issuer integration, durable authenticated
 operation receipts, actual data-contract evidence, endpoint fences and
 serving/cutover admission remain open.
 

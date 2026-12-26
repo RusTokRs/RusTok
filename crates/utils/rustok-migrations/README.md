@@ -555,7 +555,7 @@ references independently.
 RUSTOK_RESTORE_AUTHORITY_PUBLIC_KEY=<trusted-key-base64> \
   DATABASE_URL=<isolated-target-url> rustok-migrate restore-standard-scope \
   --isolated-target --acknowledge <request-sha256> \
-  --authorization <signed-permit.json> scope-review.json
+  --authorization <signed-permit.json> --completion <new-private-receipt.json> scope-review.json
 ```
 
 The target uses the same linked inventory, non-reconnecting writer lock,
@@ -566,8 +566,35 @@ a committed step from the valid window is reconciled before further
 work. Renew a valid permit for the identical request to resume. No
 ordinary installation, worker, traffic or serving path changes.
 The standalone ordinary `restore-phase` command still refuses a
-changed Standard scope. Genuine signed isolated fixture evidence is
-pending CI; production issuance and serving admission are not implemented.
+changed Standard scope. [Run 51989425801](https://github.com/RusTokRs/RusTok/actions/runs/51989425801)
+on `d6b8901c` passed fifteen targeted unit invocations, both physical
+fixtures, stock Core CLI checks and formatting. The real signed synthetic
+scope change committed only two domain steps, rolled back a deliberately
+failed step, resumed/no-op replayed and kept the captured rows/timestamps.
+Invalid/foreign/stale signatures and missing trust key refused. Production
+issuance and serving admission are not implemented.
+
+### Scope completion evidence
+
+The signed scope executor now records a typed, digest-bound receipt
+`rustok.backup.standard_scope_completion.v1` from the actual terminal
+journal on its same locked connection. It includes the signed permit
+digest, operation/actor, exact archive/request/inventory/release receipt,
+database name/cluster/OID, original journal digest, retained/deferred
+bindings, exclusions, completed data identities, and exact terminal
+journal rows with timestamps and matching digest. No receipt is produced
+for partial or interrupted execution. Exact replay with the same permit
+and journal produces identical evidence. The CLI requires a new private
+path, publishes via synced no-clobber file creation, and never overwrites
+a prior receipt. If publication fails after committed migrations, retain
+the existing target and replay the identical reviewed request with valid
+authority and a new path.
+
+The receipt is not signed, current or serving admission; the recipient
+must reverify the signed permit and current owner/schema/Storage/effects.
+The receipt's digest detects accidental changes; recomputing a hash is not
+a signature. Active schema, Storage and serving are always false.
+Targeted terminal journal, refusal and no-clobber evidence is pending CI.
 
 ### Verification evidence
 

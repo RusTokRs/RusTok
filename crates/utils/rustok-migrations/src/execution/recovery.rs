@@ -565,6 +565,14 @@ pub(super) async fn observed_progress(
     pending: &[Step],
 ) -> Result<usize> {
     let rows = rustok_core::migrations::observe_postgres_migration_journal(database).await?;
+    validate_observed_progress(&rows, captured, pending)
+}
+
+pub(super) fn validate_observed_progress(
+    rows: &[(String, i64)],
+    captured: &[CapturedMigration],
+    pending: &[Step],
+) -> Result<usize> {
     let actual: BTreeMap<_, _> = rows
         .iter()
         .map(|(name, timestamp)| (name.as_str(), *timestamp))

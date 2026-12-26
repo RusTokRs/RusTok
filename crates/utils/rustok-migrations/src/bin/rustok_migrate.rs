@@ -20,7 +20,7 @@ use rustok_migrations::{
 use sea_orm_migration::sea_orm::Database;
 
 const PHASE_LIMIT: u64 = 1024 * 1024;
-const USAGE: &str = "usage: rustok-migrate <up [--phase <json-file> | --schema iggy]|status|review-standard-scope --acknowledge <sha256> <request.json>|restore-standard-scope --isolated-target --acknowledge <sha256> --authorization <permit.json> <request.json>|restore-phase --schema standard|iggy --isolated-target --acknowledge <sha256> <request.json>>";
+const USAGE: &str = "usage: rustok-migrate <up [--phase <json-file> | --schema iggy]|status|review-standard-scope --acknowledge <sha256> <request.json>|restore-standard-scope --isolated-target --acknowledge <sha256> --authorization <permit.json> --completion <receipt.json> <request.json>|restore-phase --schema standard|iggy --isolated-target --acknowledge <sha256> <request.json>>";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Command {
@@ -32,6 +32,7 @@ enum Command {
     ExecuteStandardScope {
         acknowledgement: String,
         authorization: PathBuf,
+        completion: PathBuf,
         path: PathBuf,
     },
     ReviewStandardScope {
@@ -95,11 +96,15 @@ fn parse_command(arguments: &[String]) -> Result<Command, Box<dyn Error + Send +
             acknowledgement,
             authorization_flag,
             authorization,
+            completion_flag,
+            completion,
             path,
         ] if command == "restore-standard-scope"
             && isolated == "--isolated-target"
             && ack_flag == "--acknowledge"
             && authorization_flag == "--authorization"
+            && completion_flag == "--completion"
+            && !completion.trim().is_empty()
             && !acknowledgement.trim().is_empty()
             && !authorization.trim().is_empty()
             && !path.trim().is_empty() =>
@@ -107,6 +112,7 @@ fn parse_command(arguments: &[String]) -> Result<Command, Box<dyn Error + Send +
             Ok(Command::ExecuteStandardScope {
                 acknowledgement: acknowledgement.clone(),
                 authorization: authorization.into(),
+                completion: completion.into(),
                 path: path.into(),
             })
         }
@@ -161,12 +167,28 @@ async fn run() -> Result<(), Box<dyn Error + Send + Sync>> {
     if let Command::ExecuteStandardScope {
         acknowledgement,
         authorization,
+        completion,
         path,
     } = &command
     {
         let trusted_key = env::var("RUSTOK_RESTORE_AUTHORITY_PUBLIC_KEY").map_err(|_| {
             invalid_input("independent RUSTOK_RESTORE_AUTHORITY_PUBLIC_KEY is required")
         })?;
+        // Check the intended new receipt destination before any DB mutation.
+        match std::fs::symlink_metadata(completion) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+            Ok(_) => {
+                return Err(invalid_input(
+                    "scope completion destination already exists; choose a new private path",
+                ));
+            }
+        }
+        let parent = completion
+            .parent()
+            .filter(|path| !path.as_os_str().is_empty())
+            .unwrap_or_else(|| std::path::Path::new("."));
+        tempfile::NamedTempFile::new_in(parent)?;
         let preview = RestoredPhasePreview::read(File::open(path)?)?;
         let permit = StandardScopeExecutionAuthorization::read(File::open(authorization)?)?;
         let inventory = InstallationSchema::Standard.inventory()?;
@@ -179,11 +201,7 @@ async fn run() -> Result<(), Box<dyn Error + Send + Sync>> {
             &trusted_key,
         )
         .await?;
-        return drive_runner(
-            runner,
-            "isolated Standard scope data migrations complete; serving not authorized",
-        )
-        .await;
+        return drive_scope_runner(runner, completion).await;
     }
     // The explicitly selected target's executable inventory is compared to
     // the acknowledged export before connecting to the restored database.
@@ -262,6 +280,34 @@ async fn run_up(
         },
     )
     .await
+}
+
+async fn drive_scope_runner(
+    mut runner: StepRunner,
+    completion: &std::path::Path,
+) -> Result<(), Box<dyn Error + Send + Sync>> {
+    let result: Result<(), Box<dyn Error + Send + Sync>> = async {
+        while let Some(name) = runner.apply_next().await? {
+            println!("{APPLIED_STEP_PREFIX}{name}");
+        }
+        let receipt = runner.observe_standard_scope_completion().await?;
+        receipt.write_new(completion)?;
+        Ok(())
+    }
+    .await;
+    let close = runner.close().await;
+    match (result, close) {
+        (Err(error), Err(cleanup)) => {
+            return Err(io::Error::other(format!("{error}; session cleanup: {cleanup}")).into());
+        }
+        (Err(error), _) => return Err(error),
+        (_, Err(error)) => return Err(error.into()),
+        (Ok(()), Ok(())) => {}
+    }
+    println!(
+        "isolated Standard scope data migrations complete; receipt saved; serving not authorized"
+    );
+    Ok(())
 }
 
 async fn drive_runner(

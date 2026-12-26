@@ -150,8 +150,16 @@ formatting and real stock CLI/exporter review without database access.
 [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51987664635/artifacts/17928260467).
 The dedicated signed Standard scope execution path now verifies the
 independently provisioned authority, exact request/evidence and bounded
-validity. Its real signed isolated execution, ordinary refusal and
-rollback/resume fixture are pending CI. Authenticated owner-aware execution
+validity. [Run 51989425801](https://github.com/RusTokRs/RusTok/actions/runs/51989425801)
+on `d6b8901c` passed fifteen exact unit invocations, both physical fixtures,
+stock CLI checks and formatting. Real signed synthetic isolated execution
+committed only data steps, refused untrusted/stale/modified authority,
+preserved exact history and resumed/no-op replayed.
+[Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51989425801/artifacts/17927718999).
+The terminal receipt now observes exact journal rows under the same lock,
+binds them to signed authorization and target, and publishes a new
+private file without overwriting. Terminal no-clobber and integrity
+evidence is pending CI. Authenticated owner-aware execution
 admission and partial serving are open.
 
 ## Main Documents

@@ -43,6 +43,10 @@ pub struct StandardScopeExecutionAuthorization {
 /// Not deserializable or constructible by an archive caller.
 pub(crate) struct VerifiedStandardScopeAuthorization {
     pub(super) expires_at: DateTime<Utc>,
+    pub(super) operation_id: Uuid,
+    pub(super) actor_id: Uuid,
+    pub(super) signed_authorization_sha256: String,
+    pub(super) target_release_receipt_digest: String,
 }
 
 fn denied(reason: &'static str) -> ExecutionError {
@@ -122,6 +126,10 @@ impl StandardScopeExecutionAuthorization {
             .map_err(|_| denied("scope execution signature was rejected"))?;
         Ok(VerifiedStandardScopeAuthorization {
             expires_at: payload.expires_at,
+            operation_id: payload.operation_id,
+            actor_id: payload.actor_id,
+            signed_authorization_sha256: rustok_api::manifest_hash::hash_manifest(self)?,
+            target_release_receipt_digest: payload.target_release_receipt_digest.clone(),
         })
     }
 }

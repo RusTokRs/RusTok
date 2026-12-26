@@ -627,9 +627,15 @@ structurally rather than through a broad text allowlist.
      A distinct signature-gated isolated execution command now requires
      exact request, signed target/source/schema evidence and current
      bounded authority, using the same locked runner without ordinary
-     marker changes. Real signed-execution fixture evidence is pending;
-     issuer integration, endpoint/data-owner contracts, durable operation
-     admission and serving remain separate.
+     marker changes. [Run 51989425801](https://github.com/RusTokRs/RusTok/actions/runs/51989425801)
+     on `d6b8901c` passed fifteen exact unit invocations, both physical
+     fixtures, stock CLI/exporter checks and formatting, including signed
+     synthetic isolated data DDL, failure/resume/no-op and wrong authority
+     refusal. The executor now emits a private no-clobber completion receipt
+     from the actual locked terminal journal, bound to exact permit,
+     request, physical target and retained/deferred scope. Receipt evidence
+     is pending CI; issuer integration, endpoint/data-owner contracts,
+     durable authenticated operation admission and serving remain separate.
      Verify empty
      and retained-data cases, preserve owner rows/objects/history and expose
      partial outcome; Core, active dependency, integrity and security failures

@@ -29,6 +29,8 @@ use sea_orm_migration::sea_orm::{DatabaseTransaction, TransactionError, Transact
 mod recovery;
 #[cfg(feature = "scope-execution")]
 mod scope_authorization;
+#[cfg(feature = "scope-execution")]
+mod scope_completion;
 pub use recovery::{
     CapturedMigration, DeclaredInstallationBinding, InstallationBindingTransition,
     RESTORED_DATABASE_OBSERVATION_SQL, RestoredDatabaseIdentity, RestoredExecutionPhase,
@@ -41,6 +43,10 @@ pub use recovery::{
 pub use scope_authorization::{
     STANDARD_SCOPE_EXECUTION_CONTRACT, StandardScopeExecutionAuthorization,
     StandardScopeExecutionPayload,
+};
+#[cfg(feature = "scope-execution")]
+pub use scope_completion::{
+    RestoredJournalRow, StandardScopeCompletionPayload, StandardScopeCompletionReceipt,
 };
 
 const MIGRATION_LOCK_KEY: &str = "hashtext('rustok-migrate'), 1";
@@ -328,6 +334,8 @@ enum JournalBoundary {
         identity: RestoredDatabaseIdentity,
         #[cfg(feature = "scope-execution")]
         scope_authorization: Option<scope_authorization::VerifiedStandardScopeAuthorization>,
+        #[cfg(feature = "scope-execution")]
+        completion_context: Option<scope_completion::CompletionContext>,
         captured: Vec<CapturedMigration>,
     },
 }
@@ -421,6 +429,8 @@ impl StepRunner {
                 identity: phase.database_identity,
                 #[cfg(feature = "scope-execution")]
                 scope_authorization: None,
+                #[cfg(feature = "scope-execution")]
+                completion_context: None,
                 captured: phase.captured,
             },
         )
@@ -458,6 +468,13 @@ impl StepRunner {
     ) -> Result<Self> {
         let reviewed = review_standard_scope_request(&inventory, &preview, acknowledgement)?;
         let authority = authorization.verify(&preview, trusted_key_base64)?;
+        let completion_context = scope_completion::CompletionContext {
+            reviewed_request_sha256: preview.acknowledgement_sha256.clone(),
+            archive_sha256: preview.request.archive_sha256.clone(),
+            target_inventory_sha256: preview.request.target_inventory_sha256.clone(),
+            review: reviewed.clone(),
+            excluded_modules: preview.request.phase.excluded_modules.clone(),
+        };
         let phase = preview.request.phase;
         let selected: HashSet<_> = reviewed
             .migration_plan
@@ -480,6 +497,7 @@ impl StepRunner {
                 database: phase.isolated_database,
                 identity: phase.database_identity,
                 scope_authorization: Some(authority),
+                completion_context: Some(completion_context),
                 captured: phase.captured,
             },
         )
@@ -556,6 +574,7 @@ impl StepRunner {
                     #[cfg(feature = "scope-execution")]
                     scope_authorization,
                     captured,
+                    ..
                 } => {
                     recovery::check_database(&database, expected, identity).await?;
                     #[cfg(feature = "scope-execution")]
@@ -663,6 +682,49 @@ impl StepRunner {
                 Ok(())
             }
         }
+    }
+
+    /// Observe and seal terminal journal evidence on the exact same locked
+    /// connection. A partial/failed runner or any non-scope runner refuses.
+    #[cfg(feature = "scope-execution")]
+    pub async fn observe_standard_scope_completion(
+        &self,
+    ) -> Result<StandardScopeCompletionReceipt> {
+        if !matches!(self.state, State::Ready(next) if next == self.end) {
+            return Err(ExecutionError::InvalidRestoredHistory(
+                "scope migration phase is not terminal",
+            ));
+        }
+        let JournalBoundary::Restored {
+            database,
+            identity,
+            captured,
+            scope_authorization: Some(authority),
+            completion_context: Some(context),
+        } = &self.boundary
+        else {
+            return Err(ExecutionError::InvalidRestoredHistory(
+                "runner does not hold signed scope execution evidence",
+            ));
+        };
+        recovery::check_database(&self.database, database, identity).await?;
+        let terminal =
+            rustok_core::migrations::observe_postgres_migration_journal(&self.database).await?;
+        if recovery::validate_observed_progress(&terminal, captured, &self.migrations)? != self.end
+        {
+            return Err(ExecutionError::InvalidRestoredHistory(
+                "scope completion journal is not terminal",
+            ));
+        }
+        StandardScopeCompletionReceipt::from_observation(
+            authority,
+            context,
+            database,
+            identity,
+            captured,
+            &self.migrations,
+            terminal,
+        )
     }
 
     /// Releases resources even when execution stopped early or failed. Closing
