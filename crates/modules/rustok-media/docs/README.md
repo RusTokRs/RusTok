@@ -150,6 +150,34 @@ privacy-preserving 404/internal-error status and static message policy. No statu
 new retry loop, alternate image lookup or exposure of owner diagnostics is introduced.
 This is a metadata-only source change, not new mounted/remote execution evidence.
 
+## Restored Ready reference verification
+
+Use the owner CLI against the separately selected restored database and
+verified existing Local Storage root. Fence all database/Storage writers,
+provider requests and mount changes before running:
+
+```sh
+rustok-cli media verify-references --tenant-id <uuid> --writers-drained
+```
+
+The Media owner scans Ready blob and active asset rows in bounded keyset
+batches in its own read-only PostgreSQL snapshot, never from Storage LIST.
+For each Ready blob it validates the independently stored asset/tenant and
+canonical object key, checks the exact size, and streams the body checksum.
+An absent object, wrong metadata, changed bytes or failed read is not a
+successful reference. For each active asset its active blob must be Ready
+and belong to the same asset and tenant. Unix Local Storage placement and
+paths are checked before observation and root identity is rechecked after.
+The redacted report includes counts, tenant and root device/inode but no
+object keys/content; compare placement to the backup tool's verified root.
+CLI returns failure for mismatches or unresolved PUTs and does not mutate
+rows, repair files, run reconciliation or claim serving admission. An empty
+scope is not proof that a tenant exists or that all tenants were covered.
+Pending/deleted blob lifecycle, renditions, external references,
+other owner domains, authenticated database/root admission and the
+platform recovery operation ledger require separate checks.
+Targeted owner lifecycle and CLI evidence is pending CI.
+
 ## Unconfirmed object-write recovery
 
 The journal's `writing` rows mean that the storage write may still be in flight,

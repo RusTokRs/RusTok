@@ -659,9 +659,17 @@ structurally rather than through a broad text allowlist.
      The separate schema definition verifier now compares actual normalized
      PostgreSQL 16 schema-only dump and trigger/index state in the locked
      journal snapshot with independently observed, signed-reference evidence
-     for the exact linked inventory. Targeted evidence is pending. This
-     does not authenticate reference provenance or verify owner data,
-     extension internals, Storage references, policy or serving.
+     for the exact linked inventory. [Run 51995770883](https://github.com/RusTokRs/RusTok/actions/runs/51995770883)
+     on `99c1311d` passed fifteen exact unit invocations, both physical
+     fixtures, stock CLI and formatting; real schema drift with unchanged
+     journal was refused. This does not authenticate reference provenance or
+     verify full owner data, extension internals, policy or serving.
+     Media now has a database-first owner-local Ready blob and active asset
+     reference diagnostic, verifying all requested-tenant Ready object
+     bodies and reporting missing objects, metadata conflicts and
+     unconfirmed PUTs without mutation. Targeted owner evidence is pending;
+     all tenants/owners, database and root admission, rendition/lifecycle
+     and external references remain separate.
      Verify empty
      and retained-data cases, preserve owner rows/objects/history and expose
      partial outcome; Core, active dependency, integrity and security failures

@@ -28,3 +28,7 @@
 
 ### Errors / Failure Codes
 - Configuration, storage, and database errors map to typed `CliCoreError` outcomes.
+
+- `media verify-references`: explicit tenant and drained writer acknowledgement,
+  existing Local Storage, read-only Ready blob and active asset verification;
+  nonzero status on mismatch/unconfirmed PUT, redacted aggregate report.

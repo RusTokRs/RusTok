@@ -671,7 +671,12 @@ all extension internals, role memberships, reference provenance, schema
 compatibility, database owner data, Storage, external effects or serving.
 An independent current authority still needs to validate those boundaries;
 no ordinary startup or migration prefix checks are relaxed. Targeted schema
-reference observation evidence is pending CI.
+reference observation evidence: [Run 51995770883](https://github.com/RusTokRs/RusTok/actions/runs/51995770883)
+on `99c1311d` passed fifteen exact unit invocations, both physical fixtures,
+stock Core CLI checks and formatting. The independently replayed owner
+schema matched the isolated restored schema; removing NOT NULL without
+changing the journal was refused and left the changed structure untouched.
+[Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51995770883/artifacts/17930212719).
 
 ### Verification evidence
 

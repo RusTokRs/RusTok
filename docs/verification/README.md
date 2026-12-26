@@ -181,9 +181,16 @@ The read-only `observe-standard-scope-schema` and
 `verify-standard-scope-schema` commands bind independent schema evidence
 to the signed permit and exact linked inventory, then compare actual
 schema-only definitions and trigger/index state together with the live
-journal under the migration fence. Targeted CI evidence is pending;
-reference provenance, full owner/schema admission, database owner
-references, external effects and serving remain separate.
+journal under the migration fence. [Run 51995770883](https://github.com/RusTokRs/RusTok/actions/runs/51995770883)
+on `99c1311d` passed fifteen exact unit invocations, both physical fixtures,
+stock CLI and formatting; NOT NULL drift with unchanged journal was denied.
+[Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51995770883/artifacts/17930212719).
+Media's owner-local `media verify-references` diagnostic enumerates
+requested-tenant Ready blobs and active asset links from the database
+instead of Storage LIST, reads bodies and compares size/hash, reports
+missing references and unconfirmed PUTs, and never repairs data.
+Targeted owner CI evidence is pending; reference provenance, all owners,
+owner lifecycle and effects, and serving admission remain separate.
 
 ## Main Documents
 

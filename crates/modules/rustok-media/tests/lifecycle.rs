@@ -56,12 +56,31 @@ async fn test_runtime() -> (
     let database = Database::connect("sqlite::memory:")
         .await
         .expect("SQLite test database should connect");
+    test_runtime_on(database).await
+}
+
+async fn test_runtime_on(
+    database: sea_orm::DatabaseConnection,
+) -> (
+    sea_orm::DatabaseConnection,
+    StorageRuntime,
+    tempfile::TempDir,
+) {
+    let id_type = if database.get_database_backend() == DbBackend::Postgres {
+        "UUID"
+    } else {
+        "TEXT"
+    };
     database
-        .execute_unprepared("CREATE TABLE tenants (id TEXT PRIMARY KEY NOT NULL)")
+        .execute_unprepared(&format!(
+            "CREATE TABLE tenants (id {id_type} PRIMARY KEY NOT NULL)"
+        ))
         .await
         .expect("tenant fixture table should be created");
     database
-        .execute_unprepared("CREATE TABLE users (id TEXT PRIMARY KEY NOT NULL)")
+        .execute_unprepared(&format!(
+            "CREATE TABLE users (id {id_type} PRIMARY KEY NOT NULL)"
+        ))
         .await
         .expect("user fixture table should be created");
 
@@ -89,10 +108,16 @@ async fn test_runtime() -> (
 }
 
 async fn seed_tenant(database: &sea_orm::DatabaseConnection, tenant_id: Uuid) {
+    let backend = database.get_database_backend();
+    let sql = if backend == DbBackend::Postgres {
+        "INSERT INTO tenants (id) VALUES ($1)"
+    } else {
+        "INSERT INTO tenants (id) VALUES (?)"
+    };
     database
         .execute_raw(Statement::from_sql_and_values(
-            DbBackend::Sqlite,
-            "INSERT INTO tenants (id) VALUES (?)",
+            backend,
+            sql,
             [tenant_id.into()],
         ))
         .await
@@ -804,6 +829,130 @@ async fn storage_inventory_is_read_only_and_scoped_even_with_small_sample_limit(
         Some(&1)
     );
     assert!(storage.objects.head(duplicate.as_path()).await.is_ok());
+}
+
+#[tokio::test]
+async fn restored_ready_references_detect_missing_and_corrupt_objects() {
+    use rustok_media::storage_inventory::InventoryFinding;
+    let (database, storage, _directory) = if std::env::var("RUSTOK_BACKUP_ROUNDTRIP_CI").as_deref()
+        == Ok("1")
+    {
+        // The targeted backup CI provisions this exact disposable database.
+        // Never use an ambient DATABASE_URL for owner fixture DDL.
+        let url = "postgresql://forward_restore:backup-fixture-only@127.0.0.1:5433/rustok_restore_media_refs";
+        test_runtime_on(Database::connect(url).await.unwrap()).await
+    } else {
+        test_runtime().await
+    };
+    let tenant = Uuid::new_v4();
+    let other = Uuid::new_v4();
+    seed_tenant(&database, tenant).await;
+    seed_tenant(&database, other).await;
+    let service = MediaService::new(database.clone(), storage.clone());
+    let published = service.upload(png_upload(tenant)).await.unwrap();
+    service.upload(png_upload(other)).await.unwrap();
+    let row = blob::Entity::find()
+        .filter(blob::Column::AssetId.eq(published.id))
+        .one(&database)
+        .await
+        .unwrap()
+        .unwrap();
+    let path = object_store::path::Path::from(row.object_key.as_str());
+    let bytes = storage
+        .objects
+        .get(&path)
+        .await
+        .unwrap()
+        .bytes()
+        .await
+        .unwrap();
+    let healthy = service
+        .verify_ready_storage_references(tenant)
+        .await
+        .unwrap();
+    assert_eq!(healthy.ready_blobs, 1);
+    assert_eq!(healthy.active_assets, 1);
+    assert_eq!(
+        healthy
+            .blob_findings
+            .get(&InventoryFinding::BlobChecksumVerified),
+        Some(&1)
+    );
+    assert!(healthy.ready_references_match && !healthy.serving_authorized);
+
+    storage.objects.delete(&path).await.unwrap();
+    let missing = service
+        .verify_ready_storage_references(tenant)
+        .await
+        .unwrap();
+    assert_eq!(
+        missing
+            .blob_findings
+            .get(&InventoryFinding::ReadyBlobMissing),
+        Some(&1)
+    );
+    assert!(!missing.ready_references_match);
+    assert!(storage.objects.head(&path).await.is_err());
+    let mut damaged = bytes.to_vec();
+    damaged[0] ^= 1;
+    storage
+        .objects
+        .put(&path, Bytes::from(damaged.clone()).into())
+        .await
+        .unwrap();
+    let corrupt = service
+        .verify_ready_storage_references(tenant)
+        .await
+        .unwrap();
+    assert_eq!(
+        corrupt
+            .blob_findings
+            .get(&InventoryFinding::BlobChecksumMismatch),
+        Some(&1)
+    );
+    assert!(!corrupt.ready_references_match);
+    assert_eq!(
+        blob::Entity::find_by_id(row.id)
+            .one(&database)
+            .await
+            .unwrap(),
+        Some(row.clone())
+    );
+    assert_eq!(
+        storage
+            .objects
+            .get(&path)
+            .await
+            .unwrap()
+            .bytes()
+            .await
+            .unwrap()
+            .as_ref(),
+        damaged.as_slice()
+    );
+    let other_ok = service
+        .verify_ready_storage_references(other)
+        .await
+        .unwrap();
+    assert_eq!(other_ok.ready_blobs, 1);
+    assert!(other_ok.ready_references_match);
+    storage.objects.put(&path, bytes.into()).await.unwrap();
+    let mut broken: asset::ActiveModel = asset::Entity::find_by_id(published.id)
+        .one(&database)
+        .await
+        .unwrap()
+        .unwrap()
+        .into();
+    broken.active_blob_id = sea_orm::ActiveValue::Set(None);
+    sea_orm::ActiveModelTrait::update(broken, &database)
+        .await
+        .unwrap();
+    let broken_link = service
+        .verify_ready_storage_references(tenant)
+        .await
+        .unwrap();
+    assert_eq!(broken_link.invalid_active_asset_links, 1);
+    assert!(!broken_link.ready_references_match);
 }
 
 #[tokio::test]

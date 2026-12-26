@@ -8,6 +8,10 @@ on:
       - 'crates/utils/rustok-backup-archive/**'
       - 'crates/utils/rustok-storage/src/runtime.rs'
       - 'crates/utils/rustok-storage/src/key.rs'
+      - 'crates/modules/rustok-media/src/storage_inventory.rs'
+      - 'crates/modules/rustok-media/src/service.rs'
+      - 'crates/modules/rustok-media/cli/src/lib.rs'
+      - 'crates/modules/rustok-media/tests/lifecycle.rs'
       - 'crates/libs/rustok-manifest/**'
       - 'crates/utils/rustok-migrations/Cargo.toml'
       - 'crates/utils/rustok-migrations/src/bin/export_migration_plan.rs'
@@ -258,6 +262,17 @@ jobs:
           test "$(cat "$RUNNER_TEMP/stock-scope-completion.json")" = 'do not overwrite'
 
 
+      - name: Owner-local Media reference verification
+        shell: bash
+        run: |
+          set -euo pipefail
+          PGPASSWORD=backup-fixture-only psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 5433 -U postgres -d postgres -c 'CREATE DATABASE rustok_restore_media_refs OWNER forward_restore TEMPLATE template0'
+          PGPASSWORD=backup-fixture-only psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 5433 -U postgres -d postgres -c 'REVOKE CONNECT ON DATABASE rustok_restore_media_refs FROM PUBLIC'
+          cargo test --locked -p rustok-media --test lifecycle restored_ready_references_detect_missing_and_corrupt_objects -- --exact | tee "$RUNNER_TEMP/backup-media-references.log"
+          grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/backup-media-references.log"
+          cargo test --locked -p rustok-media-cli --lib tests::verify_references_requires_drained_writers_and_exact_tenant -- --exact | tee "$RUNNER_TEMP/backup-media-cli.log"
+          grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/backup-media-cli.log"
+
       - name: Check affected package formatting
         if: always()
         run: |
@@ -269,7 +284,11 @@ jobs:
             crates/utils/rustok-migrations/src/execution/scope_completion.rs \
             crates/utils/rustok-migrations/src/execution/scope_schema.rs \
             crates/utils/rustok-migrations/src/verification.rs \
-            crates/utils/rustok-migrations/src/bin/rustok_migrate.rs
+            crates/utils/rustok-migrations/src/bin/rustok_migrate.rs \
+            crates/modules/rustok-media/src/storage_inventory.rs \
+            crates/modules/rustok-media/src/service.rs \
+            crates/modules/rustok-media/cli/src/lib.rs \
+            crates/modules/rustok-media/tests/lifecycle.rs
       - name: Retain redacted fixture evidence only
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
