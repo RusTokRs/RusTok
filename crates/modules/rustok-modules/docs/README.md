@@ -1126,8 +1126,9 @@ and migrated PostgreSQL with durable CAS/RBAC/outbox; it demonstrates one
 inactive admission, fail-closed rejected evidence and exact replay after
 worker loss. The test-support-only catalog fixture seeds published read
 facts, not governance publication. Production provider IAM/KMS signing,
-Marketplace transparency, mixed trust-policy routing and fleet rollout
-remain pending.
+Marketplace transparency with real public-log evidence and fleet rollout
+remain pending. The verifier routes independent trust policies by exact
+repository, without trying another route when evidence is denied.
 Every required artifact must match the policy's installation/graph/capability
 facts and active observed assignment on the same node and reconciliation
 revision. The owner checks the observed-head revision before and after the

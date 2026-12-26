@@ -33,6 +33,8 @@ BUILD_TYPE = "https://rustok.dev/build/wasm/v1"
 SLUG = "signed_private_module"
 REPOSITORY = "rustok/private-signed"
 OTHER_REPOSITORY = "rustok/other-private"
+TRANSPARENT_REPOSITORY = "rustok/marketplace"
+ROUTING_TEST = "routed_verification_isolates_live_oci_evidence"
 TEST = "services::artifact_initial_admission::mounted_tests::mounted_signed_private_admission_verifies_real_cosign_cas_and_replay"
 
 
@@ -72,7 +74,8 @@ def leb128(value):
 
 
 def publish(root, port, credential, label, index):
-    repository = OTHER_REPOSITORY if label == "unapproved_repository" else REPOSITORY
+    repository = (OTHER_REPOSITORY if label == "unapproved_repository" else
+                  TRANSPARENT_REPOSITORY if label == "transparent_without_log" else REPOSITORY)
     custom = b"\x07fixture" + label.encode() + bytes(150_000)
     payload = b"\x00asm\x0d\x00\x01\x00\x00" + leb128(len(custom)) + custom
     descriptor = {
@@ -219,20 +222,21 @@ def run(args, root):
                            check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
         artifacts = []
         for index, label in enumerate(("valid", "unsigned", "wrong_key", "bad_provenance",
-                                       "bad_sbom", "unapproved_repository", "fresh_after_loss")):
+                                       "bad_sbom", "unapproved_repository", "fresh_after_loss",
+                                       "transparent_without_log")):
             artifact = publish(root, port, publisher, label, index)
             sign(root, args.cosign, env, artifact)
             artifacts.append(artifact)
             print(f"Prepared OCI fixture: {label}", flush=True)
 
-        repos = [{"registry": registry, "repository": repo} for repo in (REPOSITORY, OTHER_REPOSITORY)]
+        repos = [{"registry": registry, "repository": repo} for repo in (REPOSITORY, OTHER_REPOSITORY, TRANSPARENT_REPOSITORY)]
         broker = root / "pull-broker"
         broker.write_text(f"""#!{sys.executable}
 import json, sys, time
 request = json.load(sys.stdin)
 assert request["contract"] == "rustok.registry_credential.pull.request"
 assert request["registry"] == {registry!r}
-assert request["repository"] in {(REPOSITORY, OTHER_REPOSITORY)!r}
+assert request["repository"] in {(REPOSITORY, OTHER_REPOSITORY, TRANSPARENT_REPOSITORY)!r}
 assert request["minimum_ttl_seconds"] == 360
 with open({str(root / "pull.calls")!r}, "a") as log:
     log.write("pull\\n")
@@ -253,16 +257,20 @@ json.dump({{"contract":"rustok.registry_credential.pull.response",
             "SSL_CERT_FILE": str(root / "ca.pem"), "TMPDIR": str(root / "stage")})
         pull = spawn("pull", [str(args.pull_worker)], pull_env)
         wait_port(pull, pull_port)
-        policy = {"trust_policy_revision": 3, "capability_policy_revision": 5,
+        policy = {"repositories": [repos[0]], "trust_policy_revision": 3, "capability_policy_revision": 5,
             "trust_root": {"active": {"kind": "private_kms_key",
-                "key_reference": str(root / "key/cosign.pub"), "signer_identity": "fixture-first-party",
-                "repositories": [repos[0]]}},
+                "key_reference": str(root / "key/cosign.pub"), "signer_identity": "fixture-first-party"}},
             "allowed_builders": [BUILDER], "allowed_source_repositories": [SOURCE],
             "allowed_source_refs": ["refs/heads/main"], "allowed_build_types": [BUILD_TYPE],
             "allowed_licenses": ["MIT"], "allowed_cyclonedx_spec_versions": ["1.6"],
             "maximum_vulnerability_severity": "medium"}
+        # The same signed local-key artifact in the other repository must
+        # pass ordinary transparency validation, never the private policy.
+        transparent = {**policy, "repositories": [repos[2]], "trust_root": {"active": {
+            "kind": "kms_key", "key_reference": str(root / "key/cosign.pub"),
+            "signer_identity": "fixture-marketplace", "require_transparency_bundle": True}}}
         verify_env = listener_env(root, "RUSTOK_VERIFICATION", "verifier", verify_port, 120000, 1048576)
-        verify_env.update({"RUSTOK_VERIFICATION_POLICY_JSON": json.dumps(policy),
+        verify_env.update({"RUSTOK_VERIFICATION_POLICIES_JSON": json.dumps([policy, transparent]),
             "RUSTOK_COSIGN_PROGRAM": str(args.cosign),
             "RUSTOK_COSIGN_PROGRAM_DIGEST": fixture.digest(args.cosign.read_bytes()),
             "RUSTOK_COSIGN_ENV_NAMES_JSON": '["DOCKER_CONFIG","SSL_CERT_FILE"]',
@@ -280,10 +288,14 @@ json.dump({{"contract":"rustok.registry_credential.pull.response",
         test_env = dict(os.environ, RUSTOK_SIGNED_ADMISSION_FIXTURE=str(root),
                         RUSTOK_SIGNED_ADMISSION_POSTGRES_URL=f"postgresql://fixture@127.0.0.1:{pg_port}/postgres",
                         RUST_MIN_STACK="8388608")
-        command = ([str(args.test_binary), TEST, "--exact", "--ignored", "--nocapture"]
-                   if args.test_binary else ["cargo", "test", "-p", "rustok-server", "--no-default-features",
-                       "--lib", TEST, "--", "--exact", "--ignored", "--nocapture"])
-        print("Running mounted admission and durable replay test", flush=True)
+        test_name = ROUTING_TEST if args.verification_only else TEST
+        cargo_args = (["-p", "rustok-verification-worker", "--test", "routing_live"]
+                      if args.verification_only else ["-p", "rustok-server", "--no-default-features", "--lib"])
+        command = ([str(args.test_binary), test_name, "--exact", "--ignored", "--nocapture"]
+                   if args.test_binary else ["cargo", "test", *cargo_args,
+                       test_name, "--", "--exact", "--ignored", "--nocapture"])
+        print("Running mounted verifier routing test" if args.verification_only
+              else "Running mounted admission and durable replay test", flush=True)
         test = subprocess.Popen(command, env=test_env, cwd=REPO)
         processes.append(test)
         while test.poll() is None:
@@ -316,6 +328,7 @@ def main():
     for name in ("registry", "cosign", "pull-worker", "verification-worker", "pg-bindir", "pg-sharedir"):
         parser.add_argument("--" + name, type=lambda value: Path(value).resolve(strict=True), required=True)
     parser.add_argument("--test-binary", type=lambda value: Path(value).resolve(strict=True))
+    parser.add_argument("--verification-only", action="store_true", help="Exercise the actual routed verifier over mTLS without linking the server")
     args = parser.parse_args()
     def terminate(_signum, _frame):
         raise KeyboardInterrupt("fixture termination requested")

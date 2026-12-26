@@ -43,6 +43,30 @@ must be separately selected and constrained to exact dedicated repositories.
 See the [isolated verifier](../../crates/workers/rustok-verification-worker/src/cosign.rs).
 Review boundaries with `rg -n 'Statement/v0.1|Statement/v1|predicateType|rekor-threshold' crates/workers/rustok-verification-worker/src/cosign.rs`.
 
+### P-TRUST-REPOSITORY-ROUTING — Select the trust class before verification
+
+A deployment that admits both first-party private releases and public
+Marketplace releases cannot safely try all configured trust roots until one
+succeeds. The previous single-policy verifier could not represent both trust
+classes; combining root alternatives would make failed transparency checks
+fall through to key-only trust. Category: authority routing and immutable
+identity; affected dimensions: preconditions, branch completeness, isolation.
+
+Select the exact canonical repository from a unique mounted route table
+before checking policy revisions or executing evidence verification. Keep
+rotation and retries inside that policy. A duplicate repository, unknown
+route, rejected evidence or unavailable verifier cannot authorize another
+route.
+
+```rust
+let route = routes.iter().find(|route| route.policy.matches_repository(&request.reference))
+    .ok_or(TrustVerificationError::InvalidRequest("repository denied".into()))?;
+route.verify(request).await
+```
+
+Review the [verification router](../../crates/workers/rustok-verification-worker/src/service.rs)
+with `rg -n 'matches_repository|route.verify|multiple policies|rekor-threshold' crates/workers/rustok-verification-worker/src`.
+
 ### P-SCOPED-UPDATE — Preserve isolation on the write itself
 
 Storage isolation affects preconditions and concurrency. A scoped read

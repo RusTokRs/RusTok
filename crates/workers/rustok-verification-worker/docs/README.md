@@ -24,8 +24,10 @@ tag-based evidence layout. Both use an explicit format flag rather than the
 Cosign default, which may select a bundle-only layout. This does not change
 configured trust roots, offline mode, or transparency-log verification.
 
-The worker reads `RUSTOK_VERIFICATION_POLICY_JSON` and fails startup when its
-allow-lists or trust root are incomplete. Configure `RUSTOK_COSIGN_PROGRAM`
+The worker reads `RUSTOK_VERIFICATION_POLICIES_JSON` as a JSON array of 1–32
+complete repository-scoped policies and fails startup if an allow-list, trust
+root, or routing selector is incomplete or ambiguous. The old singular
+configuration is no longer read. Configure `RUSTOK_COSIGN_PROGRAM`
 as an absolute non-symlink executable and `RUSTOK_COSIGN_PROGRAM_DIGEST` as
 the lowercase SHA-256 digest of the pinned binary; the former PATH fallback is
 removed. Startup fails if either is missing or invalid, or on a non-Linux
@@ -46,7 +48,7 @@ root, and expected worker domain.
 
 The same mTLS listener exposes `VerificationService/GetReadiness`. It returns
 ready only after the process has loaded and validated its listener material and
-typed verification policy; an invalid or incomplete startup configuration exits
+typed verification routing table; an invalid or incomplete startup configuration exits
 the process instead. Platform supervision must use this authenticated RPC (via
 `GrpcTrustVerifier::check_readiness`) and process liveness, never a plaintext
 health port.
@@ -66,7 +68,8 @@ request forced stop and independent reap; process groups do not establish
 escaped-descendant, host-loss or remote-effect quiescence.
 
 Only ordinary candidate rejection permits another configured signer/root
-under the original deadline. The retiring root's exact exclusive Unix
+within the already-selected policy under the original deadline. There is no
+retry under a different repository route, even for an unavailable worker. The retiring root's exact exclusive Unix
 expiry is resampled at admission and caps its monotonic deadline; the window
 is checked through command execution, evidence validation, and final decision
 construction. Signer identity overlap does not substitute the active root
@@ -74,7 +77,8 @@ for an expired retiring-root verification. The digest-pinned request is
 validated before subprocess execution; `--` terminates flags before the
 artifact argument. A zero-status Cosign signature must contain a nonempty
 JSON signature array whose signed manifest digests match the exact requested
-OCI manifest. In-toto v1 statements are required. CycloneDX checks include
+OCI manifest. The exact SLSA v1 and CycloneDX predicate types are required;
+known in-toto Statement/v1 and Statement/v0.1 envelopes are accepted. CycloneDX checks include
 nested component licenses and reject malformed component or vulnerability
 collections instead of interpreting them as empty. This validates reported
 evidence, not vulnerability-scanner completeness.
@@ -111,7 +115,9 @@ isolated by environment clearing. Protect all imported configuration and
 trust files against module writes; rotate the policy revision when changing
 effective trust. Restart the worker to import changed environment values.
 
-Each command receives the same worker-private cache generation only after
+Each policy owns an independent verifier and private HOME/TUF cache slot;
+cache generations are not shared across routes. Each command receives the
+same route-private cache generation only after
 the prior command has settled successfully inside its original deadline.
 The verifier creates a 0700 directory under its writable /tmp mount, uses
 it for HOME, current directory and TMPDIR, and explicitly sets TUF_ROOT
@@ -142,29 +148,63 @@ first-party release key is an explicitly approved trust root. This is distinct
 from `kms_key` and `keyless_sigstore`: those modes retain normal Cosign
 transparency verification (bundled where required). The private mode accepts
 only exact registry/repository pairs, with no wildcard or prefix matching.
-A nonmatching reference is denied before Cosign is launched. Example active
-root (the surrounding policy still requires all existing allow-lists):
+Every policy, including a Marketplace transparency policy, declares its
+repositories at the policy level. The enclosing array is the single mounted
+routing table. The request cannot choose a route by revision, signer or trust
+mode. Overlapping repositories, empty policies, ambiguous registry strings
+(bare names, mixed case, default-port or Docker Hub aliases), and Docker Hub
+shorthand repository names fail validation. Unknown repositories and stale
+policy revisions fail before subprocess execution. Assign the same physical
+repository to only one trust class; deployment operators must not configure
+DNS or proxy aliases that map it to a different class.
+
+Example complete configuration (replace the example deployment identities
+and policy revisions with reviewed facts):
 
 ```json
-{
-  "kind": "private_kms_key",
-  "key_reference": "/run/trust/first-party.pub",
-  "signer_identity": "first-party-release",
-  "repositories": [
-    {"registry": "private.example:443", "repository": "first-party/modules"}
-  ]
-}
+[
+  {
+    "repositories": [{"registry": "private.example", "repository": "first-party/modules"}],
+    "trust_policy_revision": 3,
+    "capability_policy_revision": 5,
+    "trust_root": {"active": {"kind": "private_kms_key", "key_reference": "/run/trust/first-party.pub", "signer_identity": "first-party-release"}},
+    "allowed_builders": ["https://builder.example/private"],
+    "allowed_source_repositories": ["https://source.example/first-party"],
+    "allowed_source_refs": ["refs/heads/main"],
+    "allowed_build_types": ["https://rustok.dev/build/wasm/v1"],
+    "allowed_licenses": ["MIT"],
+    "allowed_cyclonedx_spec_versions": ["1.6"],
+    "maximum_vulnerability_severity": "medium"
+  },
+  {
+    "repositories": [{"registry": "marketplace.example", "repository": "reviewed/modules"}],
+    "trust_policy_revision": 3,
+    "capability_policy_revision": 5,
+    "trust_root": {"active": {"kind": "keyless_sigstore", "allowed_signer_identities": ["release@publisher.example"], "allowed_oidc_issuers": ["https://issuer.example"], "require_transparency_bundle": true}},
+    "allowed_builders": ["https://builder.example/marketplace"],
+    "allowed_source_repositories": ["https://source.example/marketplace"],
+    "allowed_source_refs": ["refs/heads/main"],
+    "allowed_build_types": ["https://rustok.dev/build/wasm/v1"],
+    "allowed_licenses": ["MIT", "Apache-2.0"],
+    "allowed_cyclonedx_spec_versions": ["1.6"],
+    "maximum_vulnerability_severity": "medium"
+  }
+]
 ```
 
-With the pinned Cosign 3.x legacy OCI verification path, this mode explicitly
-sets `--rekor-threshold=0`. It does not disable TLS, signature verification,
-digest binding, SLSA provenance or CycloneDX SBOM policy. It must not be
-selected for third-party Marketplace artifacts. Active and retiring roots
-cannot mix private key-only and transparency modes; a mode transition requires
-a reviewed policy revision, not a fallback. A retiring private root may cover
-only repositories still approved by the active root; rotation cannot revive
-a withdrawn repository. Real private KMS/provider IAM and
-operator trust approval remain deployment responsibilities.
+With the pinned Cosign 3.x legacy OCI verification path, private key-only
+mode explicitly sets `--rekor-threshold=0`. It does not disable TLS,
+signature verification, digest binding, SLSA provenance or CycloneDX SBOM
+policy. It must not be selected for third-party Marketplace artifacts.
+Active and retiring roots within one policy cannot mix private key-only and
+transparency modes. Repository scope belongs to the selected policy and is
+shared by its active and retiring roots: removing a repository removes both
+paths; split routes when different repositories need different rotation
+windows. The application's current shared deployment revision must agree
+with each repository it admits. Mounting multiple trust policies does not
+create multiple OS/IAM identities: use independently deployed workers when
+provider credential isolation is required. Real private KMS/provider IAM
+and operator trust approval remain deployment responsibilities.
 
 Cosign constructs the signed in-toto statement itself. Cosign 3.1.7 legacy OCI
 attestation output uses the `Statement/v0.1` envelope even for the exact
@@ -195,7 +235,7 @@ failures into `FAILED_PRECONDITION`.
    CA material. It refuses plaintext startup, requires mutually authenticated
    TLS, and bounds per-connection concurrency, request duration, and protobuf
    message size through mounted deployment configuration.
-5. Complete: the mounted policy has one active trust root and may name one
+5. Complete: exact repository routes select one mounted policy with one active trust root and may name one
    explicitly retiring root with a hard `retire_after_unix_seconds` deadline.
    Both roots use their own keyless-Sigstore identity/OIDC allow-lists or KMS
    key reference and signer identity, including explicitly scoped private
@@ -238,5 +278,19 @@ python3 scripts/verify/run-signed-private-admission-fixture.py \
   --pg-bindir /path/to/postgresql/bin --pg-sharedir /path/to/postgresql/share
 ```
 
-The explicit local-key fixture is not a live provider KMS, transparency-log,
-IAM, or production rollout certification.
+For a verifier-only rehearsal (no server compilation), build the worker
+and invoke the same script with `--verification-only`. Pass the executable
+produced by `cargo test -p rustok-verification-worker --test routing_live --no-run`
+using `--test-binary` when reusing an already-built test binary.
+It verifies the private repository, a separately routed transparency
+repository with missing transparency evidence, an unconfigured repository,
+stale revisions, invalid evidence and worker loss over actual mTLS.
+Private admission continues to succeed after all denied cases. The
+transparent-route local-key artifact must remain denied, not fall back to
+the private signing key. Unit tests separately prove successful transparent
+routing using controlled Cosign output and check flags, policy revisions,
+license constraints and isolated homes.
+
+The explicit local-key fixture is not a live provider KMS, successful
+Marketplace public transparency-log, IAM, or production rollout
+certification.

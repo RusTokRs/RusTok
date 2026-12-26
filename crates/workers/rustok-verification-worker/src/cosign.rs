@@ -351,12 +351,8 @@ impl CosignTrustVerifier {
             VerificationTrustRoot::PrivateKmsKey {
                 key_reference,
                 signer_identity,
-                repositories,
             } => {
-                if !repositories
-                    .iter()
-                    .any(|repository| repository.matches(&request.reference))
-                {
+                if !self.policy.matches_repository(&request.reference) {
                     return Err(VerificationAttemptError::Rejected(
                         "artifact is outside the private key-only trust repositories".into(),
                     ));
@@ -871,6 +867,7 @@ impl TrustVerifier for CosignTrustVerifier {
         if request.trust_policy_revision != self.policy.trust_policy_revision
             || request.capability_policy_revision != self.policy.capability_policy_revision
             || request.reference.validate().is_err()
+            || !self.policy.matches_repository(&request.reference)
             || request.descriptor.validate().is_err()
             || request.reference.registry.starts_with('-')
             || !request
@@ -1184,15 +1181,90 @@ esac
         }
 
         #[tokio::test]
+        async fn repository_routes_isolate_roots_revisions_evidence_and_cosign_homes() {
+            let mut private = policy();
+            private.trust_root.active = VerificationTrustRoot::PrivateKmsKey {
+                key_reference: "/mounted/private.pub".into(),
+                signer_identity: "private-release".into(),
+            };
+            let mut public = policy();
+            public.repositories[0].repository = "marketplace/sample".into();
+            public.trust_policy_revision = 2;
+            public.capability_policy_revision = 3;
+            public.trust_root.active = VerificationTrustRoot::KmsKey {
+                key_reference: "/mounted/marketplace.pub".into(),
+                signer_identity: "marketplace-release".into(),
+                require_transparency_bundle: true,
+            };
+            let mut restricted = public.clone();
+            restricted.repositories[0].repository = "marketplace/restricted".into();
+            restricted.allowed_licenses = vec!["MIT".into()];
+
+            let mut fixtures = Vec::new();
+            let router =
+                crate::VerificationRouter::new(vec![private, public, restricted], |policy| {
+                    let Fixture { dir, verifier, .. } =
+                        Fixture::new(policy, Duration::from_secs(5), "");
+                    fixtures.push(dir);
+                    Ok(verifier)
+                })
+                .unwrap();
+            let calls = |index: usize| {
+                fs::read_to_string(fixtures[index].path().join("calls")).unwrap_or_default()
+            };
+            let homes = |index: usize| {
+                fs::read_to_string(fixtures[index].path().join("homes")).unwrap_or_default()
+            };
+
+            let mut unknown = request();
+            unknown.reference.repository = "modules/sample/other".into();
+            assert!(router.verify(unknown).await.is_err());
+            let mut wrong_revision = request();
+            wrong_revision.reference.repository = "marketplace/sample".into();
+            assert!(router.verify(wrong_revision).await.is_err());
+            assert!((0..3).all(|index| calls(index).is_empty()));
+
+            let private_request = request();
+            let decision = router.verify(private_request.clone()).await.unwrap();
+            assert!(decision.admitted_for(&private_request));
+            assert_eq!(decision.signer_identity, "private-release");
+            assert_eq!(calls(0).lines().count(), 3);
+            assert!(
+                calls(0)
+                    .lines()
+                    .all(|line| line.contains("--rekor-threshold=0"))
+            );
+
+            let mut public_request = request();
+            public_request.reference.repository = "marketplace/sample".into();
+            public_request.trust_policy_revision = 2;
+            public_request.capability_policy_revision = 3;
+            let decision = router.verify(public_request.clone()).await.unwrap();
+            assert!(decision.admitted_for(&public_request));
+            assert_eq!(decision.signer_identity, "marketplace-release");
+            assert_eq!(calls(1).lines().count(), 3);
+            assert!(calls(1).lines().all(|line| line.contains("--offline")
+                && !line.contains("--rekor-threshold")
+                && line.contains("/mounted/marketplace.pub")));
+            assert_ne!(homes(0).lines().next(), homes(1).lines().next());
+
+            // Apache-2.0 in the signed fixture is permitted by the first
+            // policies but denied by this route. Neither successful route
+            // may be retried after the local evidence rejection.
+            let mut rejected = public_request;
+            rejected.reference.repository = "marketplace/restricted".into();
+            assert!(router.verify(rejected).await.is_err());
+            assert_eq!(calls(2).lines().count(), 3);
+            assert_eq!(calls(0).lines().count(), 3);
+            assert_eq!(calls(1).lines().count(), 3);
+        }
+
+        #[tokio::test]
         async fn private_key_only_flags_require_exact_repository_before_any_cosign_execution() {
             let mut private = policy();
             private.trust_root.active = VerificationTrustRoot::PrivateKmsKey {
                 key_reference: "/mounted/private.pub".into(),
                 signer_identity: "private-release".into(),
-                repositories: vec![crate::PrivateTrustRepository {
-                    registry: "registry.example".into(),
-                    repository: "modules/sample".into(),
-                }],
             };
             let fixture = Fixture::new(private, Duration::from_secs(5), "");
             let mut unrelated = request();
@@ -1421,6 +1493,10 @@ esac
 
     fn policy() -> VerificationPolicy {
         VerificationPolicy {
+            repositories: vec![crate::TrustRepository {
+                registry: "registry.example".into(),
+                repository: "modules/sample".into(),
+            }],
             trust_policy_revision: 1,
             capability_policy_revision: 1,
             trust_root: VerificationTrustRoots {

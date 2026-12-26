@@ -1819,6 +1819,23 @@ rollback without relying on workspace source composition.
   exact platform installation counts, persisted manifest/payload/media
   identity and policy revisions. All 48 selected server regressions passed
   again. The full workspace suite was not run.
+- [x] Route independent verification policies by exact canonical OCI
+  repository, before revision checks or Cosign execution. One authenticated
+  verifier listener loads a bounded non-overlapping policy array; each route
+  has its own signer/root, SLSA/SBOM constraints and HOME/TUF cache. Unknown,
+  aliased or duplicate repository selectors, stale revisions and failed
+  evidence cannot choose a different trust class. Rotation remains bounded
+  within the selected policy's repository scope. On base `265a5155de` the
+  [live routing fixture](../../scripts/verify/run-signed-private-admission-fixture.py)
+  used actual HTTPS Distribution, Cosign 3.1.7, mTLS and one routed worker.
+  It accepted two correctly signed private releases, rejected unsigned,
+  wrong-key, invalid-provenance, invalid-SBOM and unknown-repository releases,
+  denied a separately routed transparency artifact lacking log evidence,
+  rejected stale policy revisions and observed worker loss. Controlled
+  Cosign subprocess tests independently demonstrate the successful
+  transparent path, exact flags, disjoint evidence policies and isolated
+  trust homes. This is not a public transparency-log or production KMS/IAM
+  acceptance; the credential environment is deployment-scoped.
 - [ ] Deliver private authenticated registry initial admission and mounted
   platform-specific verification. The 2026-12-25 expanded verification on `ccb5204c17` exercised
   71 PostgreSQL owner/integration cases (including real migration and lock
@@ -1842,9 +1859,10 @@ rollback without relying on workspace source composition.
   before expiry and retained the local launch fence without a restart.
   Authenticated production registry, signed production artifacts, production
   placement and production different-inventory migration acceptance remain
-  pending. One mounted verification policy/endpoint currently selects one
-  trust class; simultaneous independent private first-party and Marketplace
-  transparency policies require explicit routing, never cross-mode fallback.
+  pending. One mounted verification endpoint may route independent private
+  first-party and Marketplace transparency policies by disjoint exact OCI
+  repository identities, not request-selected revisions or a cross-mode
+  fallback. Production credentials and public-log verification remain separate.
   The owner now
   implements separate Recovery lease/continuity and retained-release atomic
   activation gates. Separate signed Recovery installer commands, execution

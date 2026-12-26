@@ -11,9 +11,9 @@ mod contract_tests;
 pub use cosign::CosignTrustVerifier;
 pub use cosign_environment::CosignExecutionEnvironment;
 pub use policy::{
-    PrivateTrustRepository, VerificationPolicy, VerificationRetiringTrustRoot,
-    VerificationTrustRoot, VerificationTrustRoots,
+    TrustRepository, VerificationPolicy, VerificationRetiringTrustRoot, VerificationTrustRoot,
+    VerificationTrustRoots,
 };
 pub use rustok_verification_transport::VerificationGrpcService;
 pub use rustok_worker_transport::MutualTlsListenerConfig;
-pub use service::{VerificationWorker, VerificationWorkerError};
+pub use service::{VerificationRouter, VerificationWorker, VerificationWorkerError};

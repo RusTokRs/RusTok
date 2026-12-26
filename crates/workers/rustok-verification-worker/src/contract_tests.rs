@@ -54,6 +54,10 @@ fn crate_api_contract_specification_is_complete() {
 
 fn sample_policy() -> VerificationPolicy {
     VerificationPolicy {
+        repositories: vec![crate::TrustRepository {
+            registry: "ghcr.io".into(),
+            repository: "rustok/sample".into(),
+        }],
         trust_policy_revision: 2,
         capability_policy_revision: 3,
         trust_root: VerificationTrustRoots {
@@ -167,7 +171,7 @@ impl TrustVerifier for WrongRevisionVerifier {
 #[tokio::test]
 async fn worker_enforces_policy_revisions_and_fails_closed() {
     let policy = sample_policy();
-    let worker = VerificationWorker::new(DummyVerifier, policy);
+    let worker = VerificationWorker::new(DummyVerifier, policy).unwrap();
 
     let debug_output = format!("{worker:?}");
     assert!(debug_output.contains("VerificationWorker"));
@@ -210,7 +214,7 @@ async fn worker_enforces_policy_revisions_and_fails_closed() {
         .expect("valid verification");
     assert_eq!(decision.signer_identity, "signer@rustok.dev");
     assert!(decision.signature_verified);
-    let wrong = VerificationWorker::new(WrongRevisionVerifier, sample_policy());
+    let wrong = VerificationWorker::new(WrongRevisionVerifier, sample_policy()).unwrap();
     assert!(matches!(
         wrong.verify(req_valid).await,
         Err(TrustVerificationError::InvalidRequest(_))
@@ -241,4 +245,66 @@ fn cosign_verifier_debug_formatting() {
     assert!(debug_output.contains("CosignTrustVerifier"));
     assert!(debug_output.contains("program"));
     assert!(debug_output.contains("timeout"));
+}
+
+#[test]
+fn router_rejects_duplicate_empty_or_aliased_policy_tables_before_building_verifiers() {
+    let ordinary = sample_policy();
+    let mut private = ordinary.clone();
+    private.trust_root.active = VerificationTrustRoot::PrivateKmsKey {
+        key_reference: "/mounted/private.pub".into(),
+        signer_identity: "private-release".into(),
+    };
+    for invalid in [
+        vec![],
+        vec![ordinary.clone(), private.clone()],
+        {
+            let mut alias = private.clone();
+            alias.repositories[0].registry = "ghcr.io:443".into();
+            vec![ordinary.clone(), alias]
+        },
+        {
+            let mut no_repositories = private;
+            no_repositories.repositories.clear();
+            vec![ordinary, no_repositories]
+        },
+    ] {
+        let result = crate::VerificationRouter::<DummyVerifier>::new(invalid, |_| {
+            panic!("invalid routing configuration must not construct any verifier")
+        });
+        assert!(result.is_err());
+    }
+}
+
+#[tokio::test]
+async fn a_signer_allowed_in_another_route_cannot_authorize_this_route() {
+    let ordinary = sample_policy();
+    let mut private = ordinary.clone();
+    private.repositories[0].repository = "rustok/private".into();
+    private.trust_root.active = VerificationTrustRoot::PrivateKmsKey {
+        key_reference: "/mounted/private.pub".into(),
+        signer_identity: "private-release".into(),
+    };
+    // This deliberately faulty adapter always returns the public signer,
+    // regardless of the route. The router's worker must enforce only its
+    // selected policy, never the union of signer identities.
+    let router =
+        crate::VerificationRouter::new(vec![ordinary, private], |_| Ok(DummyVerifier)).unwrap();
+    let mut request = TrustVerificationRequest {
+        reference: OciArtifactReference {
+            registry: "ghcr.io".into(),
+            repository: "rustok/sample".into(),
+            digest: format!("sha256:{}", "a".repeat(64)),
+        },
+        descriptor: sample_descriptor(),
+        trust_policy_revision: 2,
+        capability_policy_revision: 3,
+        expected_alloy_workspace_provenance: None,
+    };
+    assert!(router.verify(request.clone()).await.is_ok());
+    request.reference.repository = "rustok/private".into();
+    assert!(matches!(
+        router.verify(request).await,
+        Err(TrustVerificationError::InvalidRequest(_))
+    ));
 }

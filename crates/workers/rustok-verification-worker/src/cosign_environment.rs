@@ -2,7 +2,7 @@ use std::{collections::BTreeMap, path::Path, process::Command};
 
 /// Only explicitly selected, deployment-owned inputs are passed to the child.
 /// Values (including provider tokens) are never included in diagnostics.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct CosignExecutionEnvironment {
     values: BTreeMap<String, String>,
 }

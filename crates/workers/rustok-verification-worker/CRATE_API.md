@@ -8,9 +8,10 @@ Isolated execution boundary for OCI artifact trust verification. Operates as an 
 - `CosignExecutionEnvironment`: Explicit deployment environment name selection and private per-generation child HOME/TUF configuration; no request-controlled environment.
 - `VerificationPolicy`: Strongly typed verification policy specifying active and retiring trust roots, allowed builders, repositories, refs, build types, licenses, CycloneDX versions, and vulnerability severity ceilings.
 - `VerificationTrustRoots`, `VerificationTrustRoot`, `VerificationRetiringTrustRoot`: Active trust root specification (keyless Sigstore with OIDC issuers, KMS with transparency verification, or explicitly repository-scoped private first-party key trust) with optional time-bounded retiring root for zero-downtime key rotation.
-- `PrivateTrustRepository`: Exact registry/repository identity required by private key-only trust; no implicit fallback or cross-mode rotation.
+- `TrustRepository`: Exact canonical OCI registry/repository identity required for every policy.
+- `VerificationRouter<V>`: Validates a bounded, non-overlapping deployment routing table before constructing per-policy verifiers; selects exactly one by repository, never by request revision or signer.
 - `VerificationWorker<V>`: Generic verification orchestrator enforcing request policy revisions, allowed signers, and full evidence admission preconditions before delegating to inner verifier.
-- `VerificationWorkerError`: Strongly typed failure reasons (`PolicyRevisionMismatch`, `SignerDenied`, `RequiredEvidenceMissing`).
+- `VerificationWorkerError`: Strongly typed failure reasons (`RepositoryDenied`, `PolicyRevisionMismatch`, `SignerDenied`, `RequiredEvidenceMissing`).
 - `VerificationGrpcService`: Re-exported from `rustok-verification-transport` for gRPC listener composition.
 - `MutualTlsListenerConfig`: Re-exported from `rustok-worker-transport` for strict mTLS-only socket binding.
 
@@ -24,12 +25,12 @@ Isolated execution boundary for OCI artifact trust verification. Operates as an 
 
 ### Input DTOs/Commands
 - `TrustVerificationRequest`: Carries `OciArtifactReference`, `trust_policy_revision`, `capability_policy_revision`, and optional `expected_alloy_workspace_provenance`.
-- `VerificationPolicy`: Mounted via `RUSTOK_VERIFICATION_POLICY_JSON` environment configuration and strictly validated at worker startup.
+- `VerificationPolicy`: Mounted as an array via `RUSTOK_VERIFICATION_POLICIES_JSON`; all repositories, roots and policy revisions are validated before any verifier is created.
 
 ### Domain Invariants
 - **Digest Pinning**: The OCI artifact reference MUST contain a valid lowercase SHA-256 digest (`sha256:<64 hex>`) matching the attestation subject.
 - **Fail-Closed Admission**: In-toto statements MUST match required predicate types (`https://slsa.dev/provenance/v1`, `https://cyclonedx.org/bom`).
-- **Policy Revision Match**: Incoming request policy revisions MUST strictly match the worker's mounted policy revisions.
+- **Policy Revision Match**: The exact repository selects one policy; request revisions MUST match that policy. Unknown or duplicate repositories, stale revisions, denied evidence and unavailable verification never route to another trust class.
 - **Explicit Trust Inputs**: Both policy revisions must be positive; allow-lists are canonical nonempty unique values. KMS/key references are supported KMS URIs or absolute protected public-key paths, never environment lookups or arbitrary HTTP URLs.
 - **Signer Authorization**: The exact used root must still be valid at result admission; retiring-root expiry caps its original monotonic window even when signer identities overlap. Signature output must be a nonempty JSON array binding the same digest-pinned OCI manifest.
 - **Transitive License Hygiene**: All declared CycloneDX component licenses, including nested components, MUST be members of `allowed_licenses`; malformed component and vulnerability collections are rejected.
@@ -40,7 +41,7 @@ Isolated execution boundary for OCI artifact trust verification. Operates as an 
 - The verification worker is strictly stateless and emits no events or direct database mutations; it returns typed verification decisions and cryptographic evidence digests to the orchestrator.
 
 ### Errors / Failure Codes
-- `TrustVerificationError::InvalidRequest`: Policy revision mismatch, unauthorized signer, or missing mandatory evidence.
+- `TrustVerificationError::InvalidRequest`: Unknown repository, policy revision mismatch, unauthorized signer, or missing mandatory evidence.
 - `TrustVerificationError::Unavailable`: Process timeout, failure to start Cosign, or missing/rejected trust root.
 
 ## Platform Capability Bindings
