@@ -490,7 +490,18 @@ owners. It binds to the exact archive, target declaration and mode and is
 stored with `full-restore-plan.json` and `full-import-receipt.json` in
 the same private staging directory as the verified payload. The receipt's
 database name must match the one derived from that directory; it is not
-a destination-selection input. Both modes import the complete dump,
+a destination-selection input. The reviewed importer also observes the
+PostgreSQL primary's cluster system identifier and newly created database
+OID, from the canonical catalog query before and after import. It requires
+a non-superuser restore operator provisioned with permission to read
+`pg_catalog.pg_control_system()` on the maintenance and fresh target
+database. The tool never grants this permission or creates a privileged
+role; absence fails closed before database creation when detected on the
+maintenance connection. The raw inspection primitive remains unchanged.
+The private receipt now carries `database_identity`; older pre-release
+receipts must be regenerated via a new reviewed isolated import rather than
+guessing identity. Targeted evidence of catalog and exact-target refusals
+is pending CI. Both modes import the complete dump,
 check the original journal, and keep migration and serving authorization
 false. Recheck current target and archive before preparing a migration
 request; a partial receipt cannot substitute for a complete receipt.
@@ -506,7 +517,11 @@ The separately signed target release and the actual stock target
 installer's inventory can now be compared using
 [`rustok-cli install inspect-backup-target`](../rustok-installer-cli/README.md#inspect-a-signed-backup-target).
 This is read-only target evidence, not cross-scope execution or serving authority;
-its targeted installer CI is pending.
+[Installer CLI run 51981334643](https://github.com/RusTokRs/RusTok/actions/runs/51981334643)
+passed signed target inspection and the stock Core binary with unusable
+database settings, along with the existing fifteen focused installer
+checks. [Regression 51981334633](https://github.com/RusTokRs/RusTok/actions/runs/51981334633)
+passed the sixteen archive/migration scenarios and stock migrator check.
 
 ## Prepare and run an isolated restored migration phase
 
@@ -524,7 +539,8 @@ cargo run -p rustok-backup-archive -- prepare-full-migrations \
 The output request includes `import_acknowledgement_sha256` for either mode;
 reprepare transient pre-release requests using the earlier partial-only field.
 It binds the exact archive, target declaration, isolated
-database and prior reviewed import acknowledgement, captured rows/contributors,
+database name, cluster system identifier, database OID and prior reviewed
+import acknowledgement, captured rows/contributors,
 excluded modules, and exact exported target inventory hash. The archived
 and target registry/source evidence must be present and consistent; active
 applied migration contributors and declared local source digests must match.
@@ -546,8 +562,10 @@ DATABASE_URL=<isolated-restored-db-url> rustok-migrate restore-phase \
 
 The chosen `standard` or `iggy` inventory is re-exported and its exact
 canonical declaration digest must match before connecting. The runner
-checks the named isolated database, its non-superuser owner, PUBLIC CONNECT
-denial and exact captured history under the shared session lock. Repeat
+checks the named isolated database, its cluster system identifier and OID,
+non-superuser owner, PUBLIC CONNECT denial and exact captured history under
+the shared session lock before and after every step. Catalog identity is
+not proof of a network endpoint or of independently authorized cutover. Repeat
 with the same reviewed request to resume only committed pending steps.
 Completion is isolated migration evidence, never permission to route
 traffic or run workers. The acknowledgement is not an authenticated

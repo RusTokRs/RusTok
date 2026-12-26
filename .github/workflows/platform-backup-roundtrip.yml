@@ -89,6 +89,7 @@ jobs:
           for case in tests::rejects_corruption_duplicate_keys_and_bad_terminators \
             pack::tests::packs_and_verifies_without_overwriting_an_archive \
             restore_db::tests::rejects_connection_strings_and_sql_in_database_names \
+            restore_db::tests::reviewed_identity_rejects_noncanonical_cluster_and_oid \
             restore_storage::tests::preserves_keys_but_rejects_local_collisions_and_versioned_objects \
             composition::tests::reviewed_digital_case_to_content_reports_missing_and_disabled \
             composition::tests::preview_reports_definition_drift_and_rejects_invalid_projection \
@@ -178,7 +179,8 @@ jobs:
                       "restored_request_changed_ack_or_inventory_refused", "changed_installation_scope_refused",
                       "ambiguous_and_foreign_binding_refused", "full_reviewed_import_and_interleaved_migration",
                       "full_missing_or_stale_refused_before_database", "full_wrong_mode_and_redirected_receipt_refused",
-                      "full_history_and_replay_preserved"):
+                      "full_history_and_replay_preserved", "reviewed_catalog_permission_required_before_creation",
+                      "wrong_cluster_and_database_oid_refused_before_migration"):
               assert result[key] is True
           result["revision"] = os.environ["GITHUB_SHA"]
           (temp / "backup-forward-evidence.json").write_text(json.dumps(result, indent=2) + "\n")

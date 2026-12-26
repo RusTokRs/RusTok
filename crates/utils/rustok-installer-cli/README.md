@@ -64,7 +64,12 @@ both execution and serving authorization false. It does not verify current
 revocation, source provenance, data contracts or the destination database;
 does not launch anything; and must not serve as an admission receipt.
 Existing release signer integration and owner authorization are follow-up
-work. Targeted installer CI is pending.
+work. [Installer CLI run 51981334643](https://github.com/RusTokRs/RusTok/actions/runs/51981334643)
+on `2616ef3b` passed sixteen exact test invocations, formatting and the
+real stock Core CLI dispatch with an unusable database URL. Correct signed
+canonical inventory succeeded, while wrong digest/layout/composition,
+tampered/expired receipt and unsupported option were refused. No actual
+database or cross-scope execution was admitted.
 
 ## Inspect the exact installer attempt
 

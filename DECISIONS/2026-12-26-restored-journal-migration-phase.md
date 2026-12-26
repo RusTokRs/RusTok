@@ -56,6 +56,13 @@ permission to mutate its data.
   fails rather than being assumed applied.
 - Restrict the restored runner to the explicitly named create-only recovery
   database, with its non-superuser owner and no default PUBLIC CONNECT.
+  Require observed primary cluster system identifier and database OID
+  from the reviewed import; re-observe both on the exact locked migration
+  session before and after each step. Do not infer physical identity from
+  the database name or a matching journal. Observation requires catalog
+  privileges provisioned externally; the archive tool grants none.
+  These narrower recovery identity facts do not replace the Installer
+  supervisor's separately authenticated endpoint/placement identity.
   These structural checks do not establish network isolation or authorize
   any deployment.
 

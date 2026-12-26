@@ -90,6 +90,7 @@ fn prepare_migration_request(
         "reviewed import evidence must be in a real private staging directory"
     );
     let receipt: ReviewedDatabaseRestore = read_json(&staged.join(mode.receipt_file()))?;
+    receipt.database_identity.validate()?;
     ensure!(
         receipt.outcome == mode.outcome()
             && staged_database_name(staged)? == receipt.database
@@ -264,6 +265,7 @@ fn prepare_migration_request(
         target_inventory_sha256: names.target_inventory_sha256,
         phase: RestoredExecutionPhase {
             isolated_database: receipt.database,
+            database_identity: receipt.database_identity,
             captured,
             excluded_modules: receipt.excluded_modules,
             steps: names.target_not_applied,

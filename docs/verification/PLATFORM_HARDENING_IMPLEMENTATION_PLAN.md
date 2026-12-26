@@ -607,9 +607,17 @@ structurally rather than through a broad text allowlist.
      wrong-mode/redirected receipt refusal passed. A read-only native
      installer command now matches the reviewed migration digest to the
      actual linked inventory and signed target release, without touching a
-     database. Targeted installer evidence pending; live database identity,
-     data-owner contracts, authorization and cross-scope execution remain
-     separate. Verify empty
+     database. [Installer CLI run 51981334643](https://github.com/RusTokRs/RusTok/actions/runs/51981334643)
+     passed sixteen exact invocations, the real stock Core CLI with an
+     invalid database connection, and formatting. The
+     [archive regression](https://github.com/RusTokRs/RusTok/actions/runs/51981334633)
+     also passed sixteen targeted invocations.
+     Reviewed import now records PostgreSQL cluster system identifier and
+     database OID, and migration execution rechecks both under its lock.
+     Missing catalog privilege, wrong incarnation and same-name foreign
+     cluster are pending targeted CI. Actual database endpoint authorization,
+     data-owner contracts, and cross-scope execution remain separate.
+     Verify empty
      and retained-data cases, preserve owner rows/objects/history and expose
      partial outcome; Core, active dependency, integrity and security failures
      still block serving.

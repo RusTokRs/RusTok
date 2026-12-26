@@ -5,8 +5,8 @@ use rustok_core::{MigrationDependencyDescriptor, MigrationSource};
 use rustok_migrations::{
     MigrationInventory, MigrationOwner, ModuleMigrationSource,
     execution::{
-        CapturedMigration, ExecutionError, ExecutionPhase, RestoredExecutionPhase,
-        RestoredPhasePreview, StepRunner, plan_restored_migrations,
+        CapturedMigration, ExecutionError, ExecutionPhase, RestoredDatabaseIdentity,
+        RestoredExecutionPhase, RestoredPhasePreview, StepRunner, plan_restored_migrations,
     },
 };
 use sea_orm_migration::prelude::*;
@@ -346,6 +346,27 @@ async fn older_archive_forward_migrates_on_newer_composition() {
         "CREATE ROLE forward_reader LOGIN NOSUPERUSER PASSWORD 'backup-fixture-only'",
     );
 
+    // The reviewed importer and migration runner may observe pg_control_system
+    // as a non-superuser. Provision the diagnostic privilege in these
+    // disposable fixtures, not as an implicit grant from the backup tool.
+    sql(
+        SOURCE,
+        "postgres",
+        "postgres",
+        "GRANT pg_monitor TO forward_backup",
+    );
+    sql(
+        TARGET,
+        "postgres",
+        "postgres",
+        "GRANT pg_monitor TO forward_restore",
+    );
+    sql(
+        TARGET,
+        "postgres",
+        "postgres",
+        "CREATE ROLE forward_unobserved LOGIN NOSUPERUSER CREATEDB PASSWORD 'backup-fixture-only'",
+    );
     let source_url = url(SOURCE, "forward_backup", "forward_source");
     let mut source_runner = StepRunner::connect(
         &source_url,
@@ -768,6 +789,28 @@ async fn older_archive_forward_migrates_on_newer_composition() {
     assert!(!apply_full(&"0".repeat(64), &gap_modules).status.success());
     assert!(!apply_full(full_ack, &partial_target).status.success());
     assert_eq!(count(), before_full);
+    // A reviewed import lacking cluster observation cannot create a target.
+    let unobserved = invoke(
+        TARGET,
+        "forward_unobserved",
+        "postgres",
+        &[
+            "restore-db-full",
+            "--isolated-target",
+            "--trusted-archive",
+            "--acknowledge",
+            full_ack,
+            path(&archive),
+            path(&parent),
+            path(&gap_modules),
+        ],
+    );
+    assert!(!unobserved.status.success());
+    assert!(
+        String::from_utf8_lossy(&unobserved.stderr)
+            .contains("reviewed restore requires PostgreSQL cluster catalog observation")
+    );
+    assert_eq!(count(), before_full);
     let full_receipt: Value = serde_json::from_str(&success(
         apply_full(full_ack, &gap_modules),
         "complete reviewed database import",
@@ -828,7 +871,99 @@ async fn older_archive_forward_migrates_on_newer_composition() {
     assert!(full_request.request.phase.excluded_modules.is_empty());
     assert_eq!(full_request.request.phase.steps, [EARLY_EXTRA, BACKFILL]);
     assert_eq!(full_request.request.import_acknowledgement_sha256, full_ack);
+    let expected_identity: RestoredDatabaseIdentity =
+        serde_json::from_value(full_receipt["database_identity"].clone()).unwrap();
+    assert_eq!(
+        expected_identity,
+        full_request.request.phase.database_identity
+    );
+    assert_eq!(
+        expected_identity.system_identifier,
+        sql(
+            TARGET,
+            "postgres",
+            "postgres",
+            "SELECT system_identifier FROM pg_control_system()"
+        )
+    );
+    assert_eq!(
+        expected_identity.database_oid.to_string(),
+        sql(
+            TARGET,
+            "forward_restore",
+            full_db,
+            "SELECT oid FROM pg_database WHERE datname=current_database()"
+        )
+    );
     let full_url = url(TARGET, "forward_restore", full_db);
+    // Even a freshly re-acknowledged wrong OID is rejected on the connected
+    // target, before running any migration.
+    let mut wrong_incarnation = full_request.request.clone();
+    wrong_incarnation.phase.database_identity.database_oid =
+        expected_identity.database_oid.checked_add(1).unwrap();
+    let wrong_incarnation = RestoredPhasePreview::new(wrong_incarnation).unwrap();
+    assert!(matches!(
+        StepRunner::connect_acknowledged_restored_phase(
+            &full_url,
+            inventory(true, false, true),
+            wrong_incarnation.clone(),
+            &wrong_incarnation.acknowledgement_sha256
+        ).await,
+        Err(ExecutionError::InvalidRestoredHistory(message)) if message.contains("cluster and database OID")
+    ));
+    // Same database name, same captured journal, non-superuser owner and no
+    // PUBLIC CONNECT on a genuinely different PostgreSQL cluster.
+    sql(
+        SOURCE,
+        "postgres",
+        "postgres",
+        &format!("CREATE DATABASE {full_db} TEMPLATE forward_source OWNER forward_backup"),
+    );
+    sql(
+        SOURCE,
+        "postgres",
+        "postgres",
+        &format!("REVOKE CONNECT ON DATABASE {full_db} FROM PUBLIC"),
+    );
+    assert_eq!(
+        sql(
+            SOURCE,
+            "forward_backup",
+            full_db,
+            "SELECT count(*) FROM public.seaql_migrations"
+        ),
+        "2"
+    );
+    assert!(matches!(
+        StepRunner::connect_acknowledged_restored_phase(
+            &url(SOURCE, "forward_backup", full_db),
+            inventory(true, false, true),
+            full_request.clone(),
+            &full_request.acknowledgement_sha256
+        ).await,
+        Err(ExecutionError::InvalidRestoredHistory(message)) if message.contains("cluster and database OID")
+    ));
+    for (port, user) in [(SOURCE, "forward_backup"), (TARGET, "forward_restore")] {
+        assert_eq!(
+            sql(
+                port,
+                user,
+                full_db,
+                "SELECT to_regclass('public.extra_preferences') IS NULL"
+            ),
+            "t"
+        );
+        assert_eq!(
+            sql(
+                port,
+                user,
+                full_db,
+                "SELECT count(*) FROM public.seaql_migrations"
+            ),
+            "2"
+        );
+    }
+
     let mut full_runner = StepRunner::connect_acknowledged_restored_phase(
         &full_url,
         inventory(true, false, true),
@@ -1281,6 +1416,7 @@ async fn older_archive_forward_migrates_on_newer_composition() {
 
     let phase = RestoredExecutionPhase {
         isolated_database: partial_db.to_owned(),
+        database_identity: serde_json::from_value(receipt["database_identity"].clone()).unwrap(),
         captured: captured_history.clone(),
         excluded_modules: exclusions.clone(),
         steps: plan.pending.clone(),
@@ -1571,6 +1707,8 @@ async fn older_archive_forward_migrates_on_newer_composition() {
         "full_missing_or_stale_refused_before_database",
         "full_wrong_mode_and_redirected_receipt_refused",
         "full_history_and_replay_preserved",
+        "reviewed_catalog_permission_required_before_creation",
+        "wrong_cluster_and_database_oid_refused_before_migration",
     ] {
         evidence[key] = json!(true);
     }

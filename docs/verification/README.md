@@ -131,7 +131,15 @@ scoped formatting and stock composition-base CLI compilation.
 [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51979751467/artifacts/17924547461).
 The installer read-only target inspection now joins the signed release,
 linked composition and linked canonical migration digest with the reviewed
-digest. Its targeted CI is pending. Authenticated owner-aware execution
+digest. [Installer CLI run 51981334643](https://github.com/RusTokRs/RusTok/actions/runs/51981334643)
+passed sixteen exact invocations, stock Core CLI inspection with a
+deliberately unusable database URL, and formatting.
+[Archive regression 51981334633](https://github.com/RusTokRs/RusTok/actions/runs/51981334633)
+also passed sixteen targeted invocations and stock migrator compilation.
+Reviewed import now requires current PostgreSQL primary/catalog observation,
+binds the cluster system identifier and database OID, and the locked
+migration session rechecks both. Exact-target and privilege refusal
+evidence is pending CI. Authenticated owner-aware execution
 admission and partial serving are open.
 
 ## Main Documents

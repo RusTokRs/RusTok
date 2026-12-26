@@ -499,7 +499,22 @@ The full reviewed handoff applied interleaved pending steps on synthetic
 owners, retained exact history and replayed without writes.
 The installer can now compare its linked inventory's canonical digest
 with the independently signed target release and reviewed target digest;
-entry-point evidence is pending CI. Cross-scope execution remains closed.
+[Installer CLI run 51981334643](https://github.com/RusTokRs/RusTok/actions/runs/51981334643)
+passed the actual Core binary and sixteen exact installer invocations;
+[archive regression 51981334633](https://github.com/RusTokRs/RusTok/actions/runs/51981334633)
+was also green. Cross-scope execution remains closed.
+
+The reviewed restored-phase request now requires the observed PostgreSQL
+cluster system identifier and database OID as well as its isolated name.
+The same catalog query is used by the importer and migration owner; the
+locked non-reconnecting session revalidates the identity, primary and
+isolation facts before and after every migration. Wrong same-name database
+or a different incarnation cannot satisfy the binding. The restore operator
+must already have read access to `pg_control_system()`; the runner does
+not grant permissions. This is a physical identity observation, not an
+authenticated endpoint, archive, current operator or serving receipt.
+Old transient requests require a newly reviewed import. Targeted evidence
+is pending CI.
 
 ### Verification evidence
 
