@@ -1001,6 +1001,27 @@ separate broker, independent package lifecycle and production release-host
 qualification remain distinct gates rather than implicit claims of this
 generated API checklist.
 
+### Generated remote TLS transport acceptance
+
+The next transport gate builds on the completed generated API checklist.
+Use a separate opt-in `--generated-remote-tls-api-tests-only --postgres`
+profile and the same real generated compact RecordPort owner and
+independent client sources. Provision ephemeral OpenSSL CA/leaf identities
+inside a private disposable fixture; do not require a deployment credential
+or fall back to plaintext. Require TLS startup with both certificate and
+key; test missing/partial identity, explicit plaintext guard and actual
+wire downgrade refusal, unknown CA, mismatched host identity, public-root
+fallback, and incorrect service token with no owner receipt/write effects.
+Then reuse the portable owner scenario over actual TLS and restart the
+service with a newly issued certificate from a different CA. The previous
+trust root cannot write; new trust permits the same durable UUID replay and
+preserves exactly one owner record at revision 2. Compile the client-only
+graph independently without storage, owner, GraphQL or default server.
+Preview required OpenSSL and PostgreSQL fixture services without
+accessing credentials. This is local real TLS with controlled trust
+replacement, not external deployment, mTLS or ingress qualification.
+Record execution evidence separately.
+
 ## Module authoring sequence
 
 1. In parallel with isolation, close applicable [registration and consumer

@@ -5,6 +5,21 @@ use std::{fs, path::Path};
 const OWNER: &str = "rustok-scaffold-matrix-remote-port-api";
 const PORTS: &str = "rustok-scaffold-matrix-remote-port-api-ports";
 const CASE: &str = "postgres_generated_remote_record_port_contract";
+const TLS_CASE: &str = "postgres_generated_remote_tls_contract";
+const TLS_CASE_ARGS: &[&str] = &[
+    "--locked",
+    "-p",
+    OWNER,
+    "--no-default-features",
+    "--features",
+    "service,grpc-client",
+    "--test",
+    "remote_record_tls",
+    TLS_CASE,
+    "--",
+    "--exact",
+    "--ignored",
+];
 const FIXTURE: &[&str] = &[
     "scaffold_matrix_remote_port_api",
     "--with-db",
@@ -42,16 +57,34 @@ const GRAPH_ARGS: &[&str] = &[
     "{p}",
 ];
 
-pub(super) fn preview(offline: bool, postgres: bool) -> serde_json::Value {
+pub(super) fn preview(offline: bool, postgres: bool, tls: bool) -> serde_json::Value {
     let cargo = |command: &str, args: &[&str]| preview_cargo(offline, command, args);
     let manifest = "<disposable>/remote-consumer/Cargo.toml";
-    let positive = cargo("test", CASE_ARGS);
+    let positive = cargo("test", if tls { TLS_CASE_ARGS } else { CASE_ARGS });
+    let mut requirements = vec![
+        format!("explicit disposable PostgreSQL with CREATE DATABASE via {GENERATED_POSTGRES_URL}"),
+        "supervised generated gRPC child on loopback only".to_owned(),
+    ];
+    if tls {
+        requirements
+            .push("OpenSSL req/x509, ephemeral fixture-only CA and server identities".to_owned());
+    }
+    let negative = if tls {
+        serde_json::json!({
+            "within_positive_case": ["absent and partial server TLS configuration", "wrong CA",
+                "wrong hostname", "plaintext and public-root fallback", "wrong service token",
+                "retired CA after real owner restart", "no denied record or receipt side effects"],
+        })
+    } else {
+        serde_json::json!({ "mutation": "replace disposable gRPC decoded title", "command": positive,
+            "expected_failure": "generated RecordPort create response title" })
+    };
     serde_json::json!({
-        "profile": "generated-remote-port-api-tests-only",
+        "profile": if tls { "generated-remote-tls-api-tests-only" } else { "generated-remote-port-api-tests-only" },
         "fixture": FIXTURE,
         "requires_postgres": true,
         "postgres_selected": postgres,
-        "external_services": [format!("explicit disposable PostgreSQL with CREATE DATABASE via {GENERATED_POSTGRES_URL}"), "supervised generated gRPC child on loopback only"],
+        "external_services": requirements,
         "providers": ["published RecordPort and independent gRPC client binding", "real generated owner service and migrated PostgreSQL", "explicit actor and two tenant allowlists", "durable owner operation receipts"],
         "consumer_sources": ["tests/record/port_consumer.rs", "tests/record/remote_consumer.rs"],
         "consumer_check": cargo("check", &["--manifest-path", manifest]),
@@ -59,12 +92,12 @@ pub(super) fn preview(offline: bool, postgres: bool) -> serde_json::Value {
         "consumer_feature_graph": cargo("tree", &["--locked", "--manifest-path", manifest, "--edges", "features", "--prefix", "none"]),
         "owner_graph": cargo("tree", GRAPH_ARGS),
         "positive": positive,
-        "negative": { "mutation": "replace disposable gRPC decoded title", "command": positive, "expected_failure": "generated RecordPort create response title" }
+        "negative": negative
     })
 }
 
 impl Matrix {
-    pub(super) fn generated_remote_port_api_tests(&self, scratch: &Path) -> Result<()> {
+    pub(super) fn generated_remote_port_api_tests(&self, scratch: &Path, tls: bool) -> Result<()> {
         self.generate_with_matching_previews(FIXTURE)?;
         let tree = self.cargo_process("tree").args(GRAPH_ARGS).output()?;
         ensure!(
@@ -91,6 +124,13 @@ impl Matrix {
             ],
         )?;
         self.check_generated_remote_port_consumer(scratch, OWNER, PORTS)?;
+        if tls {
+            self.generated_api_case(TLS_CASE, TLS_CASE_ARGS)?;
+            println!(
+                "Generated TLS RecordPort contract passed; trust, identity and plaintext refusals and durable replay verified."
+            );
+            return Ok(());
+        }
         self.generated_api_case(CASE, CASE_ARGS)?;
         let path = self
             .source
@@ -139,11 +179,11 @@ mod tests {
 
     #[test]
     fn remote_preview_selects_explicit_postgres_and_independent_client() {
-        let plan = preview(true, false);
+        let plan = preview(true, false, false);
         assert_eq!(plan["requires_postgres"], true);
         assert_eq!(plan["postgres_selected"], false);
         assert_eq!(plan["positive"], plan["negative"]["command"]);
-        let selected = preview(false, true);
+        let selected = preview(false, true, false);
         assert_eq!(
             selected["positive"],
             serde_json::json!([
@@ -165,5 +205,32 @@ mod tests {
         );
         assert_eq!(selected["consumer_sources"].as_array().unwrap().len(), 2);
         assert_eq!(selected["postgres_selected"], true);
+    }
+
+    #[test]
+    fn tls_preview_is_opt_in_and_names_only_the_real_tls_case() {
+        let plan = preview(true, false, true);
+        assert_eq!(plan["profile"], "generated-remote-tls-api-tests-only");
+        assert_eq!(plan["requires_postgres"], true);
+        assert_eq!(plan["postgres_selected"], false);
+        assert_eq!(
+            plan["positive"],
+            serde_json::json!(preview_cargo(true, "test", TLS_CASE_ARGS))
+        );
+        assert!(
+            plan["external_services"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|value| value.as_str().unwrap().contains("OpenSSL"))
+        );
+        assert!(
+            plan["negative"]["within_positive_case"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|value| value == "wrong hostname")
+        );
+        assert!(plan["negative"].get("command").is_none());
     }
 }

@@ -22,7 +22,7 @@ mod selected_next_storefront_api;
 mod selected_public_projection_api;
 mod selected_standalone_form_api;
 
-pub(crate) const USAGE: &str = "cargo xtask module verify-scaffold [--offline] [--generated-api-tests-only | --generated-fba-api-tests-only | --generated-mounted-api-tests-only | --generated-public-mounted-api-tests-only | --generated-fba-public-mounted-api-tests-only | --generated-fba-public-collection-api-tests-only | --generated-port-api-tests-only | --generated-remote-port-api-tests-only | --generated-selected-public-projection-api-tests-only | --generated-selected-fba-public-projection-api-tests-only | --generated-selected-fba-admin-api-tests-only | --generated-selected-standalone-form-api-tests-only | --generated-selected-next-admin-api-tests-only | --generated-selected-next-storefront-api-tests-only | --record-ports-only | --flex-donor-only | --public-index-only | --public-search-only | --public-cache-only | --public-events-only | --standalone-outbox-only | --standalone-projections-only | --composition-only | --admin-clients-only | --storefront-browser-only] [--postgres (generated API tests only)] [--dry-run (generated API tests only)]";
+pub(crate) const USAGE: &str = "cargo xtask module verify-scaffold [--offline] [--generated-api-tests-only | --generated-fba-api-tests-only | --generated-mounted-api-tests-only | --generated-public-mounted-api-tests-only | --generated-fba-public-mounted-api-tests-only | --generated-fba-public-collection-api-tests-only | --generated-port-api-tests-only | --generated-remote-port-api-tests-only | --generated-remote-tls-api-tests-only | --generated-selected-public-projection-api-tests-only | --generated-selected-fba-public-projection-api-tests-only | --generated-selected-fba-admin-api-tests-only | --generated-selected-standalone-form-api-tests-only | --generated-selected-next-admin-api-tests-only | --generated-selected-next-storefront-api-tests-only | --record-ports-only | --flex-donor-only | --public-index-only | --public-search-only | --public-cache-only | --public-events-only | --standalone-outbox-only | --standalone-projections-only | --composition-only | --admin-clients-only | --storefront-browser-only] [--postgres (generated API tests only)] [--dry-run (generated API tests only)]";
 
 const GENERATED_FBA_API_OWNER: &str = "rustok-scaffold-matrix-fba-api";
 const GENERATED_FBA_API_TEST: &str = "generated_fba_admin_graphql_receipts";
@@ -265,6 +265,7 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
             | "--generated-fba-public-collection-api-tests-only"
             | "--generated-port-api-tests-only"
             | "--generated-remote-port-api-tests-only"
+            | "--generated-remote-tls-api-tests-only"
             | "--generated-selected-public-projection-api-tests-only"
             | "--generated-selected-fba-public-projection-api-tests-only"
             | "--generated-selected-fba-admin-api-tests-only"
@@ -296,7 +297,9 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
     let mounted_api = profile == Some("--generated-mounted-api-tests-only");
     let port_api = profile == Some("--generated-port-api-tests-only");
     let public_mounted_api = profile == Some("--generated-public-mounted-api-tests-only");
-    let remote_port_api = profile == Some("--generated-remote-port-api-tests-only");
+    let remote_tls_api = profile == Some("--generated-remote-tls-api-tests-only");
+    let remote_port_api =
+        profile == Some("--generated-remote-port-api-tests-only") || remote_tls_api;
     let fba_public_mounted_api = profile == Some("--generated-fba-public-mounted-api-tests-only");
     let fba_public_collection_api =
         profile == Some("--generated-fba-public-collection-api-tests-only");
@@ -364,7 +367,7 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
         } else if public_mounted_api {
             public_mounted_api::preview(offline, generated_postgres)
         } else if remote_port_api {
-            remote_port_api::preview(offline, generated_postgres)
+            remote_port_api::preview(offline, generated_postgres, remote_tls_api)
         } else if port_api {
             port_api::preview(offline, generated_postgres)
         } else if profile == Some("--generated-fba-api-tests-only") {
@@ -383,6 +386,15 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
                 url.starts_with("postgres://") || url.starts_with("postgresql://")
             }),
             "--postgres requires an explicitly disposable {GENERATED_POSTGRES_URL} with CREATE DATABASE"
+        );
+    }
+    if remote_tls_api {
+        ensure!(
+            Command::new("openssl")
+                .arg("version")
+                .output()
+                .is_ok_and(|output| output.status.success()),
+            "Remote TLS RecordPort requires an installed OpenSSL executable"
         );
     }
     if explicit_api {
@@ -489,7 +501,7 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
     } else if public_mounted_api {
         matrix.generated_public_mounted_api_tests(generated_postgres)?;
     } else if remote_port_api {
-        matrix.generated_remote_port_api_tests(&scratch.root)?;
+        matrix.generated_remote_port_api_tests(&scratch.root, remote_tls_api)?;
     } else if port_api {
         matrix.generated_port_api_tests(&scratch.root, generated_postgres)?;
     } else if profile == Some("--record-ports-only") {

@@ -52,7 +52,7 @@ pub(crate) fn render_backend(
     };
     let fba_service = if opts.has_fba_service() {
         format!(
-            "\nservice = [\"dep:tonic\", \"{crate_name}-ports/grpc-server\"]\ngrpc-client = [\"{crate_name}-ports/grpc-client\"]\n\n[[bin]]\nname = \"{crate_name}-service\"\npath = \"src/bin/service.rs\"\nrequired-features = [\"service\"]\n\n[[test]]\nname = \"fba\"\npath = \"tests/fba.rs\"\nrequired-features = [\"service\", \"grpc-client\"]\n\n[[test]]\nname = \"remote_record_port\"\npath = \"tests/remote_record_port.rs\"\nrequired-features = [\"service\", \"grpc-client\"]\n{fba_api_target}{public_api_target}"
+            "\nservice = [\"dep:tonic\", \"{crate_name}-ports/grpc-server\"]\ngrpc-client = [\"{crate_name}-ports/grpc-client\"]\n\n[[bin]]\nname = \"{crate_name}-service\"\npath = \"src/bin/service.rs\"\nrequired-features = [\"service\"]\n\n[[test]]\nname = \"fba\"\npath = \"tests/fba.rs\"\nrequired-features = [\"service\", \"grpc-client\"]\n\n[[test]]\nname = \"remote_record_port\"\npath = \"tests/remote_record_port.rs\"\nrequired-features = [\"service\", \"grpc-client\"]\n\n[[test]]\nname = \"remote_record_tls\"\npath = \"tests/remote_record_tls.rs\"\nrequired-features = [\"service\", \"grpc-client\"]\n{fba_api_target}{public_api_target}"
         )
     } else {
         String::new()
@@ -86,8 +86,13 @@ pub(crate) fn render_backend(
         } else {
             "rustok-outbox.workspace = true\nrustok-test-utils.workspace = true\n"
         };
+        let tls_fixture = if opts.has_fba_service() {
+            "tempfile.workspace = true\n"
+        } else {
+            ""
+        };
         format!(
-            "chrono.workspace = true\n{api}\nsea-orm.workspace = true\nthiserror.workspace = true\nuuid.workspace = true\n\n[dev-dependencies]\nrustok-migrations.workspace = true\ntokio.workspace = true\n{relay_test}{admin_api_test}{public_api_test}"
+            "chrono.workspace = true\n{api}\nsea-orm.workspace = true\nthiserror.workspace = true\nuuid.workspace = true\n\n[dev-dependencies]\nrustok-migrations.workspace = true\ntokio.workspace = true\n{relay_test}{admin_api_test}{public_api_test}{tls_fixture}"
         )
     } else if entity.is_some() {
         "chrono.workspace = true\nrustok-api = { workspace = true, features = [\"runtime\"] }\nrustok-cache-ports.workspace = true\nrustok-events.workspace = true\nrustok-search-ports = { workspace = true, features = [\"public-query\"] }\nrustok-search-embedded.workspace = true\nsea-orm.workspace = true\nserde.workspace = true\nserde_json.workspace = true\nthiserror.workspace = true\ntracing.workspace = true\nuuid.workspace = true\n\n[dev-dependencies]\nrustok-cache.workspace = true\nrustok-channel-ports.workspace = true\nrustok-migrations.workspace = true\nrustok-modules.workspace = true\nrustok-outbox-storage.workspace = true\nrustok-search.workspace = true\nrustok-settings.workspace = true\nrustok-test-utils.workspace = true\ntokio.workspace = true\ntoml.workspace = true\n".to_owned()
@@ -1313,6 +1318,55 @@ mod tests {
                 .iter()
                 .any(|(path, _)| path.ends_with("tests/remote_record_port.rs"))
         );
+    }
+
+    #[test]
+    fn generated_remote_tls_profile_is_service_only() {
+        let mut opts = options();
+        opts.with_db = true;
+        opts.entity = Some("record".into());
+        opts.local_records = true;
+        opts.fba_resource = Some("Posts".into());
+        for embedded in [false, true] {
+            opts.fba_embedded = embedded;
+            let backend = render_backend(&opts, "Example", Some("m20261126_000001"));
+            let manifest = backend
+                .iter()
+                .find(|(path, _)| path == std::path::Path::new("Cargo.toml"))
+                .unwrap();
+            let cargo: toml::Table = toml::from_str(&manifest.1).unwrap();
+            assert!(cargo["dependencies"].get("tempfile").is_none());
+            assert_eq!(
+                cargo["dev-dependencies"].get("tempfile").is_some(),
+                !embedded
+            );
+            let target = cargo
+                .get("test")
+                .and_then(toml::Value::as_array)
+                .and_then(|targets| {
+                    targets
+                        .iter()
+                        .find(|test| test["name"].as_str() == Some("remote_record_tls"))
+                });
+            assert_eq!(target.is_some(), !embedded);
+            if let Some(target) = target {
+                assert_eq!(
+                    target["required-features"].as_array().unwrap(),
+                    &[
+                        toml::Value::String("service".into()),
+                        toml::Value::String("grpc-client".into())
+                    ]
+                );
+            }
+            let files = super::super::fba::render(&opts, "Example");
+            for expected in ["tests/remote_record_tls.rs", "tests/record/tls_identity.rs"] {
+                let source = files.iter().find(|(path, _)| path.ends_with(expected));
+                assert_eq!(source.is_some(), !embedded);
+                if let Some((_, source)) = source {
+                    syn::parse_file(source).unwrap();
+                }
+            }
+        }
     }
 
     #[test]

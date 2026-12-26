@@ -1,0 +1,162 @@
+//! Actual generated service and client, TLS on loopback only.
+//! This fixture is not external deployment or production certificate evidence.
+#[path = "record/port_fixture.rs"]
+mod port_fixture;
+#[path = "record/remote_consumer.rs"]
+mod remote_consumer;
+#[path = "record/tls_identity.rs"]
+mod tls_identity;
+
+use __OWNER___ports::{RecordOperation, RecordPort, RecordView, grpc::GrpcRecords};
+use rustok_api::PortErrorKind;
+use rustok_outbox_storage::{
+    SysEvents, idempotency::{OwnerOperationScope, ReceiptObservation, observe_receipt, scoped_caller_idempotency_key},
+};
+use rustok_test_utils::{
+    db::unique_postgres_database_name,
+    postgres_fixture::{PostgresChild, PostgresDatabase, with_postgres_database},
+};
+use sea_orm::{ConnectionTrait, DatabaseConnection, EntityTrait, PaginatorTrait, Statement};
+use std::{net::TcpListener, process::Stdio, time::Duration};
+use tokio::process::Command;
+use uuid::Uuid;
+
+const TOKEN: &str = "record-generated-tls-fixture-credential-0123456789";
+
+fn command(fixture: &PostgresDatabase, address: &str, actor: Uuid, tenants: [Uuid; 2]) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE___PACKAGE__-service"));
+    command.env("__ENV___DATABASE_URL", fixture.url())
+        .env("__ENV___GRPC_BIND", address)
+        .env("__ENV___GRPC_ACTOR", actor.to_string())
+        .env("__ENV___GRPC_TENANTS", format!("{},{}", tenants[0], tenants[1]))
+        .env("__ENV___GRPC_TOKEN", TOKEN)
+        .env_remove("__ENV___ALLOW_INSECURE_LOOPBACK")
+        .env_remove("__ENV___TLS_CERT")
+        .env_remove("__ENV___TLS_KEY")
+        .env_remove("__ENV___ADMIN_TOKEN")
+        .env_remove("__ENV___INDEX_TOKEN");
+    command
+}
+
+async fn reject_incomplete_identity(fixture: &PostgresDatabase, address: &str,
+    actor: Uuid, tenants: [Uuid; 2], identity: &tls_identity::TlsIdentity) {
+    for cert_only in [false, true] {
+        let mut rejected = command(fixture, address, actor, tenants);
+        if cert_only {
+            rejected.env("__ENV___TLS_CERT", &identity.cert);
+        }
+        rejected.stdout(Stdio::piped()).stderr(Stdio::piped());
+        let child = fixture.spawn_child(&mut rejected).unwrap();
+        let output = tokio::time::timeout(Duration::from_secs(10),
+            child.wait_with_output_bounded(16 * 1024)).await
+            .expect("service must refuse missing/partial TLS configuration").unwrap();
+        assert!(!output.status.success());
+        assert!(String::from_utf8_lossy(&output.stderr)
+            .contains("Configure TLS or explicitly enable plaintext loopback"));
+    }
+}
+
+fn start(fixture: &PostgresDatabase, address: &str, actor: Uuid, tenants: [Uuid; 2],
+    identity: &tls_identity::TlsIdentity) -> PostgresChild {
+    let mut command = command(fixture, address, actor, tenants);
+    command.env("__ENV___TLS_CERT", &identity.cert).env("__ENV___TLS_KEY", &identity.key);
+    fixture.spawn_child(&mut command).expect("start actual generated TLS service")
+}
+
+async fn ready(provider: &dyn RecordPort, child: &PostgresChild, actor: Uuid, tenant: Uuid) {
+    for _ in 0..60 {
+        assert!(child.try_wait().await.unwrap().is_none(), "TLS owner exited during startup");
+        let probe = provider.execute(
+            port_fixture::context(actor, tenant, Uuid::new_v4()).with_deadline(Duration::from_millis(300)),
+            port_fixture::read(Uuid::new_v4()),
+        ).await;
+        if probe.is_err_and(|error| error.kind == PortErrorKind::NotFound) {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("generated TLS provider did not become ready");
+}
+
+async fn count(db: &DatabaseConnection, table: &str) -> i64 {
+    db.query_one_raw(Statement::from_string(db.get_database_backend(), format!("SELECT COUNT(*) AS count FROM {table}")))
+        .await.unwrap().unwrap().try_get("", "count").unwrap()
+}
+
+async fn reject_transport(provider: &dyn RecordPort, actor: Uuid, tenant: Uuid) {
+    let error = provider.execute(port_fixture::context(actor, tenant, Uuid::new_v4()),
+        RecordOperation::Create(port_fixture::title("en", "TLS refused"))).await.unwrap_err();
+    // Authentication of the transport is distinct from the owner's token
+    // refusal. A refused handshake must never reach the owner write path.
+    assert!(matches!(error.kind, PortErrorKind::Unavailable | PortErrorKind::Timeout),
+        "expected TLS transport refusal, got {:?}", error.kind);
+}
+
+#[tokio::test]
+#[ignore = "requires disposable PostgreSQL with CREATE DATABASE, loopback sockets and OpenSSL"]
+async fn postgres_generated_remote_tls_contract() {
+    let url = std::env::var("RUSTOK_SCAFFOLD_TEST_POSTGRES_URL")
+        .expect("set an explicitly disposable PostgreSQL fixture URL");
+    let name = unique_postgres_database_name("scaffold_remote_tls");
+    // Distinct trust roots and leaf keys; no credentials persist in the repo.
+    let first = tls_identity::issue();
+    let replacement = tls_identity::issue();
+    assert_ne!(first.ca, replacement.ca);
+    with_postgres_database(&url, &name, |fixture| async move {
+        let db = fixture.connection();
+        let (tenant, foreign) = port_fixture::prepare_tenants(&db).await;
+        let actor = Uuid::new_v4();
+        let address = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().to_string();
+        let tenants = [tenant, foreign];
+        reject_incomplete_identity(&fixture, &address, actor, tenants, &first).await;
+        let child = start(&fixture, &address, actor, tenants, &first);
+        let client = remote_consumer::connect_tls(&address, actor, TOKEN, &first.ca, None).unwrap();
+        ready(client.as_ref(), &child, actor, tenant).await;
+
+        // HTTPS is mandatory unless explicit test-only plaintext loopback is
+        // selected. Neither wrong CA, wrong name, nor plaintext can write.
+        let insecure = GrpcRecords::connect_lazy(format!("http://{address}"), TOKEN, actor, None, false);
+        assert_eq!(insecure.err().expect("plaintext must require explicit opt-in").kind, PortErrorKind::Validation);
+        let wrong_root = remote_consumer::connect_tls(&address, actor, TOKEN, &replacement.ca, None).unwrap();
+        reject_transport(wrong_root.as_ref(), actor, tenant).await;
+        let wrong_name = remote_consumer::connect_tls(&address, actor, TOKEN, &first.ca, Some("wrong-owner.invalid")).unwrap();
+        reject_transport(wrong_name.as_ref(), actor, tenant).await;
+        let plain = remote_consumer::connect_loopback(&address, actor, TOKEN).unwrap();
+        reject_transport(plain.as_ref(), actor, tenant).await;
+        let public_roots = GrpcRecords::connect_lazy(format!("https://{address}"), TOKEN, actor, None, false).unwrap();
+        reject_transport(&public_roots, actor, tenant).await;
+        assert_eq!(count(&db, "__SLUG___records").await, 0);
+        assert_eq!(count(&db, "owner_operation_receipts").await, 0);
+
+        let (id, create) = port_fixture::scenario(client.as_ref(), actor, tenant).await;
+        port_fixture::consumer::assert_foreign_record_isolation(client.as_ref(), actor, foreign, id).await;
+        let before = count(&db, "owner_operation_receipts").await;
+        let wrong_token = remote_consumer::connect_tls(&address, actor, &"x".repeat(32), &first.ca, None).unwrap();
+        assert_eq!(wrong_token.execute(port_fixture::context(actor, tenant, Uuid::new_v4()),
+            RecordOperation::Create(port_fixture::title("en", "Wrong token"))).await.unwrap_err().kind, PortErrorKind::Forbidden);
+        assert_eq!(count(&db, "owner_operation_receipts").await, before);
+        child.terminate().await.unwrap();
+
+        // Replace the CA and leaf at a real process restart, not a mocked
+        // client response. Only explicitly trusting the new root can replay.
+        let restarted = start(&fixture, &address, actor, tenants, &replacement);
+        let next = remote_consumer::connect_tls(&address, actor, TOKEN, &replacement.ca, None).unwrap();
+        ready(next.as_ref(), &restarted, actor, tenant).await;
+        let retired = remote_consumer::connect_tls(&address, actor, TOKEN, &first.ca, None).unwrap();
+        reject_transport(retired.as_ref(), actor, tenant).await;
+        let stored = next.execute(port_fixture::context(actor, tenant, Uuid::new_v4()), port_fixture::read(id)).await.unwrap();
+        assert_eq!((stored.id, stored.revision, stored.title.as_str()), (id, 2, "Modifié"));
+        let replay = next.execute(create.clone(), RecordOperation::Create(port_fixture::title("en", "Original"))).await.unwrap();
+        assert_eq!((replay.id, replay.revision, replay.title.as_str()), (id, 1, "Original"));
+        let key = scoped_caller_idempotency_key("__SLUG__", tenant, actor, "create", None, create.idempotency_key.as_deref().unwrap());
+        let ReceiptObservation::Completed(value) = observe_receipt(&db, OwnerOperationScope::Tenant(tenant),
+            "__SLUG__", &key, "create", &RecordOperation::Create(port_fixture::title("en", "Original"))).await.unwrap()
+            else { panic!("expected durable create receipt after TLS identity replacement") };
+        assert_eq!(serde_json::from_value::<RecordView>(value).unwrap(), replay);
+        assert_eq!(count(&db, "__SLUG___records").await, 1);
+        assert_eq!(count(&db, "owner_operation_receipts").await, before);
+        assert_eq!(SysEvents::find().count(&db).await.unwrap(), 0);
+        restarted.terminate().await.unwrap();
+        Ok::<_, sea_orm::DbErr>(())
+    }).await.unwrap();
+}

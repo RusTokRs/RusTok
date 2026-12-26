@@ -596,6 +596,28 @@ dependencies and with client, not server, features. A deliberate gRPC decoded
 title mutation must fail at the portable consumer assertion.
 `--dry-run` shows commands and external requirements without reading secrets.
 
+Use `cargo xtask module verify-scaffold --generated-remote-tls-api-tests-only --postgres`
+for the separate authenticated TLS RecordPort profile. It generates a fresh
+owner and independently compiles the published client, uses a private
+disposable PostgreSQL database and the actual generated gRPC service on
+loopback. OpenSSL `req` and `x509` must be installed; the fixture creates
+two private, short-lived CA/leaf pairs and removes their private keys after
+the test. No deployment keys or public service are involved.
+`--dry-run` previews exactly one named PostgreSQL case and all negative
+controls before provisioning anything.
+
+The service refuses absent or incomplete TLS configuration when insecure
+loopback is not explicitly enabled. A trusted CA and matching IP SAN grant
+transport admission; an unknown CA, wrong identity, plaintext, default
+public roots, and wrong service credential cannot write or create an
+owner receipt. Restart the actual service with a different root and leaf:
+the retired root must fail, the new root permits the same original UUID
+to replay from the durable receipt, and one owner record remains at its
+committed revision. The portable owner contract still checks actor/tenant
+isolation and conflict replay. This loopback TLS profile does not claim
+external TLS deployment, production PKI management, mTLS or real ingress
+qualification.
+
 Use `cargo xtask module verify-scaffold --generated-port-api-tests-only`
 for an embedded **port-only** profile without an HTTP or GraphQL surface.
 The portable generated `tests/record/port_consumer.rs` is compiled unchanged

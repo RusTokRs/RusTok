@@ -50,6 +50,14 @@ pub(super) fn render(options: &ScaffoldOptions, module: &str) -> Vec<(PathBuf, S
             "tests/record/remote_consumer.rs",
             include_str!("fba/remote_consumer.rs.in"),
         ),
+        (
+            "tests/remote_record_tls.rs",
+            include_str!("fba/remote_tls_scenario.rs.in"),
+        ),
+        (
+            "tests/record/tls_identity.rs",
+            include_str!("fba/tls_identity.rs.in"),
+        ),
     ];
     common
         .into_iter()
