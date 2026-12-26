@@ -6,13 +6,13 @@ use std::{
 };
 
 use rustok_build_publication::{
-    CommandRegistryCredentialBroker, CosignArtifactSigner, RegistryCredentialBroker,
-    RegistryCredentialLease,
+    CommandRegistryCredentialBroker, CosignArtifactSigner, CosignSigningEnvironment,
+    CosignSigningMode, RegistryCredentialBroker, RegistryCredentialLease,
 };
 use rustok_distribution::GeneratedStaticDistributionManifest;
 use rustok_modules::{
     ModuleStaticDistributionBuildEvidence, ModuleStaticDistributionRole,
-    ModuleStaticDistributionRoleArtifact, OciArtifactPublicationTarget,
+    ModuleStaticDistributionRoleArtifact, OciArtifactPublicationTarget, OciArtifactReference,
     OciBuildPublicationArtifact, OciBuildPublicationBlob, OciDistributionArtifactPublisher,
 };
 use serde::{Deserialize, Serialize};
@@ -71,6 +71,8 @@ pub struct StaticDistributionPublisherConfig {
     pub cosign_path: PathBuf,
     pub cosign_digest: String,
     pub cosign_key_reference: String,
+    pub cosign_signing_mode: CosignSigningMode,
+    pub cosign_signing_env_file: Option<PathBuf>,
     pub max_artifact_bytes: u64,
     pub max_evidence_bytes: u64,
     pub publication_timeout_seconds: u64,
@@ -112,6 +114,10 @@ impl StaticDistributionPublisherConfig {
             self.cosign_path.clone(),
             self.cosign_digest.clone(),
             self.cosign_key_reference.clone(),
+            self.publication_target(),
+            self.cosign_signing_mode,
+            CosignSigningEnvironment::from_mount(self.cosign_signing_env_file.as_deref())
+                .map_err(StaticDistributionPublisherError::InvalidConfig)?,
         )
         .map_err(|err| StaticDistributionPublisherError::InvalidConfig(err.to_string()))?;
         Ok(())
@@ -120,7 +126,11 @@ impl StaticDistributionPublisherConfig {
     pub(crate) fn validate_fields(&self) -> Result<(), StaticDistributionPublisherError> {
         let target = self.publication_target();
         if self.contract != PUBLISHER_CONFIG_CONTRACT
-            || target.validate().is_err()
+            || OciArtifactReference::validate_canonical_repository(
+                &target.registry,
+                &target.repository,
+            )
+            .is_err()
             || !valid_file_name(&self.artifact_file_name)
             || !valid_digest(&self.credential_broker_digest)
             || !valid_digest(&self.cosign_digest)
@@ -627,8 +637,17 @@ async fn setup_publisher_and_signer(
         config.cosign_path.clone(),
         config.cosign_digest.clone(),
         config.cosign_key_reference.clone(),
+        config.publication_target(),
+        config.cosign_signing_mode,
+        CosignSigningEnvironment::from_mount(config.cosign_signing_env_file.as_deref())
+            .map_err(StaticDistributionPublisherError::InvalidConfig)?,
     )
     .map_err(|err| StaticDistributionPublisherError::InvalidConfig(err.to_string()))?;
+    if !signer.authorizes_target(target) {
+        return Err(StaticDistributionPublisherError::InvalidConfig(
+            "publisher signing target does not match publication target".into(),
+        ));
+    }
     let minimum_ttl = remaining_publication_time(deadline)?
         .checked_add(CREDENTIAL_SAFETY_MARGIN)
         .ok_or_else(|| {

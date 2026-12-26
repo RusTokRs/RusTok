@@ -8,8 +8,9 @@ use std::{
 use crate::{process::run_process, source::AttemptWorkspace};
 use async_trait::async_trait;
 use rustok_build_publication::{
-    CommandRegistryCredentialBroker, CosignArtifactSigner, RegistryCredentialBroker,
-    SignedOciArtifactPublicationError, publish_signed_oci_artifact, validate_fixed_program,
+    CommandRegistryCredentialBroker, CosignArtifactSigner, CosignSigningEnvironment,
+    RegistryCredentialBroker, SignedOciArtifactPublicationError, publish_signed_oci_artifact,
+    validate_fixed_program,
 };
 use rustok_modules::{
     ArtifactAdmissionLimits, ModuleBuildDiagnostic, ModuleBuildEvidence, ModuleBuildExecutionFence,
@@ -302,7 +303,19 @@ impl OciJobBuildWorker {
             .map_err(|_| {
                 "RUSTOK_MODULE_BUILD_COSIGN_KEY_REFERENCE must be configured".to_string()
             })?;
-        let signer = CosignArtifactSigner::new(cosign_path, cosign_digest, cosign_key_reference)?;
+        let signing_mode = std::env::var("RUSTOK_MODULE_BUILD_COSIGN_SIGNING_MODE")
+            .map_err(|_| "RUSTOK_MODULE_BUILD_COSIGN_SIGNING_MODE must be configured".to_string())?
+            .parse()?;
+        let environment_path =
+            std::env::var_os("RUSTOK_MODULE_BUILD_COSIGN_SIGNING_ENV_FILE").map(PathBuf::from);
+        let signer = CosignArtifactSigner::new(
+            cosign_path,
+            cosign_digest,
+            cosign_key_reference,
+            publication_target.clone(),
+            signing_mode,
+            CosignSigningEnvironment::from_mount(environment_path.as_deref())?,
+        )?;
         let isolation_attestation_path = PathBuf::from(
             std::env::var("RUSTOK_MODULE_BUILD_ISOLATION_ATTESTATION").map_err(|_| {
                 "RUSTOK_MODULE_BUILD_ISOLATION_ATTESTATION must be configured".to_string()
@@ -376,6 +389,9 @@ impl OciJobBuildWorker {
         publication_target
             .validate()
             .map_err(|error| format!("module build publication target is invalid: {error}"))?;
+        if !signer.authorizes_target(&publication_target) {
+            return Err("module build signing target does not match publication target".into());
+        }
         let workdir_metadata = std::fs::metadata(&workdir).map_err(|error| {
             format!(
                 "module build workdir {} cannot be inspected: {error}",
@@ -592,6 +608,9 @@ impl OciJobBuildWorker {
                 .as_ref()
                 .map(OciScopedDependencyMaterializer::digest),
             &self.publication_target,
+            self.signer
+                .authority_digest()
+                .map_err(|error| ModuleBuildProtocolError::Transport(error.to_string()))?,
         ))
         .map_err(|_| {
             ModuleBuildProtocolError::Transport("local receipt scope encoding failed".into())
@@ -2522,7 +2541,10 @@ pub(crate) mod tests {
     #[cfg(target_os = "linux")]
     #[tokio::test]
     async fn worker_retries_unstarted_source_failure_and_replays_exact_terminal_result() {
-        use rustok_build_publication::{CommandRegistryCredentialBroker, CosignArtifactSigner};
+        use rustok_build_publication::{
+            CommandRegistryCredentialBroker, CosignArtifactSigner, CosignSigningEnvironment,
+            CosignSigningMode,
+        };
         use rustok_modules::{
             ModuleBuildFailureCode, ModuleBuildOutcome, ModuleBuildWorker,
             ModuleBuildWorkerReadiness, OciArtifactPublicationTarget,
@@ -2610,7 +2632,18 @@ pub(crate) mod tests {
                 CommandRegistryCredentialBroker::new(executable.clone(), tool_digest.clone())
                     .unwrap(),
             ),
-            CosignArtifactSigner::new(executable, tool_digest, "awskms://fixture".into()).unwrap(),
+            CosignArtifactSigner::new(
+                executable,
+                tool_digest,
+                "awskms://fixture".into(),
+                OciArtifactPublicationTarget {
+                    registry: "registry.example".into(),
+                    repository: "modules/sample".into(),
+                },
+                CosignSigningMode::TransparencyRequired,
+                CosignSigningEnvironment::default(),
+            )
+            .unwrap(),
             Duration::from_secs(5),
             isolation,
         )
@@ -2683,7 +2716,10 @@ pub(crate) mod tests {
     #[tokio::test]
     #[ignore = "requires real pinned Cargo and rustc; launcher is a local fixture, not OCI"]
     async fn worker_launcher_boundary_rejects_mutated_seed_and_guest_receipt() {
-        use rustok_build_publication::{CommandRegistryCredentialBroker, CosignArtifactSigner};
+        use rustok_build_publication::{
+            CommandRegistryCredentialBroker, CosignArtifactSigner, CosignSigningEnvironment,
+            CosignSigningMode,
+        };
         use rustok_build_source::{ArchiveLimits, CasArchivePublisher, SourceArchiveBuilder};
         use rustok_modules::{
             ModuleBuildExecutionFence, ModuleBuildFailureCode, ModuleBuildProtocolError,
@@ -2882,6 +2918,12 @@ printf '%s' '{stdout}'
                     tool.clone(),
                     tool_digest.clone(),
                     "awskms://fixture".into(),
+                    OciArtifactPublicationTarget {
+                        registry: "registry.example".into(),
+                        repository: "modules/sample".into(),
+                    },
+                    CosignSigningMode::TransparencyRequired,
+                    CosignSigningEnvironment::default(),
                 )
                 .unwrap(),
                 Duration::from_secs(30),

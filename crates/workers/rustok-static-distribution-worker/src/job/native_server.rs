@@ -529,6 +529,23 @@ embed-admin = []
             fs::write(workspace.join("apps/server/Cargo.toml"), SERVER_TOML).unwrap();
             fs::write(workspace.join("Cargo.lock"), SOURCE_LOCK).unwrap();
             fs::write(workspace.join("modules.toml"), SOURCE_DEFAULT).unwrap();
+            // Native compilation revalidates the selected package evidence
+            // against the materialized source. The tiny fixture must supply
+            // the same path-bound facts as a real reviewed candidate.
+            for slug in ["blog", "forum", "ai"] {
+                let package = workspace.join("crates").join(slug);
+                fs::create_dir_all(&package).unwrap();
+                fs::write(
+                    package.join("Cargo.toml"),
+                    format!("[package]\nname = 'rustok-{slug}'\nversion = '0.1.0'\n"),
+                )
+                .unwrap();
+                fs::write(
+                    package.join("rustok-module.toml"),
+                    format!("[module]\nslug = '{slug}'\nversion = '0.1.0'\n"),
+                )
+                .unwrap();
+            }
             fs::write(
                 workspace.join("apps/server/src/main.rs"),
                 r#"
@@ -569,9 +586,9 @@ target = "{target}"
 [build.server]
 embed_admin = {embed}
 [modules]
-blog = {{ crate = "rustok-blog" }}
-forum = {{ crate = "rustok-forum" }}
-ai = {{ crate = "rustok-ai" }}
+blog = {{ crate = "rustok-blog", source = "path", path = "crates/blog" }}
+forum = {{ crate = "rustok-forum", source = "path", path = "crates/forum" }}
+ai = {{ crate = "rustok-ai", source = "path", path = "crates/ai" }}
 "#
             )
             .into_bytes();
@@ -595,6 +612,9 @@ ai = {{ crate = "rustok-ai" }}
                 cosign_digest: tool_digest.clone(),
                 cosign_key_reference:
                     "awskms:///arn:aws:kms:us-east-1:123456789012:key/uninvoked-test-only".into(),
+                cosign_signing_mode:
+                    rustok_build_publication::CosignSigningMode::TransparencyRequired,
+                cosign_signing_env_file: None,
                 max_artifact_bytes: 8 * 1024 * 1024,
                 max_evidence_bytes: 1024,
                 publication_timeout_seconds: 30,

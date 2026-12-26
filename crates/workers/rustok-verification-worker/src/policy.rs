@@ -79,45 +79,11 @@ pub struct TrustRepository {
 
 impl TrustRepository {
     fn validate(&self) -> Result<(), String> {
-        if self.repository.len() > 512 {
-            return Err("trust repository exceeds bound".into());
-        }
-        rustok_modules::OciArtifactReference {
-            registry: self.registry.clone(),
-            repository: self.repository.clone(),
-            digest: format!("sha256:{}", "0".repeat(64)),
-        }
-        .validate()
-        .map_err(|_| "invalid trust repository".to_string())?;
-        // OCI clients interpret bare names as Docker Hub namespaces and URL
-        // parsers normalize host aliases. Accept only an explicit canonical
-        // HTTPS authority before it can become a policy selector.
-        let url = url::Url::parse(&format!("https://{}/", self.registry))
-            .map_err(|_| "invalid trust registry authority".to_string())?;
-        let host = url
-            .host_str()
-            .ok_or_else(|| "missing trust registry host".to_string())?;
-        let canonical = match url.port() {
-            Some(port) => format!("{host}:{port}"),
-            None => host.to_owned(),
-        };
-        if canonical != self.registry
-            || !self
-                .registry
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || b".:-[]".contains(&byte))
-            || url.port() == Some(0)
-            || host.ends_with('.')
-            || host.starts_with('-')
-            || !(host.contains('.') || host.contains(':') || url.port().is_some())
-            || matches!(host, "index.docker.io" | "registry-1.docker.io")
-            || (host == "docker.io" && !self.repository.contains('/'))
-        {
-            return Err(
-                "trust registry/repository must use explicit canonical OCI identity".into(),
-            );
-        }
-        Ok(())
+        rustok_modules::OciArtifactReference::validate_canonical_repository(
+            &self.registry,
+            &self.repository,
+        )
+        .map_err(|error| error.to_string())
     }
 
     pub(crate) fn matches(&self, reference: &rustok_modules::OciArtifactReference) -> bool {
@@ -412,6 +378,20 @@ mod tests {
                 ..target.clone()
             }];
             assert!(policy.validate().is_err(), "{registry}");
+        }
+        for repository in [
+            "first-party/../modules",
+            "first-party/./modules",
+            "first-party/.hidden",
+            "first-party/a..b",
+            "first-party/a___b",
+            "first-party/a_-b",
+        ] {
+            policy.repositories = vec![super::TrustRepository {
+                repository: repository.into(),
+                ..target.clone()
+            }];
+            assert!(policy.validate().is_err(), "{repository}");
         }
         policy.repositories = vec![target.clone()];
         assert!(policy.validate().is_ok());

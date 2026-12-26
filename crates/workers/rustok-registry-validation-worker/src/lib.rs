@@ -205,6 +205,9 @@ impl RegistryValidationAlloyPublication {
         signer: Arc<CosignArtifactSigner>,
     ) -> Result<Self, String> {
         target.validate().map_err(|error| error.to_string())?;
+        if !signer.authorizes_target(&target) {
+            return Err("Alloy signing target does not match publication target".into());
+        }
         if !credentials.is_ready() || !signer.is_ready() {
             return Err("Alloy OCI publication adapters are not ready".to_string());
         }

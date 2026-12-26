@@ -5,7 +5,9 @@ use std::{
     time::Duration,
 };
 
-use rustok_build_publication::{CommandRegistryCredentialBroker, CosignArtifactSigner};
+use rustok_build_publication::{
+    CommandRegistryCredentialBroker, CosignArtifactSigner, CosignSigningEnvironment,
+};
 use rustok_modules::{
     ModuleAlloyPublicationEvidenceProducer, ModuleControlPlane,
     ModulePlatformPublicationEvidenceProducer, OciArtifactPublicationTarget,
@@ -143,10 +145,15 @@ fn build_alloy_publication(
         registry: required_env("RUSTOK_REGISTRY_VALIDATION_ALLOY_PUBLICATION_REGISTRY")?,
         repository: required_env("RUSTOK_REGISTRY_VALIDATION_ALLOY_PUBLICATION_REPOSITORY")?,
     };
+    let environment_path =
+        env::var_os("RUSTOK_REGISTRY_VALIDATION_COSIGN_SIGNING_ENV_FILE").map(PathBuf::from);
     let alloy_signer = Arc::new(CosignArtifactSigner::new(
         required_instance_path(layout, "RUSTOK_REGISTRY_VALIDATION_COSIGN_PROGRAM")?,
         required_env("RUSTOK_REGISTRY_VALIDATION_COSIGN_PROGRAM_DIGEST")?,
         required_env("RUSTOK_REGISTRY_VALIDATION_COSIGN_KEY_REFERENCE")?,
+        alloy_publication_target.clone(),
+        required_env("RUSTOK_REGISTRY_VALIDATION_COSIGN_SIGNING_MODE")?.parse()?,
+        CosignSigningEnvironment::from_mount(environment_path.as_deref())?,
     )?);
     let alloy_publication_evidence = Arc::new(ModuleAlloyPublicationEvidenceProducer::new(
         Arc::new(owner.clone()),

@@ -67,6 +67,30 @@ route.verify(request).await
 Review the [verification router](../../crates/workers/rustok-verification-worker/src/service.rs)
 with `rg -n 'matches_repository|route.verify|multiple policies|rekor-threshold' crates/workers/rustok-verification-worker/src`.
 
+### P-SIGNING-TARGET-AUTHORITY — Bind the key before remote effects
+
+An OCI lease scoped to the requested repository does not itself authorize a
+KMS key for that repository. The prior shared Cosign signer accepted any
+artifact location presented with a valid lease and relied on ambient provider
+identity despite clearing the environment. A private verifier policy alone
+also cannot select a publication signing mode. Category: authority isolation;
+dimensions: preconditions, branch completeness and side-effect order.
+
+Construct the signer with one canonical exact repository and explicit mode,
+using a shared selector validator with verification. Reject a foreign target
+before acquiring a lease or uploading bytes; recheck the digest-pinned subject
+before staging every signature or attestation. Mount only bounded allow-listed
+provider inputs, never credential/routing or trust overrides from a request.
+No transparency failure can authorize key-only signing.
+
+```rust
+if !signer.authorizes_target(target) {
+    return Err(SignedOciArtifactPublicationError::Rejected);
+}
+```
+
+Review with `rg -n 'authorizes_target|authorize_reference|tlog-upload|from_mount' crates/utils/rustok-build-publication/src crates/workers`.
+
 ### P-SCOPED-UPDATE — Preserve isolation on the write itself
 
 Storage isolation affects preconditions and concurrency. A scoped read

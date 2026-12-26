@@ -31,7 +31,9 @@ executor boundary for reviewed native module promotions.
   when it binds the exact publisher request and all required evidence digests.
 - Publish the fixed native executable plus CycloneDX SBOM, SLSA provenance,
   and test-evidence OCI referrers, then sign the exact artifact digest through
-  the shared KMS-only Cosign boundary. The signed artifact config anchors the
+  the shared KMS-only Cosign boundary with one fixed repository and explicit
+  signing mode. The publisher reads deployment-owned provider inputs, never
+  credentials from the build request. The signed artifact config anchors the
   platform CAS source, exact generated manifest bytes, and validated test
   payload; the publisher compares the manifest against the pre-build byte
   digest before publication. Update the digest-pinned launcher and publisher

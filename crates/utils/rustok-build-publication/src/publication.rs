@@ -58,6 +58,9 @@ pub async fn publish_signed_oci_artifact(
     target
         .validate()
         .map_err(|_| SignedOciArtifactPublicationError::Rejected)?;
+    if !signer.authorizes_target(target) {
+        return Err(SignedOciArtifactPublicationError::Rejected);
+    }
     if !credentials.is_ready() || !signer.is_ready() {
         return Err(SignedOciArtifactPublicationError::Unavailable(
             "credential broker or Cosign deployment identity is not ready".to_string(),

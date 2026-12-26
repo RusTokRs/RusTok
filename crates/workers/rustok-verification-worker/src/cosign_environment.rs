@@ -42,6 +42,13 @@ impl CosignExecutionEnvironment {
             {
                 return Err("Cosign search paths must be absolute".into());
             }
+            if matches!(name.as_str(), "VAULT_ADDR" | "AZURE_AUTHORITY_HOST")
+                && !value
+                    .strip_prefix("https://")
+                    .is_some_and(|rest| !rest.is_empty() && !rest.chars().any(char::is_whitespace))
+            {
+                return Err("Cosign verification provider authority must use HTTPS".into());
+            }
             values.insert(name, value);
         }
         Ok(Self { values })
@@ -112,6 +119,7 @@ fn allowed(name: &str) -> bool {
                 | "VAULT_ADDR"
                 | "VAULT_TOKEN"
                 | "VAULT_NAMESPACE"
+                | "TRANSIT_SECRET_ENGINE_PATH"
         )
 }
 
@@ -161,6 +169,7 @@ mod tests {
             "HOME",
             "LD_PRELOAD",
             "RUSTOK_VERIFICATION_SERVER_KEY_PEM",
+            "VAULT_SKIP_VERIFY",
         ] {
             assert!(
                 CosignExecutionEnvironment::from_names(vec![name.into()], |_| Some(
@@ -174,6 +183,8 @@ mod tests {
             ("PATH", "/usr/bin:"),
             ("SSL_CERT_DIR", "relative:/etc/ssl"),
             ("SIGSTORE_ROOT_FILE", ""),
+            ("VAULT_ADDR", "http://127.0.0.1:8200"),
+            ("AZURE_AUTHORITY_HOST", "http://authority.example"),
         ] {
             assert!(
                 CosignExecutionEnvironment::from_names(vec![name.into()], |_| Some(value.into()))

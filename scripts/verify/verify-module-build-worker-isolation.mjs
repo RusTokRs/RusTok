@@ -505,6 +505,8 @@ try {
   }
 
   const signing = fs.readFileSync(signingPath, 'utf8');
+  const signingInputs = fs.readFileSync(path.join(publicationRoot, 'src/signing_environment.rs'), 'utf8').split('#[cfg(test)]')[0];
+  const publication = fs.readFileSync(path.join(publicationRoot, 'src/publication.rs'), 'utf8');
   const commandStart = signing.indexOf('fn command(&self, docker_config: &Path, trust_home: &Path)');
   const commandEnd = signing.indexOf('async fn run_command(', commandStart);
   const signerEnvironment = commandStart >= 0 && commandEnd > commandStart
@@ -515,17 +517,27 @@ try {
   const cacheReturn = signing.indexOf('*cache = Some(trust_home)', ownedRun);
   if (
     !signing.includes('CosignArtifactSigner') ||
-    !signerEnvironment.includes('.env_clear()') ||
+    !signerEnvironment.includes('self.environment.configure(&mut command)') ||
+    !signingInputs.includes('command.env_clear().envs(&self.values)') ||
+    !signingInputs.includes('if !allowed(&name)') ||
+    ['"DOCKER_CONFIG"', '"COSIGN_REPOSITORY"', '"HOME"', '"PATH"', '"TUF_ROOT"', '"VAULT_SKIP_VERIFY"'].some((name) => signingInputs.includes(name)) ||
     !signing.includes('write_cosign_docker_config(&artifact.registry, &artifact.repository)') ||
     !signerEnvironment.includes('.env("DOCKER_CONFIG", docker_config)') ||
     !signerEnvironment.includes('.env(COSIGN_HOME_ENV, trust_home)') ||
-    signerEnvironment.split('.env(').length !== 3 ||
+    !signerEnvironment.includes('.env("TUF_ROOT", trust_home.join(".sigstore/root"))') ||
+    !signerEnvironment.includes('.env("TMPDIR", trust_home)') ||
+    signerEnvironment.split('.env(').length !== 5 ||
+    !signing.includes('self.authorize_reference(artifact)?') ||
+    !signing.includes('Self::TransparencyRequired => "--tlog-upload=true"') ||
+    !signing.includes('Self::PrivateKeyOnly => "--tlog-upload=false"') ||
+    publication.indexOf('if !signer.authorizes_target(target)') < 0 ||
+    publication.indexOf('if !signer.authorizes_target(target)') > publication.indexOf('credentials.acquire(target, minimum_ttl)') ||
     signerEnvironment.includes('.envs(') ||
     !signing.includes('self.command(docker_config.path(), trust_home.path())') ||
     !signing.includes('OwnedNativeChild::spawn(command)') ||
     cacheTake < 0 || ownedRun <= cacheTake || cacheReturn <= ownedRun
   ) {
-    fail('Cosign signing must own its process, clear its environment, use only private inputs, and return its cache only after settlement');
+    fail('Cosign signing must fence the exact repository before acquiring credentials, select explicit trust mode and mounted inputs, own its process and return the private cache only after settlement');
   }
 
   console.log('[verify-module-build-worker-isolation] worker isolation boundaries verified');

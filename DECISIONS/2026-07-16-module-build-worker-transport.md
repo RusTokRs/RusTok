@@ -121,6 +121,18 @@ caller-selected policy. The selected credential environment is deployment
 owned; use separate deployed identities when provider IAM isolation is
 needed.
 
+The shared `rustok-build-publication` signer is also deployment-bound to one
+exact canonical OCI repository (using Modules' same selector validation) and
+one mandatory `transparency_required` or `private_key_only` mode. It rejects
+foreign targets before credential acquisition or uploads, and rejects foreign
+subjects before Cosign. Both signature and attestation commands use the same
+explicit log-upload setting; signing failure never switches classes. A bounded
+protected provider/CA mount can supply only allow-listed inputs to the fixed
+signer, excluding registry credential routing, trust-policy overrides and
+ambient environment. The static publisher reads its own configured mount;
+Cargo and untrusted OCI jobs do not receive its contents. Provider IAM and
+OS/mount isolation, and independent verifier acceptance, remain separate gates.
+
 Rust components use the current native Rust Component Model path: pinned Cargo
 builds the SDK-generated guest against `wasm32-wasip2`, and `wasm-tools`
 performs post-build inspection. `cargo-component` is not a parallel or fallback

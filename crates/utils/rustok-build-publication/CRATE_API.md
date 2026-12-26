@@ -24,7 +24,8 @@ To eliminate ambient credentials and secret sprawl in worker processes:
 
 ## 3. Cosign Signing & In-Toto Attestation Normalization
 
-- **Process environment**: Only a private Docker configuration and the signer's private home are supplied. The home provides writable Sigstore TUF storage across successful calls; the calls serialize access within their original execution deadline. The cache generation is taken out of its slot before launch; only timely successful settlement returns it. Interrupted generations cannot be reused. The executable and full remaining credential lifetime are checked again after the lock and staging. Host home, credentials and trust-policy overrides are not inherited.
+- **Process environment**: The caller-independent, bounded `CosignSigningEnvironment` mount supplies only allow-listed provider and CA inputs. The lease owns Docker configuration; the signer owns HOME/TUF/TMP and clears all other environment. The home provides writable Sigstore TUF storage across successful calls; the calls serialize access within their original execution deadline. The cache generation is taken out of its slot before launch; only timely successful settlement returns it. Interrupted generations cannot be reused. The executable and full remaining credential lifetime are checked again after the lock and staging. Host home, credentials and trust-policy overrides are not inherited.
+- **Exact target and mode**: `CosignArtifactSigner::new` binds one canonical OCI target and mandatory `CosignSigningMode` (`transparency_required` or `private_key_only`). `authorizes_target` and exact-reference validation deny foreign targets before leases, uploads or commands. Signature and attestation use the same explicit log-upload flags without fallback. `authority_digest` binds the non-secret signer identity for local receipt replay.
 - **KMS-Only Key Policy**: Rejects local raw private keys or file paths; requires explicit URI schemes (`awskms://`, `azurekms://`, `gcpkms://`, `hashivault://`).
 - **Registry evidence layout**: Signing and attestation select the OCI tag-based evidence format explicitly. The signature command selects the tag-based referrers mode so the owner can resolve `sha256-<subject>.sig`. Cosign may require a bundle output with its signing configuration; it writes to the same private working directory and is removed instead of becoming a receipt or trust input. Deployment must pin a Cosign binary supporting these flags. Moving to bundle-only evidence requires migrating receipt discovery and verification together.
 - **Standardized Attestation Predicates**:
@@ -38,7 +39,7 @@ To eliminate ambient credentials and secret sprawl in worker processes:
 ## 4. Hermetic OCI Publication Pipeline
 
 `publish_signed_oci_artifact(...)`:
-- Verifies target parameters and readiness of credentials and signer before initiating network operations.
+- Verifies canonical signer-target equality before acquiring credentials or initiating network operations, then checks readiness.
 - Uses one absolute monotonic deadline for preparation, credential acquisition, OCI publication, Cosign signing and attestation, and signature lookup. Preparation consumes the same budget, and Cosign is not launched if preparation used it up. Synchronous validation and staging calls are not preempted.
 - Returns `SignedOciArtifactPublicationReceipt` with pinned digests for both the package artifact and the Cosign signature manifest.
 - Translates underlying transport and CLI errors into bounded error variants (`Rejected`, `TimedOut`, `Unavailable`) without leaking credential material or subprocess output.

@@ -793,7 +793,8 @@ checksum = "{checksum}"
             until,
         )
         .expect("strict archive parser must accept the selected SDK archive");
-        println!(
+        writeln!(
+            std::io::stdout().lock(),
             "rendered-packaged-sdk: {}",
             serde_json::json!({
                 "scope": if registry { "published-sdk-registry-archive" } else { "unpublished-sdk-local-archive-only" },
@@ -803,7 +804,7 @@ checksum = "{checksum}"
                 "expanded_bytes": expanded,
                 "decision": "accepted_by_archive_parser",
             })
-        );
+        ).expect("write CI fixture evidence");
     }
 
     /// Verify the actual fixture's complete registry closure and cold seed
@@ -987,7 +988,8 @@ checksum = "{checksum}"
         );
         let stage_error = stage.as_ref().err().map(code);
         let snapshot_digest = stage.as_ref().ok().map(CacheSnapshot::digest);
-        println!(
+        writeln!(
+            std::io::stdout().lock(),
             "rendered-dependency-policy: {}",
             serde_json::json!({
                 "scope": if registry { "published-sdk-all-registry-archives" } else { "packaged-sdk-registry-archives-only" },
@@ -999,7 +1001,7 @@ checksum = "{checksum}"
                 "stage_error": stage_error,
                 "snapshot_digest": snapshot_digest,
             })
-        );
+        ).expect("write CI fixture evidence");
         assert!(
             denials.is_empty(),
             "strict archive policy denied a dependency"
@@ -1011,7 +1013,12 @@ checksum = "{checksum}"
         snapshot
             .verify_seed(&seed, until)
             .expect("verify the exact cold seed");
-        println!("rendered-dependency-seed: {}", snapshot.digest());
+        writeln!(
+            std::io::stdout().lock(),
+            "rendered-dependency-seed: {}",
+            snapshot.digest()
+        )
+        .expect("write CI fixture seed evidence");
     }
 
     #[test]

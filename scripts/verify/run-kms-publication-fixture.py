@@ -1,0 +1,211 @@
+#!/usr/bin/env python3
+"""Exercise the real Rust publisher + independent verifier on disposable TLS
+Distribution and Vault Transit. No production identity, token or registry is read.
+
+Usage: python3 scripts/verify/run-kms-publication-fixture.py \
+  /absolute/path/to/docker-registry /absolute/path/to/cosign /absolute/path/to/vault
+"""
+import argparse
+import base64
+import importlib.util
+import http.client
+import json
+import os
+from pathlib import Path
+import secrets
+import ssl
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+
+REPO = Path(__file__).resolve().parents[2]
+SUPPORT = REPO / "crates/workers/rustok-registry-validation-worker/tests/support/run_private_registry_pull_fixture.py"
+SPEC = importlib.util.spec_from_file_location("registry_fixture", SUPPORT)
+fixture = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(fixture)
+REPOSITORY = "rustok/kms-fixture"
+KEY = "rustok-fixture-release"
+
+
+def write_json(path, value):
+    path.write_bytes(fixture.compact(value))
+    path.chmod(0o600)
+
+
+def stop(process):
+    if process.poll() is None:
+        process.terminate()
+        try:
+            process.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+
+
+def vault_request(address, ca, token, method, path, body=None):
+    request = urllib.request.Request(address + "/v1/" + path, method=method,
+        headers={"X-Vault-Token": token, "Content-Type": "application/json"},
+        data=fixture.compact(body) if body is not None else None)
+    # Disable ambient proxy use; the fixture is strictly local and TLS-verified.
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}),
+        urllib.request.HTTPSHandler(context=ssl.create_default_context(cafile=str(ca))))
+    with opener.open(request, timeout=10) as response:
+        payload = response.read()
+        return json.loads(payload) if payload else None
+
+
+def wait_ready(process, probe):
+    deadline = time.monotonic() + 20
+    while time.monotonic() < deadline:
+        if process.poll() is not None:
+            raise RuntimeError("fixture process exited before readiness")
+        try:
+            if probe():
+                return
+        except (OSError, urllib.error.URLError):
+            pass
+        time.sleep(0.05)
+    raise RuntimeError("fixture readiness deadline exceeded")
+
+
+def build_test_binary(package):
+    # Capture the actual executable identity so tests never contend for Cargo's
+    # build lock after the disposable provider credentials have been issued.
+    result = subprocess.run(["cargo", "test", "--locked", "-p", package,
+        "--test", "kms_publication_live", "--no-run", "--message-format=json-render-diagnostics"],
+        cwd=REPO, check=True, stdout=subprocess.PIPE, text=True)
+    executables = []
+    for line in result.stdout.splitlines():
+        message = json.loads(line)
+        if (message.get("reason") == "compiler-artifact" and message.get("executable")
+                and message.get("target", {}).get("name") == "kms_publication_live"
+                and "test" in message["target"]["kind"]):
+            executables.append(Path(message["executable"]).resolve(strict=True))
+    if len(executables) != 1:
+        raise RuntimeError(f"expected exactly one integration test binary for {package}")
+    return executables[0]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    for name in ("registry", "cosign", "vault"):
+        parser.add_argument(name, type=lambda x: Path(x).resolve(strict=True))
+    parser.add_argument("--publication-test-binary", type=lambda x: Path(x).resolve(strict=True))
+    parser.add_argument("--verification-test-binary", type=lambda x: Path(x).resolve(strict=True))
+    args = parser.parse_args()
+    # Compile before starting credential leases or services (or use exact
+    # caller-supplied binaries previously built for this fixture).
+    test_binaries = [args.publication_test_binary or build_test_binary("rustok-build-publication"),
+                     args.verification_test_binary or build_test_binary("rustok-verification-worker")]
+    with tempfile.TemporaryDirectory(prefix="rustok-kms-publication-") as directory:
+        root = Path(directory)
+        fixture.generate_tls(root)
+        username, password = "kms-fixture", secrets.token_hex(24)
+        credential = f"{username}:{password}"
+        fixture.make_htpasswd(root / "htpasswd", username, password)
+        registry_port, vault_port = fixture.free_port(), fixture.free_port()
+        registry_host = f"127.0.0.1:{registry_port}"
+        registry_config = {
+            "version": "0.1", "log": {"level": "error"},
+            "storage": {"filesystem": {"rootdirectory": str(root / "registry-data")}},
+            "http": {"addr": registry_host, "relativeurls": True,
+                     "tls": {"certificate": str(root / "registry.pem"), "key": str(root / "registry.key")}},
+            "auth": {"htpasswd": {"realm": "kms-fixture", "path": str(root / "htpasswd")}},
+        }
+        write_json(root / "registry.json", registry_config)
+        vault_tls = root / "vault-tls"
+        vault_tls.mkdir(mode=0o700)
+        root_token = secrets.token_hex(32)
+        address = f"https://127.0.0.1:{vault_port}"
+        with (root / "registry.log").open("wb") as registry_log, (root / "vault.log").open("wb") as vault_log:
+            registry = subprocess.Popen([str(args.registry), "serve", str(root / "registry.json")], stdout=registry_log, stderr=registry_log)
+            try:
+                vault = subprocess.Popen([str(args.vault), "server", "-dev", "-dev-tls", "-dev-no-store-token",
+                    f"-dev-listen-address=127.0.0.1:{vault_port}", f"-dev-tls-cert-dir={vault_tls}"],
+                    env={"HOME": str(root), "VAULT_DEV_ROOT_TOKEN_ID": root_token}, stdout=vault_log, stderr=vault_log)
+                try:
+                    wait_ready(registry, lambda: fixture.request(root, registry_port, "GET", "/v2/", credential)[0] == 200)
+                    vault_ca = vault_tls / "vault-ca.pem"
+                    wait_ready(vault, lambda: vault_ca.is_file() and vault_request(address, vault_ca, root_token, "GET", "sys/health")["sealed"] is False)
+                    def administer(method, path, body=None):
+                        return vault_request(address, vault_ca, root_token, method, path, body)
+                    administer("POST", "sys/audit/fixture", {"type": "file", "options": {"file_path": str(root / "vault-audit.jsonl")}})
+                    administer("POST", "sys/mounts/transit", {"type": "transit"})
+                    administer("POST", f"transit/keys/{KEY}", {"type": "ecdsa-p256", "exportable": False})
+                    public_key = administer("GET", f"transit/keys/{KEY}")["data"]
+                    assert public_key["exportable"] is False
+                    (root / "transit.pub").write_text(public_key["keys"]["1"]["public_key"])
+                    policy = f'path "transit/keys/{KEY}" {{ capabilities = ["read"] }}\npath "transit/sign/{KEY}" {{ capabilities = ["update"] }}\npath "transit/sign/{KEY}/*" {{ capabilities = ["update"] }}'
+                    administer("PUT", "sys/policies/acl/fixture-signing", {"policy": policy})
+                    token = administer("POST", "auth/token/create", {"policies": ["fixture-signing"], "no_default_policy": True, "ttl": "20m"})["auth"]["client_token"]
+                    denied_token = administer("POST", "auth/token/create", {"policies": ["default"], "ttl": "20m"})["auth"]["client_token"]
+                    def signer_mount(name, value):
+                        write_json(root / name, [{"name": key, "value": val} for key, val in {
+                            "VAULT_ADDR": address, "VAULT_CACERT": str(vault_ca), "VAULT_TOKEN": value,
+                            "SSL_CERT_FILE": str(root / "ca.pem")}.items()])
+                    signer_mount("signer-env.json", token)
+                    signer_mount("denied-env.json", denied_token)
+                    broker = root / "broker"
+                    broker.write_text(f'''#!{sys.executable}
+import json, sys, time
+request = json.load(sys.stdin)
+assert request["contract"] == "rustok.registry_credential.request"
+assert request["registry"] == {registry_host!r} and request["repository"] == {REPOSITORY!r}
+assert 0 < request["minimum_ttl_seconds"] <= 600
+with open({str(root / "broker.calls")!r}, "a") as calls:
+    calls.write("publish\\n")
+json.dump({{"contract":"rustok.registry_credential.response", "registry":{registry_host!r}, "repository":{REPOSITORY!r}, "username":{username!r}, "password":{password!r}, "expires_at_unix_seconds":int(time.time())+600}}, sys.stdout)
+''')
+                    broker.chmod(0o700)
+                    target = {"registry": registry_host, "repository": REPOSITORY}
+                    write_json(root / "publication.json", {"target": target, "cosign": str(args.cosign),
+                        "cosign_digest": fixture.digest(args.cosign.read_bytes()), "broker": str(broker),
+                        "broker_digest": fixture.digest(broker.read_bytes()), "key_reference": f"hashivault://{KEY}"})
+                    write_json(root / "policy.json", {"repositories": [target], "trust_policy_revision": 3, "capability_policy_revision": 5,
+                        "trust_root": {"active": {"kind": "private_kms_key", "key_reference": str(root / "transit.pub"), "signer_identity": "fixture-transit"}},
+                        "allowed_builders": ["https://fixture.rustok.invalid/builder"], "allowed_source_repositories": ["https://fixture.rustok.invalid/source"],
+                        "allowed_source_refs": ["refs/heads/main"], "allowed_build_types": ["https://rustok.dev/build/wasm/v1"],
+                        "allowed_licenses": ["MIT"], "allowed_cyclonedx_spec_versions": ["1.6"], "maximum_vulnerability_severity": "medium"})
+                    docker = root / "verification-docker"
+                    docker.mkdir(mode=0o700)
+                    write_json(docker / "config.json", {"auths": {registry_host: {"auth": base64.b64encode(credential.encode()).decode()}}})
+                    env = os.environ.copy()
+                    # Only the publisher's own TLS stack sees the registry CA;
+                    # the separate child mounts the same CA and scoped Vault token.
+                    env.update({"RUSTOK_KMS_PUBLICATION_FIXTURE": str(root), "SSL_CERT_FILE": str(root / "ca.pem"),
+                        "DOCKER_CONFIG": str(docker), "RUSTOK_COSIGN_ENV_NAMES_JSON": json.dumps(["DOCKER_CONFIG", "SSL_CERT_FILE"])})
+                    for binary in test_binaries:
+                        subprocess.run([str(binary), "--ignored", "--nocapture"], cwd=REPO, env=env, check=True)
+                    published = json.loads((root / "published.json").read_bytes())
+                    for identity in (published["reference"], published["signature_manifest"]):
+                        path = f'/v2/{REPOSITORY}/manifests/{identity["digest"]}'
+                        assert fixture.request(root, registry_port, "GET", path)[0] == 401
+                        connection = http.client.HTTPSConnection("127.0.0.1", registry_port,
+                            context=ssl.create_default_context(cafile=str(root / "ca.pem")), timeout=10)
+                        try:
+                            connection.request("GET", path, headers={"Authorization": "Basic " + base64.b64encode(credential.encode()).decode(),
+                                "Accept": "application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json"})
+                            response = connection.getresponse()
+                            assert response.status == 200 and fixture.digest(response.read()) == identity["digest"]
+                        finally:
+                            connection.close()
+                    # KMS signing must be observable at the independent remote
+                    # key owner, not just a successful CLI or fixture stub.
+                    with (root / "vault-audit.jsonl").open() as audit:
+                        events = [json.loads(line) for line in audit]
+                    signed = [event for event in events if event.get("type") == "response"
+                        and event.get("request", {}).get("path", "").startswith(f"transit/sign/{KEY}")
+                        and not event.get("error")]
+                    assert len(signed) >= 3, "expected real Transit signing for signature and both attestations"
+                    print(f"Live HTTPS OCI + Vault Transit publication: {len(signed)} successful remote signing responses; independent verifier admitted only private policy.", flush=True)
+                finally:
+                    stop(vault)
+            finally:
+                stop(registry)
+
+
+if __name__ == "__main__":
+    main()

@@ -5,6 +5,7 @@
 mod credentials;
 mod publication;
 mod signing;
+mod signing_environment;
 
 pub use credentials::{
     CommandRegistryCredentialBroker, PullRegistryCredentialLease, RegistryCredentialBroker,
@@ -14,7 +15,10 @@ pub use publication::{
     SignedOciArtifactPublicationError, SignedOciArtifactPublicationReceipt,
     publish_signed_oci_artifact,
 };
-pub use signing::{CosignArtifactSigner, CosignAttestationPredicate, CosignSigningError};
+pub use signing::{
+    CosignArtifactSigner, CosignAttestationPredicate, CosignSigningError, CosignSigningMode,
+};
+pub use signing_environment::CosignSigningEnvironment;
 
 #[cfg(test)]
 mod contract_tests;
