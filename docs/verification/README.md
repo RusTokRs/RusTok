@@ -223,7 +223,7 @@ full tenant/owner coverage, effects and serving admission remain open.
 The optional local Backup vault adapter adds explicitly enrolled private
 root binding, create-only archive copies and live readback before durable
 copy registration. Actual copy, orphan reconciliation and conflict/missing
-refusal are pending targeted CI; remote storage and retention remain open.
+refusal passed [Run 52018734407](https://github.com/RusTokRs/RusTok/actions/runs/52018734407) on `6099701a` (21 targeted invocations and scoped formatting). [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52018734407/artifacts/17939564202). Remote storage and retention remain open.
 
 ## Main Documents
 

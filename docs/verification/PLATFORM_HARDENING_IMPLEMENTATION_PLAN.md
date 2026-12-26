@@ -709,7 +709,9 @@ structurally rather than through a broad text allowlist.
      holds and retention remain open. Local Unix vault enrollment, private
      content-addressed create-only publication, full readback and independent
      immutable copy records are implemented; actual vault replay and refusal
-     evidence pending CI. Remote replication and current mount admission
+     evidence passed [Run 52018734407](https://github.com/RusTokRs/RusTok/actions/runs/52018734407) on `6099701a` (21 targeted invocations and scoped formatting).
+     An actual private copy was verified; exact orphan replay, linked/conflicting
+     destination and missing/corrupt recorded copy refusal passed. Remote replication and current mount admission
      remain separate.
      Production issuer and authenticated placement, complete roster,
      revocation, control-store rollback protection, external reconciliation,

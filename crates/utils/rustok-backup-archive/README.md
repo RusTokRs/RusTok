@@ -25,7 +25,7 @@ The optional Unix local vault adapter also provides `vault-enroll --confirm`,
 private dedicated root. It uses the existing archive format verifier and
 same-filesystem create-only publication, independent of application Storage.
 See the [vault owner contract](../../modules/rustok-backup/README.md#managed-local-vault).
-Actual copy roundtrip CI pending.
+Actual copy roundtrip [Run 52018734407](https://github.com/RusTokRs/RusTok/actions/runs/52018734407) on `6099701a` passed 21 targeted invocations and scoped formatting. Verified create-only publication and readback, exact retry, orphan reconciliation and linked/conflicting/missing/corrupt copy refusal. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52018734407/artifacts/17939564202).
 
 ## Verification boundary
 

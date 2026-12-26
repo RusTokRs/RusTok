@@ -120,7 +120,7 @@ This adapter requires independently trusted host and mount placement and
 exclusive operator write/mount control. Device/inode is host-local, not proof
 of remote replication or independent disk. No remote vault, encryption/key
 management, retention, deletion or automatic repair is implemented. Actual
-copy publication, replay and refusal CI pending.
+copy publication, replay and refusal passed [Run 52018734407](https://github.com/RusTokRs/RusTok/actions/runs/52018734407) on `6099701a` (21 targeted invocations and scoped formatting). The real historical archive was written to the private vault, read back and compared byte-for-byte. A verified unjournaled copy was reconciled; wrong root, bad input, links, conflicting files, missing/corrupt registered copies and direct database mutations were refused. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52018734407/artifacts/17939564202).
 
 ## Known limitations / pending implementation
 
