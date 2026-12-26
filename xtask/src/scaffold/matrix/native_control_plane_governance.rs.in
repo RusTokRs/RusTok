@@ -1,0 +1,376 @@
+use super::{OWNER, SLUG, context};
+use rustok_modules::{
+    MODULE_PUBLISH_BUNDLE_CONTENT_TYPE, ModuleControlPlane, ModuleGovernanceActorContext,
+    ModuleGovernanceAutomatedCheck, ModuleGovernanceError, ModulePublicationArtifactOrigin,
+    ModulePublishArtifactAttachCommand, ModulePublishBundleFiles,
+    ModulePublishRequestCreateCommand, ModulePublishRequestPublicationCommand,
+    ModulePublishValidationContract, ModuleValidationJobClaimCommand,
+    ModuleValidationJobEnqueueCommand, ModuleValidationJobResultCommand,
+    ModuleValidationJobResultOutcome, build_module_publish_bundle, read_verified_publish_artifact,
+    validate_module_publish_artifact,
+};
+use rustok_storage::{LocalStorageConfig, StorageRuntime};
+use serde_json::json;
+use sha2::{Digest, Sha256};
+use std::{fs, path::Path};
+use uuid::Uuid;
+
+fn bundle(source: &Path, version: &str) -> (ModulePublishValidationContract, Vec<u8>) {
+    let dir = source.join("crates/modules").join(OWNER);
+    let mut module: toml::Value =
+        toml::from_str(&fs::read_to_string(dir.join("rustok-module.toml")).unwrap()).unwrap();
+    let mut cargo: toml::Value =
+        toml::from_str(&fs::read_to_string(dir.join("Cargo.toml")).unwrap()).unwrap();
+    let workspace: toml::Value =
+        toml::from_str(&fs::read_to_string(source.join("Cargo.toml")).unwrap()).unwrap();
+    let original = module["module"]["version"].as_str().unwrap().to_owned();
+    assert_eq!(original, "0.1.0");
+    module["module"]["version"] = toml::Value::String(version.into());
+    cargo["package"]["version"] = toml::Value::String(version.into());
+    // Resolve the actual workspace license into the portable package metadata.
+    let license = workspace["workspace"]["package"]["license"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    cargo["package"]["license"] = toml::Value::String(license.clone());
+    let metadata = &module["module"];
+    let text = |key: &str| metadata[key].as_str().unwrap().to_owned();
+    let contract = ModulePublishValidationContract {
+        slug: text("slug"),
+        version: version.into(),
+        crate_name: cargo["package"]["name"].as_str().unwrap().into(),
+        module_name: text("name"),
+        module_description: text("description"),
+        ownership: text("ownership"),
+        trust_level: text("trust_level"),
+        license,
+        entry_type: module
+            .get("crate")
+            .and_then(|v| v.get("entry_type"))
+            .and_then(|v| v.as_str())
+            .map(str::to_owned),
+        marketplace_category: module
+            .get("marketplace")
+            .and_then(|v| v.get("category"))
+            .and_then(|v| v.as_str())
+            .map(str::to_owned),
+        marketplace_tags: module
+            .get("marketplace")
+            .and_then(|v| v.get("tags"))
+            .and_then(|v| v.as_array())
+            .map(|tags| {
+                tags.iter()
+                    .map(|v| v.as_str().unwrap().to_owned())
+                    .collect()
+            })
+            .unwrap_or_default(),
+        admin_ui_crate_name: None,
+        storefront_ui_crate_name: None,
+        admin_support_crate_name: None,
+        storefront_support_crate_name: None,
+    };
+    assert_eq!(contract.slug, SLUG);
+    // Native authoring uses rustok-module.toml, whereas the registry
+    // metadata protocol requires a JSON artifact declaration. Translate only
+    // identity into an explicitly static fixture declaration: no digest,
+    // signature, runtime component, or claim of installation.
+    let declaration = json!({
+        "schema_version": rustok_modules::MODULE_ARTIFACT_DESCRIPTOR_SCHEMA_VERSION,
+        "slug": contract.slug,
+        "version": contract.version,
+        "payload_kind": "static_promoted",
+        "module_kind": "optional",
+        "runtime_abi": "rustok:module/runtime@1",
+        "platform_compatibility": format!("={}", workspace["workspace"]["package"]["version"].as_str().unwrap()),
+        "entrypoint": "main",
+        "required_features": [format!("mod-{SLUG}")]
+    });
+    let bytes = build_module_publish_bundle(
+        &contract,
+        ModulePublishBundleFiles {
+            source_manifest: serde_json::to_string(&declaration).unwrap(),
+            crate_manifest: toml::to_string(&cargo).unwrap(),
+            admin_manifest: None,
+            storefront_manifest: None,
+        },
+    )
+    .unwrap();
+    (contract, bytes)
+}
+
+pub(super) async fn check(plane: &ModuleControlPlane, source: &Path, scratch: &Path, actor: Uuid) {
+    let dir = scratch.join("registry");
+    fs::create_dir(&dir).unwrap();
+    let storage = StorageRuntime::local(&LocalStorageConfig {
+        base_dir: dir.to_str().unwrap().into(),
+        base_url: String::new(),
+        fsync: true,
+    })
+    .unwrap();
+    let (first, initial_bytes) = bundle(source, "0.1.0");
+    let (second, updated_bytes) = bundle(source, "0.1.1");
+    assert_ne!(initial_bytes, updated_bytes);
+    let mut mismatch = second.clone();
+    mismatch.version = "0.1.2".into();
+    let mut ids = Vec::new();
+    for (contract, bytes, valid) in [
+        (first, initial_bytes, true),
+        (second, updated_bytes.clone(), true),
+        (mismatch, updated_bytes, false),
+    ] {
+        ids.push(check_request(plane, &storage, actor, contract, bytes, valid).await);
+    }
+    ids.sort();
+    ids.dedup();
+    assert_eq!(ids.len(), 3);
+}
+
+async fn check_request(
+    plane: &ModuleControlPlane,
+    storage: &StorageRuntime,
+    actor: Uuid,
+    contract: ModulePublishValidationContract,
+    bytes: Vec<u8>,
+    valid: bool,
+) -> String {
+    let service = plane.publication();
+    let principal = json!({"kind":"user","user_id":actor,"subject":format!("user:{actor}")});
+    let auth = ModuleGovernanceActorContext {
+        principal: principal.clone(),
+        can_manage_modules: true,
+    };
+    let create = ModulePublishRequestCreateCommand {
+        slug: contract.slug.clone(),
+        version: contract.version.clone(),
+        crate_name: contract.crate_name.clone(),
+        default_locale: "en-US".into(),
+        ownership: contract.ownership.clone(),
+        trust_level: contract.trust_level.clone(),
+        license: contract.license.clone(),
+        entry_type: contract.entry_type.clone(),
+        artifact_origin: ModulePublicationArtifactOrigin::PlatformBuilt,
+        marketplace: json!({"category":contract.marketplace_category,"tags":contract.marketplace_tags}),
+        ui_packages: json!({"admin":null,"storefront":null,"admin_support":null,"storefront_support":null}),
+        name: contract.module_name.clone(),
+        description: contract.module_description.clone(),
+        context: context(actor),
+        actor_principal: principal.clone(),
+        actor_can_manage_modules: true,
+    };
+    let id = service
+        .create_publish_request(create.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        service
+            .create_publish_request(create.clone())
+            .await
+            .unwrap(),
+        id
+    );
+    assert_eq!(id.len(), 68);
+    assert!(id.starts_with("rpr_"));
+    let mut new_key = create;
+    new_key.context = context(actor);
+    assert!(matches!(
+        service.create_publish_request(new_key).await,
+        Err(ModuleGovernanceError::PublishRequestCreationConflict)
+    ));
+
+    let status = service
+        .publish_request_status_snapshot(&id, Some(&auth))
+        .await
+        .unwrap()
+        .unwrap();
+    let upload = ModulePublishArtifactAttachCommand {
+        request_id: id.clone(),
+        expected_revision: status.request.revision,
+        context: context(actor),
+        actor_principal: principal.clone(),
+        actor_can_manage_modules: true,
+        checksum_sha256: hex::encode(Sha256::digest(&bytes)),
+        artifact_size: bytes.len() as i64,
+        content_type: MODULE_PUBLISH_BUNDLE_CONTENT_TYPE.into(),
+    };
+    let mut tampered = bytes.clone();
+    tampered[0] ^= 1;
+    assert!(matches!(
+        service
+            .upload_publish_artifact_bytes(upload.clone(), storage, tampered.into())
+            .await,
+        Err(ModuleGovernanceError::InvalidPublishArtifactAttachCommand)
+    ));
+    let mut unauthorized = upload.clone();
+    unauthorized.actor_can_manage_modules = false;
+    unauthorized.context = context(Uuid::new_v4());
+    assert!(
+        service
+            .upload_publish_artifact_bytes(unauthorized, storage, bytes.clone().into())
+            .await
+            .is_err()
+    );
+    let attached = service
+        .upload_publish_artifact_bytes(upload.clone(), storage, bytes.clone().into())
+        .await
+        .unwrap();
+    assert_eq!(
+        service
+            .upload_publish_artifact_bytes(upload, storage, bytes.clone().into())
+            .await
+            .unwrap(),
+        attached
+    );
+    let status = service
+        .publish_request_status_snapshot(&id, Some(&auth))
+        .await
+        .unwrap()
+        .unwrap();
+    let enqueue = ModuleValidationJobEnqueueCommand {
+        request_id: id.clone(),
+        expected_revision: status.request.revision,
+        context: context(actor),
+        actor_principal: principal.clone(),
+        actor_can_manage_modules: true,
+        allow_rejected_retry: false,
+    };
+    let queued = service
+        .enqueue_validation_job(enqueue.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        service
+            .enqueue_validation_job(enqueue)
+            .await
+            .unwrap()
+            .validation_job_id,
+        queued.validation_job_id
+    );
+    let job = queued.validation_job_id.unwrap();
+    let worker = json!({"kind":"service","id":"scaffold-control-worker"});
+    let claim = ModuleValidationJobClaimCommand {
+        validation_job_id: job.clone(),
+        actor_principal: worker.clone(),
+    };
+    let work = service
+        .claim_validation_job(claim.clone())
+        .await
+        .unwrap()
+        .unwrap()
+        .work_item
+        .unwrap();
+    assert!(
+        service
+            .claim_validation_job(claim)
+            .await
+            .unwrap()
+            .unwrap()
+            .work_item
+            .is_none()
+    );
+    let delivered = read_verified_publish_artifact(
+        storage,
+        &work.artifact_storage_key,
+        work.artifact_size,
+        &work.artifact_checksum_sha256,
+    )
+    .await
+    .unwrap();
+    assert_eq!(delivered, bytes);
+    let validation = validate_module_publish_artifact(
+        work.artifact_origin,
+        &work.contract,
+        work.alloy_descriptor.as_ref(),
+        &work.artifact_content_type,
+        &delivered,
+    );
+    assert_eq!(
+        validation.errors.is_empty(),
+        valid,
+        "{:?}",
+        validation.errors
+    );
+    assert!(matches!(
+        service.load_platform_publication_source(&id).await,
+        Err(ModuleGovernanceError::PlatformPublicationEvidenceSourceUnavailable)
+    ));
+    // A metadata check is not signed build evidence. Report the actual failure
+    // and exercise the owner's terminal result receipt rather than invent it.
+    let mut errors = validation.errors;
+    errors.push("Canonical platform publication evidence is unavailable.".into());
+    let result = ModuleValidationJobResultCommand {
+        validation_job_id: job,
+        claim_token: work.claim_token,
+        expected_request_revision: work.expected_request_revision,
+        actor_principal: worker,
+        outcome: ModuleValidationJobResultOutcome::Failed,
+        warnings: validation.warnings,
+        errors,
+        automated_checks: vec![
+            ModuleGovernanceAutomatedCheck {
+                key: "artifact_contract".into(),
+                status: if valid { "passed" } else { "failed" }.into(),
+                detail: None,
+            },
+            ModuleGovernanceAutomatedCheck {
+                key: "platform_publication_evidence".into(),
+                status: "failed".into(),
+                detail: None,
+            },
+        ],
+    };
+    assert_eq!(
+        service
+            .apply_validation_job_result(result.clone())
+            .await
+            .unwrap(),
+        id
+    );
+    assert_eq!(
+        service.apply_validation_job_result(result).await.unwrap(),
+        id
+    );
+    let rejected = service
+        .publish_request_status_snapshot(&id, Some(&auth))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(rejected.request.status, "rejected");
+    assert!(
+        service
+            .publish_request(ModulePublishRequestPublicationCommand {
+                request_id: id.clone(),
+                expected_revision: rejected.request.revision,
+                context: context(actor),
+                actor_principal: principal,
+                actor_can_manage_modules: true,
+                expected_publisher_id: actor.to_string(),
+                reason: None,
+                reason_code: None,
+            })
+            .await
+            .is_err()
+    );
+    assert!(
+        plane
+            .review_published_artifact_dependencies(
+                &contract.slug,
+                &contract.version,
+                rustok_modules::ModuleInstallationScope::Platform,
+                1,
+                rustok_modules::TrustPolicyRevision {
+                    trust_policy_revision: 1,
+                    capability_policy_revision: 1,
+                    capability_grant_revision: 1,
+                },
+            )
+            .await
+            .is_err()
+    );
+    println!(
+        "NATIVE_CONTROL_EVIDENCE version={} metadata_valid={} published=false checksum={}",
+        contract.version,
+        valid,
+        hex::encode(Sha256::digest(&bytes))
+    );
+    id
+}

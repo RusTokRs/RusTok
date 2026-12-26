@@ -409,7 +409,7 @@ impl SeaOrmModuleGovernanceService {
                 }
                 let prior_attempt = tx.query_one_raw(Statement::from_sql_and_values(
                     backend.db_backend(),
-                    format!("SELECT COALESCE(MAX(attempt_number), 0) AS attempt_number FROM registry_validation_stages WHERE request_id = {} AND stage_key = {}", mark(1), mark(2)),
+                    format!("SELECT CAST(COALESCE(MAX(attempt_number), 0) AS BIGINT) AS attempt_number FROM registry_validation_stages WHERE request_id = {} AND stage_key = {}", mark(1), mark(2)),
                     vec![request_id.clone().into(), stage_key.into()],
                 )).await.map_err(|e| ModuleGovernanceError::Store(e.to_string()))?.ok_or_else(|| ModuleGovernanceError::Store("missing validation stage attempt aggregate".to_string()))?;
                 let attempt_number = prior_attempt

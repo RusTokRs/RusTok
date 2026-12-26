@@ -1,0 +1,48 @@
+//! Ephemeral certificate authority and leaf for a deliberately isolated TLS
+//! fixture. No credentials, certificates or trust overrides are checked in.
+use std::{fs, path::{Path, PathBuf}, process::Command};
+
+pub(super) struct TlsIdentity {
+    pub ca: Vec<u8>,
+    pub cert: PathBuf,
+    pub key: PathBuf,
+    // Keep all private material in a private temporary directory for the
+    // entire child lifetime; TempDir removes it even on a failing test.
+    _private: tempfile::TempDir,
+}
+
+fn openssl(directory: &Path, args: &[&str]) {
+    let output = Command::new("openssl").current_dir(directory).args(args).output()
+        .expect("TLS fixture requires OpenSSL with req and x509");
+    assert!(output.status.success(), "ephemeral TLS certificate generation failed: {}",
+        String::from_utf8_lossy(&output.stderr));
+}
+
+pub(super) fn issue() -> TlsIdentity {
+    let private = tempfile::tempdir().expect("private TLS fixture directory");
+    let directory = private.path();
+    openssl(directory, &[
+        "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-sha256", "-days", "2",
+        "-subj", "/CN=RusTok disposable fixture CA", "-keyout", "ca.key", "-out", "ca.pem",
+        "-addext", "basicConstraints=critical,CA:TRUE,pathlen:0",
+        "-addext", "keyUsage=critical,keyCertSign,cRLSign",
+        "-addext", "subjectKeyIdentifier=hash",
+    ]);
+    openssl(directory, &[
+        "req", "-new", "-newkey", "rsa:2048", "-nodes", "-sha256",
+        "-subj", "/CN=generated fixture owner", "-keyout", "leaf.key", "-out", "leaf.csr",
+    ]);
+    fs::write(directory.join("leaf.ext"),
+        "basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\nsubjectAltName=IP:127.0.0.1\n")
+        .unwrap();
+    openssl(directory, &[
+        "x509", "-req", "-sha256", "-days", "1", "-in", "leaf.csr", "-CA", "ca.pem",
+        "-CAkey", "ca.key", "-CAcreateserial", "-extfile", "leaf.ext", "-out", "leaf.pem",
+    ]);
+    TlsIdentity {
+        ca: fs::read(directory.join("ca.pem")).unwrap(),
+        cert: directory.join("leaf.pem"),
+        key: directory.join("leaf.key"),
+        _private: private,
+    }
+}

@@ -17,6 +17,7 @@ serde_json.workspace = true
 uuid.workspace = true
 # @grpc
 tonic = { workspace = true, optional = true, features = ["tls-ring", "tls-webpki-roots"] }
+rustls = { workspace = true, optional = true }
 tokio = { workspace = true, optional = true }
 tonic-prost = { workspace = true, optional = true }
 prost = { workspace = true, optional = true }
@@ -29,5 +30,5 @@ tonic-prost-build = { workspace = true, optional = true }
 
 [features]
 default = []
-grpc-client = ["dep:tonic", "dep:tonic-prost", "dep:prost", "dep:tonic-prost-build", "dep:protoc-bin-vendored", "dep:tokio"]
+grpc-client = ["dep:tonic", "dep:rustls", "dep:tonic-prost", "dep:prost", "dep:tonic-prost-build", "dep:protoc-bin-vendored", "dep:tokio"]
 grpc-server = ["dep:tonic", "dep:tonic-prost", "dep:prost", "dep:tonic-prost-build", "dep:protoc-bin-vendored", "dep:sha2", "dep:subtle"]

@@ -4,6 +4,9 @@ use uuid::Uuid;
 
 __GRPC_MODULE__
 
+/// Version of this published RecordPort contract package, not the owner runtime.
+pub const RECORD_CONTRACT_PACKAGE_VERSION: &str = env!("CARGO_PKG_VERSION");
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SaveTitle {
     pub locale: String,

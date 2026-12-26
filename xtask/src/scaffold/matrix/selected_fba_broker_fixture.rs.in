@@ -1,0 +1,337 @@
+// Actual independent Iggy broker: the Outbox row may be dispatched before
+// either host projection completes. Keep owner receipts and host data separate.
+#![allow(dead_code)]
+include!("support/projection.rs");
+#[path = "support/tls_identity.rs"]
+mod tls_identity;
+
+use rustok_iggy::{
+    ExternalConfig, IggyConfig, IggyMode, IggyTransport, TopologyConfig, producer::event_topic,
+};
+use rustok_outbox::{
+    IggyBrokerDelivery, IggyCutover, IggyModuleDelivery, OutboxConsumer, OutboxRetention,
+    OutboxRetentionConfig, RelayConfig, SysEvent,
+};
+
+const GROUP: &str = "scaffold-fba-projection-broker";
+const CA_SETTING: &str = "SCAFFOLD_MATRIX_FBA_PROJECTION_API_INDEX_CA_CERT_PATH";
+
+#[tokio::test]
+#[ignore = "explicit disposable PostgreSQL, separate Iggy broker and OpenSSL"]
+async fn postgres_generated_selected_fba_broker_projection_contract() {
+    let url = std::env::var("RUSTOK_SCAFFOLD_TEST_POSTGRES_URL").unwrap();
+    let owner = unique_postgres_database_name("scaffold_broker_owner");
+    let host = unique_postgres_database_name("scaffold_broker_host");
+    with_postgres_databases(&url, [&owner, &host], |[owner, host]| async move {
+        assert_broker_contract(owner, host).await;
+        Ok::<_, sea_orm::DbErr>(())
+    })
+    .await
+    .unwrap();
+}
+
+async fn assert_broker_contract(owner: PostgresDatabase, host_db: PostgresDatabase) {
+    let _ = any_spawner::Executor::init_tokio();
+    let owner_db = owner.connection();
+    let db = host_db.connection();
+    migrate_owner(&owner_db).await;
+    migrate_host(&db).await;
+    let tenant = Uuid::new_v4();
+    let foreign = Uuid::new_v4();
+    for id in [tenant, foreign] {
+        seed_tenant(&owner_db, id).await;
+    }
+    let channel = seed_scope(&db, tenant).await;
+    let foreign_channel = seed_scope(&db, foreign).await;
+
+    let identity = tls_identity::issue();
+    let ca = PathBuf::from(std::env::var_os(CA_SETTING).unwrap());
+    assert!(!ca.exists());
+    std::fs::write(&ca, &identity.ca).unwrap();
+    let mut remote = Remote::selected();
+    remote.configure_tls(&identity.cert, &identity.key, &ca);
+    let service = remote.start(&owner, [tenant, foreign]);
+    let writer = remote.ready(&service, tenant).await;
+    let (host, index, search) = compose(&db).await;
+    let public = schema(host.clone(), None);
+    let bus = EventBus::new();
+    let mut dispatcher = EventDispatcher::new(bus.clone());
+    for handler in index.iter().chain(&search) {
+        dispatcher.register_boxed(handler.clone());
+    }
+    let dispatcher = dispatcher.start_with_contract_delivery().unwrap();
+
+    // The broker is an independently running process, never a mock or the
+    // acknowledged in-process bus. A unique stream scopes this fixture.
+    let address = std::env::var("RUSTOK_SCAFFOLD_TEST_IGGY_ADDRESS").unwrap();
+    let socket: std::net::SocketAddr = address.parse().unwrap();
+    assert!(socket.ip().is_loopback() && socket.port() != 0);
+    let broker = Arc::new(
+        tokio::time::timeout(
+            Duration::from_secs(30),
+            IggyTransport::new(IggyConfig {
+                mode: IggyMode::External,
+                external: ExternalConfig {
+                    addresses: vec![address],
+                    username: std::env::var("RUSTOK_SCAFFOLD_TEST_IGGY_USERNAME").unwrap(),
+                    password: std::env::var("RUSTOK_SCAFFOLD_TEST_IGGY_PASSWORD").unwrap(),
+                    ..Default::default()
+                },
+                topology: TopologyConfig {
+                    stream_name: format!("scaffold-fba-broker-{}", Uuid::new_v4().simple()),
+                    domain_partitions: 1,
+                    ..Default::default()
+                },
+                ..Default::default()
+            }),
+        )
+        .await
+        .expect("actual isolated Iggy startup timed out")
+        .unwrap(),
+    );
+    let target = Arc::new(IggyBrokerDelivery::new(
+        broker.clone(),
+        "scaffold-fba-broker",
+    ));
+    let topic = event_topic(LOCALIZED_INDEX_REFRESH_EVENT_TYPE);
+    let event_types = [LOCALIZED_INDEX_REFRESH_EVENT_TYPE.to_owned()];
+    let relay = OutboxRelay::new_broker_only(owner_db.clone(), target.clone())
+        .with_config(RelayConfig {
+            max_concurrency: 1,
+            ..Default::default()
+        })
+        .with_delivery_route(target.delivery_route());
+    // Admit the actual broker route and initialize its empty persistent
+    // cursor before any owner fact or producer is admitted.
+    IggyCutover::new(&owner_db, "scaffold-local", target.as_ref(), GROUP)
+        .unwrap()
+        .ensure_initialized()
+        .await
+        .unwrap();
+    relay.verify_startup_route().await.unwrap();
+    assert!(broker.has_persisted_consumer_offsets());
+    let open = || {
+        IggyModuleDelivery::open(
+            owner_db.clone(),
+            target.as_ref(),
+            topic,
+            GROUP,
+            &event_types,
+            bus.clone(),
+        )
+    };
+    let mut consumer = open().await.unwrap();
+    let obligations = OutboxConsumer::new(owner_db.clone());
+    assert_offsets(&broker, topic, None).await;
+
+    let draft = remote.create(&writer, tenant, "Magnolia Broker").await;
+    let published = remote.publish(&writer, tenant, &draft, true).await;
+    let original = pending_envelopes(&owner_db, 1).await.pop().unwrap();
+    assert_eq!(relay.process_pending_once(None).await.unwrap(), 1);
+    let source = source(&owner_db, original.id()).await;
+    assert_eq!(source.status, SysEventStatus::Dispatched);
+    assert!(source.dispatched_at.is_some());
+    assert_ack(&obligations, &source, true).await;
+    assert_offsets(&broker, topic, None).await;
+    assert_eq!(projection_rows(&db).await, (vec![], vec![]));
+    assert_public(&public, &host, tenant, channel, BTreeMap::new()).await;
+
+    // A producer ACK is not a module ACK. Stop the live exact owner before
+    // receiving the broker record: neither effect nor offset may complete.
+    service.terminate().await.unwrap();
+    let refusal = consumer.poll_next(Duration::from_secs(15)).await;
+    assert!(
+        refusal.is_err(),
+        "the outstanding broker event must fail at the actual remote owner"
+    );
+    assert_ack(&obligations, &source, true).await;
+    assert_offsets(&broker, topic, None).await;
+    assert_eq!(projection_rows(&db).await, (vec![], vec![]));
+    let retention = OutboxRetention::new(owner_db.clone()).with_config(OutboxRetentionConfig {
+        retention: chrono::Duration::milliseconds(1),
+        ..Default::default()
+    });
+    assert_eq!(
+        retention.prune_once().await.unwrap().pruned,
+        0,
+        "unacknowledged handler/cursor obligations hold the sealed source"
+    );
+    consumer.shutdown().await.unwrap();
+    drop(consumer);
+
+    let service = remote.start(&owner, [tenant, foreign]);
+    let writer = remote.ready(&service, tenant).await;
+    await_reader(&public, tenant, channel, published.id).await;
+    let mut consumer = open().await.unwrap();
+    process(&mut consumer).await;
+    assert_ack(&obligations, &source, false).await;
+    assert_offsets(&broker, topic, Some(0)).await;
+    assert_public(
+        &public,
+        &host,
+        tenant,
+        channel,
+        BTreeMap::from([(published.id, "Magnolia Broker".into())]),
+    )
+    .await;
+    assert_public(&public, &host, foreign, foreign_channel, BTreeMap::new()).await;
+
+    // A published title update and withdrawal each become their own durable
+    // sealed fact. Stale projections must never authorize a public result.
+    let edited = writer
+        .execute(
+            remote.context(tenant),
+            RecordOperation::SaveTitle {
+                id: published.id,
+                revision: published.revision,
+                input: SaveTitle {
+                    locale: "fr".into(),
+                    title: "Magnolia Revised".into(),
+                },
+            },
+        )
+        .await
+        .unwrap();
+    assert_public(&public, &host, tenant, channel, BTreeMap::new()).await;
+    assert_eq!(relay.process_pending_once(None).await.unwrap(), 1);
+    process(&mut consumer).await;
+    assert_offsets(&broker, topic, Some(1)).await;
+    assert_public(
+        &public,
+        &host,
+        tenant,
+        channel,
+        BTreeMap::from([(edited.id, "Magnolia Revised".into())]),
+    )
+    .await;
+
+    remote.publish(&writer, tenant, &edited, false).await;
+    assert_public(&public, &host, tenant, channel, BTreeMap::new()).await;
+    assert_eq!(relay.process_pending_once(None).await.unwrap(), 1);
+    process(&mut consumer).await;
+    assert_offsets(&broker, topic, Some(2)).await;
+    let settled = projection_rows(&db).await;
+    assert_eq!(settled.0.len(), 1);
+    assert!(
+        settled.0[0].4,
+        "Index must retain the actual withdrawal tombstone"
+    );
+    assert!(
+        settled.1.is_empty(),
+        "Search must delete the withdrawn copy"
+    );
+    null_detail(
+        public
+            .execute(detail_request(tenant, channel, edited.id))
+            .await,
+    );
+    assert_eq!(relay.process_pending_once(None).await.unwrap(), 0);
+    let rows = SysEvents::find().all(&owner_db).await.unwrap();
+    assert_eq!(rows.len(), 3);
+    for row in rows {
+        assert_eq!(row.status, SysEventStatus::Dispatched);
+        assert_eq!(
+            row.retry_count, 0,
+            "broker delivery is independent of consumer retry"
+        );
+        assert_ack(&obligations, &row, false).await;
+    }
+    assert_eq!(completion_count(&owner_db).await, 3);
+    // The durable completion evidence survives retention. Redeliver the exact
+    // original sealed fact over Iggy after source removal: no resurrection,
+    // no extra receipt or handler invocation is needed to advance the cursor.
+    tokio::time::sleep(Duration::from_millis(25)).await;
+    assert_eq!(retention.prune_once().await.unwrap().pruned, 3);
+    assert_eq!(SysEvents::find().count(&owner_db).await.unwrap(), 0);
+    consumer.shutdown().await.unwrap();
+    drop(consumer);
+    let mut consumer = open().await.unwrap();
+    assert_offsets(&broker, topic, Some(2)).await;
+    broker.publish_contract(original).await.unwrap();
+    process(&mut consumer).await;
+    assert_offsets(&broker, topic, Some(3)).await;
+    assert_eq!(completion_count(&owner_db).await, 3);
+    assert_eq!(projection_rows(&db).await, settled);
+    assert_public(&public, &host, tenant, channel, BTreeMap::new()).await;
+    null_detail(
+        public
+            .execute(detail_request(tenant, channel, edited.id))
+            .await,
+    );
+    assert_eq!(SysEvents::find().count(&owner_db).await.unwrap(), 0);
+
+    consumer.shutdown().await.unwrap();
+    dispatcher.stop().await.unwrap();
+    broker.shutdown().await.unwrap();
+    service.terminate().await.unwrap();
+}
+
+async fn process(consumer: &mut IggyModuleDelivery) {
+    assert!(
+        consumer.poll_next(Duration::from_secs(15)).await.unwrap(),
+        "expected a real broker message"
+    );
+}
+
+async fn source(db: &DatabaseConnection, id: Uuid) -> SysEvent {
+    SysEvents::find_by_id(id).one(db).await.unwrap().unwrap()
+}
+
+async fn assert_ack(consumer: &OutboxConsumer, row: &SysEvent, pending: bool) {
+    for suffix in ["handlers", "cursor"] {
+        assert_eq!(
+            consumer
+                .delivery_needs_ack(&format!("{GROUP}.{suffix}"), row)
+                .await
+                .unwrap(),
+            pending
+        );
+    }
+}
+
+async fn assert_offsets(broker: &IggyTransport, topic: &str, offset: Option<u64>) {
+    let actual = broker.committed_group_offsets(GROUP, topic).await.unwrap();
+    assert_eq!(
+        actual,
+        offset.map_or_else(BTreeMap::new, |offset| BTreeMap::from([(1, offset)]))
+    );
+}
+
+async fn completion_count(db: &DatabaseConnection) -> i64 {
+    db.query_one_raw(Statement::from_string(
+        db.get_database_backend(),
+        "SELECT COUNT(*) AS count FROM outbox_consumer_completed_events",
+    ))
+    .await
+    .unwrap()
+    .unwrap()
+    .try_get("", "count")
+    .unwrap()
+}
+
+async fn assert_public(
+    public: &PublicSchema,
+    host: &HostRuntimeContext,
+    tenant: Uuid,
+    channel: Uuid,
+    expected: BTreeMap<Uuid, String>,
+) {
+    for variables in [
+        json!({"first":25,"locale":"fr"}),
+        json!({"first":25,"search":"Magnolia","page":1,"locale":"fr"}),
+    ] {
+        let response = public
+            .execute(list_request(tenant, Some(channel), variables))
+            .await;
+        assert_eq!(title_map(success(response, RECORDS)), expected);
+    }
+    for variables in [
+        json!({"Browse":{"after":null}}),
+        json!({"Search":{"term":"Magnolia","page":1}}),
+    ] {
+        assert_eq!(
+            title_map(mounted_page(host.clone(), tenant, Some(channel), variables).await),
+            expected
+        );
+    }
+}

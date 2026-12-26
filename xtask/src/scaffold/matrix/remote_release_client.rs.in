@@ -1,0 +1,126 @@
+// This executable is built from an independent Cargo package. It has no
+// database credentials, owner types or service-side transport feature.
+use rustok_api::PortErrorKind;
+use rustok_scaffold_matrix_remote_port_api_ports::{
+    RECORD_CONTRACT_PACKAGE_VERSION, RecordOperation, RecordPort,
+    grpc::{GrpcRecords, private_ca_tls_config},
+};
+use scaffold_release_consumer::{context, read, title};
+use std::{env, path::PathBuf};
+use uuid::Uuid;
+
+fn setting(name: &str) -> String {
+    env::var(name).unwrap_or_else(|_| panic!("missing release fixture setting {name}"))
+}
+fn uuid(name: &str) -> Uuid {
+    setting(name).parse().unwrap()
+}
+
+#[tokio::main]
+async fn main() {
+    let operation = env::args()
+        .nth(1)
+        .expect("explicit release client operation");
+    let actor = uuid("FIXTURE_ACTOR");
+    let tenant = uuid("FIXTURE_TENANT");
+    let ca = PathBuf::from(setting("FIXTURE_CA"));
+    let client = GrpcRecords::connect_lazy(
+        setting("FIXTURE_ENDPOINT"),
+        &setting("FIXTURE_TOKEN"),
+        actor,
+        Some(private_ca_tls_config(&ca).unwrap()),
+        false,
+    )
+    .unwrap();
+    let query = || context(actor, tenant, Uuid::new_v4());
+    if operation == "probe" {
+        let result = client.execute(query(), read(Uuid::new_v4())).await;
+        assert!(
+            result.is_err_and(|e| e.kind == PortErrorKind::NotFound),
+            "owner not ready"
+        );
+        println!("ready");
+        return;
+    }
+    if operation == "deny-transport" || operation == "deny-token" {
+        let error = client
+            .execute(
+                query(),
+                RecordOperation::Create(title("en", "Refused deployment write")),
+            )
+            .await
+            .unwrap_err();
+        if operation == "deny-token" {
+            assert_eq!(error.kind, PortErrorKind::Forbidden);
+        } else {
+            assert!(matches!(
+                (&error.kind, error.code.as_str(), error.retryable),
+                (
+                    PortErrorKind::Unavailable,
+                    "record.service_unavailable",
+                    true
+                ) | (PortErrorKind::Timeout, "record.deadline", true)
+                    | (
+                        PortErrorKind::InvariantViolation,
+                        "record.remote_failed",
+                        false
+                    )
+            ));
+        }
+        println!("denied");
+        return;
+    }
+
+    assert!(matches!(operation.as_str(), "write" | "replay"));
+    let create = RecordOperation::Create(title("en", "Release Original"));
+    let create_context = context(actor, tenant, uuid("FIXTURE_CREATE"));
+    let created = client
+        .execute(create_context.clone(), create.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        (created.revision, created.title.as_str()),
+        (1, "Release Original")
+    );
+    if operation == "replay" {
+        assert_eq!(created.id, uuid("FIXTURE_RECORD"));
+    }
+    assert_eq!(
+        client.execute(create_context, create).await.unwrap(),
+        created
+    );
+    let edit = RecordOperation::SaveTitle {
+        id: created.id,
+        revision: 1,
+        input: title("fr", "Release Revised"),
+    };
+    let edit_context = context(actor, tenant, uuid("FIXTURE_EDIT"));
+    let edited = client
+        .execute(edit_context.clone(), edit.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        (edited.id, edited.revision, edited.title.as_str()),
+        (created.id, 2, "Release Revised")
+    );
+    assert_eq!(client.execute(edit_context, edit).await.unwrap(), edited);
+    assert_eq!(
+        client.execute(query(), read(created.id)).await.unwrap(),
+        edited
+    );
+    // The same credential can address both admitted tenants, but their
+    // record identifiers remain isolated even across a consumer redeploy.
+    let foreign = uuid("FIXTURE_FOREIGN");
+    assert_eq!(
+        client
+            .execute(context(actor, foreign, Uuid::new_v4()), read(created.id))
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::NotFound
+    );
+    println!(
+        "{}",
+        serde_json::json!({"create": created, "edit": edited, "package_version": RECORD_CONTRACT_PACKAGE_VERSION})
+    );
+}

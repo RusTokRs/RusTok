@@ -2135,6 +2135,14 @@ obsolete queued and running remote attempts immediately and queues a successor
 only for the latest still-required stage in its canonical owner mode. Both the
 retirement and any successor are revisioned and audited together. Identical
 publication evidence replay does not mutate later stage state.
+Publish-request identities retain the complete `rpr_` plus SHA-256
+command digest (68 characters). Migration
+`m20261226_000355_registry_request_id_width` expands the original seven
+PostgreSQL bounded request-ID columns to the existing 128-byte protocol
+limit without changing stored identities, foreign keys or receipt semantics.
+SQLite already accepts these identifiers, so the migration leaves its schema
+unchanged. PostgreSQL rollback may narrow the columns only if no longer
+identity exists; it must refuse rather than truncate a durable request.
 Artifact upload uses a single owner byte-delivery entrypoint: it validates
 platform-scoped command context, bounds, checksum and content type, verifies
 the physical content-addressed object, then locks the request and current

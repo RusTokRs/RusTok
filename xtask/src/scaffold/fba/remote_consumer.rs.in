@@ -9,3 +9,22 @@ pub fn connect_loopback(address: &str, actor: Uuid, token: &str) -> Result<Arc<d
         format!("http://{address}"), token, actor, None, true,
     )?))
 }
+
+/// Connect over authenticated TLS using only the supplied fixture CA.
+/// No fall back to plaintext or machine trust store is selected here.
+pub fn connect_tls(
+    address: &str,
+    actor: Uuid,
+    token: &str,
+    ca_pem: &[u8],
+    expected_name: Option<&str>,
+) -> Result<Arc<dyn RecordPort>, PortError> {
+    use tonic::transport::{Certificate, ClientTlsConfig};
+    let mut tls = ClientTlsConfig::new().ca_certificate(Certificate::from_pem(ca_pem));
+    if let Some(name) = expected_name {
+        tls = tls.domain_name(name);
+    }
+    Ok(Arc::new(GrpcRecords::connect_lazy(
+        format!("https://{address}"), token, actor, Some(tls), false,
+    )?))
+}

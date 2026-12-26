@@ -1001,6 +1001,379 @@ separate broker, independent package lifecycle and production release-host
 qualification remain distinct gates rather than implicit claims of this
 generated API checklist.
 
+### Generated remote TLS transport acceptance
+
+The next transport gate builds on the completed generated API checklist.
+Use a separate opt-in `--generated-remote-tls-api-tests-only --postgres`
+profile and the same real generated compact RecordPort owner and
+independent client sources. Provision ephemeral OpenSSL CA/leaf identities
+inside a private disposable fixture; do not require a deployment credential
+or fall back to plaintext. Require TLS startup with both certificate and
+key; test missing/partial identity, explicit plaintext guard and actual
+wire downgrade refusal, unknown CA, mismatched host identity, public-root
+fallback, and incorrect service token with no owner receipt/write effects.
+Then reuse the portable owner scenario over actual TLS and restart the
+service with a newly issued certificate from a different CA. The previous
+trust root cannot write; new trust permits the same durable UUID replay and
+preserves exactly one owner record at revision 2. Compile the client-only
+graph independently without storage, owner, GraphQL or default server.
+Preview required OpenSSL and PostgreSQL fixture services without
+accessing credentials. This is local real TLS with controlled trust
+replacement, not external deployment, mTLS or ingress qualification.
+Record execution evidence separately.
+
+The first actual TLS owner startup exposed a provider-selection panic:
+Tonic's TLS server expects a process-level rustls CryptoProvider but the
+resolved service graph enables both ring and aws-lc-rs. The generated
+standalone service now explicitly installs the workspace's AWS-LC
+provider before either Database::connect or Tonic TLS setup. The initial
+ring provider correction was deprecated by the current rustls build; the
+workspace provider avoids that downgrade and remains explicit.
+The rustls dependency remains optional and service-only; the consumer
+library does not mutate process-global state. No trust or hostname
+validation is weakened. A Tonic handshake or HTTP/2 mismatch can return
+an unstructured status, mapped by the generated client to non-retryable
+`record.remote_failed`. The TLS case distinguishes that conservative
+transport refusal from owner permission, conflict or other errors and
+still inspects the database for denied-write and receipt invariance.
+
+**Generated remote TLS evidence, 2026-12-26.** The exact
+`cargo xtask module verify-scaffold --generated-remote-tls-api-tests-only --postgres`
+run exited 0 on disposable source snapshot
+`4c1998db9db73811f40fef05a8c5456d19f5c288a0cc4a2eb0ec34d1c6745181`
+from main `dd89cdb2`: matching canonical scaffold previews, architecture
+lint and publish metadata passed, and independent consumer compilation and
+strict client-only feature graph excluded owner/storage/host packages.
+The selected owner test graph excluded the default server, Distribution,
+GraphQL, Leptos, unrelated owners and Index/Search. The one actual
+supervised TLS case `postgres_generated_remote_tls_contract` passed
+**1/1** on disposable PostgreSQL 18.7 with OpenSSL 3.5.10. Real missing and
+partial TLS startup settings were rejected; unknown CA, wrong IP/SAN
+identity, plaintext to the TLS listener, default public trust and wrong
+service credential were refused before creating an owner record/receipt.
+The unchanged portable create/edit/tenant/actor/conflict contract ran over
+trusted TLS. Restarting the real process with a different CA/leaf rejected
+the retired trust root and returned the same durable create UUID, response
+and one stored record at revision 2 via the replacement root; no duplicate
+receipt or publication fact. The generated standalone service explicitly
+selects AWS-LC instead of relying on ambiguous unified rustls defaults.
+The three narrowly filtered generator/preview assertions and changed-file
+Rustfmt checks passed. Final main `686f20bc` adds documentation only relative
+to the verified snapshot's base. No external ingress, production PKI,
+mTLS, selected Distribution TLS or general test suite is claimed. The
+selected remote Index/Admin composition currently uses public-root defaults;
+explicit private-CA configuration and its real selected host acceptance
+remain a distinct follow-up.
+
+### Selected Distribution private-CA transport acceptance
+
+Extend the generated publication owner's production remote Index and
+Admin provider composition with one explicit `INDEX_CA_CERT_PATH`
+configuration. Read and validate a bounded regular PEM CA bundle with no
+implicit public-root or plaintext fallback; absent configuration retains
+the existing public-root HTTPS policy. Both remote bindings share one
+immutable endpoint/trust snapshot per module runtime extension generation,
+with independent credentials and unchanged owner authority. Hostname/SAN
+verification remains enabled. Changing the file does not alter existing
+channels; a new host composition deliberately adopts new trust.
+
+The distinct `--generated-selected-fba-tls-api-tests-only --postgres`
+profile requires OpenSSL, two separately provisioned disposable PostgreSQL
+databases, and the actual generated owner binary. Reject missing, malformed,
+empty and oversized explicit CA settings at composition; exercise actual
+selected Distribution GraphQL/mounted Admin writes and native remote Index
+reads through the configured private CA, then change the configured root
+and prove the existing and newly composed providers differ in trust.
+Restart the real owner with the replacement CA/leaf, deny the retired root,
+and replay the original publication UUID under new trust without another
+receipt or sealed fact. The client uses real TLS, not an owner mock,
+separate ingress, production deployment or full platform test suite.
+Record scoped runtime evidence separately.
+
+**Selected Distribution private-CA evidence, 2026-12-26.** The exact
+`cargo xtask module verify-scaffold --generated-selected-fba-tls-api-tests-only --postgres`
+run exited 0, disposable snapshot
+`91a8e4c168e70767bf5b1034b708cc42ede5f2beb7ad4b4c79fb08e216cabf0a`
+on main `985df3a4`. Both scaffold aliases, generated native architecture,
+publish metadata and selected dependency/feature guards passed; the graph
+contains the generated owner/Admin/ports, Distribution and Modules with
+explicit gRPC client/server features and excludes the default server, full
+UI hosts and unrelated named owners. The first build exposed an independent
+harness linkage defect inherited from the new service's explicit AWS-LC
+selection: external harnesses compiling the actual generated service source
+must also declare rustls directly. Fixed the shared FBA harness manifest
+rather than replacing the real executable or weakening TLS.
+
+The named `postgres_selected_remote_admin_tls_transport` case
+**PASS 1/1** with two private PostgreSQL 18.7 databases, generated real
+gRPC TLS owner and OpenSSL 3.5.10 ephemeral identities. Missing, empty,
+malformed text/DER and oversized explicit CA files rejected composition;
+explicit CA plus plaintext rejected even with loopback opt-in. Actual
+selected Distribution GraphQL create and mounted native replay retained
+the identical owner receipt; native publication and the registered remote
+Index reader agreed on the exact locale, title and revision. Foreign
+tenant Index lookup did not expose the record. Overwriting the CA file
+retained existing Index/Admin channels' original trust; a new composition
+with the new, then-untrusted root refused both native/GraphQL writes and
+Index reads without an extra owner receipt or event. The actual process
+restarted with the replacement CA/leaf. Retired trust refused access,
+fresh composition recovered the original UUID publication receipt and
+exact Index revision; exactly two owner receipts and one sealed fact
+remained. Focused selected manifest/preview tests 2/2 and changed Rust
+formatting passed. Final main `63de8306` adds only backup-archive
+code/manifest/lock entries, workflow and docs outside this selected
+dependency graph. This is selected owner/Index/Admin transport acceptance
+with explicit fixture delegation: real external ingress, production PKI,
+and the full Index/Search/Outbox relay over TLS are separate gates.
+
+### Selected public Index/Search and acknowledged relay TLS acceptance
+
+Use `--generated-selected-fba-public-tls-projection-api-tests-only --postgres`
+to exercise the complete selected remote FBA public projection contract through
+the configured private CA, with actual PostgreSQL Index/Search and the generated
+owner service. The fixture composes an untrusted host against a live TLS owner:
+its GraphQL/mounted reads fail closed, its Outbox relay leaves exactly one
+scheduled retry pending, and neither projection is materialized. Correct trust
+and owner restart allow the actual scheduled relay to settle both handlers.
+Verify encrypted continuation scope, ranked pages, stale revision refusal,
+withdrawal, duplicate envelope delivery and allowance revocation. After
+replacing the owner CA/leaf, existing host channels must refuse the live
+owner despite persistent projections; explicit recomposition recovers the
+same current publication view without any additional owner fact or changed
+projection rows. The relay is acknowledged in-process delivery with TLS
+exact-owner reads, not a TLS broker or production ingress. Record execution
+evidence separately.
+
+**Selected public projection TLS evidence, 2026-12-26.** The exact
+`cargo xtask module verify-scaffold --generated-selected-fba-public-tls-projection-api-tests-only --postgres`
+run exited 0 on disposable source snapshot
+`4d73b2561d26e6bbce73fcdfcc11840ac9e6e7ee5a6796d6abb88579861b38b7`
+from main `43183b26`. Both scaffold aliases, architecture lint, publish
+metadata and selected dependency/feature guards passed; actual Index/Search,
+the generated owner/Storefront/ports and acknowledged Outbox were selected
+without default host or unrelated owners. The named
+`postgres_generated_selected_fba_public_tls_projection_contract` case
+**PASS 1/1** with PostgreSQL 18.7, pg_trgm and OpenSSL 3.5.10. Wrong private
+CA denied actual live owner reads and persisted one pending relay retry with
+zero Index/Search rows. After restarting under valid trust, scheduled retry
+settled all four original and two later edit/withdrawal facts; exactly six
+facts dispatched, one retry, no stale or duplicate copies on redelivery.
+GraphQL and mounted HTTP enforced cursor scope, ranking, owner revision,
+withdrawal, tenant/channel boundaries and control-plane grant revocation.
+After owner CA/leaf rotation, retired channels refused detail and public
+projection reads despite retained rows; only explicit recomposition recovered
+current authority with unchanged rows and facts. Scoped preview/manifest
+tests passed 3/3; no broad tests. The final main sync `26bf1484` contains
+only formatting of selected runtime code, unbuilt tests/docs, and code or
+lock/manifest changes in packages absent from the exact resolved graph
+(including Blog, Content Orchestration, Test Host, Page Builder and Backup
+Archive). The run proves TLS exact owner reads during acknowledged relay
+and public API use, not a separately deployed broker, external ingress,
+mTLS or production release-host qualification. Total: 32 named executable
+runtime contracts.
+
+### Separate broker delivery acceptance
+
+The opt-in `--generated-selected-fba-broker-api-tests-only --postgres`
+profile moves the selected remote owner's sealed publication facts through
+the real broker-only Outbox relay and a separately running Iggy process to
+the actual registered Index/Search module listeners. Admit the route and
+persistent consumer group before owner writes. Keep the owner DB (including
+source and handler/cursor completion receipts) separate from the host
+projection DB. The broker producer checkpoint is not module completion:
+stop the actual TLS owner before consumption, require the persistent cursor
+and both obligations to remain outstanding without projecting any row or
+allowing source retention, then reopen the group after owner recovery.
+Exercise a later edit and withdrawal, preserve the tombstone and reject
+stale GraphQL/mounted browse and ranked search. After the three durable
+completions permit source retention, redeliver the genuine sealed original
+envelope through the broker; the cursor advances without resurrecting the
+record or duplicating completion evidence. This is isolated external-process
+broker acceptance, not production deployment or broker TLS/PKI qualification.
+Use explicit disposable PostgreSQL, Iggy socket/credentials and OpenSSL.
+`--compile-only` checks the exact harness and graph with no services and
+must never report a runtime pass. A dedicated path-scoped PR workflow runs this profile with the same
+pinned Iggy and PostgreSQL images as existing RusToK evidence workflows,
+without changing kernel or sandbox privileges. Existing workflows remain
+unchanged.
+**Restricted local runner, 2026-12-26.** The pinned Iggy 0.10.0 release
+binary was extracted and digest-verified from the existing CI image.
+Its local startup returned exit 101 because io_uring is prohibited
+(`Operation not permitted`). Neither sandbox privileges nor the broker
+implementation were changed. The selected manifest/preview assertion
+passed 1/1; the actual broker case remains pending on the dedicated
+isolated PR runner. Do not count compilation alone as runtime evidence.
+
+**Separate broker runtime evidence, 2026-12-26.** The dedicated
+[real broker run 51972088194](https://github.com/RusTokRs/RusTok/actions/runs/51972088194/job/160689069799)
+passed the exact `postgres_generated_selected_fba_broker_projection_contract`
+case **1/1** on head `cf3e38d8`, source snapshot
+`205670aadffd013e6c316fd516377682925c3a63c7fdd0dc092c83c6c10ca419`.
+The actual pinned Iggy server 0.10.0, PostgreSQL 16.16, OpenSSL 3.0.13,
+selected graph and scaffold architecture passed. The owner outage left
+both handler/cursor obligations pending with no projection rows and no
+offset advancement; source retention was held until recovery. Three sealed
+facts completed, all three sources were then pruned, and redelivery of the
+original envelope through actual Iggy advanced the cursor 2→3 without
+new completion evidence or resurrecting the tombstone/Search row.
+The true separate broker and remote TLS owner are proven; external ingress,
+real release-host deployment and broker TLS are not claimed. Total:
+33 named executable runtime contracts.
+
+### Independent remote release artifact acceptance
+
+Use `--generated-remote-release-api-tests-only --postgres` with a generated
+compact owner. Build the actual service-only owner and a separate external
+client-only package from its published port with `cargo build --locked
+--release`; exclude owner/storage/host crates from the consumer graph and
+the client transport feature from the owner's production graph. Stage the
+exact named Cargo executable artifacts with byte length and SHA-256, and
+verify each copied artifact before spawn. A tampered same-length copy must
+be refused. The supervisor alone provisions the disposable owner database:
+an actual release service must refuse an unmigrated schema rather than
+creating it. Run the real executables from independent fresh deployment
+directories with a cleared inherited environment; the consumer never
+receives the owner database URL. After create/edit with durable UUID
+receipts, redeploy both exact release artifacts to different directories
+and rotate CA/leaf and record credential. The retired CA and credential
+must refuse writes; fresh trust must return both original receipts and
+exact current revision without new records, receipts or Outbox facts.
+This is a repeatable independent binary deployment stand, not a claim of a
+signed registry package lifecycle, production external network, public
+ingress, release orchestrator or real-world PKI. Record actual execution
+evidence separately.
+
+**Independent release artifact evidence, 2026-12-26.** The exact
+`cargo xtask module verify-scaffold --generated-remote-release-api-tests-only --postgres`
+run exited 0 on source snapshot
+`7d55dddc0e131e74886d9075689f216bd4ffe5691aabc8cb8194d0637fde0db6`
+from synced main `e8ef75ba`, PostgreSQL 18.7 and OpenSSL 3.5.10.
+Canonical scaffold previews, architecture lint, package metadata and
+independent graphs passed. The initial feature-edge graph check incorrectly
+assumed root feature forwarding was printed as a forward edge; the
+corrected production normal/build graph reads the actual resolved feature
+set, confirming owner `default,grpc-server` only and consumer
+`grpc-client` only. Both exact executables were built with Cargo
+`--locked --release`:
+- Owner 22,670,288 bytes, SHA-256
+  `29520d9c01342f23f07fed98080a451039a145d7be3ca94dc0947e68b002b5fa`.
+- Independent consumer 5,672,904 bytes, SHA-256
+  `8d6a966a2b5e1215f7a295a2345d74e882f9fece0a5e7dab5aa3f3029c2c5405`.
+
+The named `postgres_generated_remote_release_artifact_contract`
+**PASS 1/1** verifies same-length tampering refusal, actual owner
+unmigrated-schema startup refusal, real fixture provisioning, two distinct
+release executable locations per role, cleared inherited environment,
+separate client without database credentials, true TLS create/edit and
+redeployment under a replacement CA/leaf and credential. The retired CA
+and token fail; the new client replays both original UUID receipts
+unchanged. Exactly one owner record at revision 2, two completed receipts,
+and zero Outbox facts remain. Scoped manifest/preview 1/1 passed;
+changed Rust/templates formatted and independent supervisor graph excluded
+unrelated owners or default host. **34 named executable runtime contracts**.
+A disposable binary deployment stands proven; signed package publication,
+production external deployment/ingress and real-world PKI remain separate.
+
+### Independent Cargo source package lifecycle acceptance
+
+Use `--generated-remote-package-api-tests-only --postgres` for the separate
+generated compact RecordPort package lifecycle. Materialize workspace-inherited
+package/dependency metadata in disposable standalone source copies, including
+the actual workspace-patched Fluent crates, RusToK UI locale foundation and
+API contract. Build real Cargo `.crate` archives and index checksums in a
+private local `file://` Git registry; no registry publishing API or external
+publication is used. The installed consumer manifest and lockfile must
+contain only registry dependencies, including the exact published RecordPort,
+with no source checkout patches, owner, storage, or host graph.
+
+Verify an initial package, an additive patch-version release, a yanked old
+version that refuses fresh selection but preserves the existing locked
+consumer, explicit patch update, and Cargo's rejection of a tampered archive
+whose digest still points to the original bytes. Expose the actual
+compile-time RecordPort package version (distinct from owner service version)
+in the independent test executable. Both versions must execute the actual
+TLS owner over separately deployed binaries: old consumer writes, upgraded
+consumer replays both original UUID receipts after owner restarted and
+rotated its trust and token, proving compatible contract behavior and no
+duplicate data. Record actual execution evidence separately. This is local
+Cargo package lifecycle qualification, not signed production registry
+publication, RusToK module control-plane installation or external ingress.
+
+**Independent Cargo package evidence, 2026-12-26.** The exact
+`cargo xtask module verify-scaffold --generated-remote-package-api-tests-only --postgres`
+run exited 0 on disposable source snapshot
+`757967b6e42d1d0da453ac91426164cb068d189dc416d0ba750f5fc3b6db976d`
+from main `2616ef3b`, PostgreSQL 18.7 and OpenSSL 3.5.10. Both scaffold
+aliases, architecture lint and publish metadata passed. Cargo produced
+actual `.crate` archives of the two vendored Fluent dependencies,
+`rustok-ui-i18n`, `rustok-api` and the generated ports package versions:
+- 0.1.0: `1cc2976685f8f99495fda341301aa60c3c71416bbb76d5bb5f0ef1692f440822`
+- 0.1.1: `1a7af68dc4704bc1e3e5255f3c389742d49fad68eb9040bbcb4525ce43ae3cf0`
+- 0.1.2: expected original checksum
+  `447c022750bf0fc7dc5c10c932e367afd516cb6b87868084c9ea9ac265d896e1`;
+  deliberately corrupted download rejected by Cargo before use.
+
+The private file registry was the sole source for all five local packages,
+including patched Fluent. The installed client graph had only gRPC client
+admission, no checkout paths/owner/storage/host. Fresh exact yanked 0.1.0
+selection was rejected; the old lockfile and executable remained unchanged.
+Explicit update to 0.1.1 produced a different lock and independent binary.
+The named `postgres_generated_remote_registry_package_contract`
+**PASS 1/1** after correcting a supervisor closure lifetime at compilation.
+Actual 0.1.0 client wrote create/edit against real migrated TLS owner; after
+owner redeployment and CA/token rotation the 0.1.1 client attested its package
+version and replayed both exact original UUID receipts, without added receipts,
+records or events. Old trust and token refused writes; one record revision 2,
+two completed receipts, zero Outbox facts. Initial scoped registry/manifest/
+release preview assertions passed 3/3; the corrected supervisor preview
+assertion passed again. File formatting and selected graph checks passed;
+no general tests. Final main sync `9a8e71ae` changes backup/restore and
+migration execution/recovery (not the identity or owner migrations invoked
+by this fixture), docs/workflows, not the generated package or consumer
+sources. **35 named executable runtime contracts**. Isolated real Cargo
+package lifecycle, not production registry signing/module control-plane
+install or an external production deployment.
+
+### Generated native control-plane candidate qualification
+
+Use `--generated-native-control-plane-api-tests-only --postgres` on a
+disposable database. The generated FBA backend is a statically selected
+native Rust module, not a sandbox payload. Read its real generated package
+metadata, translate identity into an unsigned static-promoted declaration
+for the metadata-only registry bundle, and exercise the actual governance
+owner's request/upload/claim/result receipts for 0.1.0 and 0.1.1. A
+request for 0.1.2 carrying 0.1.1 bytes must fail validation. Reject bad
+checksum and unauthorized upload, and report the absence of actual
+publication evidence rather than synthesizing supply-chain approval. The
+owner must refuse publication of these rejected requests. The first actual
+PostgreSQL run exposed that the deterministic 68-character request identity
+exceeded the historical VARCHAR(64) schema. The forward Modules migration
+widens the seven bounded request-identity columns without changing the
+request hash or existing receipt identifiers. PostgreSQL requires the four
+column-specific owner guards to be transactionally suspended and restored
+during the type change; their original definitions and enabled modes must
+survive. An empty rollback/reapply succeeded on PostgreSQL 18.7. The actual
+enqueue path also exposed an INT4/INT8 mismatch in attempt-number aggregates;
+cast the aggregate to BIGINT before applying the checked i32 successor.
+The claim query must project JSONB metadata and warnings as TEXT for the
+shared row decoder. Use two named tests, so a registry failure cannot hide
+native candidate evidence.
+
+Exercise the separate native path with real generated source archived into
+the private, integrity-checked source CAS and a selected composition manifest.
+The portable source copy excludes checkout-local Cargo configuration, which
+the source CAS explicitly forbids; the generated package is not modified.
+Queue an initial membership proposal and a distinct default-enable proposal
+against the same serving base. Read the immutable candidate input and
+publish its exact overlay; admit it only under explicit fixture review
+authority, then check unauthorized reads and claims, exact replay,
+conflicting intake and competing worker lease. The serving base and
+registry releases must remain unchanged. A signed native release, verified
+deployment and serving activation are intentionally separate, outstanding
+qualification steps; registry metadata and admission receipts cannot stand
+in for those outcomes.
+
+
 ## Module authoring sequence
 
 1. In parallel with isolation, close applicable [registration and consumer
