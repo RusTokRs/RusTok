@@ -12,8 +12,8 @@ use anyhow::{Context, Result, ensure};
 use rustok_migrations::{
     MigrationOwner,
     execution::{
-        CapturedMigration, RestoredExecutionPhase, RestoredPhasePreview, RestoredPhaseRequest,
-        installation_binding,
+        CapturedMigration, InstallationBindingTransition, RestoredExecutionPhase,
+        RestoredPhasePreview, RestoredPhaseRequest,
     },
 };
 use sha2::{Digest, Sha256};
@@ -81,14 +81,15 @@ pub fn prepare_partial_migration_request(
     );
 
     let names = preview_migration_names(&manifest.migration_journal, target_plan)?;
-    ensure!(
-        !names
-            .applied_missing_from_target
-            .iter()
-            .chain(&names.target_not_applied)
-            .any(|name| installation_binding(name)),
-        "installation schema/composition binding differs; explicit rebinding is required"
-    );
+    match names.installation_binding_review.transition {
+        InstallationBindingTransition::SameDeclaration => {}
+        InstallationBindingTransition::StandardScopeChange => anyhow::bail!(
+            "installation schema/composition binding differs; explicit rebinding is required"
+        ),
+        InstallationBindingTransition::UnsupportedLayoutChange => {
+            anyhow::bail!("installation schema layout conversion is unsupported")
+        }
+    }
     ensure!(
         names.target_nontransactional_pending.is_empty(),
         "target contains unsupported nontransactional pending steps"

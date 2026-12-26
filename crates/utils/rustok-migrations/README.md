@@ -479,6 +479,15 @@ another owner-proven non-destructive rebinding contract, is required before
 arbitrary differently scoped stock builds can serve restored data; no marker
 is deleted, forged or re-executed on a populated database.
 
+The recovery planner and archive preview now share one read-only binding
+classifier: unmarked, scoped Standard and Iggy declarations; exact same,
+Standard scope change, or unsupported layout change. Ambiguous, malformed
+or foreign-owner reserved markers fail closed. An unmarked declaration
+alone proves no layout. The separate admission design is recorded in the
+[restored journal ADR](../../../DECISIONS/2026-12-26-restored-journal-migration-phase.md#standard-composition-change-and-layout-admission).
+Targeted diagnostics and refusal evidence are pending CI; no ordinary
+host, installer or update behavior changes in this slice.
+
 ### Verification evidence
 
 The seeded Modules phase test compares one uninterrupted run with a fresh

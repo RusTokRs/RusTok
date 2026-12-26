@@ -4,6 +4,9 @@
 
 use crate::{pack::open_regular, valid_label};
 use anyhow::{Context, Result, ensure};
+use rustok_migrations::execution::{
+    RestoredInstallationBindingReview, assess_restored_installation_binding,
+};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -113,6 +116,7 @@ pub struct MigrationNamePreview {
     pub ordered_applied_prefix: Option<Vec<String>>,
     pub target_nontransactional_pending: Vec<String>,
     pub installation_bindings_changed: Vec<String>,
+    pub installation_binding_review: RestoredInstallationBindingReview,
     pub migration_authorized: bool,
 }
 
@@ -174,6 +178,10 @@ fn preview_inventory(journal: &MigrationJournal, bytes: &[u8]) -> Result<Migrati
         .iter()
         .map(|row| row.version.as_str())
         .collect::<BTreeSet<_>>();
+    let installation_binding_review = assess_restored_installation_binding(
+        applied.iter().copied(),
+        inventory.migrations.iter().map(String::as_str),
+    )?;
     let applied_missing_from_target: Vec<String> = applied
         .difference(&selected)
         .map(|name| (*name).to_owned())
@@ -205,6 +213,7 @@ fn preview_inventory(journal: &MigrationJournal, bytes: &[u8]) -> Result<Migrati
         .collect();
     Ok(MigrationNamePreview {
         installation_bindings_changed,
+        installation_binding_review,
         ordered_applied_prefix,
         target_nontransactional_pending,
         target_inventory_sha256: hex::encode(Sha256::digest(bytes)),
@@ -288,6 +297,78 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn distinguishes_scope_change_layout_change_and_ambiguous_bindings() {
+        use rustok_migrations::execution::{
+            DeclaredInstallationBinding, InstallationBindingTransition,
+        };
+        let a = format!("m20250101_000000_bind_standard_scope_{}", "a".repeat(64));
+        let b = format!("m20250101_000000_bind_standard_scope_{}", "b".repeat(64));
+        let iggy = "m20250101_000000_bind_iggy_installation_schema";
+        let malformed = "m20250101_000000_bind_standard_scope_unknown";
+        let observe = |names: &[&str]| {
+            let mut rows = names.iter().map(|name| entry(name, 1)).collect::<Vec<_>>();
+            rows.sort_by(|a, b| a.version.cmp(&b.version));
+            MigrationJournal::new(rows).unwrap()
+        };
+        let export = |names: &[&str]| {
+            serde_json::to_vec(&serde_json::json!({
+                "schema_version": 1, "migrations": names,
+                "entries": names.iter().map(|name| serde_json::json!({"migration": name})).collect::<Vec<_>>()
+            })).unwrap()
+        };
+        let same = preview_inventory(&observe(&[&a, "m_data"]), &export(&[&a, "m_data"])).unwrap();
+        assert_eq!(
+            same.installation_binding_review.transition,
+            InstallationBindingTransition::SameDeclaration
+        );
+        assert!(same.installation_bindings_changed.is_empty());
+        assert!(!same.installation_binding_review.execution_authorized);
+        for (source, target) in [
+            (vec![a.as_str(), "m_data"], vec![b.as_str(), "m_data"]),
+            (vec!["m_data"], vec![b.as_str(), "m_data"]),
+            (vec![a.as_str(), "m_data"], vec!["m_data"]),
+        ] {
+            let review = preview_inventory(&observe(&source), &export(&target)).unwrap();
+            assert_eq!(
+                review.installation_binding_review.transition,
+                InstallationBindingTransition::StandardScopeChange
+            );
+            assert!(!review.installation_bindings_changed.is_empty());
+            assert!(!review.migration_authorized);
+        }
+        let cross =
+            preview_inventory(&observe(&[&a, "m_data"]), &export(&[iggy, "m_data"])).unwrap();
+        assert_eq!(
+            cross.installation_binding_review.target,
+            DeclaredInstallationBinding::Iggy
+        );
+        assert_eq!(
+            cross.installation_binding_review.transition,
+            InstallationBindingTransition::UnsupportedLayoutChange
+        );
+        let same_iggy =
+            preview_inventory(&observe(&[iggy, "m_data"]), &export(&[iggy, "m_data"])).unwrap();
+        assert_eq!(
+            same_iggy.installation_binding_review.transition,
+            InstallationBindingTransition::SameDeclaration
+        );
+        let unmarked = preview_inventory(&observe(&["m_data"]), &export(&["m_data"])).unwrap();
+        assert_eq!(
+            unmarked.installation_binding_review.source,
+            DeclaredInstallationBinding::Unmarked
+        );
+        for invalid in [
+            vec![malformed, "m_data"],
+            vec![a.as_str(), b.as_str(), "m_data"],
+            vec![a.as_str(), iggy, "m_data"],
+            vec!["m20250101_000000_bind_unknown", "m_data"],
+        ] {
+            assert!(preview_inventory(&observe(&invalid), &export(&invalid)).is_err());
+            assert!(preview_inventory(&observe(&["m_data"]), &export(&invalid)).is_err());
+        }
     }
 
     #[test]

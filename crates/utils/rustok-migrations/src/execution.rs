@@ -28,9 +28,10 @@ use sea_orm_migration::sea_orm::{DatabaseTransaction, TransactionError, Transact
 
 mod recovery;
 pub use recovery::{
-    CapturedMigration, RestoredExecutionPhase, RestoredMigrationPlan, RestoredPhasePreview,
-    RestoredPhaseRequest, installation_binding, plan_restored_migrations,
-    restored_inventory_sha256,
+    CapturedMigration, DeclaredInstallationBinding, InstallationBindingTransition,
+    RestoredExecutionPhase, RestoredInstallationBindingReview, RestoredMigrationPlan,
+    RestoredPhasePreview, RestoredPhaseRequest, assess_restored_installation_binding,
+    installation_binding, plan_restored_migrations, restored_inventory_sha256,
 };
 
 const MIGRATION_LOCK_KEY: &str = "hashtext('rustok-migrate'), 1";

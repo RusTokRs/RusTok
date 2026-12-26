@@ -115,7 +115,11 @@ The real handoff and shared adapter exercised synthetic owners, refused
 changed acknowledgement/inventory/marker and preserved exact rollback,
 resume and replay. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51970685540/artifacts/17920792793).
 Changed installation composition/layout markers are explicitly refused
-pending a separate rebinding contract. Authenticated owner-aware execution
+pending [separate rebinding admission](../../DECISIONS/2026-12-26-restored-journal-migration-phase.md#standard-composition-change-and-layout-admission).
+The new read-only classification separates Standard scope changes from
+layout changes, refuses malformed/ambiguous reserved identities and the
+canonical planner checks platform ownership. Targeted diagnostics evidence
+is pending. Authenticated owner-aware execution
 admission and partial serving are open.
 
 ## Main Documents

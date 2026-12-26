@@ -523,6 +523,17 @@ fabricate a binding row. The scoped CI fixture exercises the shared
 target runner with synthetic executable owners, not this still-open
 stock rebinding path.
 
+`preview-restore` now returns `installation_binding_review` alongside
+the raw changed names, with original and target declarations and
+`same_declaration`, `standard_scope_change` or
+`unsupported_layout_change`. An unmarked declaration is not a verified
+layout. Multiple, conflicting or malformed reserved names fail closed
+even if the source and target names match. The classifier does not
+authorize execution or serving; the separate
+[admission contract](../../../DECISIONS/2026-12-26-restored-journal-migration-phase.md#standard-composition-change-and-layout-admission)
+keeps original binding provenance and the currently admitted scope distinct.
+Targeted diagnostic evidence is pending CI.
+
 ## Stage an archive for restore without touching the installation
 
 ```sh

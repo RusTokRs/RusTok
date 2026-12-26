@@ -1037,6 +1037,62 @@ async fn older_archive_forward_migrates_on_newer_composition() {
         )
         .is_err()
     );
+    // Matching reserved names are not sufficient. A module cannot contribute
+    // an installation marker, and malformed or multiple marker declarations
+    // must fail the actual planner before connecting to PostgreSQL.
+    let marker = "m20250101_000000_bind_standard_scope_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    let malformed = "m20250101_000000_bind_standard_scope_unknown";
+    let other = "m20250101_000000_bind_standard_scope_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    for names in [vec![marker], vec![malformed], vec![marker, other]] {
+        let owner = FixtureOwner {
+            names: names.clone(),
+            fail: false,
+        };
+        let inventory = MigrationInventory::compose(
+            vec![],
+            &[ModuleMigrationSource::from_source("fixture_base", &owner)],
+        )
+        .unwrap();
+        let mut rows = names
+            .iter()
+            .map(|name| CapturedMigration {
+                version: (*name).to_owned(),
+                applied_at: 1,
+                owner: MigrationOwner::Module {
+                    slug: "fixture_base".to_owned(),
+                },
+            })
+            .collect::<Vec<_>>();
+        rows.sort_by(|a, b| a.version.cmp(&b.version));
+        assert!(plan_restored_migrations(&inventory, &rows, &[]).is_err());
+    }
+
+    let platform_inventory = |name| {
+        let owner = FixtureOwner {
+            names: vec![name],
+            fail: false,
+        };
+        MigrationInventory::compose(owner.migrations(), &[]).unwrap()
+    };
+    let platform_history = vec![CapturedMigration {
+        version: marker.to_owned(),
+        applied_at: 1,
+        owner: MigrationOwner::Platform,
+    }];
+    let same =
+        plan_restored_migrations(&platform_inventory(marker), &platform_history, &[]).unwrap();
+    assert_eq!(same.selected_applied, [marker]);
+    assert!(same.pending.is_empty());
+    assert!(plan_restored_migrations(&platform_inventory(other), &platform_history, &[]).is_err());
+    assert!(
+        plan_restored_migrations(
+            &platform_inventory("m20250101_000000_bind_iggy_installation_schema"),
+            &platform_history,
+            &[]
+        )
+        .is_err()
+    );
+
     let phase = RestoredExecutionPhase {
         isolated_database: partial_db.to_owned(),
         captured: captured_history.clone(),
@@ -1299,7 +1355,7 @@ async fn older_archive_forward_migrates_on_newer_composition() {
         "partial_receipt_and_objects_preserved":true,"partial_serving_not_authorized":true,"partial_public_connect_refused":true,
         "restored_phase_active_steps":2,"restored_phase_retained_excluded_history":1,"restored_phase_terminal_journal":4,
         "restored_phase_ordinary_runner_refused":true,"restored_phase_wrong_owner_target_steps_timestamp_refused":true,
-        "restored_phase_replay_noop":true,"restored_phase_original_data_and_timestamps_preserved":true,"restored_phase_failure_resume_exact":true,"restored_phase_unmet_prerequisite_refused":true,"restored_request_bound_to_import_and_compiled_inventory":true,"restored_request_changed_ack_or_inventory_refused":true,"changed_installation_scope_refused":true
+        "restored_phase_replay_noop":true,"restored_phase_original_data_and_timestamps_preserved":true,"restored_phase_failure_resume_exact":true,"restored_phase_unmet_prerequisite_refused":true,"restored_request_bound_to_import_and_compiled_inventory":true,"restored_request_changed_ack_or_inventory_refused":true,"changed_installation_scope_refused":true,"ambiguous_and_foreign_binding_refused":true
         })
     );
 }

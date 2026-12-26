@@ -585,7 +585,14 @@ structurally rather than through a broad text allowlist.
      passed; no stock cross-scope restore was executed. Standard scope-specific journal
      binding and Iggy layout markers cannot be treated as ordinary module
      steps or rewritten; cross-scope restore needs a separate owner-approved
-     rebinding and active-schema validation contract. Verify empty
+     rebinding and active-schema validation contract. The
+     [binding admission design](../../DECISIONS/2026-12-26-restored-journal-migration-phase.md#standard-composition-change-and-layout-admission)
+     separates immutable provenance, the declared executable target, and
+     the currently admitted composition outside the replaceable database.
+     Read-only preview distinguishes Standard scope changes from layout
+     changes and refuses ambiguous/malformed bindings; canonical planner
+     refuses non-platform marker ownership. Targeted CI is pending; actual
+     isolated cross-scope execution and admission remain open. Verify empty
      and retained-data cases, preserve owner rows/objects/history and expose
      partial outcome; Core, active dependency, integrity and security failures
      still block serving.
