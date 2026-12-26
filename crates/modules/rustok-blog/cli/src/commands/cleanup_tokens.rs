@@ -48,26 +48,28 @@ pub(crate) async fn execute(
 
     if request.dry_run {
         let expired_count = match options.tenant_id {
-            Some(tenant_id) => service.count_expired(tenant_id).await.map_err(|error| {
-                CliCoreError::CommandFailed {
+            Some(tenant_id) => service
+                .count_expired(super::options::storage_scope(tenant_id)?)
+                .await
+                .map_err(|error| CliCoreError::CommandFailed {
                     message: format!("failed to count expired tokens: {error}"),
-                }
-            })?,
+                })?,
             None => {
                 let tenants =
                     service
-                        .list_tenants_with_expired_tokens()
+                        .expired_token_scopes()
                         .await
                         .map_err(|error| CliCoreError::CommandFailed {
                             message: format!("failed to list tenants with expired tokens: {error}"),
                         })?;
                 let mut total = 0u64;
-                for tenant_id in tenants {
-                    total += service.count_expired(tenant_id).await.map_err(|error| {
-                        CliCoreError::CommandFailed {
+                for storage in tenants {
+                    total += service
+                        .count_expired(storage)
+                        .await
+                        .map_err(|error| CliCoreError::CommandFailed {
                             message: format!("failed to count expired tokens: {error}"),
-                        }
-                    })?;
+                        })?;
                 }
                 total
             }
@@ -96,15 +98,20 @@ pub(crate) async fn execute(
     let tenants = match options.tenant_id {
         Some(tenant_id) => vec![tenant_id],
         None => service
-            .list_tenants_with_expired_tokens()
-            .await
+            .expired_token_scopes()
+            .await.map(|scopes| scopes.into_iter().map(rustok_blog::StorageScope::for_adapter).collect())
             .map_err(|error| CliCoreError::CommandFailed {
                 message: format!("failed to list tenants with expired tokens: {error}"),
             })?,
     };
 
     Ok(cleanup_tenants(options, tenants, |tenant_id, limit| {
-        service.cleanup_expired(tenant_id, limit)
+        let service = &service;
+        async move {
+            service
+                .cleanup_expired(rustok_blog::StorageScope::try_from(tenant_id)?, limit)
+                .await
+        }
     })
     .await)
 }

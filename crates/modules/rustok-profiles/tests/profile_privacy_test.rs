@@ -7,7 +7,7 @@ use rustok_profiles::{
     ProfileAccessAudience, ProfilePrivacyDecision, ProfilePrivacyReadPort,
     ProfilePrivacyReadRequest, ProfilePrivacyService, ProfileStatus, ProfileVisibility,
 };
-use sea_orm::{ActiveModelTrait, DatabaseConnection, Set};
+use sea_orm::DatabaseConnection;
 use uuid::Uuid;
 
 mod support;
@@ -20,19 +20,21 @@ async fn insert_profile(
     status: ProfileStatus,
 ) {
     let now = Utc::now();
-    entities::profile::ActiveModel {
-        user_id: Set(user_id),
-        tenant_id: Set(tenant_id),
-        handle: Set(format!("profile-{}", &user_id.simple().to_string()[..8])),
-        avatar_media_id: Set(None),
-        banner_media_id: Set(None),
-        preferred_locale: Set(None),
-        visibility: Set(visibility),
-        status: Set(status),
-        created_at: Set(now.into()),
-        updated_at: Set(now.into()),
-    }
-    .insert(db)
+    support::insert::<entities::profile::Entity>(
+        db,
+        tenant_id,
+        entities::profile::Model {
+            user_id,
+            handle: format!("profile-{}", &user_id.simple().to_string()[..8]),
+            avatar_media_id: None,
+            banner_media_id: None,
+            preferred_locale: None,
+            visibility,
+            status,
+            created_at: now.into(),
+            updated_at: now.into(),
+        },
+    )
     .await
     .unwrap();
 }
@@ -121,7 +123,11 @@ async fn authenticated_visibility_requires_a_non_anonymous_audience() {
     let service = ProfilePrivacyService::new(db);
     assert_eq!(
         service
-            .evaluate_access(tenant_id, recipient_id, ProfileAccessAudience::Anonymous,)
+            .evaluate_access(
+                support::scope(tenant_id),
+                recipient_id,
+                ProfileAccessAudience::Anonymous,
+            )
             .await
             .unwrap(),
         ProfilePrivacyDecision::Restricted
@@ -129,7 +135,7 @@ async fn authenticated_visibility_requires_a_non_anonymous_audience() {
     assert_eq!(
         service
             .evaluate_access(
-                tenant_id,
+                support::scope(tenant_id),
                 recipient_id,
                 ProfileAccessAudience::Authenticated {
                     actor_id: Uuid::new_v4(),
@@ -142,7 +148,7 @@ async fn authenticated_visibility_requires_a_non_anonymous_audience() {
     assert_eq!(
         service
             .evaluate_access(
-                tenant_id,
+                support::scope(tenant_id),
                 recipient_id,
                 ProfileAccessAudience::TrustedService { actor_id: None },
             )
@@ -170,7 +176,7 @@ async fn active_private_profile_is_owner_only() {
     assert_eq!(
         service
             .evaluate_access(
-                tenant_id,
+                support::scope(tenant_id),
                 recipient_id,
                 ProfileAccessAudience::Authenticated {
                     actor_id: recipient_id,
@@ -183,7 +189,7 @@ async fn active_private_profile_is_owner_only() {
     assert_eq!(
         service
             .evaluate_access(
-                tenant_id,
+                support::scope(tenant_id),
                 recipient_id,
                 ProfileAccessAudience::Authenticated {
                     actor_id: Uuid::new_v4(),
@@ -196,7 +202,7 @@ async fn active_private_profile_is_owner_only() {
     assert_eq!(
         service
             .evaluate_access(
-                tenant_id,
+                support::scope(tenant_id),
                 recipient_id,
                 ProfileAccessAudience::TrustedService { actor_id: None },
             )
@@ -222,7 +228,7 @@ async fn hidden_profile_is_unavailable_even_to_owner_audience() {
 
     let decision = ProfilePrivacyService::new(db)
         .evaluate_access(
-            tenant_id,
+            support::scope(tenant_id),
             recipient_id,
             ProfileAccessAudience::Authenticated {
                 actor_id: recipient_id,
@@ -326,7 +332,11 @@ async fn privacy_batch_returns_one_decision_per_distinct_requested_profile() {
         public_id,
     ];
     let anonymous = service
-        .evaluate_access_batch(tenant_id, &requested, ProfileAccessAudience::Anonymous)
+        .evaluate_access_batch(
+            support::scope(tenant_id),
+            &requested,
+            ProfileAccessAudience::Anonymous,
+        )
         .await
         .unwrap();
 
@@ -352,7 +362,7 @@ async fn privacy_batch_returns_one_decision_per_distinct_requested_profile() {
 
     let owner = service
         .evaluate_access_batch(
-            tenant_id,
+            support::scope(tenant_id),
             &requested,
             ProfileAccessAudience::Authenticated {
                 actor_id: private_id,
@@ -444,20 +454,20 @@ async fn missing_or_out_of_scope_social_graph_provider_cannot_upgrade_privacy() 
     let requested = [follower, private];
     let service = ProfilePrivacyService::new(db);
     let err = service
-        .evaluate_access_batch(tenant, &requested, audience)
+        .evaluate_access_batch(support::scope(tenant), &requested, audience)
         .await
         .unwrap_err();
     assert_eq!(err.code, "profiles.social_graph_unavailable");
     let runtime = SocialGraphPrivacyRuntime::new(Arc::new(IncorrectProvider { follower, private }));
     let selected = service.with_social_graph_runtime(Some(runtime));
     let err = selected
-        .evaluate_access_batch(tenant, &requested, audience)
+        .evaluate_access_batch(support::scope(tenant), &requested, audience)
         .await
         .unwrap_err();
     assert_eq!(err.code, "profiles.social_graph_response_invalid");
     assert_eq!(
         selected
-            .evaluate_access(tenant, private, audience)
+            .evaluate_access(support::scope(tenant), private, audience)
             .await
             .unwrap(),
         ProfilePrivacyDecision::Restricted

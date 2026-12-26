@@ -123,13 +123,15 @@ source. A future Dioxus renderer can use the same source without copying browser
 
 ## Current entrypoints
 
-- `src/dto.rs` — capability DTOs, preview runtime contract and typed error catalog;
+- `ports/src/dto.rs` — capability DTOs, preview runtime contract and typed error catalog;
 - `src/adapters.rs` — `FlyProjectInspection` and framework-neutral endpoint payloads;
 - `src/adapters/fly_service.rs` — `FlyAdapterBackedPageBuilderService`;
-- `src/preview_port.rs` — canonical contextual preview rendering port;
+- `ports/src/preview_port.rs` — canonical contextual preview rendering port;
 - `src/composition.rs` — current-only server composition root;
 - `src/browser_host.rs` — framework-neutral browser module source;
-- `src/service.rs` — capability service, persistence port, guards and authorized handlers;
+- `ports/src/service.rs` — capability service and contextual project store contracts;
+- `ports/src/publish_runtime.rs` — reviewed publication runtime identity;
+- `src/service.rs` — guarded native service and authorized handlers;
 - `src/transport.rs` — canonical GraphQL and server-function envelopes;
 - `src/runtime_telemetry.rs` — runtime operation evidence;
 - `src/runtime_scenario_release.rs` — optional scenario release gate;

@@ -1,3 +1,4 @@
+use rustok_api::StorageScope;
 use std::collections::{BTreeSet, HashMap};
 
 use async_trait::async_trait;
@@ -5,8 +6,8 @@ use rustok_profiles_ports::{
     ProfileMentionReadError, ProfileMentionReader, ProfileMentionTarget, normalize_profile_handle,
 };
 use sea_orm::{
-    ColumnTrait, ConnectionTrait, DatabaseTransaction, DbBackend, EntityTrait, QueryFilter,
-    QueryOrder, QuerySelect, Select,
+    ColumnTrait, ConnectionTrait, DatabaseTransaction, DbBackend, QueryFilter, QueryOrder,
+    QuerySelect, Select,
 };
 use uuid::Uuid;
 
@@ -19,18 +20,18 @@ use crate::{
 pub trait ProfilesReader: Send + Sync {
     async fn find_profile_summary(
         &self,
-        tenant_id: Uuid,
+        scope: StorageScope,
         user_id: Uuid,
         requested_locale: Option<&str>,
-        tenant_default_locale: Option<&str>,
+        default_locale: Option<&str>,
     ) -> ProfileResult<Option<ProfileSummary>>;
 
     async fn find_profile_summaries(
         &self,
-        tenant_id: Uuid,
+        scope: StorageScope,
         user_ids: &[Uuid],
         requested_locale: Option<&str>,
-        tenant_default_locale: Option<&str>,
+        default_locale: Option<&str>,
     ) -> ProfileResult<HashMap<Uuid, ProfileSummary>>;
 
     /// Resolve a bounded set of handles in one owner read.
@@ -39,18 +40,18 @@ pub trait ProfilesReader: Send + Sync {
     /// completeness themselves. Tenant scope and localized presentation remain owned by Profiles.
     async fn find_profile_records_by_handles(
         &self,
-        tenant_id: Uuid,
+        scope: StorageScope,
         handles: &[String],
         requested_locale: Option<&str>,
-        tenant_default_locale: Option<&str>,
+        default_locale: Option<&str>,
     ) -> ProfileResult<HashMap<String, ProfileRecord>>;
 
     async fn get_profile_by_handle(
         &self,
-        tenant_id: Uuid,
+        scope: StorageScope,
         handle: &str,
         requested_locale: Option<&str>,
-        tenant_default_locale: Option<&str>,
+        default_locale: Option<&str>,
     ) -> ProfileResult<ProfileRecord>;
 }
 
@@ -58,19 +59,15 @@ pub trait ProfilesReader: Send + Sync {
 impl ProfilesReader for ProfileService {
     async fn find_profile_summary(
         &self,
-        tenant_id: Uuid,
+        scope: StorageScope,
         user_id: Uuid,
         requested_locale: Option<&str>,
-        tenant_default_locale: Option<&str>,
+        default_locale: Option<&str>,
     ) -> ProfileResult<Option<ProfileSummary>> {
-        match ProfileService::get_profile_summary(
-            self,
-            tenant_id,
-            user_id,
-            requested_locale,
-            tenant_default_locale,
-        )
-        .await
+        match self
+            .bind(scope)
+            .get_profile_summary(user_id, requested_locale, default_locale)
+            .await
         {
             Ok(summary) => Ok(Some(summary)),
             Err(crate::ProfileError::ProfileNotFound(_)) => Ok(None),
@@ -80,52 +77,38 @@ impl ProfilesReader for ProfileService {
 
     async fn find_profile_summaries(
         &self,
-        tenant_id: Uuid,
+        scope: StorageScope,
         user_ids: &[Uuid],
         requested_locale: Option<&str>,
-        tenant_default_locale: Option<&str>,
+        default_locale: Option<&str>,
     ) -> ProfileResult<HashMap<Uuid, ProfileSummary>> {
-        self.find_profile_summaries_map(
-            tenant_id,
-            user_ids,
-            requested_locale,
-            tenant_default_locale,
-        )
-        .await
+        self.bind(scope)
+            .find_profile_summaries_map(user_ids, requested_locale, default_locale)
+            .await
     }
 
     async fn find_profile_records_by_handles(
         &self,
-        tenant_id: Uuid,
+        scope: StorageScope,
         handles: &[String],
         requested_locale: Option<&str>,
-        tenant_default_locale: Option<&str>,
+        default_locale: Option<&str>,
     ) -> ProfileResult<HashMap<String, ProfileRecord>> {
-        ProfileService::find_profile_records_by_handles(
-            self,
-            tenant_id,
-            handles,
-            requested_locale,
-            tenant_default_locale,
-        )
-        .await
+        self.bind(scope)
+            .find_profile_records_by_handles(handles, requested_locale, default_locale)
+            .await
     }
 
     async fn get_profile_by_handle(
         &self,
-        tenant_id: Uuid,
+        scope: StorageScope,
         handle: &str,
         requested_locale: Option<&str>,
-        tenant_default_locale: Option<&str>,
+        default_locale: Option<&str>,
     ) -> ProfileResult<ProfileRecord> {
-        ProfileService::get_profile_by_handle(
-            self,
-            tenant_id,
-            handle,
-            requested_locale,
-            tenant_default_locale,
-        )
-        .await
+        self.bind(scope)
+            .get_profile_by_handle(handle, requested_locale, default_locale)
+            .await
     }
 }
 
@@ -133,21 +116,22 @@ impl ProfilesReader for ProfileService {
 impl ProfileMentionReader for ProfileService {
     async fn find_mention_targets(
         &self,
-        tenant_id: Uuid,
+        scope: StorageScope,
         handles: &[String],
         _requested_locale: Option<&str>,
-        _tenant_default_locale: Option<&str>,
+        _default_locale: Option<&str>,
     ) -> Result<HashMap<String, ProfileMentionTarget>, ProfileMentionReadError> {
-        let handles = normalize_mention_handles(tenant_id, handles)?;
+        let handles = normalize_mention_handles(handles)?;
         if handles.is_empty() {
             return Ok(HashMap::new());
         }
 
         let rows = self
-            .load_mention_identity_rows(tenant_id, handles.iter().cloned())
+            .bind(scope)
+            .load_mention_identity_rows(handles.iter().cloned())
             .await
             .map_err(|_| ProfileMentionReadError::StorageUnavailable)?;
-        Ok(collect_mention_targets(tenant_id, &handles, rows))
+        Ok(collect_mention_targets(scope, &handles, rows))
     }
 }
 
@@ -162,7 +146,7 @@ pub trait ProfileMentionTransactionReader: ProfileMentionReader {
     async fn find_mention_targets_in_tx(
         &self,
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        scope: StorageScope,
         handles: &[String],
     ) -> Result<HashMap<String, ProfileMentionTarget>, ProfileMentionReadError>;
 }
@@ -180,32 +164,28 @@ impl ProfileMentionTransactionReader for ProfileService {
     async fn find_mention_targets_in_tx(
         &self,
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        scope: StorageScope,
         handles: &[String],
     ) -> Result<HashMap<String, ProfileMentionTarget>, ProfileMentionReadError> {
-        let handles = normalize_mention_handles(tenant_id, handles)?;
+        let handles = normalize_mention_handles(handles)?;
         if handles.is_empty() {
             return Ok(HashMap::new());
         }
 
-        let query = mention_identity_query(
-            txn.get_database_backend(),
-            tenant_id,
-            handles.iter().cloned(),
-        )?;
+        let query =
+            mention_identity_query(txn.get_database_backend(), scope, handles.iter().cloned())?;
         let rows = query
             .all(txn)
             .await
             .map_err(|_| ProfileMentionReadError::StorageUnavailable)?;
-        Ok(collect_mention_targets(tenant_id, &handles, rows))
+        Ok(collect_mention_targets(scope, &handles, rows))
     }
 }
 
 fn normalize_mention_handles(
-    tenant_id: Uuid,
     handles: &[String],
 ) -> Result<BTreeSet<String>, ProfileMentionReadError> {
-    if tenant_id.is_nil() || handles.len() > crate::MAX_PROFILE_HANDLE_BATCH {
+    if handles.len() > crate::MAX_PROFILE_HANDLE_BATCH {
         return Err(ProfileMentionReadError::LookupFailed);
     }
     handles
@@ -217,22 +197,22 @@ fn normalize_mention_handles(
 
 /// Read the owner identity without joining profile copy, tags or other modules.
 pub(crate) fn mention_identity_selection(
-    tenant_id: Uuid,
+    scope: StorageScope,
     handles: impl IntoIterator<Item = String>,
 ) -> Select<entities::profile::Entity> {
-    entities::profile::Entity::find()
-        .filter(entities::profile::Column::TenantId.eq(tenant_id))
+    scope
+        .rows::<entities::profile::Entity>()
         .filter(entities::profile::Column::Handle.is_in(handles))
 }
 
 fn mention_identity_query(
     backend: DbBackend,
-    tenant_id: Uuid,
+    scope: StorageScope,
     handles: impl IntoIterator<Item = String>,
 ) -> Result<Select<entities::profile::Entity>, ProfileMentionReadError> {
     // Lock all matching rows in the same order, regardless of input order.
-    let query = mention_identity_selection(tenant_id, handles)
-        .order_by_asc(entities::profile::Column::UserId);
+    let query =
+        mention_identity_selection(scope, handles).order_by_asc(entities::profile::Column::UserId);
     match backend {
         DbBackend::Postgres => Ok(query.lock_shared()),
         DbBackend::Sqlite => Ok(query),
@@ -241,7 +221,7 @@ fn mention_identity_query(
 }
 
 fn collect_mention_targets(
-    tenant_id: Uuid,
+    scope: StorageScope,
     handles: &BTreeSet<String>,
     rows: Vec<entities::profile::Model>,
 ) -> HashMap<String, ProfileMentionTarget> {
@@ -249,25 +229,24 @@ fn collect_mention_targets(
         .filter_map(|row| {
             let handle = handles.get(&row.handle)?;
             let identity = ProfileMentionTarget {
-                tenant_id: row.tenant_id,
+                scope,
                 user_id: row.user_id,
                 handle: row.handle,
             };
-            let target =
-                admit_mention_target(tenant_id, handle, row.status, row.visibility, identity)?;
+            let target = admit_mention_target(scope, handle, row.status, row.visibility, identity)?;
             Some((handle.clone(), target))
         })
         .collect()
 }
 
 fn admit_mention_target(
-    tenant_id: Uuid,
+    scope: StorageScope,
     requested_handle: &str,
     status: ProfileStatus,
     visibility: ProfileVisibility,
     target: ProfileMentionTarget,
 ) -> Option<ProfileMentionTarget> {
-    let admitted = target.tenant_id == tenant_id
+    let admitted = target.scope == scope
         && !target.user_id.is_nil()
         && target.handle == requested_handle
         && status == ProfileStatus::Active
@@ -287,13 +266,19 @@ mod mention_transaction_tests {
     fn postgres_mention_read_takes_ordered_share_locks_on_exact_owner_rows() {
         let sql = mention_identity_query(
             DbBackend::Postgres,
-            Uuid::new_v4(),
+            StorageScope::try_from(Uuid::new_v4()).unwrap(),
             ["bobby".to_owned(), "alice".to_owned()],
         )
         .expect("PostgreSQL mention query")
         .build(DbBackend::Postgres)
         .sql;
-        assert!(sql.contains(r#""profiles"."tenant_id" = "#), "{sql}");
+        assert!(
+            sql.contains(&format!(
+                r#""profiles"."{}" = "#,
+                rustok_api::bound_table::PARTITION
+            )),
+            "{sql}"
+        );
         assert!(sql.contains(r#""profiles"."handle" IN ("#), "{sql}");
         assert!(
             sql.ends_with(r#"ORDER BY "profiles"."user_id" ASC FOR SHARE"#),

@@ -58,7 +58,11 @@ async fn create_category(db: &DatabaseConnection) -> Uuid {
         .with_taxonomy_port(rustok_content_orchestration::in_process_blog_taxonomy_port(
             db.clone(),
         ))
-        .create(Uuid::new_v4(), admin(), input("Settings contract"))
+        .create(
+            rustok_api::StorageScope::try_from(Uuid::new_v4()).unwrap(),
+            admin(),
+            input("Settings contract"),
+        )
         .await
         .expect("category should be created")
 }

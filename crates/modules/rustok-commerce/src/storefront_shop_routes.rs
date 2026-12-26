@@ -301,36 +301,17 @@ mod tests {
     async fn shop_route_legacy_settings_require_owner_confirmation() {
         use rustok_api::ChannelResolutionSource;
         use rustok_channel_ports::ChannelShopLocaleRoute;
-        use sea_orm::{ConnectionTrait, DbBackend, Statement};
 
         let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
-        let tenant = Uuid::new_v4();
-        db.execute_unprepared(
-            "CREATE TABLE tenants (id TEXT PRIMARY KEY NOT NULL);
-             CREATE VIEW tenant_identity_keys AS SELECT id FROM tenants;
-             CREATE TABLE tenant_modules (
-                allowed BOOLEAN NOT NULL DEFAULT TRUE, id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, module_slug TEXT NOT NULL,
-                enabled BOOLEAN, settings TEXT, created_at TEXT, updated_at TEXT
-            )",
+        let tenant = rustok_test_host::setup_module_settings(&db).await.unwrap();
+        rustok_test_host::enable_module(
+            &db,
+            tenant,
+            "commerce",
+            json!({"storefront_shop_urls":{"en":"legacy-store"}}),
         )
         .await
         .unwrap();
-        db.execute_raw(Statement::from_sql_and_values(
-            DbBackend::Sqlite,
-            "INSERT INTO tenants(id) VALUES (?)",
-            [tenant.to_string().into()],
-        ))
-        .await
-        .unwrap();
-        db.execute_raw(Statement::from_sql_and_values(
-            DbBackend::Sqlite,
-            "INSERT INTO tenant_modules (id, tenant_id, module_slug, enabled, settings, created_at, updated_at) VALUES (?, ?, 'commerce', 1, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
-            [
-                Uuid::new_v4().to_string().into(),
-                tenant.to_string().into(),
-                json!({"storefront_shop_urls":{"en":"legacy-store"}}).to_string().into(),
-            ],
-        )).await.unwrap();
         let host = |projection| {
             let port: Arc<dyn ChannelShopRoutesReadPort> = Arc::new(ShopRoutes(projection));
             HostRuntimeContext::new(db.clone())

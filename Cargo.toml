@@ -103,6 +103,7 @@ members = [
     "crates/modules/rustok-reactions/storefront",
     "crates/modules/rustok-reactions/ports",
     "crates/modules/rustok-reactions/embedded",
+    "crates/modules/rustok-page-builder/ports",
     "crates/modules/rustok-page-builder/admin",
     "crates/modules/rustok-page-builder/storefront",
     "crates/modules/rustok-search/ports",
@@ -490,6 +491,7 @@ rustok-docs = { path = "crates/modules/rustok-docs" }
 rustok-messenger = { path = "crates/modules/rustok-messenger" }
 rustok-navigation = { path = "crates/modules/rustok-navigation" }
 rustok-page-builder = { path = "crates/modules/rustok-page-builder" }
+rustok-page-builder-ports = { path = "crates/modules/rustok-page-builder/ports" }
 rustok-taxonomy = { path = "crates/modules/rustok-taxonomy" }
 rustok-taxonomy-ports = { path = "crates/modules/rustok-taxonomy/ports" }
 rustok-index = { path = "crates/modules/rustok-index" }

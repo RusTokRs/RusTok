@@ -61,7 +61,7 @@ impl SeoApplicationServices {
         }
     }
 
-    /// Explicit Tenant read binding for a co-located host or isolated fixture.
+    /// Restore the original context when a queued job resumes.
     /// The normal server composition selects the factory from module extensions.
     pub fn with_job_context_port(self, port: Arc<dyn JobContextPort>) -> Self {
         Self {

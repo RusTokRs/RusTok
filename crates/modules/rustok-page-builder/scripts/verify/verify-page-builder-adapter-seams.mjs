@@ -18,9 +18,10 @@ const service = fs.readFileSync(
   path.join(moduleRoot, "src", "service.rs"),
   "utf8",
 );
-const dto = fs.readFileSync(path.join(moduleRoot, "src", "dto.rs"), "utf8");
+const portService = fs.readFileSync(path.join(moduleRoot, "ports", "src", "service.rs"), "utf8");
+const dto = fs.readFileSync(path.join(moduleRoot, "ports", "src", "dto.rs"), "utf8");
 const previewPort = fs.readFileSync(
-  path.join(moduleRoot, "src", "preview_port.rs"),
+  path.join(moduleRoot, "ports", "src", "preview_port.rs"),
   "utf8",
 );
 const flyService = fs.readFileSync(
@@ -74,6 +75,7 @@ const pageBuilderModularCanvas = fs.readFileSync(
 
 const namedSources = {
   service,
+  port_service: portService,
   dto,
   preview_port: previewPort,
   telemetry,
@@ -171,9 +173,9 @@ for (const port of Object.values(contract.ports ?? {})) {
     requireMarker(flyService, marker, `port ${port.trait} runtime validation`);
   }
   if (port.save_result) {
-    requireMarker(service, `pub struct ${port.save_result}`, "persistence save result");
+    requireMarker(portSource, `pub struct ${port.save_result}`, "persistence save result");
     requireMarker(
-      service,
+      portSource,
       `PageBuilderServiceResult<${port.save_result}>`,
       "persistence save signature",
     );
@@ -234,6 +236,7 @@ for (const capability of contract.capabilities ?? []) {
 
 const currentSources = [
   service,
+  portService,
   dto,
   previewPort,
   flyService,

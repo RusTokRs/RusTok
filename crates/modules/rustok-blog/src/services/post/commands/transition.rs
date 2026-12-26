@@ -7,7 +7,7 @@ use super::*;
 /// commands do not depend on a schedule.
 pub(in crate::services::post) async fn apply_status_transition_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: rustok_api::StorageScope,
     post_id: Uuid,
     expected_author_id: Uuid,
     expected_version: i32,
@@ -58,7 +58,7 @@ pub(in crate::services::post) async fn apply_status_transition_in_tx(
 
     let result = update
         .filter(blog_post::Column::Id.eq(post_id))
-        .filter(blog_post::Column::TenantId.eq(tenant_id))
+        .filter(storage.predicate::<blog_post::Entity>())
         .filter(blog_post::Column::AuthorId.eq(expected_author_id))
         .filter(blog_post::Column::Status.eq(status_to_storage(expected_status)))
         .filter(blog_post::Column::Version.eq(expected_version))
@@ -78,7 +78,7 @@ pub(in crate::services::post) async fn apply_status_transition_in_tx(
     // so leaving the draft state revokes the post's tokens in the same transaction. The
     // delete is tenant- and post-scoped, and it is a no-op for a post that had no tokens.
     if next != BlogPostStatus::Draft {
-        crate::services::preview_token::delete_post_preview_tokens_in_tx(txn, tenant_id, post_id)
+        crate::services::preview_token::delete_post_preview_tokens_in_tx(txn, storage, post_id)
             .await?;
     }
 

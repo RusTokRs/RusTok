@@ -67,7 +67,7 @@ rustok-translation-targets = { workspace = true, optional = true }
 reqwest = { workspace = true, optional = true }
 
 [dev-dependencies]
-rustok-test-host.workspace = true
+rustok-test-host = { workspace = true, features = ["module-settings"] }
 flex = { workspace = true, features = ["migrations"] }
 rustok-blog.workspace = true
 rustok-forum.workspace = true

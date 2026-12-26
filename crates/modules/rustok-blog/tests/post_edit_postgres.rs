@@ -96,7 +96,7 @@ async fn simultaneous_edits_commit_one_revision_and_one_localized_event() {
         let tenant_id = Uuid::new_v4();
         let actor = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
         let posts = service(db.clone());
-        let id = posts.create_post(tenant_id, actor.clone(), CreatePostInput {
+        let id = posts.create_post(rustok_api::StorageScope::try_from(tenant_id).unwrap(), actor.clone(), CreatePostInput {
             command_id: uuid::Uuid::new_v4(),
             locale: "en".into(), title: "Original".into(),
             content: RichTextDocument::single_paragraph("Original body"),
@@ -105,7 +105,7 @@ async fn simultaneous_edits_commit_one_revision_and_one_localized_event() {
             seo_title: None, seo_description: None, channel_slugs: None,
             metadata: None, scheduled_at: None,
         }).await.unwrap();
-        let original = posts.get_post(tenant_id, actor.clone(), id, "en").await.unwrap();
+        let original = posts.get_post(rustok_api::StorageScope::try_from(tenant_id).unwrap(), actor.clone(), id, "en").await.unwrap();
         let before = outbox_count(&db).await;
         let lock = db.begin().await.unwrap();
         lock.query_one_raw(Statement::from_sql_and_values(DbBackend::Postgres,
@@ -128,7 +128,7 @@ async fn simultaneous_edits_commit_one_revision_and_one_localized_event() {
             let version = original.version;
             workers.spawn(async move {
                 start.wait().await;
-                (title, worker.update_post(tenant_id, id, actor, uuid::Uuid::new_v4(), edit(version, title)).await)
+                (title, worker.update_post(rustok_api::StorageScope::try_from(tenant_id).unwrap(), id, actor, uuid::Uuid::new_v4(), edit(version, title)).await)
             });
         }
         tokio::time::timeout(Duration::from_secs(10), async {
@@ -148,17 +148,17 @@ async fn simultaneous_edits_commit_one_revision_and_one_localized_event() {
             results => panic!("exactly one editor must commit: {results:?}"),
         };
         assert!(matches!(loser, BlogError::EditRejected(ref public) if public.status == 409), "{loser:?}");
-        let saved = posts.get_post(tenant_id, actor.clone(), id, "en").await.unwrap();
+        let saved = posts.get_post(rustok_api::StorageScope::try_from(tenant_id).unwrap(), actor.clone(), id, "en").await.unwrap();
         assert_eq!(saved.title, expected);
         assert_eq!(saved.excerpt, Some(format!("{expected} excerpt")));
         assert_eq!(saved.content_plain_text, "Original body");
         assert_eq!(saved.version, original.version + 1);
         assert_eq!(outbox_count(&db).await, before + 1);
 
-        let denied = posts.update_post(Uuid::new_v4(), id, actor.clone(), uuid::Uuid::new_v4(), edit(saved.version, "Foreign"))
+        let denied = posts.update_post(rustok_api::StorageScope::try_from(Uuid::new_v4()).unwrap(), id, actor.clone(), uuid::Uuid::new_v4(), edit(saved.version, "Foreign"))
             .await.expect_err("foreign tenant must not mutate the same owner identity");
         assert!(matches!(denied, BlogError::PostNotFound(_)));
-        let unchanged = posts.get_post(tenant_id, actor.clone(), id, "en").await.unwrap();
+        let unchanged = posts.get_post(rustok_api::StorageScope::try_from(tenant_id).unwrap(), actor.clone(), id, "en").await.unwrap();
         assert_eq!(unchanged.title, expected);
         assert_eq!(unchanged.version, saved.version);
         assert_eq!(outbox_count(&db).await, before + 1);
@@ -171,13 +171,13 @@ async fn simultaneous_edits_commit_one_revision_and_one_localized_event() {
         let key = Uuid::new_v4();
         let patch = edit(saved.version, "Same logical command");
         let (first, second) = tokio::join!(
-            left.update_post(tenant_id, id, actor.clone(), key, patch.clone()),
-            right.update_post(tenant_id, id, actor.clone(), key, patch.clone()),
+            left.update_post(rustok_api::StorageScope::try_from(tenant_id).unwrap(), id, actor.clone(), key, patch.clone()),
+            right.update_post(rustok_api::StorageScope::try_from(tenant_id).unwrap(), id, actor.clone(), key, patch.clone()),
         );
         assert!(first.is_ok() || second.is_ok(), "{first:?} {second:?}");
-        left.update_post(tenant_id, id, actor.clone(), key, patch.clone()).await.unwrap();
-        right.update_post(tenant_id, id, actor.clone(), key, patch).await.unwrap();
-        let replayed = posts.get_post(tenant_id, actor, id, "en").await.unwrap();
+        left.update_post(rustok_api::StorageScope::try_from(tenant_id).unwrap(), id, actor.clone(), key, patch.clone()).await.unwrap();
+        right.update_post(rustok_api::StorageScope::try_from(tenant_id).unwrap(), id, actor.clone(), key, patch).await.unwrap();
+        let replayed = posts.get_post(rustok_api::StorageScope::try_from(tenant_id).unwrap(), actor, id, "en").await.unwrap();
         assert_eq!(replayed.version, saved.version + 1);
         assert_eq!(replayed.title, "Same logical command");
         assert_eq!(outbox_count(&db).await, before + 2);

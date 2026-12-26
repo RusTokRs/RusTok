@@ -129,7 +129,7 @@ async fn native_writes_acknowledge_write_only_actors_without_detail_read() {
     let admin = SecurityContext::new(UserRole::Admin, Some(fixture.auth.user_id));
     let id = service
         .create_post(
-            fixture.tenant.id,
+            rustok_api::StorageScope::try_from(fixture.tenant.id).unwrap(),
             admin.clone(),
             CreatePostInput {
                 command_id: uuid::Uuid::new_v4(),
@@ -152,7 +152,12 @@ async fn native_writes_acknowledge_write_only_actors_without_detail_read() {
         .await
         .unwrap();
     let before = service
-        .get_post(fixture.tenant.id, admin.clone(), id, "en")
+        .get_post(
+            rustok_api::StorageScope::try_from(fixture.tenant.id).unwrap(),
+            admin.clone(),
+            id,
+            "en",
+        )
         .await
         .unwrap();
     let mut writer = fixture.auth.clone();
@@ -231,7 +236,12 @@ async fn native_writes_acknowledge_write_only_actors_without_detail_read() {
     .await;
     assert_eq!(replay, rejected);
     let updated = service
-        .get_post(fixture.tenant.id, admin.clone(), id, "en")
+        .get_post(
+            rustok_api::StorageScope::try_from(fixture.tenant.id).unwrap(),
+            admin.clone(),
+            id,
+            "en",
+        )
         .await
         .unwrap();
     assert_eq!(updated.title, "Write-only edit");
@@ -297,7 +307,12 @@ async fn native_writes_acknowledge_write_only_actors_without_detail_read() {
         assert!(response.is_null(), "{path}: {response}");
     }
     let final_post = service
-        .get_post(fixture.tenant.id, admin, id, "en")
+        .get_post(
+            rustok_api::StorageScope::try_from(fixture.tenant.id).unwrap(),
+            admin,
+            id,
+            "en",
+        )
         .await
         .unwrap();
     assert_eq!(final_post.title, "Write-only edit");

@@ -71,6 +71,19 @@ settings, files, cache, queues and event publishing. Domain code may ask
 for a language when it needs one. How that language was selected stays
 outside the module.
 
+For a native module with one UUID-keyed table, see the
+[bound table contract](../../crates/libs/rustok-api/docs/README.md#bound-tables)
+and [Forms service](../../crates/modules/rustok-forms/src/services/mod.rs).
+Pass the bound table to the service for the current operation. Keep the
+business model independent of physical partition columns. The original
+migration remains authoritative for the physical schema.
+
+When migrating existing native edits that must publish an event, pass a
+[bound write](../../crates/libs/rustok-core/docs/README.md#bound-writes)
+through the owner facade. Keep construction and any caller-owned transaction
+in the trusted adapter. A related row can inherit isolation only when the
+database enforces a direct foreign key to a globally unique root.
+
 Existing explicit scope keys and predicates protect shared data until the host guarantees
 equivalent isolation. Treat them as migration constraints. Do not copy
 them into new extension contracts or remove them from shared tables early.
@@ -79,6 +92,13 @@ Verify profile changes and grant withdrawal through the host and the platform
 owners, using an existing domain operation as the observable result. Keep
 module-level cases for the module's own invariants, including isolation
 of its data. Reuse the platform scenario across modules.
+
+Keep direct Tenant dependencies out of all Cargo targets, including tests.
+For integration fixtures that need platform state, add
+[`rustok-test-host`](../../crates/utils/rustok-test-host/README.md) only to
+`[dev-dependencies]`. The `module-settings` feature supplies the Modules
+readers for fixtures that need stored settings. Keep owner-specific
+tables and grant rules out of the consumer fixture.
 
 ## Before Starting
 

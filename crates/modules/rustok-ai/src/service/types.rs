@@ -53,6 +53,7 @@ pub struct AiHostRuntime {
     db: DatabaseConnection,
     event_bus: TransactionalEventBus,
     module_registry: ModuleRegistry,
+    language_policy: Option<Arc<dyn rustok_api::LocalePolicyPort>>,
     blog_draft_port: Option<Arc<dyn AiBlogDraftPort>>,
     generated_image_sink: Option<Arc<dyn GeneratedImageSink>>,
     alloy_runtime: Option<alloy::SharedAlloyRuntime>,
@@ -127,6 +128,7 @@ pub fn ai_host_runtime_from_context(
         egress_policy,
         provider_targets,
     )
+    .with_language_policy(context.shared_get::<Arc<dyn rustok_api::LocalePolicyPort>>())
     .with_blog_draft_port(
         context
             .shared_get::<SharedAiBlogDraftFactory>()
@@ -158,6 +160,7 @@ impl AiHostRuntime {
             db,
             event_bus,
             module_registry,
+            language_policy: None,
             blog_draft_port: None,
             generated_image_sink: None,
             alloy_runtime: None,
@@ -172,6 +175,20 @@ impl AiHostRuntime {
             test_inference_engine: None,
             cancellations: Arc::clone(&AI_RUN_CANCELLATIONS),
         }
+    }
+
+    pub(crate) fn with_language_policy(
+        mut self,
+        policy: Option<Arc<dyn rustok_api::LocalePolicyPort>>,
+    ) -> Self {
+        self.language_policy = policy;
+        self
+    }
+
+    pub(crate) fn language_policy(&self) -> AiResult<&dyn rustok_api::LocalePolicyPort> {
+        self.language_policy
+            .as_deref()
+            .ok_or_else(|| AiError::InvalidConfig("Language policy is not configured".into()))
     }
 
     pub(crate) fn with_blog_draft_port(mut self, port: Option<Arc<dyn AiBlogDraftPort>>) -> Self {

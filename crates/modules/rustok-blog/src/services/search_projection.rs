@@ -52,32 +52,29 @@ pub const BLOG_POST_ENTITY_TYPE: &str = "blog_post";
 pub async fn filter_public_search_post_ids(
     db: &DatabaseConnection,
     channels: &crate::BlogChannelAvailability,
-    tenant_id: Uuid,
+    storage: rustok_api::StorageScope,
     channel_slug: Option<&str>,
     candidate_ids: &[Uuid],
 ) -> BlogResult<Vec<Uuid>> {
-    if tenant_id.is_nil() {
-        return Err(BlogError::validation("Tenant ID must not be nil"));
-    }
     if candidate_ids.is_empty() {
         return Ok(Vec::new());
     }
     let normalized_channel = normalize_public_channel_slug(channel_slug);
     if let Some(slug) = &normalized_channel
-        && !channels.by_slug(tenant_id, slug.clone()).await?
+        && !channels.by_slug(storage, slug.clone()).await?
     {
         return Ok(Vec::new());
     }
 
-    let select = blog_post::Entity::find()
-        .filter(blog_post::Column::TenantId.eq(tenant_id))
+    let select = storage
+        .rows::<blog_post::Entity>()
         .filter(blog_post::Column::Id.is_in(candidate_ids.iter().copied()))
         .filter(blog_post::Column::Status.eq(status_to_storage(BlogPostStatus::Published)))
         .filter(blog_post::Column::PublishedAt.is_not_null());
     // Status and allowlist must be read in the same SQL snapshot. Two
     // separate reads could admit a combination that was never public.
     let published_ids =
-        apply_public_post_channel_filter(select, tenant_id, normalized_channel.as_deref())
+        apply_public_post_channel_filter(select, storage, normalized_channel.as_deref())
             .select_only()
             .column(blog_post::Column::Id)
             .into_tuple::<Uuid>()
@@ -149,7 +146,7 @@ impl BlogSearchProjectionSource {
 
     async fn project_posts(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         posts: &[blog_post::Model],
     ) -> Result<Vec<SearchProjectionDocument>> {
         if posts.is_empty() {
@@ -159,9 +156,8 @@ impl BlogSearchProjectionSource {
         let post_ids = posts.iter().map(|p| p.id).collect::<Vec<_>>();
 
         // The translation table inherits tenant ownership from the post.
-        let translations = blog_post_translation::Entity::find()
-            .inner_join(blog_post::Entity)
-            .filter(blog_post::Column::TenantId.eq(tenant_id))
+        let translations = storage
+            .children::<blog_post::Entity, blog_post_translation::Entity>()
             .filter(blog_post_translation::Column::PostId.is_in(post_ids.clone()))
             .all(&self.db)
             .await
@@ -184,8 +180,8 @@ impl BlogSearchProjectionSource {
         }
 
         // 2. Load channel visibility
-        let channel_visibilities = blog_post_channel_visibility::Entity::find()
-            .filter(blog_post_channel_visibility::Column::TenantId.eq(tenant_id))
+        let channel_visibilities = storage
+            .rows::<blog_post_channel_visibility::Entity>()
             .filter(blog_post_channel_visibility::Column::PostId.is_in(post_ids.clone()))
             .all(&self.db)
             .await
@@ -204,8 +200,8 @@ impl BlogSearchProjectionSource {
         // Project all three as normalized *exact* keys: the Blog storefront
         // accepts tag filters by slug or name and SQL must filter the complete
         // result set before applying pagination.
-        let tag_relations = blog_post_tag::Entity::find()
-            .filter(blog_post_tag::Column::TenantId.eq(tenant_id))
+        let tag_relations = storage
+            .rows::<blog_post_tag::Entity>()
             .filter(blog_post_tag::Column::PostId.is_in(post_ids.clone()))
             .all(&self.db)
             .await
@@ -230,7 +226,7 @@ impl BlogSearchProjectionSource {
 
         // 4. Load authors
         let author_ids: Vec<Uuid> = posts.iter().map(|p| p.author_id).collect();
-        let author_names = self.load_author_names(tenant_id, &author_ids).await?;
+        let author_names = self.load_author_names(storage, &author_ids).await?;
 
         // 5. Load the localized Category and Tag projections once per locale.
         //    Reading them per (post x locale) multiplied the Taxonomy and Tag
@@ -246,7 +242,7 @@ impl BlogSearchProjectionSource {
             let category_map = load_category_projections_map(
                 &*self.taxonomy_port,
                 &self.db,
-                tenant_id,
+                storage,
                 &category_ids,
                 locale,
                 fallback_locale,
@@ -258,7 +254,7 @@ impl BlogSearchProjectionSource {
             let tag_map = load_post_tags_map(
                 &*self.taxonomy_port,
                 &self.db,
-                tenant_id,
+                storage,
                 &post_ids,
                 locale,
                 fallback_locale,
@@ -270,7 +266,7 @@ impl BlogSearchProjectionSource {
                 .taxonomy_port
                 .load_scoped_tags(
                     (&self.db).into(),
-                    tenant_id,
+                    storage,
                     Some(&distinct_tag_ids),
                     locale,
                     fallback_locale,
@@ -355,7 +351,7 @@ impl BlogSearchProjectionSource {
                     Ok((_, text)) => text,
                     Err(error) => {
                         tracing::warn!(
-                            tenant_id = %tenant_id,
+                            storage = ?storage,
                             post_id = %post.id,
                             locale = %translation.locale,
                             %error,
@@ -367,7 +363,7 @@ impl BlogSearchProjectionSource {
 
                 documents.push(SearchProjectionDocument {
                     document_key: format!("blog_post:{}:{}", post.id, translation.locale),
-                    tenant_id,
+                    tenant_id: storage.for_adapter(),
                     document_id: post.id,
                     source_module: BLOG_SOURCE_MODULE.to_string(),
                     entity_type: BLOG_POST_ENTITY_TYPE.to_string(),
@@ -422,7 +418,7 @@ impl BlogSearchProjectionSource {
         // Comment count has independent owner projection updates. Compare its
         // value too, but do not reject an unchanged count merely because an
         // event receipt advanced the comment projection generation.
-        let stamps = published_post_source_stamps(&self.db, tenant_id, &post_ids)
+        let stamps = published_post_source_stamps(&self.db, storage, &post_ids)
             .await
             .map_err(|error| Error::External(error.to_string()))?;
         if posts.iter().any(|post| {
@@ -439,7 +435,7 @@ impl BlogSearchProjectionSource {
 
     async fn load_author_names(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         author_ids: &[Uuid],
     ) -> Result<HashMap<Uuid, String>> {
         if author_ids.is_empty() {
@@ -452,7 +448,7 @@ impl BlogSearchProjectionSource {
             // account name of a profile whose visibility forbids it, because the
             // Profiles privacy decision is not applied there.
             tracing::warn!(
-                tenant_id = %tenant_id,
+                storage = ?storage,
                 author_count = author_ids.len(),
                 "Blog Search projection has no Profiles owner port; public author names are omitted",
             );
@@ -461,7 +457,7 @@ impl BlogSearchProjectionSource {
 
         let summaries = match reader
             .find_profile_summaries(
-                tenant_id,
+                storage,
                 author_ids,
                 None,
                 Some(PLATFORM_FALLBACK_LOCALE),
@@ -474,7 +470,7 @@ impl BlogSearchProjectionSource {
                 // A failing Profiles reader must not abort the whole projection, but
                 // the degradation has to be visible in the platform log.
                 tracing::warn!(
-                    tenant_id = %tenant_id,
+                    storage = ?storage,
                     author_count = author_ids.len(),
                     error = %error,
                     "Blog Search projection could not resolve public author names",
@@ -509,22 +505,26 @@ impl SearchProjectionSource for BlogSearchProjectionSource {
     async fn list_tag_reindex_ids(
         &self,
         transaction: &DatabaseTransaction,
-        tenant_id: Uuid,
+        binding: Uuid,
         term_id: Uuid,
         after: Option<Uuid>,
         limit: u64,
     ) -> Result<Vec<Uuid>> {
-        list_tag_post_ids(transaction, tenant_id, term_id, after, limit)
+        let storage = rustok_api::StorageScope::try_from(binding)
+            .map_err(|_| Error::External("Invalid search storage binding".into()))?;
+        list_tag_post_ids(transaction, storage, term_id, after, limit)
             .await
             .map_err(Error::Database)
     }
 
     async fn list_public_documents(
         &self,
-        tenant_id: Uuid,
+        binding: Uuid,
         after: Option<String>,
         limit: usize,
     ) -> Result<SearchProjectionPage> {
+        let storage = rustok_api::StorageScope::try_from(binding)
+            .map_err(|_| Error::External("Invalid search storage binding".into()))?;
         if !(1..=MAX_SEARCH_PROJECTION_PAGE_SIZE).contains(&limit) {
             return Err(Error::Validation(format!(
                 "Blog Search projection page size must be between 1 and {MAX_SEARCH_PROJECTION_PAGE_SIZE}"
@@ -537,8 +537,8 @@ impl SearchProjectionSource for BlogSearchProjectionSource {
         // contract says a source must never hand the storefront a document it
         // is not allowed to discover, and a row no other public surface shows
         // is exactly that.
-        let mut select = blog_post::Entity::find()
-            .filter(blog_post::Column::TenantId.eq(tenant_id))
+        let mut select = storage
+            .rows::<blog_post::Entity>()
             .filter(blog_post::Column::Status.eq(status_to_storage(BlogPostStatus::Published)))
             .filter(blog_post::Column::PublishedAt.is_not_null());
 
@@ -596,7 +596,7 @@ impl SearchProjectionSource for BlogSearchProjectionSource {
             None
         };
 
-        let mut documents = self.project_posts(tenant_id, &posts).await?;
+        let mut documents = self.project_posts(storage, &posts).await?;
         if let Some((post_id, locale)) = resume_locale {
             documents.retain(|doc| doc.document_id != post_id || doc.locale.as_str() > locale);
         }
@@ -627,10 +627,12 @@ impl SearchProjectionSource for BlogSearchProjectionSource {
 
     async fn load_public_entity(
         &self,
-        tenant_id: Uuid,
+        binding: Uuid,
         entity_type: &str,
         entity_id: Uuid,
     ) -> Result<Vec<SearchProjectionDocument>> {
+        let storage = rustok_api::StorageScope::try_from(binding)
+            .map_err(|_| Error::External("Invalid search storage binding".into()))?;
         if entity_type != BLOG_POST_ENTITY_TYPE {
             return Ok(Vec::new());
         }
@@ -639,7 +641,7 @@ impl SearchProjectionSource for BlogSearchProjectionSource {
         // its publication timestamp is damaged state, not a discoverable
         // document.
         let post = blog_post::Entity::find_by_id(entity_id)
-            .filter(blog_post::Column::TenantId.eq(tenant_id))
+            .filter(storage.predicate::<blog_post::Entity>())
             .filter(blog_post::Column::Status.eq(status_to_storage(BlogPostStatus::Published)))
             .filter(blog_post::Column::PublishedAt.is_not_null())
             .one(&self.db)
@@ -650,7 +652,7 @@ impl SearchProjectionSource for BlogSearchProjectionSource {
             return Ok(Vec::new());
         };
 
-        self.project_posts(tenant_id, &[post]).await
+        self.project_posts(storage, &[post]).await
     }
 }
 
@@ -669,7 +671,11 @@ mod tests {
         let tenant_id = Uuid::new_v4();
         let post_id = create_draft_post(&db, &events, tenant_id, "search-count-fence").await;
         post_service(&db, &events)
-            .publish_post(tenant_id, post_id, admin())
+            .publish_post(
+                rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+                post_id,
+                admin(),
+            )
             .await
             .unwrap();
         let source =
@@ -686,7 +692,10 @@ mod tests {
         post.comment_projection_revision = Set(snapshot.comment_projection_revision + 1);
         post.update(&db).await.unwrap();
         let unchanged = source
-            .project_posts(tenant_id, std::slice::from_ref(&snapshot))
+            .project_posts(
+                rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+                std::slice::from_ref(&snapshot),
+            )
             .await
             .unwrap();
         assert_eq!(unchanged.len(), 1);
@@ -699,10 +708,21 @@ mod tests {
         let current = post.update(&db).await.unwrap();
         assert_eq!(current.version, snapshot.version);
         assert!(matches!(
-            source.project_posts(tenant_id, &[snapshot]).await,
+            source
+                .project_posts(
+                    rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+                    &[snapshot]
+                )
+                .await,
             Err(Error::External(_))
         ));
-        let documents = source.project_posts(tenant_id, &[current]).await.unwrap();
+        let documents = source
+            .project_posts(
+                rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+                &[current],
+            )
+            .await
+            .unwrap();
         assert_eq!(documents.len(), 1);
         assert_eq!(documents[0].payload["comment_count"], 2);
     }

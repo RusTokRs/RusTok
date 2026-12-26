@@ -1161,24 +1161,6 @@ mod tests {
             .expect("failed to connect seo routing sqlite db")
     }
 
-    async fn seed_tenant_modules_table(db: &DatabaseConnection) {
-        db.execute_raw(Statement::from_string(
-            DbBackend::Sqlite,
-            "CREATE TABLE tenant_modules (
-                allowed BOOLEAN NOT NULL DEFAULT TRUE, id TEXT PRIMARY KEY,
-                tenant_id TEXT NOT NULL,
-                module_slug TEXT NOT NULL,
-                enabled INTEGER NOT NULL,
-                settings TEXT NOT NULL,
-                created_at TEXT NOT NULL,
-                updated_at TEXT NOT NULL
-            )"
-            .to_string(),
-        ))
-        .await
-        .expect("create tenant_modules table");
-    }
-
     async fn seed_meta_tables(db: &DatabaseConnection) {
         db.execute_raw(Statement::from_string(
             DbBackend::Sqlite,
@@ -1250,11 +1232,13 @@ mod tests {
     #[tokio::test]
     async fn resolve_page_context_supports_isolated_forum_direct_routes() {
         let db = test_db().await;
-        seed_tenant_modules_table(&db).await;
+        let tenant_id = rustok_test_host::setup_module_settings(&db)
+            .await
+            .expect("prepare module settings");
         seed_meta_tables(&db).await;
         run_seo_migrations(&db).await;
         run_isolated_forum_migrations(&db).await;
-        let tenant_id = Uuid::new_v4();
+
         enable_seo_module(&db, tenant_id).await;
         enable_module(&db, tenant_id, "forum").await;
         let tenant = tenant_context(tenant_id);
@@ -1419,11 +1403,13 @@ mod tests {
     #[tokio::test]
     async fn resolve_page_context_for_channel_supports_restricted_forum_topics() {
         let db = test_db().await;
-        seed_tenant_modules_table(&db).await;
+        let tenant_id = rustok_test_host::setup_module_settings(&db)
+            .await
+            .expect("prepare module settings");
         seed_meta_tables(&db).await;
         run_seo_migrations(&db).await;
         run_isolated_forum_migrations(&db).await;
-        let tenant_id = Uuid::new_v4();
+
         enable_seo_module(&db, tenant_id).await;
         enable_module(&db, tenant_id, "forum").await;
         let tenant = tenant_context(tenant_id);

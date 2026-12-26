@@ -66,9 +66,8 @@
 - reads canonical routing substrate from `rustok-content`
 - reads page/blog/product/forum content from `rustok-pages`, `rustok-blog`, `rustok-product`, and `rustok-forum`
 - consumes media descriptors at runtime boundaries and maps them into the independent `rustok-seo-targets::SeoTargetImageRecord` DTO for OG/Twitter/schema fallback
-- consumes typed `SeoModuleSettings`, while the current runtime/admin persistence
-  path still reads or writes `tenant_modules` directly and is therefore a settings
-  owner-boundary migration target
+- reads typed `SeoModuleSettings` through the platform settings reader and
+  saves admin defaults through the host-composed writer
 - is mounted by `apps/server`, consumed by `apps/storefront`, and shared with `apps/next-frontend`
 - reuses host-provided `RequestContext.channel_slug` on REST/GraphQL/Leptos SSR paths so restricted forum topics only resolve SEO in the matching public channel
 - uses `rustok-seo-storefront` to render the resolved metadata in Rust-host SSR
@@ -79,11 +78,8 @@
 
 ## Settings boundary
 
-SEO owns the semantics and typed normalization of its tenant settings. The current
-service and native admin adapter nevertheless access `tenant_modules` persistence
-directly. This is current executable truth, not the canonical owner contract; the
-cutover must route reads and writes through the static module settings owner with
-revision, schema-digest, and activation semantics.
+SEO owns settings semantics and normalization. Modules owns persistence.
+See the [reader and admin writer contracts](./docs/README.md#settings-boundary).
 
 The manifest describes `template_defaults` using canonical `properties` and
 `template_overrides` using `type = "object"`. Manifest deserialization enforces

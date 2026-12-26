@@ -61,6 +61,7 @@ uuid = { workspace = true, optional = true }
 validator = { workspace = true, optional = true }
 
 [dev-dependencies]
+rustok-test-host.workspace = true
 flex = { workspace = true, features = ["attached"] }
 rustok-outbox.workspace = true
 tokio.workspace = true

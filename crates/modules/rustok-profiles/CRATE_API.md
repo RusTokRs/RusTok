@@ -3,8 +3,16 @@
 ## Public surface
 
 - Modules: `api`, `dto`, `entities`, `error`, `graphql`, `loader`, `media`, `migrations`, `mutations`, `observability`, `presentation`, `privacy`, `reader`, `services`, `module`.
-- Types: `ProfilesModule`, `ProfileService`, `ProfileMutationService`, `ProfilesReader`, `ProfilePrivacyService`, `ProfileSummaryLoader`, `ProfileError`, `ProfileResult<T>`.
+- Types: `ProfilesModule`, `ProfileStore`, `ProfileService`, `ProfileMutationService`, `ProfilesReader`, `ProfilePrivacyService`, `ProfileSummaryLoader`, `ProfileError`, `ProfileResult<T>`.
 - Core DTOs: `UpsertProfileInput`, `ProfileSummary`, `ProfileVisibility`, `ProfileStatus`, `ProfileAccessAudience`.
+
+Native Rust signatures changed. `ProfileMutationContext`, `ProfileBackfillRequest`
+and loader keys take `scope: StorageScope` and `default_locale`. Use
+`service.bind(scope).get_profile(user_id, locale, default_locale)` for an
+owner read. Seven deprecated mutations now live on the bound `ProfileStore`.
+Use the event-aware facade for all production writes. The [storage contract](docs/README.md#storage-binding)
+describes the unchanged GraphQL and CLI wire fields. Foreign and missing
+profiles both yield `ProfileNotFound` for existing-profile edits.
 
 ## Platform Capability Bindings
 - **RusToKModule Implementation**: `ProfilesModule` in `src/module.rs`
@@ -29,7 +37,7 @@
 - **GraphQL**: Exposes `ProfilesQuery` and `ProfilesMutation` for public storefront profile presentation.
 
 ## Minimum Contract Set
-- `ProfileService`: User profile fetching, handle normalization and reservation checks, presentation mapping.
+- `ProfileService` binds native storage and normalizes input. `ProfileStore` performs owner reads and provisioning.
 - `ProfileMutationService`: Profile creation, update, visibility changes, and deactivation.
   `update_profile_media_with_event` accepts a `rustok_api::Patch<Uuid>`
   for each slot: `Keep`, `Clear`, or `Set`. A patch that keeps both slots

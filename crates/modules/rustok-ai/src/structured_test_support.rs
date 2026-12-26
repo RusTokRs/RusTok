@@ -4,8 +4,7 @@ use std::path::Path;
 
 use chrono::Utc;
 use sea_orm::{
-    ActiveModelTrait, ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbBackend,
-    Set, Statement,
+    ActiveModelTrait, ConnectOptions, ConnectionTrait, Database, DatabaseConnection, Set,
 };
 use sea_orm_migration::{MigrationTrait, SchemaManager};
 use serde_json::json;
@@ -50,10 +49,12 @@ pub(crate) async fn connect_file(
 }
 
 async fn initialize(database: DatabaseConnection) -> DatabaseConnection {
+    rustok_test_host::create_project_schema(&database)
+        .await
+        .expect("structured project schema");
     database
         .execute_unprepared(
             "PRAGMA foreign_keys = ON; \
-             CREATE TABLE tenants (id UUID PRIMARY KEY); \
              CREATE TABLE ai_provider_profiles (\
                  id UUID PRIMARY KEY, tenant_id UUID NOT NULL, slug TEXT NOT NULL, \
                  display_name TEXT NOT NULL, provider_slug TEXT NOT NULL, \
@@ -82,15 +83,17 @@ async fn initialize(database: DatabaseConnection) -> DatabaseConnection {
     database
 }
 
-pub(crate) async fn insert_tenant(database: &DatabaseConnection, tenant_id: Uuid) {
-    database
-        .execute_raw(Statement::from_sql_and_values(
-            DbBackend::Sqlite,
-            "INSERT INTO tenants (id) VALUES (?)".to_string(),
-            vec![tenant_id.into()],
-        ))
-        .await
-        .expect("structured runtime tenant");
+pub(crate) async fn insert_project(database: &DatabaseConnection, id: Uuid) {
+    rustok_test_host::insert_project(
+        database,
+        id,
+        "Structured runtime",
+        &format!("project-{id}"),
+        "en",
+        None,
+    )
+    .await
+    .expect("structured runtime project");
 }
 
 pub(crate) async fn insert_provider_profile(

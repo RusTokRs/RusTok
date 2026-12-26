@@ -1,3 +1,6 @@
+#[path = "support/runtime.rs"]
+mod runtime;
+
 use std::any::Any;
 use std::sync::Arc;
 
@@ -6,9 +9,7 @@ use rustok_api::TenantContext;
 use rustok_core::events::TransactionalEventBus;
 use rustok_core::{Error, EventEnvelope, EventTransport, ReliabilityLevel};
 use rustok_seo::entities::{seo_event_delivery, seo_redirect};
-use rustok_seo::{
-    SeoApplicationServices, SeoRedirectInput, SeoRedirectMatchType, SeoTargetRegistry,
-};
+use rustok_seo::{SeoRedirectInput, SeoRedirectMatchType};
 use sea_orm::{
     ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbBackend, EntityTrait,
     PaginatorTrait, Statement,
@@ -40,13 +41,11 @@ async fn redirect_write_rolls_back_when_transactional_event_fails() {
     let db = test_db().await;
     create_tables(&db).await;
 
-    let tenant_id = Uuid::new_v4();
+    let tenant_id = rustok_test_host::setup_module_settings(&db)
+        .await
+        .expect("prepare module settings");
     insert_seo_settings(&db, tenant_id).await;
-    let service = SeoApplicationServices::new(
-        db.clone(),
-        TransactionalEventBus::new(Arc::new(FailingTransport)),
-        Arc::new(SeoTargetRegistry::default()),
-    );
+    let service = runtime::services(&db, TransactionalEventBus::new(Arc::new(FailingTransport)));
 
     let error = service
         .redirects()
@@ -99,15 +98,6 @@ async fn test_db() -> DatabaseConnection {
 
 async fn create_tables(db: &DatabaseConnection) {
     for sql in [
-        "CREATE TABLE tenant_modules (
-            allowed BOOLEAN NOT NULL DEFAULT TRUE, id TEXT PRIMARY KEY,
-            tenant_id TEXT NOT NULL,
-            module_slug TEXT NOT NULL,
-            enabled INTEGER NOT NULL,
-            settings TEXT NOT NULL,
-            created_at TEXT NOT NULL,
-            updated_at TEXT NOT NULL
-        )",
         "CREATE TABLE seo_redirects (
             id TEXT PRIMARY KEY,
             tenant_id TEXT NOT NULL,

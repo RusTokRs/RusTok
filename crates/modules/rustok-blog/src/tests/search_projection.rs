@@ -35,7 +35,11 @@ async fn publish(
 ) -> Uuid {
     let post_id = create_draft_post(db, event_bus, tenant_id, slug).await;
     post_service(db, event_bus)
-        .publish_post(tenant_id, post_id, admin())
+        .publish_post(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            post_id,
+            admin(),
+        )
         .await
         .expect("draft should publish");
     post_id
@@ -50,7 +54,11 @@ async fn pin(
     post_id: Uuid,
 ) {
     post_service(db, event_bus)
-        .pin_post(tenant_id, post_id, admin())
+        .pin_post(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            post_id,
+            admin(),
+        )
         .await
         .expect("a published post should pin");
 }
@@ -185,13 +193,18 @@ async fn multilingual_search_pages_bound_documents_and_resume_within_post() {
     let post_id = publish(&db, &event_bus, tenant_id, "multilingual").await;
     let service = post_service(&db, &event_bus);
     let version = service
-        .get_post(tenant_id, admin(), post_id, "en")
+        .get_post(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            admin(),
+            post_id,
+            "en",
+        )
         .await
         .unwrap()
         .version;
     service
         .update_post(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             post_id,
             admin(),
             Uuid::new_v4(),

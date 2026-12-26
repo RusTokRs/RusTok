@@ -266,8 +266,7 @@ impl SeoService {
         db: DatabaseConnection,
         event_bus: TransactionalEventBus,
     ) -> Self {
-        let reader =
-            SharedStaticModuleSettingsReader(Arc::new(TestStaticSettingsReader { db: db.clone() }));
+        let reader = rustok_test_host::settings_reader(db.clone());
         let resolver =
             Arc::new(rustok_content_orchestration::OwnerCanonicalRouteResolver::new(db.clone()));
         let job_context_port = test_job_context_port(db.clone());
@@ -487,57 +486,6 @@ impl SeoService {
             Some(capability) => self.registry.entries_with_capability(capability),
             None => self.registry.entries(),
         }
-    }
-}
-
-#[cfg(test)]
-struct TestStaticSettingsReader {
-    db: DatabaseConnection,
-}
-
-#[cfg(test)]
-#[async_trait::async_trait]
-impl rustok_api::StaticModuleSettingsReader for TestStaticSettingsReader {
-    async fn settings(
-        &self,
-        tenant_id: Uuid,
-        module_slug: &str,
-    ) -> Result<Option<rustok_api::StaticModuleSettingsSnapshot>, rustok_api::PortError> {
-        use sea_orm::{ConnectionTrait, DbBackend, Statement};
-        let backend = self.db.get_database_backend();
-        let statement = match backend {
-            DbBackend::Postgres => Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                "SELECT enabled, settings FROM tenant_modules WHERE tenant_id = $1 AND module_slug = $2 LIMIT 1",
-                vec![tenant_id.into(), module_slug.into()],
-            ),
-            _ => Statement::from_sql_and_values(
-                DbBackend::Sqlite,
-                "SELECT enabled, settings FROM tenant_modules WHERE tenant_id = ?1 AND module_slug = ?2 LIMIT 1",
-                vec![tenant_id.into(), module_slug.into()],
-            ),
-        };
-        let row = match self.db.query_one_raw(statement).await {
-            Ok(Some(row)) => row,
-            Ok(None) => return Ok(None),
-            Err(error) => {
-                return Err(rustok_api::PortError::unavailable(
-                    "tests.static_settings_unavailable",
-                    error.to_string(),
-                ));
-            }
-        };
-        let enabled: Option<bool> = row.try_get("", "enabled").unwrap_or(None);
-        let encoded: String = row.try_get("", "settings").unwrap_or_default();
-        let settings = if encoded.trim().is_empty() {
-            serde_json::json!({})
-        } else {
-            serde_json::from_str(&encoded).unwrap_or_else(|_| serde_json::json!({}))
-        };
-        Ok(Some(rustok_api::StaticModuleSettingsSnapshot {
-            enabled,
-            settings,
-        }))
     }
 }
 

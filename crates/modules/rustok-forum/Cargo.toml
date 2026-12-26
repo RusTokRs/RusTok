@@ -67,7 +67,7 @@ rustok-taxonomy.workspace = true
 rustok-test-utils = { workspace = true, default-features = false }
 rustok-notifications = { workspace = true, features = ["server"] }
 rustok-storage.workspace = true
-rustok-tenant.workspace = true
+rustok-test-host = { workspace = true, features = ["module-settings"] }
 tokio.workspace = true
 toml.workspace = true
 tower.workspace = true

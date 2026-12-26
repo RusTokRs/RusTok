@@ -1,14 +1,17 @@
-use crate::dto::{BuilderCapabilityKind, PageBuilderCapabilityResponse, PageBuilderErrorKind};
+use rustok_page_builder_ports::dto::{
+    BuilderCapabilityKind, PageBuilderCapabilityResponse, PageBuilderErrorKind,
+};
 
 #[cfg(feature = "server")]
-use crate::dto::PageBuilderCapabilityRequest;
-#[cfg(feature = "server")]
-use crate::service::{
-    AuthorizedPageBuilderHandlers, PageBuilderCapabilityService, PageBuilderRequestAuth,
-    PageBuilderServiceError, PageBuilderServiceResult,
-};
+use crate::service::{AuthorizedPageBuilderHandlers, PageBuilderRequestAuth};
 #[cfg(feature = "server")]
 use rustok_api::PortContext;
+#[cfg(feature = "server")]
+use rustok_page_builder_ports::dto::PageBuilderCapabilityRequest;
+#[cfg(feature = "server")]
+use rustok_page_builder_ports::service::{
+    PageBuilderCapabilityService, PageBuilderServiceError, PageBuilderServiceResult,
+};
 use serde::{Deserialize, Serialize};
 
 /// Canonical transport marker for adapters that expose page-builder capability envelopes.

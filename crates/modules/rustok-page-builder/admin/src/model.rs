@@ -3,7 +3,7 @@ use fly::{
     ProjectFragment, ProjectHash, ProjectSnapshot, RegistrySet, ValidationReport,
 };
 use fly_ui::{FlyUiStateMachine, Presentation, UiEffect, UiIntent};
-use rustok_page_builder::dto::{
+use rustok_page_builder_ports::dto::{
     PageBuilderCapabilityRequest, PreviewPageBuilderInput, PublishPageBuilderInput,
 };
 use serde::{Deserialize, Serialize};

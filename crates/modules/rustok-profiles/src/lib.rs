@@ -94,7 +94,7 @@ pub use reader::{
     ProfileMentionTransactionReader, ProfilesReader, in_process_profile_mention_reader,
 };
 #[cfg(feature = "server")]
-pub use services::{MAX_PROFILE_HANDLE_BATCH, ProfileBackfillResult, ProfileService};
+pub use services::{MAX_PROFILE_HANDLE_BATCH, ProfileBackfillResult, ProfileService, ProfileStore};
 
 #[cfg(feature = "server")]
 pub mod module;

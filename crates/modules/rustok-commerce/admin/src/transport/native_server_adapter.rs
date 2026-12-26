@@ -763,39 +763,26 @@ mod tests {
     }
 
     async fn seed_tenant_context(db: &sea_orm::DatabaseConnection, tenant: &TenantContext) {
-        use sea_orm::{ConnectionTrait, DatabaseBackend, Statement};
-
-        db.execute_raw(Statement::from_sql_and_values(
-            DatabaseBackend::Sqlite,
-            "INSERT INTO tenants (id, name, slug, domain, settings, default_locale, is_active)
-             VALUES (?, ?, ?, ?, ?, ?, ?)",
-            vec![
-                tenant.id.to_string().into(),
-                tenant.name.clone().into(),
-                tenant.slug.clone().into(),
-                tenant.domain.clone().into(),
-                tenant.settings.to_string().into(),
-                tenant.default_locale.clone().into(),
-                i32::from(tenant.is_active).into(),
-            ],
-        ))
+        rustok_test_host::insert_project(
+            db,
+            tenant.id,
+            &tenant.name,
+            &tenant.slug,
+            &tenant.default_locale,
+            tenant.domain.as_deref(),
+        )
         .await
-        .expect("insert tenant");
-
-        db.execute_raw(Statement::from_sql_and_values(
-            DatabaseBackend::Sqlite,
-            "INSERT INTO tenant_locales (id, tenant_id, locale, name, native_name, is_default, is_enabled, fallback_locale)
-             VALUES (?, ?, ?, ?, ?, 1, 1, NULL)",
-            vec![
-                uuid::Uuid::new_v4().to_string().into(),
-                tenant.id.to_string().into(),
-                tenant.default_locale.clone().into(),
-                "English".to_string().into(),
-                "English".to_string().into(),
-            ],
-        ))
+        .expect("insert commerce project");
+        rustok_test_host::insert_language(
+            db,
+            tenant.id,
+            &tenant.default_locale,
+            "English",
+            "English",
+            true,
+        )
         .await
-        .expect("insert tenant locale");
+        .expect("insert default language");
     }
 
     async fn create_shipping_profile_for_cart(

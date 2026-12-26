@@ -219,7 +219,7 @@ mod tests {
         ) -> i64 {
             #[cfg(feature = "mod-blog")]
             {
-                rustok_blog::load_blog_post_stats_snapshot(db, tenant, current, previous)
+                rustok_blog::load_blog_post_stats_snapshot(db, rustok_api::StorageScope::try_from(tenant).unwrap(), current, previous)
                     .await
                     .unwrap()
                     .total_count

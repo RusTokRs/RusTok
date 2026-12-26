@@ -1,4 +1,4 @@
-//! Tenant length limits, per-author posting cooldowns and policy windows, reply pre-moderation,
+//! Forum length limits, per-author posting cooldowns and policy windows, reply pre-moderation,
 //! the author edit window and locked topics in storefront lists on SQLite.
 //!
 //! Each test writes the Forum settings row, then exercises a user write path. Imports are
@@ -6,93 +6,31 @@
 //! `DECISIONS/2026-10-09-forum-posting-rate-limits.md`, and
 //! `DECISIONS/2026-10-09-forum-wire-author-edit-window-and-locked-list-settings.md`.
 
+#[path = "support/stored_settings.rs"]
+mod stored_settings;
+
 use std::sync::Arc;
+use stored_settings::test_settings_providers;
 
 use async_trait::async_trait;
 use chrono::{Duration, Utc};
 use rustok_api::{
-    PortError, SharedStaticModuleSettingsReader, SharedStaticModuleSettingsTransactionReader,
-    StaticModuleSettingsReader, StaticModuleSettingsSnapshot,
-    StaticModuleSettingsTransactionReader,
+    PortError, SharedStaticModuleSettingsReader, StaticModuleSettingsReader,
+    StaticModuleSettingsSnapshot,
 };
-use rustok_core::{MigrationSource, SecurityContext, UserRole};
+use rustok_core::{SecurityContext, UserRole};
 use rustok_forum::entities::{forum_reply, forum_topic};
 use rustok_forum::{
     CategoryService, CreateCategoryInput, CreateReplyInput, CreateTopicInput, ForumError,
-    ForumModule, ListRepliesFilter, ListTopicsFilter, ModerationService, ReplyService, ReplyStatus,
+    ListRepliesFilter, ListTopicsFilter, ModerationService, ReplyService, ReplyStatus,
     TopicService, TopicStatus, UpdateReplyInput, UpdateTopicInput,
 };
-use rustok_outbox::{OutboxModule, OutboxTransport, TransactionalEventBus};
-use rustok_taxonomy::TaxonomyModule;
+use rustok_outbox::TransactionalEventBus;
 use sea_orm::{
-    ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectOptions, ConnectionTrait, Database,
-    DatabaseConnection, EntityTrait, QueryFilter,
+    ActiveModelTrait, ActiveValue::Set, ConnectionTrait, DatabaseConnection, EntityTrait,
 };
-use sea_orm_migration::SchemaManager;
 use uuid::Uuid;
 
-struct TestForumSettingsReader {
-    db: DatabaseConnection,
-}
-
-#[async_trait]
-impl StaticModuleSettingsReader for TestForumSettingsReader {
-    async fn settings(
-        &self,
-        tenant_id: Uuid,
-        module_slug: &str,
-    ) -> Result<Option<StaticModuleSettingsSnapshot>, PortError> {
-        let module = rustok_tenant::entities::tenant_module::Entity::find()
-            .filter(rustok_tenant::entities::tenant_module::Column::TenantId.eq(tenant_id))
-            .filter(rustok_tenant::entities::tenant_module::Column::ModuleSlug.eq(module_slug))
-            .one(&self.db)
-            .await
-            .map_err(|e| PortError::unavailable("database_error", e.to_string()))?;
-
-        if let Some(m) = module {
-            return Ok(Some(StaticModuleSettingsSnapshot {
-                enabled: m.enabled,
-                settings: m.settings,
-            }));
-        }
-
-        Ok(Some(StaticModuleSettingsSnapshot {
-            enabled: Some(module_slug == "forum"),
-            settings: serde_json::json!({ "use_reactions": false }),
-        }))
-    }
-}
-
-#[async_trait]
-impl StaticModuleSettingsTransactionReader for TestForumSettingsReader {
-    async fn settings_in_tx(
-        &self,
-        txn: &sea_orm::DatabaseTransaction,
-        tenant_id: Uuid,
-        module_slug: &str,
-    ) -> Result<Option<StaticModuleSettingsSnapshot>, PortError> {
-        let module = rustok_tenant::entities::tenant_module::Entity::find()
-            .filter(rustok_tenant::entities::tenant_module::Column::TenantId.eq(tenant_id))
-            .filter(rustok_tenant::entities::tenant_module::Column::ModuleSlug.eq(module_slug))
-            .one(txn)
-            .await
-            .map_err(|e| PortError::unavailable("database_error", e.to_string()))?;
-
-        if let Some(m) = module {
-            return Ok(Some(StaticModuleSettingsSnapshot {
-                enabled: m.enabled,
-                settings: m.settings,
-            }));
-        }
-
-        Ok(Some(StaticModuleSettingsSnapshot {
-            enabled: Some(module_slug == "forum"),
-            settings: serde_json::json!({ "use_reactions": false }),
-        }))
-    }
-}
-
-// Simulate a settings change between preparation and transaction admission.
 struct StalePreflightSettings;
 
 #[async_trait]
@@ -120,83 +58,12 @@ impl StaticModuleSettingsReader for StalePreflightSettings {
 fn stale_preflight_providers(db: DatabaseConnection) -> rustok_forum::ForumSettingsProviders {
     rustok_forum::ForumSettingsProviders::default().with_static_readers(
         SharedStaticModuleSettingsReader(Arc::new(StalePreflightSettings)),
-        SharedStaticModuleSettingsTransactionReader(Arc::new(TestForumSettingsReader { db })),
+        rustok_test_host::transactional_settings_reader(db),
     )
-}
-
-fn test_settings_providers(db: DatabaseConnection) -> rustok_forum::ForumSettingsProviders {
-    let reader = Arc::new(TestForumSettingsReader { db });
-    rustok_forum::ForumSettingsProviders::default().with_static_readers(
-        SharedStaticModuleSettingsReader(reader.clone()),
-        SharedStaticModuleSettingsTransactionReader(reader),
-    )
-}
-
-async fn setup_forum_test_db() -> DatabaseConnection {
-    let db_url = format!(
-        "sqlite:file:forum_votes_{}?mode=memory&cache=shared",
-        Uuid::new_v4()
-    );
-    let mut opts = ConnectOptions::new(db_url);
-    opts.max_connections(5)
-        .min_connections(1)
-        .sqlx_logging(false);
-
-    Database::connect(opts)
-        .await
-        .expect("failed to connect forum sqlite database")
 }
 
 async fn setup() -> (DatabaseConnection, TransactionalEventBus, Uuid) {
-    let db = setup_forum_test_db().await;
-    let schema = SchemaManager::new(&db);
-    for migration in OutboxModule.migrations() {
-        migration
-            .up(&schema)
-            .await
-            .expect("outbox migration should apply");
-    }
-    for migration in TaxonomyModule.migrations() {
-        migration
-            .up(&schema)
-            .await
-            .expect("taxonomy migration should apply");
-    }
-    db.execute_unprepared(
-        "CREATE TABLE IF NOT EXISTS users (
-            id TEXT NOT NULL PRIMARY KEY,
-            tenant_id TEXT NOT NULL
-        );",
-    )
-    .await
-    .expect("users table fixture should apply");
-
-    db.execute_unprepared(
-        "CREATE TABLE IF NOT EXISTS tenant_modules (
-            allowed BOOLEAN NOT NULL DEFAULT TRUE, id TEXT NOT NULL PRIMARY KEY,
-            tenant_id TEXT NOT NULL,
-            module_slug TEXT NOT NULL,
-            enabled BOOLEAN NOT NULL DEFAULT 1,
-            settings TEXT NOT NULL DEFAULT '{}',
-            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-        );",
-    )
-    .await
-    .expect("tenant modules table fixture should apply");
-    let module = ForumModule;
-    flex::cache_generation::create_field_definition_cache_generation_table(&schema)
-        .await
-        .expect("Flex cache generation migration prerequisite");
-    for migration in module.migrations() {
-        migration
-            .up(&schema)
-            .await
-            .expect("forum migration should apply");
-    }
-
-    let event_bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
-    (db, event_bus, Uuid::new_v4())
+    stored_settings::setup(serde_json::json!({"use_reactions": false})).await
 }
 
 async fn create_category(
@@ -230,38 +97,9 @@ async fn set_forum_module_settings(
     tenant_id: Uuid,
     settings: serde_json::Value,
 ) {
-    let existing = rustok_tenant::entities::tenant_module::Entity::find()
-        .filter(rustok_tenant::entities::tenant_module::Column::TenantId.eq(tenant_id))
-        .filter(rustok_tenant::entities::tenant_module::Column::ModuleSlug.eq("forum"))
-        .one(db)
+    rustok_test_host::replace_module_settings(db, tenant_id, "forum", settings)
         .await
-        .expect("load forum module");
-    match existing {
-        Some(row) => {
-            let mut active: rustok_tenant::entities::tenant_module::ActiveModel = row.into();
-            active.settings = Set(settings);
-            active
-                .update(db)
-                .await
-                .expect("forum settings should update");
-        }
-        None => {
-            let now = chrono::Utc::now();
-            rustok_tenant::entities::tenant_module::ActiveModel {
-                id: Set(Uuid::new_v4()),
-                tenant_id: Set(tenant_id),
-                module_slug: Set("forum".to_string()),
-                allowed: sea_orm::NotSet,
-                enabled: Set(Some(true)),
-                settings: Set(settings),
-                created_at: Set(now.into()),
-                updated_at: Set(now.into()),
-            }
-            .insert(db)
-            .await
-            .expect("forum settings should be created");
-        }
-    }
+        .expect("replace Forum settings");
 }
 
 fn repeat_char(ch: char, count: usize) -> String {

@@ -11,6 +11,68 @@ module transport adapters, but which should not live in `rustok-core`.
 - give module crates a common transport-adapter foundation without duplicating web-layer contracts;
 - publish neutral port primitives (`PortContext`, `PortError`, `PortCallPolicy`) for transport-agnostic ports.
 
+## Storage scope
+
+[StorageScope](../src/storage_scope.rs) carries the host's immutable storage
+binding through native adapters and batch keys. GraphQL validates the active
+binding, authenticated actor and any legacy client hint. Axum's
+`RequestStorage` extracts the same binding, route slug and default language.
+An adapter accepting an existing UUID or port context must verify its caller
+first. A non-nil UUID alone conveys no authority. Keep `for_adapter` at
+existing wire or infrastructure boundaries.
+
+For trusted native repositories the server feature supplies `rows`,
+`children`, `insert_on` and `delete_links_on`. The physical partition column
+belongs to the migration. A child query joins the bound parent, even after
+an earlier parent lookup. Bulk inserts partition every row, check the affected
+count and split large batches within the caller's transaction. The caller
+must roll back on any failure. Native query builders are for trusted adapters
+only. Application commands should receive a bound store with domain operations.
+
+## Bound tables
+
+The server feature exposes [BoundTable](../src/bound_table.rs) for a single
+owner table with one UUID primary key. The migration defines the physical
+schema. The SeaORM model contains the business columns only. The adapter
+reserves the partition column and binds its value on insert, lookup, page,
+limit check, conditional update and post-write read. It exposes neither the
+connection nor an arbitrary SQL or query-builder callback.
+
+Use `TableSource::from_host` in router composition. Axum extracts a fresh
+table from the request. Authenticated GraphQL resolvers use
+`BoundTable::from_graphql`. Missing, inactive and nil bindings fail closed.
+An authenticated principal must match the active binding. Role checks and
+current module admission remain mandatory. A bound table belongs to one
+operation and must never be cached in router state.
+
+For an insert limit, use the same business key for all competing writers.
+The adapter includes the table and partition in the PostgreSQL transaction
+lock. A separate count at READ COMMITTED observes the preceding commit.
+SQLite reserves the writer before counting. `update_if` rejects key changes
+and checks the expected value in the write. Both writes reread their result
+inside the transaction before returning it. A port context for a subsequent
+effect inherits this binding.
+
+This embedded adapter assumes trusted native composition. It provides no
+sandbox for arbitrary code with independent database access. For edits of a locked
+existing root with a direct child and transactional event, see
+[bound writes](../../rustok-core/docs/README.md#bound-writes).
+Keep owner transactions for unsupported joins and composite primary keys.
+
+## Bound operations
+
+`require_bound_graphql_auth` checks permissions and matches the active project
+to the authenticated principal. It is a preflight. Owners still enforce live
+authorization. `SharedModuleEffectivePolicyReader::all_enabled_for` checks
+the requested modules against one snapshot and rejects missing or duplicate
+decisions. `PortContext::scoped_uuid` preserves the two-stage UUIDv5 identity
+for deliveries. A key alone grants no access.
+
+The embedded storage namespace reader accepts the caller's transaction.
+SQLite accepts native and canonical text UUIDs and rejects ambiguous rows.
+`display_locale_on` allows a display fallback for missing or invalid locale
+data and propagates database errors.
+
 ## Scope
 
 - request context types, transport-agnostic port context/error/policy primitives and auth/tenant/channel host contracts;

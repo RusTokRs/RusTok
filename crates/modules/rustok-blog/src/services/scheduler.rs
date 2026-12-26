@@ -58,49 +58,6 @@ pub const BLOG_ROUTE_RECONCILIATION_WORKER: &str = "blog_route_reconciliation";
 /// a target that can own more routes than the removal budget allows.
 const ROUTE_RECONCILIATION_SCAN: u64 = 200;
 
-/// Builds the tenant-scoped envelope the scheduler claims and hands back.
-fn tenant_scoped_work_item(worker_slug: &str, tenant_id: Uuid) -> ModuleWorkItem {
-    ModuleWorkItem {
-        id: tenant_id,
-        tenant_id,
-        worker_slug: worker_slug.to_string(),
-        // This envelope carries no exclusive lease: claim discovers work
-        // without reserving it, the token is not persisted anywhere, and two
-        // scheduler instances may legitimately receive the same tenant at
-        // the same time. Every handler is therefore required to be safe
-        // under concurrent duplicate execution — scheduled publishing relies
-        // on the post version CAS, token cleanup deletes by an expiry
-        // predicate, and route reconciliation re-checks target existence
-        // inside its transaction — so a duplicate execution is wasted work,
-        // never a duplicate effect.
-        lease_token: Uuid::new_v4().to_string(),
-        payload: serde_json::json!({ "tenant_id": tenant_id }),
-    }
-}
-
-/// Reads and validates the tenant carried by an envelope of `expected_slug`.
-fn work_item_tenant(item: &ModuleWorkItem, expected_slug: &str) -> Result<Uuid, ModuleWorkError> {
-    if item.worker_slug != expected_slug {
-        return Err(ModuleWorkError::Handler(format!(
-            "blog scheduled work item belongs to worker `{}` but `{expected_slug}` was executed",
-            item.worker_slug
-        )));
-    }
-    let value = item
-        .payload
-        .get("tenant_id")
-        .and_then(serde_json::Value::as_str)
-        .ok_or_else(|| ModuleWorkError::Handler("blog work item has no tenant_id".to_string()))?;
-    let tenant_id = Uuid::parse_str(value)
-        .map_err(|_| ModuleWorkError::Handler("blog work item tenant_id is invalid".to_string()))?;
-    if tenant_id.is_nil() || tenant_id != item.id || tenant_id != item.tenant_id {
-        return Err(ModuleWorkError::Handler(
-            "blog work item identity mismatch".to_string(),
-        ));
-    }
-    Ok(tenant_id)
-}
-
 /// Blog-owned bridge between scheduled drafts and the generic scheduler.
 ///
 /// Each claim serves one tenant. The first claim selects the oldest due schedule;
@@ -139,52 +96,31 @@ impl BlogScheduledPublishWorkAdapter {
     }
 
     /// Rotate tenants using a shared durable fairness position, not a work lease.
-    async fn next_due_tenant(&self) -> Result<Option<Uuid>, ModuleWorkError> {
+    async fn next_due_partition(&self) -> Result<Option<Uuid>, ModuleWorkError> {
         let now = chrono::Utc::now().fixed_offset();
         self.cursors.prune_idle(now).await?;
         // A losing replica must discover again from the winning position.
         // Bound retries under sustained contention; the host can poll again.
         for _ in 0..8 {
             let snapshot = self.cursors.load(Uuid::nil()).await?;
-            let next = if let Some(last_tenant) = snapshot.position_id {
-                let higher = due_posts(now)
-                    .filter(blog_post::Column::TenantId.gt(last_tenant))
-                    .order_by_asc(blog_post::Column::TenantId)
-                    .one(&self.database)
-                    .await
-                    .map_err(|error| ModuleWorkError::Source(error.to_string()))?;
-                match higher {
-                    Some(post) => Some(post.tenant_id),
-                    None => due_posts(now)
-                        .order_by_asc(blog_post::Column::TenantId)
-                        .one(&self.database)
-                        .await
-                        .map(|post| post.map(|post| post.tenant_id))
-                        .map_err(|error| ModuleWorkError::Source(error.to_string()))?,
-                }
-            } else {
-                due_posts(now)
-                    .order_by_asc(blog_post::Column::ScheduledAt)
-                    .order_by_asc(blog_post::Column::Id)
-                    .one(&self.database)
-                    .await
-                    .map(|post| post.map(|post| post.tenant_id))
-                    .map_err(|error| ModuleWorkError::Source(error.to_string()))?
-            };
-            let Some(tenant_id) = next else {
+            let next = rustok_api::bound_table::next_work_partition(
+                &self.database,
+                due_posts(now),
+                snapshot.position_id,
+                &[blog_post::Column::ScheduledAt, blog_post::Column::Id],
+            )
+            .await
+            .map_err(|error| ModuleWorkError::Source(error.to_string()))?;
+            let Some(key) = next else {
                 return Ok(None);
             };
-            if tenant_id.is_nil() {
+            if key.is_nil() {
                 return Err(ModuleWorkError::Source(
                     "Due Blog post has a nil tenant".into(),
                 ));
             }
-            if self
-                .cursors
-                .advance(&snapshot, None, Some(tenant_id))
-                .await?
-            {
-                return Ok(Some(tenant_id));
+            if self.cursors.advance(&snapshot, None, Some(key)).await? {
+                return Ok(Some(key));
             }
         }
         Err(ModuleWorkError::Source(
@@ -226,10 +162,10 @@ impl ModuleWorkSource for BlogScheduledPublishWorkAdapter {
         if worker_slug != BLOG_SCHEDULED_PUBLISH_WORKER {
             return Ok(None);
         }
-        Ok(self
-            .next_due_tenant()
+        self.next_due_partition()
             .await?
-            .map(|tenant_id| tenant_scoped_work_item(BLOG_SCHEDULED_PUBLISH_WORKER, tenant_id)))
+            .map(|key| ModuleWorkItem::for_partition(BLOG_SCHEDULED_PUBLISH_WORKER, key))
+            .transpose()
     }
 
     async fn complete(
@@ -251,18 +187,18 @@ impl ModuleWorkHandler for BlogScheduledPublishWorkAdapter {
     }
 
     async fn execute(&self, item: ModuleWorkItem) -> Result<ModuleWorkOutcome, ModuleWorkError> {
-        let tenant_id = work_item_tenant(&item, BLOG_SCHEDULED_PUBLISH_WORKER)?;
+        let storage = item.partition_scope(BLOG_SCHEDULED_PUBLISH_WORKER)?;
         let service = PostService::new(self.database.clone(), self.events.clone())
             .with_scheduled_publish_admission(self.admission.clone());
-        let snapshot = self.cursors.load(tenant_id).await?;
+        let snapshot = self.cursors.load(storage.for_adapter()).await?;
         let after = snapshot.position_at.zip(snapshot.position_id);
         let (report, next) = service
-            .publish_scheduled_posts_after(tenant_id, MAX_SCHEDULED_PUBLISH_BATCH, after)
+            .publish_scheduled_posts_after(storage, MAX_SCHEDULED_PUBLISH_BATCH, after)
             .await
             .map_err(|error| ModuleWorkError::Handler(error.to_string()))?;
         if !report.published_ids.is_empty() {
             tracing::info!(
-                tenant_id = %tenant_id,
+                storage = ?storage,
                 published = report.published_ids.len(),
                 "Blog scheduled publishing published due drafts"
             );
@@ -282,7 +218,7 @@ impl ModuleWorkHandler for BlogScheduledPublishWorkAdapter {
         if report.needs_retry() || !checkpoint_saved {
             if let Some(error) = &report.interruption {
                 tracing::error!(
-                    tenant_id = %tenant_id,
+                    storage = ?storage,
                     error = %error,
                     "Scheduled Blog publication pass interrupted"
                 );
@@ -320,7 +256,7 @@ pub struct BlogPreviewTokenCleanupWorkAdapter {
     // work. Another host can claim the same tenant concurrently; the delete
     // re-checks expiry, so a duplicate claim is wasted work, never a double
     // effect.
-    last_claimed_tenant: Arc<tokio::sync::Mutex<Option<Uuid>>>,
+    last_claimed_partition: Arc<tokio::sync::Mutex<Option<Uuid>>>,
 }
 
 impl BlogPreviewTokenCleanupWorkAdapter {
@@ -328,7 +264,7 @@ impl BlogPreviewTokenCleanupWorkAdapter {
         Self {
             database,
             events,
-            last_claimed_tenant: Arc::new(tokio::sync::Mutex::new(None)),
+            last_claimed_partition: Arc::new(tokio::sync::Mutex::new(None)),
         }
     }
 
@@ -343,44 +279,22 @@ impl BlogPreviewTokenCleanupWorkAdapter {
     /// Rotate tenants with expired tokens instead of re-claiming the earliest
     /// expired token's tenant forever. An instance restart simply begins a new
     /// fair cycle.
-    async fn next_due_tenant(&self) -> Result<Option<Uuid>, ModuleWorkError> {
+    async fn next_due_partition(&self) -> Result<Option<Uuid>, ModuleWorkError> {
         // An async mutex is held over discovery to prevent concurrent local
         // claims from advancing the fairness cursor based on the same state.
-        let mut last = self.last_claimed_tenant.lock().await;
+        let mut last = self.last_claimed_partition.lock().await;
         let now = chrono::Utc::now().fixed_offset();
-        let expired_tokens = || {
+        let next = rustok_api::bound_table::next_work_partition(
+            &self.database,
             blog_preview_token::Entity::find()
-                .filter(blog_preview_token::Column::TenantId.is_not_null())
-                .filter(blog_preview_token::Column::ExpiresAt.lte(now))
-        };
-
-        let next = if let Some(last_tenant) = *last {
-            let higher = expired_tokens()
-                .filter(blog_preview_token::Column::TenantId.gt(last_tenant))
-                .order_by_asc(blog_preview_token::Column::TenantId)
-                .one(&self.database)
-                .await
-                .map_err(|error| ModuleWorkError::Source(error.to_string()))?;
-            match higher {
-                Some(token) => Some(token.tenant_id),
-                None => expired_tokens()
-                    .order_by_asc(blog_preview_token::Column::TenantId)
-                    .one(&self.database)
-                    .await
-                    .map(|token| token.map(|token| token.tenant_id))
-                    .map_err(|error| ModuleWorkError::Source(error.to_string()))?,
-            }
-        } else {
-            expired_tokens()
-                .order_by_asc(blog_preview_token::Column::ExpiresAt)
-                .one(&self.database)
-                .await
-                .map(|token| token.map(|token| token.tenant_id))
-                .map_err(|error| ModuleWorkError::Source(error.to_string()))?
-        };
-
-        if let Some(tenant_id) = next {
-            *last = Some(tenant_id);
+                .filter(blog_preview_token::Column::ExpiresAt.lte(now)),
+            *last,
+            &[blog_preview_token::Column::ExpiresAt],
+        )
+        .await
+        .map_err(|error| ModuleWorkError::Source(error.to_string()))?;
+        if let Some(key) = next {
+            *last = Some(key);
         }
         Ok(next)
     }
@@ -412,10 +326,10 @@ impl ModuleWorkSource for BlogPreviewTokenCleanupWorkAdapter {
         if worker_slug != BLOG_PREVIEW_TOKEN_CLEANUP_WORKER {
             return Ok(None);
         }
-        Ok(self
-            .next_due_tenant()
+        self.next_due_partition()
             .await?
-            .map(|tenant_id| tenant_scoped_work_item(BLOG_PREVIEW_TOKEN_CLEANUP_WORKER, tenant_id)))
+            .map(|key| ModuleWorkItem::for_partition(BLOG_PREVIEW_TOKEN_CLEANUP_WORKER, key))
+            .transpose()
     }
 
     async fn complete(
@@ -436,16 +350,16 @@ impl ModuleWorkHandler for BlogPreviewTokenCleanupWorkAdapter {
     }
 
     async fn execute(&self, item: ModuleWorkItem) -> Result<ModuleWorkOutcome, ModuleWorkError> {
-        let tenant_id = work_item_tenant(&item, BLOG_PREVIEW_TOKEN_CLEANUP_WORKER)?;
+        let storage = item.partition_scope(BLOG_PREVIEW_TOKEN_CLEANUP_WORKER)?;
         let service = PreviewTokenService::new(self.database.clone(), self.events.clone());
         let deleted = service
-            .cleanup_expired(tenant_id, MAX_PREVIEW_TOKEN_CLEANUP_BATCH)
+            .cleanup_expired(storage, MAX_PREVIEW_TOKEN_CLEANUP_BATCH)
             .await
             .map_err(|error| ModuleWorkError::Handler(error.to_string()))?;
 
         if deleted > 0 {
             tracing::info!(
-                tenant_id = %tenant_id,
+                storage = ?storage,
                 deleted,
                 "Blog preview token cleanup removed expired tokens"
             );
@@ -468,7 +382,7 @@ pub struct BlogRouteReconciliationWorkAdapter {
     // Fairness hint only, like the scheduled-publish cursor: the dangling-route
     // predicate remains the durable source of truth, and a pinned (always
     // failing) tenant must not starve the reconciliation of every other tenant.
-    last_claimed_tenant: Arc<tokio::sync::Mutex<Option<Uuid>>>,
+    last_claimed_partition: Arc<tokio::sync::Mutex<Option<Uuid>>>,
 }
 
 impl BlogRouteReconciliationWorkAdapter {
@@ -476,7 +390,7 @@ impl BlogRouteReconciliationWorkAdapter {
         Self {
             database,
             events,
-            last_claimed_tenant: Arc::new(tokio::sync::Mutex::new(None)),
+            last_claimed_partition: Arc::new(tokio::sync::Mutex::new(None)),
         }
     }
 
@@ -491,51 +405,30 @@ impl BlogRouteReconciliationWorkAdapter {
     /// Rotate over tenants that own dangling routes. The first claim serves the
     /// tenant with the first stale route; later claims advance by tenant id so
     /// the same failing tenant is not re-claimed on every iteration.
-    async fn next_due_tenant(&self) -> Result<Option<Uuid>, ModuleWorkError> {
+    async fn next_due_partition(&self) -> Result<Option<Uuid>, ModuleWorkError> {
         // An async mutex is held over discovery to prevent concurrent local
         // claims from advancing the fairness cursor based on the same state.
-        let mut last = self.last_claimed_tenant.lock().await;
-        let dangling_routes = || {
-            blog_post_route::Entity::find()
-                .filter(blog_post_route::Column::TenantId.is_not_null())
-                .filter(dangling_route_condition())
-        };
-
-        let next = if let Some(last_tenant) = *last {
-            let higher = dangling_routes()
-                .filter(blog_post_route::Column::TenantId.gt(last_tenant))
-                .order_by_asc(blog_post_route::Column::TenantId)
-                .one(&self.database)
-                .await
-                .map_err(|error| ModuleWorkError::Source(error.to_string()))?;
-            match higher {
-                Some(route) => Some(route.tenant_id),
-                None => dangling_routes()
-                    .order_by_asc(blog_post_route::Column::TenantId)
-                    .one(&self.database)
-                    .await
-                    .map(|route| route.map(|route| route.tenant_id))
-                    .map_err(|error| ModuleWorkError::Source(error.to_string()))?,
-            }
-        } else {
-            dangling_routes()
-                .order_by_asc(blog_post_route::Column::TenantId)
-                .order_by_asc(blog_post_route::Column::SourceRoute)
-                .one(&self.database)
-                .await
-                .map(|route| route.map(|route| route.tenant_id))
-                .map_err(|error| ModuleWorkError::Source(error.to_string()))?
-        };
-
-        if let Some(tenant_id) = next {
-            *last = Some(tenant_id);
+        let mut last = self.last_claimed_partition.lock().await;
+        let next = rustok_api::bound_table::next_work_partition(
+            &self.database,
+            blog_post_route::Entity::find().filter(dangling_route_condition()),
+            *last,
+            &[],
+        )
+        .await
+        .map_err(|error| ModuleWorkError::Source(error.to_string()))?;
+        if let Some(key) = next {
+            *last = Some(key);
         }
         Ok(next)
     }
 
-    async fn reconcile_tenant(&self, tenant_id: Uuid) -> Result<u64, ModuleWorkError> {
+    async fn reconcile_partition(
+        &self,
+        storage: rustok_api::StorageScope,
+    ) -> Result<u64, ModuleWorkError> {
         let stale = blog_post_route::Entity::find()
-            .filter(blog_post_route::Column::TenantId.eq(tenant_id))
+            .filter(storage.predicate::<blog_post_route::Entity>())
             .filter(dangling_route_condition())
             .order_by_asc(blog_post_route::Column::SourceRoute)
             .limit(ROUTE_RECONCILIATION_SCAN)
@@ -562,7 +455,7 @@ impl BlogRouteReconciliationWorkAdapter {
             }
             let budget = ROUTE_RECONCILIATION_SCAN - removed;
             removed += owner
-                .remove_target_routes_up_to_in_tx(&txn, tenant_id, None, route.target_id, budget)
+                .remove_target_routes_up_to_in_tx(&txn, storage, None, route.target_id, budget)
                 .await
                 .map_err(|error| ModuleWorkError::Handler(error.to_string()))?;
         }
@@ -599,10 +492,10 @@ impl ModuleWorkSource for BlogRouteReconciliationWorkAdapter {
         if worker_slug != BLOG_ROUTE_RECONCILIATION_WORKER {
             return Ok(None);
         }
-        Ok(self
-            .next_due_tenant()
+        self.next_due_partition()
             .await?
-            .map(|tenant_id| tenant_scoped_work_item(BLOG_ROUTE_RECONCILIATION_WORKER, tenant_id)))
+            .map(|key| ModuleWorkItem::for_partition(BLOG_ROUTE_RECONCILIATION_WORKER, key))
+            .transpose()
     }
 
     async fn complete(
@@ -622,11 +515,11 @@ impl ModuleWorkHandler for BlogRouteReconciliationWorkAdapter {
     }
 
     async fn execute(&self, item: ModuleWorkItem) -> Result<ModuleWorkOutcome, ModuleWorkError> {
-        let tenant_id = work_item_tenant(&item, BLOG_ROUTE_RECONCILIATION_WORKER)?;
-        let removed = self.reconcile_tenant(tenant_id).await?;
+        let storage = item.partition_scope(BLOG_ROUTE_RECONCILIATION_WORKER)?;
+        let removed = self.reconcile_partition(storage).await?;
         if removed > 0 {
             tracing::info!(
-                tenant_id = %tenant_id,
+                storage = ?storage,
                 removed,
                 "Blog route reconciliation removed stale routes"
             );
@@ -650,12 +543,10 @@ fn dangling_route_condition() -> Condition {
                 blog_post_route::Column::TargetId,
             ))),
         )
-        .filter(
-            Expr::col((blog_post::Entity, blog_post::Column::TenantId)).eq(Expr::col((
-                blog_post_route::Entity,
-                blog_post_route::Column::TenantId,
-            ))),
-        )
+        .filter(rustok_api::bound_table::same_partition::<
+            blog_post::Entity,
+            blog_post_route::Entity,
+        >())
         .into_query();
 
     Condition::all()

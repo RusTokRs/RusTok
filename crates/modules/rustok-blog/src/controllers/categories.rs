@@ -4,8 +4,7 @@ use axum::{
     http::StatusCode,
 };
 use rustok_api::{
-    Action, AuthContext, Permission, RequestContext, Resource, TenantContext,
-    has_effective_permission,
+    Action, AuthContext, Permission, RequestContext, Resource, has_effective_permission,
 };
 use rustok_web::{HttpError, HttpResult};
 use std::collections::HashMap;
@@ -21,17 +20,11 @@ use crate::dto::{
 use crate::services::CategoryCommandService;
 
 fn ensure_category_permission(
-    tenant: &TenantContext,
+    binding: &rustok_api::bound_table::RequestStorage,
     auth: &AuthContext,
     action: Action,
 ) -> HttpResult<()> {
-    if tenant.id.is_nil() || auth.tenant_id.is_nil() {
-        return Err(HttpError::bad_request(
-            "invalid_tenant_id",
-            "Tenant ID must not be nil",
-        ));
-    }
-    if auth.tenant_id != tenant.id {
+    if !binding.scope.matches_actor(auth) {
         return Err(HttpError::forbidden(
             "blog_category_tenant_mismatch",
             "Authenticated principal is not bound to the current tenant",
@@ -68,18 +61,18 @@ fn category_command_service(runtime: &BlogHttpRuntime) -> CategoryCommandService
 )]
 pub async fn list_categories(
     State(runtime): State<BlogHttpRuntime>,
-    tenant: TenantContext,
+    binding: rustok_api::bound_table::RequestStorage,
     auth: AuthContext,
     request_context: RequestContext,
     Query(mut filter): Query<ListCategoriesFilter>,
 ) -> HttpResult<Json<CategoryListResponse>> {
     tracing::debug!(
-        tenant_id = %tenant.id,
+        storage = ?binding.scope,
         user_id = ?auth.user_id,
         "Handling list_categories HTTP request"
     );
-    ensure_blog_module_enabled(&runtime, tenant.id).await?;
-    ensure_category_permission(&tenant, &auth, Action::List)?;
+    ensure_blog_module_enabled(&runtime, binding.scope).await?;
+    ensure_category_permission(&binding, &auth, Action::List)?;
     filter.locale = filter.locale.or(Some(request_context.locale));
     filter.page = filter.page.max(1);
     filter.per_page = filter.per_page.clamp(1, 100);
@@ -87,7 +80,7 @@ pub async fn list_categories(
     let per_page = filter.per_page;
 
     let (items, total) = category_service(&runtime)
-        .list(tenant.id, security_context(&auth), filter)
+        .list(binding.scope, security_context(&auth), filter)
         .await
         .map_err(crate::error::public::to_http_error)?;
 
@@ -116,14 +109,14 @@ pub async fn list_categories(
 )]
 pub async fn get_category(
     State(runtime): State<BlogHttpRuntime>,
-    tenant: TenantContext,
+    binding: rustok_api::bound_table::RequestStorage,
     auth: AuthContext,
     request_context: RequestContext,
     Path(id): Path<Uuid>,
     Query(params): Query<HashMap<String, String>>,
 ) -> HttpResult<Json<CategoryResponse>> {
     tracing::debug!(
-        tenant_id = %tenant.id,
+        storage = ?binding.scope,
         category_id = %id,
         "Handling get_category HTTP request"
     );
@@ -133,15 +126,15 @@ pub async fn get_category(
             "Category ID must not be nil",
         ));
     }
-    ensure_blog_module_enabled(&runtime, tenant.id).await?;
-    ensure_category_permission(&tenant, &auth, Action::Read)?;
+    ensure_blog_module_enabled(&runtime, binding.scope).await?;
+    ensure_category_permission(&binding, &auth, Action::Read)?;
     let locale = params
         .get("locale")
         .map(String::as_str)
         .unwrap_or(request_context.locale.as_str());
 
     let category = category_service(&runtime)
-        .get(tenant.id, security_context(&auth), id, locale)
+        .get(binding.scope, security_context(&auth), id, locale)
         .await
         .map_err(crate::error::public::to_http_error)?;
 
@@ -163,12 +156,12 @@ pub async fn get_category(
 )]
 pub async fn create_category(
     State(runtime): State<BlogHttpRuntime>,
-    tenant: TenantContext,
+    binding: rustok_api::bound_table::RequestStorage,
     auth: AuthContext,
     Json(input): Json<CreateCategoryInput>,
 ) -> HttpResult<(StatusCode, Json<Uuid>)> {
     tracing::debug!(
-        tenant_id = %tenant.id,
+        storage = ?binding.scope,
         user_id = ?auth.user_id,
         "Handling create_category HTTP request"
     );
@@ -180,10 +173,10 @@ pub async fn create_category(
             "Parent category ID must not be nil",
         ));
     }
-    ensure_blog_module_enabled(&runtime, tenant.id).await?;
-    ensure_category_permission(&tenant, &auth, Action::Create)?;
+    ensure_blog_module_enabled(&runtime, binding.scope).await?;
+    ensure_category_permission(&binding, &auth, Action::Create)?;
     let category_id = category_service(&runtime)
-        .create(tenant.id, security_context(&auth), input)
+        .create(binding.scope, security_context(&auth), input)
         .await
         .map_err(crate::error::public::to_http_error)?;
 
@@ -206,13 +199,13 @@ pub async fn create_category(
 )]
 pub async fn update_category(
     State(runtime): State<BlogHttpRuntime>,
-    tenant: TenantContext,
+    binding: rustok_api::bound_table::RequestStorage,
     auth: AuthContext,
     Path(id): Path<Uuid>,
     Json(input): Json<UpdateCategoryInput>,
 ) -> HttpResult<Json<CategoryResponse>> {
     tracing::debug!(
-        tenant_id = %tenant.id,
+        storage = ?binding.scope,
         category_id = %id,
         "Handling update_category HTTP request"
     );
@@ -222,10 +215,10 @@ pub async fn update_category(
             "Category ID must not be nil",
         ));
     }
-    ensure_blog_module_enabled(&runtime, tenant.id).await?;
-    ensure_category_permission(&tenant, &auth, Action::Update)?;
+    ensure_blog_module_enabled(&runtime, binding.scope).await?;
+    ensure_category_permission(&binding, &auth, Action::Update)?;
     let category = category_service(&runtime)
-        .update(tenant.id, id, security_context(&auth), input)
+        .update(binding.scope, id, security_context(&auth), input)
         .await
         .map_err(crate::error::public::to_http_error)?;
 
@@ -248,13 +241,13 @@ pub async fn update_category(
 )]
 pub async fn move_category(
     State(runtime): State<BlogHttpRuntime>,
-    tenant: TenantContext,
+    binding: rustok_api::bound_table::RequestStorage,
     auth: AuthContext,
     Path(id): Path<Uuid>,
     Json(input): Json<MoveCategoryInput>,
 ) -> HttpResult<Json<MoveCategoryResponse>> {
     tracing::debug!(
-        tenant_id = %tenant.id,
+        storage = ?binding.scope,
         category_id = %id,
         "Handling move_category HTTP request"
     );
@@ -272,10 +265,10 @@ pub async fn move_category(
             "Parent category ID must not be nil",
         ));
     }
-    ensure_blog_module_enabled(&runtime, tenant.id).await?;
-    ensure_category_permission(&tenant, &auth, Action::Manage)?;
+    ensure_blog_module_enabled(&runtime, binding.scope).await?;
+    ensure_category_permission(&binding, &auth, Action::Manage)?;
     let response = category_command_service(&runtime)
-        .move_category(tenant.id, id, security_context(&auth), input)
+        .move_category(binding.scope, id, security_context(&auth), input)
         .await
         .map_err(crate::error::public::to_http_error)?;
 
@@ -296,12 +289,12 @@ pub async fn move_category(
 )]
 pub async fn delete_category(
     State(runtime): State<BlogHttpRuntime>,
-    tenant: TenantContext,
+    binding: rustok_api::bound_table::RequestStorage,
     auth: AuthContext,
     Path(id): Path<Uuid>,
 ) -> HttpResult<StatusCode> {
     tracing::debug!(
-        tenant_id = %tenant.id,
+        storage = ?binding.scope,
         category_id = %id,
         "Handling delete_category HTTP request"
     );
@@ -311,10 +304,10 @@ pub async fn delete_category(
             "Category ID must not be nil",
         ));
     }
-    ensure_blog_module_enabled(&runtime, tenant.id).await?;
-    ensure_category_permission(&tenant, &auth, Action::Delete)?;
+    ensure_blog_module_enabled(&runtime, binding.scope).await?;
+    ensure_category_permission(&binding, &auth, Action::Delete)?;
     category_service(&runtime)
-        .delete(tenant.id, id, security_context(&auth))
+        .delete(binding.scope, id, security_context(&auth))
         .await
         .map_err(crate::error::public::to_http_error)?;
 

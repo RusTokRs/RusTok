@@ -23,12 +23,12 @@ use crate::builder::{self, PagesBuilderSaveSnapshot};
 #[cfg(feature = "ssr")]
 use crate::model::PageDetail;
 #[cfg(feature = "ssr")]
-use rustok_page_builder::dto::{
-    PageBuilderCapabilityResponse, PageBuilderPreviewRuntime, PreviewPageBuilderInput,
-};
-#[cfg(feature = "ssr")]
 use rustok_page_builder_admin::SsrDraftSessionSnapshot;
 use rustok_page_builder_admin::SsrDraftSessionStore;
+#[cfg(feature = "ssr")]
+use rustok_page_builder_ports::dto::{
+    PageBuilderCapabilityResponse, PageBuilderPreviewRuntime, PreviewPageBuilderInput,
+};
 use serde::{Deserialize, Serialize};
 #[cfg(feature = "ssr")]
 use serde_json::Value;

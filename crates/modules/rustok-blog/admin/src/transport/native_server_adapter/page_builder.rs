@@ -13,19 +13,17 @@ pub async fn load_page_builder_published_articles(
     use rustok_blog::{BlogPostStatus, PostListQuery, PostSortField, PostSortOrder};
 
     let context = native_context().await?;
-    if !context.tenant.is_active
-        || !rustok_api::has_effective_permission(
-            &context.auth.permissions,
-            &rustok_api::Permission::BLOG_POSTS_READ,
-        )
-    {
+    if !rustok_api::has_effective_permission(
+        &context.auth.permissions,
+        &rustok_api::Permission::BLOG_POSTS_READ,
+    ) {
         return Err(ServerFnError::new("Blog article options are unavailable"));
     }
-    let locale = requested_locale(Some(locale), context.tenant.default_locale.as_str());
+    let locale = requested_locale(Some(locale), context.default_locale.as_str());
     let result = context
         .post_service()
         .list_posts_with_locale_fallback(
-            context.tenant.id,
+            context.storage,
             security_context(&context.auth),
             PostListQuery {
                 status: Some(BlogPostStatus::Published),
@@ -36,7 +34,7 @@ pub async fn load_page_builder_published_articles(
                 sort_order: Some(PostSortOrder::Desc),
                 ..Default::default()
             },
-            Some(context.tenant.default_locale.as_str()),
+            Some(context.default_locale.as_str()),
         )
         .await
         .map_err(public_blog_error)?;
@@ -56,18 +54,16 @@ pub async fn load_page_builder_category_options(
     locale: String,
 ) -> Result<Vec<BlogCategoryOption>, ServerFnError> {
     let context = native_context().await?;
-    if !context.tenant.is_active
-        || !rustok_api::has_effective_permission(
-            &context.auth.permissions,
-            &rustok_api::Permission::BLOG_CATEGORIES_READ,
-        )
-    {
+    if !rustok_api::has_effective_permission(
+        &context.auth.permissions,
+        &rustok_api::Permission::BLOG_CATEGORIES_READ,
+    ) {
         return Err(ServerFnError::new("Blog category options are unavailable"));
     }
-    let locale = requested_locale(Some(locale), context.tenant.default_locale.as_str());
+    let locale = requested_locale(Some(locale), context.default_locale.as_str());
     context
         .category_service()
-        .public_directory(context.tenant.id, &locale, false)
+        .public_directory(context.storage, &locale, false)
         .await
         .map(|rows| {
             rows.into_iter()
@@ -85,20 +81,18 @@ pub async fn load_page_builder_tag_options(
     locale: String,
 ) -> Result<Vec<BlogTagOption>, ServerFnError> {
     let context = native_context().await?;
-    if !context.tenant.is_active
-        || !rustok_api::has_effective_permission(
-            &context.auth.permissions,
-            &rustok_api::Permission::TAGS_LIST,
-        )
-    {
+    if !rustok_api::has_effective_permission(
+        &context.auth.permissions,
+        &rustok_api::Permission::TAGS_LIST,
+    ) {
         return Err(ServerFnError::new("Blog tag options are unavailable"));
     }
-    let fallback = context.tenant.default_locale.as_str();
+    let fallback = context.default_locale.as_str();
     let locale = requested_locale(Some(locale), fallback);
     context
         .tag_service()
         .editorial_tag_options(
-            context.tenant.id,
+            context.storage,
             security_context(&context.auth),
             &locale,
             fallback,

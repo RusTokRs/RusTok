@@ -44,12 +44,12 @@ pub fn taxonomy_runtime(
         async fn ensure_profile_tags_in_tx(
             &self,
             txn: &sea_orm::DatabaseTransaction,
-            tenant_id: uuid::Uuid,
+            scope: rustok_api::StorageScope,
             locale: &str,
             labels: &[String],
         ) -> Result<Vec<uuid::Uuid>, rustok_api::PortError> {
             self.0
-                .ensure_module_tags_in_tx(txn, tenant_id, "profiles", locale, labels)
+                .ensure_module_tags_in_tx(txn, scope.for_adapter(), "profiles", locale, labels)
                 .await
                 .map_err(|error| match error {
                     TaxonomyError::Database(_) | TaxonomyError::Internal(_) => {
@@ -70,4 +70,19 @@ pub fn taxonomy_runtime(
         owner.clone(),
         Arc::new(Writer(owner)),
     ))
+}
+
+pub fn scope(id: uuid::Uuid) -> rustok_api::StorageScope {
+    rustok_api::StorageScope::try_from(id).expect("valid fixture scope")
+}
+
+#[allow(dead_code)]
+pub async fn insert<E: sea_orm::EntityTrait>(
+    db: &DatabaseConnection,
+    binding: uuid::Uuid,
+    row: E::Model,
+) -> Result<(), sea_orm::DbErr> {
+    let tx = rustok_api::bound_table::begin_storage_write(db).await?;
+    scope(binding).insert_on::<E>(&tx, [row]).await?;
+    tx.commit().await
 }

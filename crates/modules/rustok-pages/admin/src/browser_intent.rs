@@ -8,9 +8,6 @@ use fly::{RUNTIME_FALLBACK_LOCALES_FIELD, RUNTIME_LOCALE_FIELD, normalize_locale
 use fly_browser::{BrowserIntentEnvelope, FLY_BROWSER_PROTOCOL};
 use fly_ui::{CapabilityState, UiIntent};
 use rustok_page_builder::RuntimeContextExamplePolicy;
-use rustok_page_builder::dto::{
-    PageBuilderCapabilityRequest, PageBuilderCapabilityResponse, PublishPageBuilderResult,
-};
 use rustok_page_builder::runtime_context::{
     PageBuilderRuntimeExampleRequest, generate_page_builder_runtime_example,
 };
@@ -20,6 +17,9 @@ use rustok_page_builder_admin::{
     PageBuilderAdminFacadeError, SaveAttempt, SsrDraftOperationCommit, SsrDraftSessionError,
     SsrDraftSessionSnapshot, SsrDraftSessionStore, dispatch_browser_intent,
     validate_browser_capability_access,
+};
+use rustok_page_builder_ports::dto::{
+    PageBuilderCapabilityRequest, PageBuilderCapabilityResponse, PublishPageBuilderResult,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -1374,7 +1374,7 @@ mod tests {
     #[test]
     fn request_effects_extracts_only_consumer_requests() {
         let request = PageBuilderCapabilityRequest::Publish(
-            rustok_page_builder::dto::PublishPageBuilderInput {
+            rustok_page_builder_ports::dto::PublishPageBuilderInput {
                 page_id: "home".to_string(),
                 revision_id: "rev-1".to_string(),
                 project_data: json!({ "pages": [] }),
@@ -1412,7 +1412,7 @@ mod tests {
     fn save_request(revision_id: &str) -> ConsumerRequest {
         ConsumerRequest {
             request: PageBuilderCapabilityRequest::Publish(
-                rustok_page_builder::dto::PublishPageBuilderInput {
+                rustok_page_builder_ports::dto::PublishPageBuilderInput {
                     page_id: "home".to_string(),
                     revision_id: revision_id.to_string(),
                     project_data: json!({ "pages": [] }),
@@ -1529,7 +1529,7 @@ mod tests {
         // exists. A preview is a read: a reload would replace the document the caller just asked
         // for with a render of the state the server already held.
         let preview = PageBuilderCapabilityResponse::Preview(
-            rustok_page_builder::dto::PreviewPageBuilderResult {
+            rustok_page_builder_ports::dto::PreviewPageBuilderResult {
                 page_id: "home".to_string(),
                 html: "<p>preview</p>".to_string(),
                 runtime_scenario_id: None,
@@ -1542,7 +1542,7 @@ mod tests {
         assert!(!reloads_render(false, false, false, None, false));
         // The rule still reports every write and every mutation.
         let publish = PageBuilderCapabilityResponse::Publish(
-            rustok_page_builder::dto::PublishPageBuilderResult {
+            rustok_page_builder_ports::dto::PublishPageBuilderResult {
                 page_id: "home".to_string(),
                 revision_id: "rev-2".to_string(),
                 published: true,

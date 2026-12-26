@@ -7,7 +7,6 @@ use rustok_core::events::TransactionalEventBus;
 use rustok_web::{HttpError, HttpResult};
 use sea_orm::DatabaseConnection;
 use std::sync::Arc;
-use uuid::Uuid;
 
 use crate::ports::taxonomy::{
     BlogCategoryDeleteCleanupPort, BlogTaxonomyPort, NoopBlogCategoryDeleteCleanupPort,
@@ -139,7 +138,7 @@ impl BlogHttpRuntime {
 
 pub(super) async fn ensure_blog_module_enabled(
     runtime: &BlogHttpRuntime,
-    tenant_id: Uuid,
+    storage: rustok_api::StorageScope,
 ) -> HttpResult<()> {
     let unavailable = || {
         HttpError::new(
@@ -150,7 +149,7 @@ pub(super) async fn ensure_blog_module_enabled(
     };
     let policy = runtime.policy.as_ref().ok_or_else(unavailable)?;
     if !policy
-        .is_enabled(tenant_id, "blog")
+        .is_enabled(storage.for_adapter(), "blog")
         .await
         .map_err(|_| unavailable())?
     {

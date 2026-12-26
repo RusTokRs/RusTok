@@ -16,6 +16,15 @@
 - Expose typed triage transitions (`new -> read|handled|spam`).
 - Delegate optional email sending through `rustok-email-ports` after persisting a non-spam submission.
 
+## Persistence
+
+The router installs a table source once. Axum and GraphQL bind a fresh
+submission table for each operation. Intake, rate checks, inbox queries,
+conditional state changes and post-write reads use that table. A concurrent
+change returns a conflict. A foreign submission is indistinguishable from a
+missing one. Notification inherits the committed record's storage binding.
+See the [native service migration](../CRATE_API.md#native-service-migration).
+
 ## Integration
 
 - Integration with `rustok-page-builder` via standard `actionUrl` contract.

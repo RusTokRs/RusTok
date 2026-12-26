@@ -7,7 +7,6 @@ pub mod profile_translation;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProfileRecord {
-    pub tenant_id: Uuid,
     pub user_id: Uuid,
     pub handle: String,
     pub display_name: String,

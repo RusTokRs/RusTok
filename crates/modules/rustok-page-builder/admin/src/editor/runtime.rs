@@ -13,12 +13,12 @@ use fly_ui::{EditorCapability, EditorCapabilityEvaluation, UiIntent};
 use fly_web::{BrowserPeerWriteChannel, BrowserPeerWriteConflict};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use rustok_page_builder::dto::{
-    BuilderCapabilityKind, PageBuilderCapabilityRequest, PageBuilderCapabilityResponse,
-    PageBuilderPreviewRuntime, PreviewPageBuilderInput,
-};
 use rustok_page_builder::{
     RuntimeContextScenario, RuntimePublishGateEvaluation, RuntimePublishGatePolicy,
+};
+use rustok_page_builder_ports::dto::{
+    BuilderCapabilityKind, PageBuilderCapabilityRequest, PageBuilderCapabilityResponse,
+    PageBuilderPreviewRuntime, PreviewPageBuilderInput,
 };
 use serde_json::{Map, Value};
 use std::sync::Arc;
@@ -932,166 +932,188 @@ impl AdminEditorRuntime {
 mod tests {
     use super::*;
 
-    fn runtime() -> AdminEditorRuntime {
-        let controller = AdminCanvasController::new(
-            "home",
-            "rev-1",
-            serde_json::json!({
-                "pages": [{
-                    "id": "home",
-                    "component": { "id": "root", "type": "wrapper", "components": [] }
-                }]
-            }),
-        )
-        .expect("controller");
-        AdminEditorRuntime::new(controller, None, None, None, "facade missing", "Saved")
+    fn with_runtime(test: impl FnOnce(AdminEditorRuntime)) {
+        let owner = Owner::new();
+        owner.with(|| {
+            let controller = AdminCanvasController::new(
+                "home",
+                "rev-1",
+                serde_json::json!({
+                    "pages": [{
+                        "id": "home",
+                        "component": { "id": "root", "type": "wrapper", "components": [] }
+                    }]
+                }),
+            )
+            .expect("controller");
+            test(AdminEditorRuntime::new(
+                controller,
+                None,
+                None,
+                None,
+                "facade missing",
+                "Saved",
+            ));
+        });
     }
 
     #[test]
     fn no_op_undo_preserves_the_last_valid_preview() {
-        let runtime = runtime();
-        let hash = runtime
-            .controller
-            .get_untracked()
-            .editor()
-            .revision()
-            .project_hash;
-        let preview_attempt = PreviewAttempt::new(hash, 0, serde_json::json!({}), None);
-        runtime
-            .server_preview_html
-            .set(Some("<main>last good preview</main>".to_string()));
-        runtime.preview_request.set(Some(preview_attempt.clone()));
-        runtime.preview_in_progress.set(true);
-
-        runtime.dispatch(UiIntent::Undo);
-
-        assert_eq!(
-            runtime.server_preview_html.get_untracked().as_deref(),
-            Some("<main>last good preview</main>")
-        );
-        assert!(runtime.preview_in_progress.get_untracked());
-        assert_eq!(
-            runtime
-                .preview_request
+        with_runtime(|runtime| {
+            let hash = runtime
+                .controller
                 .get_untracked()
-                .as_ref()
-                .map(|attempt| attempt.id),
-            Some(preview_attempt.id)
-        );
+                .editor()
+                .revision()
+                .project_hash;
+            let preview_attempt = PreviewAttempt::new(hash, 0, serde_json::json!({}), None);
+            runtime
+                .server_preview_html
+                .set(Some("<main>last good preview</main>".to_string()));
+            runtime.preview_request.set(Some(preview_attempt.clone()));
+            runtime.preview_in_progress.set(true);
+
+            runtime.dispatch(UiIntent::Undo);
+
+            assert_eq!(
+                runtime.server_preview_html.get_untracked().as_deref(),
+                Some("<main>last good preview</main>")
+            );
+            assert!(runtime.preview_in_progress.get_untracked());
+            assert_eq!(
+                runtime
+                    .preview_request
+                    .get_untracked()
+                    .as_ref()
+                    .map(|attempt| attempt.id),
+                Some(preview_attempt.id)
+            );
+        });
     }
 
     #[test]
     fn save_request_preserves_preview_but_remains_write_fenced() {
-        let runtime = runtime();
-        let hash = runtime
-            .controller
-            .get_untracked()
-            .editor()
-            .revision()
-            .project_hash;
-        let preview_attempt = PreviewAttempt::new(hash, 0, serde_json::json!({}), None);
-        runtime
-            .server_preview_html
-            .set(Some("<main>last good preview</main>".to_string()));
-        runtime.preview_request.set(Some(preview_attempt.clone()));
-        runtime.preview_in_progress.set(true);
-
-        runtime.dispatch(UiIntent::RequestSave);
-
-        assert_eq!(
-            runtime.server_preview_html.get_untracked().as_deref(),
-            Some("<main>last good preview</main>")
-        );
-        assert!(runtime.preview_in_progress.get_untracked());
-        assert_eq!(
-            runtime
-                .preview_request
+        with_runtime(|runtime| {
+            let hash = runtime
+                .controller
                 .get_untracked()
-                .as_ref()
-                .map(|attempt| attempt.id),
-            Some(preview_attempt.id)
-        );
+                .editor()
+                .revision()
+                .project_hash;
+            let preview_attempt = PreviewAttempt::new(hash, 0, serde_json::json!({}), None);
+            runtime
+                .server_preview_html
+                .set(Some("<main>last good preview</main>".to_string()));
+            runtime.preview_request.set(Some(preview_attempt.clone()));
+            runtime.preview_in_progress.set(true);
+
+            runtime.dispatch(UiIntent::RequestSave);
+
+            assert_eq!(
+                runtime.server_preview_html.get_untracked().as_deref(),
+                Some("<main>last good preview</main>")
+            );
+            assert!(runtime.preview_in_progress.get_untracked());
+            assert_eq!(
+                runtime
+                    .preview_request
+                    .get_untracked()
+                    .as_ref()
+                    .map(|attempt| attempt.id),
+                Some(preview_attempt.id)
+            );
+        });
     }
 
     #[test]
     fn rejected_document_intent_preserves_the_last_valid_preview() {
-        let runtime = runtime();
-        let hash = runtime
-            .controller
-            .get_untracked()
-            .editor()
-            .revision()
-            .project_hash;
-        let preview_attempt = PreviewAttempt::new(hash, 0, serde_json::json!({}), None);
-        runtime
-            .server_preview_html
-            .set(Some("<main>last good preview</main>".to_string()));
-        runtime.preview_request.set(Some(preview_attempt.clone()));
-        runtime.preview_in_progress.set(true);
-
-        runtime.dispatch(UiIntent::execute(fly::EditorCommand::Remove {
-            component_id: "missing".to_string(),
-        }));
-
-        assert!(runtime.last_error.get_untracked().is_some());
-        assert_eq!(
-            runtime.server_preview_html.get_untracked().as_deref(),
-            Some("<main>last good preview</main>")
-        );
-        assert!(runtime.preview_in_progress.get_untracked());
-        assert_eq!(
-            runtime
-                .preview_request
+        with_runtime(|runtime| {
+            let hash = runtime
+                .controller
                 .get_untracked()
-                .as_ref()
-                .map(|attempt| attempt.id),
-            Some(preview_attempt.id)
-        );
+                .editor()
+                .revision()
+                .project_hash;
+            let preview_attempt = PreviewAttempt::new(hash, 0, serde_json::json!({}), None);
+            runtime
+                .server_preview_html
+                .set(Some("<main>last good preview</main>".to_string()));
+            runtime.preview_request.set(Some(preview_attempt.clone()));
+            runtime.preview_in_progress.set(true);
 
-        runtime.dispatch(UiIntent::execute(fly::EditorCommand::Patch {
-            component_id: "root".to_string(),
-            patch: fly::ComponentPatch {
-                attributes: serde_json::Map::from_iter([(
-                    "aria-label".to_string(),
-                    serde_json::json!("Updated root"),
-                )]),
-                ..fly::ComponentPatch::default()
-            },
-        }));
+            runtime.dispatch(UiIntent::execute(fly::EditorCommand::Remove {
+                component_id: "missing".to_string(),
+            }));
 
-        assert!(runtime.server_preview_html.get_untracked().is_none());
-        assert!(runtime.preview_request.get_untracked().is_none());
-        assert!(!runtime.preview_in_progress.get_untracked());
+            assert!(runtime.last_error.get_untracked().is_some());
+            assert_eq!(
+                runtime.server_preview_html.get_untracked().as_deref(),
+                Some("<main>last good preview</main>")
+            );
+            assert!(runtime.preview_in_progress.get_untracked());
+            assert_eq!(
+                runtime
+                    .preview_request
+                    .get_untracked()
+                    .as_ref()
+                    .map(|attempt| attempt.id),
+                Some(preview_attempt.id)
+            );
+
+            runtime.dispatch(UiIntent::execute(fly::EditorCommand::Patch {
+                component_id: "root".to_string(),
+                patch: fly::ComponentPatch {
+                    attributes: serde_json::Map::from_iter([(
+                        "aria-label".to_string(),
+                        serde_json::json!("Updated root"),
+                    )]),
+                    ..fly::ComponentPatch::default()
+                },
+            }));
+
+            assert!(runtime.server_preview_html.get_untracked().is_none());
+            assert!(runtime.preview_request.get_untracked().is_none());
+            assert!(!runtime.preview_in_progress.get_untracked());
+        });
     }
 
     #[test]
     fn publish_failure_without_attempt_is_reported_as_an_invariant_error() {
-        let runtime = runtime();
-        let error = runtime
-            .finish_failed_request(BuilderCapabilityKind::Publish, None)
-            .expect_err("a publish failure must be correlated to its save attempt");
-        assert!(error.contains("tracked save attempt"));
+        with_runtime(|runtime| {
+            let error = runtime
+                .finish_failed_request(BuilderCapabilityKind::Publish, None)
+                .expect_err("a publish failure must be correlated to its save attempt");
+            assert!(error.contains("tracked save attempt"));
+        });
     }
 
     #[test]
     fn publish_conflict_without_attempt_is_reported_as_an_invariant_error() {
-        let runtime = runtime();
-        let error = runtime
-            .finish_conflicted_request(BuilderCapabilityKind::Publish, None, "revision conflict")
-            .expect_err("a publish conflict must be correlated to its save attempt");
-        assert!(error.contains("tracked save attempt"));
+        with_runtime(|runtime| {
+            let error = runtime
+                .finish_conflicted_request(
+                    BuilderCapabilityKind::Publish,
+                    None,
+                    "revision conflict",
+                )
+                .expect_err("a publish conflict must be correlated to its save attempt");
+            assert!(error.contains("tracked save attempt"));
+        });
     }
 
     #[test]
     fn completion_transition_errors_are_reported_with_the_original_failure() {
-        let runtime = runtime();
-        runtime.report_completion_failure(
-            "publish failed",
-            Err("could not record save failure".to_string()),
-        );
-        assert_eq!(
-            runtime.last_error.get_untracked().as_deref(),
-            Some("publish failed; failed to update editor state: could not record save failure")
-        );
+        with_runtime(|runtime| {
+            runtime.report_completion_failure(
+                "publish failed",
+                Err("could not record save failure".to_string()),
+            );
+            assert_eq!(
+                runtime.last_error.get_untracked().as_deref(),
+                Some(
+                    "publish failed; failed to update editor state: could not record save failure"
+                )
+            );
+        });
     }
 }

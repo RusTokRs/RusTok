@@ -1,13 +1,13 @@
 use crate::model::{AdminCanvasController, AdminCanvasEffect, SaveAttempt};
 use fly::{ProjectHash, TraitSchemaRegistry, ValidationSeverity};
 use fly_ui::{EditorCapability, EditorCapabilityEvaluation, UiIntent};
-use rustok_page_builder::dto::{
-    PageBuilderCapabilityRequest, PageBuilderPreviewRuntime, PreviewPageBuilderInput,
-    PreviewPageBuilderResult,
-};
 use rustok_page_builder::evaluate_host_runtime_publish_gate;
 use rustok_page_builder::{
     RuntimeContextScenario, RuntimePublishGateEvaluation, RuntimePublishGatePolicy,
+};
+use rustok_page_builder_ports::dto::{
+    PageBuilderCapabilityRequest, PageBuilderPreviewRuntime, PreviewPageBuilderInput,
+    PreviewPageBuilderResult,
 };
 use serde_json::{Map, Value};
 use std::sync::Arc;

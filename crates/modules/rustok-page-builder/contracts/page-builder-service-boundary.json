@@ -24,7 +24,7 @@
   },
   "ports": {
     "persistence": {
-      "source": "service",
+      "source": "port_service",
       "trait": "PageBuilderProjectStore",
       "methods": [
         "load_project",

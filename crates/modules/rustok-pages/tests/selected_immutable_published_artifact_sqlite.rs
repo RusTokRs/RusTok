@@ -12,8 +12,8 @@ use rustok_channel_ports::{
 };
 use rustok_core::{MigrationSource, SecurityContext};
 use rustok_outbox::{OutboxTransport, SysEventsMigration, TransactionalEventBus};
-use rustok_page_builder::PageBuilderReviewedPublishRuntime;
 use rustok_page_builder::forum_workspace_slot::ForumWorkspaceSlot;
+use rustok_page_builder_ports::PageBuilderReviewedPublishRuntime;
 use rustok_pages::PagesModule;
 use rustok_pages::dto::{
     CreatePageInput, PageBodyInput, PageBodyRevisionInput, PageTranslationInput, PublishPageInput,

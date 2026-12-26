@@ -13,8 +13,8 @@ Operational command adapters for the Profiles module.
 ## Interactions
 
 The CLI host validates `--tenant-id` and supplies a resolved `CommandWorkspace`
-before backfill starts. Profiles uses the workspace ID for data isolation and
-the default locale for new profiles. Customer enrichment
+before backfill starts. The adapter binds storage once and uses the workspace
+default locale for new profiles. Existing report field names are preserved. Customer enrichment
 is an optional host-provided `CustomerReadPort`: a Content command uses the
 Auth name and workspace default locale without querying a nonexistent Customer
 schema. A selected provider's error fails the command; it is not treated as

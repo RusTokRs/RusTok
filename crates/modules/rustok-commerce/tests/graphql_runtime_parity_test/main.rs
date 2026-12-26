@@ -1675,61 +1675,23 @@ fn storefront_discovery_query(tenant_id: Uuid, cart_id: Uuid) -> String {
 }
 
 async fn seed_tenant_context(db: &DatabaseConnection, tenant_id: Uuid) {
-    db.execute_raw(Statement::from_sql_and_values(
-        DatabaseBackend::Sqlite,
-        "INSERT INTO tenants (id, name, slug, domain, settings, default_locale, is_active, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
-        vec![
-            tenant_id.into(),
-            "Parity Tenant".into(),
-            "parity-tenant".into(),
-            sea_orm::Value::String(None),
-            serde_json::json!({}).to_string().into(),
-            "en".into(),
-            true.into(),
-        ],
-    ))
-    .await
-    .unwrap();
+    rustok_test_host::insert_project(db, tenant_id, "Parity Tenant", "parity-tenant", "en", None)
+        .await
+        .unwrap();
 
     for (locale, name, native_name, is_default) in [
         ("en", "English", "English", true),
         ("de", "German", "Deutsch", false),
     ] {
-        db.execute_raw(Statement::from_sql_and_values(
-            DatabaseBackend::Sqlite,
-            "INSERT INTO tenant_locales (id, tenant_id, locale, name, native_name, is_default, is_enabled, fallback_locale, created_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)",
-            vec![
-                Uuid::new_v4().into(),
-                tenant_id.into(),
-                locale.into(),
-                name.into(),
-                native_name.into(),
-                is_default.into(),
-                true.into(),
-                sea_orm::Value::String(None),
-            ],
-        ))
-        .await
-        .unwrap();
+        rustok_test_host::insert_language(db, tenant_id, locale, name, native_name, is_default)
+            .await
+            .unwrap();
     }
 
     for module_slug in FIXTURE_MODULES {
-        db.execute_raw(Statement::from_sql_and_values(
-            DatabaseBackend::Sqlite,
-            "INSERT INTO tenant_modules (id, tenant_id, module_slug, enabled, settings, created_at, updated_at)
-             VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
-            vec![
-                Uuid::new_v4().into(),
-                tenant_id.into(),
-                module_slug.into(),
-                true.into(),
-                serde_json::json!({}).to_string().into(),
-            ],
-        ))
-        .await
-        .unwrap();
+        rustok_test_host::enable_module(db, tenant_id, module_slug, serde_json::json!({}))
+            .await
+            .unwrap();
     }
 }
 

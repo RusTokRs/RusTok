@@ -14,11 +14,11 @@ use crate::{BlogError, BlogPostStatus, BlogPublicError, PostResponse, PostServic
 
 /// Builds the internal public-read context after the host admits the request.
 pub fn published_post_read_context(
-    tenant_id: Uuid,
+    storage: rustok_api::StorageScope,
     locale: &str,
     request: Option<&RequestContext>,
 ) -> Result<PortContext, PortError> {
-    if request.is_some_and(|request| request.tenant_id != tenant_id) {
+    if request.is_some_and(|request| !request.matches_binding(storage.for_adapter())) {
         return Err(PortError::forbidden(
             "blog.published_post_tenant_mismatch",
             "Blog public read tenant scope does not match the request",
@@ -27,14 +27,14 @@ pub fn published_post_read_context(
     let correlation_id = request
         .map(|request| request.correlation_id.clone())
         .unwrap_or_else(|| Uuid::new_v4().to_string());
-    let mut context = PortContext::new(
-        tenant_id.to_string(),
-        PortActor::service("blog-storefront"),
-        locale,
-        correlation_id,
-    )
-    .with_claim(BLOG_PUBLISHED_POST_READ_CLAIM)
-    .with_deadline(Duration::from_secs(2));
+    let mut context = storage
+        .port_context(
+            PortActor::service("blog-storefront"),
+            locale,
+            correlation_id,
+        )
+        .with_claim(BLOG_PUBLISHED_POST_READ_CLAIM)
+        .with_deadline(Duration::from_secs(2));
     context.channel =
         request.and_then(|request| normalize_public_channel_slug(request.channel_slug.as_deref()));
     Ok(context)
@@ -47,11 +47,11 @@ impl BlogPublishedPostReadPort for PostService {
         context: PortContext,
         request: ReadBlogPublishedPost,
     ) -> Result<Option<BlogPublishedPost>, PortError> {
-        let (tenant_id, deadline) = published_post_read_scope(&context, &request)?;
+        let (storage, deadline) = published_post_read_scope(&context, &request)?;
         let post = tokio::time::timeout(
             deadline,
             self.get_post_by_slug_on_channel(
-                tenant_id,
+                storage,
                 SecurityContext::public_read(),
                 &context.locale,
                 &request.slug,
@@ -82,7 +82,6 @@ fn published_post(post: PostResponse) -> Result<BlogPublishedPost, PortError> {
             )
         })?;
     Ok(BlogPublishedPost {
-        tenant_id: post.tenant_id,
         id: post.id,
         author_id: post.author_id,
         slug: post.slug,

@@ -9,8 +9,6 @@ use uuid::Uuid;
 #[sea_orm(table_name = "blog_post_routes")]
 pub struct Model {
     #[sea_orm(primary_key, auto_increment = false)]
-    pub tenant_id: Uuid,
-    #[sea_orm(primary_key, auto_increment = false)]
     pub source_route: String,
     pub target_kind: String,
     pub target_id: Uuid,

@@ -17,25 +17,25 @@ impl PostService {
     #[instrument(skip(self, security, input))]
     pub async fn update_post(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         post_id: Uuid,
         security: SecurityContext,
         command_id: Uuid,
         input: UpdatePostInput,
     ) -> BlogResult<()> {
-        self.run_edit_command(tenant_id, post_id, security, command_id, input, false)
+        self.run_edit_command(storage, post_id, security, command_id, input, false)
             .await
             .map(|_| ())
     }
 
     async fn authorize_post_update(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         post_id: Uuid,
         security: &SecurityContext,
     ) -> BlogResult<blog_post::Model> {
         enforce_scope(security, Resource::BlogPosts, Action::Update)?;
-        let post = self.find_post(tenant_id, post_id).await?;
+        let post = self.find_post(storage, post_id).await?;
         enforce_owned_scope(
             security,
             Resource::BlogPosts,
@@ -50,7 +50,7 @@ impl PostService {
     async fn update_post_in_tx(
         &self,
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         post_id: Uuid,
         security: SecurityContext,
         input: UpdatePostInput,
@@ -59,9 +59,9 @@ impl PostService {
         enforce_scope(&security, Resource::BlogPosts, Action::Update)?;
         // Preserve the owner lock order: tag attachment writer before post.
         if input.tags.is_some() {
-            lock_tag_attachments_writer_in_tx(txn, tenant_id).await?;
+            lock_tag_attachments_writer_in_tx(txn, storage).await?;
         }
-        let post = Self::lock_post_in_tx(txn, tenant_id, post_id).await?;
+        let post = Self::lock_post_in_tx(txn, storage, post_id).await?;
         enforce_owned_scope(
             &security,
             Resource::BlogPosts,
@@ -222,7 +222,7 @@ impl PostService {
             && !has_relation_change
         {
             // Confirm the locked snapshot with the SQLite write fence as well.
-            Self::confirm_post_snapshot_in_tx(txn, tenant_id, &post).await?;
+            Self::confirm_post_snapshot_in_tx(txn, storage, &post).await?;
             return Ok(EditAcknowledgement {
                 revision: post.version,
                 schedule_changed: false,
@@ -237,14 +237,14 @@ impl PostService {
             validate_schedule_for_update(&scheduled_at, storage_to_status(&post.status)?, now)?;
 
         if let Some(ref slug) = normalized_slug {
-            self.ensure_slug_unique_in_tx(txn, tenant_id, slug, Some(post_id))
+            self.ensure_slug_unique_in_tx(txn, storage, slug, Some(post_id))
                 .await?;
         }
         if let Patch::Set(category_id) = category_id.as_ref() {
             CategoryCommandCore::ensure_exists_in_tx(
                 &*self.taxonomy_port,
                 txn,
-                tenant_id,
+                storage,
                 *category_id,
             )
             .await?;
@@ -260,7 +260,7 @@ impl PostService {
                 sea_orm::sea_query::Expr::value(next_version),
             )
             .filter(blog_post::Column::Id.eq(post_id))
-            .filter(blog_post::Column::TenantId.eq(tenant_id))
+            .filter(storage.predicate::<blog_post::Entity>())
             .filter(blog_post::Column::AuthorId.eq(post.author_id))
             .filter(blog_post::Column::Version.eq(version));
 
@@ -350,7 +350,7 @@ impl PostService {
             // canonical route; `CanonicalUrlChanged` drives SEO redirects.
             self.claim_post_route_in_tx(
                 txn,
-                tenant_id,
+                storage,
                 security.user_id,
                 post_id,
                 slug,
@@ -367,7 +367,7 @@ impl PostService {
             })?;
             self.upsert_translation_in_tx(
                 txn,
-                tenant_id,
+                storage,
                 post_id,
                 locale,
                 PostTranslationUpsertInput {
@@ -383,7 +383,7 @@ impl PostService {
         }
 
         if let Some(channel_slugs) = normalized_channels {
-            self.replace_channel_visibility_in_tx(txn, tenant_id, post_id, &channel_slugs)
+            self.replace_channel_visibility_in_tx(txn, storage, post_id, &channel_slugs)
                 .await?;
         }
         if let Some(tags) = tags {
@@ -393,7 +393,7 @@ impl PostService {
             sync_post_tags_in_tx(
                 &*self.taxonomy_port,
                 txn,
-                tenant_id,
+                storage,
                 post_id,
                 &tags,
                 locale,
@@ -428,7 +428,7 @@ impl PostService {
             None
         } {
             self.event_bus
-                .publish_in_tx(txn, tenant_id, security.user_id, event)
+                .publish_bound_in_tx(txn, storage, security.user_id, event)
                 .await
                 .map_err(BlogError::from)?;
         }
@@ -437,9 +437,9 @@ impl PostService {
         match scheduled_at {
             Patch::Set(scheduled) => {
                 self.event_bus
-                    .publish_in_tx(
+                    .publish_bound_in_tx(
                         txn,
-                        tenant_id,
+                        storage,
                         security.user_id,
                         DomainEvent::BlogPostScheduled {
                             post_id,
@@ -451,9 +451,9 @@ impl PostService {
             }
             Patch::Clear => {
                 self.event_bus
-                    .publish_in_tx(
+                    .publish_bound_in_tx(
                         txn,
-                        tenant_id,
+                        storage,
                         security.user_id,
                         DomainEvent::BlogPostScheduleCancelled { post_id },
                     )
@@ -472,12 +472,12 @@ impl PostService {
     #[instrument(skip(self, security))]
     pub async fn publish_post(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         post_id: Uuid,
         security: SecurityContext,
     ) -> BlogResult<()> {
         enforce_scope(&security, Resource::BlogPosts, Action::Publish)?;
-        let preflight = self.find_post(tenant_id, post_id).await?;
+        let preflight = self.find_post(storage, post_id).await?;
         enforce_owned_scope(
             &security,
             Resource::BlogPosts,
@@ -485,7 +485,7 @@ impl PostService {
             preflight.author_id,
         )?;
         let txn = self.db.begin().await.map_err(BlogError::from)?;
-        let post = Self::lock_post_in_tx(&txn, tenant_id, post_id).await?;
+        let post = Self::lock_post_in_tx(&txn, storage, post_id).await?;
         enforce_owned_scope(
             &security,
             Resource::BlogPosts,
@@ -494,7 +494,7 @@ impl PostService {
         )?;
         let current = storage_to_status(&post.status)?;
         if !lifecycle_command_should_apply(LifecycleCommand::Publish, current)? {
-            Self::confirm_post_snapshot_in_tx(&txn, tenant_id, &post).await?;
+            Self::confirm_post_snapshot_in_tx(&txn, storage, &post).await?;
             txn.commit().await.map_err(BlogError::from)?;
             return Ok(());
         }
@@ -502,7 +502,7 @@ impl PostService {
         let now = chrono::Utc::now();
         apply_status_transition_in_tx(
             &txn,
-            tenant_id,
+            storage,
             post_id,
             post.author_id,
             post.version,
@@ -516,9 +516,9 @@ impl PostService {
         .await?;
 
         self.event_bus
-            .publish_in_tx(
+            .publish_bound_in_tx(
                 &txn,
-                tenant_id,
+                storage,
                 security.user_id,
                 DomainEvent::BlogPostPublished {
                     post_id,
@@ -535,12 +535,12 @@ impl PostService {
     #[instrument(skip(self, security))]
     pub async fn unpublish_post(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         post_id: Uuid,
         security: SecurityContext,
     ) -> BlogResult<()> {
         enforce_scope(&security, Resource::BlogPosts, Action::Publish)?;
-        let preflight = self.find_post(tenant_id, post_id).await?;
+        let preflight = self.find_post(storage, post_id).await?;
         enforce_owned_scope(
             &security,
             Resource::BlogPosts,
@@ -548,7 +548,7 @@ impl PostService {
             preflight.author_id,
         )?;
         let txn = self.db.begin().await.map_err(BlogError::from)?;
-        let post = Self::lock_post_in_tx(&txn, tenant_id, post_id).await?;
+        let post = Self::lock_post_in_tx(&txn, storage, post_id).await?;
         enforce_owned_scope(
             &security,
             Resource::BlogPosts,
@@ -557,14 +557,14 @@ impl PostService {
         )?;
         let current = storage_to_status(&post.status)?;
         if !lifecycle_command_should_apply(LifecycleCommand::Unpublish, current)? {
-            Self::confirm_post_snapshot_in_tx(&txn, tenant_id, &post).await?;
+            Self::confirm_post_snapshot_in_tx(&txn, storage, &post).await?;
             txn.commit().await.map_err(BlogError::from)?;
             return Ok(());
         }
 
         apply_status_transition_in_tx(
             &txn,
-            tenant_id,
+            storage,
             post_id,
             post.author_id,
             post.version,
@@ -579,9 +579,9 @@ impl PostService {
         // Commit the unpublish event with the draft transition so Search
         // can withdraw the post. Rollback preserves its previous state.
         self.event_bus
-            .publish_in_tx(
+            .publish_bound_in_tx(
                 &txn,
-                tenant_id,
+                storage,
                 security.user_id,
                 DomainEvent::BlogPostUnpublished { post_id },
             )
@@ -595,7 +595,7 @@ impl PostService {
     #[instrument(skip(self, security))]
     pub async fn archive_post(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         post_id: Uuid,
         security: SecurityContext,
         reason: Option<String>,
@@ -609,7 +609,7 @@ impl PostService {
         }
 
         enforce_scope(&security, Resource::BlogPosts, Action::Publish)?;
-        let preflight = self.find_post(tenant_id, post_id).await?;
+        let preflight = self.find_post(storage, post_id).await?;
         enforce_owned_scope(
             &security,
             Resource::BlogPosts,
@@ -617,7 +617,7 @@ impl PostService {
             preflight.author_id,
         )?;
         let txn = self.db.begin().await.map_err(BlogError::from)?;
-        let post = Self::lock_post_in_tx(&txn, tenant_id, post_id).await?;
+        let post = Self::lock_post_in_tx(&txn, storage, post_id).await?;
         enforce_owned_scope(
             &security,
             Resource::BlogPosts,
@@ -626,7 +626,7 @@ impl PostService {
         )?;
         let current = storage_to_status(&post.status)?;
         if !lifecycle_command_should_apply(LifecycleCommand::Archive, current)? {
-            Self::confirm_post_snapshot_in_tx(&txn, tenant_id, &post).await?;
+            Self::confirm_post_snapshot_in_tx(&txn, storage, &post).await?;
             txn.commit().await.map_err(BlogError::from)?;
             return Ok(());
         }
@@ -634,7 +634,7 @@ impl PostService {
         let now = chrono::Utc::now();
         apply_status_transition_in_tx(
             &txn,
-            tenant_id,
+            storage,
             post_id,
             post.author_id,
             post.version,
@@ -647,9 +647,9 @@ impl PostService {
         .await?;
 
         self.event_bus
-            .publish_in_tx(
+            .publish_bound_in_tx(
                 &txn,
-                tenant_id,
+                storage,
                 security.user_id,
                 DomainEvent::BlogPostArchived {
                     post_id,
@@ -666,12 +666,12 @@ impl PostService {
     #[instrument(skip(self, security))]
     pub async fn restore_post(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         post_id: Uuid,
         security: SecurityContext,
     ) -> BlogResult<()> {
         enforce_scope(&security, Resource::BlogPosts, Action::Publish)?;
-        let preflight = self.find_post(tenant_id, post_id).await?;
+        let preflight = self.find_post(storage, post_id).await?;
         enforce_owned_scope(
             &security,
             Resource::BlogPosts,
@@ -679,7 +679,7 @@ impl PostService {
             preflight.author_id,
         )?;
         let txn = self.db.begin().await.map_err(BlogError::from)?;
-        let post = Self::lock_post_in_tx(&txn, tenant_id, post_id).await?;
+        let post = Self::lock_post_in_tx(&txn, storage, post_id).await?;
         enforce_owned_scope(
             &security,
             Resource::BlogPosts,
@@ -688,14 +688,14 @@ impl PostService {
         )?;
         let current = storage_to_status(&post.status)?;
         if !lifecycle_command_should_apply(LifecycleCommand::Restore, current)? {
-            Self::confirm_post_snapshot_in_tx(&txn, tenant_id, &post).await?;
+            Self::confirm_post_snapshot_in_tx(&txn, storage, &post).await?;
             txn.commit().await.map_err(BlogError::from)?;
             return Ok(());
         }
 
         apply_status_transition_in_tx(
             &txn,
-            tenant_id,
+            storage,
             post_id,
             post.author_id,
             post.version,
@@ -708,9 +708,9 @@ impl PostService {
         .await?;
 
         self.event_bus
-            .publish_in_tx(
+            .publish_bound_in_tx(
                 &txn,
-                tenant_id,
+                storage,
                 security.user_id,
                 DomainEvent::ReindexRequested {
                     target_type: "blog".to_string(),
@@ -727,12 +727,12 @@ impl PostService {
     #[instrument(skip(self, security))]
     pub async fn delete_post(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         post_id: Uuid,
         security: SecurityContext,
     ) -> BlogResult<()> {
         enforce_scope(&security, Resource::BlogPosts, Action::Delete)?;
-        let preflight = self.find_post(tenant_id, post_id).await?;
+        let preflight = self.find_post(storage, post_id).await?;
         enforce_owned_scope(
             &security,
             Resource::BlogPosts,
@@ -741,10 +741,10 @@ impl PostService {
         )?;
 
         let txn = self.db.begin().await.map_err(BlogError::from)?;
-        lock_tag_attachments_writer_in_tx(&txn, tenant_id).await?;
+        lock_tag_attachments_writer_in_tx(&txn, storage).await?;
         // Keep the established tag-attachment -> post -> child-row lock order.
         // The status and ownership checks now use the row read in this transaction.
-        let post = Self::lock_post_in_tx(&txn, tenant_id, post_id).await?;
+        let post = Self::lock_post_in_tx(&txn, storage, post_id).await?;
         enforce_owned_scope(
             &security,
             Resource::BlogPosts,
@@ -752,17 +752,17 @@ impl PostService {
             post.author_id,
         )?;
         if storage_to_status(&post.status)? == BlogPostStatus::Published {
-            Self::confirm_post_snapshot_in_tx(&txn, tenant_id, &post).await?;
+            Self::confirm_post_snapshot_in_tx(&txn, storage, &post).await?;
             return Err(BlogError::CannotDeletePublished);
         }
-        remove_post_tag_links_with_port_in_tx(Some(&*self.taxonomy_port), &txn, tenant_id, post_id)
+        remove_post_tag_links_with_port_in_tx(Some(&*self.taxonomy_port), &txn, storage, post_id)
             .await?;
         // The comment projection ledger of a deleted post is terminal state:
         // no post can ever be projected for it again (a later Comments event
         // for the post re-cleans and is dropped by the projection handler),
         // so leaving the rows behind would retain per-comment state forever.
         blog_comment_projection_delivery::Entity::delete_many()
-            .filter(blog_comment_projection_delivery::Column::TenantId.eq(tenant_id))
+            .filter(storage.predicate::<blog_comment_projection_delivery::Entity>())
             .filter(blog_comment_projection_delivery::Column::PostId.eq(post_id))
             .exec(&txn)
             .await
@@ -770,14 +770,14 @@ impl PostService {
         // Preview tokens are the deleted post's authorization; they must not survive
         // it in the same transaction (the FK cascade is the second, database-level
         // guarantee).
-        crate::services::preview_token::delete_post_preview_tokens_in_tx(&txn, tenant_id, post_id)
+        crate::services::preview_token::delete_post_preview_tokens_in_tx(&txn, storage, post_id)
             .await?;
         BlogPostRouteOwner::new(self.event_bus.clone())
-            .remove_post_routes_in_tx(&txn, tenant_id, security.user_id, post_id, &post.slug)
+            .remove_post_routes_in_tx(&txn, storage, security.user_id, post_id, &post.slug)
             .await?;
         let deleted = blog_post::Entity::delete_many()
             .filter(blog_post::Column::Id.eq(post_id))
-            .filter(blog_post::Column::TenantId.eq(tenant_id))
+            .filter(storage.predicate::<blog_post::Entity>())
             .filter(blog_post::Column::AuthorId.eq(post.author_id))
             .filter(blog_post::Column::Version.eq(post.version))
             .exec(&txn)
@@ -790,9 +790,9 @@ impl PostService {
         }
 
         self.event_bus
-            .publish_in_tx(
+            .publish_bound_in_tx(
                 &txn,
-                tenant_id,
+                storage,
                 security.user_id,
                 DomainEvent::BlogPostDeleted { post_id },
             )
@@ -800,9 +800,9 @@ impl PostService {
             .map_err(BlogError::from)?;
 
         self.event_bus
-            .publish_in_tx(
+            .publish_bound_in_tx(
                 &txn,
-                tenant_id,
+                storage,
                 security.user_id,
                 DomainEvent::TargetDeleted {
                     target_type: BLOG_POST_TARGET_TYPE.to_string(),

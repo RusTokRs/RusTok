@@ -15,7 +15,8 @@ pub(super) async fn load_public_author_summary(
 
     let mut summaries = reader
         .find_profile_summaries(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id)
+                .map_err(|_| Error::External("Invalid author binding".into()))?,
             &[author_id],
             Some(locale),
             None,
@@ -83,13 +84,13 @@ mod tests {
     impl ProfileSummaryReader for Reader {
         async fn find_profile_summaries(
             &self,
-            tenant_id: Uuid,
+            scope: rustok_api::StorageScope,
             user_ids: &[Uuid],
             requested_locale: Option<&str>,
             tenant_default_locale: Option<&str>,
             audience: ProfileSummaryAudience,
         ) -> ProfileSummaryReadResult<HashMap<Uuid, ProfileSummary>> {
-            assert_eq!(tenant_id, self.tenant_id);
+            assert!(scope.matches(self.tenant_id));
             assert_eq!(user_ids, &[self.author_id]);
             assert_eq!(requested_locale, Some("de"));
             assert_eq!(tenant_default_locale, None);

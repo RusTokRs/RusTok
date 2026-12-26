@@ -80,6 +80,15 @@ pub struct AuthUserBackfillReadRequest {
     pub limit: u64,
 }
 
+impl AuthUserBackfillReadRequest {
+    pub fn bound(scope: rustok_api::StorageScope, limit: u64) -> Self {
+        Self {
+            tenant_id: scope.for_adapter(),
+            limit,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AuthLifecycleMutationError {
     EmailAlreadyExists,

@@ -14,14 +14,11 @@ impl PostService {
     #[instrument(skip(self))]
     pub async fn list_public_visible_keyset(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         query: PublicPostsPageQuery,
         fallback_locale: Option<&str>,
         channel_slug: Option<&str>,
     ) -> BlogResult<PublicPostPage> {
-        if tenant_id.is_nil() {
-            return Err(BlogError::validation("Tenant ID must not be nil"));
-        }
         let locale = query
             .locale
             .clone()
@@ -32,7 +29,7 @@ impl PostService {
         let per_page = u64::from(query.per_page());
 
         if !self
-            .channel_is_public_visible(tenant_id, channel_slug)
+            .channel_is_public_visible(storage, channel_slug)
             .await?
         {
             return Ok(PublicPostPage {
@@ -41,13 +38,13 @@ impl PostService {
             });
         }
 
-        let mut select = published_listing(tenant_id);
+        let mut select = published_listing(storage);
 
         if let Some(ref tag) = query.tag {
             let Some(tag_id) = resolve_tag_id_for_posts(
                 &*self.taxonomy_port,
                 &self.db,
-                tenant_id,
+                storage,
                 tag,
                 &locale,
                 fallback_locale.as_deref(),
@@ -59,7 +56,7 @@ impl PostService {
                     next_cursor: None,
                 });
             };
-            select = apply_tag_filter(select, tenant_id, tag_id);
+            select = apply_tag_filter(select, storage, tag_id);
         }
         if let Some(author_id) = query.author_id {
             select = select.filter(blog_post::Column::AuthorId.eq(author_id));
@@ -71,7 +68,7 @@ impl PostService {
             select = select.filter(public_post_after_condition(&after));
         }
 
-        select = apply_public_post_channel_filter(select, tenant_id, channel_slug);
+        select = apply_public_post_channel_filter(select, storage, channel_slug);
         let mut posts = order_public_post_list(select)
             .limit(per_page + 1)
             .all(&self.db)
@@ -90,14 +87,7 @@ impl PostService {
         };
 
         let items = self
-            .summarize_posts(
-                tenant_id,
-                posts,
-                locale,
-                fallback_locale,
-                true,
-                channel_slug,
-            )
+            .summarize_posts(storage, posts, locale, fallback_locale, true, channel_slug)
             .await?;
         Ok(PublicPostPage { items, next_cursor })
     }
@@ -107,26 +97,23 @@ impl PostService {
     /// original publication timestamp and ID. No archive cursor is involved.
     pub async fn public_editorial_feed(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         locale: &str,
         fallback_locale: Option<&str>,
         channel_slug: Option<&str>,
         featured_selection: crate::PublicFeaturedSelection<'_>,
         latest_selection: crate::PublicLatestSelection<'_>,
     ) -> BlogResult<crate::PublicEditorialFeed> {
-        if tenant_id.is_nil() {
-            return Err(BlogError::validation("Tenant ID must not be nil"));
-        }
         let locale = normalize_locale(locale)?;
         let fallback_locale = fallback_locale.map(normalize_locale).transpose()?;
         if !self
-            .channel_is_public_visible(tenant_id, channel_slug)
+            .channel_is_public_visible(storage, channel_slug)
             .await?
         {
             return Ok(crate::PublicEditorialFeed::default());
         }
         let base =
-            apply_public_post_channel_filter(published_listing(tenant_id), tenant_id, channel_slug);
+            apply_public_post_channel_filter(published_listing(storage), storage, channel_slug);
         use crate::PublicFeaturedSelection;
         let feature_query = match featured_selection {
             PublicFeaturedSelection::Omit => None,
@@ -144,7 +131,7 @@ impl PostService {
         let featured = if let Some(select) = feature_query {
             let rows = select.limit(1).all(&self.db).await?;
             self.summarize_posts(
-                tenant_id,
+                storage,
                 rows,
                 locale.clone(),
                 fallback_locale.clone(),
@@ -171,13 +158,13 @@ impl PostService {
                 Some(tag) => resolve_tag_id_for_posts(
                     &*self.taxonomy_port,
                     &self.db,
-                    tenant_id,
+                    storage,
                     tag,
                     &locale,
                     fallback_locale.as_deref(),
                 )
                 .await?
-                .map(|tag_id| apply_tag_filter(select, tenant_id, tag_id)),
+                .map(|tag_id| apply_tag_filter(select, storage, tag_id)),
                 None => Some(select),
             };
         }
@@ -190,7 +177,7 @@ impl PostService {
                 .limit(limit)
                 .all(&self.db)
                 .await?;
-            self.summarize_posts(tenant_id, rows, locale, fallback_locale, true, channel_slug)
+            self.summarize_posts(storage, rows, locale, fallback_locale, true, channel_slug)
                 .await?
         } else {
             Vec::new()
@@ -204,23 +191,20 @@ impl PostService {
     /// descendants' posts, or articles from another channel.
     pub async fn filter_public_directory_by_articles(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         channel_slug: Option<&str>,
         mut categories: Vec<crate::BlogCategoryDirectoryEntry>,
     ) -> BlogResult<Vec<crate::BlogCategoryDirectoryEntry>> {
-        if tenant_id.is_nil() {
-            return Err(BlogError::validation("Tenant ID must not be nil"));
-        }
         if categories.is_empty()
             || !self
-                .channel_is_public_visible(tenant_id, channel_slug)
+                .channel_is_public_visible(storage, channel_slug)
                 .await?
         {
             return Ok(Vec::new());
         }
 
         let populated =
-            apply_public_post_channel_filter(published_listing(tenant_id), tenant_id, channel_slug)
+            apply_public_post_channel_filter(published_listing(storage), storage, channel_slug)
                 .filter(
                     blog_post::Column::CategoryId.is_in(categories.iter().map(|entry| entry.id)),
                 )
@@ -240,15 +224,12 @@ impl PostService {
     /// from the tenant-wide usage projection (which can include drafts).
     pub async fn public_tag_directory(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         locale: &str,
         fallback_locale: Option<&str>,
         channel_slug: Option<&str>,
     ) -> BlogResult<Vec<crate::BlogTagDirectoryEntry>> {
         const DIRECTORY_LIMIT: u64 = 12;
-        if tenant_id.is_nil() {
-            return Err(BlogError::validation("Tenant ID must not be nil"));
-        }
         enforce_scope(
             &SecurityContext::public_read(),
             Resource::Tags,
@@ -260,19 +241,19 @@ impl PostService {
             return Err(BlogError::TaxonomyUnavailable);
         }
         if !self
-            .channel_is_public_visible(tenant_id, channel_slug)
+            .channel_is_public_visible(storage, channel_slug)
             .await?
         {
             return Ok(Vec::new());
         }
 
         let public_posts =
-            apply_public_post_channel_filter(published_listing(tenant_id), tenant_id, channel_slug)
+            apply_public_post_channel_filter(published_listing(storage), storage, channel_slug)
                 .select_only()
                 .column(blog_post::Column::Id)
                 .into_query();
-        let ids = blog_post_tag::Entity::find()
-            .filter(blog_post_tag::Column::TenantId.eq(tenant_id))
+        let ids = storage
+            .rows::<blog_post_tag::Entity>()
             .filter(blog_post_tag::Column::PostId.in_subquery(public_posts))
             .select_only()
             .column(blog_post_tag::Column::TagId)
@@ -291,7 +272,7 @@ impl PostService {
             .taxonomy_port
             .load_tags_by_ids(
                 (&self.db).into(),
-                tenant_id,
+                storage,
                 &ids,
                 &locale,
                 fallback_locale.as_deref(),
@@ -320,39 +301,29 @@ impl PostService {
     /// The newest 25 public posts for RSS, independent of pin state and archive cursors.
     pub async fn list_public_feed_posts(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         locale: &str,
         fallback_locale: Option<&str>,
         channel_slug: Option<&str>,
     ) -> BlogResult<Vec<PostSummary>> {
         const RSS_WINDOW: u64 = 25;
-        if tenant_id.is_nil() {
-            return Err(BlogError::validation("Tenant ID must not be nil"));
-        }
         let locale = normalize_locale(locale)?;
         let fallback_locale = fallback_locale.map(normalize_locale).transpose()?;
         if !self
-            .channel_is_public_visible(tenant_id, channel_slug)
+            .channel_is_public_visible(storage, channel_slug)
             .await?
         {
             return Ok(Vec::new());
         }
         let select =
-            apply_public_post_channel_filter(published_listing(tenant_id), tenant_id, channel_slug);
+            apply_public_post_channel_filter(published_listing(storage), storage, channel_slug);
         let posts = order_published_post_scan(select)
             .limit(RSS_WINDOW)
             .all(&self.db)
             .await
             .map_err(BlogError::from)?;
-        self.summarize_posts(
-            tenant_id,
-            posts,
-            locale,
-            fallback_locale,
-            true,
-            channel_slug,
-        )
-        .await
+        self.summarize_posts(storage, posts, locale, fallback_locale, true, channel_slug)
+            .await
     }
 
     /// Newest public posts for a tenant-wide audience. Channel-targeted posts
@@ -360,14 +331,14 @@ impl PostService {
     /// storefront list, a digest ignores the mutable pin order.
     pub(crate) async fn latest_global_public_posts(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         locale: Option<&str>,
         since: Option<chrono::DateTime<chrono::Utc>>,
         limit: usize,
     ) -> BlogResult<Vec<PostSummary>> {
         let locale = normalize_locale(locale.unwrap_or(PLATFORM_FALLBACK_LOCALE))?;
         let mut select =
-            apply_public_post_channel_filter(published_listing(tenant_id), tenant_id, None);
+            apply_public_post_channel_filter(published_listing(storage), storage, None);
         if let Some(since) = since {
             select = select.filter(blog_post::Column::PublishedAt.gt(since.fixed_offset()));
         }
@@ -377,20 +348,20 @@ impl PostService {
             .all(&self.db)
             .await
             .map_err(BlogError::from)?;
-        self.summarize_posts(tenant_id, posts, locale, None, true, None)
+        self.summarize_posts(storage, posts, locale, None, true, None)
             .await
     }
 }
 
 /// Shared candidate set for reader-facing lists. Exclude untranslated rows
 /// before applying limits so they do not consume a public result slot.
-pub(super) fn published_listing(tenant_id: Uuid) -> Select<blog_post::Entity> {
+pub(super) fn published_listing(storage: rustok_api::StorageScope) -> Select<blog_post::Entity> {
     let translated_post_ids = Query::select()
         .column(blog_post_translation::Column::PostId)
         .from(blog_post_translation::Entity)
         .to_owned();
-    blog_post::Entity::find()
-        .filter(blog_post::Column::TenantId.eq(tenant_id))
+    storage
+        .rows::<blog_post::Entity>()
         .filter(blog_post::Column::Status.eq(status_to_storage(BlogPostStatus::Published)))
         .filter(blog_post::Column::PublishedAt.is_not_null())
         .filter(blog_post::Column::Id.in_subquery(translated_post_ids))

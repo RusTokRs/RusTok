@@ -3,7 +3,7 @@ use std::{future::Future, sync::Arc, time::Duration};
 
 use async_graphql::{Context, FieldError, Object, Result};
 use rustok_api::{
-    AuthContext, Patch, PortActor, PortContext, PortError, PortErrorKind, TenantContext,
+    AuthContext, Patch, PortActor, PortError, PortErrorKind, StorageScope,
     graphql::{GraphQLError, require_module_enabled},
 };
 use rustok_core::{ModuleRuntimeExtensions, events::TransactionalEventBus};
@@ -35,12 +35,13 @@ impl ProfilesMutation {
         let event_bus = ctx.data::<TransactionalEventBus>()?;
         let mutations = ProfileMutationService::new(db, event_bus)
             .with_taxonomy_runtime(ctx.data_opt::<ProfileTaxonomyRuntime>().cloned());
-        let tenant = ctx.data::<TenantContext>()?;
+        let (scope, default_locale) = StorageScope::graphql(ctx, None)?;
 
         validate_profile_media_references(
             ctx,
             &auth,
-            tenant.id,
+            scope,
+            default_locale,
             input.avatar_media_id,
             input.banner_media_id,
         )
@@ -48,16 +49,16 @@ impl ProfilesMutation {
 
         let profile = observe_profile_write(
             ProfileOperation::Upsert,
-            tenant.id,
+            scope,
             auth.user_id,
             mutations.upsert_profile_with_event(
-                self_service_mutation_context(tenant, auth.user_id),
+                self_service_mutation_context(scope, default_locale, auth.user_id),
                 input.into(),
             ),
         )
         .await?;
 
-        Ok(profile.into())
+        Ok(GqlProfile::bound(profile, scope))
     }
 
     async fn update_my_profile_handle(
@@ -71,20 +72,20 @@ impl ProfilesMutation {
         let event_bus = ctx.data::<TransactionalEventBus>()?;
         let mutations = ProfileMutationService::new(db, event_bus)
             .with_taxonomy_runtime(ctx.data_opt::<ProfileTaxonomyRuntime>().cloned());
-        let tenant = ctx.data::<TenantContext>()?;
+        let (scope, default_locale) = StorageScope::graphql(ctx, None)?;
 
         let profile = observe_profile_write(
             ProfileOperation::UpdateHandle,
-            tenant.id,
+            scope,
             auth.user_id,
             mutations.update_profile_handle_with_event(
-                self_service_mutation_context(tenant, auth.user_id),
+                self_service_mutation_context(scope, default_locale, auth.user_id),
                 &handle,
             ),
         )
         .await?;
 
-        Ok(profile.into())
+        Ok(GqlProfile::bound(profile, scope))
     }
 
     async fn update_my_profile_content(
@@ -98,21 +99,21 @@ impl ProfilesMutation {
         let event_bus = ctx.data::<TransactionalEventBus>()?;
         let mutations = ProfileMutationService::new(db, event_bus)
             .with_taxonomy_runtime(ctx.data_opt::<ProfileTaxonomyRuntime>().cloned());
-        let tenant = ctx.data::<TenantContext>()?;
+        let (scope, default_locale) = StorageScope::graphql(ctx, None)?;
 
         let profile = observe_profile_write(
             ProfileOperation::UpdateContent,
-            tenant.id,
+            scope,
             auth.user_id,
             mutations.update_profile_content_with_event(
-                self_service_mutation_context(tenant, auth.user_id),
+                self_service_mutation_context(scope, default_locale, auth.user_id),
                 &input.display_name,
                 input.bio.as_deref(),
             ),
         )
         .await?;
 
-        Ok(profile.into())
+        Ok(GqlProfile::bound(profile, scope))
     }
 
     async fn update_my_profile_locale(
@@ -126,20 +127,20 @@ impl ProfilesMutation {
         let event_bus = ctx.data::<TransactionalEventBus>()?;
         let mutations = ProfileMutationService::new(db, event_bus)
             .with_taxonomy_runtime(ctx.data_opt::<ProfileTaxonomyRuntime>().cloned());
-        let tenant = ctx.data::<TenantContext>()?;
+        let (scope, default_locale) = StorageScope::graphql(ctx, None)?;
 
         let profile = observe_profile_write(
             ProfileOperation::UpdateLocale,
-            tenant.id,
+            scope,
             auth.user_id,
             mutations.update_profile_locale_with_event(
-                self_service_mutation_context(tenant, auth.user_id),
+                self_service_mutation_context(scope, default_locale, auth.user_id),
                 preferred_locale.as_deref(),
             ),
         )
         .await?;
 
-        Ok(profile.into())
+        Ok(GqlProfile::bound(profile, scope))
     }
 
     async fn update_my_profile_visibility(
@@ -153,20 +154,20 @@ impl ProfilesMutation {
         let event_bus = ctx.data::<TransactionalEventBus>()?;
         let mutations = ProfileMutationService::new(db, event_bus)
             .with_taxonomy_runtime(ctx.data_opt::<ProfileTaxonomyRuntime>().cloned());
-        let tenant = ctx.data::<TenantContext>()?;
+        let (scope, default_locale) = StorageScope::graphql(ctx, None)?;
 
         let profile = observe_profile_write(
             ProfileOperation::UpdateVisibility,
-            tenant.id,
+            scope,
             auth.user_id,
             mutations.update_profile_visibility_with_event(
-                self_service_mutation_context(tenant, auth.user_id),
+                self_service_mutation_context(scope, default_locale, auth.user_id),
                 visibility.into(),
             ),
         )
         .await?;
 
-        Ok(profile.into())
+        Ok(GqlProfile::bound(profile, scope))
     }
 
     async fn update_my_profile_media(
@@ -180,7 +181,7 @@ impl ProfilesMutation {
         let event_bus = ctx.data::<TransactionalEventBus>()?;
         let mutations = ProfileMutationService::new(db, event_bus)
             .with_taxonomy_runtime(ctx.data_opt::<ProfileTaxonomyRuntime>().cloned());
-        let tenant = ctx.data::<TenantContext>()?;
+        let (scope, default_locale) = StorageScope::graphql(ctx, None)?;
 
         let (avatar_media_id, banner_media_id) = input.into_patches();
         let asset_to_validate = |patch: &Patch<Uuid>| match patch {
@@ -190,7 +191,8 @@ impl ProfilesMutation {
         validate_profile_media_references(
             ctx,
             &auth,
-            tenant.id,
+            scope,
+            default_locale,
             asset_to_validate(&avatar_media_id),
             asset_to_validate(&banner_media_id),
         )
@@ -198,42 +200,43 @@ impl ProfilesMutation {
 
         let profile = observe_profile_write(
             ProfileOperation::UpdateMedia,
-            tenant.id,
+            scope,
             auth.user_id,
             mutations.update_profile_media_with_event(
-                self_service_mutation_context(tenant, auth.user_id),
+                self_service_mutation_context(scope, default_locale, auth.user_id),
                 avatar_media_id,
                 banner_media_id,
             ),
         )
         .await?;
 
-        Ok(profile.into())
+        Ok(GqlProfile::bound(profile, scope))
     }
 }
 
 fn self_service_mutation_context<'a>(
-    tenant: &'a TenantContext,
+    scope: StorageScope,
+    default_locale: &'a str,
     user_id: Uuid,
 ) -> ProfileMutationContext<'a> {
     ProfileMutationContext {
-        tenant_id: tenant.id,
+        scope,
         actor_id: user_id,
         user_id,
-        tenant_default_locale: Some(tenant.default_locale.as_str()),
+        default_locale: Some(default_locale),
     }
 }
 
 async fn observe_profile_write<F>(
     operation: ProfileOperation,
-    tenant_id: Uuid,
+    scope: StorageScope,
     user_id: Uuid,
     future: F,
 ) -> Result<ProfileRecord>
 where
     F: Future<Output = ProfileResult<ProfileRecord>>,
 {
-    let timer = ProfileOperationTimer::start(operation, tenant_id, user_id);
+    let timer = ProfileOperationTimer::start(operation, scope, user_id);
     let result = future.await;
     timer.finish_profile_result(&result);
     result.map_err(map_profile_error)
@@ -242,7 +245,8 @@ where
 async fn validate_profile_media_references(
     ctx: &Context<'_>,
     auth: &AuthContext,
-    tenant_id: Uuid,
+    scope: StorageScope,
+    default_locale: &str,
     avatar_media_id: Option<Uuid>,
     banner_media_id: Option<Uuid>,
 ) -> Result<()> {
@@ -257,14 +261,13 @@ async fn validate_profile_media_references(
         .ok_or_else(|| {
             <FieldError as GraphQLError>::internal_error("Profile media could not be verified")
         })?;
-    let tenant = ctx.data::<TenantContext>()?;
-    let context = PortContext::new(
-        tenant_id.to_string(),
-        PortActor::user(auth.user_id.to_string()),
-        tenant.default_locale.as_str(),
-        format!("profile-media-validation-{}", Uuid::new_v4()),
-    )
-    .with_deadline(Duration::from_secs(2));
+    let context = scope
+        .port_context(
+            PortActor::user(auth.user_id.to_string()),
+            default_locale,
+            format!("profile-media-validation-{}", Uuid::new_v4()),
+        )
+        .with_deadline(Duration::from_secs(2));
 
     for (slot, media_id) in [
         (ProfileMediaSlot::Avatar, avatar_media_id),
@@ -283,7 +286,7 @@ async fn validate_profile_media_references(
                 "Profile media could not be verified",
             ));
         }
-        validate_profile_media_asset(tenant_id, auth.user_id, slot, &asset)
+        validate_profile_media_asset(scope, auth.user_id, slot, &asset)
             .map_err(map_profile_error)?;
     }
 
@@ -310,12 +313,6 @@ fn require_human_user(ctx: &Context<'_>) -> Result<AuthContext> {
     if auth.is_service_principal() {
         return Err(<FieldError as GraphQLError>::permission_denied(
             "Profile self-service mutations require human-user credentials",
-        ));
-    }
-    let tenant = ctx.data::<TenantContext>()?;
-    if auth.tenant_id != tenant.id {
-        return Err(<FieldError as GraphQLError>::permission_denied(
-            "Profile self-service mutations must use the current tenant",
         ));
     }
     Ok(auth)

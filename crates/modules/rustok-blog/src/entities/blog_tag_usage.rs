@@ -6,8 +6,6 @@ use uuid::Uuid;
 #[sea_orm(table_name = "blog_tag_usage")]
 pub struct Model {
     #[sea_orm(primary_key, auto_increment = false)]
-    pub tenant_id: Uuid,
-    #[sea_orm(primary_key, auto_increment = false)]
     pub tag_id: Uuid,
     pub canonical_key: String,
     pub use_count: i32,

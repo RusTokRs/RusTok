@@ -75,9 +75,9 @@ pub fn evaluate_page_builder_runtime_scenario_release(
 #[cfg(feature = "server")]
 mod server {
     use super::*;
-    use crate::service::{PageBuilderServiceError, PageBuilderServiceResult};
     use async_trait::async_trait;
     use rustok_api::PortContext;
+    use rustok_page_builder_ports::service::{PageBuilderServiceError, PageBuilderServiceResult};
 
     #[async_trait]
     pub trait PageBuilderScenarioBaselineStore: Send + Sync {

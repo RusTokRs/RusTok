@@ -465,15 +465,6 @@ async fn test_db() -> DatabaseConnection {
 
 async fn create_tables(db: &DatabaseConnection) {
     for sql in [
-        "CREATE TABLE tenant_modules (
-            allowed BOOLEAN NOT NULL DEFAULT TRUE, id TEXT PRIMARY KEY,
-            tenant_id TEXT NOT NULL,
-            module_slug TEXT NOT NULL,
-            enabled INTEGER NOT NULL,
-            settings TEXT NOT NULL,
-            created_at TEXT NOT NULL,
-            updated_at TEXT NOT NULL
-        )",
         "CREATE TABLE meta (
             id TEXT PRIMARY KEY,
             tenant_id TEXT NOT NULL,

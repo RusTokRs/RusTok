@@ -2,17 +2,16 @@
 
 use std::{sync::Arc, time::Duration};
 
+use crate::entities::form_submission::Column;
 use chrono::{Duration as ChronoDuration, Utc};
-use sea_orm::{
-    ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter,
-    QueryOrder, QuerySelect, TransactionTrait,
-};
+use rustok_api::bound_table::{BoundTable, InsertLimit, RowFilter};
+use sea_orm::ActiveValue::Set;
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 use tracing::{instrument, warn};
 use uuid::Uuid;
 
-use rustok_api::{PortActor, PortContext};
+use rustok_api::PortActor;
 use rustok_core::SecurityContext;
 use rustok_email_ports::{EmailDeliveryPort, EmailDeliveryRequest};
 
@@ -37,7 +36,7 @@ pub const MAX_FORM_FIELD_NAME_BYTES: usize = 64;
 /// Maximum string field value length.
 pub const MAX_FORM_FIELD_VALUE_BYTES: usize = 4096;
 
-/// Rate limit window per (tenant, form, identity).
+/// Rate limit window per form and client identity.
 pub const FORM_SUBMIT_RATE_WINDOW_MINUTES: i64 = 10;
 /// Maximum non-spam submissions per identity and window.
 pub const FORM_SUBMIT_RATE_LIMIT: u64 = 5;
@@ -52,20 +51,25 @@ pub struct FormsNotification {
 
 #[derive(Clone)]
 pub struct FormsService {
-    db: sea_orm::DatabaseConnection,
+    submissions: BoundTable<form_submission::Entity>,
     notify: Option<FormsNotification>,
 }
 
 impl FormsService {
-    pub fn new(db: sea_orm::DatabaseConnection, notify: Option<FormsNotification>) -> Self {
-        Self { db, notify }
+    pub fn new(
+        submissions: BoundTable<form_submission::Entity>,
+        notify: Option<FormsNotification>,
+    ) -> Self {
+        Self {
+            submissions,
+            notify,
+        }
     }
 
     /// Stores one submission after abuse controls; honeypot captures answer like success.
     #[instrument(skip(self, fields))]
     pub async fn submit(
         &self,
-        tenant_id: Uuid,
         form_id: &str,
         page_id: Option<Uuid>,
         locale: Option<&str>,
@@ -73,9 +77,6 @@ impl FormsService {
         identity: &str,
         user_agent: Option<String>,
     ) -> FormsResult<SubmitFormResponse> {
-        if tenant_id.is_nil() {
-            return Err(FormsError::validation("tenant_id must not be nil"));
-        }
         if page_id.is_some_and(|pid| pid.is_nil()) {
             return Err(FormsError::validation("page_id must not be nil"));
         }
@@ -95,32 +96,53 @@ impl FormsService {
         let state = if honeypot_filled {
             FormSubmissionState::Spam
         } else {
-            self.enforce_rate_limit(tenant_id, form_id, identity)
-                .await?;
             FormSubmissionState::New
         };
 
         let ip_hash = hash_identity(identity);
         let now = Utc::now();
         let id = Uuid::new_v4();
-        let locale = normalize_locale(locale);
-
-        let row = form_submission::ActiveModel {
-            id: Set(id),
-            tenant_id: Set(tenant_id),
-            form_id: Set(form_id.to_string()),
-            locale: Set(locale),
-            page_id: Set(page_id),
-            payload: Set(Value::Object(payload_fields)),
-            state: Set(state.as_str().to_string()),
-            ip_hash: Set(ip_hash),
-            user_agent: Set(user_agent),
-            created_at: Set(now.into()),
-            handled_at: Set(None),
-            handled_by: Set(None),
-        }
-        .insert(&self.db)
-        .await?;
+        let limit = (!honeypot_filled).then(|| {
+            let window_start: sea_orm::prelude::DateTimeWithTimeZone =
+                (now - ChronoDuration::minutes(FORM_SUBMIT_RATE_WINDOW_MINUTES)).into();
+            InsertLimit {
+                key: format!("{form_id}:{ip_hash}"),
+                maximum: FORM_SUBMIT_RATE_LIMIT,
+                filters: vec![
+                    RowFilter::Equal(Column::FormId, form_id.into()),
+                    RowFilter::Equal(Column::IpHash, ip_hash.clone().into()),
+                    RowFilter::NotEqual(Column::State, FormSubmissionState::Spam.as_str().into()),
+                    RowFilter::AtLeast(Column::CreatedAt, window_start.into()),
+                ],
+            }
+        });
+        let submission = form_submission::Model {
+            id,
+            form_id: form_id.to_owned(),
+            locale: normalize_locale(locale),
+            page_id,
+            payload: Value::Object(payload_fields),
+            state: state.as_str().to_owned(),
+            ip_hash,
+            user_agent,
+            created_at: now.into(),
+            handled_at: None,
+            handled_by: None,
+        };
+        let row = self
+            .submissions
+            .insert(submission, limit)
+            .await?
+            .ok_or_else(|| {
+                FormsError::Rich(Box::new(
+                    rustok_core::error::RichError::new(
+                        rustok_core::error::ErrorKind::RateLimited,
+                        "Too many form submissions, retry later",
+                    )
+                    .with_user_message("Too many submissions. Please retry later.")
+                    .with_error_code(FORM_SUBMIT_RATE_LIMITED),
+                ))
+            })?;
 
         if state != FormSubmissionState::Spam {
             self.notify_submission(&row).await;
@@ -132,53 +154,35 @@ impl FormsService {
     #[instrument(skip(self, security))]
     pub async fn list(
         &self,
-        tenant_id: Uuid,
         security: SecurityContext,
         filter: ListFormSubmissionsFilter,
     ) -> FormsResult<Vec<FormSubmissionResponse>> {
-        if tenant_id.is_nil() {
-            return Err(FormsError::validation("tenant_id must not be nil"));
-        }
         enforce_forms_read(&security)?;
-        let mut query =
-            form_submission::Entity::find().filter(form_submission::Column::TenantId.eq(tenant_id));
+        let mut filters = Vec::new();
         if let Some(form_id) = filter.form_id {
-            query = query.filter(form_submission::Column::FormId.eq(form_id));
+            filters.push(RowFilter::Equal(Column::FormId, form_id.into()));
         }
         if let Some(state) = filter.state {
-            query = query.filter(form_submission::Column::State.eq(state.as_str()));
+            filters.push(RowFilter::Equal(Column::State, state.as_str().into()));
         }
-        let bounded_per_page = filter.per_page.clamp(1, 100);
-        let bounded_page = filter.page.max(1);
-        let rows = query
-            .order_by_desc(form_submission::Column::CreatedAt)
-            .order_by_desc(form_submission::Column::Id)
-            .offset(
-                bounded_page
-                    .saturating_sub(1)
-                    .saturating_mul(bounded_per_page),
-            )
-            .limit(bounded_per_page)
-            .all(&self.db)
-            .await?;
-        Ok(rows
+        let per_page = filter.per_page.clamp(1, 100);
+        let offset = filter.page.saturating_sub(1).saturating_mul(per_page);
+        self.submissions
+            .page_descending(filters, Column::CreatedAt, offset, per_page)
+            .await?
             .into_iter()
             .map(submission_response_from_model)
-            .collect())
+            .collect()
     }
 
     /// Moves one submission through the triage state machine.
     #[instrument(skip(self, security))]
     pub async fn set_state(
         &self,
-        tenant_id: Uuid,
         security: SecurityContext,
         id: Uuid,
         state: FormSubmissionState,
     ) -> FormsResult<FormSubmissionResponse> {
-        if tenant_id.is_nil() {
-            return Err(FormsError::validation("tenant_id must not be nil"));
-        }
         if id.is_nil() {
             return Err(FormsError::validation("id must not be nil"));
         }
@@ -188,19 +192,15 @@ impl FormsService {
                 "authenticated user id must not be nil",
             ));
         }
-        let row = form_submission::Entity::find_by_id(id)
-            .filter(form_submission::Column::TenantId.eq(tenant_id))
-            .one(&self.db)
-            .await?
-            .ok_or_else(|| {
-                FormsError::Rich(Box::new(
-                    rustok_core::error::RichError::new(
-                        rustok_core::error::ErrorKind::NotFound,
-                        format!("Form submission `{id}` not found"),
-                    )
-                    .with_error_code(FORM_SUBMISSION_NOT_FOUND),
-                ))
-            })?;
+        let row = self.submissions.find(id).await?.ok_or_else(|| {
+            FormsError::Rich(Box::new(
+                rustok_core::error::RichError::new(
+                    rustok_core::error::ErrorKind::NotFound,
+                    format!("Form submission `{id}` not found"),
+                )
+                .with_error_code(FORM_SUBMISSION_NOT_FOUND),
+            ))
+        })?;
         let current = FormSubmissionState::parse(&row.state).ok_or_else(|| {
             FormsError::internal(format!("Invalid stored submission state: {}", row.state))
         })?;
@@ -226,13 +226,12 @@ impl FormsService {
                 .with_error_code(FORM_SUBMISSION_STATE_INVALID),
             )));
         }
-        self.apply_state_if_current(tenant_id, id, current, state, actor_id)
+        self.apply_state_if_current(id, current, state, actor_id)
             .await
     }
 
     async fn apply_state_if_current(
         &self,
-        tenant_id: Uuid,
         id: Uuid,
         current: FormSubmissionState,
         state: FormSubmissionState,
@@ -246,70 +245,20 @@ impl FormsService {
             changes.handled_at = Set(Some(Utc::now().into()));
             changes.handled_by = Set(Some(actor_id));
         }
-        let txn = self.db.begin().await?;
-        let result = form_submission::Entity::update_many()
-            .set(changes)
-            .filter(form_submission::Column::TenantId.eq(tenant_id))
-            .filter(form_submission::Column::Id.eq(id))
-            .filter(form_submission::Column::State.eq(current.as_str()))
-            .exec(&txn)
-            .await?;
-        if result.rows_affected != 1 {
-            txn.rollback().await?;
-            if result.rows_affected == 0 {
-                return Err(FormsError::Rich(Box::new(
+        let row = self
+            .submissions
+            .update_if(id, (Column::State, current.as_str().into()), changes)
+            .await?
+            .ok_or_else(|| {
+                FormsError::Rich(Box::new(
                     rustok_core::error::RichError::new(
                         rustok_core::error::ErrorKind::Conflict,
                         "Form submission state changed; reload and retry",
                     )
                     .with_error_code(FORM_SUBMISSION_STATE_INVALID),
-                )));
-            }
-            return Err(FormsError::internal(
-                "Form submission state change affected multiple rows",
-            ));
-        }
-
-        // Load the written state before another operator can change it.
-        let row = form_submission::Entity::find_by_id(id)
-            .filter(form_submission::Column::TenantId.eq(tenant_id))
-            .one(&txn)
-            .await?
-            .ok_or_else(|| FormsError::internal("Updated form submission is missing"))?;
-        txn.commit().await?;
-        Ok(submission_response_from_model(row))
-    }
-
-    async fn enforce_rate_limit(
-        &self,
-        tenant_id: Uuid,
-        form_id: &str,
-        identity: &str,
-    ) -> FormsResult<()> {
-        if tenant_id.is_nil() {
-            return Err(FormsError::validation("tenant_id must not be nil"));
-        }
-        let window_start: sea_orm::prelude::DateTimeWithTimeZone =
-            (Utc::now() - ChronoDuration::minutes(FORM_SUBMIT_RATE_WINDOW_MINUTES)).into();
-        let recent = form_submission::Entity::find()
-            .filter(form_submission::Column::TenantId.eq(tenant_id))
-            .filter(form_submission::Column::FormId.eq(form_id))
-            .filter(form_submission::Column::IpHash.eq(hash_identity(identity)))
-            .filter(form_submission::Column::State.ne(FormSubmissionState::Spam.as_str()))
-            .filter(form_submission::Column::CreatedAt.gte(window_start))
-            .count(&self.db)
-            .await?;
-        if recent >= FORM_SUBMIT_RATE_LIMIT {
-            return Err(FormsError::Rich(Box::new(
-                rustok_core::error::RichError::new(
-                    rustok_core::error::ErrorKind::RateLimited,
-                    "Too many form submissions, retry later",
-                )
-                .with_user_message("Too many submissions. Please retry later.")
-                .with_error_code(FORM_SUBMIT_RATE_LIMITED),
-            )));
-        }
-        Ok(())
+                ))
+            })?;
+        submission_response_from_model(row)
     }
 
     async fn notify_submission(&self, row: &form_submission::Model) {
@@ -318,14 +267,11 @@ impl FormsService {
         };
 
         let submission_id = row.id.to_string();
-        let context = PortContext::new(
-            row.tenant_id.to_string(),
-            PortActor::service("forms"),
-            row.locale.clone(),
-            submission_id.clone(),
-        )
-        .with_idempotency_key(format!("forms:submission:{submission_id}"))
-        .with_deadline(Duration::from_secs(3));
+        let context = self
+            .submissions
+            .port_context(PortActor::service("forms"), &row.locale, &submission_id)
+            .with_idempotency_key(format!("forms:submission:{submission_id}"))
+            .with_deadline(Duration::from_secs(3));
         let request = EmailDeliveryRequest {
             template_id: notify.template_id.clone(),
             locale: row.locale.clone(),
@@ -355,18 +301,21 @@ impl FormsService {
     }
 }
 
-fn submission_response_from_model(model: form_submission::Model) -> FormSubmissionResponse {
-    FormSubmissionResponse {
+fn submission_response_from_model(
+    model: form_submission::Model,
+) -> FormsResult<FormSubmissionResponse> {
+    Ok(FormSubmissionResponse {
         id: model.id,
         form_id: model.form_id,
         locale: model.locale,
         page_id: model.page_id,
         payload: model.payload,
-        state: FormSubmissionState::parse(&model.state).unwrap_or(FormSubmissionState::New),
+        state: FormSubmissionState::parse(&model.state)
+            .ok_or_else(|| FormsError::internal("Invalid stored submission state"))?,
         created_at: model.created_at.to_string(),
         handled_at: model.handled_at.map(|value| value.to_string()),
         handled_by: model.handled_by,
-    }
+    })
 }
 
 fn hash_identity(identity: &str) -> String {
@@ -497,38 +446,30 @@ mod tests {
         for migration in crate::migrations::migrations() {
             migration.up(&schema).await?;
         }
-        let tenant_id = Uuid::new_v4();
         let winner = Uuid::new_v4();
         let other = Uuid::new_v4();
-        let service = FormsService::new(db.clone(), None);
+        let service = FormsService::new(rustok_test_host::bound_table(&db, Uuid::new_v4())?, None);
         let id = service
-            .submit(
-                tenant_id,
-                "contact",
-                None,
-                None,
-                Map::new(),
-                "fixture",
-                None,
-            )
+            .submit("contact", None, None, Map::new(), "fixture", None)
             .await?
             .id;
-        let observed = form_submission::Entity::find_by_id(id)
-            .one(&db)
+        let observed = service
+            .submissions
+            .find(id)
             .await?
             .expect("submission was persisted");
         let current = FormSubmissionState::parse(&observed.state).expect("known state");
         assert_eq!(current, FormSubmissionState::New);
 
         let saved = service
-            .apply_state_if_current(tenant_id, id, current, FormSubmissionState::Handled, winner)
+            .apply_state_if_current(id, current, FormSubmissionState::Handled, winner)
             .await?;
         assert_eq!(saved.handled_by, Some(winner));
         assert!(saved.handled_at.is_some());
         // Both targets were allowed from New, but neither is allowed from Handled.
         for target in [FormSubmissionState::Spam, FormSubmissionState::Handled] {
             let refused = service
-                .apply_state_if_current(tenant_id, id, current, target, other)
+                .apply_state_if_current(id, current, target, other)
                 .await
                 .expect_err("an obsolete predecessor cannot commit");
             assert_eq!(
@@ -539,11 +480,12 @@ mod tests {
             assert_eq!(rich.status_code, 409);
         }
 
-        let stored = form_submission::Entity::find_by_id(id)
-            .one(&db)
+        let stored = service
+            .submissions
+            .find(id)
             .await?
             .expect("winning state was persisted");
-        let stored = submission_response_from_model(stored);
+        let stored = submission_response_from_model(stored)?;
         assert_eq!(stored.state, FormSubmissionState::Handled);
         assert_eq!(stored.handled_by, saved.handled_by);
         assert_eq!(stored.handled_at, saved.handled_at);

@@ -57,11 +57,11 @@ impl BlogCategoryDeleteCleanup {
     async fn cleanup_blog_membership_in_tx(
         &self,
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         taxonomy_category_id: Uuid,
     ) -> BlogResult<()> {
         self.taxonomy_port
-            .lock_category_hierarchy_writer_in_tx(txn, tenant_id)
+            .lock_category_hierarchy_writer_in_tx(txn, storage)
             .await?;
 
         if self.blog_category_id != taxonomy_category_id {
@@ -72,21 +72,21 @@ impl BlogCategoryDeleteCleanup {
         }
 
         let category = blog_category::Entity::find_by_id(self.blog_category_id)
-            .filter(blog_category::Column::TenantId.eq(tenant_id))
+            .filter(storage.predicate::<blog_category::Entity>())
             .lock_exclusive()
             .one(txn)
             .await?
             .ok_or_else(|| BlogError::category_not_found(self.blog_category_id))?;
 
         self.taxonomy_port
-            .delete_category_placement_and_compact_in_tx(txn, tenant_id, self.blog_category_id)
+            .delete_category_placement_and_compact_in_tx(txn, storage, self.blog_category_id)
             .await?;
 
-        detach_category_from_posts_in_tx(txn, tenant_id, self.blog_category_id).await?;
+        detach_category_from_posts_in_tx(txn, storage, self.blog_category_id).await?;
 
         let deleted = blog_category::Entity::delete_many()
             .filter(blog_category::Column::Id.eq(self.blog_category_id))
-            .filter(blog_category::Column::TenantId.eq(tenant_id))
+            .filter(storage.predicate::<blog_category::Entity>())
             .filter(blog_category::Column::Revision.eq(category.revision))
             .exec(txn)
             .await?;
@@ -97,9 +97,9 @@ impl BlogCategoryDeleteCleanup {
         }
 
         self.event_bus
-            .publish_in_tx(
+            .publish_bound_in_tx(
                 txn,
-                tenant_id,
+                storage,
                 self.actor_id,
                 DomainEvent::ReindexRequested {
                     target_type: "blog".to_string(),
@@ -118,20 +118,20 @@ impl BlogCategoryDeleteCleanupPort for BlogCategoryDeleteCleanup {
     async fn cleanup_in_tx(
         &self,
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         category_id: Uuid,
     ) -> Result<(), BlogError> {
-        self.cleanup_blog_membership_in_tx(txn, tenant_id, category_id)
+        self.cleanup_blog_membership_in_tx(txn, storage, category_id)
             .await?;
         self.capability_cleanup
-            .cleanup_in_tx(txn, tenant_id, category_id)
+            .cleanup_in_tx(txn, storage, category_id)
             .await
     }
 }
 
 async fn detach_category_from_posts_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: rustok_api::StorageScope,
     category_id: Uuid,
 ) -> BlogResult<()> {
     let now = Utc::now();
@@ -149,7 +149,7 @@ async fn detach_category_from_posts_in_tx(
             blog_post::Column::UpdatedAt,
             sea_orm::sea_query::Expr::value(now),
         )
-        .filter(blog_post::Column::TenantId.eq(tenant_id))
+        .filter(storage.predicate::<blog_post::Entity>())
         .filter(blog_post::Column::CategoryId.eq(category_id))
         .filter(blog_post::Column::Version.gt(0))
         .filter(blog_post::Column::Version.ne(i32::MAX))
@@ -170,7 +170,7 @@ async fn detach_category_from_posts_in_tx(
             blog_post::Column::UpdatedAt,
             sea_orm::sea_query::Expr::value(now),
         )
-        .filter(blog_post::Column::TenantId.eq(tenant_id))
+        .filter(storage.predicate::<blog_post::Entity>())
         .filter(blog_post::Column::CategoryId.eq(category_id))
         .filter(
             Condition::any()
@@ -180,8 +180,8 @@ async fn detach_category_from_posts_in_tx(
         .exec(txn)
         .await?;
 
-    let remaining = blog_post::Entity::find()
-        .filter(blog_post::Column::TenantId.eq(tenant_id))
+    let remaining = storage
+        .rows::<blog_post::Entity>()
         .filter(blog_post::Column::CategoryId.eq(category_id))
         .count(txn)
         .await?;

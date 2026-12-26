@@ -3,9 +3,9 @@
 use async_trait::async_trait;
 use rustok_api::{PortActor, PortContext};
 use rustok_page_builder::adapters::FlyAdapterBackedPageBuilderService;
-use rustok_page_builder::dto::{PageBuilderPreviewRuntime, PreviewPageBuilderInput};
-use rustok_page_builder::preview_port::PageBuilderPreviewRenderingPort;
-use rustok_page_builder::service::{
+use rustok_page_builder_ports::dto::{PageBuilderPreviewRuntime, PreviewPageBuilderInput};
+use rustok_page_builder_ports::preview_port::PageBuilderPreviewRenderingPort;
+use rustok_page_builder_ports::service::{
     PageBuilderCapabilityService, PageBuilderProjectSaveResult, PageBuilderProjectStore,
     PageBuilderServiceResult,
 };
@@ -133,7 +133,7 @@ async fn preview_rejects_blank_page_id_before_renderer() {
             .expect_err("blank page identity must fail");
         assert!(matches!(
             error,
-            rustok_page_builder::service::PageBuilderServiceError::Validation(message)
+            rustok_page_builder_ports::service::PageBuilderServiceError::Validation(message)
                 if message == "page_id must not be empty"
         ));
     }
@@ -190,7 +190,7 @@ async fn preview_rejects_oversized_runtime_before_renderer() {
 
 #[test]
 fn preview_runtime_byte_budget_counts_escaped_utf8_and_accepts_exact_limit() {
-    use rustok_page_builder::dto::MAX_PREVIEW_RUNTIME_CONTEXT_BYTES;
+    use rustok_page_builder_ports::dto::MAX_PREVIEW_RUNTIME_CONTEXT_BYTES;
 
     // {"payload":""} is 14 bytes; each escaped newline is two bytes.
     let payload = "\n".repeat((MAX_PREVIEW_RUNTIME_CONTEXT_BYTES - 14) / 2);
@@ -256,8 +256,8 @@ fn deep_object() -> Value {
 
 #[tokio::test]
 async fn publish_rejects_deep_project_and_preserves_identity_error_precedence() {
-    use rustok_page_builder::dto::PublishPageBuilderInput;
-    use rustok_page_builder::service::PageBuilderServiceError;
+    use rustok_page_builder_ports::dto::PublishPageBuilderInput;
+    use rustok_page_builder_ports::service::PageBuilderServiceError;
 
     let service = FlyAdapterBackedPageBuilderService::new(NoopStore, RecordingRenderer::default());
     for (page, revision, expected) in [
@@ -287,8 +287,8 @@ async fn publish_rejects_deep_project_and_preserves_identity_error_precedence() 
 
 #[tokio::test]
 async fn properties_rejects_missing_page_instead_of_acknowledging_unverified_values() {
-    use rustok_page_builder::dto::BuilderNodePropertiesInput;
-    use rustok_page_builder::service::PageBuilderServiceError;
+    use rustok_page_builder_ports::dto::BuilderNodePropertiesInput;
+    use rustok_page_builder_ports::service::PageBuilderServiceError;
 
     let service = FlyAdapterBackedPageBuilderService::new(NoopStore, RecordingRenderer::default());
     let error = service
@@ -312,8 +312,8 @@ async fn properties_rejects_missing_page_instead_of_acknowledging_unverified_val
 
 #[tokio::test]
 async fn properties_rejects_deep_payload() {
-    use rustok_page_builder::dto::BuilderNodePropertiesInput;
-    use rustok_page_builder::service::PageBuilderServiceError;
+    use rustok_page_builder_ports::dto::BuilderNodePropertiesInput;
+    use rustok_page_builder_ports::service::PageBuilderServiceError;
 
     let service = FlyAdapterBackedPageBuilderService::new(NoopStore, RecordingRenderer::default());
     let error = service
@@ -355,8 +355,8 @@ impl PageBuilderProjectStore for DeepProjectStore {
 
 #[tokio::test]
 async fn tree_and_properties_reject_deep_project_returned_by_store() {
-    use rustok_page_builder::dto::{BuilderNodePropertiesInput, BuilderTreeInput};
-    use rustok_page_builder::service::PageBuilderServiceError;
+    use rustok_page_builder_ports::dto::{BuilderNodePropertiesInput, BuilderTreeInput};
+    use rustok_page_builder_ports::service::PageBuilderServiceError;
 
     let service =
         FlyAdapterBackedPageBuilderService::new(DeepProjectStore, RecordingRenderer::default());
@@ -389,12 +389,12 @@ async fn tree_and_properties_reject_deep_project_returned_by_store() {
 
 #[tokio::test]
 async fn denied_requests_discard_deep_payloads_without_invoking_provider() {
-    use rustok_page_builder::dto::{PageBuilderCapabilityRequest, PublishPageBuilderInput};
     use rustok_page_builder::rollout::BuilderToggleProfile;
     use rustok_page_builder::service::{
         AuthorizedPageBuilderHandlers, CapabilityGuardedService, PageBuilderRequestAuth,
-        PageBuilderServiceError,
     };
+    use rustok_page_builder_ports::dto::{PageBuilderCapabilityRequest, PublishPageBuilderInput};
+    use rustok_page_builder_ports::service::PageBuilderServiceError;
 
     let renderer = RecordingRenderer::default();
     let calls = Arc::clone(&renderer.calls);

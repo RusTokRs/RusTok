@@ -10,7 +10,7 @@ use async_graphql::{ErrorExtensions, FieldError, Pos, Request, Response, ServerR
 use async_trait::async_trait;
 use axum::http::{HeaderMap, header};
 use rustok_api::{
-    Action, AuthContext, Permission, Resource, TenantContext, has_any_effective_permission,
+    Action, AuthContext, Permission, Resource, has_any_effective_permission,
 };
 use rustok_telemetry::metrics;
 
@@ -371,7 +371,7 @@ fn extract_client_ip(headers: Option<&HeaderMap>) -> Option<IpAddr> {
 }
 
 fn build_rate_limit_key(
-    tenant: &TenantContext,
+    storage: rustok_api::StorageScope,
     auth: Option<&AuthContext>,
     headers: Option<&HeaderMap>,
     surface: BlogGraphqlSurface,
@@ -391,7 +391,7 @@ fn build_rate_limit_key(
 
     format!(
         "tenant:{}:blog:graphql:{}:{}:{}",
-        tenant.id,
+        storage.for_adapter(),
         surface.operation(),
         surface.name(),
         actor
@@ -461,7 +461,8 @@ impl Extension for BlogGraphqlRateLimitPolicyExtension {
         let Some(surfaces) = policy.surfaces_for(operation_name) else {
             return next.run(ctx, operation_name).await;
         };
-        let Some(tenant) = ctx.data_opt::<TenantContext>() else {
+        let Some(storage) = rustok_api::StorageScope::graphql_extension(ctx)
+        else {
             return error_response(
                 FieldError::new("Blog rate limit tenant context is unavailable")
                     .extend_with(|_, ext| ext.set("code", "INTERNAL_SERVER_ERROR")),
@@ -477,7 +478,7 @@ impl Extension for BlogGraphqlRateLimitPolicyExtension {
                 continue;
             }
 
-            let key = build_rate_limit_key(tenant, auth, headers, *surface);
+            let key = build_rate_limit_key(storage, auth, headers, *surface);
             match limiter.0.check_rate_limit(&key).await {
                 Ok(()) => {}
                 Err(BlogGraphqlRateLimitError::Exceeded(exceeded)) => {
@@ -486,7 +487,7 @@ impl Extension for BlogGraphqlRateLimitPolicyExtension {
                     tracing::warn!(
                         operation_name = ?operation_name,
                         surface = surface.name(),
-                        tenant_id = %tenant.id,
+                        storage = ?storage,
                         retry_after = exceeded.retry_after,
                         "Rejected rate-limited Blog GraphQL operation"
                     );
@@ -510,7 +511,7 @@ impl Extension for BlogGraphqlRateLimitPolicyExtension {
                     tracing::error!(
                         operation_name = ?operation_name,
                         surface = surface.name(),
-                        tenant_id = %tenant.id,
+                        storage = ?storage,
                         %reason,
                         "Blog GraphQL rate limit backend unavailable"
                     );
@@ -535,18 +536,6 @@ mod tests {
     use super::*;
     use async_graphql::parser::parse_query;
     use uuid::Uuid;
-
-    fn tenant(id: Uuid) -> TenantContext {
-        TenantContext {
-            id,
-            name: "Tenant".to_string(),
-            slug: "tenant".to_string(),
-            domain: None,
-            settings: serde_json::json!({}),
-            default_locale: "en".to_string(),
-            is_active: true,
-        }
-    }
 
     fn auth(tenant_id: Uuid, permissions: Vec<Permission>) -> AuthContext {
         AuthContext {
@@ -705,10 +694,10 @@ mod tests {
     #[test]
     fn builds_tenant_scoped_user_and_trusted_ip_keys() {
         let tenant_id = Uuid::new_v4();
-        let tenant = tenant(tenant_id);
+        let storage = rustok_api::StorageScope::try_from(tenant_id).unwrap();
         let auth = auth(tenant_id, vec![Permission::BLOG_POSTS_CREATE]);
         let user_key =
-            build_rate_limit_key(&tenant, Some(&auth), None, BlogGraphqlSurface::CreatePost);
+            build_rate_limit_key(storage, Some(&auth), None, BlogGraphqlSurface::CreatePost);
         assert_eq!(
             user_key,
             format!(
@@ -719,7 +708,7 @@ mod tests {
 
         let mut headers = HeaderMap::new();
         headers.insert(TRUSTED_CLIENT_IP_HEADER, "203.0.113.7".parse().unwrap());
-        let ip_key = build_rate_limit_key(&tenant, None, Some(&headers), BlogGraphqlSurface::Posts);
+        let ip_key = build_rate_limit_key(storage, None, Some(&headers), BlogGraphqlSurface::Posts);
         assert_eq!(
             ip_key,
             format!("tenant:{tenant_id}:blog:graphql:read:posts:ip:203.0.113.7")
@@ -729,7 +718,7 @@ mod tests {
     #[test]
     fn service_principal_rate_limit_key_is_not_encoded_as_a_user() {
         let tenant_id = Uuid::new_v4();
-        let tenant = tenant(tenant_id);
+        let storage = rustok_api::StorageScope::try_from(tenant_id).unwrap();
         let client_id = Uuid::new_v4();
         let auth = AuthContext {
             user_id: client_id,
@@ -741,7 +730,7 @@ mod tests {
             grant_type: "client_credentials".to_string(),
         };
 
-        let key = build_rate_limit_key(&tenant, Some(&auth), None, BlogGraphqlSurface::Posts);
+        let key = build_rate_limit_key(storage, Some(&auth), None, BlogGraphqlSurface::Posts);
 
         assert_eq!(
             key,
@@ -752,12 +741,12 @@ mod tests {
     #[test]
     fn raw_forwarded_headers_do_not_define_the_actor_key() {
         let tenant_id = Uuid::new_v4();
-        let tenant = tenant(tenant_id);
+        let storage = rustok_api::StorageScope::try_from(tenant_id).unwrap();
         let mut headers = HeaderMap::new();
         headers.insert("x-forwarded-for", "203.0.113.99".parse().unwrap());
 
         assert_eq!(
-            build_rate_limit_key(&tenant, None, Some(&headers), BlogGraphqlSurface::Posts,),
+            build_rate_limit_key(storage, None, Some(&headers), BlogGraphqlSurface::Posts,),
             format!("tenant:{tenant_id}:blog:graphql:read:posts:anonymous")
         );
     }

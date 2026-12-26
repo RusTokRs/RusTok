@@ -59,19 +59,22 @@ impl EventHandler for BlogTargetDeletionRouteHandler {
             return Ok(());
         }
 
+        let storage = envelope
+            .storage_scope()
+            .map_err(|_| CoreError::Internal("Invalid event binding".into()))?;
         let txn = self.db.begin().await?;
         let owner = BlogPostRouteOwner::new(self.event_bus.clone());
         // The delivery removes the routes and reports them through `UrlAliasPurged`,
         // so SEO drops its redirect instead of keeping a route that resolves nowhere.
         let removed = owner
-            .remove_target_routes_in_tx(&txn, envelope.tenant_id, None, *target_id)
+            .remove_target_routes_in_tx(&txn, storage, None, *target_id)
             .await
             .map_err(handler_error)?;
         txn.commit().await?;
 
         if removed > 0 {
             tracing::info!(
-                tenant_id = %envelope.tenant_id,
+                storage = ?storage,
                 target_id = %target_id,
                 removed,
                 "Blog removed routes whose post was deleted outside the Blog delete path"

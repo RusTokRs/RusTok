@@ -58,9 +58,12 @@ const commerce = read("crates/modules/rustok-commerce/src/storefront_channel.rs"
 const buyer = commerce.split("async fn admit_buyer_modules(")[1]?.split("/// Resolve saved Cart selectors")[0] ?? "";
 const stored = commerce.split("async fn resolve_saved_checkout_channel_with_port(")[1]?.split("#[cfg(test)]")[0] ?? "";
 requireText(buyer, "SharedModuleEffectivePolicyReader");
-requireText(buyer, "require_buyer_tenant_modules(host, tenant_id, modules)");
-requireText(stored, "owner.resolve_active_selection(");
-requireText(stored, "identity.tenant_id != tenant");
+requireText(buyer, "require_buyer_modules(host, request, modules)");
+requireText(buyer, ".all_enabled_for(request, modules)");
+requireText(stored, "resolve_verified_active_selection(");
+const selection = read("crates/modules/rustok-channel/ports/src/active_selection.rs");
+requireText(selection, "identity.tenant_id != tenant_id");
+requireText(selection, "channel.selection_projection_invalid");
 if (buyer.includes("is_tenant_module_enabled(") || buyer.includes("is_public_module_available(") || stored.includes("permits_modules")) {
   errors.push("Buyer or saved checkout still delegates module authority to Channel or raw override rows");
 }

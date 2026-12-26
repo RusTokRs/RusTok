@@ -12806,6 +12806,7 @@ dependencies = [
  "rustok-runtime",
  "rustok-secrets",
  "rustok-telemetry",
+ "rustok-test-host",
  "rustok-test-utils",
  "schemars 1.2.3",
  "sea-orm",
@@ -13152,6 +13153,7 @@ dependencies = [
  "reqwest 0.13.5",
  "rustok-api",
  "rustok-core",
+ "rustok-test-host",
  "rustok-web",
  "rustok-workflow",
  "rustok-workflow-ports",
@@ -13307,6 +13309,7 @@ dependencies = [
  "rustok-seo-targets",
  "rustok-taxonomy",
  "rustok-telemetry",
+ "rustok-test-host",
  "rustok-test-utils",
  "rustok-web",
  "sea-orm",
@@ -13354,6 +13357,7 @@ dependencies = [
  "rustok-seo-panel",
  "rustok-seo-targets",
  "rustok-taxonomy",
+ "rustok-test-host",
  "rustok-test-utils",
  "rustok-ui-core",
  "rustok-ui-forms",
@@ -13772,7 +13776,7 @@ dependencies = [
  "rustok-region-ports",
  "rustok-tax",
  "rustok-tax-ports",
- "rustok-tenant",
+ "rustok-test-host",
  "rustok-test-utils",
  "sea-orm",
  "sea-orm-migration",
@@ -14162,6 +14166,7 @@ dependencies = [
  "rustok-fulfillment",
  "rustok-graphql",
  "rustok-order",
+ "rustok-test-host",
  "rustok-test-utils",
  "rustok-ui-core",
  "rustok-ui-i18n",
@@ -14917,6 +14922,7 @@ dependencies = [
  "rustok-channel",
  "rustok-core",
  "rustok-email-ports",
+ "rustok-test-host",
  "rustok-test-utils",
  "rustok-web",
  "sea-orm",
@@ -14997,7 +15003,7 @@ dependencies = [
  "rustok-storage",
  "rustok-taxonomy",
  "rustok-telemetry",
- "rustok-tenant",
+ "rustok-test-host",
  "rustok-test-utils",
  "rustok-translation-targets",
  "rustok-web",
@@ -16491,6 +16497,7 @@ dependencies = [
  "rustok-events",
  "rustok-order-ports",
  "rustok-outbox",
+ "rustok-test-host",
  "rustok-test-utils",
  "sea-orm",
  "sea-orm-migration",
@@ -16631,6 +16638,7 @@ dependencies = [
  "markup5ever_rcdom",
  "rustok-api",
  "rustok-core",
+ "rustok-page-builder-ports",
  "rustok-telemetry",
  "rustok-ui-i18n",
  "sea-orm-migration",
@@ -16660,6 +16668,7 @@ dependencies = [
  "rustok-grid",
  "rustok-grid-leptos",
  "rustok-page-builder",
+ "rustok-page-builder-ports",
  "rustok-ui-core",
  "rustok-ui-i18n",
  "send_wrapper",
@@ -16671,6 +16680,20 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
+]
+
+[[package]]
+name = "rustok-page-builder-ports"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "fly",
+ "rustok-api",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "thiserror 2.0.21",
+ "tokio",
 ]
 
 [[package]]
@@ -16711,6 +16734,7 @@ dependencies = [
  "rustok-outbox",
  "rustok-outbox-storage",
  "rustok-page-builder",
+ "rustok-page-builder-ports",
  "rustok-runtime",
  "rustok-search-embedded",
  "rustok-search-ports",
@@ -16755,6 +16779,7 @@ dependencies = [
  "rustok-media-admin",
  "rustok-page-builder",
  "rustok-page-builder-admin",
+ "rustok-page-builder-ports",
  "rustok-ui-core",
  "rustok-ui-i18n",
  "rustok-ui-leptos",
@@ -16990,7 +17015,7 @@ dependencies = [
  "rustok-region",
  "rustok-tax",
  "rustok-taxonomy",
- "rustok-tenant",
+ "rustok-test-host",
  "rustok-test-utils",
  "rustok-ui-core",
  "rustok-ui-i18n",
@@ -17358,6 +17383,7 @@ dependencies = [
  "rustok-social-graph-ports",
  "rustok-taxonomy",
  "rustok-taxonomy-ports",
+ "rustok-test-host",
  "rustok-test-utils",
  "sea-orm",
  "sea-orm-migration",
@@ -17394,6 +17420,7 @@ version = "0.1.0"
 dependencies = [
  "async-graphql",
  "async-trait",
+ "rustok-api",
  "serde",
  "thiserror 2.0.21",
  "uuid",
@@ -18613,9 +18640,11 @@ dependencies = [
 name = "rustok-test-host"
 version = "0.1.0"
 dependencies = [
+ "async-graphql",
  "chrono",
  "rustok-api",
  "rustok-core",
+ "rustok-modules",
  "rustok-tenant",
  "sea-orm",
  "serde_json",
@@ -18897,6 +18926,7 @@ dependencies = [
  "rustok-core",
  "rustok-events",
  "rustok-runtime",
+ "rustok-test-host",
  "rustok-web",
  "rustok-workflow-ports",
  "sea-orm",
@@ -18938,6 +18968,7 @@ dependencies = [
 name = "rustok-workflow-ports"
 version = "0.1.0"
 dependencies = [
+ "async-graphql",
  "async-trait",
  "rustok-api",
  "rustok-core",

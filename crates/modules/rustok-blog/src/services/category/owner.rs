@@ -4,8 +4,8 @@ use rustok_api::{Action, PLATFORM_FALLBACK_LOCALE, Resource, TenantLocale};
 use rustok_core::SecurityContext;
 use rustok_core::events::TransactionalEventBus;
 use sea_orm::{
-    ColumnTrait, ConnectionTrait, DatabaseConnection, DatabaseTransaction, EntityTrait,
-    QueryFilter, QueryOrder, QuerySelect,
+    ConnectionTrait, DatabaseConnection, DatabaseTransaction, EntityTrait, QueryFilter, QueryOrder,
+    QuerySelect,
 };
 use tracing::instrument;
 use uuid::Uuid;
@@ -69,26 +69,23 @@ impl CategoryService {
         self
     }
 
-    #[instrument(skip(self, security, input), fields(tenant_id = %tenant_id))]
+    #[instrument(skip(self, security, input), fields(storage = ?storage))]
     pub async fn create(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         security: SecurityContext,
         input: CreateCategoryInput,
     ) -> BlogResult<Uuid> {
-        self.commands.create(tenant_id, security, input).await
+        self.commands.create(storage, security, input).await
     }
 
     pub async fn get(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         security: SecurityContext,
         category_id: Uuid,
         locale: &str,
     ) -> BlogResult<CategoryResponse> {
-        if tenant_id.is_nil() {
-            return Err(BlogError::validation("Tenant ID must not be nil"));
-        }
         if category_id.is_nil() {
             return Err(BlogError::validation("Category ID must not be nil"));
         }
@@ -96,39 +93,29 @@ impl CategoryService {
         if !self.taxonomy_port.is_available() {
             return Err(BlogError::category_not_found(category_id));
         }
-        load_category_response(
-            &*self.taxonomy_port,
-            &self.db,
-            tenant_id,
-            category_id,
-            locale,
-        )
-        .await
+        load_category_response(&*self.taxonomy_port, &self.db, storage, category_id, locale).await
     }
 
-    #[instrument(skip(self, security, input), fields(tenant_id = %tenant_id, %category_id))]
+    #[instrument(skip(self, security, input), fields(storage = ?storage, %category_id))]
     pub async fn update(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         category_id: Uuid,
         security: SecurityContext,
         input: UpdateCategoryInput,
     ) -> BlogResult<CategoryResponse> {
         self.commands
-            .update(tenant_id, category_id, security, input)
+            .update(storage, category_id, security, input)
             .await
     }
 
-    #[instrument(skip(self, security), fields(tenant_id = %tenant_id, %category_id))]
+    #[instrument(skip(self, security), fields(storage = ?storage, %category_id))]
     pub async fn delete(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         category_id: Uuid,
         security: SecurityContext,
     ) -> BlogResult<()> {
-        if tenant_id.is_nil() {
-            return Err(BlogError::validation("Tenant ID must not be nil"));
-        }
         if category_id.is_nil() {
             return Err(BlogError::validation("Category ID must not be nil"));
         }
@@ -148,25 +135,16 @@ impl CategoryService {
             self.taxonomy_port.clone(),
         ));
         self.taxonomy_port
-            .delete_module_category_with_cleanup(
-                &self.db,
-                tenant_id,
-                category_id,
-                &security,
-                cleanup,
-            )
+            .delete_module_category_with_cleanup(&self.db, storage, category_id, &security, cleanup)
             .await
     }
 
     pub async fn list(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         security: SecurityContext,
         filter: ListCategoriesFilter,
     ) -> BlogResult<(Vec<CategoryListItem>, u64)> {
-        if tenant_id.is_nil() {
-            return Err(BlogError::validation("Tenant ID must not be nil"));
-        }
         enforce_scope(&security, Resource::BlogCategories, Action::List)?;
         let locale =
             normalize_locale(filter.locale.as_deref().unwrap_or(PLATFORM_FALLBACK_LOCALE))?;
@@ -176,7 +154,7 @@ impl CategoryService {
         let page = filter.page.max(1);
         let per_page = filter.per_page.clamp(1, 100);
 
-        let rows = self.ordered_category_rows(tenant_id, &locale).await?;
+        let rows = self.ordered_category_rows(storage, &locale).await?;
         let total = rows.len() as u64;
         let offset = page.saturating_sub(1).saturating_mul(per_page);
         let offset = usize::try_from(offset).unwrap_or(usize::MAX);
@@ -206,13 +184,10 @@ impl CategoryService {
     /// Transports own tenant/channel admission before calling the public category owner.
     pub async fn public_directory(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         locale: &str,
         root_only: bool,
     ) -> BlogResult<Vec<BlogCategoryDirectoryEntry>> {
-        if tenant_id.is_nil() {
-            return Err(BlogError::validation("Tenant ID must not be nil"));
-        }
         enforce_scope(
             &SecurityContext::public_read(),
             Resource::BlogCategories,
@@ -222,7 +197,7 @@ impl CategoryService {
         if !self.taxonomy_port.is_available() {
             return Err(BlogError::TaxonomyUnavailable);
         }
-        self.ordered_category_rows(tenant_id, &locale)
+        self.ordered_category_rows(storage, &locale)
             .await
             .map(|rows| {
                 rows.into_iter()
@@ -238,11 +213,11 @@ impl CategoryService {
 
     async fn ordered_category_rows(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         locale: &str,
     ) -> BlogResult<Vec<(blog_category::Model, BlogTaxonomyCategorySnapshot)>> {
-        let categories = blog_category::Entity::find()
-            .filter(blog_category::Column::TenantId.eq(tenant_id))
+        let categories = storage
+            .rows::<blog_category::Entity>()
             .order_by_asc(blog_category::Column::Id)
             .limit(MAX_BLOG_CATEGORY_TREE_NODES + 1)
             .all(&self.db)
@@ -265,7 +240,7 @@ impl CategoryService {
             .taxonomy_port
             .load_scoped_categories(
                 (&self.db).into(),
-                tenant_id,
+                storage,
                 Some(&category_ids),
                 locale,
                 Some(PLATFORM_FALLBACK_LOCALE),
@@ -335,34 +310,34 @@ impl CategoryService {
 pub(super) async fn load_category_response_in_tx(
     port: &dyn BlogTaxonomyPort,
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: rustok_api::StorageScope,
     category_id: Uuid,
     locale: &str,
 ) -> BlogResult<CategoryResponse> {
-    load_category_response_impl(port, txn, txn.into(), tenant_id, category_id, locale).await
+    load_category_response_impl(port, txn, txn.into(), storage, category_id, locale).await
 }
 
 pub(super) async fn load_category_response(
     port: &dyn BlogTaxonomyPort,
     db: &DatabaseConnection,
-    tenant_id: Uuid,
+    storage: rustok_api::StorageScope,
     category_id: Uuid,
     locale: &str,
 ) -> BlogResult<CategoryResponse> {
-    load_category_response_impl(port, db, db.into(), tenant_id, category_id, locale).await
+    load_category_response_impl(port, db, db.into(), storage, category_id, locale).await
 }
 
 async fn load_category_response_impl<C: ConnectionTrait>(
     port: &dyn BlogTaxonomyPort,
     db: &C,
     conn: crate::ports::taxonomy::BlogTaxonomyConnection<'_>,
-    tenant_id: Uuid,
+    storage: rustok_api::StorageScope,
     category_id: Uuid,
     locale: &str,
 ) -> BlogResult<CategoryResponse> {
     let locale = normalize_locale(locale)?;
     let category = blog_category::Entity::find_by_id(category_id)
-        .filter(blog_category::Column::TenantId.eq(tenant_id))
+        .filter(storage.predicate::<blog_category::Entity>())
         .one(db)
         .await?
         .ok_or_else(|| BlogError::category_not_found(category_id))?;
@@ -370,7 +345,7 @@ async fn load_category_response_impl<C: ConnectionTrait>(
     let canonical = port
         .load_scoped_categories(
             conn,
-            tenant_id,
+            storage,
             Some(&taxonomy_ids),
             &locale,
             Some(PLATFORM_FALLBACK_LOCALE),
@@ -394,7 +369,6 @@ async fn load_category_response_impl<C: ConnectionTrait>(
 
     Ok(CategoryResponse {
         id: category.id,
-        tenant_id,
         locale,
         effective_locale,
         available_locales: canonical.available_locales,

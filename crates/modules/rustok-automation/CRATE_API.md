@@ -20,7 +20,15 @@ registered in the stock distribution.
 ## Platform Capability Bindings
 
 The runtime uses Workflow ScenarioFactory and StepProviders from
-`rustok-workflow-ports`. No storage migration or separate queue is required.
+`rustok-workflow-ports`. The GraphQL adapter obtains a `ScenarioDraftWriter`
+for the authenticated request before invoking a generator. No storage
+migration or separate queue is required.
+
+Custom script and notification providers now receive `rustok_api::PortContext`
+under the existing names `ScriptInvocation` and `NotificationScope`.
+Use `actor` and `idempotency_key` in place of `actor_id` and `effect_key`.
+Journaled steps carry a stable key. Generation has no journal key.
+Providers must authorize their operation independently.
 
 ## Domain Collaborations
 

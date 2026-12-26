@@ -4,6 +4,11 @@
 
 The `rustok-forms` module implements form intake endpoints, spam filtering (honeypot, payload limits, IP rate limits), transactional email notifications, and an administrative submission triage inbox.
 
+The REST and GraphQL adapters now use bound storage for the entire
+submission lifecycle. Regression sources cover shared-database isolation,
+competition for the final intake slot and stale triage. Execution against
+SQLite and PostgreSQL remains pending.
+
 ## Scope
 
 - Maintain intake reliability and abuse mitigation for all public form submissions.

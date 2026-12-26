@@ -13,12 +13,13 @@
       "capability": "preview",
       "policy": "read_deadline_required",
       "guarded_order": [
-        "ensure_capability(&self.flags, BuilderCapabilityKind::Preview)?;",
-        ".require_policy(self.policies.required_for(BuilderCapabilityKind::Preview))",
+        "if let Err(error) = self.admit(context, BuilderCapabilityKind::Preview)",
+        "return Err(error);",
         "self.inner.preview(context, input).await"
       ],
       "authorized_order": [
-        ".authorize(auth, BuilderCapabilityKind::Preview)?;",
+        ".authorize(auth, BuilderCapabilityKind::Preview)",
+        "return Err(error);",
         "self.service.preview(context, input).await"
       ]
     },
@@ -26,8 +27,7 @@
       "capability": "tree",
       "policy": "read_deadline_required",
       "guarded_order": [
-        "ensure_capability(&self.flags, BuilderCapabilityKind::Tree)?;",
-        ".require_policy(self.policies.required_for(BuilderCapabilityKind::Tree))",
+        "self.admit(context, BuilderCapabilityKind::Tree)?;",
         "self.inner.tree(context, input).await"
       ],
       "authorized_order": [
@@ -39,12 +39,13 @@
       "capability": "properties",
       "policy": "read_deadline_required",
       "guarded_order": [
-        "ensure_capability(&self.flags, BuilderCapabilityKind::Properties)?;",
-        ".required_for(BuilderCapabilityKind::Properties)",
+        "if let Err(error) = self.admit(context, BuilderCapabilityKind::Properties)",
+        "return Err(error);",
         "self.inner.properties(context, input).await"
       ],
       "authorized_order": [
-        ".authorize(auth, BuilderCapabilityKind::Properties)?;",
+        ".authorize(auth, BuilderCapabilityKind::Properties)",
+        "return Err(error);",
         "self.service.properties(context, input).await"
       ]
     },
@@ -52,12 +53,13 @@
       "capability": "publish",
       "policy": "write_deadline_and_idempotency_required",
       "guarded_order": [
-        "ensure_capability(&self.flags, BuilderCapabilityKind::Publish)?;",
-        ".require_policy(self.policies.required_for(BuilderCapabilityKind::Publish))",
+        "if let Err(error) = self.admit(context, BuilderCapabilityKind::Publish)",
+        "return Err(error);",
         "self.inner.publish(context, input).await"
       ],
       "authorized_order": [
-        ".authorize(auth, BuilderCapabilityKind::Publish)?;",
+        ".authorize(auth, BuilderCapabilityKind::Publish)",
+        "return Err(error);",
         "self.service.publish(context, input).await"
       ]
     }
@@ -93,5 +95,10 @@
         "handle_page_builder_leptos_server_function_endpoint"
       ]
     }
+  ],
+  "shared_admission_order": [
+    "ensure_capability(&self.flags, capability)?;",
+    ".require_policy(self.policies.required_for(capability))",
+    ".map_err(PageBuilderServiceError::from_port_error)"
   ]
 }

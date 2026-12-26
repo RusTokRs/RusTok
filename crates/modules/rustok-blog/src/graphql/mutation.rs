@@ -1,7 +1,7 @@
 use async_graphql::{Context, FieldError, Object, Result};
 use rustok_api::{Action, Permission, RequestContext, Resource};
 use rustok_api::{
-    AuthContext, TenantContext,
+    AuthContext,
     graphql::{GraphQLError, require_module_enabled},
     has_any_effective_permission,
 };
@@ -25,7 +25,7 @@ impl BlogMutation {
         &self,
         ctx: &Context<'_>,
         input: CreatePostInput,
-        tenant_id: Option<Uuid>,
+        #[graphql(name = "tenantId")] binding_hint: Option<Uuid>,
     ) -> Result<Uuid> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
         let db = ctx.data::<DatabaseConnection>()?;
@@ -35,8 +35,7 @@ impl BlogMutation {
             &[Permission::BLOG_POSTS_CREATE],
             "Permission denied: blog_posts:create required",
         )?;
-        let tenant = ctx.data::<TenantContext>()?;
-        let tenant_id = mutation_tenant_id(tenant, &auth, tenant_id)?;
+        let (storage, _) = rustok_api::StorageScope::graphql(ctx, binding_hint)?;
 
         let service =
             BlogGraphqlRuntimeData::attached(ctx).post_service(db.clone(), event_bus.clone());
@@ -45,7 +44,7 @@ impl BlogMutation {
             .map_err(crate::error::public::to_graphql_error)?;
         let post_id = service
             .create_post(
-                tenant_id,
+                storage,
                 rustok_core::security_context_from_access_token(
                     auth.user_id,
                     &auth.grant_type,
@@ -64,7 +63,7 @@ impl BlogMutation {
         ctx: &Context<'_>,
         id: Uuid,
         input: UpdatePostInput,
-        tenant_id: Option<Uuid>,
+        #[graphql(name = "tenantId")] binding_hint: Option<Uuid>,
     ) -> Result<bool> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
         let db = ctx.data::<DatabaseConnection>()?;
@@ -74,8 +73,7 @@ impl BlogMutation {
             &[Permission::BLOG_POSTS_UPDATE],
             "Permission denied: blog_posts:update required",
         )?;
-        let tenant = ctx.data::<TenantContext>()?;
-        let tenant_id = mutation_tenant_id(tenant, &auth, tenant_id)?;
+        let (storage, _) = rustok_api::StorageScope::graphql(ctx, binding_hint)?;
 
         let service =
             BlogGraphqlRuntimeData::attached(ctx).post_service(db.clone(), event_bus.clone());
@@ -85,7 +83,7 @@ impl BlogMutation {
             .map_err(crate::error::public::to_graphql_error)?;
         service
             .update_post(
-                tenant_id,
+                storage,
                 id,
                 rustok_core::security_context_from_access_token(
                     auth.user_id,
@@ -105,7 +103,7 @@ impl BlogMutation {
         &self,
         ctx: &Context<'_>,
         id: Uuid,
-        tenant_id: Option<Uuid>,
+        #[graphql(name = "tenantId")] binding_hint: Option<Uuid>,
     ) -> Result<bool> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
         let db = ctx.data::<DatabaseConnection>()?;
@@ -115,14 +113,13 @@ impl BlogMutation {
             &[Permission::BLOG_POSTS_DELETE],
             "Permission denied: blog_posts:delete required",
         )?;
-        let tenant = ctx.data::<TenantContext>()?;
-        let tenant_id = mutation_tenant_id(tenant, &auth, tenant_id)?;
+        let (storage, _) = rustok_api::StorageScope::graphql(ctx, binding_hint)?;
 
         let service =
             BlogGraphqlRuntimeData::attached(ctx).post_service(db.clone(), event_bus.clone());
         service
             .delete_post(
-                tenant_id,
+                storage,
                 id,
                 rustok_core::security_context_from_access_token(
                     auth.user_id,
@@ -140,7 +137,7 @@ impl BlogMutation {
         &self,
         ctx: &Context<'_>,
         id: Uuid,
-        tenant_id: Option<Uuid>,
+        #[graphql(name = "tenantId")] binding_hint: Option<Uuid>,
     ) -> Result<bool> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
         let db = ctx.data::<DatabaseConnection>()?;
@@ -150,14 +147,13 @@ impl BlogMutation {
             &[Permission::BLOG_POSTS_PUBLISH],
             "Permission denied: blog_posts:publish required",
         )?;
-        let tenant = ctx.data::<TenantContext>()?;
-        let tenant_id = mutation_tenant_id(tenant, &auth, tenant_id)?;
+        let (storage, _) = rustok_api::StorageScope::graphql(ctx, binding_hint)?;
 
         let service =
             BlogGraphqlRuntimeData::attached(ctx).post_service(db.clone(), event_bus.clone());
         service
             .publish_post(
-                tenant_id,
+                storage,
                 id,
                 rustok_core::security_context_from_access_token(
                     auth.user_id,
@@ -175,7 +171,7 @@ impl BlogMutation {
         &self,
         ctx: &Context<'_>,
         id: Uuid,
-        tenant_id: Option<Uuid>,
+        #[graphql(name = "tenantId")] binding_hint: Option<Uuid>,
     ) -> Result<bool> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
         let db = ctx.data::<DatabaseConnection>()?;
@@ -185,14 +181,13 @@ impl BlogMutation {
             &[Permission::BLOG_POSTS_PUBLISH],
             "Permission denied: blog_posts:publish required",
         )?;
-        let tenant = ctx.data::<TenantContext>()?;
-        let tenant_id = mutation_tenant_id(tenant, &auth, tenant_id)?;
+        let (storage, _) = rustok_api::StorageScope::graphql(ctx, binding_hint)?;
 
         let service =
             BlogGraphqlRuntimeData::attached(ctx).post_service(db.clone(), event_bus.clone());
         service
             .unpublish_post(
-                tenant_id,
+                storage,
                 id,
                 rustok_core::security_context_from_access_token(
                     auth.user_id,
@@ -211,7 +206,7 @@ impl BlogMutation {
         ctx: &Context<'_>,
         id: Uuid,
         reason: Option<String>,
-        tenant_id: Option<Uuid>,
+        #[graphql(name = "tenantId")] binding_hint: Option<Uuid>,
     ) -> Result<bool> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
         let db = ctx.data::<DatabaseConnection>()?;
@@ -221,14 +216,13 @@ impl BlogMutation {
             &[Permission::BLOG_POSTS_PUBLISH],
             "Permission denied: blog_posts:publish required",
         )?;
-        let tenant = ctx.data::<TenantContext>()?;
-        let tenant_id = mutation_tenant_id(tenant, &auth, tenant_id)?;
+        let (storage, _) = rustok_api::StorageScope::graphql(ctx, binding_hint)?;
 
         let service =
             BlogGraphqlRuntimeData::attached(ctx).post_service(db.clone(), event_bus.clone());
         service
             .archive_post(
-                tenant_id,
+                storage,
                 id,
                 rustok_core::security_context_from_access_token(
                     auth.user_id,
@@ -247,7 +241,7 @@ impl BlogMutation {
         &self,
         ctx: &Context<'_>,
         id: Uuid,
-        tenant_id: Option<Uuid>,
+        #[graphql(name = "tenantId")] binding_hint: Option<Uuid>,
     ) -> Result<bool> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
         let db = ctx.data::<DatabaseConnection>()?;
@@ -257,13 +251,12 @@ impl BlogMutation {
             &[Permission::BLOG_POSTS_PUBLISH],
             "Permission denied: blog_posts:publish required",
         )?;
-        let tenant = ctx.data::<TenantContext>()?;
-        let tenant_id = mutation_tenant_id(tenant, &auth, tenant_id)?;
+        let (storage, _) = rustok_api::StorageScope::graphql(ctx, binding_hint)?;
 
         BlogGraphqlRuntimeData::attached(ctx)
             .post_service(db.clone(), event_bus.clone())
             .restore_post(
-                tenant_id,
+                storage,
                 id,
                 rustok_core::security_context_from_access_token(
                     auth.user_id,
@@ -282,7 +275,7 @@ impl BlogMutation {
         ctx: &Context<'_>,
         post_id: Uuid,
         input: GqlCreateBlogCommentInput,
-        tenant_id: Option<Uuid>,
+        #[graphql(name = "tenantId")] binding_hint: Option<Uuid>,
     ) -> Result<GqlBlogComment> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
         let db = ctx.data::<DatabaseConnection>()?;
@@ -292,11 +285,10 @@ impl BlogMutation {
             &[Permission::new(Resource::Comments, Action::Create)],
             "Permission denied: comments:create required",
         )?;
-        let tenant = ctx.data::<TenantContext>()?;
-        let tenant_id = mutation_tenant_id(tenant, &auth, tenant_id)?;
+        let (storage, _) = rustok_api::StorageScope::graphql(ctx, binding_hint)?;
         super::query::ensure_authenticated_blog_channel_enabled(
             runtime.channel_availability(),
-            tenant_id,
+            storage,
             ctx.data_opt::<RequestContext>(),
         )
         .await?;
@@ -307,7 +299,7 @@ impl BlogMutation {
         let comment = runtime
             .comment_service(db.clone())
             .create_public_comment(
-                tenant_id,
+                storage,
                 rustok_core::security_context_from_access_token(
                     auth.user_id,
                     &auth.grant_type,
@@ -331,7 +323,7 @@ impl BlogMutation {
         status: GqlModerateCommentStatus,
         expected_revision: String,
         locale: Option<String>,
-        tenant_id: Option<Uuid>,
+        #[graphql(name = "tenantId")] binding_hint: Option<Uuid>,
     ) -> Result<bool> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
         let db = ctx.data::<DatabaseConnection>()?;
@@ -341,19 +333,18 @@ impl BlogMutation {
             &[Permission::COMMENTS_MODERATE],
             "Permission denied: comments:moderate required",
         )?;
-        let tenant = ctx.data::<TenantContext>()?;
-        let tenant_id = mutation_tenant_id(tenant, &auth, tenant_id)?;
+        let (storage, default_locale) = rustok_api::StorageScope::graphql(ctx, binding_hint)?;
         let locale = locale
             .as_deref()
             .map(str::trim)
             .filter(|value| !value.is_empty())
             .map(ToOwned::to_owned)
-            .unwrap_or_else(|| tenant.default_locale.clone());
+            .unwrap_or_else(|| default_locale.to_owned());
 
         runtime
             .comment_service(db.clone())
             .moderate_comment(
-                tenant_id,
+                storage,
                 id,
                 rustok_core::security_context_from_access_token(
                     auth.user_id,
@@ -370,7 +361,7 @@ impl BlogMutation {
                     status: status.into(),
                     locale: Some(locale),
                 },
-                Some(tenant.default_locale.as_str()),
+                Some(default_locale),
             )
             .await
             .map_err(crate::error::public::to_graphql_error)?;
@@ -382,7 +373,7 @@ impl BlogMutation {
         &self,
         ctx: &Context<'_>,
         input: CreateBlogCategoryInput,
-        tenant_id: Option<Uuid>,
+        #[graphql(name = "tenantId")] binding_hint: Option<Uuid>,
     ) -> Result<Uuid> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
         let db = ctx.data::<DatabaseConnection>()?;
@@ -393,13 +384,12 @@ impl BlogMutation {
             &[Permission::BLOG_CATEGORIES_CREATE],
             "Permission denied: blog_categories:create required",
         )?;
-        let tenant = ctx.data::<TenantContext>()?;
-        let tenant_id = mutation_tenant_id(tenant, &auth, tenant_id)?;
+        let (storage, _) = rustok_api::StorageScope::graphql(ctx, binding_hint)?;
 
         let service = runtime.category_service(db.clone(), event_bus.clone());
         let category_id = service
             .create(
-                tenant_id,
+                storage,
                 rustok_core::security_context_from_access_token(
                     auth.user_id,
                     &auth.grant_type,
@@ -420,7 +410,7 @@ impl BlogMutation {
         ctx: &Context<'_>,
         id: Uuid,
         input: UpdateBlogCategoryInput,
-        tenant_id: Option<Uuid>,
+        #[graphql(name = "tenantId")] binding_hint: Option<Uuid>,
     ) -> Result<GqlBlogCategory> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
         let db = ctx.data::<DatabaseConnection>()?;
@@ -431,13 +421,12 @@ impl BlogMutation {
             &[Permission::BLOG_CATEGORIES_UPDATE],
             "Permission denied: blog_categories:update required",
         )?;
-        let tenant = ctx.data::<TenantContext>()?;
-        let tenant_id = mutation_tenant_id(tenant, &auth, tenant_id)?;
+        let (storage, _) = rustok_api::StorageScope::graphql(ctx, binding_hint)?;
 
         let service = runtime.category_service(db.clone(), event_bus.clone());
         let updated = service
             .update(
-                tenant_id,
+                storage,
                 id,
                 rustok_core::security_context_from_access_token(
                     auth.user_id,
@@ -458,7 +447,7 @@ impl BlogMutation {
         &self,
         ctx: &Context<'_>,
         id: Uuid,
-        tenant_id: Option<Uuid>,
+        #[graphql(name = "tenantId")] binding_hint: Option<Uuid>,
     ) -> Result<bool> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
         let db = ctx.data::<DatabaseConnection>()?;
@@ -469,13 +458,12 @@ impl BlogMutation {
             &[Permission::BLOG_CATEGORIES_DELETE],
             "Permission denied: blog_categories:delete required",
         )?;
-        let tenant = ctx.data::<TenantContext>()?;
-        let tenant_id = mutation_tenant_id(tenant, &auth, tenant_id)?;
+        let (storage, _) = rustok_api::StorageScope::graphql(ctx, binding_hint)?;
 
         let service = runtime.category_service(db.clone(), event_bus.clone());
         service
             .delete(
-                tenant_id,
+                storage,
                 id,
                 rustok_core::security_context_from_access_token(
                     auth.user_id,
@@ -493,7 +481,7 @@ impl BlogMutation {
         &self,
         ctx: &Context<'_>,
         input: CreatePreviewTokenInput,
-        tenant_id: Option<Uuid>,
+        #[graphql(name = "tenantId")] binding_hint: Option<Uuid>,
     ) -> Result<GqlPreviewToken> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
         let db = ctx.data::<DatabaseConnection>()?;
@@ -503,13 +491,12 @@ impl BlogMutation {
             &[Permission::BLOG_POSTS_UPDATE],
             "Permission denied: blog_posts:update required",
         )?;
-        let tenant = ctx.data::<TenantContext>()?;
-        let tenant_id = mutation_tenant_id(tenant, &auth, tenant_id)?;
+        let (storage, _) = rustok_api::StorageScope::graphql(ctx, binding_hint)?;
 
         let service = crate::services::PreviewTokenService::new(db.clone(), event_bus.clone());
         let token = service
             .create_token(
-                tenant_id,
+                storage,
                 input.post_id,
                 rustok_core::security_context_from_access_token(
                     auth.user_id,
@@ -539,7 +526,7 @@ impl BlogMutation {
         &self,
         ctx: &Context<'_>,
         token_id: Uuid,
-        tenant_id: Option<Uuid>,
+        #[graphql(name = "tenantId")] binding_hint: Option<Uuid>,
     ) -> Result<bool> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
         let db = ctx.data::<DatabaseConnection>()?;
@@ -549,13 +536,12 @@ impl BlogMutation {
             &[Permission::BLOG_POSTS_UPDATE],
             "Permission denied: blog_posts:update required",
         )?;
-        let tenant = ctx.data::<TenantContext>()?;
-        let tenant_id = mutation_tenant_id(tenant, &auth, tenant_id)?;
+        let (storage, _) = rustok_api::StorageScope::graphql(ctx, binding_hint)?;
 
         let service = crate::services::PreviewTokenService::new(db.clone(), event_bus.clone());
         service
             .revoke_token(
-                tenant_id,
+                storage,
                 token_id,
                 rustok_core::security_context_from_access_token(
                     auth.user_id,
@@ -578,7 +564,7 @@ impl BlogMutation {
         &self,
         ctx: &Context<'_>,
         input: BulkOperationInput,
-        tenant_id: Option<Uuid>,
+        #[graphql(name = "tenantId")] binding_hint: Option<Uuid>,
     ) -> Result<GqlBulkOperationResult> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
         let db = ctx.data::<DatabaseConnection>()?;
@@ -588,8 +574,7 @@ impl BlogMutation {
             &[Permission::BLOG_POSTS_PUBLISH],
             "Permission denied: blog_posts:publish required",
         )?;
-        let tenant = ctx.data::<TenantContext>()?;
-        let tenant_id = mutation_tenant_id(tenant, &auth, tenant_id)?;
+        let (storage, _) = rustok_api::StorageScope::graphql(ctx, binding_hint)?;
 
         let service =
             BlogGraphqlRuntimeData::attached(ctx).post_service(db.clone(), event_bus.clone());
@@ -600,7 +585,7 @@ impl BlogMutation {
         );
         let result = service
             .bulk_transition_posts(
-                tenant_id,
+                storage,
                 &input.post_ids,
                 crate::BlogPostStatus::Published,
                 security,
@@ -616,7 +601,7 @@ impl BlogMutation {
         &self,
         ctx: &Context<'_>,
         input: BulkOperationInput,
-        tenant_id: Option<Uuid>,
+        #[graphql(name = "tenantId")] binding_hint: Option<Uuid>,
     ) -> Result<GqlBulkOperationResult> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
         let db = ctx.data::<DatabaseConnection>()?;
@@ -626,8 +611,7 @@ impl BlogMutation {
             &[Permission::BLOG_POSTS_PUBLISH],
             "Permission denied: blog_posts:publish required",
         )?;
-        let tenant = ctx.data::<TenantContext>()?;
-        let tenant_id = mutation_tenant_id(tenant, &auth, tenant_id)?;
+        let (storage, _) = rustok_api::StorageScope::graphql(ctx, binding_hint)?;
 
         let service =
             BlogGraphqlRuntimeData::attached(ctx).post_service(db.clone(), event_bus.clone());
@@ -637,7 +621,7 @@ impl BlogMutation {
             &auth.permissions,
         );
         let result = service
-            .bulk_unpublish_posts(tenant_id, &input.post_ids, security)
+            .bulk_unpublish_posts(storage, &input.post_ids, security)
             .await
             .map_err(crate::error::public::to_graphql_error)?;
 
@@ -649,7 +633,7 @@ impl BlogMutation {
         &self,
         ctx: &Context<'_>,
         input: BulkOperationInput,
-        tenant_id: Option<Uuid>,
+        #[graphql(name = "tenantId")] binding_hint: Option<Uuid>,
     ) -> Result<GqlBulkOperationResult> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
         let db = ctx.data::<DatabaseConnection>()?;
@@ -659,8 +643,7 @@ impl BlogMutation {
             &[Permission::BLOG_POSTS_PUBLISH],
             "Permission denied: blog_posts:publish required",
         )?;
-        let tenant = ctx.data::<TenantContext>()?;
-        let tenant_id = mutation_tenant_id(tenant, &auth, tenant_id)?;
+        let (storage, _) = rustok_api::StorageScope::graphql(ctx, binding_hint)?;
 
         let service =
             BlogGraphqlRuntimeData::attached(ctx).post_service(db.clone(), event_bus.clone());
@@ -671,7 +654,7 @@ impl BlogMutation {
         );
         let result = service
             .bulk_transition_posts(
-                tenant_id,
+                storage,
                 &input.post_ids,
                 crate::BlogPostStatus::Archived,
                 security,
@@ -687,7 +670,7 @@ impl BlogMutation {
         &self,
         ctx: &Context<'_>,
         input: BulkOperationInput,
-        tenant_id: Option<Uuid>,
+        #[graphql(name = "tenantId")] binding_hint: Option<Uuid>,
     ) -> Result<GqlBulkOperationResult> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
         let db = ctx.data::<DatabaseConnection>()?;
@@ -697,8 +680,7 @@ impl BlogMutation {
             &[Permission::BLOG_POSTS_PUBLISH],
             "Permission denied: blog_posts:publish required",
         )?;
-        let tenant = ctx.data::<TenantContext>()?;
-        let tenant_id = mutation_tenant_id(tenant, &auth, tenant_id)?;
+        let (storage, _) = rustok_api::StorageScope::graphql(ctx, binding_hint)?;
 
         let service =
             BlogGraphqlRuntimeData::attached(ctx).post_service(db.clone(), event_bus.clone());
@@ -708,7 +690,7 @@ impl BlogMutation {
             &auth.permissions,
         );
         let result = service
-            .bulk_restore_posts(tenant_id, &input.post_ids, security)
+            .bulk_restore_posts(storage, &input.post_ids, security)
             .await
             .map_err(crate::error::public::to_graphql_error)?;
 
@@ -716,7 +698,12 @@ impl BlogMutation {
     }
 
     /// Pin a post to the top of public listings. Only published posts can be pinned.
-    async fn pin_post(&self, ctx: &Context<'_>, id: Uuid, tenant_id: Option<Uuid>) -> Result<bool> {
+    async fn pin_post(
+        &self,
+        ctx: &Context<'_>,
+        id: Uuid,
+        #[graphql(name = "tenantId")] binding_hint: Option<Uuid>,
+    ) -> Result<bool> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
         let db = ctx.data::<DatabaseConnection>()?;
         let event_bus = ctx.data::<TransactionalEventBus>()?;
@@ -725,14 +712,13 @@ impl BlogMutation {
             &[Permission::BLOG_POSTS_UPDATE],
             "Permission denied: blog_posts:update required",
         )?;
-        let tenant = ctx.data::<TenantContext>()?;
-        let tenant_id = mutation_tenant_id(tenant, &auth, tenant_id)?;
+        let (storage, _) = rustok_api::StorageScope::graphql(ctx, binding_hint)?;
 
         let service =
             BlogGraphqlRuntimeData::attached(ctx).post_service(db.clone(), event_bus.clone());
         service
             .pin_post(
-                tenant_id,
+                storage,
                 id,
                 rustok_core::security_context_from_access_token(
                     auth.user_id,
@@ -751,7 +737,7 @@ impl BlogMutation {
         &self,
         ctx: &Context<'_>,
         id: Uuid,
-        tenant_id: Option<Uuid>,
+        #[graphql(name = "tenantId")] binding_hint: Option<Uuid>,
     ) -> Result<bool> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
         let db = ctx.data::<DatabaseConnection>()?;
@@ -761,14 +747,13 @@ impl BlogMutation {
             &[Permission::BLOG_POSTS_UPDATE],
             "Permission denied: blog_posts:update required",
         )?;
-        let tenant = ctx.data::<TenantContext>()?;
-        let tenant_id = mutation_tenant_id(tenant, &auth, tenant_id)?;
+        let (storage, _) = rustok_api::StorageScope::graphql(ctx, binding_hint)?;
 
         let service =
             BlogGraphqlRuntimeData::attached(ctx).post_service(db.clone(), event_bus.clone());
         service
             .unpin_post(
-                tenant_id,
+                storage,
                 id,
                 rustok_core::security_context_from_access_token(
                     auth.user_id,
@@ -787,7 +772,7 @@ impl BlogMutation {
         &self,
         ctx: &Context<'_>,
         input: BulkOperationInput,
-        tenant_id: Option<Uuid>,
+        #[graphql(name = "tenantId")] binding_hint: Option<Uuid>,
     ) -> Result<GqlBulkOperationResult> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
         let db = ctx.data::<DatabaseConnection>()?;
@@ -797,8 +782,7 @@ impl BlogMutation {
             &[Permission::BLOG_POSTS_DELETE],
             "Permission denied: blog_posts:delete required",
         )?;
-        let tenant = ctx.data::<TenantContext>()?;
-        let tenant_id = mutation_tenant_id(tenant, &auth, tenant_id)?;
+        let (storage, _) = rustok_api::StorageScope::graphql(ctx, binding_hint)?;
 
         let service =
             BlogGraphqlRuntimeData::attached(ctx).post_service(db.clone(), event_bus.clone());
@@ -808,42 +792,12 @@ impl BlogMutation {
             &auth.permissions,
         );
         let result = service
-            .bulk_delete_posts(tenant_id, &input.post_ids, security)
+            .bulk_delete_posts(storage, &input.post_ids, security)
             .await
             .map_err(crate::error::public::to_graphql_error)?;
 
         Ok(result.into())
     }
-}
-
-fn mutation_tenant_id(
-    tenant: &TenantContext,
-    auth: &AuthContext,
-    requested: Option<Uuid>,
-) -> Result<Uuid> {
-    if tenant.id.is_nil() || auth.tenant_id.is_nil() {
-        return Err(<FieldError as GraphQLError>::bad_user_input(
-            "Tenant ID must not be nil",
-        ));
-    }
-    if auth.tenant_id != tenant.id {
-        return Err(<FieldError as GraphQLError>::permission_denied(
-            "Authenticated actor is not bound to the current tenant",
-        ));
-    }
-    if let Some(requested) = requested {
-        if requested.is_nil() {
-            return Err(<FieldError as GraphQLError>::bad_user_input(
-                "Requested tenant ID must not be nil",
-            ));
-        }
-        if requested != tenant.id {
-            return Err(<FieldError as GraphQLError>::permission_denied(
-                "Blog mutations must use the current tenant",
-            ));
-        }
-    }
-    Ok(tenant.id)
 }
 
 fn require_blog_permission(
@@ -865,7 +819,14 @@ fn require_blog_permission(
 
 #[cfg(test)]
 mod tests {
-    use super::mutation_tenant_id;
+    fn mutation_scope(
+        active: &TenantContext,
+        actor: &AuthContext,
+        hint: Option<Uuid>,
+    ) -> Result<Uuid, rustok_api::PortError> {
+        rustok_api::StorageScope::admitted(active, Some(actor), hint)
+            .map(|scope| scope.for_adapter())
+    }
     use rustok_api::{AuthContext, TenantContext};
     use uuid::Uuid;
 
@@ -897,15 +858,13 @@ mod tests {
     fn blog_mutation_tenant_override_fails_closed() {
         let current = Uuid::new_v4();
         assert_eq!(
-            mutation_tenant_id(&tenant(current), &auth(current), None).unwrap(),
+            mutation_scope(&tenant(current), &auth(current), None).unwrap(),
             current
         );
-        assert!(
-            mutation_tenant_id(&tenant(current), &auth(current), Some(Uuid::new_v4())).is_err()
-        );
-        assert!(mutation_tenant_id(&tenant(current), &auth(Uuid::new_v4()), None).is_err());
-        assert!(mutation_tenant_id(&tenant(Uuid::nil()), &auth(current), None).is_err());
-        assert!(mutation_tenant_id(&tenant(current), &auth(Uuid::nil()), None).is_err());
-        assert!(mutation_tenant_id(&tenant(current), &auth(current), Some(Uuid::nil())).is_err());
+        assert!(mutation_scope(&tenant(current), &auth(current), Some(Uuid::new_v4())).is_err());
+        assert!(mutation_scope(&tenant(current), &auth(Uuid::new_v4()), None).is_err());
+        assert!(mutation_scope(&tenant(Uuid::nil()), &auth(current), None).is_err());
+        assert!(mutation_scope(&tenant(current), &auth(Uuid::nil()), None).is_err());
+        assert!(mutation_scope(&tenant(current), &auth(current), Some(Uuid::nil())).is_err());
     }
 }

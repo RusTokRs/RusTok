@@ -1,14 +1,9 @@
 use super::FlyProjectInspection;
-use crate::preview_port::PageBuilderPreviewRenderingPort;
 use crate::runtime_scenario_release::{
     NoopPageBuilderScenarioBaselineStore, PageBuilderScenarioBaselineStore, release_gate_error,
 };
 use crate::runtime_telemetry::{
     NoopPageBuilderRuntimeTelemetry, PageBuilderRuntimeCallEvidence, PageBuilderRuntimeTelemetry,
-};
-use crate::service::{
-    PageBuilderCapabilityService, PageBuilderProjectStore, PageBuilderServiceError,
-    PageBuilderServiceResult,
 };
 use crate::{
     RuntimeScenarioReleaseMode, RuntimeScenarioReleasePolicy, evaluate_runtime_scenario_release,
@@ -16,6 +11,11 @@ use crate::{
 use async_trait::async_trait;
 use fly::{RegistrySet, ValidationLimits};
 use rustok_api::PortContext;
+use rustok_page_builder_ports::preview_port::PageBuilderPreviewRenderingPort;
+use rustok_page_builder_ports::service::{
+    PageBuilderCapabilityService, PageBuilderProjectStore, PageBuilderServiceError,
+    PageBuilderServiceResult,
+};
 use serde_json::Value;
 
 /// Fly-backed current provider that keeps the existing storage/rendering ports while making Fly
@@ -124,8 +124,8 @@ where
     async fn preview(
         &self,
         context: &PortContext,
-        input: crate::dto::PreviewPageBuilderInput,
-    ) -> PageBuilderServiceResult<crate::dto::PreviewPageBuilderResult> {
+        input: rustok_page_builder_ports::dto::PreviewPageBuilderInput,
+    ) -> PageBuilderServiceResult<rustok_page_builder_ports::dto::PreviewPageBuilderResult> {
         let validation = (|| {
             if input.page_id.trim().is_empty() {
                 return Err(PageBuilderServiceError::Validation(
@@ -158,7 +158,7 @@ where
             }
         };
 
-        Ok(crate::dto::PreviewPageBuilderResult {
+        Ok(rustok_page_builder_ports::dto::PreviewPageBuilderResult {
             page_id: input.page_id,
             html,
             runtime_scenario_id: input.runtime.scenario_id,
@@ -168,8 +168,8 @@ where
     async fn tree(
         &self,
         context: &PortContext,
-        input: crate::dto::BuilderTreeInput,
-    ) -> PageBuilderServiceResult<crate::dto::BuilderTreeResult> {
+        input: rustok_page_builder_ports::dto::BuilderTreeInput,
+    ) -> PageBuilderServiceResult<rustok_page_builder_ports::dto::BuilderTreeResult> {
         if input.page_id.trim().is_empty() {
             return Err(PageBuilderServiceError::Validation(
                 "page_id must not be empty".to_string(),
@@ -192,7 +192,7 @@ where
             None => Vec::new(),
         };
 
-        Ok(crate::dto::BuilderTreeResult {
+        Ok(rustok_page_builder_ports::dto::BuilderTreeResult {
             page_id: input.page_id,
             nodes,
         })
@@ -201,8 +201,8 @@ where
     async fn properties(
         &self,
         context: &PortContext,
-        input: crate::dto::BuilderNodePropertiesInput,
-    ) -> PageBuilderServiceResult<crate::dto::BuilderNodePropertiesResult> {
+        input: rustok_page_builder_ports::dto::BuilderNodePropertiesInput,
+    ) -> PageBuilderServiceResult<rustok_page_builder_ports::dto::BuilderNodePropertiesResult> {
         let validation = (|| {
             if input.page_id.trim().is_empty() || input.node_id.trim().is_empty() {
                 return Err(PageBuilderServiceError::Validation(
@@ -240,18 +240,20 @@ where
         self.inspect_loaded(project_data)?
             .component_properties(&input.node_id)?;
 
-        Ok(crate::dto::BuilderNodePropertiesResult {
-            page_id: input.page_id,
-            node_id: input.node_id,
-            properties: input.properties,
-        })
+        Ok(
+            rustok_page_builder_ports::dto::BuilderNodePropertiesResult {
+                page_id: input.page_id,
+                node_id: input.node_id,
+                properties: input.properties,
+            },
+        )
     }
 
     async fn publish(
         &self,
         context: &PortContext,
-        input: crate::dto::PublishPageBuilderInput,
-    ) -> PageBuilderServiceResult<crate::dto::PublishPageBuilderResult> {
+        input: rustok_page_builder_ports::dto::PublishPageBuilderInput,
+    ) -> PageBuilderServiceResult<rustok_page_builder_ports::dto::PublishPageBuilderResult> {
         let validation = (|| {
             if input.page_id.trim().is_empty() {
                 return Err(PageBuilderServiceError::Validation(
@@ -327,7 +329,7 @@ where
         }
         self.telemetry.record_runtime_call(&evidence.succeeded());
 
-        Ok(crate::dto::PublishPageBuilderResult {
+        Ok(rustok_page_builder_ports::dto::PublishPageBuilderResult {
             page_id: saved.page_id,
             revision_id: saved.revision_id,
             published: saved.published,

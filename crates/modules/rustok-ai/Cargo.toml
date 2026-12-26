@@ -101,6 +101,7 @@ uuid.workspace = true
 rustok-outbox.workspace = true
 rig = { workspace = true, features = ["test-utils"] }
 rustok-test-utils.workspace = true
+rustok-test-host.workspace = true
 rustok-product.workspace = true
 rustok-product-ports = { workspace = true, features = ["grpc-client", "grpc-server"] }
 tokio.workspace = true

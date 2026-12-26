@@ -155,8 +155,22 @@ Next owner-operation traces in this row:
   participant, including when no settings row exists. Precompilation is
   advisory. Only the locked read can authorize publication. A missing row
   preserves feature defaults, an explicit denial closes access, and a busy
-  PostgreSQL gate returns `PAGE_MODULE_SETTINGS_BUSY`. Verify those cases,
-  withheld providers and receipt replay when behavioral checks resume.
+  PostgreSQL gate returns `PAGE_MODULE_SETTINGS_BUSY`. On local merged base
+  `918ce55e27` the independently selected ordinary/transactional host slots
+  now respect explicit withdrawal for both; Pages exact grant regression
+  separates denial, absence, malformed projection, a busy gate, and verified
+  transaction-only admission from ordinary-read withdrawal. Modules owner
+  regression proves a granted row with disabled intent differs from denied
+  and absent rows in both ordinary and transaction reads. The real server
+  `mod-pages` selection/withdrawal test passed.
+  Scoped verification: 689 Modules, 157 Pages unit, 20 body/history, 6 locale,
+  21 scheduler, 19 GraphQL landing, 3 reviewed-layout, 2 immutable-artifact,
+  22 SSR Storefront, and 1 actual host test = 940 passing tests, zero final
+  failures. The first package exposed 10 SEO and 5 GraphQL SQLite fixtures
+  missing an explicitly selected reader/identity view or mixing TEXT/BLOB
+  tenant IDs; those two targets passed after fixture-only repair. 67 Modules
+  tests remain ignored (disposable PostgreSQL/other environment gates); the
+  PostgreSQL grant lock regression is authored, not executed locally.
   Storefront route and data adapters consume the resolved request scope.
   Legacy home and section assignments use the ordinary Modules reader
   after Channel confirms no assignment. Disabled and absent rows select
@@ -172,6 +186,16 @@ Next owner-operation traces in this row:
   151 Pages unit, 23 SSR Storefront unit and 57 selected SQLite/SSR integration
   cases (231 total, zero failures; locked/offline, `-j 2`).
 
+
+The remaining Pages owner-root declaration is `rustok-page-builder` with
+`default-features = false`. The next boundary must classify the actual
+embedded document/render/sanitization/materialization operations (53 direct
+source references in 27 files) versus the owner-selected preview/publication
+capabilities. Follow the Page Builder FBA registry and preview contract, not a
+mechanical move of the native pure render engine into a remote interface.
+Preserve reviewed publish, exact artifact/manifests and Pages-owned receipt /
+transaction semantics; quantify a root-edge reduction only after the locked
+feature graph confirms it.
 
 ### Shared symbol review list
 
@@ -735,3 +759,29 @@ Execution evidence remains pending.
 ## Change rules
 
 All Pages visual authoring contracts must adhere to Fly visual document authority without legacy fallback editors.
+
+### Page Builder public capability contract packaging
+
+Reviewed runtime identity now comes from `rustok-page-builder-ports` rather than
+the runtime root. The Pages and Page Builder admin capability envelopes and
+contextual storage/renderer collaborator contracts use that same ports package.
+Pages still embeds the deterministic native render/sanitize/materialize engine
+and artifact-envelope verification: draft layout and starter recovery have
+their own Pages admission, and published reads and rollback must not require
+a live Builder provider. The direct owner-root declaration therefore remains
+in the inventory (50 literal root references in 24 Pages backend source files).
+The next cut must separate health/rollout and scenario-baseline projections from
+the process-local health sampler and release evaluation, then classify the pure
+embedded engine and stored artifact verification independently. Neither admin
+composition nor public read paths acquire a remote provider requirement. No
+publish, rebuild, receipt or transaction-lock semantics,
+GraphQL schema or Next wire shape are changed by this cutover.
+
+Local locked verification: 419 combined portable/native Pages and Builder,
+reviewed-publish/rebuild/public-read SQLite and SSR Storefront cases passed;
+the isolated portable profile repeated five tests without a native owner
+dependency. Both Leptos SSR admin packages passed 523 unit tests after fixing
+six stale editor test fixtures to execute inside the Leptos reactive Owner
+scope. The locked Pages admin WASM hydrate check, including the Builder admin
+package, passed. The wire format and Next transport were unchanged; source-level
+GraphQL/Next parity gates passed, not an executed browser deployment.

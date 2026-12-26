@@ -31,7 +31,7 @@ pub(crate) struct BlogCategoryProjectionInfo {
 pub(crate) async fn load_category_projections_map(
     port: &dyn BlogTaxonomyPort,
     db: &DatabaseConnection,
-    tenant_id: Uuid,
+    storage: rustok_api::StorageScope,
     category_ids: &[Uuid],
     locale: &str,
     fallback_locale: Option<&str>,
@@ -47,7 +47,7 @@ pub(crate) async fn load_category_projections_map(
     let canonical = port
         .load_scoped_categories(
             db.into(),
-            tenant_id,
+            storage,
             Some(&category_ids),
             locale,
             fallback_locale,
@@ -92,7 +92,7 @@ pub(crate) async fn load_category_projections_map(
 
     if !degraded.is_empty() {
         tracing::warn!(
-            tenant_id = %tenant_id,
+            storage = ?storage,
             requested,
             resolved = projections.len(),
             degraded = degraded.len(),
@@ -108,13 +108,13 @@ pub(crate) async fn load_category_projections_map(
 pub(crate) async fn load_category_names_map(
     port: &dyn BlogTaxonomyPort,
     db: &DatabaseConnection,
-    tenant_id: Uuid,
+    storage: rustok_api::StorageScope,
     category_ids: &[Uuid],
     locale: &str,
     fallback_locale: Option<&str>,
 ) -> BlogResult<HashMap<Uuid, String>> {
     let projections =
-        load_category_projections_map(port, db, tenant_id, category_ids, locale, fallback_locale)
+        load_category_projections_map(port, db, storage, category_ids, locale, fallback_locale)
             .await?;
     Ok(projections
         .into_iter()

@@ -163,12 +163,12 @@ async fn conversion_preserves_blog_tag_permissions_and_usage() {
         PostService::new(db.clone(), events.clone()).with_taxonomy_port(blog_taxonomy.clone());
     let tags = TagService::new(db.clone(), events).with_taxonomy_port(blog_taxonomy);
     let post = posts
-        .get_post(tenant_id, admin.clone(), promoted.target_id, "en")
+        .get_post(rustok_api::StorageScope::try_from(tenant_id).unwrap(), admin.clone(), promoted.target_id, "en")
         .await
         .unwrap();
     assert_eq!(post.tags.len(), 2);
     assert_eq!(
-        tags.get_tag(tenant_id, admin.clone(), shared_tag, "en")
+        tags.get_tag(rustok_api::StorageScope::try_from(tenant_id).unwrap(), admin.clone(), shared_tag, "en")
             .await
             .unwrap()
             .use_count,
@@ -189,12 +189,12 @@ async fn conversion_preserves_blog_tag_permissions_and_usage() {
         .await
         .unwrap();
     let remaining_global_usage = tags
-        .get_tag(tenant_id, admin.clone(), shared_tag, "en")
+        .get_tag(rustok_api::StorageScope::try_from(tenant_id).unwrap(), admin.clone(), shared_tag, "en")
         .await
         .unwrap();
     assert_eq!(remaining_global_usage.use_count, 0);
     let (remaining, total) = tags
-        .list_tags(tenant_id, admin, ListTagsFilter::default())
+        .list_tags(rustok_api::StorageScope::try_from(tenant_id).unwrap(), admin, ListTagsFilter::default())
         .await
         .unwrap();
     assert_eq!(total, 1);

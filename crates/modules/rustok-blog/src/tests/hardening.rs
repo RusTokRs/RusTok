@@ -26,28 +26,13 @@ use crate::services::{
     BLOG_POST_TARGET_TYPE, BlogPostRouteOwner, PostService, canonical_post_route,
 };
 
-/// The host owns `tenant_modules` outside the module migrations, and the preview read
-/// path consults it through `rustok_api::is_tenant_module_enabled`, so the harness
-/// creates the table and each test writes the row it needs. No `tenants` table is
-/// required: none of the Blog, Taxonomy or outbox migrations declares a foreign key to
-/// it, and the harness seeds no channel, which is the only Blog dependency that does.
-const TENANT_MODULES_DDL: &str = r#"
-CREATE TABLE IF NOT EXISTS tenant_modules (
-    allowed BOOLEAN NOT NULL DEFAULT TRUE, tenant_id TEXT NOT NULL,
-    module_slug TEXT NOT NULL,
-    enabled INTEGER NOT NULL DEFAULT 1,
-    settings TEXT NOT NULL DEFAULT '{}',
-    PRIMARY KEY (tenant_id, module_slug)
-)
-"#;
-
 /// Schema plus the outbox-backed event bus the production paths use, so events land in
 /// `sys_events` where a test can assert them.
 pub(crate) async fn setup_hardening_schema() -> (DatabaseConnection, TransactionalEventBus) {
     let db = setup_test_db().await;
-    db.execute_unprepared(TENANT_MODULES_DDL)
+    rustok_test_host::create_module_settings_schema(&db)
         .await
-        .expect("tenant_modules table should exist");
+        .expect("module schema should exist");
 
     let manager = SchemaManager::new(&db);
     SysEventsMigration
@@ -86,14 +71,12 @@ pub(crate) async fn set_blog_module_enabled(
     tenant_id: Uuid,
     enabled: bool,
 ) {
-    db.execute_unprepared(&format!(
-        "INSERT INTO tenant_modules (tenant_id, module_slug, enabled) VALUES ('{tenant_id}', 'blog', {}) \
-         ON CONFLICT (tenant_id, module_slug) DO UPDATE SET enabled = {}",
-        i32::from(enabled),
-        i32::from(enabled),
-    ))
-    .await
-    .expect("tenant module row should be written");
+    if enabled {
+        rustok_test_host::insert_project(db, tenant_id, "Fixture", &tenant_id.to_string(), "en", None).await.unwrap();
+        rustok_test_host::enable_module(db, tenant_id, "blog", serde_json::json!({})).await.unwrap();
+    } else {
+        rustok_test_host::set_module_enabled(db, tenant_id, "blog", false).await.unwrap();
+    }
 }
 
 pub(crate) fn admin() -> SecurityContext {
@@ -108,7 +91,7 @@ impl crate::services::ScheduledPublishAdmission for AllowScheduledPublishFixture
     async fn admit(
         &self,
         _transaction: &sea_orm::DatabaseTransaction,
-        _tenant_id: Uuid,
+        _storage: rustok_api::StorageScope,
     ) -> crate::BlogResult<()> {
         Ok(())
     }
@@ -133,7 +116,11 @@ pub(crate) async fn create_draft_post(
     slug: &str,
 ) -> Uuid {
     post_service(db, event_bus)
-        .create_post(tenant_id, admin(), post_input(slug))
+        .create_post(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            admin(),
+            post_input(slug),
+        )
         .await
         .expect("draft post should be created")
 }
@@ -168,17 +155,22 @@ pub(crate) async fn insert_route(
 ) -> String {
     let source_route = canonical_post_route(slug);
     let now = chrono::Utc::now().fixed_offset();
-    crate::entities::blog_post_route::ActiveModel {
-        tenant_id: sea_orm::Set(tenant_id),
-        source_route: sea_orm::Set(source_route.clone()),
-        target_kind: sea_orm::Set(target_kind.to_string()),
-        target_id: sea_orm::Set(target_id),
-        created_at: sea_orm::Set(now),
-        updated_at: sea_orm::Set(now),
-    }
-    .insert(db)
-    .await
-    .expect("route row should be inserted");
+    let tx = sea_orm::TransactionTrait::begin(db).await.unwrap();
+    rustok_api::StorageScope::try_from(tenant_id)
+        .unwrap()
+        .insert_on::<crate::entities::blog_post_route::Entity>(
+            &tx,
+            [crate::entities::blog_post_route::Model {
+                source_route: source_route.clone(),
+                target_kind: target_kind.to_string(),
+                target_id: target_id,
+                created_at: now,
+                updated_at: now,
+            }],
+        )
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
     source_route
 }
 
@@ -294,7 +286,12 @@ async fn dangling_blog_route_does_not_resolve_to_a_redirect() {
     );
 
     let resolved = post_service(&db, &event_bus)
-        .get_post_by_slug(tenant_id, admin(), "en", "ghost-post")
+        .get_post_by_slug(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            admin(),
+            "en",
+            "ghost-post",
+        )
         .await
         .expect("slug lookup should not fail on a dangling route");
     assert!(
@@ -302,9 +299,13 @@ async fn dangling_blog_route_does_not_resolve_to_a_redirect() {
         "a route whose target post is gone must not resolve"
     );
 
-    let kept = BlogPostRouteOwner::find_redirect(&db, tenant_id, &source_route)
-        .await
-        .expect("route read should not fail");
+    let kept = BlogPostRouteOwner::find_redirect(
+        &db,
+        rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+        &source_route,
+    )
+    .await
+    .expect("route read should not fail");
     assert!(
         kept.is_some(),
         "the dangling row stays for the reconciliation worker to report"
@@ -348,10 +349,14 @@ async fn target_deleted_listener_purges_blog_routes_once() {
         .await
         .expect("target deletion delivery should succeed");
     assert!(
-        BlogPostRouteOwner::find_redirect(&db, tenant_id, &retired_route)
-            .await
-            .expect("route read")
-            .is_none(),
+        BlogPostRouteOwner::find_redirect(
+            &db,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            &retired_route
+        )
+        .await
+        .expect("route read")
+        .is_none(),
         "the routes of a deleted target must be removed"
     );
     assert_eq!(
@@ -402,10 +407,14 @@ async fn target_deleted_listener_keeps_routes_of_other_target_kinds() {
         .expect("target deletion delivery should succeed");
 
     assert!(
-        BlogPostRouteOwner::find_redirect(&db, tenant_id, &foreign_route)
-            .await
-            .expect("route read")
-            .is_some(),
+        BlogPostRouteOwner::find_redirect(
+            &db,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            &foreign_route
+        )
+        .await
+        .expect("route read")
+        .is_some(),
         "Blog must not delete routes owned by another target kind"
     );
     assert_eq!(
@@ -425,15 +434,14 @@ async fn nil_uuid_validation_guards_reject_invalid_identifiers() {
 
     let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
 
+    assert!(rustok_api::StorageScope::try_from(Uuid::nil()).is_err());
     // PostService guards
-    let err = post_service
-        .find_post(Uuid::nil(), Uuid::new_v4())
-        .await
-        .unwrap_err();
-    assert!(err.to_string().contains("Tenant ID must not be nil"));
 
     let err = post_service
-        .find_post(Uuid::new_v4(), Uuid::nil())
+        .find_post(
+            rustok_api::StorageScope::try_from(Uuid::new_v4()).unwrap(),
+            Uuid::nil(),
+        )
         .await
         .unwrap_err();
     assert!(err.to_string().contains("Post ID must not be nil"));
@@ -455,14 +463,13 @@ async fn nil_uuid_validation_guards_reject_invalid_identifiers() {
         metadata: None,
         scheduled_at: None,
     };
-    let err = post_service
-        .create_post(Uuid::nil(), admin.clone(), create_post.clone())
-        .await
-        .unwrap_err();
-    assert!(err.to_string().contains("Tenant ID must not be nil"));
 
     let err = post_service
-        .create_post(Uuid::new_v4(), admin.clone(), create_post)
+        .create_post(
+            rustok_api::StorageScope::try_from(Uuid::new_v4()).unwrap(),
+            admin.clone(),
+            create_post,
+        )
         .await
         .unwrap_err();
     // Input rejection after admission is stored as a safe public outcome; its
@@ -479,14 +486,13 @@ async fn nil_uuid_validation_guards_reject_invalid_identifiers() {
         position: Some(0),
         settings: serde_json::json!({}),
     };
-    let err = category_service
-        .create(Uuid::nil(), admin.clone(), create_cat.clone())
-        .await
-        .unwrap_err();
-    assert!(err.to_string().contains("Tenant ID must not be nil"));
 
     let err = category_service
-        .create(Uuid::new_v4(), admin.clone(), create_cat)
+        .create(
+            rustok_api::StorageScope::try_from(Uuid::new_v4()).unwrap(),
+            admin.clone(),
+            create_cat,
+        )
         .await
         .unwrap_err();
     assert!(
@@ -495,50 +501,37 @@ async fn nil_uuid_validation_guards_reject_invalid_identifiers() {
     );
 
     let err = category_service
-        .get(Uuid::nil(), admin.clone(), Uuid::new_v4(), "en")
-        .await
-        .unwrap_err();
-    assert!(err.to_string().contains("Tenant ID must not be nil"));
-
-    let err = category_service
-        .get(Uuid::new_v4(), admin.clone(), Uuid::nil(), "en")
+        .get(
+            rustok_api::StorageScope::try_from(Uuid::new_v4()).unwrap(),
+            admin.clone(),
+            Uuid::nil(),
+            "en",
+        )
         .await
         .unwrap_err();
     assert!(err.to_string().contains("Category ID must not be nil"));
 
     // TagService guards
-    let create_tag = crate::dto::CreateTagInput {
-        locale: "en".into(),
-        name: "Test Tag".into(),
-        slug: None,
-    };
-    let err = tag_service
-        .create_tag(Uuid::nil(), admin.clone(), create_tag)
-        .await
-        .unwrap_err();
-    assert!(err.to_string().contains("Tenant ID must not be nil"));
 
     let err = tag_service
-        .get_tag(Uuid::nil(), admin.clone(), Uuid::new_v4(), "en")
-        .await
-        .unwrap_err();
-    assert!(err.to_string().contains("Tenant ID must not be nil"));
-
-    let err = tag_service
-        .get_tag(Uuid::new_v4(), admin.clone(), Uuid::nil(), "en")
+        .get_tag(
+            rustok_api::StorageScope::try_from(Uuid::new_v4()).unwrap(),
+            admin.clone(),
+            Uuid::nil(),
+            "en",
+        )
         .await
         .unwrap_err();
     assert!(err.to_string().contains("Tag ID must not be nil"));
 
     // PreviewTokenService guards
-    let err = preview_service
-        .revoke_token(Uuid::nil(), Uuid::new_v4(), admin.clone())
-        .await
-        .unwrap_err();
-    assert!(err.to_string().contains("Tenant ID must not be nil"));
 
     let err = preview_service
-        .revoke_token(Uuid::new_v4(), Uuid::nil(), admin.clone())
+        .revoke_token(
+            rustok_api::StorageScope::try_from(Uuid::new_v4()).unwrap(),
+            Uuid::nil(),
+            admin.clone(),
+        )
         .await
         .unwrap_err();
     assert!(err.to_string().contains("Token ID must not be nil"));
@@ -558,14 +551,24 @@ async fn graphql_preview_read_refuses_a_token_from_another_tenant() {
 
     let preview = crate::services::PreviewTokenService::new(db.clone(), events.clone());
     let minted = preview
-        .create_token(owner_tenant, post_id, admin(), Some(1))
+        .create_token(
+            rustok_api::StorageScope::try_from(owner_tenant).unwrap(),
+            post_id,
+            admin(),
+            Some(1),
+        )
         .await
         .expect("authorized draft owner may mint a token");
     let token = minted.token.expect("plaintext is returned exactly once");
 
     assert_eq!(
         preview
-            .get_post_by_token_for_tenant(owner_tenant, &token, "en", Some("en"))
+            .get_post_by_token_in_scope(
+                rustok_api::StorageScope::try_from(owner_tenant).unwrap(),
+                &token,
+                "en",
+                Some("en")
+            )
             .await
             .expect("owner-tenant preview read must succeed")
             .map(|post| post.id),
@@ -573,7 +576,12 @@ async fn graphql_preview_read_refuses_a_token_from_another_tenant() {
     );
     assert!(
         preview
-            .get_post_by_token_for_tenant(other_tenant, &token, "en", Some("en"))
+            .get_post_by_token_in_scope(
+                rustok_api::StorageScope::try_from(other_tenant).unwrap(),
+                &token,
+                "en",
+                Some("en")
+            )
             .await
             .expect("foreign-tenant preview lookup must not error")
             .is_none(),
@@ -588,13 +596,7 @@ async fn graphql_preview_read_refuses_a_token_from_another_tenant() {
         Some(post_id),
         "preserve the existing REST preview contract"
     );
-    assert!(
-        preview
-            .get_post_by_token_for_tenant(Uuid::nil(), &token, "en", Some("en"))
-            .await
-            .is_err(),
-        "nil request tenant is invalid"
-    );
+    assert!(rustok_api::StorageScope::try_from(Uuid::nil()).is_err());
 }
 
 #[tokio::test]
@@ -630,29 +632,49 @@ async fn bounded_route_cleanup_reports_only_removed_bindings() {
         let txn = db.begin().await.unwrap();
         assert_eq!(
             owner
-                .remove_target_routes_up_to_in_tx(&txn, tenant_id, None, target_id, 1)
+                .remove_target_routes_up_to_in_tx(
+                    &txn,
+                    rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+                    None,
+                    target_id,
+                    1
+                )
                 .await
                 .unwrap(),
             1
         );
         txn.commit().await.unwrap();
         assert!(
-            BlogPostRouteOwner::find_redirect(&db, tenant_id, removed_route)
-                .await
-                .unwrap()
-                .is_none()
+            BlogPostRouteOwner::find_redirect(
+                &db,
+                rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+                removed_route
+            )
+            .await
+            .unwrap()
+            .is_none()
         );
         assert!(
-            BlogPostRouteOwner::find_redirect(&db, tenant_id, remaining_route)
-                .await
-                .unwrap()
-                .is_some()
+            BlogPostRouteOwner::find_redirect(
+                &db,
+                rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+                remaining_route
+            )
+            .await
+            .unwrap()
+            .is_some()
         );
     }
     let txn = db.begin().await.unwrap();
     assert_eq!(
         owner
-            .remove_target_routes_up_to_in_tx(&txn, tenant_id, None, target_id, 1)
+            .remove_target_routes_up_to_in_tx(
+                &txn,
+                rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+                None,
+                target_id,
+                1
+            )
             .await
             .unwrap(),
         0

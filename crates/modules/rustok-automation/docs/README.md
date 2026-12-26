@@ -1,5 +1,12 @@
 # Automation
 
+## Request and execution context
+
+Workflow binds draft storage and author identity once for the request.
+A step obtains its provider context from the execution journal. The actor
+and replay key cannot be supplied by scenario input. See the
+[provider contract](../CRATE_API.md#platform-capability-bindings).
+
 ## Purpose
 
 Automation lets an authorized tenant administrator assemble a linear scenario

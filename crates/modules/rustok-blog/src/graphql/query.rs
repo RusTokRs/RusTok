@@ -1,6 +1,6 @@
 use async_graphql::{Context, ErrorExtensions, Object, Result};
 use rustok_api::{
-    Action, AuthContext, RequestContext, Resource, TenantContext,
+    Action, AuthContext, RequestContext, Resource,
     graphql::{GraphQLError, require_module_enabled, resolve_graphql_locale},
 };
 use rustok_blog_ports::{BlogPublishedPostReadPort, ReadBlogPublishedPost};
@@ -25,7 +25,7 @@ mod widgets;
 use author_profiles::{load_author_profiles_map, map_post, map_post_list_item};
 pub(super) use visibility::public_channel_slug;
 use visibility::{
-    is_post_readable_for_request, is_public_request, query_tenant_id, request_security_context,
+    is_post_readable_for_request, is_public_request, request_security_context,
     security_context_from_auth,
 };
 
@@ -63,7 +63,7 @@ impl BlogQuery {
         ctx: &Context<'_>,
         id: Uuid,
         locale: Option<String>,
-        tenant_id: Option<Uuid>,
+        #[graphql(name = "tenantId")] binding_hint: Option<Uuid>,
     ) -> Result<Option<GqlPost>> {
         if id.is_nil() {
             return Err(
@@ -76,19 +76,18 @@ impl BlogQuery {
         require_public_blog_channel_enabled(ctx).await?;
         let db = ctx.data::<DatabaseConnection>()?;
         let event_bus = ctx.data::<TransactionalEventBus>()?;
-        let tenant = ctx.data::<TenantContext>()?;
-        let tenant_id = query_tenant_id(ctx, tenant, tenant_id)?;
+        let (storage, default_locale) = rustok_api::StorageScope::graphql(ctx, binding_hint)?;
         let locale = resolve_graphql_locale(ctx, locale.as_deref());
 
         let service =
             BlogGraphqlRuntimeData::attached(ctx).post_service(db.clone(), event_bus.clone());
         let post = match service
             .get_post_with_locale_fallback_on_channel(
-                tenant_id,
+                storage,
                 request_security_context(ctx),
                 id,
                 &locale,
-                Some(tenant.default_locale.as_str()),
+                Some(default_locale),
                 public_channel_slug(ctx).as_deref(),
             )
             .await
@@ -111,15 +110,15 @@ impl BlogQuery {
 
         let author_profiles = load_author_profiles_map(
             ctx,
-            tenant_id,
+            storage,
             [Some(post.author_id)],
             locale.as_str(),
-            tenant.default_locale.as_str(),
+            default_locale,
         )
         .await?;
 
         let author_profile = author_profiles.get(&post.author_id).cloned();
-        Ok(Some(map_post(post, author_profile)))
+        Ok(Some(map_post(storage, post, author_profile)))
     }
 
     async fn post_by_slug(
@@ -127,14 +126,13 @@ impl BlogQuery {
         ctx: &Context<'_>,
         slug: String,
         locale: Option<String>,
-        tenant_id: Option<Uuid>,
+        #[graphql(name = "tenantId")] binding_hint: Option<Uuid>,
     ) -> Result<Option<GqlPost>> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
         require_public_blog_channel_enabled(ctx).await?;
         let db = ctx.data::<DatabaseConnection>()?;
         let event_bus = ctx.data::<TransactionalEventBus>()?;
-        let tenant = ctx.data::<TenantContext>()?;
-        let tenant_id = query_tenant_id(ctx, tenant, tenant_id)?;
+        let (storage, default_locale) = rustok_api::StorageScope::graphql(ctx, binding_hint)?;
         let locale = resolve_graphql_locale(ctx, locale.as_deref());
 
         let service =
@@ -147,22 +145,22 @@ impl BlogQuery {
         let post = if scope == PermissionScope::Own || can_read_non_public_posts(&security) {
             match service
                 .get_post_by_slug_on_channel(
-                    tenant_id,
+                    storage,
                     security,
                     &locale,
                     &slug,
-                    Some(tenant.default_locale.as_str()),
+                    Some(default_locale),
                     public_channel_slug(ctx).as_deref(),
                 )
                 .await
             {
-                Ok(post) => post.map(GqlPost::from),
+                Ok(post) => post.map(|post| GqlPost::from((storage, post))),
                 Err(BlogError::PostNotFound(_) | BlogError::Forbidden(_)) => None,
                 Err(error) => return Err(crate::error::public::to_graphql_error(error)),
             }
         } else {
             let context = crate::published_post_read_context(
-                tenant_id,
+                storage,
                 &locale,
                 ctx.data_opt::<RequestContext>(),
             )
@@ -172,21 +170,21 @@ impl BlogQuery {
                     context,
                     ReadBlogPublishedPost {
                         slug,
-                        fallback_locale: Some(tenant.default_locale.clone()),
+                        fallback_locale: Some(default_locale.to_owned()),
                     },
                 )
                 .await
                 .map_err(crate::error::public::port_to_graphql_error)?
-                .map(GqlPost::from)
+                .map(|post| GqlPost::from((storage, post)))
         };
 
         if let Some(mut post) = post {
             let author_profiles = load_author_profiles_map(
                 ctx,
-                tenant_id,
+                storage,
                 [post.author_id],
                 locale.as_str(),
-                tenant.default_locale.as_str(),
+                default_locale,
             )
             .await?;
 
@@ -203,14 +201,13 @@ impl BlogQuery {
         &self,
         ctx: &Context<'_>,
         filter: Option<PostsFilter>,
-        tenant_id: Option<Uuid>,
+        #[graphql(name = "tenantId")] binding_hint: Option<Uuid>,
     ) -> Result<GqlPostList> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
         require_public_blog_channel_enabled(ctx).await?;
         let db = ctx.data::<DatabaseConnection>()?;
         let event_bus = ctx.data::<TransactionalEventBus>()?;
-        let tenant = ctx.data::<TenantContext>()?;
-        let tenant_id = query_tenant_id(ctx, tenant, tenant_id)?;
+        let (storage, default_locale) = rustok_api::StorageScope::graphql(ctx, binding_hint)?;
 
         let filter = filter.unwrap_or(PostsFilter {
             status: None,
@@ -241,7 +238,7 @@ impl BlogQuery {
         let list_started_at = Instant::now();
         let result = service
             .list_posts_with_locale_fallback_on_channel(
-                tenant_id,
+                storage,
                 request_security_context(ctx),
                 crate::PostListQuery {
                     status: filter.status.map(Into::into),
@@ -258,7 +255,7 @@ impl BlogQuery {
                     sort_by: Some(filter.sort_by.map(Into::into).unwrap_or_default()),
                     sort_order: Some(filter.sort_order.map(Into::into).unwrap_or_default()),
                 },
-                Some(tenant.default_locale.as_str()),
+                Some(default_locale),
                 public_channel_slug(ctx).as_deref(),
             )
             .await
@@ -273,10 +270,10 @@ impl BlogQuery {
 
         let author_profiles = load_author_profiles_map(
             ctx,
-            tenant_id,
+            storage,
             result.items.iter().map(|item| Some(item.author_id)),
             locale.as_str(),
-            tenant.default_locale.as_str(),
+            default_locale,
         )
         .await?;
         let items = result
@@ -305,12 +302,15 @@ impl BlogQuery {
     /// Aggregate post counters for admin dashboards. The keyset listing never
     /// counts rows, so this is the module's only COUNT surface. Authors with
     /// Own scope see counters for their own posts only.
-    async fn blog_stats(&self, ctx: &Context<'_>, tenant_id: Uuid) -> Result<GqlBlogStats> {
-        let tenant = ctx.data::<TenantContext>()?;
+    async fn blog_stats(
+        &self,
+        ctx: &Context<'_>,
+        #[graphql(name = "tenantId")] binding_hint: Uuid,
+    ) -> Result<GqlBlogStats> {
         let auth = ctx
             .data_opt::<AuthContext>()
             .ok_or_else(async_graphql::FieldError::unauthenticated)?;
-        let tenant_id = query_tenant_id(ctx, tenant, Some(tenant_id))?;
+        let (storage, _) = rustok_api::StorageScope::graphql(ctx, Some(binding_hint))?;
         if auth.user_id.is_nil()
             || !rustok_api::has_any_effective_permission(
                 &auth.permissions,
@@ -328,7 +328,7 @@ impl BlogQuery {
             BlogGraphqlRuntimeData::attached(ctx).post_service(db.clone(), event_bus.clone());
         let stats_started_at = Instant::now();
         let counts = service
-            .count_posts_by_status(tenant_id, security_context_from_auth(auth))
+            .count_posts_by_status(storage, security_context_from_auth(auth))
             .await
             .map_err(crate::error::public::to_graphql_error)?;
         metrics::record_read_path_query(
@@ -351,14 +351,13 @@ impl BlogQuery {
         &self,
         ctx: &Context<'_>,
         filter: Option<PublicPostsFilter>,
-        tenant_id: Option<Uuid>,
+        #[graphql(name = "tenantId")] binding_hint: Option<Uuid>,
     ) -> Result<GqlPublicPostList> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
         require_public_blog_channel_enabled(ctx).await?;
         let db = ctx.data::<DatabaseConnection>()?;
         let event_bus = ctx.data::<TransactionalEventBus>()?;
-        let tenant = ctx.data::<TenantContext>()?;
-        let tenant_id = query_tenant_id(ctx, tenant, tenant_id)?;
+        let (storage, default_locale) = rustok_api::StorageScope::graphql(ctx, binding_hint)?;
 
         let filter = filter.unwrap_or_default();
         let locale = resolve_graphql_locale(ctx, filter.locale.as_deref());
@@ -385,9 +384,9 @@ impl BlogQuery {
             BlogGraphqlRuntimeData::attached(ctx).post_service(db.clone(), event_bus.clone());
         let page = service
             .list_public_visible_keyset(
-                tenant_id,
+                storage,
                 query,
-                Some(tenant.default_locale.as_str()),
+                Some(default_locale),
                 public_channel_slug(ctx).as_deref(),
             )
             .await
@@ -395,10 +394,10 @@ impl BlogQuery {
 
         let author_profiles = load_author_profiles_map(
             ctx,
-            tenant_id,
+            storage,
             page.items.iter().map(|item| Some(item.author_id)),
             locale.as_str(),
-            tenant.default_locale.as_str(),
+            default_locale,
         )
         .await?;
         let items = page
@@ -421,7 +420,7 @@ impl BlogQuery {
         ctx: &Context<'_>,
         id: Uuid,
         locale: Option<String>,
-        tenant_id: Option<Uuid>,
+        #[graphql(name = "tenantId")] binding_hint: Option<Uuid>,
     ) -> Result<Option<GqlBlogCategory>> {
         if id.is_nil() {
             return Err(
@@ -434,14 +433,13 @@ impl BlogQuery {
         require_public_blog_channel_enabled(ctx).await?;
         let db = ctx.data::<DatabaseConnection>()?;
         let event_bus = ctx.data::<TransactionalEventBus>()?;
-        let tenant = ctx.data::<TenantContext>()?;
-        let tenant_id = query_tenant_id(ctx, tenant, tenant_id)?;
+        let (storage, _) = rustok_api::StorageScope::graphql(ctx, binding_hint)?;
         let locale = resolve_graphql_locale(ctx, locale.as_deref());
 
         let service =
             BlogGraphqlRuntimeData::attached(ctx).category_service(db.clone(), event_bus.clone());
         let category = service
-            .get(tenant_id, request_security_context(ctx), id, &locale)
+            .get(storage, request_security_context(ctx), id, &locale)
             .await;
 
         match category {
@@ -456,14 +454,13 @@ impl BlogQuery {
         &self,
         ctx: &Context<'_>,
         filter: Option<BlogCategoriesFilter>,
-        tenant_id: Option<Uuid>,
+        #[graphql(name = "tenantId")] binding_hint: Option<Uuid>,
     ) -> Result<GqlBlogCategoryList> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
         require_public_blog_channel_enabled(ctx).await?;
         let db = ctx.data::<DatabaseConnection>()?;
         let event_bus = ctx.data::<TransactionalEventBus>()?;
-        let tenant = ctx.data::<TenantContext>()?;
-        let tenant_id = query_tenant_id(ctx, tenant, tenant_id)?;
+        let (storage, _) = rustok_api::StorageScope::graphql(ctx, binding_hint)?;
 
         let filter = filter.unwrap_or_default();
         let locale = resolve_graphql_locale(ctx, filter.locale.as_deref());
@@ -474,7 +471,7 @@ impl BlogQuery {
             BlogGraphqlRuntimeData::attached(ctx).category_service(db.clone(), event_bus.clone());
         let (items, total) = service
             .list(
-                tenant_id,
+                storage,
                 request_security_context(ctx),
                 crate::dto::ListCategoriesFilter {
                     locale: Some(locale),
@@ -496,20 +493,14 @@ impl BlogQuery {
         &self,
         ctx: &Context<'_>,
         locale: Option<String>,
-        tenant_id: Option<Uuid>,
+        #[graphql(name = "tenantId")] binding_hint: Option<Uuid>,
     ) -> Result<Vec<GqlPostListItem>> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
-        let tenant = ctx.data::<TenantContext>()?;
-        let tenant_id = query_tenant_id(ctx, tenant, tenant_id)?;
-        if !tenant.is_active {
-            return Err(crate::error::public::to_graphql_error(
-                BlogError::forbidden("Blog tenant is not active"),
-            ));
-        }
+        let (storage, default_locale) = rustok_api::StorageScope::graphql(ctx, binding_hint)?;
         let runtime = BlogGraphqlRuntimeData::attached(ctx);
         require_channel_binding(
             runtime.channel_availability(),
-            tenant_id,
+            storage,
             ctx.data_opt::<RequestContext>(),
         )
         .await?;
@@ -520,9 +511,9 @@ impl BlogQuery {
         let locale = resolve_graphql_locale(ctx, locale.as_deref());
         service
             .list_public_feed_posts(
-                tenant_id,
+                storage,
                 &locale,
-                Some(tenant.default_locale.as_str()),
+                Some(default_locale),
                 public_channel_slug(ctx).as_deref(),
             )
             .await
@@ -543,17 +534,11 @@ impl BlogQuery {
         latest_tag: Option<String>,
     ) -> Result<GqlPublicEditorialFeed> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
-        let tenant = ctx.data::<TenantContext>()?;
-        let tenant_id = query_tenant_id(ctx, tenant, None)?;
-        if !tenant.is_active {
-            return Err(crate::error::public::to_graphql_error(
-                BlogError::forbidden("Blog tenant is not active"),
-            ));
-        }
+        let (storage, default_locale) = rustok_api::StorageScope::graphql(ctx, None)?;
         let runtime = BlogGraphqlRuntimeData::attached(ctx);
         require_channel_binding(
             runtime.channel_availability(),
-            tenant_id,
+            storage,
             ctx.data_opt::<RequestContext>(),
         )
         .await?;
@@ -564,9 +549,9 @@ impl BlogQuery {
         let locale = resolve_graphql_locale(ctx, locale.as_deref());
         let feed = service
             .public_editorial_feed(
-                tenant_id,
+                storage,
                 &locale,
-                Some(tenant.default_locale.as_str()),
+                Some(default_locale),
                 public_channel_slug(ctx).as_deref(),
                 crate::PublicFeaturedSelection::from_settings(
                     featured_pinned_only,
@@ -584,13 +569,13 @@ impl BlogQuery {
             runtime
                 .profile_summary_reader()
                 .map(|reader| reader.as_ref()),
-            tenant_id,
+            storage,
             feed.featured
                 .iter()
                 .chain(&feed.latest)
                 .map(|post| post.author_id),
             &locale,
-            &tenant.default_locale,
+            default_locale,
         )
         .await;
         let map_card = |post: crate::PostSummary| {
@@ -612,17 +597,11 @@ impl BlogQuery {
         published_only: Option<bool>,
     ) -> Result<Vec<GqlBlogCategoryDirectoryEntry>> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
-        let tenant = ctx.data::<TenantContext>()?;
-        let tenant_id = query_tenant_id(ctx, tenant, None)?;
-        if !tenant.is_active {
-            return Err(crate::error::public::to_graphql_error(
-                BlogError::forbidden("Blog tenant is not active"),
-            ));
-        }
+        let (storage, _) = rustok_api::StorageScope::graphql(ctx, None)?;
         let runtime = BlogGraphqlRuntimeData::attached(ctx);
         require_channel_binding(
             runtime.channel_availability(),
-            tenant_id,
+            storage,
             ctx.data_opt::<RequestContext>(),
         )
         .await?;
@@ -632,7 +611,7 @@ impl BlogQuery {
         );
         let locale = resolve_graphql_locale(ctx, locale.as_deref());
         let mut rows = service
-            .public_directory(tenant_id, &locale, root_only.unwrap_or(false))
+            .public_directory(storage, &locale, root_only.unwrap_or(false))
             .await
             .map_err(crate::error::public::to_graphql_error)?;
         if published_only.unwrap_or(false) && !rows.is_empty() {
@@ -642,7 +621,7 @@ impl BlogQuery {
             );
             rows = posts
                 .filter_public_directory_by_articles(
-                    tenant_id,
+                    storage,
                     public_channel_slug(ctx).as_deref(),
                     rows,
                 )
@@ -659,17 +638,11 @@ impl BlogQuery {
         locale: Option<String>,
     ) -> Result<Vec<GqlBlogTagDirectoryEntry>> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
-        let tenant = ctx.data::<TenantContext>()?;
-        let tenant_id = query_tenant_id(ctx, tenant, None)?;
-        if !tenant.is_active {
-            return Err(crate::error::public::to_graphql_error(
-                BlogError::forbidden("Blog tenant is not active"),
-            ));
-        }
+        let (storage, default_locale) = rustok_api::StorageScope::graphql(ctx, None)?;
         let runtime = BlogGraphqlRuntimeData::attached(ctx);
         require_channel_binding(
             runtime.channel_availability(),
-            tenant_id,
+            storage,
             ctx.data_opt::<RequestContext>(),
         )
         .await?;
@@ -680,9 +653,9 @@ impl BlogQuery {
         let locale = resolve_graphql_locale(ctx, locale.as_deref());
         service
             .public_tag_directory(
-                tenant_id,
+                storage,
                 &locale,
-                Some(tenant.default_locale.as_str()),
+                Some(default_locale),
                 public_channel_slug(ctx).as_deref(),
             )
             .await
@@ -694,13 +667,12 @@ impl BlogQuery {
         &self,
         ctx: &Context<'_>,
         filter: Option<BlogTagsFilter>,
-        tenant_id: Option<Uuid>,
+        #[graphql(name = "tenantId")] binding_hint: Option<Uuid>,
     ) -> Result<GqlBlogTagList> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
         require_public_blog_channel_enabled(ctx).await?;
         let db = ctx.data::<DatabaseConnection>()?;
-        let tenant = ctx.data::<TenantContext>()?;
-        let tenant_id = query_tenant_id(ctx, tenant, tenant_id)?;
+        let (storage, _) = rustok_api::StorageScope::graphql(ctx, binding_hint)?;
 
         let filter = filter.unwrap_or_default();
         let locale = resolve_graphql_locale(ctx, filter.locale.as_deref());
@@ -711,7 +683,7 @@ impl BlogQuery {
             .tag_service(db.clone(), ctx.data::<TransactionalEventBus>()?.clone());
         let (items, total) = service
             .list_tags(
-                tenant_id,
+                storage,
                 request_security_context(ctx),
                 crate::dto::ListTagsFilter {
                     locale: Some(locale),
@@ -737,34 +709,28 @@ impl BlogQuery {
         require_module_enabled(ctx, MODULE_SLUG).await?;
         let db = ctx.data::<DatabaseConnection>()?;
         let event_bus = ctx.data::<TransactionalEventBus>()?;
-        let tenant = ctx.data::<TenantContext>()?;
         let locale = resolve_graphql_locale(ctx, locale.as_deref());
 
-        let tenant_id = query_tenant_id(ctx, tenant, None)?;
+        let (storage, default_locale) = rustok_api::StorageScope::graphql(ctx, None)?;
         let service = BlogGraphqlRuntimeData::attached(ctx)
             .preview_token_service(db.clone(), event_bus.clone());
         let post = service
-            .get_post_by_token_for_tenant(
-                tenant_id,
-                &token,
-                &locale,
-                Some(tenant.default_locale.as_str()),
-            )
+            .get_post_by_token_in_scope(storage, &token, &locale, Some(default_locale))
             .await
             .map_err(crate::error::public::to_graphql_error)?;
 
         match post {
-            Some(post) => Ok(Some(map_post(post, None))),
+            Some(post) => Ok(Some(map_post(storage, post, None))),
             None => Ok(None),
         }
     }
 }
 
 async fn require_public_blog_channel_enabled(ctx: &Context<'_>) -> Result<()> {
-    let tenant = ctx.data::<TenantContext>()?;
+    let (storage, _) = rustok_api::StorageScope::graphql(ctx, None)?;
     ensure_public_blog_channel_enabled(
         BlogGraphqlRuntimeData::attached(ctx).channel_availability(),
-        tenant.id,
+        storage,
         ctx.data_opt::<RequestContext>(),
         ctx.data_opt::<AuthContext>().is_some(),
     )
@@ -773,7 +739,7 @@ async fn require_public_blog_channel_enabled(ctx: &Context<'_>) -> Result<()> {
 
 pub(super) async fn ensure_authenticated_blog_channel_enabled(
     channel: &crate::BlogChannelAvailability,
-    tenant_id: Uuid,
+    storage: rustok_api::StorageScope,
     request_context: Option<&RequestContext>,
 ) -> Result<()> {
     let Some(request_context) = request_context else {
@@ -791,12 +757,12 @@ pub(super) async fn ensure_authenticated_blog_channel_enabled(
         );
     }
 
-    require_channel_binding(channel, tenant_id, Some(request_context)).await
+    require_channel_binding(channel, storage, Some(request_context)).await
 }
 
 pub(super) async fn ensure_public_blog_channel_enabled(
     channel: &crate::BlogChannelAvailability,
-    tenant_id: Uuid,
+    storage: rustok_api::StorageScope,
     request_context: Option<&RequestContext>,
     is_authenticated: bool,
 ) -> Result<()> {
@@ -804,16 +770,16 @@ pub(super) async fn ensure_public_blog_channel_enabled(
         return Ok(());
     }
 
-    require_channel_binding(channel, tenant_id, request_context).await
+    require_channel_binding(channel, storage, request_context).await
 }
 
 async fn require_channel_binding(
     channel: &crate::BlogChannelAvailability,
-    tenant_id: Uuid,
+    storage: rustok_api::StorageScope,
     request_context: Option<&RequestContext>,
 ) -> Result<()> {
     let enabled = channel
-        .for_request(tenant_id, request_context)
+        .for_request(storage, request_context)
         .await
         .map_err(|_| {
             <async_graphql::FieldError as rustok_api::graphql::GraphQLError>::internal_error(

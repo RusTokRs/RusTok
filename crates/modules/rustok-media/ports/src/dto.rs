@@ -32,6 +32,12 @@ pub struct MediaItem {
     pub created_at: DateTime<Utc>,
 }
 
+impl MediaItem {
+    pub fn belongs_to(&self, scope: rustok_api::StorageScope) -> bool {
+        scope.matches(self.tenant_id)
+    }
+}
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, Eq, PartialEq)]
 #[serde(rename_all = "snake_case")]
 pub enum MediaAssetReferenceAdmissionState {

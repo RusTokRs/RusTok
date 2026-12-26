@@ -21,6 +21,8 @@ const serviceFallbackCheck = {
     "ensure_builder_preview_enabled_for_tenant",
     "ensure_builder_properties_enabled_for_tenant",
     "ensure_builder_enabled",
+    ".granted_settings_in_tx(txn, tenant_id, \"pages\")",
+    "StaticModuleSettingsGrant::Denied => Err(PagesError::feature_disabled(feature))",
     "PagesError::feature_disabled",
   ],
 };
@@ -31,7 +33,8 @@ const hostChecks = [
     label: "rustok-pages reviewed publish capability gate",
     file: "crates/modules/rustok-pages/src/services/page/reviewed_publish.rs",
     tokens: [
-      "ensure_builder_publish_enabled_in_tx",
+      "builder_settings(tenant_id, Some(&txn), \"builder.publish.enabled\")",
+      "if !builder_publish_enabled(settings.as_ref())",
       "is_builder_enabled",
       "is_builder_publish_enabled",
       "PagesError::feature_disabled(\"builder.publish.enabled\")",

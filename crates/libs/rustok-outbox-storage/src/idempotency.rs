@@ -193,6 +193,32 @@ pub async fn observe_receipt<T: Serialize>(
     }
 }
 
+/// Derive and admit a command using the same immutable storage binding.
+/// Keep the deployed namespace, caller key framing and stored scope unchanged.
+#[allow(clippy::too_many_arguments)]
+pub async fn admit_bound<T: Serialize>(
+    database: &DatabaseConnection,
+    storage: rustok_api::StorageScope,
+    owner: &str,
+    actor: Uuid,
+    operation: &str,
+    subject: Option<Uuid>,
+    caller_key: &str,
+    request: &T,
+) -> Result<Admission, PortError> {
+    let id = storage.for_adapter();
+    let key = scoped_caller_idempotency_key(owner, id, actor, operation, subject, caller_key);
+    admit(
+        database,
+        OwnerOperationScope::Tenant(id),
+        owner,
+        &key,
+        operation,
+        request,
+    )
+    .await
+}
+
 /// Atomically admits an owner-scoped idempotent operation or returns its
 /// stored terminal result. The same explicit owner scope, owner, and key
 /// cannot be rebound to another operation or request payload.

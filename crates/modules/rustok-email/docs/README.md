@@ -3,6 +3,10 @@
 `rustok-email` is the core email delivery module of the platform. It holds SMTP transport,
 typed email rendering and delivery helpers for auth and operational notification flows.
 
+Delivery uses the binding from `PortContext`. The platform derives the
+delivery UUID from the original namespace, binding and caller's key in
+the same order on retries.
+
 ## Purpose
 
 - publish the canonical runtime entry type `EmailModule`;

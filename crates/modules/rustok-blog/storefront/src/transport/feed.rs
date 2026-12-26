@@ -16,22 +16,22 @@ pub async fn render_rss_feed(
     let tenant = tenant_context
         .filter(|tenant| tenant.is_active && !tenant.id.is_nil())
         .ok_or("Blog tenant context is unavailable")?;
-    let (tenant_id, fallback_locale) = (tenant.id, &tenant.default_locale);
+    let storage = rustok_api::StorageScope::admitted(tenant, auth_context, None)
+        .map_err(|_| "Blog storage admission changed")?;
+    let fallback_locale = &tenant.default_locale;
 
-    if request_context.is_some_and(|context| context.tenant_id != tenant_id)
-        || auth_context.is_some_and(|auth| auth.tenant_id != tenant_id)
-    {
+    if request_context.is_some_and(|context| !context.matches_binding(storage.for_adapter())) {
         return Err("Blog tenant context mismatch");
     }
 
-    match rustok_blog::blog_module_available_from_host(runtime, tenant_id).await {
+    match rustok_blog::blog_module_available_from_host(runtime, storage).await {
         Ok(true) => {}
         Ok(false) => return Err("Blog is not enabled for this tenant"),
         Err(_) => return Err("Blog module state is unavailable"),
     }
 
     let enabled = BlogChannelAvailability::from_runtime(runtime)
-        .for_request(tenant_id, request_context)
+        .for_request(storage, request_context)
         .await
         .map_err(|_| "Blog channel state is unavailable")?;
     if enabled == Some(false) {
@@ -85,7 +85,7 @@ pub async fn render_rss_feed(
         .with_taxonomy_port(rustok_blog::blog_taxonomy_from_runtime(runtime))
         .with_channel_availability(BlogChannelAvailability::from_runtime(runtime))
         .list_public_feed_posts(
-            tenant_id,
+            storage,
             locale,
             Some(fallback_locale.as_str()),
             channel_slug,

@@ -44,10 +44,10 @@ fn mutation_context<'a>(
     tenant_default_locale: Option<&'a str>,
 ) -> ProfileMutationContext<'a> {
     ProfileMutationContext {
-        tenant_id,
+        scope: support::scope(tenant_id),
         actor_id: user_id,
         user_id,
-        tenant_default_locale,
+        default_locale: tenant_default_locale,
     }
 }
 
@@ -100,7 +100,8 @@ async fn upsert_and_get_profile_by_user() {
     assert_eq!(created.preferred_locale.as_deref(), Some("ru"));
 
     let fetched = service
-        .get_profile(tenant_id, user_id, Some("de"), Some("en"))
+        .bind(support::scope(tenant_id))
+        .get_profile(user_id, Some("de"), Some("en"))
         .await
         .unwrap();
     assert_eq!(fetched.handle, "creator-one");
@@ -129,7 +130,8 @@ async fn get_profile_by_handle_normalizes_lookup() {
         .unwrap();
 
     let fetched = service
-        .get_profile_by_handle(tenant_id, "  CREATOR-one ", None, Some("en"))
+        .bind(support::scope(tenant_id))
+        .get_profile_by_handle("  CREATOR-one ", None, Some("en"))
         .await
         .unwrap();
 
@@ -146,7 +148,8 @@ async fn batched_handle_reader_rejects_unbounded_requests() {
         .collect::<Vec<_>>();
 
     let error = service
-        .find_profile_records_by_handles(tenant_id, &handles, Some("en"), Some("en"))
+        .bind(support::scope(tenant_id))
+        .find_profile_records_by_handles(&handles, Some("en"), Some("en"))
         .await
         .unwrap_err();
 
@@ -181,8 +184,8 @@ async fn batched_handle_reader_uses_one_owner_lookup_contract() {
         .unwrap();
 
     let profiles = service
+        .bind(support::scope(tenant_id))
         .find_profile_records_by_handles(
-            tenant_id,
             &[
                 "CREATOR-one".to_string(),
                 "creator-one".to_string(),
@@ -264,7 +267,8 @@ async fn summary_uses_profile_reader_path() {
         .unwrap();
 
     let summary = service
-        .get_profile_summary(tenant_id, user_id, Some("ru"), Some("en"))
+        .bind(support::scope(tenant_id))
+        .get_profile_summary(user_id, Some("ru"), Some("en"))
         .await
         .unwrap();
 
@@ -332,7 +336,7 @@ async fn batched_reader_uses_locale_fallback_and_skips_missing_profiles() {
 
     let profiles = service
         .find_profile_summaries(
-            tenant_id,
+            support::scope(tenant_id),
             &[first_user_id, second_user_id, missing_user_id],
             Some("ru"),
             Some("en"),
@@ -413,38 +417,46 @@ async fn dataloader_batches_profile_summary_requests() {
         .with_taxonomy_runtime(support::taxonomy_runtime(&db)),
         tokio::spawn,
     );
+    let foreign_key = ProfileSummaryLoaderKey {
+        scope: support::scope(Uuid::new_v4()),
+        user_id: first_user_id,
+        requested_locale: Some("en".to_string()),
+        default_locale: Some("en".to_string()),
+    };
     let loaded = loader
         .load_many(vec![
+            foreign_key.clone(),
             ProfileSummaryLoaderKey {
-                tenant_id,
+                scope: support::scope(tenant_id),
                 user_id: first_user_id,
                 requested_locale: Some("en".to_string()),
-                tenant_default_locale: Some("en".to_string()),
+                default_locale: Some("en".to_string()),
             },
             ProfileSummaryLoaderKey {
-                tenant_id,
+                scope: support::scope(tenant_id),
                 user_id: second_user_id,
                 requested_locale: Some("en".to_string()),
-                tenant_default_locale: Some("en".to_string()),
+                default_locale: Some("en".to_string()),
             },
             ProfileSummaryLoaderKey {
-                tenant_id,
+                scope: support::scope(tenant_id),
                 user_id: missing_user_id,
                 requested_locale: Some("en".to_string()),
-                tenant_default_locale: Some("en".to_string()),
+                default_locale: Some("en".to_string()),
             },
         ])
         .await
         .unwrap();
 
     assert_eq!(loaded.len(), 2);
+    assert!(!loaded.contains_key(&foreign_key));
     assert_eq!(
         loaded
             .get(&ProfileSummaryLoaderKey {
-                tenant_id,
+                scope: support::scope(tenant_id),
                 user_id: first_user_id,
                 requested_locale: Some("en".to_string()),
-                tenant_default_locale: Some("en".to_string()),
+                default_locale: Some("en".to_string()),
             })
             .unwrap()
             .display_name,
@@ -453,10 +465,10 @@ async fn dataloader_batches_profile_summary_requests() {
     assert_eq!(
         loaded
             .get(&ProfileSummaryLoaderKey {
-                tenant_id,
+                scope: support::scope(tenant_id),
                 user_id: second_user_id,
                 requested_locale: Some("en".to_string()),
-                tenant_default_locale: Some("en".to_string()),
+                default_locale: Some("en".to_string()),
             })
             .unwrap()
             .display_name,
@@ -465,10 +477,10 @@ async fn dataloader_batches_profile_summary_requests() {
     assert_eq!(
         loaded
             .get(&ProfileSummaryLoaderKey {
-                tenant_id,
+                scope: support::scope(tenant_id),
                 user_id: first_user_id,
                 requested_locale: Some("en".to_string()),
-                tenant_default_locale: Some("en".to_string()),
+                default_locale: Some("en".to_string()),
             })
             .unwrap()
             .tags,
@@ -477,20 +489,20 @@ async fn dataloader_batches_profile_summary_requests() {
     assert_eq!(
         loaded
             .get(&ProfileSummaryLoaderKey {
-                tenant_id,
+                scope: support::scope(tenant_id),
                 user_id: second_user_id,
                 requested_locale: Some("en".to_string()),
-                tenant_default_locale: Some("en".to_string()),
+                default_locale: Some("en".to_string()),
             })
             .unwrap()
             .tags,
         vec!["design".to_string()]
     );
     assert!(!loaded.contains_key(&ProfileSummaryLoaderKey {
-        tenant_id,
+        scope: support::scope(tenant_id),
         user_id: missing_user_id,
         requested_locale: Some("en".to_string()),
-        tenant_default_locale: Some("en".to_string()),
+        default_locale: Some("en".to_string()),
     }));
 }
 
@@ -565,6 +577,76 @@ async fn targeted_updates_modify_existing_profile() {
 }
 
 #[tokio::test]
+async fn bound_content_edit_isolates_profiles_and_rolls_back_with_publication() {
+    use entities::{profile, profile_translation as translation};
+    use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+
+    let (db, _, event_bus) = setup_context().await;
+    let mutations = ProfileMutationService::new(&db, &event_bus);
+    let user = Uuid::new_v4();
+    let context = mutation_context(Uuid::new_v4(), user, Some("en"));
+    let other = mutation_context(Uuid::new_v4(), Uuid::new_v4(), Some("en"));
+    for target in [context, other] {
+        let mut input = profile_input();
+        input.tags.clear();
+        input.preferred_locale = Some("en".into());
+        mutations
+            .upsert_profile_with_event(target, input)
+            .await
+            .unwrap();
+    }
+    let snapshot = |id: Uuid| {
+        let db = &db;
+        async move {
+            let root = profile::Entity::find_by_id(id)
+                .one(db)
+                .await
+                .unwrap()
+                .unwrap();
+            let copies = translation::Entity::find()
+                .filter(translation::Column::ProfileUserId.eq(id))
+                .all(db)
+                .await
+                .unwrap();
+            assert_eq!(copies.len(), 1);
+            (root, copies.into_iter().next().unwrap())
+        }
+    };
+    let before = snapshot(user).await;
+    let untouched = snapshot(other.user_id).await;
+    let foreign = ProfileMutationContext {
+        user_id: user,
+        ..other
+    };
+    assert!(matches!(
+        mutations.update_profile_content_with_event(foreign, "Foreign", None).await,
+        Err(ProfileError::ProfileNotFound(id)) if id == user
+    ));
+    assert_eq!(snapshot(user).await, before);
+
+    let read_only = TransactionalEventBus::read_only();
+    let unavailable = ProfileMutationService::new(&db, &read_only);
+    assert!(matches!(
+        unavailable
+            .update_profile_content_with_event(context, "Discard", Some("Temporary"))
+            .await,
+        Err(ProfileError::EventPublishUnavailable)
+    ));
+    assert_eq!(snapshot(user).await, before);
+
+    mutations
+        .update_profile_content_with_event(context, "Saved", None)
+        .await
+        .unwrap();
+    let (_, copy) = snapshot(user).await;
+    assert_eq!(copy.id, before.1.id);
+    assert_eq!(copy.created_at, before.1.created_at);
+    assert_eq!(copy.display_name, "Saved");
+    assert_eq!(copy.bio, None);
+    assert_eq!(snapshot(other.user_id).await, untouched);
+}
+
+#[tokio::test]
 async fn locale_change_that_would_hide_the_only_profile_copy_does_not_commit() {
     let (db, service, event_bus) = setup_context().await;
     let mutations = ProfileMutationService::new(&db, &event_bus)
@@ -585,7 +667,8 @@ async fn locale_change_that_would_hide_the_only_profile_copy_does_not_commit() {
         ));
     }
     let persisted = service
-        .get_profile(tenant_id, user_id, Some("ru"), Some("en"))
+        .bind(support::scope(tenant_id))
+        .get_profile(user_id, Some("ru"), Some("en"))
         .await
         .unwrap();
     assert_eq!(persisted, initial);
@@ -627,7 +710,8 @@ async fn media_patch_only_changes_the_supplied_slots() {
     ));
 
     let persisted = service
-        .get_profile(tenant_id, user_id, None, Some("en"))
+        .bind(support::scope(tenant_id))
+        .get_profile(user_id, None, Some("en"))
         .await
         .unwrap();
     assert_eq!(persisted, result);
@@ -662,13 +746,13 @@ async fn backfill_profile_creates_missing_profile_with_generated_handle() {
 
     let result = mutations
         .backfill_profile_with_event(ProfileBackfillRequest {
-            tenant_id,
+            scope: support::scope(tenant_id),
             user_id,
             email: "jane.doe@example.com",
             display_name: None,
             preferred_locale: Some("de"),
             visibility: ProfileVisibility::Authenticated,
-            tenant_default_locale: Some("en"),
+            default_locale: Some("en"),
         })
         .await
         .unwrap();
@@ -692,37 +776,37 @@ async fn backfill_profile_uses_suffix_and_skips_existing_profile() {
 
     let first = mutations
         .backfill_profile_with_event(ProfileBackfillRequest {
-            tenant_id,
+            scope: support::scope(tenant_id),
             user_id: first_user_id,
             email: "same@example.com",
             display_name: Some("Same Name"),
             preferred_locale: Some("en"),
             visibility: ProfileVisibility::Public,
-            tenant_default_locale: Some("en"),
+            default_locale: Some("en"),
         })
         .await
         .unwrap();
     let second = mutations
         .backfill_profile_with_event(ProfileBackfillRequest {
-            tenant_id,
+            scope: support::scope(tenant_id),
             user_id: second_user_id,
             email: "same@example.com",
             display_name: Some("Same Name"),
             preferred_locale: Some("en"),
             visibility: ProfileVisibility::Public,
-            tenant_default_locale: Some("en"),
+            default_locale: Some("en"),
         })
         .await
         .unwrap();
     let repeat = mutations
         .backfill_profile_with_event(ProfileBackfillRequest {
-            tenant_id,
+            scope: support::scope(tenant_id),
             user_id: second_user_id,
             email: "changed@example.com",
             display_name: Some("Changed Name"),
             preferred_locale: Some("fr"),
             visibility: ProfileVisibility::Private,
-            tenant_default_locale: Some("en"),
+            default_locale: Some("en"),
         })
         .await
         .unwrap();

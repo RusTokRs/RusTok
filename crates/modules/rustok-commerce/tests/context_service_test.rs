@@ -8,7 +8,7 @@ use rustok_commerce::services::StoreContextService;
 use rustok_region::dto::{CreateRegionInput, RegionTranslationInput};
 use rustok_region::services::RegionService;
 use rustok_test_utils::db::setup_test_db;
-use sea_orm::{ConnectionTrait, DatabaseBackend, DatabaseConnection, Statement};
+use sea_orm::DatabaseConnection;
 use std::str::FromStr;
 use uuid::Uuid;
 
@@ -387,20 +387,14 @@ async fn resolve_context_falls_back_to_default_locale_when_requested_locale_disa
 }
 
 async fn seed_tenant_context(db: &DatabaseConnection, tenant_id: Uuid) {
-    db.execute_raw(Statement::from_sql_and_values(
-        DatabaseBackend::Sqlite,
-        "INSERT INTO tenants (id, name, slug, domain, settings, default_locale, is_active, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
-        vec![
-            tenant_id.into(),
-            "Context Tenant".into(),
-            format!("context-tenant-{tenant_id}").into(),
-            sea_orm::Value::String(None),
-            serde_json::json!({}).to_string().into(),
-            "en".into(),
-            true.into(),
-        ],
-    ))
+    rustok_test_host::insert_project(
+        db,
+        tenant_id,
+        "Context Tenant",
+        &format!("context-tenant-{tenant_id}"),
+        "en",
+        None,
+    )
     .await
     .unwrap();
     for (locale, name, native_name, is_default) in [
@@ -419,33 +413,15 @@ async fn insert_tenant_locale(
     native_name: &str,
     is_default: bool,
 ) {
-    db.execute_raw(Statement::from_sql_and_values(
-        DatabaseBackend::Sqlite,
-        "INSERT INTO tenant_locales (id, tenant_id, locale, name, native_name, is_default, is_enabled, fallback_locale, policy_revision, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
-        vec![
-            Uuid::new_v4().into(),
-            tenant_id.into(),
-            locale.into(),
-            name.into(),
-            native_name.into(),
-            is_default.into(),
-            true.into(),
-            sea_orm::Value::String(None),
-        ],
-    ))
-    .await
-    .unwrap();
+    rustok_test_host::insert_language(db, tenant_id, locale, name, native_name, is_default)
+        .await
+        .unwrap();
 }
 
 async fn disable_tenant_locale(db: &DatabaseConnection, tenant_id: Uuid, locale: &str) {
-    db.execute_raw(Statement::from_sql_and_values(
-        DatabaseBackend::Sqlite,
-        "UPDATE tenant_locales SET is_enabled = 0 WHERE tenant_id = ? AND locale = ?",
-        vec![tenant_id.into(), locale.into()],
-    ))
-    .await
-    .unwrap();
+    rustok_test_host::disable_language(db, tenant_id, locale)
+        .await
+        .unwrap();
 }
 
 #[tokio::test]

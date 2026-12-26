@@ -142,7 +142,7 @@ async fn blog_translation_uses_owner_permissions_limits_and_atomic_effects() {
     let categories = CategoryService::new(db.clone(), bus.clone()).with_taxonomy_port(port.clone());
     let category_id = categories
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             admin(),
             CreateCategoryInput {
                 locale: "en".into(),
@@ -163,7 +163,7 @@ async fn blog_translation_uses_owner_permissions_limits_and_atomic_effects() {
     .with_taxonomy_port(port.clone());
     let tag_id = tags
         .create_tag(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             admin(),
             CreateTagInput {
                 locale: "en".into(),
@@ -176,7 +176,7 @@ async fn blog_translation_uses_owner_permissions_limits_and_atomic_effects() {
     let post_id = PostService::new(db.clone(), bus)
         .with_taxonomy_port(port)
         .create_post(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             admin(),
             CreatePostInput {
                 command_id: Uuid::new_v4(),
@@ -290,7 +290,7 @@ async fn blog_translation_uses_owner_permissions_limits_and_atomic_effects() {
             if target_type == "blog" && *id == post_id
     ));
     let translated_tag = tags
-        .get_tag(tenant_id, admin(), tag_id, "de")
+        .get_tag(rustok_api::StorageScope::try_from(tenant_id).unwrap(), admin(), tag_id, "de")
         .await
         .unwrap();
     assert_eq!(translated_tag.name, "Nachrichten");
@@ -383,7 +383,7 @@ async fn blog_translation_uses_owner_permissions_limits_and_atomic_effects() {
         (revision + 1, events + 1)
     );
     let translated = categories
-        .get(tenant_id, admin(), category_id, "de")
+        .get(rustok_api::StorageScope::try_from(tenant_id).unwrap(), admin(), category_id, "de")
         .await
         .unwrap();
     assert_eq!(translated.name, "Nachrichten");
@@ -440,7 +440,7 @@ impl BlogCategoryDeleteCleanupPort for RejectCleanup {
     async fn cleanup_in_tx(
         &self,
         _txn: &DatabaseTransaction,
-        _tenant_id: Uuid,
+        _storage: rustok_api::StorageScope,
         _category_id: Uuid,
     ) -> Result<(), BlogError> {
         Err(BlogError::conflict("attached data refused cleanup"))
@@ -458,7 +458,7 @@ async fn category_copy_and_delete_use_taxonomy_and_preserve_typed_cleanup_failur
         .with_category_delete_cleanup(Arc::new(RejectCleanup));
     let category_id = service
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             admin(),
             CreateCategoryInput {
                 locale: "en".into(),
@@ -474,7 +474,7 @@ async fn category_copy_and_delete_use_taxonomy_and_preserve_typed_cleanup_failur
         .unwrap();
     let category = service
         .update(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             category_id,
             admin(),
             UpdateCategoryInput {
@@ -504,14 +504,14 @@ async fn category_copy_and_delete_use_taxonomy_and_preserve_typed_cleanup_failur
     assert!(historical.alias_id.is_some());
 
     let error = service
-        .delete(tenant_id, category_id, admin())
+        .delete(rustok_api::StorageScope::try_from(tenant_id).unwrap(), category_id, admin())
         .await
         .unwrap_err();
     assert!(
         matches!(error, BlogError::Conflict(message) if message == "attached data refused cleanup")
     );
     let category = service
-        .get(tenant_id, admin(), category_id, "en")
+        .get(rustok_api::StorageScope::try_from(tenant_id).unwrap(), admin(), category_id, "en")
         .await
         .unwrap();
     assert_eq!(category.slug, "news");
@@ -519,7 +519,7 @@ async fn category_copy_and_delete_use_taxonomy_and_preserve_typed_cleanup_failur
     let service = service
         .with_category_delete_cleanup(Arc::new(rustok_blog::NoopBlogCategoryDeleteCleanupPort));
     service
-        .delete(tenant_id, category_id, admin())
+        .delete(rustok_api::StorageScope::try_from(tenant_id).unwrap(), category_id, admin())
         .await
         .unwrap();
     let result = taxonomy
@@ -535,7 +535,7 @@ async fn category_copy_and_delete_use_taxonomy_and_preserve_typed_cleanup_failur
         .unwrap();
     assert!(result.is_none());
     assert!(matches!(
-        service.get(tenant_id, admin(), category_id, "en").await,
+        service.get(rustok_api::StorageScope::try_from(tenant_id).unwrap(), admin(), category_id, "en").await,
         Err(BlogError::CategoryNotFound(_))
     ));
 }
@@ -552,7 +552,7 @@ async fn tag_mutations_use_owner_scope_and_caller_transaction() {
     .with_taxonomy_port(port.clone());
     let id = tags
         .create_tag(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             admin(),
             CreateTagInput {
                 locale: "en".into(),
@@ -580,35 +580,35 @@ async fn tag_mutations_use_owner_scope_and_caller_transaction() {
         .await
         .unwrap();
     assert_eq!(
-        port.find_all_valid_tag_ids((&txn).into(), tenant_id)
+        port.find_all_valid_tag_ids((&txn).into(), rustok_api::StorageScope::try_from(tenant_id).unwrap())
             .await
             .unwrap(),
         [id].into_iter().collect()
     );
     assert!(
         !port
-            .load_tags_by_ids((&txn).into(), tenant_id, &[other_term], "en", None)
+            .load_tags_by_ids((&txn).into(), rustok_api::StorageScope::try_from(tenant_id).unwrap(), &[other_term], "en", None)
             .await
             .unwrap()
             .contains_key(&other_term)
     );
     assert!(
-        port.find_all_valid_tag_ids((&txn).into(), Uuid::new_v4())
+        port.find_all_valid_tag_ids((&txn).into(), rustok_api::StorageScope::try_from(Uuid::new_v4()).unwrap())
             .await
             .unwrap()
             .is_empty()
     );
     assert!(matches!(
-        port.ensure_module_tags_in_tx(&txn, tenant_id, "en", &["Absent".into()], false)
+        port.ensure_module_tags_in_tx(&txn, rustok_api::StorageScope::try_from(tenant_id).unwrap(), "en", &["Absent".into()], false)
             .await,
         Err(BlogError::Forbidden(_))
     ));
     let created = port
-        .ensure_module_tags_in_tx(&txn, tenant_id, "en", &["Temporary".into()], true)
+        .ensure_module_tags_in_tx(&txn, rustok_api::StorageScope::try_from(tenant_id).unwrap(), "en", &["Temporary".into()], true)
         .await
         .unwrap()[0];
     assert_eq!(
-        port.resolve_tag_id_for_module((&txn).into(), tenant_id, "temporary", "en", None)
+        port.resolve_tag_id_for_module((&txn).into(), rustok_api::StorageScope::try_from(tenant_id).unwrap(), "temporary", "en", None)
             .await
             .unwrap(),
         Some(created)
@@ -617,7 +617,7 @@ async fn tag_mutations_use_owner_scope_and_caller_transaction() {
 
     let updated = tags
         .update_tag(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             id,
             admin(),
             UpdateTagInput {
@@ -631,7 +631,7 @@ async fn tag_mutations_use_owner_scope_and_caller_transaction() {
     assert_eq!(updated.slug, "field-notes");
     let (items, count) = tags
         .list_tags(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             admin(),
             ListTagsFilter {
                 locale: Some("en".into()),
@@ -643,9 +643,9 @@ async fn tag_mutations_use_owner_scope_and_caller_transaction() {
         .unwrap();
     assert_eq!(count, 1);
     assert_eq!(items[0].id, id);
-    tags.delete_tag(tenant_id, id, admin()).await.unwrap();
+    tags.delete_tag(rustok_api::StorageScope::try_from(tenant_id).unwrap(), id, admin()).await.unwrap();
     assert!(
-        port.find_all_valid_tag_ids((&db).into(), tenant_id)
+        port.find_all_valid_tag_ids((&db).into(), rustok_api::StorageScope::try_from(tenant_id).unwrap())
             .await
             .unwrap()
             .is_empty()

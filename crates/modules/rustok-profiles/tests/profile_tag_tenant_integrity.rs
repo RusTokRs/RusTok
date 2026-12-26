@@ -1,9 +1,10 @@
+mod support;
 use chrono::Utc;
 use rustok_core::MigrationSource;
 use rustok_profiles::{ProfileStatus, ProfileVisibility, ProfilesModule, entities};
 use rustok_taxonomy::{ModuleTermCreateInput, TaxonomyModule, TaxonomyService, TaxonomyTermKind};
 use rustok_test_utils::db::setup_test_db;
-use sea_orm::{ActiveModelTrait, ActiveValue::Set, DatabaseConnection, TransactionTrait};
+use sea_orm::{DatabaseConnection, TransactionTrait};
 use sea_orm_migration::prelude::SchemaManager;
 use uuid::Uuid;
 
@@ -28,19 +29,21 @@ async fn setup() -> (DatabaseConnection, TaxonomyService) {
 
 async fn create_profile(db: &DatabaseConnection, tenant_id: Uuid, user_id: Uuid) {
     let now = Utc::now();
-    entities::profile::ActiveModel {
-        user_id: Set(user_id),
-        tenant_id: Set(tenant_id),
-        handle: Set(format!("user-{}", &user_id.to_string()[..8])),
-        avatar_media_id: Set(None),
-        banner_media_id: Set(None),
-        preferred_locale: Set(Some("en".to_string())),
-        visibility: Set(ProfileVisibility::Public),
-        status: Set(ProfileStatus::Active),
-        created_at: Set(now.into()),
-        updated_at: Set(now.into()),
-    }
-    .insert(db)
+    support::insert::<entities::profile::Entity>(
+        db,
+        tenant_id,
+        entities::profile::Model {
+            user_id,
+            handle: format!("user-{}", &user_id.to_string()[..8]),
+            avatar_media_id: None,
+            banner_media_id: None,
+            preferred_locale: Some("en".to_string()),
+            visibility: ProfileVisibility::Public,
+            status: ProfileStatus::Active,
+            created_at: now.into(),
+            updated_at: now.into(),
+        },
+    )
     .await
     .expect("profile should be inserted");
 }
@@ -84,23 +87,27 @@ async fn storage_rejects_cross_tenant_profile_tag_attachment() {
     let foreign_term = create_tag(&db, &taxonomy, foreign_tenant, "Foreign").await;
     let now = Utc::now();
 
-    entities::profile_tag::ActiveModel {
-        profile_user_id: Set(user_id),
-        term_id: Set(local_term),
-        tenant_id: Set(profile_tenant),
-        created_at: Set(now.into()),
-    }
-    .insert(&db)
+    support::insert::<entities::profile_tag::Entity>(
+        &db,
+        profile_tenant,
+        entities::profile_tag::Model {
+            profile_user_id: user_id,
+            term_id: local_term,
+            created_at: now.into(),
+        },
+    )
     .await
     .expect("same-tenant tag attachment should succeed");
 
-    let error = entities::profile_tag::ActiveModel {
-        profile_user_id: Set(user_id),
-        term_id: Set(foreign_term),
-        tenant_id: Set(profile_tenant),
-        created_at: Set((now + chrono::Duration::microseconds(1)).into()),
-    }
-    .insert(&db)
+    let error = support::insert::<entities::profile_tag::Entity>(
+        &db,
+        profile_tenant,
+        entities::profile_tag::Model {
+            profile_user_id: user_id,
+            term_id: foreign_term,
+            created_at: (now + chrono::Duration::microseconds(1)).into(),
+        },
+    )
     .await
     .expect_err("storage must reject a cross-tenant taxonomy tag attachment");
 

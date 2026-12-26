@@ -198,7 +198,7 @@ impl StubProfiles {
 impl ProfileSummaryReader for StubProfiles {
     async fn find_profile_summaries(
         &self,
-        tenant_id: Uuid,
+        scope: rustok_api::StorageScope,
         user_ids: &[Uuid],
         _requested_locale: Option<&str>,
         _tenant_default_locale: Option<&str>,
@@ -206,7 +206,7 @@ impl ProfileSummaryReader for StubProfiles {
     ) -> ProfileSummaryReadResult<HashMap<Uuid, ProfileSummary>> {
         let mut summaries = HashMap::new();
         for entry in &self.entries {
-            if entry.tenant_id != tenant_id || !user_ids.contains(&entry.author_id) {
+            if !scope.matches(entry.tenant_id) || !user_ids.contains(&entry.author_id) {
                 continue;
             }
             let visible = match entry.visibility {

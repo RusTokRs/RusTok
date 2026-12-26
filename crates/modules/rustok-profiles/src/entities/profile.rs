@@ -8,7 +8,6 @@ use crate::dto::{ProfileStatus, ProfileVisibility};
 pub struct Model {
     #[sea_orm(primary_key, auto_increment = false)]
     pub user_id: Uuid,
-    pub tenant_id: Uuid,
     pub handle: String,
     pub avatar_media_id: Option<Uuid>,
     pub banner_media_id: Option<Uuid>,

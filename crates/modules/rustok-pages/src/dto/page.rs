@@ -3,7 +3,7 @@ use serde_json::Value;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use rustok_page_builder::{
+use rustok_page_builder_ports::{
     PageBuilderPublishRuntimeReviewError, PageBuilderReviewedPublishRuntime,
 };
 

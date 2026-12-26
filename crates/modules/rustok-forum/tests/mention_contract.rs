@@ -20,7 +20,7 @@ struct FakeProfileMentionReader {
 impl ProfileMentionReader for FakeProfileMentionReader {
     async fn find_mention_targets(
         &self,
-        _tenant_id: Uuid,
+        _scope: rustok_api::StorageScope,
         handles: &[String],
         _requested_locale: Option<&str>,
         _tenant_default_locale: Option<&str>,
@@ -37,7 +37,7 @@ impl ProfileMentionReader for FakeProfileMentionReader {
 
 fn profile(tenant_id: Uuid, handle: &str) -> ProfileMentionTarget {
     ProfileMentionTarget {
-        tenant_id,
+        scope: rustok_api::StorageScope::try_from(tenant_id).unwrap(),
         user_id: Uuid::new_v4(),
         handle: handle.to_string(),
     }

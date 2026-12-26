@@ -12,7 +12,6 @@ pub mod browser_host;
 pub mod composition;
 pub mod document;
 pub mod domain;
-pub mod dto;
 #[cfg(feature = "forum-layout-analysis")]
 pub mod forum_workspace_analysis;
 pub mod forum_workspace_slot;
@@ -24,9 +23,6 @@ pub mod landing_service;
 pub mod locale;
 #[cfg(feature = "server")]
 pub mod module;
-#[cfg(feature = "server")]
-pub mod preview_port;
-pub mod publish_runtime;
 pub mod publish_sanitization;
 #[cfg(feature = "forum-layout-analysis")]
 pub mod published_slot;
@@ -85,10 +81,6 @@ pub use interaction_providers::{
     evaluate_host_runtime_publish_gate_with_policy, host_interaction_capability_policy,
     host_interaction_capability_registry,
 };
-pub use publish_runtime::{
-    PAGE_BUILDER_PUBLISH_RUNTIME_REVIEW_FORMAT, PageBuilderPublishRuntimeReviewError,
-    PageBuilderReviewedPublishRuntime,
-};
 pub use publish_sanitization::{
     PAGE_BUILDER_STATIC_SANITIZATION_FORMAT, PageBuilderSanitizedStaticLandingProject,
     PageBuilderStaticLandingSanitizationError, sanitize_static_landing_project,
@@ -113,19 +105,19 @@ mod contract_tests;
 #[cfg(feature = "server")]
 #[cfg(test)]
 mod tests {
-    use crate::dto::{
-        BuilderCapabilityKind, BuilderNodePropertiesInput, PAGE_BUILDER_ERROR_CATALOG,
-        PAGE_BUILDER_FEATURE_DISABLED_ERROR_CODE, PageBuilderCapabilityRequest,
-        PageBuilderCapabilityResponse, PageBuilderErrorKind, PageBuilderModuleMetadata,
-        PageBuilderPreviewRuntime, PreviewPageBuilderInput, PreviewPageBuilderResult,
-        PublishPageBuilderInput, PublishPageBuilderResult,
-    };
     use crate::health::{
         ProviderDegradationReason, ProviderHealthEvidence, ProviderHealthSnapshot,
         ProviderHealthState, ProviderSloObservations, ProviderSloStatus,
     };
     use crate::rollout::{
         BuilderRolloutError, BuilderToggleProfile, ensure_capability, fallback_matrix,
+    };
+    use rustok_page_builder_ports::dto::{
+        BuilderCapabilityKind, BuilderNodePropertiesInput, PAGE_BUILDER_ERROR_CATALOG,
+        PAGE_BUILDER_FEATURE_DISABLED_ERROR_CODE, PageBuilderCapabilityRequest,
+        PageBuilderCapabilityResponse, PageBuilderErrorKind, PageBuilderModuleMetadata,
+        PageBuilderPreviewRuntime, PreviewPageBuilderInput, PreviewPageBuilderResult,
+        PublishPageBuilderInput, PublishPageBuilderResult,
     };
 
     #[test]

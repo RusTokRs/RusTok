@@ -2,7 +2,7 @@
   "schema_version": 1,
   "task": "FORUM-23A10",
   "status": "source_complete_execution_pending",
-  "scope": "Deprecate legacy non-event ProfileService mutation methods in favor of the event-aware ProfileMutationService while retaining source compatibility",
+  "scope": "Deprecate legacy non-event ProfileStore mutation methods in favor of the event-aware ProfileMutationService after binding native storage",
   "owner_definition_path": "crates/modules/rustok-profiles/src/services.rs",
   "preferred_mutation_api": "crates/modules/rustok-profiles/src/mutations.rs",
   "profiles_readme": "crates/modules/rustok-profiles/README.md",
@@ -20,7 +20,7 @@
     "backfill_profile": "ProfileMutationService::backfill_profile_with_event"
   },
   "deprecation_boundary": {
-    "legacy_method_signatures_are_retained": true,
+    "legacy_method_names_are_retained_on_bound_store": true,
     "legacy_methods_emit_rust_deprecation_diagnostics": true,
     "each_diagnostic_names_the_event_aware_replacement": true,
     "each_diagnostic_explains_atomic_owner_write_event_coupling": true,
@@ -28,23 +28,23 @@
     "graphql_self_service_uses_event_aware_facade": true,
     "cli_backfill_uses_event_aware_facade": true,
     "profile_read_and_planning_methods_are_not_deprecated": true,
-    "legacy_backfill_internal_call_is_locally_allow_deprecated": true,
+    "legacy_backfill_skips_existing_profiles": true,
     "profiles_readme_documents_compatibility_shim_status": true
   },
   "compatibility": {
     "legacy_profile_service_methods_removed": false,
-    "legacy_method_signatures_changed": false,
-    "profile_read_api_changed": false,
+    "legacy_method_signatures_changed": true,
+    "profile_read_api_changed": true,
     "graphql_schema_changed": false,
     "forum_rest_changed": false,
     "search_query_api_changed": false,
     "search_document_schema_changed": false,
     "database_migration_added": false,
-    "dependency_added": false,
-    "cargo_lock_changed": false
+    "dependency_added": true,
+    "cargo_lock_changed": true
   },
   "remaining_scope": [
-    "remove or compile-time restrict the deprecated ProfileService mutation methods in a breaking API window",
+    "remove or compile-time restrict the deprecated ProfileStore mutation methods in a breaking API window",
     "migrate intentional integration-test legacy callers to ProfileMutationService before removal",
     "define an owner-ordered profile or account deletion projection invalidation contract",
     "replace remaining wall-clock Forum projection ordering with owner-issued monotonic revisions",

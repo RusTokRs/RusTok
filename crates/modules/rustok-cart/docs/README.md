@@ -2,6 +2,9 @@
 
 `rustok-cart` is the default cart submodule of the `ecommerce` family.
 
+Line-item title fallback uses the selected cart and the existing database
+transaction to read the platform's default language. Storage errors propagate.
+
 ## Purpose
 
 - schema `carts`, `cart_line_items` and `cart_line_item_translations` (localized line-item titles extracted from base rows);

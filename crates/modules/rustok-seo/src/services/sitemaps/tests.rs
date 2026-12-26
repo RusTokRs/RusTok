@@ -11,9 +11,7 @@ use super::{
 use crate::dto::SeoModuleSettings;
 use crate::services::SeoService;
 use rustok_api::TenantContext;
-use sea_orm::{
-    ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement,
-};
+use sea_orm::{ConnectOptions, Database, DatabaseConnection};
 use serde_json::json;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -84,24 +82,6 @@ async fn test_db() -> DatabaseConnection {
     Database::connect(opts)
         .await
         .expect("failed to connect seo sqlite db")
-}
-
-async fn seed_tenant_modules_table(db: &DatabaseConnection) {
-    db.execute_raw(Statement::from_string(
-        DbBackend::Sqlite,
-        "CREATE TABLE tenant_modules (
-            allowed BOOLEAN NOT NULL DEFAULT TRUE, id TEXT PRIMARY KEY,
-            tenant_id TEXT NOT NULL,
-            module_slug TEXT NOT NULL,
-            enabled INTEGER NOT NULL,
-            settings TEXT NOT NULL,
-            created_at TEXT NOT NULL,
-            updated_at TEXT NOT NULL
-        )"
-        .to_string(),
-    ))
-    .await
-    .expect("create tenant_modules table");
 }
 
 async fn insert_seo_settings(
@@ -343,8 +323,10 @@ fn sitemap_event_keys_are_deterministic_and_outcome_sensitive() {
 #[tokio::test]
 async fn load_settings_returns_defaults_when_no_tenant_override_exists() {
     let db = test_db().await;
-    seed_tenant_modules_table(&db).await;
-    let tenant_id = Uuid::new_v4();
+    let tenant_id = rustok_test_host::setup_module_settings(&db)
+        .await
+        .expect("prepare module settings");
+
     let service = SeoService::new_memory(db);
 
     let settings = service
@@ -363,8 +345,10 @@ async fn load_settings_returns_defaults_when_no_tenant_override_exists() {
 #[tokio::test]
 async fn load_settings_normalizes_hosts_robots_and_locale() {
     let db = test_db().await;
-    seed_tenant_modules_table(&db).await;
-    let tenant_id = Uuid::new_v4();
+    let tenant_id = rustok_test_host::setup_module_settings(&db)
+        .await
+        .expect("prepare module settings");
+
     insert_seo_settings(
         &db,
         tenant_id,
@@ -468,8 +452,10 @@ fn build_sitemap_submission_url_rejects_non_http_and_keeps_existing_sitemap() {
 #[tokio::test]
 async fn robots_preview_uses_tenant_domain_and_omits_sitemap_when_disabled() {
     let db = test_db().await;
-    seed_tenant_modules_table(&db).await;
-    let tenant_id = Uuid::new_v4();
+    let tenant_id = rustok_test_host::setup_module_settings(&db)
+        .await
+        .expect("prepare module settings");
+
     insert_seo_settings(
         &db,
         tenant_id,
@@ -494,8 +480,10 @@ async fn robots_preview_uses_tenant_domain_and_omits_sitemap_when_disabled() {
 #[tokio::test]
 async fn sitemap_status_returns_disabled_snapshot_without_jobs() {
     let db = test_db().await;
-    seed_tenant_modules_table(&db).await;
-    let tenant_id = Uuid::new_v4();
+    let tenant_id = rustok_test_host::setup_module_settings(&db)
+        .await
+        .expect("prepare module settings");
+
     insert_seo_settings(
         &db,
         tenant_id,

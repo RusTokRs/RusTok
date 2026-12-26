@@ -2,20 +2,14 @@ use async_trait::async_trait;
 use rustok_core::ModuleRuntimeExtensions;
 use serde_json::Value;
 use std::sync::Arc;
-use uuid::Uuid;
 
 use super::{StepContext, StepOutput, WorkflowStep};
 use crate::error::{WorkflowError, WorkflowResult};
 
-/// Verified execution scope supplied independently of tenant-controlled JSON.
-#[derive(Debug, Clone)]
-pub struct ScriptInvocation {
-    pub tenant_id: Uuid,
-    pub actor_id: Option<Uuid>,
-    pub effect_key: Option<String>,
-}
+/// Provider context is constructed by the host or the durable execution journal.
+pub use rustok_api::PortContext as ScriptInvocation;
 
-/// Abstract interface for a tenant-scoped script owner. It must authorize
+/// Abstract interface for a script owner. It must authorize
 /// the script and scope itself and must not derive identity from params.
 #[async_trait]
 pub trait ScriptRunner: Send + Sync {
@@ -100,27 +94,9 @@ impl WorkflowStep for AlloyScriptStep {
 
     async fn execute(&self, config: &Value, context: StepContext) -> WorkflowResult<StepOutput> {
         let (script_name, params) = parse_config(config)?;
-        let tenant_id = context.tenant_id.filter(|id| !id.is_nil()).ok_or_else(|| {
-            WorkflowError::InvalidTriggerConfig("Missing execution tenant".into())
-        })?;
-        let effect_key = context
-            .effect_key
-            .clone()
-            .filter(|key| !key.is_empty())
-            .ok_or_else(|| {
-                WorkflowError::InvalidStepConfig("Missing execution effect key".into())
-            })?;
         let result = self
             .runner
-            .run_script(
-                ScriptInvocation {
-                    tenant_id,
-                    actor_id: context.actor_id,
-                    effect_key: Some(effect_key),
-                },
-                script_name,
-                params,
-            )
+            .run_script(context.effect_context()?, script_name, params)
             .await?;
 
         let mut new_context = context.clone();

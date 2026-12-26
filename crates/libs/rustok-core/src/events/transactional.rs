@@ -98,6 +98,17 @@ impl TransactionalEventBus {
         })
     }
 
+    pub async fn publish_bound_in_tx(
+        &self,
+        txn: &DatabaseTransaction,
+        scope: rustok_api::StorageScope,
+        actor_id: Option<Uuid>,
+        event: DomainEvent,
+    ) -> Result<()> {
+        self.publish_in_tx(txn, scope.for_adapter(), actor_id, event)
+            .await
+    }
+
     pub async fn publish_in_tx(
         &self,
         txn: &DatabaseTransaction,

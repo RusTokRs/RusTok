@@ -25,6 +25,36 @@ and other invariants that the remaining RusToK modules rely on.
 - absence of domain-owned runtime orchestration and transport-specific logic.
 - absence of neutral module-port DTO/error contracts: `Port*` belong to `rustok-api` and are not re-exported from core/prelude.
 
+## Bound writes
+
+With the `server` feature, [BoundWrite](../src/bound_write.rs) edits one
+existing UUID-keyed row in a shared table. A trusted native adapter supplies
+the admitted partition, actor, resource ID and transactional writer.
+The adapter must authorize the operation before calling `lock`. The binding
+rejects nil IDs and returns the same absence for missing and foreign rows.
+PostgreSQL locks the root for update. SQLite reserves the writer before
+reading. The command receives no connection or transaction.
+
+Root and association models omit the reserved partition column. For a new
+root, `insert_on` adds that column through the [storage binding](../../rustok-api/docs/README.md#storage-scope)
+and rereads the row inside the same transaction. Trusted adapters with their
+own transaction can use `TransactionalEventBus::publish_bound_in_tx`.
+
+An update cannot change the root ID or partition. It repeats both predicates
+and rereads the saved row. A direct child can inherit isolation through its
+foreign key to that globally unique root. The adapter derives the parent
+key from the relation and saved root. Upsert needs a unique index on parent
+and business key and an explicit list of mutable columns. The host must
+verify the physical constraints when composing native entities.
+
+`commit_with_event` requires a root update and passes the bound actor and
+partition to the selected transactional writer before commit. Failure to
+publish rolls back the write. Existing native workflows using the `*_on`
+methods must supply their own transaction and locked or newly inserted
+root. They retain responsibility for publication, rollback and commit.
+These methods are a migration bridge for trusted code, with no isolation
+from a plugin holding independent database credentials.
+
 ## Integration
 
 - used by virtually all `rustok-*` crates as a foundation dependency;

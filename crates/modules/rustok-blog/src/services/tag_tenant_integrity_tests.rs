@@ -5,7 +5,7 @@ use rustok_core::{MigrationSource, SecurityContext, UserRole};
 use rustok_outbox::{OutboxTransport, SysEventsMigration, TransactionalEventBus};
 use rustok_taxonomy::{TaxonomyModule, TaxonomyService, TaxonomyTermKind};
 use rustok_test_utils::setup_test_db;
-use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, Set, TransactionTrait};
+use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, TransactionTrait};
 use sea_orm_migration::{MigrationTrait, SchemaManager};
 use uuid::Uuid;
 
@@ -68,11 +68,19 @@ async fn storage_rejects_cross_tenant_blog_post_tag_attachment() {
     let admin_b = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
 
     let post_a = service
-        .create_post(tenant_a, admin_a, create_input("tenant-a"))
+        .create_post(
+            rustok_api::StorageScope::try_from(tenant_a).unwrap(),
+            admin_a,
+            create_input("tenant-a"),
+        )
         .await
         .expect("tenant A post should be created");
     let post_b = service
-        .create_post(tenant_b, admin_b, create_input("tenant-b"))
+        .create_post(
+            rustok_api::StorageScope::try_from(tenant_b).unwrap(),
+            admin_b,
+            create_input("tenant-b"),
+        )
         .await
         .expect("tenant B post should be created");
 
@@ -99,42 +107,64 @@ async fn storage_rejects_cross_tenant_blog_post_tag_attachment() {
         )
         .await
         .expect("tenant B tag should be created");
-    crate::services::replace_post_tag_links_in_tx(&txn, tenant_a, post_a, &tag_a_ids)
-        .await
-        .expect("tenant A tag link should persist");
-    crate::services::replace_post_tag_links_in_tx(&txn, tenant_b, post_b, &tag_b_ids)
-        .await
-        .expect("tenant B tag link should persist");
+    crate::services::replace_post_tag_links_in_tx(
+        &txn,
+        rustok_api::StorageScope::try_from(tenant_a).unwrap(),
+        post_a,
+        &tag_a_ids,
+    )
+    .await
+    .expect("tenant A tag link should persist");
+    crate::services::replace_post_tag_links_in_tx(
+        &txn,
+        rustok_api::StorageScope::try_from(tenant_b).unwrap(),
+        post_b,
+        &tag_b_ids,
+    )
+    .await
+    .expect("tenant B tag link should persist");
     txn.commit().await.expect("tag attachments should commit");
 
     let relation_a = blog_post_tag::Entity::find()
-        .filter(blog_post_tag::Column::TenantId.eq(tenant_a))
+        .filter(
+            rustok_api::StorageScope::try_from(tenant_a)
+                .unwrap()
+                .predicate::<blog_post_tag::Entity>(),
+        )
         .filter(blog_post_tag::Column::PostId.eq(post_a))
         .one(&db)
         .await
         .expect("tenant A relation query should succeed")
         .expect("tenant A relation should exist");
     let relation_b = blog_post_tag::Entity::find()
-        .filter(blog_post_tag::Column::TenantId.eq(tenant_b))
+        .filter(
+            rustok_api::StorageScope::try_from(tenant_b)
+                .unwrap()
+                .predicate::<blog_post_tag::Entity>(),
+        )
         .filter(blog_post_tag::Column::PostId.eq(post_b))
         .one(&db)
         .await
         .expect("tenant B relation query should succeed")
         .expect("tenant B relation should exist");
 
-    assert_eq!(relation_a.tenant_id, tenant_a);
-    assert_eq!(relation_b.tenant_id, tenant_b);
+    assert_eq!(relation_a.post_id, post_a);
+    assert_eq!(relation_b.post_id, post_b);
+    let tx = db.begin().await.unwrap();
+    let error = rustok_api::StorageScope::try_from(tenant_a)
+        .unwrap()
+        .insert_on::<blog_post_tag::Entity>(
+            &tx,
+            [blog_post_tag::Model {
+                post_id: post_a,
+                tag_id: relation_b.tag_id,
+                created_at: Utc::now().into(),
+            }],
+        )
+        .await
+        .expect_err("cross-tenant tag attachment must be rejected by storage");
 
-    let error = blog_post_tag::ActiveModel {
-        post_id: Set(post_a),
-        tag_id: Set(relation_b.tag_id),
-        tenant_id: Set(tenant_a),
-        created_at: Set(Utc::now().into()),
-    }
-    .insert(&db)
-    .await
-    .expect_err("cross-tenant tag attachment must be rejected by storage");
-
+    tx.rollback().await.unwrap();
     assert!(
         error.to_string().contains("tenant")
             || error.to_string().contains("foreign key")

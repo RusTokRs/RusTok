@@ -19,13 +19,13 @@ struct ForumProfilesMentionAdapter(Arc<dyn ProfileMentionTransactionReader>);
 impl ProfileMentionReader for ForumProfilesMentionAdapter {
     async fn find_mention_targets(
         &self,
-        tenant_id: Uuid,
+        scope: rustok_api::StorageScope,
         handles: &[String],
         requested_locale: Option<&str>,
         tenant_default_locale: Option<&str>,
     ) -> Result<HashMap<String, ProfileMentionTarget>, ProfileMentionReadError> {
         self.0
-            .find_mention_targets(tenant_id, handles, requested_locale, tenant_default_locale)
+            .find_mention_targets(scope, handles, requested_locale, tenant_default_locale)
             .await
     }
 }
@@ -39,7 +39,12 @@ impl ForumMentionTransactionReader for ForumProfilesMentionAdapter {
         handles: &[String],
     ) -> Result<HashMap<String, ProfileMentionTarget>, ProfileMentionReadError> {
         self.0
-            .find_mention_targets_in_tx(txn, tenant_id, handles)
+            .find_mention_targets_in_tx(
+                txn,
+                rustok_api::StorageScope::try_from(tenant_id)
+                    .map_err(|_| ProfileMentionReadError::LookupFailed)?,
+                handles,
+            )
             .await
     }
 }

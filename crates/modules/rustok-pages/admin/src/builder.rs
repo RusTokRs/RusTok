@@ -4,14 +4,14 @@ use crate::transport;
 #[cfg(feature = "ssr")]
 use crate::transport::TransportError;
 use leptos::prelude::*;
-use rustok_page_builder::dto::{
-    PageBuilderCapabilityRequest, PageBuilderCapabilityResponse, PreviewPageBuilderInput,
-    PublishPageBuilderInput,
-};
 use rustok_page_builder::rollout::BuilderCapabilityFlags;
 use rustok_page_builder_admin::{
     AdminCanvasController, DraftSessionOwner, PageBuilderAdminFacade, PageBuilderAdminFacadeError,
     PageBuilderAdminFacadeFuture, PageBuilderAdminProviderStatus,
+};
+use rustok_page_builder_ports::dto::{
+    PageBuilderCapabilityRequest, PageBuilderCapabilityResponse, PreviewPageBuilderInput,
+    PublishPageBuilderInput,
 };
 use serde_json::{Value, json};
 #[cfg(feature = "ssr")]
@@ -29,19 +29,23 @@ use rustok_page_builder::adapters::FlyAdapterBackedPageBuilderService;
 #[cfg(feature = "ssr")]
 use rustok_page_builder::composition::compose_configured_fly_page_builder_handlers;
 #[cfg(feature = "ssr")]
-use rustok_page_builder::preview_port::PageBuilderPreviewRenderingPort;
-#[cfg(feature = "ssr")]
 use rustok_page_builder::render::PageBuilderRenderer;
 #[cfg(feature = "ssr")]
 use rustok_page_builder::runtime_telemetry::ProviderHealthRuntimeTelemetry;
 #[cfg(feature = "ssr")]
 use rustok_page_builder::service::{
     PageBuilderCapabilityAuthorizer, PageBuilderCapabilityPermissions,
-    PageBuilderCapabilityPortPolicies, PageBuilderProjectSaveResult, PageBuilderProjectStore,
-    PageBuilderRequestAuth, PageBuilderServiceError, PageBuilderServiceResult,
+    PageBuilderCapabilityPortPolicies, PageBuilderRequestAuth,
 };
 #[cfg(feature = "ssr")]
 use rustok_page_builder::static_landing::static_publish_render_policy;
+#[cfg(feature = "ssr")]
+use rustok_page_builder_ports::preview_port::PageBuilderPreviewRenderingPort;
+#[cfg(feature = "ssr")]
+use rustok_page_builder_ports::service::{
+    PageBuilderProjectSaveResult, PageBuilderProjectStore, PageBuilderServiceError,
+    PageBuilderServiceResult,
+};
 #[cfg(feature = "ssr")]
 use std::time::Duration;
 

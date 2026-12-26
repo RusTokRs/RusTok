@@ -1,5 +1,7 @@
+use crate::mutations::ProfileWrite;
 use chrono::Utc;
-use sea_orm::{ActiveModelTrait, ColumnTrait, DatabaseTransaction, EntityTrait, QueryFilter, Set};
+use rustok_api::StorageScope;
+use sea_orm::{DatabaseTransaction, Set};
 use uuid::Uuid;
 
 use crate::{ProfileResult, ProfileStatus, entities};
@@ -11,28 +13,28 @@ use crate::{ProfileResult, ProfileStatus, entities};
 /// downstream projections can remove any stale embedded author presentation.
 pub async fn redact_profile_for_account_deactivation_in_tx(
     transaction: &DatabaseTransaction,
-    tenant_id: Uuid,
+    scope: StorageScope,
     user_id: Uuid,
 ) -> ProfileResult<bool> {
-    let profile = entities::profile::Entity::find_by_id(user_id)
-        .filter(entities::profile::Column::TenantId.eq(tenant_id))
-        .one(transaction)
-        .await?;
-    let Some(profile) = profile else {
+    if ProfileWrite::lock_on(transaction, scope, user_id)
+        .await?
+        .is_none()
+    {
         return Ok(false);
-    };
-
-    // Preserve the existing profile write fence even if it is hidden.
-    // The returned effect must agree with the persisted redaction.
-    let mut active: entities::profile::ActiveModel = profile.into();
-    active.status = Set(ProfileStatus::Hidden);
-    active.updated_at = Set(Utc::now().into());
-    active.update(transaction).await?;
-    let persisted = entities::profile::Entity::find_by_id(user_id)
-        .filter(entities::profile::Column::TenantId.eq(tenant_id))
-        .one(transaction)
-        .await?;
-    if !persisted.is_some_and(|profile| profile.status == ProfileStatus::Hidden) {
+    }
+    // Preserve the existing write fence even for an already hidden profile.
+    let persisted = ProfileWrite::update_on(
+        transaction,
+        scope,
+        user_id,
+        entities::profile::ActiveModel {
+            status: Set(ProfileStatus::Hidden),
+            updated_at: Set(Utc::now().into()),
+            ..Default::default()
+        },
+    )
+    .await?;
+    if persisted.status != ProfileStatus::Hidden {
         return Err(crate::ProfileError::Database(sea_orm::DbErr::Custom(
             "account deactivation did not persist profile redaction".into(),
         )));

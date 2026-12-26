@@ -3,7 +3,7 @@ use axum::{
     extract::{Path, State},
     http::StatusCode,
 };
-use rustok_api::{AuthContext, Permission, TenantContext};
+use rustok_api::{AuthContext, Permission};
 use rustok_web::{HttpError, HttpResult};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -68,7 +68,7 @@ fn preview_token_service(runtime: &BlogHttpRuntime) -> crate::services::PreviewT
 )]
 pub async fn create_preview_token(
     State(runtime): State<BlogHttpRuntime>,
-    tenant: TenantContext,
+    binding: rustok_api::bound_table::RequestStorage,
     auth: AuthContext,
     Path(post_id): Path<Uuid>,
     Json(input): Json<CreatePreviewTokenInput>,
@@ -79,16 +79,21 @@ pub async fn create_preview_token(
             "Post ID must not be nil",
         ));
     }
-    ensure_blog_module_enabled(&runtime, tenant.id).await?;
+    ensure_blog_module_enabled(&runtime, binding.scope).await?;
     ensure_blog_permission(
-        &tenant,
+        &binding,
         &auth,
         &[Permission::BLOG_POSTS_UPDATE],
         "Permission denied: blog_posts:update required",
     )?;
 
     let token = preview_token_service(&runtime)
-        .create_token(tenant.id, post_id, security_context(&auth), input.ttl_hours)
+        .create_token(
+            binding.scope,
+            post_id,
+            security_context(&auth),
+            input.ttl_hours,
+        )
         .await
         .map_err(crate::error::public::to_http_error)?;
     let plaintext = token.token.ok_or_else(|| {
@@ -122,7 +127,7 @@ pub async fn create_preview_token(
 )]
 pub async fn list_preview_tokens(
     State(runtime): State<BlogHttpRuntime>,
-    tenant: TenantContext,
+    binding: rustok_api::bound_table::RequestStorage,
     auth: AuthContext,
     Path(post_id): Path<Uuid>,
 ) -> HttpResult<Json<Vec<PreviewTokenSummaryResponse>>> {
@@ -132,16 +137,16 @@ pub async fn list_preview_tokens(
             "Post ID must not be nil",
         ));
     }
-    ensure_blog_module_enabled(&runtime, tenant.id).await?;
+    ensure_blog_module_enabled(&runtime, binding.scope).await?;
     ensure_blog_permission(
-        &tenant,
+        &binding,
         &auth,
         &[Permission::BLOG_POSTS_UPDATE],
         "Permission denied: blog_posts:update required",
     )?;
 
     let tokens = preview_token_service(&runtime)
-        .list_tokens(tenant.id, post_id, security_context(&auth))
+        .list_tokens(binding.scope, post_id, security_context(&auth))
         .await
         .map_err(crate::error::public::to_http_error)?;
     Ok(Json(
@@ -171,7 +176,7 @@ pub async fn list_preview_tokens(
 )]
 pub async fn revoke_preview_token(
     State(runtime): State<BlogHttpRuntime>,
-    tenant: TenantContext,
+    binding: rustok_api::bound_table::RequestStorage,
     auth: AuthContext,
     Path(token_id): Path<Uuid>,
 ) -> HttpResult<StatusCode> {
@@ -181,16 +186,16 @@ pub async fn revoke_preview_token(
             "Token ID must not be nil",
         ));
     }
-    ensure_blog_module_enabled(&runtime, tenant.id).await?;
+    ensure_blog_module_enabled(&runtime, binding.scope).await?;
     ensure_blog_permission(
-        &tenant,
+        &binding,
         &auth,
         &[Permission::BLOG_POSTS_UPDATE],
         "Permission denied: blog_posts:update required",
     )?;
 
     preview_token_service(&runtime)
-        .revoke_token(tenant.id, token_id, security_context(&auth))
+        .revoke_token(binding.scope, token_id, security_context(&auth))
         .await
         .map_err(crate::error::public::to_http_error)?;
     Ok(StatusCode::NO_CONTENT)

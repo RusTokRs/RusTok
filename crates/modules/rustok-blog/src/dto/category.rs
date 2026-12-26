@@ -39,7 +39,6 @@ pub struct UpdateCategoryInput {
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct CategoryResponse {
     pub id: Uuid,
-    pub tenant_id: Uuid,
     pub locale: String,
     pub effective_locale: String,
     pub available_locales: Vec<String>,

@@ -16,6 +16,7 @@ rustdoc-args = ["--cfg", "docsrs"]
 [features]
 default = ["server"]
 server = [
+  "rustok-core/server",
   "ports",
   "migrations",
   "dep:async-graphql",
@@ -51,6 +52,7 @@ tracing = { workspace = true, optional = true }
 uuid = { workspace = true, optional = true }
 
 [dev-dependencies]
+rustok-test-host = { workspace = true, features = ["server"] }
 rustok-taxonomy.workspace = true
 rustok-social-graph.workspace = true
 rustok-outbox.workspace = true

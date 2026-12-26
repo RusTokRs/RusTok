@@ -17,6 +17,15 @@
 ### Module Entry Points
 - `FormsModule`: Platform module implementation for form intake, migrations, GraphQL schema, REST router, and permissions.
 
+### Native service migration
+
+`FormsService::new` accepts a request-bound `BoundTable<FormSubmission>`
+and optional notification wiring. Remove the leading project argument from
+`submit`, `list` and `set_state`. The SeaORM entity projects business fields
+only. Use the owner migration for the physical schema. Existing HTTP and
+GraphQL clients keep their request and response shapes. HTTP rejects missing
+or inconsistent storage admission with 403 before entering the service.
+
 ### Services & Constants
 - `FormsService`: Domain service for submission intake, honeypot detection, rate limiting, and triage state transitions.
 - `FormsNotification`: Email notification configuration for incoming submissions.
@@ -48,7 +57,7 @@
 
 ### Domain Invariants
 - Abuse controls: honeypot field `website` intercepts bots (stored as `spam`, responds identically to success).
-- Per-identity rate limiting: `FORM_SUBMIT_RATE_LIMIT = 5` submissions per `FORM_SUBMIT_RATE_WINDOW_MINUTES = 10` minutes keyed by `(tenant_id, form_id, ip_hash)` returning `429`.
+- Per-identity rate limiting: `FORM_SUBMIT_RATE_LIMIT = 5` submissions per `FORM_SUBMIT_RATE_WINDOW_MINUTES = 10` minutes keyed by `(form_id, ip_hash)` in bound storage, returning `429`. The count and insert share one serialized write transaction.
 - Payload bounds: maximum payload 16 KB, at most 50 fields, field names <= 64 bytes, field values <= 4096 bytes.
 - IP hashing: client IP hashed with SHA-256 and salt `rustok-forms-ip-hash-v1:` for privacy.
 - State transitions: `new -> read | handled | spam`, `read -> handled | spam`, `spam | handled -> read`. `handled` records `handled_at` and `handled_by`. The update requires the

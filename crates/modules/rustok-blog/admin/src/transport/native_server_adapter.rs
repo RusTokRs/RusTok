@@ -142,7 +142,8 @@ struct NativeContext {
     settings_reader: Option<rustok_api::SharedStaticModuleSettingsReader>,
     category_delete_cleanup: Option<Arc<dyn rustok_blog::BlogCategoryDeleteCleanupPort>>,
     auth: rustok_api::AuthContext,
-    tenant: rustok_api::TenantContext,
+    storage: rustok_api::StorageScope,
+    default_locale: String,
 }
 
 #[cfg(feature = "ssr")]
@@ -188,7 +189,9 @@ async fn native_context() -> Result<NativeContext, ServerFnError> {
         ));
     }
 
-    match rustok_blog::blog_module_available_from_host(&runtime, tenant.id).await {
+    let storage =
+        rustok_api::StorageScope::from_active(&tenant).map_err(|_| public_internal_error())?;
+    match rustok_blog::blog_module_available_from_host(&runtime, storage).await {
         Ok(true) => {}
         Ok(false) => return Err(ServerFnError::new("Blog module is not enabled")),
         Err(_) => return Err(public_internal_error()),
@@ -211,7 +214,8 @@ async fn native_context() -> Result<NativeContext, ServerFnError> {
         settings_reader,
         category_delete_cleanup,
         auth,
-        tenant,
+        storage,
+        default_locale: tenant.default_locale,
     })
 }
 
@@ -378,13 +382,13 @@ async fn blog_admin_categories_native(
         use rustok_blog::ListCategoriesFilter;
 
         let context = native_context().await?;
-        let locale = requested_locale(locale, context.tenant.default_locale.as_str());
+        let locale = requested_locale(locale, context.default_locale.as_str());
         let service = context.category_service();
         let mut items = Vec::new();
         for page in 1.. {
             let (rows, total) = service
                 .list(
-                    context.tenant.id,
+                    context.storage,
                     security_context(&context.auth),
                     ListCategoriesFilter {
                         locale: Some(locale.clone()),
@@ -428,7 +432,7 @@ async fn blog_admin_posts_native(
         use rustok_blog::{PostListQuery, PostSortField, PostSortOrder};
 
         let context = native_context().await?;
-        let locale = requested_locale(locale, context.tenant.default_locale.as_str());
+        let locale = requested_locale(locale, context.default_locale.as_str());
         // The owner query is reached through the same typed sort the GraphQL adapter
         // sends, so both transports read the same keyset index.
         let sort_by = match sort.field {
@@ -443,7 +447,7 @@ async fn blog_admin_posts_native(
         let result = context
             .post_service()
             .list_posts_with_locale_fallback(
-                context.tenant.id,
+                context.storage,
                 security_context(&context.auth),
                 PostListQuery {
                     locale: Some(locale),
@@ -453,7 +457,7 @@ async fn blog_admin_posts_native(
                     sort_order: Some(sort_order),
                     ..Default::default()
                 },
-                Some(context.tenant.default_locale.as_str()),
+                Some(context.default_locale.as_str()),
             )
             .await
             .map_err(public_blog_error)?;
@@ -485,15 +489,15 @@ async fn blog_admin_post_native(
 
         let context = native_context().await?;
         let post_id = parse_uuid(&id, "post_id")?;
-        let locale = requested_locale(locale, context.tenant.default_locale.as_str());
+        let locale = requested_locale(locale, context.default_locale.as_str());
         match context
             .post_service()
             .get_post_with_locale_fallback(
-                context.tenant.id,
+                context.storage,
                 security_context(&context.auth),
                 post_id,
                 locale.as_str(),
-                Some(context.tenant.default_locale.as_str()),
+                Some(context.default_locale.as_str()),
             )
             .await
         {
@@ -518,7 +522,7 @@ async fn blog_admin_creation_scope_native() -> Result<CreationScope, ServerFnErr
         let context = native_context().await?;
         Ok(CreationScope {
             actor_id: context.auth.user_id,
-            tenant_id: context.tenant.id,
+            tenant_id: context.storage.for_adapter(),
         })
     }
     #[cfg(not(feature = "ssr"))]
@@ -537,14 +541,16 @@ async fn blog_admin_create_post_native(
         use rustok_blog::CreatePostInput;
 
         let context = native_context().await?;
-        if scope.actor_id != context.auth.user_id || scope.tenant_id != context.tenant.id {
+        if scope.actor_id != context.auth.user_id
+            || scope.tenant_id != context.storage.for_adapter()
+        {
             return Err(ServerFnError::new("Blog creation scope changed"));
         }
         require_blog_posts_create_permission(&context.auth)?;
         let service = context.post_service();
         let result = service
             .create_post(
-                context.tenant.id,
+                context.storage,
                 security_context(&context.auth),
                 CreatePostInput {
                     command_id: draft.command_id,
@@ -598,7 +604,9 @@ async fn blog_admin_update_post_native(
         use rustok_api::Patch;
         use rustok_blog::UpdatePostInput;
         let context = native_context().await?;
-        if scope.actor_id != context.auth.user_id || scope.tenant_id != context.tenant.id {
+        if scope.actor_id != context.auth.user_id
+            || scope.tenant_id != context.storage.for_adapter()
+        {
             return Err(ServerFnError::new("Blog edit scope changed"));
         }
         require_blog_posts_update_permission(&context.auth)?;
@@ -616,7 +624,7 @@ async fn blog_admin_update_post_native(
         let result = context
             .post_service()
             .update_post(
-                context.tenant.id,
+                context.storage,
                 post_id,
                 security_context(&context.auth),
                 update.command_id,
@@ -772,28 +780,24 @@ async fn update_status(id: String, mutation: StatusMutation) -> Result<(), Serve
     match mutation {
         StatusMutation::Publish => {
             service
-                .publish_post(context.tenant.id, post_id, security)
+                .publish_post(context.storage, post_id, security)
                 .await
         }
         StatusMutation::Unpublish => {
             service
-                .unpublish_post(context.tenant.id, post_id, security)
+                .unpublish_post(context.storage, post_id, security)
                 .await
         }
-        StatusMutation::Pin => service.pin_post(context.tenant.id, post_id, security).await,
-        StatusMutation::Unpin => {
-            service
-                .unpin_post(context.tenant.id, post_id, security)
-                .await
-        }
+        StatusMutation::Pin => service.pin_post(context.storage, post_id, security).await,
+        StatusMutation::Unpin => service.unpin_post(context.storage, post_id, security).await,
         StatusMutation::Archive => {
             service
-                .archive_post(context.tenant.id, post_id, security, None)
+                .archive_post(context.storage, post_id, security, None)
                 .await
         }
         StatusMutation::Restore => {
             service
-                .restore_post(context.tenant.id, post_id, security)
+                .restore_post(context.storage, post_id, security)
                 .await
         }
     }
@@ -811,7 +815,7 @@ async fn blog_admin_delete_post_native(id: String) -> Result<bool, ServerFnError
         let post_id = parse_uuid(&id, "post_id")?;
         context
             .post_service()
-            .delete_post(context.tenant.id, post_id, security_context(&context.auth))
+            .delete_post(context.storage, post_id, security_context(&context.auth))
             .await
             .map_err(public_blog_error)?;
         Ok(true)
@@ -842,7 +846,7 @@ async fn blog_admin_create_preview_token_native(
         let post_id = parse_uuid(&post_id, "post_id")?;
         let token = PreviewTokenService::new(context.db, context.event_bus)
             .create_token(
-                context.tenant.id,
+                context.storage,
                 post_id,
                 security_context(&context.auth),
                 ttl_hours,
@@ -882,10 +886,10 @@ async fn blog_admin_moderation_comments_native(
         let context = native_context().await?;
         require_moderation_permission(&context.auth)?;
         let post_id = parse_uuid(&post_id, "post_id")?;
-        let locale = requested_locale(locale, context.tenant.default_locale.as_str());
+        let locale = requested_locale(locale, context.default_locale.as_str());
         let (items, total) = comment_service(&context)
             .list_for_post_with_locale_fallback(
-                context.tenant.id,
+                context.storage,
                 security_context(&context.auth),
                 post_id,
                 ListCommentsFilter {
@@ -893,7 +897,7 @@ async fn blog_admin_moderation_comments_native(
                     page: page.max(1),
                     per_page: per_page.clamp(1, 100),
                 },
-                Some(context.tenant.default_locale.as_str()),
+                Some(context.default_locale.as_str()),
                 None,
             )
             .await
@@ -927,7 +931,9 @@ async fn blog_admin_moderate_comment_native(
         use rustok_blog::{ModerateCommentInput, ModerateCommentStatus};
 
         let context = native_context().await?;
-        if scope.actor_id != context.auth.user_id || scope.tenant_id != context.tenant.id {
+        if scope.actor_id != context.auth.user_id
+            || scope.tenant_id != context.storage.for_adapter()
+        {
             return Err(ServerFnError::new("Blog moderation scope changed"));
         }
         require_moderation_permission(&context.auth)?;
@@ -940,7 +946,7 @@ async fn blog_admin_moderate_comment_native(
         };
         let result = comment_service(&context)
             .moderate_comment(
-                context.tenant.id,
+                context.storage,
                 comment_id,
                 security_context(&context.auth),
                 ModerateCommentInput {
@@ -951,7 +957,7 @@ async fn blog_admin_moderate_comment_native(
                     status,
                     locale,
                 },
-                Some(context.tenant.default_locale.as_str()),
+                Some(context.default_locale.as_str()),
             )
             .await;
         match result {

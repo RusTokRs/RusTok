@@ -1,3 +1,4 @@
+use rustok_api::StorageScope;
 use std::collections::HashMap;
 
 use async_trait::async_trait;
@@ -6,7 +7,7 @@ use uuid::Uuid;
 /// Only identity is needed when a consumer prepares a mention relation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProfileMentionTarget {
-    pub tenant_id: Uuid,
+    pub scope: StorageScope,
     pub user_id: Uuid,
     pub handle: String,
 }
@@ -34,9 +35,9 @@ pub trait ProfileMentionReader: Send + Sync {
     /// presentation grant or permission to deliver a notification.
     async fn find_mention_targets(
         &self,
-        tenant_id: Uuid,
+        scope: StorageScope,
         handles: &[String],
         requested_locale: Option<&str>,
-        tenant_default_locale: Option<&str>,
+        default_locale: Option<&str>,
     ) -> Result<HashMap<String, ProfileMentionTarget>, ProfileMentionReadError>;
 }

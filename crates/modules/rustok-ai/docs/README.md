@@ -127,8 +127,12 @@ that feature. Historical schema remains in the global migration plan.
 - both UIs already support provider registry with editable `capabilities` and `usage_policy`;
 - both UIs show execution metadata (`execution_mode`, `execution_path`) for session/run inspection;
 - both UIs support direct job surfaces for `alloy_code`, `image_asset`, `product_copy` and `blog_draft`;
-- `locale` field in admin UI is an optional override: empty value leaves the AI runtime
-  to use the request locale chain (`request -> tenant default -> en`), rather than forcing `en`;
+- the optional admin locale override precedes operator preference and the
+  default from the host's `LocalePolicyPort`. Restricted tasks accept only
+  enabled languages. An empty revision-zero policy allows the default alone.
+  Settings arrays named `enabled_locales`, `supported_locales` or `locales`
+  no longer authorize languages. Provision these through the language owner.
+  A missing, invalid or timed-out policy stops language selection.
 - both UIs now have focused diagnostics sub-surface for router/run observability:
   - Leptos host: `/ai/diagnostics`
   - Next host: `/dashboard/ai/diagnostics`

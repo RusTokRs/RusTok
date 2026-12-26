@@ -1,7 +1,7 @@
 use std::{sync::Arc, time::Duration};
 
 use rustok_api::{
-    HostRuntimeContext, PLATFORM_FALLBACK_LOCALE, PortActor, PortContext, PortError, PortErrorKind,
+    HostRuntimeContext, PLATFORM_FALLBACK_LOCALE, PortActor, PortError, PortErrorKind,
     RequestContext,
 };
 use rustok_channel_ports::{
@@ -14,11 +14,8 @@ use uuid::Uuid;
 /// the selected platform/tenant authority, not a Channel or a raw override.
 pub async fn blog_module_available_from_host(
     host: &HostRuntimeContext,
-    tenant_id: Uuid,
+    storage: rustok_api::StorageScope,
 ) -> Result<bool, PortError> {
-    if tenant_id.is_nil() {
-        return Ok(false);
-    }
     let unavailable = || {
         PortError::unavailable(
             "blog.module_policy_unavailable",
@@ -29,7 +26,7 @@ pub async fn blog_module_available_from_host(
         .shared_get::<rustok_api::module_policy::SharedModuleEffectivePolicyReader>()
         .ok_or_else(unavailable)?;
     reader
-        .is_enabled(tenant_id, "blog")
+        .is_enabled(storage.for_adapter(), "blog")
         .await
         .map_err(|_| unavailable())
 }
@@ -58,13 +55,13 @@ impl BlogChannelAvailability {
     /// Check the host-resolved Channel identity, if this request carries one.
     pub async fn for_request(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         request: Option<&RequestContext>,
     ) -> Result<Option<bool>, PortError> {
         let Some(request) = request else {
             return Ok(None);
         };
-        if tenant_id.is_nil() || request.tenant_id != tenant_id {
+        if !request.matches_binding(storage.for_adapter()) {
             return Err(PortError::forbidden(
                 "blog.channel_tenant_mismatch",
                 "Blog channel scope does not match the request",
@@ -78,7 +75,7 @@ impl BlogChannelAvailability {
             },
             _ => return Ok(Some(false)),
         };
-        match self.read(tenant_id, channel, Some(request)).await {
+        match self.read(storage, channel, Some(request)).await {
             Err(error)
                 if matches!(
                     error.kind,
@@ -91,12 +88,13 @@ impl BlogChannelAvailability {
         }
     }
 
-    pub(crate) async fn by_slug(&self, tenant_id: Uuid, slug: String) -> Result<bool, PortError> {
+    pub(crate) async fn by_slug(
+        &self,
+        storage: rustok_api::StorageScope,
+        slug: String,
+    ) -> Result<bool, PortError> {
         let slug = normalize_channel_selection_slug(&slug)?;
-        match self
-            .read(tenant_id, ChannelSelection::Slug(slug), None)
-            .await
-        {
+        match self.read(storage, ChannelSelection::Slug(slug), None).await {
             Err(error) if error.kind == PortErrorKind::NotFound => Ok(false),
             result => result,
         }
@@ -104,7 +102,7 @@ impl BlogChannelAvailability {
 
     async fn read(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         channel: ChannelSelection,
         request: Option<&RequestContext>,
     ) -> Result<bool, PortError> {
@@ -117,19 +115,24 @@ impl BlogChannelAvailability {
         let correlation_id = request
             .map(|request| request.correlation_id.clone())
             .unwrap_or_else(|| Uuid::new_v4().to_string());
-        let context = PortContext::new(
-            tenant_id.to_string(),
-            PortActor::service("blog"),
-            request
-                .map(|request| request.locale.as_str())
-                .unwrap_or(PLATFORM_FALLBACK_LOCALE),
-            correlation_id,
-        )
-        .with_claim(CHANNEL_ACTIVE_SELECTION_CLAIM)
-        .with_deadline(Duration::from_secs(2));
+        let context = storage
+            .port_context(
+                PortActor::service("blog"),
+                request
+                    .map(|request| request.locale.as_str())
+                    .unwrap_or(PLATFORM_FALLBACK_LOCALE),
+                correlation_id,
+            )
+            .with_claim(CHANNEL_ACTIVE_SELECTION_CLAIM)
+            .with_deadline(Duration::from_secs(2));
         tokio::time::timeout(
             Duration::from_secs(2),
-            resolve_verified_active_selection(port.as_ref(), context, tenant_id, channel),
+            resolve_verified_active_selection(
+                port.as_ref(),
+                context,
+                storage.for_adapter(),
+                channel,
+            ),
         )
         .await
         .map_err(|_| {

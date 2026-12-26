@@ -13,11 +13,8 @@ use std::sync::Arc;
 
 use chrono::Utc;
 use sea_orm::{
-    ActiveModelTrait,
-    ActiveValue::Set,
     ColumnTrait, ConnectionTrait, DatabaseConnection, DatabaseTransaction, EntityTrait,
-    PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, TransactionTrait,
-    sea_query::{Expr, OnConflict},
+    PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, TransactionTrait, sea_query::Expr,
 };
 use tracing::instrument;
 use uuid::Uuid;
@@ -75,24 +72,21 @@ impl TagService {
     #[instrument(skip(self, security, input))]
     pub async fn create_tag(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         security: SecurityContext,
         input: CreateTagInput,
     ) -> BlogResult<Uuid> {
-        if tenant_id.is_nil() {
-            return Err(BlogError::validation("Tenant ID must not be nil"));
-        }
         enforce_scope(&security, Resource::Tags, Action::Create)?;
         validate_tag_name(&input.name)?;
         validate_optional_tag_slug(input.slug.as_deref())?;
 
         let txn = self.db.begin().await.map_err(BlogError::from)?;
-        lock_tag_attachments_writer_in_tx(&txn, tenant_id).await?;
+        lock_tag_attachments_writer_in_tx(&txn, storage).await?;
         let created = self
             .taxonomy_port
             .create_tag_in_tx(
                 &txn,
-                tenant_id,
+                storage,
                 BlogTaxonomyCreateTagInput {
                     name: input.name,
                     slug: input.slug,
@@ -101,7 +95,7 @@ impl TagService {
             )
             .await?;
         let tag_id = created.id;
-        initialize_tag_usage_in_tx(&txn, tenant_id, tag_id, &created.canonical_key).await?;
+        initialize_tag_usage_in_tx(&txn, storage, tag_id, &created.canonical_key).await?;
         txn.commit().await.map_err(BlogError::from)?;
         Ok(tag_id)
     }
@@ -109,46 +103,35 @@ impl TagService {
     #[instrument(skip(self, security))]
     pub async fn get_tag(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         security: SecurityContext,
         tag_id: Uuid,
         locale: &str,
     ) -> BlogResult<TagResponse> {
-        if tenant_id.is_nil() {
-            return Err(BlogError::validation("Tenant ID must not be nil"));
-        }
         if tag_id.is_nil() {
             return Err(BlogError::validation("Tag ID must not be nil"));
         }
         enforce_scope(&security, Resource::Tags, Action::Read)?;
         let locale = normalize_locale(locale)?;
-        let term = self.find_visible_term(tenant_id, tag_id, &locale).await?;
+        let term = self.find_visible_term(storage, tag_id, &locale).await?;
         let require_usage_projection =
             term.scope_type == "module" && term.scope_value.as_deref() == Some(BLOG_SCOPE_VALUE);
         let use_count = self
-            .load_tag_usage_count(&self.db, tenant_id, tag_id, require_usage_projection)
+            .load_tag_usage_count(&self.db, storage, tag_id, require_usage_projection)
             .await?;
 
         let effective_locale = tag_effective_locale(&term)?;
-        Ok(to_tag_owner_response(
-            tenant_id,
-            term,
-            effective_locale,
-            use_count,
-        ))
+        Ok(to_tag_owner_response(term, effective_locale, use_count))
     }
 
     #[instrument(skip(self, security, input))]
     pub async fn update_tag(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         tag_id: Uuid,
         security: SecurityContext,
         input: UpdateTagInput,
     ) -> BlogResult<TagResponse> {
-        if tenant_id.is_nil() {
-            return Err(BlogError::validation("Tenant ID must not be nil"));
-        }
         if tag_id.is_nil() {
             return Err(BlogError::validation("Tag ID must not be nil"));
         }
@@ -156,18 +139,17 @@ impl TagService {
         let locale = normalize_locale(&input.locale)?;
         validate_tag_name_if_present(input.name.as_deref())?;
         validate_optional_tag_slug(input.slug.as_deref())?;
-        self.ensure_blog_owned_tag(tenant_id, tag_id, &locale)
-            .await?;
+        self.ensure_blog_owned_tag(storage, tag_id, &locale).await?;
         let txn = self.db.begin().await.map_err(BlogError::from)?;
-        lock_tag_attachments_writer_in_tx(&txn, tenant_id).await?;
+        lock_tag_attachments_writer_in_tx(&txn, storage).await?;
         self.taxonomy_port
-            .lock_tag_in_tx(&txn, tenant_id, tag_id)
+            .lock_tag_in_tx(&txn, storage, tag_id)
             .await?;
         let term = self
             .taxonomy_port
             .update_tag_in_tx(
                 &txn,
-                tenant_id,
+                storage,
                 tag_id,
                 &security,
                 BlogTaxonomyUpdateTagInput {
@@ -180,15 +162,15 @@ impl TagService {
         // Checked inside the transaction: a snapshot that cannot be presented rolls the
         // update back instead of failing after the commit.
         let effective_locale = tag_effective_locale(&term)?;
-        relations::refresh_tag_usage_in_tx(Some(&*self.taxonomy_port), &txn, tenant_id, &[tag_id])
+        relations::refresh_tag_usage_in_tx(Some(&*self.taxonomy_port), &txn, storage, &[tag_id])
             .await?;
-        publish_tag_post_refreshes_in_tx(&self.events, &txn, tenant_id, tag_id, security.user_id)
+        publish_tag_post_refreshes_in_tx(&self.events, &txn, storage, tag_id, security.user_id)
             .await?;
         // Build the complete acknowledgement from the same transaction as the
         // Taxonomy update and usage-projection refresh. A post-commit read could
         // fail after the write was durable or observe a later concurrent mutation.
         let use_count = self
-            .load_tag_usage_count(&txn, tenant_id, tag_id, true)
+            .load_tag_usage_count(&txn, storage, tag_id, true)
             .await?;
         txn.commit().await.map_err(BlogError::from)?;
 
@@ -198,30 +180,27 @@ impl TagService {
     #[instrument(skip(self, security))]
     pub async fn delete_tag(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         tag_id: Uuid,
         security: SecurityContext,
     ) -> BlogResult<()> {
-        if tenant_id.is_nil() {
-            return Err(BlogError::validation("Tenant ID must not be nil"));
-        }
         if tag_id.is_nil() {
             return Err(BlogError::validation("Tag ID must not be nil"));
         }
         enforce_scope(&security, Resource::Tags, Action::Delete)?;
-        self.ensure_blog_owned_tag(tenant_id, tag_id, PLATFORM_FALLBACK_LOCALE)
+        self.ensure_blog_owned_tag(storage, tag_id, PLATFORM_FALLBACK_LOCALE)
             .await?;
         let txn = self.db.begin().await.map_err(BlogError::from)?;
-        lock_tag_attachments_writer_in_tx(&txn, tenant_id).await?;
+        lock_tag_attachments_writer_in_tx(&txn, storage).await?;
         self.taxonomy_port
-            .lock_tag_in_tx(&txn, tenant_id, tag_id)
+            .lock_tag_in_tx(&txn, storage, tag_id)
             .await?;
-        relations::bump_posts_for_tag_relation_removal_in_tx(&txn, tenant_id, tag_id).await?;
+        relations::bump_posts_for_tag_relation_removal_in_tx(&txn, storage, tag_id).await?;
         // Deleting the dictionary entry cascades to the attachment rows.
-        publish_tag_post_refreshes_in_tx(&self.events, &txn, tenant_id, tag_id, security.user_id)
+        publish_tag_post_refreshes_in_tx(&self.events, &txn, storage, tag_id, security.user_id)
             .await?;
         self.taxonomy_port
-            .delete_tag_in_tx(&txn, tenant_id, tag_id, &security)
+            .delete_tag_in_tx(&txn, storage, tag_id, &security)
             .await?;
         txn.commit().await.map_err(BlogError::from)?;
         Ok(())
@@ -230,13 +209,10 @@ impl TagService {
     #[instrument(skip(self, security))]
     pub async fn list_tags(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         security: SecurityContext,
         filter: ListTagsFilter,
     ) -> BlogResult<(Vec<TagListItem>, u64)> {
-        if tenant_id.is_nil() {
-            return Err(BlogError::validation("Tenant ID must not be nil"));
-        }
         enforce_scope(&security, Resource::Tags, Action::List)?;
         let locale =
             normalize_locale(filter.locale.as_deref().unwrap_or(PLATFORM_FALLBACK_LOCALE))?;
@@ -246,10 +222,10 @@ impl TagService {
         let txn = self.db.begin().await.map_err(BlogError::from)?;
         let valid_tag_ids = self
             .taxonomy_port
-            .find_all_valid_tag_ids((&txn).into(), tenant_id)
+            .find_all_valid_tag_ids((&txn).into(), storage)
             .await?;
-        let paginator = blog_tag_usage::Entity::find()
-            .filter(blog_tag_usage::Column::TenantId.eq(tenant_id))
+        let paginator = storage
+            .rows::<blog_tag_usage::Entity>()
             .filter(blog_tag_usage::Column::TagId.is_in(valid_tag_ids))
             .order_by_desc(blog_tag_usage::Column::UseCount)
             .order_by_asc(blog_tag_usage::Column::CanonicalKey)
@@ -275,14 +251,14 @@ impl TagService {
         let term_ids = usage_rows.iter().map(|row| row.tag_id).collect::<Vec<_>>();
         let terms_by_id = self
             .taxonomy_port
-            .load_tags_by_ids((&txn).into(), tenant_id, &term_ids, &locale, None)
+            .load_tags_by_ids((&txn).into(), storage, &term_ids, &locale, None)
             .await?;
 
         let mut items = Vec::with_capacity(usage_rows.len());
         for usage in usage_rows {
             let Some(term) = terms_by_id.get(&usage.tag_id) else {
                 tracing::warn!(
-                    tenant_id = %tenant_id,
+                    storage = ?storage,
                     tag_id = %usage.tag_id,
                     "Blog tag usage projection references a missing Taxonomy tag; skipping the row"
                 );
@@ -291,7 +267,7 @@ impl TagService {
             if term.scope_type == "module" && term.scope_value.as_deref() != Some(BLOG_SCOPE_VALUE)
             {
                 tracing::warn!(
-                    tenant_id = %tenant_id,
+                    storage = ?storage,
                     tag_id = %term.id,
                     "Blog tag usage projection references a non-Blog module term; skipping the row"
                 );
@@ -316,14 +292,14 @@ impl TagService {
     /// same tags in the public archive. A module route can shadow a shared tag.
     pub async fn editorial_tag_options(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         security: SecurityContext,
         locale: &str,
         fallback_locale: &str,
     ) -> BlogResult<Vec<TagListItem>> {
         let (candidates, _) = self
             .list_tags(
-                tenant_id,
+                storage,
                 security,
                 ListTagsFilter {
                     locale: Some(locale.to_owned()),
@@ -337,7 +313,7 @@ impl TagService {
             let resolved = resolve_tag_id_for_posts(
                 self.taxonomy_port.as_ref(),
                 &self.db,
-                tenant_id,
+                storage,
                 &item.slug,
                 &item.locale,
                 Some(fallback_locale),
@@ -352,11 +328,11 @@ impl TagService {
 
     async fn ensure_blog_owned_tag(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         tag_id: Uuid,
         locale: &str,
     ) -> BlogResult<()> {
-        let term = self.find_visible_term(tenant_id, tag_id, locale).await?;
+        let term = self.find_visible_term(storage, tag_id, locale).await?;
         if term.scope_type == "unavailable" {
             return Err(BlogError::TaxonomyUnavailable);
         }
@@ -370,7 +346,7 @@ impl TagService {
 
     async fn find_visible_term(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         tag_id: Uuid,
         locale: &str,
     ) -> BlogResult<BlogTaxonomyTagSnapshot> {
@@ -378,7 +354,7 @@ impl TagService {
             .taxonomy_port
             .load_tags_by_ids(
                 (&self.db).into(),
-                tenant_id,
+                storage,
                 &[tag_id],
                 locale,
                 Some(PLATFORM_FALLBACK_LOCALE),
@@ -393,12 +369,12 @@ impl TagService {
     async fn load_tag_usage_count<C: ConnectionTrait>(
         &self,
         conn: &C,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         tag_id: Uuid,
         require_usage_projection: bool,
     ) -> BlogResult<i32> {
-        let usage = blog_tag_usage::Entity::find()
-            .filter(blog_tag_usage::Column::TenantId.eq(tenant_id))
+        let usage = storage
+            .rows::<blog_tag_usage::Entity>()
             .filter(blog_tag_usage::Column::TagId.eq(tag_id))
             .one(conn)
             .await?;
@@ -503,14 +479,12 @@ pub(super) fn tag_effective_locale(term: &BlogTaxonomyTagSnapshot) -> BlogResult
 }
 
 fn to_tag_owner_response(
-    tenant_id: Uuid,
     term: BlogTaxonomyTagSnapshot,
     effective_locale: String,
     use_count: i32,
 ) -> TagResponse {
     TagResponse {
         id: term.id,
-        tenant_id,
         locale: term.locale,
         effective_locale,
         name: term.name,
@@ -527,7 +501,6 @@ fn to_tag_mutation_response(
 ) -> TagResponse {
     TagResponse {
         id: term.id,
-        tenant_id: term.tenant_id,
         locale: term.locale,
         effective_locale,
         name: term.name,

@@ -12,7 +12,6 @@ use uuid::Uuid;
 pub struct Model {
     #[sea_orm(primary_key, auto_increment = false)]
     pub event_id: Uuid,
-    pub tenant_id: Uuid,
     pub comment_id: Uuid,
     pub post_id: Uuid,
     pub delta: i32,

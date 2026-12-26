@@ -190,22 +190,82 @@ def check_tenant_dependencies(metadata: dict, errors: list[str]) -> None:
     modules = ROOT / "crates" / "modules"
     for package in metadata["packages"]:
         manifest = Path(package["manifest_path"])
-        if not manifest.is_relative_to(modules):
-            continue
-        owner = manifest.relative_to(modules).parts[0]
-        if owner in {"rustok-tenant", "rustok-distribution"}:
-            continue
+        owner = manifest.relative_to(modules).parts[0] if manifest.is_relative_to(modules) else None
         for dependency in package["dependencies"]:
-            if not kind_is_runtime(dependency):
-                continue
             target = dependency["name"]
-            if target == "rustok-test-host":
+            if target == "rustok-test-host" and kind_is_runtime(dependency):
                 errors.append(f"{package['name']} -> {target}: use only as a dev-dependency.")
+            if owner in {None, "rustok-tenant", "rustok-distribution"}:
+                continue
             if target == "rustok-tenant" or target.startswith("rustok-tenant-"):
                 errors.append(
                     f"{package['name']} -> {target}: bind isolation in the host. "
                     "See DECISIONS/2026-12-26-core-tenant-isolation.md."
                 )
+
+
+def check_application_storage(errors: list[str], root: Path = ROOT) -> None:
+    """Protect converted application paths while existing data migrations retain their keys."""
+    modules = root / "crates" / "modules"
+    tables = r"(?:tenants|tenant_modules|tenant_locales|tenant_identity_keys)"
+    access = re.compile(
+        r'\b(?:(?:FROM|JOIN|UPDATE|INTO|REFERENCES|(?:CREATE|ALTER|DROP)\s+TABLE'
+        r'(?:\s+IF\s+(?:NOT\s+)?EXISTS)?)\s+(?:["`]?public["`]?\.)?'
+        r'|Alias::new\(\s*|table_name\s*=\s*)["`]?' + tables + r'\b',
+        re.IGNORECASE,
+    )
+    explicit_binding = re.compile(r"\b(?:tenant_id|TenantId|TenantContext)\b")
+    raw_storage = re.compile(
+        r"\b(?:DatabaseConnection|DatabaseTransaction|ConnectionTrait|EntityTrait|TransactionTrait"
+        r"|db_clone|execute_raw|execute_unprepared|query_one_raw|query_all_raw)\b"
+        r"|::(?:find_by_id|find|update_many|insert_many|delete_many)\s*\("
+    )
+    profiles = modules / "rustok-profiles"
+    commands = {f"{name}_write.rs" for name in ("content", "handle", "locale", "media", "visibility")}
+    unbound = re.compile(
+        r"\b(?:profile|profile_tag|profile_translation)::Entity::(?:find|find_by_id|update_many|delete_many|insert)\s*\("
+        r"|\b(?:profile|profile_tag)::Column::TenantId\b"
+    )
+    for directory in ("src", "ports/src", "cli/src", "storefront/src", "tests"):
+        for path in sorted((profiles / directory).rglob("*.rs")):
+            if "migrations" in path.relative_to(profiles).parts:
+                continue
+            source = path.read_text(encoding="utf-8")
+            match = access.search(source)
+            if directory != "tests":
+                # Embedded test providers construct other owners' wire DTOs.
+                production = re.sub(
+                    r"(?ms)^#\[cfg\(test\)\]\s*mod \w+\s*\{.*?^\}",
+                    lambda block: "\n" * block.group().count("\n"),
+                    source,
+                )
+                match = match or explicit_binding.search(production) or unbound.search(production)
+                if path.name in commands:
+                    match = match or raw_storage.search(production)
+            if match:
+                line = source.count("\n", 0, match.start()) + 1
+                errors.append(f"{path.relative_to(root)}:{line}: use the bound profile store or host fixture.")
+    for owner in ("ai", "automation", "cart", "commerce", "email", "forms", "order", "seo", "workflow", "pricing"):
+        package = modules / f"rustok-{owner}"
+        paths = ["src", "tests"] if owner != "pricing" else []
+        if owner in {"pricing", "commerce"}:
+            paths.append("admin/src")
+        for directory in paths:
+            for path in sorted((package / directory).rglob("*.rs")):
+                if {"migrations", "migration"} & set(path.relative_to(package).parts):
+                    continue
+                source = path.read_text(encoding="utf-8")
+                match = access.search(source)
+                if not match and owner in {"automation", "email", "forms"}:
+                    match = explicit_binding.search(source)
+                if not match and owner == "forms" and directory == "src":
+                    match = raw_storage.search(source)
+                if match:
+                    line = source.count("\n", 0, match.start()) + 1
+                    errors.append(
+                        f"{path.relative_to(root)}:{line}: use a bound platform operation "
+                        "or rustok-test-host fixture instead of direct Tenant access."
+                    )
 
 
 def parse_use_tree(s: str) -> list[str]:
@@ -620,6 +680,7 @@ def main() -> int:
     check_standalone_tools(metadata, rules, errors)
     check_domain_edges(metadata, rules, errors)
     check_tenant_dependencies(metadata, errors)
+    check_application_storage(errors)
     check_content_richtext_boundary(metadata, errors)
     check_test_utils_boundary(metadata, errors)
     check_internal_module_imports(metadata, rules, errors)

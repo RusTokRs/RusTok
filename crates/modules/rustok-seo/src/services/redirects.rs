@@ -1138,10 +1138,7 @@ mod tests {
         use rustok_outbox::{
             OutboxTransport, SysEvents, SysEventsMigration, TransactionalEventBus,
         };
-        use sea_orm::{
-            ConnectOptions, ConnectionTrait, Database, DbBackend, EntityTrait, PaginatorTrait,
-            Statement,
-        };
+        use sea_orm::{ConnectOptions, ConnectionTrait, Database, EntityTrait, PaginatorTrait};
         use sea_orm_migration::{MigrationTrait, SchemaManager};
 
         let mut options = ConnectOptions::new("sqlite::memory:");
@@ -1160,17 +1157,18 @@ mod tests {
                 migration.up(&manager).await.unwrap();
             }
         }
-        db.execute_unprepared("CREATE TABLE tenant_modules (allowed BOOLEAN NOT NULL DEFAULT TRUE, tenant_id TEXT NOT NULL, module_slug TEXT NOT NULL, enabled INTEGER, settings TEXT NOT NULL)")
-            .await.unwrap();
-        let tenant_id = Uuid::new_v4();
-        db.execute_raw(Statement::from_sql_and_values(
-            DbBackend::Sqlite,
-            "INSERT INTO tenant_modules (tenant_id, module_slug, enabled, settings) VALUES (?1, 'seo', 1, ?2)",
-            vec![tenant_id.into(), serde_json::json!({
+        let tenant_id = rustok_test_host::setup_module_settings(&db).await.unwrap();
+        rustok_test_host::enable_module(
+            &db,
+            tenant_id,
+            "seo",
+            serde_json::json!({
                 "submodule_redirects_enabled": true,
                 "auto_redirect_on_slug_change": true
-            }).to_string().into()],
-        )).await.unwrap();
+            }),
+        )
+        .await
+        .unwrap();
         let new_service = || {
             super::SeoService::with_builtin_registry(
                 db.clone(),

@@ -88,7 +88,11 @@ async fn concurrent_creation_retries_commit_one_identity_and_one_event() {
         let mut first = tokio::task::JoinSet::new();
         first.spawn(async move {
             service(worker)
-                .create_post(tenant, worker_actor, worker_command)
+                .create_post(
+                    rustok_api::StorageScope::try_from(tenant).unwrap(),
+                    worker_actor,
+                    worker_command,
+                )
                 .await
         });
         tokio::time::timeout(Duration::from_secs(10), async {
@@ -116,7 +120,11 @@ async fn concurrent_creation_retries_commit_one_identity_and_one_event() {
         .expect("creation must be blocked at its real owner INSERT");
         let duplicate = tokio::time::timeout(
             Duration::from_secs(5),
-            service(db.clone()).create_post(tenant, actor.clone(), command.clone()),
+            service(db.clone()).create_post(
+                rustok_api::StorageScope::try_from(tenant).unwrap(),
+                actor.clone(),
+                command.clone(),
+            ),
         )
         .await
         .expect("duplicate must not wait for the blocked owner write")
@@ -143,7 +151,11 @@ async fn concurrent_creation_retries_commit_one_identity_and_one_event() {
         );
         assert_eq!(
             restarted
-                .create_post(tenant, creator.clone(), command.clone())
+                .create_post(
+                    rustok_api::StorageScope::try_from(tenant).unwrap(),
+                    creator.clone(),
+                    command.clone()
+                )
                 .await
                 .unwrap(),
             id
@@ -152,7 +164,11 @@ async fn concurrent_creation_retries_commit_one_identity_and_one_event() {
         let mut changed = command;
         changed.title = "Different payload".into();
         let error = restarted
-            .create_post(tenant, creator, changed)
+            .create_post(
+                rustok_api::StorageScope::try_from(tenant).unwrap(),
+                creator,
+                changed,
+            )
             .await
             .unwrap_err();
         assert_eq!(BlogPublicError::from(error).status, 409);
@@ -184,7 +200,11 @@ async fn creation_outbox_failure_rolls_back_and_allows_the_same_command() {
         let command = input("creation-rollback");
         let posts = service(db.clone());
         let error = posts
-            .create_post(tenant, actor.clone(), command.clone())
+            .create_post(
+                rustok_api::StorageScope::try_from(tenant).unwrap(),
+                actor.clone(),
+                command.clone(),
+            )
             .await
             .unwrap_err();
         assert!(!matches!(error, BlogError::CreationRejected(_)));
@@ -193,10 +213,24 @@ async fn creation_outbox_failure_rolls_back_and_allows_the_same_command() {
             .await
             .unwrap();
         let id = posts
-            .create_post(tenant, actor.clone(), command.clone())
+            .create_post(
+                rustok_api::StorageScope::try_from(tenant).unwrap(),
+                actor.clone(),
+                command.clone(),
+            )
             .await
             .unwrap();
-        assert_eq!(posts.create_post(tenant, actor, command).await.unwrap(), id);
+        assert_eq!(
+            posts
+                .create_post(
+                    rustok_api::StorageScope::try_from(tenant).unwrap(),
+                    actor,
+                    command
+                )
+                .await
+                .unwrap(),
+            id
+        );
         assert_eq!(cardinalities(&db).await, (1, 1));
         Ok::<(), std::convert::Infallible>(())
     })

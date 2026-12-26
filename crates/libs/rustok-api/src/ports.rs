@@ -54,6 +54,17 @@ impl PortContext {
         }
     }
 
+    pub fn has_binding(&self) -> bool {
+        !self.tenant_id.trim().is_empty()
+    }
+
+    /// Derive a stable identifier for a caller-owned key within this binding.
+    /// The two UUIDv5 steps preserve existing delivery identities on replay.
+    pub fn scoped_uuid(&self, namespace: &uuid::Uuid, key: &str) -> uuid::Uuid {
+        let scope = uuid::Uuid::new_v5(namespace, self.tenant_id.as_bytes());
+        uuid::Uuid::new_v5(&scope, key.as_bytes())
+    }
+
     pub fn with_claim(mut self, claim: impl Into<String>) -> Self {
         self.claims.push(claim.into());
         self

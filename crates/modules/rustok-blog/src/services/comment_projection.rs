@@ -9,7 +9,7 @@ use rustok_core::events::{EventEnvelope, EventHandler, HandlerResult};
 use rustok_events::DomainEvent;
 use sea_orm::{
     ColumnTrait, DatabaseConnection, DatabaseTransaction, EntityTrait, QueryFilter, QueryOrder,
-    QuerySelect, Set, TransactionTrait, sea_query::Expr,
+    QuerySelect, TransactionTrait, sea_query::Expr,
 };
 use std::{sync::Arc, time::Duration};
 use uuid::Uuid;
@@ -164,17 +164,14 @@ impl BlogCommentProjectionHandler {
     /// then applies a per-post revision fence and parent-row lock before writing.
     /// A successful non-dry-run read advances the post's projection generation,
     /// even if the count is unchanged; only changed counts produce reindex events.
-    #[tracing::instrument(skip(self), fields(tenant_id = %tenant_id, limit, dry_run))]
+    #[tracing::instrument(skip(self), fields(storage = ?storage, limit, dry_run))]
     pub async fn reconcile_comment_counts(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         after_post_id: Option<Uuid>,
         limit: u32,
         dry_run: bool,
     ) -> BlogResult<BlogCommentCountReconciliationReport> {
-        if tenant_id.is_nil() {
-            return Err(BlogError::validation("Tenant ID must not be nil"));
-        }
         if after_post_id.is_some_and(|id| id.is_nil()) {
             return Err(BlogError::validation("After post ID must not be nil"));
         }
@@ -183,8 +180,8 @@ impl BlogCommentProjectionHandler {
             .as_deref()
             .ok_or(BlogError::CommentsUnavailable)?;
         let limit = limit.clamp(1, MAX_COMMENT_COUNT_RECONCILIATION_BATCH);
-        let mut query = blog_post::Entity::find()
-            .filter(blog_post::Column::TenantId.eq(tenant_id))
+        let mut query = storage
+            .rows::<blog_post::Entity>()
             .order_by_asc(blog_post::Column::Id)
             .limit(u64::from(limit));
         if let Some(after_post_id) = after_post_id {
@@ -206,13 +203,13 @@ impl BlogCommentProjectionHandler {
             let mut reconciled = false;
             for attempt in 0..MAX_COMMENT_PROJECTION_ATTEMPTS {
                 let Some(observed_revision) =
-                    read_comment_projection_revision(&self.db, tenant_id, post.id).await?
+                    read_comment_projection_revision(&self.db, storage, post.id).await?
                 else {
                     reconciled = true;
                     break;
                 };
                 let context = comments_public_read_port_context(
-                    tenant_id,
+                    storage,
                     PLATFORM_FALLBACK_LOCALE,
                     post.id,
                     COMMENTS_PROJECTION_PORT_TIMEOUT,
@@ -228,7 +225,7 @@ impl BlogCommentProjectionHandler {
 
                 let txn = self.db.begin().await?;
                 let Some(current_post) = blog_post::Entity::find_by_id(post.id)
-                    .filter(blog_post::Column::TenantId.eq(tenant_id))
+                    .filter(storage.predicate::<blog_post::Entity>())
                     .lock_exclusive()
                     .one(&txn)
                     .await?
@@ -256,19 +253,24 @@ impl BlogCommentProjectionHandler {
                 }
                 let changed = current_post.comment_count != authoritative_count;
                 if !dry_run {
-                    if persist_comment_projection_in_tx(&txn, &current_post, authoritative_count)
-                        .await
-                        .map_err(BlogError::from)?
-                        .is_none()
+                    if persist_comment_projection_in_tx(
+                        storage,
+                        &txn,
+                        &current_post,
+                        authoritative_count,
+                    )
+                    .await
+                    .map_err(BlogError::from)?
+                    .is_none()
                     {
                         txn.rollback().await?;
                         continue;
                     }
                     if changed {
                         self.event_bus
-                            .publish_in_tx(
+                            .publish_bound_in_tx(
                                 &txn,
-                                tenant_id,
+                                storage,
                                 None,
                                 DomainEvent::ReindexRequested {
                                     target_type: "blog".to_string(),
@@ -310,17 +312,20 @@ impl BlogCommentProjectionHandler {
             return Ok(());
         };
 
+        let storage = envelope
+            .storage_scope()
+            .map_err(|_| Error::Internal("Invalid event storage binding".into()))?;
         // A missing target is terminal. Check before the owner call so a
         // deleted Blog post does not retry forever when Comments is offline.
         if blog_post::Entity::find_by_id(change.post_id)
-            .filter(blog_post::Column::TenantId.eq(envelope.tenant_id))
+            .filter(storage.predicate::<blog_post::Entity>())
             .one(&self.db)
             .await?
             .is_none()
         {
             let txn = self.db.begin().await?;
             blog_comment_projection_delivery::Entity::delete_many()
-                .filter(blog_comment_projection_delivery::Column::TenantId.eq(envelope.tenant_id))
+                .filter(storage.predicate::<blog_comment_projection_delivery::Entity>())
                 .filter(blog_comment_projection_delivery::Column::PostId.eq(change.post_id))
                 .exec(&txn)
                 .await?;
@@ -331,13 +336,11 @@ impl BlogCommentProjectionHandler {
         // Fast path for exact replays. The in-transaction check below closes
         // the race where two workers receive the same event simultaneously.
         if let Some(delivery) = blog_comment_projection_delivery::Entity::find_by_id(envelope.id)
+            .filter(storage.predicate::<blog_comment_projection_delivery::Entity>())
             .one(&self.db)
             .await?
         {
-            if delivery.tenant_id != envelope.tenant_id
-                || delivery.post_id != change.post_id
-                || delivery.comment_id != change.comment_id
-            {
+            if delivery.post_id != change.post_id || delivery.comment_id != change.comment_id {
                 return Err(Error::Internal(
                     "Blog comment projection event identity belongs to another scope".into(),
                 ));
@@ -355,14 +358,13 @@ impl BlogCommentProjectionHandler {
         // This avoids holding a pooled Blog DB connection across a port call.
         for _attempt in 0..MAX_COMMENT_PROJECTION_ATTEMPTS {
             let Some(observed_revision) =
-                read_comment_projection_revision(&self.db, envelope.tenant_id, change.post_id)
-                    .await?
+                read_comment_projection_revision(&self.db, storage, change.post_id).await?
             else {
                 return Ok(());
             };
 
             let port_context = comments_public_read_port_context(
-                envelope.tenant_id,
+                storage,
                 PLATFORM_FALLBACK_LOCALE,
                 change.post_id,
                 COMMENTS_PROJECTION_PORT_TIMEOUT,
@@ -378,15 +380,13 @@ impl BlogCommentProjectionHandler {
 
             let txn = self.db.begin().await?;
             let Some(post) = blog_post::Entity::find_by_id(change.post_id)
-                .filter(blog_post::Column::TenantId.eq(envelope.tenant_id))
+                .filter(storage.predicate::<blog_post::Entity>())
                 .lock_exclusive()
                 .one(&txn)
                 .await?
             else {
                 blog_comment_projection_delivery::Entity::delete_many()
-                    .filter(
-                        blog_comment_projection_delivery::Column::TenantId.eq(envelope.tenant_id),
-                    )
+                    .filter(storage.predicate::<blog_comment_projection_delivery::Entity>())
                     .filter(blog_comment_projection_delivery::Column::PostId.eq(change.post_id))
                     .exec(&txn)
                     .await?;
@@ -396,13 +396,11 @@ impl BlogCommentProjectionHandler {
 
             if let Some(delivery) =
                 blog_comment_projection_delivery::Entity::find_by_id(envelope.id)
+                    .filter(storage.predicate::<blog_comment_projection_delivery::Entity>())
                     .one(&txn)
                     .await?
             {
-                if delivery.tenant_id != envelope.tenant_id
-                    || delivery.post_id != change.post_id
-                    || delivery.comment_id != change.comment_id
-                {
+                if delivery.post_id != change.post_id || delivery.comment_id != change.comment_id {
                     return Err(Error::Internal(
                         "Blog comment projection event identity belongs to another scope".into(),
                     ));
@@ -428,32 +426,32 @@ impl BlogCommentProjectionHandler {
                     Error::Internal("Blog comment projection delta is out of range".into())
                 })?;
             let Some(next_projection_revision) =
-                persist_comment_projection_in_tx(&txn, &post, authoritative_count).await?
+                persist_comment_projection_in_tx(storage, &txn, &post, authoritative_count).await?
             else {
                 txn.rollback().await?;
                 continue;
             };
             let post_updated = applied_delta != 0;
 
-            blog_comment_projection_delivery::Entity::insert(
-                blog_comment_projection_delivery::ActiveModel {
-                    event_id: Set(envelope.id),
-                    tenant_id: Set(envelope.tenant_id),
-                    comment_id: Set(change.comment_id),
-                    post_id: Set(change.post_id),
-                    projection_revision: Set(next_projection_revision),
-                    delta: Set(applied_delta),
-                    processed_at: Set(Utc::now().into()),
-                },
-            )
-            .exec(&txn)
-            .await?;
+            storage
+                .insert_on::<blog_comment_projection_delivery::Entity>(
+                    &txn,
+                    [blog_comment_projection_delivery::Model {
+                        event_id: envelope.id,
+                        comment_id: change.comment_id,
+                        post_id: change.post_id,
+                        projection_revision: next_projection_revision,
+                        delta: applied_delta,
+                        processed_at: Utc::now().into(),
+                    }],
+                )
+                .await?;
 
             if post_updated {
                 self.event_bus
-                    .publish_in_tx(
+                    .publish_bound_in_tx(
                         &txn,
-                        envelope.tenant_id,
+                        storage,
                         envelope.actor_id,
                         DomainEvent::ReindexRequested {
                             target_type: "blog".to_string(),
@@ -495,11 +493,11 @@ mod tests;
 /// Retention and reconciliation cannot reset it or fabricate receipt IDs.
 pub(super) async fn read_comment_projection_revision(
     db: &DatabaseConnection,
-    tenant_id: Uuid,
+    storage: rustok_api::StorageScope,
     post_id: Uuid,
 ) -> Result<Option<i64>, sea_orm::DbErr> {
     blog_post::Entity::find_by_id(post_id)
-        .filter(blog_post::Column::TenantId.eq(tenant_id))
+        .filter(storage.predicate::<blog_post::Entity>())
         .select_only()
         .column(blog_post::Column::CommentProjectionRevision)
         .into_tuple::<i64>()
@@ -511,6 +509,7 @@ pub(super) async fn read_comment_projection_revision(
 /// Always advance on an accepted owner read, including a no-op count, to
 /// prevent both ABA and a stale read overwriting a newer unchanged count.
 async fn persist_comment_projection_in_tx(
+    storage: rustok_api::StorageScope,
     txn: &DatabaseTransaction,
     post: &blog_post::Model,
     authoritative_count: i32,
@@ -534,7 +533,7 @@ async fn persist_comment_projection_in_tx(
             Expr::value(next),
         )
         .filter(blog_post::Column::Id.eq(post.id))
-        .filter(blog_post::Column::TenantId.eq(post.tenant_id))
+        .filter(storage.predicate::<blog_post::Entity>())
         .filter(blog_post::Column::CommentProjectionRevision.eq(post.comment_projection_revision))
         .filter(blog_post::Column::CommentCount.eq(post.comment_count))
         .exec(txn)

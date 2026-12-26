@@ -2,7 +2,6 @@ use super::super::test_support::{Fixture, execute, fixture};
 use axum::http::StatusCode;
 use leptos::server_fn::ServerFn;
 use rustok_core::{SecurityContext, UserRole};
-use sea_orm::{ConnectionTrait, Statement};
 use serde_json::json;
 
 #[tokio::test]
@@ -16,7 +15,7 @@ async fn native_dispatch_executes_schema_validation_preview_and_denials() {
     } = fixture().await;
     let id = rustok_blog::PostService::new(db.clone(), bus.clone())
         .create_post(
-            tenant.id,
+            rustok_api::StorageScope::try_from(tenant.id).unwrap(),
             SecurityContext::new(UserRole::Admin, Some(auth.user_id)),
             rustok_blog::CreatePostInput {
                 command_id: uuid::Uuid::new_v4(),
@@ -139,10 +138,7 @@ async fn native_dispatch_executes_schema_validation_preview_and_denials() {
         .0,
         StatusCode::OK
     );
-    db.execute_raw(Statement::from_string(
-        db.get_database_backend(),
-        "UPDATE tenant_modules SET enabled = false WHERE module_slug = 'blog'".to_string(),
-    ))
+    rustok_test_host::set_module_enabled(&db, tenant.id, "blog", false)
     .await
     .unwrap();
     assert_ne!(

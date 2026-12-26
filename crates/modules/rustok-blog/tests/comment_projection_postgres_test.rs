@@ -456,7 +456,12 @@ async fn stale_event_read_retries_after_unchanged_reconciliation_on_postgres() -
     // Newer authoritative read returns the already persisted value. It still
     // must invalidate the in-flight older read without emitting reindex.
     let reconciliation = current_handler
-        .reconcile_comment_counts(tenant_id, None, 1, false)
+        .reconcile_comment_counts(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            None,
+            1,
+            false,
+        )
         .await?;
     assert_eq!(reconciliation.updated, 0);
     assert_eq!(count_all_deliveries(&test_db.db).await?, 0);

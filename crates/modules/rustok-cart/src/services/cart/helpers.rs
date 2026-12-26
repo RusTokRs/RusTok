@@ -605,7 +605,7 @@ pub async fn load_line_item_titles<C>(
     conn: &C,
     line_items: &[entities::cart_line_item::Model],
     preferred_locale: Option<&str>,
-    tenant_default_locale: Option<&str>,
+    fallback_locale: Option<&str>,
 ) -> CartResult<HashMap<Uuid, String>>
 where
     C: sea_orm::ConnectionTrait,
@@ -616,7 +616,7 @@ where
     }
 
     let preferred_locale = preferred_locale.and_then(normalize_locale_tag);
-    let fallback_locale = tenant_default_locale.and_then(normalize_locale_tag);
+    let fallback_locale = fallback_locale.and_then(normalize_locale_tag);
     let line_item_ids = line_items.iter().map(|item| item.id).collect::<Vec<_>>();
     let rows = entities::cart_line_item_translation::Entity::find()
         .filter(
@@ -674,31 +674,18 @@ pub fn select_cart_line_item_title(
         .map(|row| row.title.clone())
 }
 
-pub async fn load_tenant_default_locale<C>(conn: &C, tenant_id: Uuid) -> CartResult<String>
-where
-    C: ConnectionTrait,
-{
-    let backend = conn.get_database_backend();
-    let query = match backend {
-        DatabaseBackend::Postgres => "SELECT default_locale FROM tenants WHERE id = $1",
-        _ => "SELECT default_locale FROM tenants WHERE id = ?",
-    };
-    let row = conn
-        .query_one_raw(Statement::from_sql_and_values(
-            backend,
-            query,
-            vec![tenant_id.into()],
-        ))
-        .await?;
-
-    let default_locale = row
-        .and_then(|row| row.try_get::<String>("", "default_locale").ok())
+pub async fn cart_fallback_locale<C: ConnectionTrait>(
+    conn: &C,
+    cart: &entities::cart::Model,
+) -> CartResult<String> {
+    let locale =
+        rustok_api::storage_namespace::read_namespace_default_locale_on(conn, cart.tenant_id)
+            .await?;
+    locale
         .as_deref()
         .map(normalize_locale_code)
-        .transpose()?
-        .unwrap_or_else(|| PLATFORM_FALLBACK_LOCALE.to_string());
-
-    Ok(default_locale)
+        .transpose()
+        .map(|locale| locale.unwrap_or_else(|| PLATFORM_FALLBACK_LOCALE.to_owned()))
 }
 
 // Database helper functions relocated from cart.rs for modular service sizing
@@ -787,12 +774,12 @@ where
         .order_by_asc(entities::cart_line_item::Column::CreatedAt)
         .all(conn)
         .await?;
-    let tenant_default_locale = load_tenant_default_locale(conn, cart.tenant_id).await?;
+    let fallback_locale = cart_fallback_locale(conn, &cart).await?;
     let title_map = load_line_item_titles(
         conn,
         &line_items,
         cart.locale_code.as_deref(),
-        Some(tenant_default_locale.as_str()),
+        Some(fallback_locale.as_str()),
     )
     .await?;
     let adjustments = entities::cart_adjustment::Entity::find()

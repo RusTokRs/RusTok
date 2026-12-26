@@ -9,7 +9,7 @@ use rustok_order::dto::{
     CreateOrderInput, CreateOrderLineItemInput, OrderLineFulfillmentRequirement,
 };
 use rustok_test_utils::{db::setup_test_db, mock_non_durable_event_bus};
-use sea_orm::{ConnectionTrait, DatabaseBackend, DatabaseConnection, Statement};
+use sea_orm::DatabaseConnection;
 use serde_json::Value;
 use std::str::FromStr;
 use uuid::Uuid;
@@ -121,20 +121,14 @@ fn build_schema(
 }
 
 async fn seed_tenant_context(db: &DatabaseConnection, tenant_id: Uuid) {
-    db.execute_raw(Statement::from_sql_and_values(
-        DatabaseBackend::Sqlite,
-        "INSERT INTO tenants (id, name, slug, domain, settings, default_locale, is_active, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
-        vec![
-            tenant_id.into(),
-            "Returns Tenant".into(),
-            "returns-tenant".into(),
-            sea_orm::Value::String(None),
-            serde_json::json!({}).to_string().into(),
-            "en".into(),
-            true.into(),
-        ],
-    ))
+    rustok_test_host::insert_project(
+        db,
+        tenant_id,
+        "Returns Tenant",
+        "returns-tenant",
+        "en",
+        None,
+    )
     .await
     .expect("tenant should insert");
 
@@ -142,39 +136,14 @@ async fn seed_tenant_context(db: &DatabaseConnection, tenant_id: Uuid) {
         ("en", "English", "English", true),
         ("de", "German", "Deutsch", false),
     ] {
-        db.execute_raw(Statement::from_sql_and_values(
-            DatabaseBackend::Sqlite,
-            "INSERT INTO tenant_locales (id, tenant_id, locale, name, native_name, is_default, is_enabled, fallback_locale, created_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)",
-            vec![
-                Uuid::new_v4().into(),
-                tenant_id.into(),
-                locale.into(),
-                name.into(),
-                native_name.into(),
-                is_default.into(),
-                true.into(),
-                sea_orm::Value::String(None),
-            ],
-        ))
-        .await
-        .expect("tenant locale should insert");
+        rustok_test_host::insert_language(db, tenant_id, locale, name, native_name, is_default)
+            .await
+            .expect("tenant locale should insert");
     }
 
-    db.execute_raw(Statement::from_sql_and_values(
-        DatabaseBackend::Sqlite,
-        "INSERT INTO tenant_modules (id, tenant_id, module_slug, enabled, settings, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
-        vec![
-            Uuid::new_v4().into(),
-            tenant_id.into(),
-            "commerce".into(),
-            true.into(),
-            serde_json::json!({}).to_string().into(),
-        ],
-    ))
-    .await
-    .expect("commerce module should be enabled");
+    rustok_test_host::enable_module(db, tenant_id, "commerce", serde_json::json!({}))
+        .await
+        .expect("commerce module should be enabled");
 }
 
 fn storefront_create_return_mutation(

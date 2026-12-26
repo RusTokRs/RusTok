@@ -16,6 +16,7 @@ use rustok_modules::{
     ModuleLifecycleDbWriterError,
 };
 use sea_orm::{DatabaseConnection, DatabaseTransaction};
+#[cfg(test)]
 use uuid::Uuid;
 
 /// Attach the selected distribution's authority without replacing a provider
@@ -80,7 +81,8 @@ where
         + Send
         + Sync,
 {
-    async fn admit(&self, transaction: &DatabaseTransaction, tenant_id: Uuid) -> BlogResult<()> {
+    async fn admit(&self, transaction: &DatabaseTransaction, storage: rustok_api::StorageScope) -> BlogResult<()> {
+        let tenant_id = storage.for_adapter();
         if !rustok_auth::lock_active_auth_tenant(transaction, tenant_id).await? {
             return Err(BlogError::Forbidden("Blog tenant is unavailable".into()));
         }

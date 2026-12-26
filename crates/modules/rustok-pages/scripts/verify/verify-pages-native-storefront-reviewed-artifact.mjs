@@ -183,7 +183,8 @@ requireOrder(
     "input.runtime.try_into()",
     "enforce_expected_version",
     "load_working_bodies_in_tx",
-    "ensure_builder_publish_enabled_in_tx",
+    "builder_settings(tenant_id, Some(&txn), \"builder.publish.enabled\")",
+    "if !builder_publish_enabled(settings.as_ref())",
     "load_scenario_baseline_in_tx(&txn, tenant_id, page_id)",
     "reviewed_publish_fingerprint(&builder_sources, baseline.as_ref())",
     "ensure_candidates_allowed(baseline, &reviewed, project_values)?",
@@ -198,7 +199,7 @@ requireOrder(
 const compileOwner = between(
   reviewedPublish,
   "fn compile_builder_sources_with_reviewed_runtime(",
-  "async fn ensure_builder_publish_enabled_in_tx(",
+  "fn builder_publish_enabled(",
   "reviewed compile owner",
 );
 requireOrder(

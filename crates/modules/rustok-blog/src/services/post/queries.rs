@@ -17,24 +17,24 @@ impl PostService {
     #[instrument(skip(self, security))]
     pub async fn list_posts(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         security: SecurityContext,
         query: PostListQuery,
     ) -> BlogResult<PostListResponse> {
-        self.list_posts_with_locale_fallback(tenant_id, security, query, None)
+        self.list_posts_with_locale_fallback(storage, security, query, None)
             .await
     }
 
     #[instrument(skip(self, security))]
     pub async fn list_posts_with_locale_fallback(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         security: SecurityContext,
         query: PostListQuery,
         fallback_locale: Option<&str>,
     ) -> BlogResult<PostListResponse> {
         self.list_posts_with_locale_fallback_on_channel(
-            tenant_id,
+            storage,
             security,
             query,
             fallback_locale,
@@ -48,15 +48,12 @@ impl PostService {
     #[instrument(skip(self, security))]
     pub async fn list_posts_with_locale_fallback_on_channel(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         security: SecurityContext,
         query: PostListQuery,
         fallback_locale: Option<&str>,
         channel_slug: Option<&str>,
     ) -> BlogResult<PostListResponse> {
-        if tenant_id.is_nil() {
-            return Err(BlogError::validation("Tenant ID must not be nil"));
-        }
         enforce_scope(&security, Resource::BlogPosts, Action::List)?;
         let locale = query
             .locale
@@ -82,16 +79,16 @@ impl PostService {
         .flatten();
         let public_only = !can_read_non_public && own_author_id.is_none();
         let mut select = if public_only {
-            public_feed::published_listing(tenant_id)
+            public_feed::published_listing(storage)
         } else {
-            blog_post::Entity::find().filter(blog_post::Column::TenantId.eq(tenant_id))
+            storage.rows::<blog_post::Entity>()
         };
 
         if let Some(ref tag) = tag_filter {
             let Some(tag_id) = resolve_tag_id_for_posts(
                 &*self.taxonomy_port,
                 &self.db,
-                tenant_id,
+                storage,
                 tag,
                 &locale,
                 fallback_locale.as_deref(),
@@ -100,7 +97,7 @@ impl PostService {
             else {
                 return Ok(PostListResponse::new(Vec::new(), None, query.per_page()));
             };
-            select = apply_tag_filter(select, tenant_id, tag_id);
+            select = apply_tag_filter(select, storage, tag_id);
         }
         if let Some(author_id) = own_author_id {
             select = select.filter(blog_post::Column::AuthorId.eq(author_id));
@@ -115,12 +112,12 @@ impl PostService {
         }
         if public_only {
             if !self
-                .channel_is_public_visible(tenant_id, channel_slug)
+                .channel_is_public_visible(storage, channel_slug)
                 .await?
             {
                 return Ok(PostListResponse::new(Vec::new(), None, query.per_page()));
             }
-            select = apply_public_post_channel_filter(select, tenant_id, channel_slug);
+            select = apply_public_post_channel_filter(select, storage, channel_slug);
         }
         if let Some(author_id) = query.author_id {
             select = select.filter(blog_post::Column::AuthorId.eq(author_id));
@@ -173,7 +170,7 @@ impl PostService {
         };
         let items = self
             .summarize_posts(
-                tenant_id,
+                storage,
                 posts,
                 locale,
                 fallback_locale,
@@ -189,14 +186,14 @@ impl PostService {
     /// or does not enable Blog; the caller then returns an empty page.
     async fn channel_is_public_visible(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         channel_slug: Option<&str>,
     ) -> BlogResult<bool> {
         let Some(channel_slug) = normalize_public_channel_slug(channel_slug) else {
             return Ok(true);
         };
         self.channel_availability
-            .by_slug(tenant_id, channel_slug)
+            .by_slug(storage, channel_slug)
             .await
             .map_err(BlogError::from)
     }
@@ -207,23 +204,23 @@ impl PostService {
     /// One bounded query covers a whole page; a changed row is not returned.
     pub(in crate::services::post) async fn current_public_post_versions(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         post_ids: &[Uuid],
         channel_slug: Option<&str>,
     ) -> BlogResult<HashMap<Uuid, i32>> {
         if post_ids.is_empty()
             || !self
-                .channel_is_public_visible(tenant_id, channel_slug)
+                .channel_is_public_visible(storage, channel_slug)
                 .await?
         {
             return Ok(HashMap::new());
         }
-        let select = blog_post::Entity::find()
-            .filter(blog_post::Column::TenantId.eq(tenant_id))
+        let select = storage
+            .rows::<blog_post::Entity>()
             .filter(blog_post::Column::Id.is_in(post_ids.iter().copied()))
             .filter(blog_post::Column::Status.eq(status_to_storage(BlogPostStatus::Published)))
             .filter(blog_post::Column::PublishedAt.is_not_null());
-        let versions = apply_public_post_channel_filter(select, tenant_id, channel_slug)
+        let versions = apply_public_post_channel_filter(select, storage, channel_slug)
             .select_only()
             .column(blog_post::Column::Id)
             .column(blog_post::Column::Version)
@@ -239,7 +236,7 @@ impl PostService {
     /// the dependent reads; the cursor still advances over the original window.
     async fn summarize_posts(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         mut posts: Vec<blog_post::Model>,
         locale: String,
         fallback_locale: Option<String>,
@@ -248,12 +245,12 @@ impl PostService {
     ) -> BlogResult<Vec<PostSummary>> {
         let post_ids = posts.iter().map(|post| post.id).collect::<Vec<_>>();
 
-        let translations_map = self.load_translations_map(tenant_id, &post_ids).await?;
-        let channel_slugs_map = self.load_channel_slugs_map(tenant_id, &post_ids).await?;
+        let translations_map = self.load_translations_map(storage, &post_ids).await?;
+        let channel_slugs_map = self.load_channel_slugs_map(storage, &post_ids).await?;
         let tags_map = load_post_tags_map(
             &*self.taxonomy_port,
             &self.db,
-            tenant_id,
+            storage,
             &post_ids,
             &locale,
             fallback_locale.as_deref(),
@@ -264,17 +261,12 @@ impl PostService {
             .filter_map(|post| post.category_id)
             .collect::<Vec<_>>();
         let category_names_map = self
-            .load_category_names_map(
-                tenant_id,
-                &category_ids,
-                &locale,
-                fallback_locale.as_deref(),
-            )
+            .load_category_names_map(storage, &category_ids, &locale, fallback_locale.as_deref())
             .await?;
 
         if public_only {
             let versions = self
-                .current_public_post_versions(tenant_id, &post_ids, channel_slug)
+                .current_public_post_versions(storage, &post_ids, channel_slug)
                 .await?;
             posts.retain(|post| versions.get(&post.id) == Some(&post.version));
         }
@@ -283,7 +275,7 @@ impl PostService {
             .into_iter()
             .filter_map(|post| {
                 Self::project_post_summary(
-                    tenant_id,
+                    storage,
                     post,
                     &translations_map,
                     &tags_map,
@@ -305,12 +297,9 @@ impl PostService {
     #[instrument(skip(self, security))]
     pub async fn count_posts_by_status(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         security: SecurityContext,
     ) -> BlogResult<PostStatusCounts> {
-        if tenant_id.is_nil() {
-            return Err(BlogError::validation("Tenant ID must not be nil"));
-        }
         enforce_scope(&security, Resource::BlogPosts, Action::List)?;
         let can_read_non_public = can_read_non_public_posts(&security);
         let can_read_own = security.user_id.is_some()
@@ -339,8 +328,8 @@ impl PostService {
             BlogPostStatus::Published,
             BlogPostStatus::Archived,
         ] {
-            let mut select = blog_post::Entity::find()
-                .filter(blog_post::Column::TenantId.eq(tenant_id))
+            let mut select = storage
+                .rows::<blog_post::Entity>()
                 .filter(blog_post::Column::Status.eq(status_to_storage(status)));
             if let Some(author_id) = author_filter {
                 select = select.filter(blog_post::Column::AuthorId.eq(author_id));
@@ -373,21 +362,18 @@ impl PostService {
     #[instrument(skip(self))]
     pub async fn scan_published_posts(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         locale: &str,
         fallback_locale: Option<&str>,
         after: Option<Uuid>,
         per_page: u32,
     ) -> BlogResult<PublishedPostScanPage> {
-        if tenant_id.is_nil() {
-            return Err(BlogError::validation("Tenant ID must not be nil"));
-        }
         let locale = normalize_locale(locale)?;
         let fallback_locale = fallback_locale.map(normalize_locale).transpose()?;
         let per_page = u64::from(per_page.clamp(1, 100));
 
-        let mut select = blog_post::Entity::find()
-            .filter(blog_post::Column::TenantId.eq(tenant_id))
+        let mut select = storage
+            .rows::<blog_post::Entity>()
             .filter(blog_post::Column::Status.eq(status_to_storage(BlogPostStatus::Published)));
         if let Some(after) = after {
             select = select.filter(blog_post::Column::Id.gt(after));
@@ -415,8 +401,8 @@ impl PostService {
         };
 
         let post_ids = posts.iter().map(|post| post.id).collect::<Vec<_>>();
-        let translations_map = self.load_translations_map(tenant_id, &post_ids).await?;
-        let versions = published_post_source_stamps(&self.db, tenant_id, &post_ids).await?;
+        let translations_map = self.load_translations_map(storage, &post_ids).await?;
+        let versions = published_post_source_stamps(&self.db, storage, &post_ids).await?;
 
         let mut items = Vec::with_capacity(posts.len());
         for post in posts {
@@ -433,7 +419,7 @@ impl PostService {
             // rather than published with an empty date.
             if post.published_at.is_none() {
                 tracing::warn!(
-                    tenant_id = %tenant_id,
+                    storage = ?storage,
                     post_id = %post.id,
                     "Skipping published Blog post without a publication timestamp in SEO scan"
                 );
@@ -442,7 +428,7 @@ impl PostService {
             let translations = translations_map.get(&post.id).cloned().unwrap_or_default();
             if translations.is_empty() {
                 tracing::warn!(
-                    tenant_id = %tenant_id,
+                    storage = ?storage,
                     post_id = %post.id,
                     "Skipping Blog post without localized records in SEO scan"
                 );
@@ -452,7 +438,7 @@ impl PostService {
                 resolve_translation_record(&translations, &locale, fallback_locale.as_deref());
             let Some(translation) = resolved.translation else {
                 tracing::warn!(
-                    tenant_id = %tenant_id,
+                    storage = ?storage,
                     post_id = %post.id,
                     "Skipping Blog post whose locale resolver returned no translation in SEO scan"
                 );
@@ -476,7 +462,7 @@ impl PostService {
 
     pub(super) async fn load_category_names_map(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         category_ids: &[Uuid],
         locale: &str,
         fallback_locale: Option<&str>,
@@ -484,7 +470,7 @@ impl PostService {
         crate::services::category::name_projection::load_category_names_map(
             &*self.taxonomy_port,
             &self.db,
-            tenant_id,
+            storage,
             category_ids,
             locale,
             fallback_locale,
@@ -494,6 +480,7 @@ impl PostService {
 
     pub(super) async fn build_post_response(
         &self,
+        storage: rustok_api::StorageScope,
         post: blog_post::Model,
         translations: Vec<blog_post_translation::Model>,
         channel_slugs: Vec<String>,
@@ -503,14 +490,14 @@ impl PostService {
         let tags_map = load_post_tags_map(
             &*self.taxonomy_port,
             &self.db,
-            post.tenant_id,
+            storage,
             &[post.id],
             locale,
             fallback_locale,
         )
         .await?;
         let category_name = if let Some(category_id) = post.category_id {
-            self.load_category_names_map(post.tenant_id, &[category_id], locale, fallback_locale)
+            self.load_category_names_map(storage, &[category_id], locale, fallback_locale)
                 .await?
                 .get(&category_id)
                 .cloned()
@@ -534,7 +521,6 @@ impl PostService {
 
         Ok(PostResponse {
             id: post.id,
-            tenant_id: post.tenant_id,
             author_id: post.author_id,
             title: translation.title.clone(),
             slug: post.slug,
@@ -579,7 +565,7 @@ impl PostService {
     /// one damaged row must not fail the page for every reader, while the write
     /// path still rejects creating such rows.
     fn project_post_summary(
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         post: blog_post::Model,
         translations_map: &HashMap<Uuid, Vec<blog_post_translation::Model>>,
         tags_map: &HashMap<Uuid, Vec<String>>,
@@ -590,7 +576,7 @@ impl PostService {
     ) -> Option<PostSummary> {
         if let Err(error) = Self::validate_persisted_version(&post) {
             tracing::warn!(
-                tenant_id = %tenant_id,
+                storage = ?storage,
                 post_id = %post.id,
                 version = post.version,
                 %error,
@@ -601,7 +587,7 @@ impl PostService {
         let translations = translations_map.get(&post.id).cloned().unwrap_or_default();
         if translations.is_empty() {
             tracing::warn!(
-                tenant_id = %tenant_id,
+                storage = ?storage,
                 post_id = %post.id,
                 "Skipping Blog post without localized records in post list"
             );
@@ -610,7 +596,7 @@ impl PostService {
         let resolved = resolve_translation_record(&translations, locale, fallback_locale);
         let Some(translation) = resolved.translation else {
             tracing::warn!(
-                tenant_id = %tenant_id,
+                storage = ?storage,
                 post_id = %post.id,
                 "Skipping Blog post whose locale resolver returned no translation in post list"
             );
@@ -618,7 +604,7 @@ impl PostService {
         };
         let Ok(status) = storage_to_status(&post.status) else {
             tracing::warn!(
-                tenant_id = %tenant_id,
+                storage = ?storage,
                 post_id = %post.id,
                 status = %post.status,
                 "Skipping Blog post with an unknown persisted status in post list"

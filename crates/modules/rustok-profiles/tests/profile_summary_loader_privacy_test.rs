@@ -23,10 +23,10 @@ async fn create_profile(
     mutations
         .upsert_profile_with_event(
             ProfileMutationContext {
-                tenant_id,
+                scope: support::scope(tenant_id),
                 actor_id: user_id,
                 user_id,
-                tenant_default_locale: Some("en"),
+                default_locale: Some("en"),
             },
             UpsertProfileInput {
                 handle: format!("{label}-{}", &user_id.simple().to_string()[..8]),
@@ -59,10 +59,10 @@ async fn set_status(db: &sea_orm::DatabaseConnection, user_id: Uuid, status: Pro
 
 fn key(tenant_id: Uuid, user_id: Uuid) -> ProfileSummaryLoaderKey {
     ProfileSummaryLoaderKey {
-        tenant_id,
+        scope: support::scope(tenant_id),
         user_id,
         requested_locale: Some("en".to_string()),
-        tenant_default_locale: Some("en".to_string()),
+        default_locale: Some("en".to_string()),
     }
 }
 

@@ -21,8 +21,8 @@ const wavePackets = [
   ),
 }));
 const manifest = read("crates", "modules", "rustok-page-builder", "Cargo.toml");
-const dto = read("crates", "modules", "rustok-page-builder", "src", "dto.rs");
-const previewPort = read("crates", "modules", "rustok-page-builder", "src", "preview_port.rs");
+const dto = read("crates", "modules", "rustok-page-builder", "ports", "src", "dto.rs");
+const previewPort = read("crates", "modules", "rustok-page-builder", "ports", "src", "preview_port.rs");
 const flyService = read(
   "crates", "modules", "rustok-page-builder",
   "src",

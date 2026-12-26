@@ -32,7 +32,10 @@ fn published_read_requires_service_authority_and_a_tenant_bound_deadline() {
     let mut context = context.with_claim(BLOG_PUBLISHED_POST_READ_CLAIM);
     assert_eq!(
         published_post_read_scope(&context, &request).unwrap(),
-        (tenant_id, Duration::from_secs(1))
+        (
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            Duration::from_secs(1)
+        )
     );
 
     context.actor = PortActor::user("visitor");

@@ -23,7 +23,7 @@ struct Props {
 impl BlogWidgetService {
     pub(super) async fn preview_owner(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         security: SecurityContext,
         locale: &str,
         fallback_locale: Option<&str>,
@@ -37,7 +37,7 @@ impl BlogWidgetService {
             SecurityActorKind::Service => true,
             SecurityActorKind::Public | SecurityActorKind::System => false,
         };
-        if tenant_id.is_nil() || !authenticated {
+        if !authenticated {
             return Err(BlogError::forbidden(
                 "Authenticated tenant and principal are required",
             ));
@@ -66,7 +66,7 @@ impl BlogWidgetService {
             contract::POST_LIST => BlogWidgetPayload::PostList(
                 posts
                     .list_posts_with_locale_fallback_on_channel(
-                        tenant_id,
+                        storage,
                         security,
                         PostListQuery {
                             locale: Some(locale.into()),
@@ -87,7 +87,7 @@ impl BlogWidgetService {
                 BlogWidgetPayload::PostDetail(Box::new(
                     posts
                         .get_post_with_locale_fallback_on_channel(
-                            tenant_id,
+                            storage,
                             security,
                             id,
                             locale,
@@ -109,7 +109,7 @@ impl BlogWidgetService {
                 let (items, total) = CategoryService::new(self.db.clone(), self.event_bus.clone())
                     .with_taxonomy_port(self.taxonomy_port.clone())
                     .list(
-                        tenant_id,
+                        storage,
                         security,
                         ListCategoriesFilter {
                             locale: Some(locale.into()),

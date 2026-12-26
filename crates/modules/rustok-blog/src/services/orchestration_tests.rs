@@ -43,13 +43,22 @@ async fn test_ensure_category_exists_validation() {
     let db = setup_schema().await;
     let txn = db.begin().await.unwrap();
 
-    let err = ensure_blog_category_exists_in_tx(&txn, Uuid::nil(), Uuid::new_v4()).await;
+    assert!(rustok_api::StorageScope::try_from(Uuid::nil()).is_err());
+
+    let err = ensure_blog_category_exists_in_tx(
+        &txn,
+        rustok_api::StorageScope::try_from(Uuid::new_v4()).unwrap(),
+        Uuid::nil(),
+    )
+    .await;
     assert!(matches!(err, Err(BlogError::Validation(_))));
 
-    let err = ensure_blog_category_exists_in_tx(&txn, Uuid::new_v4(), Uuid::nil()).await;
-    assert!(matches!(err, Err(BlogError::Validation(_))));
-
-    let err = ensure_blog_category_exists_in_tx(&txn, Uuid::new_v4(), Uuid::new_v4()).await;
+    let err = ensure_blog_category_exists_in_tx(
+        &txn,
+        rustok_api::StorageScope::try_from(Uuid::new_v4()).unwrap(),
+        Uuid::new_v4(),
+    )
+    .await;
     assert!(matches!(err, Err(BlogError::CategoryNotFound(_))));
 }
 
@@ -58,13 +67,22 @@ async fn test_ensure_slug_unique_validation() {
     let db = setup_schema().await;
     let txn = db.begin().await.unwrap();
 
-    let err = ensure_blog_slug_unique_in_tx(&txn, Uuid::nil(), "my-slug").await;
+    assert!(rustok_api::StorageScope::try_from(Uuid::nil()).is_err());
+
+    let err = ensure_blog_slug_unique_in_tx(
+        &txn,
+        rustok_api::StorageScope::try_from(Uuid::new_v4()).unwrap(),
+        "   ",
+    )
+    .await;
     assert!(matches!(err, Err(BlogError::Validation(_))));
 
-    let err = ensure_blog_slug_unique_in_tx(&txn, Uuid::new_v4(), "   ").await;
-    assert!(matches!(err, Err(BlogError::Validation(_))));
-
-    let res = ensure_blog_slug_unique_in_tx(&txn, Uuid::new_v4(), "fresh-slug").await;
+    let res = ensure_blog_slug_unique_in_tx(
+        &txn,
+        rustok_api::StorageScope::try_from(Uuid::new_v4()).unwrap(),
+        "fresh-slug",
+    )
+    .await;
     assert!(res.is_ok());
 }
 
@@ -76,7 +94,7 @@ async fn test_create_promoted_post_validation() {
 
     let valid_input = CreatePromotedPostInput {
         post_id: Uuid::new_v4(),
-        tenant_id: Uuid::new_v4(),
+        storage: rustok_api::StorageScope::try_from(Uuid::new_v4()).unwrap(),
         author_id: Uuid::new_v4(),
         actor_id: None,
         category_id: None,
@@ -95,14 +113,6 @@ async fn test_create_promoted_post_validation() {
             updated_at: Utc::now(),
         }],
     };
-
-    // Nil tenant
-    let mut input = valid_input.clone();
-    input.tenant_id = Uuid::nil();
-    assert!(matches!(
-        create_promoted_post_in_tx(&events, &txn, input).await,
-        Err(BlogError::Validation(_))
-    ));
 
     // Nil post_id
     let mut input = valid_input.clone();
@@ -166,7 +176,7 @@ async fn test_orchestration_promote_and_demote_lifecycle() {
 
     let input = CreatePromotedPostInput {
         post_id,
-        tenant_id,
+        storage: rustok_api::StorageScope::try_from(tenant_id).unwrap(),
         author_id,
         actor_id: None,
         category_id: None,
@@ -201,13 +211,22 @@ async fn test_orchestration_promote_and_demote_lifecycle() {
         .unwrap();
 
     // Verify slug uniqueness catches duplicate
-    let dup_res = ensure_blog_slug_unique_in_tx(&txn, tenant_id, "promoted-slug").await;
+    let dup_res = ensure_blog_slug_unique_in_tx(
+        &txn,
+        rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+        "promoted-slug",
+    )
+    .await;
     assert!(matches!(dup_res, Err(BlogError::DuplicateSlug { .. })));
 
     // Load for demotion
-    let demote_record = load_post_for_demotion_in_tx(&txn, tenant_id, post_id)
-        .await
-        .unwrap();
+    let demote_record = load_post_for_demotion_in_tx(
+        &txn,
+        rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+        post_id,
+    )
+    .await
+    .unwrap();
     assert_eq!(demote_record.id, post_id);
     assert_eq!(demote_record.slug, "promoted-slug");
     assert_eq!(demote_record.translations.len(), 2);
@@ -217,7 +236,7 @@ async fn test_orchestration_promote_and_demote_lifecycle() {
     route_owner
         .redirect_retired_slug_in_tx(
             &txn,
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             None,
             post_id,
             "retired-promoted-slug",
@@ -226,10 +245,14 @@ async fn test_orchestration_promote_and_demote_lifecycle() {
         .await
         .unwrap();
     assert!(
-        BlogPostRouteOwner::find_redirect(&txn, tenant_id, &retired_route)
-            .await
-            .unwrap()
-            .is_some()
+        BlogPostRouteOwner::find_redirect(
+            &txn,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            &retired_route
+        )
+        .await
+        .unwrap()
+        .is_some()
     );
 
     // Delete demoted post
@@ -237,7 +260,7 @@ async fn test_orchestration_promote_and_demote_lifecycle() {
         &events,
         &crate::ports::NoopBlogTaxonomyPort,
         &txn,
-        tenant_id,
+        rustok_api::StorageScope::try_from(tenant_id).unwrap(),
         post_id,
         None,
     )
@@ -245,10 +268,14 @@ async fn test_orchestration_promote_and_demote_lifecycle() {
     .unwrap();
 
     assert!(
-        BlogPostRouteOwner::find_redirect(&txn, tenant_id, &retired_route)
-            .await
-            .unwrap()
-            .is_none(),
+        BlogPostRouteOwner::find_redirect(
+            &txn,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            &retired_route
+        )
+        .await
+        .unwrap()
+        .is_none(),
         "the Blog owner must retire aliases before deleting the post"
     );
     let target_deleted = txn
@@ -264,7 +291,12 @@ async fn test_orchestration_promote_and_demote_lifecycle() {
     assert_eq!(target_deleted.try_get::<i64>("", "event_count").unwrap(), 1);
 
     // Verify post and translations are gone
-    let missing_res = load_post_for_demotion_in_tx(&txn, tenant_id, post_id).await;
+    let missing_res = load_post_for_demotion_in_tx(
+        &txn,
+        rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+        post_id,
+    )
+    .await;
     assert!(matches!(missing_res, Err(BlogError::PostNotFound(_))));
 
     let post_row = blog_post::Entity::find_by_id(post_id)

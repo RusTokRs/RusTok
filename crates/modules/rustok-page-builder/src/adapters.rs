@@ -1,21 +1,20 @@
-use crate::dto::{BuilderTreeNode, PageBuilderCapabilityRequest};
 use crate::transport::{PageBuilderTransportError, PageBuilderTransportSuccess};
 use fly::{
     ComponentNode, ComponentObject, GrapesJsCodec, ProjectDocument, RegistrySet,
     ValidationDiagnostic, ValidationLimits, ValidationReport, validate_project,
 };
+use rustok_page_builder_ports::dto::{BuilderTreeNode, PageBuilderCapabilityRequest};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 #[cfg(feature = "server")]
-use crate::service::{
-    AuthorizedPageBuilderHandlers, PageBuilderCapabilityService, PageBuilderRequestAuth,
-    PageBuilderServiceError,
-};
+use crate::service::{AuthorizedPageBuilderHandlers, PageBuilderRequestAuth};
 #[cfg(feature = "server")]
 use crate::transport::{dispatch_graphql_envelope, dispatch_leptos_server_function_envelope};
 #[cfg(feature = "server")]
 use rustok_api::PortContext;
+#[cfg(feature = "server")]
+use rustok_page_builder_ports::service::{PageBuilderCapabilityService, PageBuilderServiceError};
 
 #[cfg(feature = "server")]
 pub mod fly_service;

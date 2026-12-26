@@ -1,6 +1,6 @@
 use async_graphql::{Context, Json, Result};
 use rustok_api::{
-    AuthContext, Permission, RequestContext, TenantContext,
+    AuthContext, Permission, RequestContext, StorageScope,
     graphql::{GraphQLError, require_module_enabled},
 };
 
@@ -8,12 +8,11 @@ use crate::{
     BlogWidgetCatalog, BlogWidgetInput, BlogWidgetPreview, BlogWidgetService, BlogWidgetValidation,
 };
 
-async fn authorize<'a>(ctx: &'a Context<'_>) -> Result<(&'a TenantContext, &'a AuthContext)> {
-    let tenant = ctx.data::<TenantContext>().map_err(|_| missing_runtime())?;
+async fn authorize<'a>(ctx: &'a Context<'_>) -> Result<(StorageScope, &'a str, &'a AuthContext)> {
     let auth = ctx
         .data_opt::<AuthContext>()
         .ok_or_else(async_graphql::FieldError::unauthenticated)?;
-    super::query_tenant_id(ctx, tenant, None)?;
+    let (storage, locale) = StorageScope::graphql(ctx, None)?;
     if auth.user_id.is_nil()
         || !rustok_api::has_any_effective_permission(
             &auth.permissions,
@@ -27,7 +26,7 @@ async fn authorize<'a>(ctx: &'a Context<'_>) -> Result<(&'a TenantContext, &'a A
     ctx.data::<sea_orm::DatabaseConnection>()
         .map_err(|_| missing_runtime())?;
     require_module_enabled(ctx, "blog").await?;
-    Ok((tenant, auth))
+    Ok((storage, locale, auth))
 }
 
 pub(super) async fn catalog(ctx: &Context<'_>) -> Result<Json<BlogWidgetCatalog>> {
@@ -52,13 +51,13 @@ pub(super) async fn preview(
     widget_type: String,
     props: serde_json::Value,
 ) -> Result<Json<BlogWidgetPreview>> {
-    let (tenant, auth) = authorize(ctx).await?;
+    let (storage, locale, auth) = authorize(ctx).await?;
     let request = ctx.data::<RequestContext>().map_err(|_| {
         crate::error::public::to_graphql_error(crate::BlogError::invariant(
             "Widget preview requires request context",
         ))
     })?;
-    if request.tenant_id != tenant.id || request.user_id != Some(auth.user_id) {
+    if !request.matches_binding(storage.for_adapter()) || request.user_id != Some(auth.user_id) {
         return Err(crate::error::public::to_graphql_error(
             crate::BlogError::forbidden(
                 "Widget preview request context does not match the authenticated principal",
@@ -74,10 +73,10 @@ pub(super) async fn preview(
     crate::graphql::runtime_data::BlogGraphqlRuntimeData::attached(ctx)
         .widget_service(db.clone(), event_bus.clone())
         .preview(
-            tenant.id,
+            storage,
             super::security_context_from_auth(auth),
             &request.locale,
-            Some(&tenant.default_locale),
+            Some(locale),
             request.channel_slug.as_deref(),
             BlogWidgetInput { widget_type, props },
         )

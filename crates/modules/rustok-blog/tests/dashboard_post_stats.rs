@@ -46,9 +46,14 @@ async fn exercise_dashboard_snapshot(db: DatabaseConnection) {
         .expect("insert dated post");
     }
 
-    let snapshot = load_blog_post_stats_snapshot(&txn, tenant, current, previous)
-        .await
-        .expect("read owner dashboard counts");
+    let snapshot = load_blog_post_stats_snapshot(
+        &txn,
+        rustok_api::StorageScope::try_from(tenant).unwrap(),
+        current,
+        previous,
+    )
+    .await
+    .expect("read owner dashboard counts");
     assert_eq!(
         snapshot,
         BlogPostStatsSnapshot {
@@ -58,20 +63,26 @@ async fn exercise_dashboard_snapshot(db: DatabaseConnection) {
         }
     );
     assert_eq!(
-        load_blog_post_stats_snapshot(&txn, Uuid::new_v4(), current, previous)
-            .await
-            .unwrap(),
+        load_blog_post_stats_snapshot(
+            &txn,
+            rustok_api::StorageScope::try_from(Uuid::new_v4()).unwrap(),
+            current,
+            previous
+        )
+        .await
+        .unwrap(),
         BlogPostStatsSnapshot::default()
     );
+    assert!(rustok_api::StorageScope::try_from(Uuid::nil()).is_err());
     assert!(
-        load_blog_post_stats_snapshot(&txn, Uuid::nil(), current, previous)
-            .await
-            .is_err()
-    );
-    assert!(
-        load_blog_post_stats_snapshot(&txn, tenant, previous, current)
-            .await
-            .is_err()
+        load_blog_post_stats_snapshot(
+            &txn,
+            rustok_api::StorageScope::try_from(tenant).unwrap(),
+            previous,
+            current
+        )
+        .await
+        .is_err()
     );
     txn.rollback().await.expect("drop fixture");
 }

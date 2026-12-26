@@ -115,11 +115,19 @@ impl CommentService {
     /// empty items when this budget is exceeded; cached comment bodies are never
     /// served. The budget is configurable per tenant. A missing or invalid value
     /// falls back to the module default: it is a performance knob, not a correctness gate.
-    async fn comments_port_timeout(&self, tenant_id: Uuid) -> std::time::Duration {
+    async fn comments_port_timeout(
+        &self,
+        storage: rustok_api::StorageScope,
+    ) -> std::time::Duration {
         let Some(reader) = self.settings_reader.as_ref() else {
             return std::time::Duration::from_millis(DEFAULT_COMMENTS_PORT_TIMEOUT_MS);
         };
-        let Some(snapshot) = reader.settings(tenant_id, "blog").await.ok().flatten() else {
+        let Some(snapshot) = reader
+            .settings(storage.for_adapter(), "blog")
+            .await
+            .ok()
+            .flatten()
+        else {
             return std::time::Duration::from_millis(DEFAULT_COMMENTS_PORT_TIMEOUT_MS);
         };
         let Some(ms) = snapshot
@@ -134,13 +142,13 @@ impl CommentService {
 
     pub(crate) async fn public_comments_mode(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
     ) -> BlogResult<BlogCommentsMode> {
         let Some(settings_reader) = self.settings_reader.as_ref() else {
             return Err(BlogError::CommentsPolicyUnavailable);
         };
         let snapshot = settings_reader
-            .settings(tenant_id, "blog")
+            .settings(storage.for_adapter(), "blog")
             .await
             .map_err(|_| BlogError::CommentsPolicyUnavailable)?;
         let Some(snapshot) = snapshot else {
@@ -152,7 +160,7 @@ impl CommentService {
 
         parse_comments_mode(&snapshot.settings).map_err(|_| {
             tracing::warn!(
-                tenant_id = %tenant_id,
+                storage = ?storage,
                 setting = BLOG_COMMENTS_MODE_SETTING,
                 "Blog comments policy could not be parsed; failing closed"
             );
@@ -162,42 +170,42 @@ impl CommentService {
 
     async fn ensure_public_comment_creation_allowed(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         post_id: Uuid,
         public_channel_slug: Option<&str>,
     ) -> BlogResult<()> {
-        match self.public_comments_mode(tenant_id).await? {
+        match self.public_comments_mode(storage).await? {
             BlogCommentsMode::Open => {}
             BlogCommentsMode::Disabled => return Err(BlogError::CommentsDisabled),
             BlogCommentsMode::ReadOnly => return Err(BlogError::CommentsReadOnly),
         }
-        self.ensure_public_post_visible(tenant_id, post_id, public_channel_slug)
+        self.ensure_public_post_visible(storage, post_id, public_channel_slug)
             .await
     }
 
     #[instrument(skip(self, security))]
     pub async fn get_comment(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         security: SecurityContext,
         comment_id: Uuid,
         locale: &str,
     ) -> BlogResult<CommentResponse> {
-        self.get_comment_with_locale_fallback(tenant_id, security, comment_id, locale, None)
+        self.get_comment_with_locale_fallback(storage, security, comment_id, locale, None)
             .await
     }
 
     #[instrument(skip(self, security))]
     pub async fn get_comment_with_locale_fallback(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         security: SecurityContext,
         comment_id: Uuid,
         locale: &str,
         fallback_locale: Option<&str>,
     ) -> BlogResult<CommentResponse> {
         self.get_comment_with_locale_fallback_on_channel(
-            tenant_id,
+            storage,
             security,
             comment_id,
             locale,
@@ -212,7 +220,7 @@ impl CommentService {
     #[instrument(skip(self, security))]
     pub async fn get_comment_with_locale_fallback_on_channel(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         security: SecurityContext,
         comment_id: Uuid,
         locale: &str,
@@ -220,9 +228,9 @@ impl CommentService {
         public_channel_slug: Option<&str>,
     ) -> BlogResult<CommentResponse> {
         enforce_scope(&security, Resource::Comments, Action::Read)?;
-        let timeout = self.comments_port_timeout(tenant_id).await;
+        let timeout = self.comments_port_timeout(storage).await;
         let record = call_comments_port(
-            tenant_id,
+            storage,
             timeout,
             self.require_comments_thread_port()?.get_comment(
                 // The Comments owner deliberately restricts direct reads of
@@ -230,7 +238,7 @@ impl CommentService {
                 // then applies its own author/moderator/approved-post policy
                 // before returning a byte to the caller.
                 comments_read_port_context(
-                    tenant_id,
+                    storage,
                     &SecurityContext::system(),
                     locale,
                     comment_id,
@@ -242,18 +250,18 @@ impl CommentService {
         )
         .await?;
         let post_id = Self::ensure_blog_target(&record)?;
-        self.ensure_post_exists(tenant_id, post_id).await?;
+        self.ensure_post_exists(storage, post_id).await?;
         match comment_detail_read_policy(&security, record.author_id, record.status) {
             CommentDetailReadPolicy::Owner => {}
             CommentDetailReadPolicy::Denied => {
                 return Err(BlogError::comment_not_found(comment_id));
             }
             CommentDetailReadPolicy::Public => {
-                if self.public_comments_mode(tenant_id).await? == BlogCommentsMode::Disabled {
+                if self.public_comments_mode(storage).await? == BlogCommentsMode::Disabled {
                     return Err(BlogError::comment_not_found(comment_id));
                 }
                 match self
-                    .ensure_public_post_visible(tenant_id, post_id, public_channel_slug)
+                    .ensure_public_post_visible(storage, post_id, public_channel_slug)
                     .await
                 {
                     Ok(()) => {}
@@ -270,19 +278,19 @@ impl CommentService {
     #[instrument(skip(self, security))]
     pub async fn list_for_post(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         security: SecurityContext,
         post_id: Uuid,
         filter: ListCommentsFilter,
     ) -> BlogResult<(Vec<CommentListItem>, u64)> {
-        self.list_for_post_with_locale_fallback(tenant_id, security, post_id, filter, None, None)
+        self.list_for_post_with_locale_fallback(storage, security, post_id, filter, None, None)
             .await
     }
 
     #[instrument(skip(self, security))]
     pub async fn list_for_post_with_locale_fallback(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         security: SecurityContext,
         post_id: Uuid,
         filter: ListCommentsFilter,
@@ -295,14 +303,14 @@ impl CommentService {
         let owner_read = may_moderate_comments(&security);
         if owner_read {
             enforce_scope(&security, Resource::Comments, Action::List)?;
-            self.ensure_post_exists(tenant_id, post_id).await?;
+            self.ensure_post_exists(storage, post_id).await?;
         } else {
             // Anonymous storefront reads already use the dedicated public
             // Comments port and need no authenticated COMMENTS_LIST grant.
             if !security.is_public_read() {
                 enforce_scope(&security, Resource::Comments, Action::List)?;
             }
-            if self.public_comments_mode(tenant_id).await? == BlogCommentsMode::Disabled {
+            if self.public_comments_mode(storage).await? == BlogCommentsMode::Disabled {
                 return Err(BlogError::CommentsDisabled);
             }
             // The public boundary lives in the owner service, not only in its
@@ -310,7 +318,7 @@ impl CommentService {
             // that is published and visible in the current channel. Existence
             // alone would leak the comment thread of drafts, archived posts
             // and channel-hidden posts to anyone who learns the post id.
-            self.ensure_public_post_visible(tenant_id, post_id, public_channel_slug)
+            self.ensure_public_post_visible(storage, post_id, public_channel_slug)
                 .await?;
         }
 
@@ -338,15 +346,15 @@ impl CommentService {
             per_page,
         };
 
-        let timeout = self.comments_port_timeout(tenant_id).await;
+        let timeout = self.comments_port_timeout(storage).await;
         let result = if !owner_read {
             call_comments_port(
-                tenant_id,
+                storage,
                 timeout,
                 self.require_comments_thread_port()?
                     .list_public_comments_for_target(
                         comments_public_read_port_context(
-                            tenant_id,
+                            storage,
                             locale.as_str(),
                             post_id,
                             timeout,
@@ -360,12 +368,12 @@ impl CommentService {
             .await?
         } else {
             call_comments_port(
-                tenant_id,
+                storage,
                 timeout,
                 self.require_comments_thread_port()?
                     .list_comments_for_target(
                         comments_read_port_context(
-                            tenant_id,
+                            storage,
                             &security,
                             locale.as_str(),
                             post_id,
@@ -386,10 +394,10 @@ impl CommentService {
             // comments disabled while the Comments owner request is in flight.
             // Do not return a once-authorized thread after the owner read
             // finishes without revalidating the current public boundary.
-            if self.public_comments_mode(tenant_id).await? == BlogCommentsMode::Disabled {
+            if self.public_comments_mode(storage).await? == BlogCommentsMode::Disabled {
                 return Err(BlogError::CommentsDisabled);
             }
-            self.ensure_public_post_visible(tenant_id, post_id, public_channel_slug)
+            self.ensure_public_post_visible(storage, post_id, public_channel_slug)
                 .await?;
         }
         Ok((
@@ -401,24 +409,17 @@ impl CommentService {
         ))
     }
 
-    /// Resolves the Blog post a comment operation targets.
-    ///
-    /// Module enablement is **not** re-checked here. It is a transport-level
-    /// gate (`ensure_blog_module_enabled`, `require_module_enabled`) that the
-    /// host applies before Blog services are reachable, backed by a
-    /// host-owned `tenant_modules` table that a domain service cannot portably
-    /// depend on (module migrations do not create it, and the module must stay
-    /// usable in hosts that scope enablement differently). The check this
-    /// service does own is that the target row exists *in this tenant*.
-    async fn ensure_post_exists(&self, tenant_id: Uuid, post_id: Uuid) -> BlogResult<()> {
-        if tenant_id.is_nil() {
-            return Err(BlogError::validation("Tenant ID must not be nil"));
-        }
+    /// The host admits the request. Blog checks the target in the bound store.
+    async fn ensure_post_exists(
+        &self,
+        storage: rustok_api::StorageScope,
+        post_id: Uuid,
+    ) -> BlogResult<()> {
         if post_id.is_nil() {
             return Err(BlogError::validation("Post ID must not be nil"));
         }
         let exists = blog_post::Entity::find_by_id(post_id)
-            .filter(blog_post::Column::TenantId.eq(tenant_id))
+            .filter(storage.predicate::<blog_post::Entity>())
             .one(&self.db)
             .await
             .map_err(BlogError::from)?
@@ -431,28 +432,25 @@ impl CommentService {
 
     pub(crate) async fn public_comments_projection_cursor(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         post_id: Uuid,
     ) -> BlogResult<i64> {
-        read_comment_projection_revision(&self.db, tenant_id, post_id)
+        read_comment_projection_revision(&self.db, storage, post_id)
             .await?
             .ok_or_else(|| BlogError::post_not_found(post_id))
     }
 
     pub(crate) async fn ensure_public_post_visible(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         post_id: Uuid,
         public_channel_slug: Option<&str>,
     ) -> BlogResult<()> {
-        if tenant_id.is_nil() {
-            return Err(BlogError::validation("Tenant ID must not be nil"));
-        }
         if post_id.is_nil() {
             return Err(BlogError::validation("Post ID must not be nil"));
         }
         let Some(post) = blog_post::Entity::find_by_id(post_id)
-            .filter(blog_post::Column::TenantId.eq(tenant_id))
+            .filter(storage.predicate::<blog_post::Entity>())
             .one(&self.db)
             .await
             .map_err(BlogError::from)?
@@ -467,8 +465,8 @@ impl CommentService {
         if status == BlogPostStatus::Published && post.published_at.is_none() {
             return Err(BlogError::post_not_found(post_id));
         }
-        let channel_slugs = blog_post_channel_visibility::Entity::find()
-            .filter(blog_post_channel_visibility::Column::TenantId.eq(tenant_id))
+        let channel_slugs = storage
+            .rows::<blog_post_channel_visibility::Entity>()
             .filter(blog_post_channel_visibility::Column::PostId.eq(post_id))
             .all(&self.db)
             .await
@@ -484,7 +482,7 @@ impl CommentService {
         if let Some(channel_slug) = normalize_public_channel_slug(public_channel_slug)
             && !self
                 .channel_availability
-                .by_slug(tenant_id, channel_slug)
+                .by_slug(storage, channel_slug)
                 .await?
         {
             return Err(BlogError::post_not_found(post_id));
@@ -589,7 +587,7 @@ fn comment_status_label(status: ApiCommentStatus) -> &'static str {
 }
 
 fn comments_write_port_context(
-    tenant_id: Uuid,
+    storage: rustok_api::StorageScope,
     security: &SecurityContext,
     locale: &str,
     operation: &str,
@@ -603,7 +601,7 @@ fn comments_write_port_context(
         ));
     }
     comments_port_context(
-        tenant_id,
+        storage,
         security,
         locale,
         operation,
@@ -614,14 +612,14 @@ fn comments_write_port_context(
 }
 
 fn comments_read_port_context(
-    tenant_id: Uuid,
+    storage: rustok_api::StorageScope,
     security: &SecurityContext,
     locale: &str,
     resource_id: Uuid,
     timeout: std::time::Duration,
 ) -> BlogResult<PortContext> {
     comments_port_context(
-        tenant_id,
+        storage,
         security,
         locale,
         "read",
@@ -632,13 +630,12 @@ fn comments_read_port_context(
 }
 
 pub(crate) fn comments_public_read_port_context(
-    tenant_id: Uuid,
+    storage: rustok_api::StorageScope,
     locale: &str,
     post_id: Uuid,
     timeout: std::time::Duration,
 ) -> PortContext {
-    PortContext::new(
-        tenant_id.to_string(),
+    storage.port_context(
         PortActor::service(PUBLIC_COMMENTS_PORT_ACTOR),
         locale,
         format!("blog-comment:public-list:{post_id}"),
@@ -647,7 +644,7 @@ pub(crate) fn comments_public_read_port_context(
 }
 
 fn comments_port_context(
-    tenant_id: Uuid,
+    storage: rustok_api::StorageScope,
     security: &SecurityContext,
     locale: &str,
     operation: &str,
@@ -655,9 +652,6 @@ fn comments_port_context(
     command_id: Option<Uuid>,
     timeout: std::time::Duration,
 ) -> BlogResult<PortContext> {
-    if tenant_id.is_nil() {
-        return Err(BlogError::validation("Tenant ID must not be nil"));
-    }
     if resource_id.is_nil() {
         return Err(BlogError::validation("Resource ID must not be nil"));
     }
@@ -683,9 +677,12 @@ fn comments_port_context(
     };
 
     let correlation_id = format!("blog-comment:{operation}:{resource_id}");
-    let mut context =
-        PortContext::new(tenant_id.to_string(), actor, locale, correlation_id.clone())
-            .with_deadline(timeout);
+    let mut context = storage.port_context(
+        actor,
+        locale,
+        correlation_id.clone(),
+    )
+    .with_deadline(timeout);
     if let Some(command_id) = command_id {
         context = context.with_idempotency_key(format!("{correlation_id}:command:{command_id}"));
     }
@@ -702,7 +699,11 @@ fn comments_port_context(
 
 /// Enforces the Comments call budget at the consumer boundary. `PortContext::deadline_ms`
 /// is metadata; in-process providers must not be assumed to cancel themselves.
-async fn call_comments_port<T, F>(tenant_id: Uuid, timeout: Duration, operation: F) -> BlogResult<T>
+async fn call_comments_port<T, F>(
+    storage: rustok_api::StorageScope,
+    timeout: Duration,
+    operation: F,
+) -> BlogResult<T>
 where
     F: Future<Output = Result<T, PortError>>,
 {
@@ -710,7 +711,7 @@ where
         Ok(result) => result.map_err(comments_port_error_to_blog_error),
         Err(_) => {
             tracing::warn!(
-                tenant_id = %tenant_id,
+                storage = ?storage,
                 timeout_ms = timeout.as_millis(),
                 "Blog Comments provider call timed out"
             );
@@ -830,9 +831,13 @@ mod comments_port_timeout_tests {
             }
         };
 
-        let error = call_comments_port(Uuid::new_v4(), Duration::from_millis(1), future)
-            .await
-            .expect_err("a stalled Comments provider must time out at the Blog boundary");
+        let error = call_comments_port(
+            rustok_api::StorageScope::try_from(Uuid::new_v4()).unwrap(),
+            Duration::from_millis(1),
+            future,
+        )
+        .await
+        .expect_err("a stalled Comments provider must time out at the Blog boundary");
 
         assert!(matches!(&error, BlogError::CommentsTimeout));
         assert!(

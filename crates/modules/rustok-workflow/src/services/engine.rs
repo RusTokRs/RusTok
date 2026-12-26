@@ -1133,12 +1133,11 @@ mod durable_external_step_tests {
             migration.up(&SchemaManager::new(&db)).await.unwrap();
         }
         db.execute_unprepared(
-            "CREATE TABLE test_signals (id text PRIMARY KEY, envelope text NOT NULL);
-             CREATE TABLE tenant_modules (allowed BOOLEAN NOT NULL DEFAULT TRUE, tenant_id text, module_slug text, enabled integer)",
+            "CREATE TABLE test_signals (id text PRIMARY KEY, envelope text NOT NULL)",
         )
         .await
         .unwrap();
-        let tenant_id = Uuid::new_v4();
+        let tenant_id = rustok_test_host::setup_module_settings(&db).await.unwrap();
         let actor = Uuid::new_v4();
         let first =
             signal_workflow(&db, tenant_id, "workflow.signal.next.done", "order.created").await;
@@ -1187,7 +1186,7 @@ mod durable_external_step_tests {
             .with_extensions(&crate::scenario::test_extensions());
         handler.handle_contract(envelope).await.unwrap();
         assert_eq!(recorded_signals(&db).await.len(), 1);
-        crate::scenario::enable_test_author(&db, tenant_id).await;
+        crate::scenario::enable_author_modules(&db, tenant_id).await;
         handler.handle_contract(envelope).await.unwrap();
         handler.handle_contract(envelope).await.unwrap();
         let envelopes = recorded_signals(&db).await;

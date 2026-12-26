@@ -9,8 +9,8 @@ use chrono::Utc;
 use rustok_core::events::TransactionalEventBus;
 use rustok_events::DomainEvent;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseTransaction, EntityTrait, QueryFilter,
-    QueryOrder, QuerySelect, Set,
+    ColumnTrait, ConnectionTrait, DatabaseTransaction, EntityTrait, QueryFilter, QueryOrder,
+    QuerySelect, Set,
 };
 use uuid::Uuid;
 
@@ -44,10 +44,12 @@ impl BlogPostRouteOwner {
     /// Looks up a redirect whose source is exactly `route`.
     pub async fn find_redirect<C: ConnectionTrait>(
         conn: &C,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         route: &str,
     ) -> BlogResult<Option<BlogPostRedirect>> {
-        let row = blog_post_route::Entity::find_by_id((tenant_id, route.to_string()))
+        let row = storage
+            .rows::<blog_post_route::Entity>()
+            .filter(blog_post_route::Column::SourceRoute.eq(route.to_string()))
             .one(conn)
             .await
             .map_err(BlogError::from)?;
@@ -60,17 +62,14 @@ impl BlogPostRouteOwner {
     /// Looks up a live blog post ID by slug inside a connection/transaction.
     pub async fn find_live_post_by_slug<C: ConnectionTrait>(
         conn: &C,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         slug: &str,
     ) -> BlogResult<Option<Uuid>> {
-        if tenant_id.is_nil() {
-            return Err(BlogError::validation("tenant_id must not be nil"));
-        }
         if slug.trim().is_empty() {
             return Err(BlogError::validation("slug must not be empty"));
         }
-        let post = blog_post::Entity::find()
-            .filter(blog_post::Column::TenantId.eq(tenant_id))
+        let post = storage
+            .rows::<blog_post::Entity>()
             .filter(blog_post::Column::Slug.eq(slug))
             .one(conn)
             .await
@@ -81,17 +80,14 @@ impl BlogPostRouteOwner {
     /// Looks up the canonical route of a live post by its target ID.
     pub async fn find_canonical_route_by_post_id<C: ConnectionTrait>(
         conn: &C,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         post_id: Uuid,
     ) -> BlogResult<Option<String>> {
-        if tenant_id.is_nil() {
-            return Err(BlogError::validation("tenant_id must not be nil"));
-        }
         if post_id.is_nil() {
             return Err(BlogError::validation("post_id must not be nil"));
         }
         let post = blog_post::Entity::find_by_id(post_id)
-            .filter(blog_post::Column::TenantId.eq(tenant_id))
+            .filter(storage.predicate::<blog_post::Entity>())
             .one(conn)
             .await
             .map_err(BlogError::from)?;
@@ -104,26 +100,33 @@ impl BlogPostRouteOwner {
     pub async fn release_slug_route_in_tx(
         &self,
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         actor_id: Option<Uuid>,
         slug: &str,
     ) -> BlogResult<()> {
         let route = canonical_post_route(slug);
-        let rows = blog_post_route::Entity::find()
-            .filter(blog_post_route::Column::TenantId.eq(tenant_id))
+        let rows = storage
+            .rows::<blog_post_route::Entity>()
             .filter(blog_post_route::Column::SourceRoute.eq(route.clone()))
             .all(txn)
             .await
             .map_err(BlogError::from)?;
 
         for row in rows {
-            blog_post_route::Entity::delete_by_id((tenant_id, row.source_route.clone()))
+            let deleted = blog_post_route::Entity::delete_many()
+                .filter(storage.predicate::<blog_post_route::Entity>())
+                .filter(blog_post_route::Column::SourceRoute.eq(row.source_route.clone()))
+                .filter(blog_post_route::Column::TargetKind.eq(row.target_kind.clone()))
+                .filter(blog_post_route::Column::TargetId.eq(row.target_id))
                 .exec(txn)
                 .await
                 .map_err(BlogError::from)?;
+            if deleted.rows_affected != 1 {
+                return Err(BlogError::validation("Blog route changed concurrently"));
+            }
             self.publish_purged(
                 txn,
-                tenant_id,
+                storage,
                 actor_id,
                 &row.target_kind,
                 row.target_id,
@@ -139,7 +142,7 @@ impl BlogPostRouteOwner {
     pub async fn redirect_retired_slug_in_tx(
         &self,
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         actor_id: Option<Uuid>,
         post_id: Uuid,
         retired_slug: &str,
@@ -153,7 +156,7 @@ impl BlogPostRouteOwner {
         let changed = self
             .upsert_redirect_in_tx(
                 txn,
-                tenant_id,
+                storage,
                 actor_id,
                 &retired_route,
                 BLOG_POST_TARGET_TYPE,
@@ -162,9 +165,9 @@ impl BlogPostRouteOwner {
             .await?;
         if changed {
             self.event_bus
-                .publish_in_tx(
+                .publish_bound_in_tx(
                     txn,
-                    tenant_id,
+                    storage,
                     actor_id,
                     DomainEvent::CanonicalUrlChanged {
                         target_id: post_id,
@@ -186,7 +189,7 @@ impl BlogPostRouteOwner {
     pub async fn redirect_source_route_in_tx(
         &self,
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         actor_id: Option<Uuid>,
         source_route: &str,
         target_kind: &str,
@@ -194,20 +197,13 @@ impl BlogPostRouteOwner {
         target_canonical_url: &str,
     ) -> BlogResult<()> {
         let changed = self
-            .upsert_redirect_in_tx(
-                txn,
-                tenant_id,
-                actor_id,
-                source_route,
-                target_kind,
-                target_id,
-            )
+            .upsert_redirect_in_tx(txn, storage, actor_id, source_route, target_kind, target_id)
             .await?;
         if changed {
             self.event_bus
-                .publish_in_tx(
+                .publish_bound_in_tx(
                     txn,
-                    tenant_id,
+                    storage,
                     actor_id,
                     DomainEvent::CanonicalUrlChanged {
                         target_id,
@@ -229,28 +225,21 @@ impl BlogPostRouteOwner {
     pub async fn remove_post_routes_in_tx(
         &self,
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         actor_id: Option<Uuid>,
         post_id: Uuid,
         current_slug: &str,
     ) -> BlogResult<()> {
-        let rows = Self::target_route_sources(txn, tenant_id, post_id).await?;
+        let rows = Self::target_route_sources(txn, storage, post_id).await?;
 
         let mut urls = vec![canonical_post_route(current_slug)];
         urls.extend(rows);
         urls.sort();
         urls.dedup();
 
-        Self::delete_target_routes_in_tx(txn, tenant_id, post_id).await?;
-        self.publish_purged(
-            txn,
-            tenant_id,
-            actor_id,
-            BLOG_POST_TARGET_TYPE,
-            post_id,
-            urls,
-        )
-        .await
+        Self::delete_target_routes_in_tx(txn, storage, post_id).await?;
+        self.publish_purged(txn, storage, actor_id, BLOG_POST_TARGET_TYPE, post_id, urls)
+            .await
     }
 
     /// Removes every stored Blog route that points at `target_id` and reports them
@@ -261,11 +250,11 @@ impl BlogPostRouteOwner {
     pub async fn remove_target_routes_in_tx(
         &self,
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         actor_id: Option<Uuid>,
         target_id: Uuid,
     ) -> BlogResult<u64> {
-        self.remove_target_routes_up_to_in_tx(txn, tenant_id, actor_id, target_id, u64::MAX)
+        self.remove_target_routes_up_to_in_tx(txn, storage, actor_id, target_id, u64::MAX)
             .await
     }
 
@@ -278,7 +267,7 @@ impl BlogPostRouteOwner {
     pub async fn remove_target_routes_up_to_in_tx(
         &self,
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         actor_id: Option<Uuid>,
         target_id: Uuid,
         max_routes: u64,
@@ -287,13 +276,13 @@ impl BlogPostRouteOwner {
             return Ok(0);
         }
 
-        let selected = Self::target_route_rows_in_tx(txn, tenant_id, target_id, max_routes).await?;
+        let selected = Self::target_route_rows_in_tx(txn, storage, target_id, max_routes).await?;
         let mut urls = Vec::with_capacity(selected.len());
         for row in &selected {
             // A route may have been reassigned after the selection. Delete
             // only the binding we observed, never the replacement target.
             let result = blog_post_route::Entity::delete_many()
-                .filter(blog_post_route::Column::TenantId.eq(tenant_id))
+                .filter(storage.predicate::<blog_post_route::Entity>())
                 .filter(blog_post_route::Column::SourceRoute.eq(row.source_route.clone()))
                 .filter(blog_post_route::Column::TargetKind.eq(BLOG_POST_TARGET_TYPE))
                 .filter(blog_post_route::Column::TargetId.eq(target_id))
@@ -308,7 +297,7 @@ impl BlogPostRouteOwner {
         let removed = urls.len() as u64;
         self.publish_purged(
             txn,
-            tenant_id,
+            storage,
             actor_id,
             BLOG_POST_TARGET_TYPE,
             target_id,
@@ -321,11 +310,11 @@ impl BlogPostRouteOwner {
     /// Source routes of this tenant that point at one Blog post.
     async fn target_route_sources(
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         target_id: Uuid,
     ) -> BlogResult<Vec<String>> {
         Ok(
-            Self::target_route_rows_in_tx(txn, tenant_id, target_id, u64::MAX)
+            Self::target_route_rows_in_tx(txn, storage, target_id, u64::MAX)
                 .await?
                 .into_iter()
                 .map(|row| row.source_route)
@@ -337,12 +326,12 @@ impl BlogPostRouteOwner {
     /// source route so a bounded removal is deterministic.
     async fn target_route_rows_in_tx(
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         target_id: Uuid,
         max_routes: u64,
     ) -> BlogResult<Vec<blog_post_route::Model>> {
-        let mut select = blog_post_route::Entity::find()
-            .filter(blog_post_route::Column::TenantId.eq(tenant_id))
+        let mut select = storage
+            .rows::<blog_post_route::Entity>()
             .filter(blog_post_route::Column::TargetKind.eq(BLOG_POST_TARGET_TYPE))
             .filter(blog_post_route::Column::TargetId.eq(target_id))
             .order_by_asc(blog_post_route::Column::SourceRoute);
@@ -354,11 +343,11 @@ impl BlogPostRouteOwner {
 
     async fn delete_target_routes_in_tx(
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         target_id: Uuid,
     ) -> BlogResult<u64> {
         let result = blog_post_route::Entity::delete_many()
-            .filter(blog_post_route::Column::TenantId.eq(tenant_id))
+            .filter(storage.predicate::<blog_post_route::Entity>())
             .filter(blog_post_route::Column::TargetKind.eq(BLOG_POST_TARGET_TYPE))
             .filter(blog_post_route::Column::TargetId.eq(target_id))
             .exec(txn)
@@ -370,7 +359,7 @@ impl BlogPostRouteOwner {
     async fn upsert_redirect_in_tx(
         &self,
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         actor_id: Option<Uuid>,
         source_route: &str,
         target_kind: &str,
@@ -389,7 +378,7 @@ impl BlogPostRouteOwner {
         if target_kind == BLOG_POST_TARGET_TYPE {
             let target_exists = blog_post::Entity::find()
                 .filter(blog_post::Column::Id.eq(target_id))
-                .filter(blog_post::Column::TenantId.eq(tenant_id))
+                .filter(storage.predicate::<blog_post::Entity>())
                 .lock_exclusive()
                 .one(txn)
                 .await
@@ -399,7 +388,9 @@ impl BlogPostRouteOwner {
             }
         }
         let now = Utc::now();
-        let existing = blog_post_route::Entity::find_by_id((tenant_id, source_route.to_string()))
+        let existing = storage
+            .rows::<blog_post_route::Entity>()
+            .filter(blog_post_route::Column::SourceRoute.eq(source_route.to_string()))
             .one(txn)
             .await
             .map_err(BlogError::from)?;
@@ -415,31 +406,44 @@ impl BlogPostRouteOwner {
                 // loses this route, and that loss is published.
                 self.publish_purged(
                     txn,
-                    tenant_id,
+                    storage,
                     actor_id,
                     &existing.target_kind,
                     existing.target_id,
                     vec![source_route.to_string()],
                 )
                 .await?;
-                let mut active: blog_post_route::ActiveModel = existing.into();
+                let mut active: blog_post_route::ActiveModel = Default::default();
                 active.target_kind = Set(target_kind.to_string());
                 active.target_id = Set(target_id);
                 active.updated_at = Set(now.into());
-                active.update(txn).await.map_err(BlogError::from)?;
+                let changed = blog_post_route::Entity::update_many()
+                    .set(active)
+                    .filter(storage.predicate::<blog_post_route::Entity>())
+                    .filter(blog_post_route::Column::SourceRoute.eq(source_route.to_string()))
+                    .filter(blog_post_route::Column::TargetKind.eq(existing.target_kind))
+                    .filter(blog_post_route::Column::TargetId.eq(existing.target_id))
+                    .filter(blog_post_route::Column::UpdatedAt.eq(existing.updated_at))
+                    .exec(txn)
+                    .await?;
+                if changed.rows_affected != 1 {
+                    return Err(BlogError::validation("Blog route changed concurrently"));
+                }
             }
             None => {
-                blog_post_route::ActiveModel {
-                    tenant_id: Set(tenant_id),
-                    source_route: Set(source_route.to_string()),
-                    target_kind: Set(target_kind.to_string()),
-                    target_id: Set(target_id),
-                    created_at: Set(now.into()),
-                    updated_at: Set(now.into()),
-                }
-                .insert(txn)
-                .await
-                .map_err(BlogError::from)?;
+                storage
+                    .insert_on::<blog_post_route::Entity>(
+                        txn,
+                        [blog_post_route::Model {
+                            source_route: source_route.to_string(),
+                            target_kind: target_kind.to_string(),
+                            target_id,
+                            created_at: now.into(),
+                            updated_at: now.into(),
+                        }],
+                    )
+                    .await
+                    .map_err(BlogError::from)?;
             }
         }
         Ok(true)
@@ -448,7 +452,7 @@ impl BlogPostRouteOwner {
     async fn publish_purged(
         &self,
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         actor_id: Option<Uuid>,
         target_kind: &str,
         target_id: Uuid,
@@ -458,9 +462,9 @@ impl BlogPostRouteOwner {
             return Ok(());
         }
         self.event_bus
-            .publish_in_tx(
+            .publish_bound_in_tx(
                 txn,
-                tenant_id,
+                storage,
                 actor_id,
                 DomainEvent::UrlAliasPurged {
                     target_id,

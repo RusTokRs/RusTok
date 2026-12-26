@@ -61,10 +61,14 @@ impl OwnerCanonicalRouteResolver {
             .strip_prefix(BLOG_ROUTE_PREFIX)
             .and_then(|query| query.strip_prefix(BLOG_SLUG_PARAM))
         {
-            let live_post_id =
-                BlogPostRouteOwner::find_live_post_by_slug(&self.db, tenant_id, slug)
-                    .await
-                    .map_err(blog_error_to_content_error)?;
+            let live_post_id = BlogPostRouteOwner::find_live_post_by_slug(
+                &self.db,
+                rustok_api::StorageScope::try_from(tenant_id)
+                    .map_err(|_| ContentError::validation("Invalid Blog storage binding"))?,
+                slug,
+            )
+            .await
+            .map_err(blog_error_to_content_error)?;
             if let Some(post_id) = live_post_id {
                 return Ok(Some(ResolvedContentRoute {
                     target_kind: "blog_post".to_string(),
@@ -77,9 +81,14 @@ impl OwnerCanonicalRouteResolver {
             }
         }
 
-        let Some(redirect) = BlogPostRouteOwner::find_redirect(&self.db, tenant_id, route)
-            .await
-            .map_err(blog_error_to_content_error)?
+        let Some(redirect) = BlogPostRouteOwner::find_redirect(
+            &self.db,
+            rustok_api::StorageScope::try_from(tenant_id)
+                .map_err(|_| ContentError::validation("Invalid Blog storage binding"))?,
+            route,
+        )
+        .await
+        .map_err(blog_error_to_content_error)?
         else {
             return Ok(None);
         };
@@ -188,7 +197,10 @@ impl OwnerCanonicalRouteResolver {
             #[cfg(feature = "mod-blog")]
             "blog_post" => {
                 let canonical = BlogPostRouteOwner::find_canonical_route_by_post_id(
-                    &self.db, tenant_id, target_id,
+                    &self.db,
+                    rustok_api::StorageScope::try_from(tenant_id)
+                        .map_err(|_| ContentError::validation("Invalid Blog storage binding"))?,
+                    target_id,
                 )
                 .await
                 .map_err(blog_error_to_content_error)?;

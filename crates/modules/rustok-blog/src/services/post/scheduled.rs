@@ -15,7 +15,7 @@ use super::*;
 /// pre-transaction decision may authorize the mutation.
 #[async_trait::async_trait]
 pub trait ScheduledPublishAdmission: Send + Sync {
-    async fn admit(&self, transaction: &DatabaseTransaction, tenant_id: Uuid) -> BlogResult<()>;
+    async fn admit(&self, transaction: &DatabaseTransaction, storage: rustok_api::StorageScope) -> BlogResult<()>;
 }
 
 #[derive(Clone)]
@@ -48,10 +48,10 @@ impl PostService {
     /// `publish_scheduled_posts_after` to rotate past failed drafts.
     pub async fn publish_scheduled_posts(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         limit: u32,
     ) -> BlogResult<ScheduledPublishReport> {
-        self.publish_scheduled_posts_after(tenant_id, limit, None)
+        self.publish_scheduled_posts_after(storage, limit, None)
             .await
             .map(|(report, _)| report)
     }
@@ -59,16 +59,13 @@ impl PostService {
     /// The cursor is a fairness hint, not an acknowledgement or a lease.
     /// On exhaustion return to the start on the next pass; on interruption
     /// resume after the last attempted candidate, not the last fetched one.
-    #[instrument(skip(self, after), fields(tenant_id = %tenant_id, limit))]
+    #[instrument(skip(self, after), fields(storage = ?storage, limit))]
     pub async fn publish_scheduled_posts_after(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         limit: u32,
         after: Option<ScheduledPublishCursor>,
     ) -> BlogResult<(ScheduledPublishReport, Option<ScheduledPublishCursor>)> {
-        if tenant_id.is_nil() {
-            return Err(BlogError::validation("Tenant ID must not be nil"));
-        }
         if after.is_some_and(|(_, id)| id.is_nil()) {
             return Err(BlogError::validation(
                 "Scheduled publication cursor ID must not be nil",
@@ -78,8 +75,8 @@ impl PostService {
         let now = chrono::Utc::now();
         let mut report = ScheduledPublishReport::default();
         let mut last_attempted = after;
-        let mut select = blog_post::Entity::find()
-            .filter(blog_post::Column::TenantId.eq(tenant_id))
+        let mut select = storage
+            .rows::<blog_post::Entity>()
             .filter(blog_post::Column::Status.eq(status_to_storage(BlogPostStatus::Draft)))
             .filter(blog_post::Column::ScheduledAt.is_not_null())
             .filter(blog_post::Column::ScheduledAt.lte(now));
@@ -143,7 +140,7 @@ impl PostService {
                 }
             };
             let admitted = match self.scheduled_publish_admission.as_ref() {
-                Some(admission) => admission.0.admit(&txn, tenant_id).await,
+                Some(admission) => admission.0.admit(&txn, storage).await,
                 None => Err(BlogError::invariant(
                     "Scheduled Blog publication requires transaction admission",
                 )),
@@ -164,7 +161,7 @@ impl PostService {
             // schedule predicate: a stale scan cannot consume a changed intent.
             if let Err(error) = apply_status_transition_in_tx(
                 &txn,
-                post.tenant_id,
+                storage,
                 post.id,
                 post.author_id,
                 post.version,
@@ -179,13 +176,13 @@ impl PostService {
                 report.unconfirmed_attempts += 1;
                 match error {
                     BlogError::Conflict(message) => tracing::warn!(
-                        tenant_id = %post.tenant_id,
+                        storage = ?storage,
                         post_id = %post.id,
                         error = %message,
                         "Scheduled Blog post changed concurrently; leaving it for retry"
                     ),
                     error => tracing::error!(
-                        tenant_id = %post.tenant_id,
+                        storage = ?storage,
                         post_id = %post.id,
                         error = %error,
                         "Scheduled Blog post could not be published; leaving it for retry"
@@ -198,9 +195,9 @@ impl PostService {
             // Status transition and outbox announcement commit atomically.
             if let Err(error) = self
                 .event_bus
-                .publish_in_tx(
+                .publish_bound_in_tx(
                     &txn,
-                    post.tenant_id,
+                    storage,
                     None,
                     DomainEvent::BlogPostPublished {
                         post_id: post.id,
@@ -211,7 +208,7 @@ impl PostService {
             {
                 report.unconfirmed_attempts += 1;
                 tracing::error!(
-                    tenant_id = %post.tenant_id,
+                    storage = ?storage,
                     post_id = %post.id,
                     error = %error,
                     "Scheduled Blog post announcement failed; leaving it for retry"
@@ -223,7 +220,7 @@ impl PostService {
             if let Err(error) = txn.commit().await {
                 report.unconfirmed_attempts += 1;
                 tracing::error!(
-                    tenant_id = %post.tenant_id,
+                    storage = ?storage,
                     post_id = %post.id,
                     error = %error,
                     "Scheduled Blog post commit failed; leaving it for retry"
@@ -237,11 +234,14 @@ impl PostService {
     }
 
     /// Count due drafts for one tenant.
-    pub async fn count_due_scheduled_posts(&self, tenant_id: Uuid) -> BlogResult<u64> {
+    pub async fn count_due_scheduled_posts(
+        &self,
+        storage: rustok_api::StorageScope,
+    ) -> BlogResult<u64> {
         use sea_orm::PaginatorTrait;
         let now = chrono::Utc::now();
-        blog_post::Entity::find()
-            .filter(blog_post::Column::TenantId.eq(tenant_id))
+        storage
+            .rows::<blog_post::Entity>()
             .filter(blog_post::Column::Status.eq(status_to_storage(BlogPostStatus::Draft)))
             .filter(blog_post::Column::ScheduledAt.is_not_null())
             .filter(blog_post::Column::ScheduledAt.lte(now))
@@ -250,21 +250,11 @@ impl PostService {
             .map_err(BlogError::from)
     }
 
-    /// List all distinct tenants with due scheduled drafts.
-    pub async fn list_tenants_with_due_scheduled_posts(&self) -> BlogResult<Vec<Uuid>> {
-        let now = chrono::Utc::now();
-        blog_post::Entity::find()
-            .select_only()
-            .column(blog_post::Column::TenantId)
-            .distinct()
+    /// Ordered discovery for the operator CLI. Each write still checks its binding.
+    pub async fn scheduled_post_scopes(&self) -> BlogResult<Vec<rustok_api::StorageScope>> {
+        rustok_api::bound_table::work_partitions(&self.db, blog_post::Entity::find()
             .filter(blog_post::Column::Status.eq(status_to_storage(BlogPostStatus::Draft)))
             .filter(blog_post::Column::ScheduledAt.is_not_null())
-            .filter(blog_post::Column::ScheduledAt.lte(now))
-            .order_by_asc(blog_post::Column::TenantId)
-            .into_tuple::<(Uuid,)>()
-            .all(&self.db)
-            .await
-            .map(|rows| rows.into_iter().map(|(tenant_id,)| tenant_id).collect())
-            .map_err(BlogError::from)
+            .filter(blog_post::Column::ScheduledAt.lte(chrono::Utc::now()))).await.map_err(BlogError::from)
     }
 }

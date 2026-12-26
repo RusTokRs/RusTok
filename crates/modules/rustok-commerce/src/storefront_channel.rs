@@ -6,7 +6,7 @@ use rustok_api::{
 };
 use rustok_channel_ports::{
     ActiveChannelSelectionPort, CHANNEL_ACTIVE_SELECTION_CLAIM, ChannelSelection,
-    normalize_channel_selection_slug,
+    normalize_channel_selection_slug, resolve_verified_active_selection,
 };
 use rustok_inventory::{
     is_metadata_visible_for_public_channel as inventory_metadata_visible_for_public_channel,
@@ -41,7 +41,7 @@ pub(crate) async fn public_channel_identity_available_with_port(
     tenant_id: Uuid,
     request: &RequestContext,
 ) -> Result<bool, PortError> {
-    if tenant_id.is_nil() || request.tenant_id != tenant_id {
+    if !request.matches_binding(tenant_id) {
         return Ok(false);
     }
     let (id, slug) = match (request.channel_id, request.channel_slug.as_deref()) {
@@ -72,8 +72,10 @@ pub(crate) async fn public_channel_identity_available_with_port(
     .with_deadline(deadline);
     let result = tokio::time::timeout(
         deadline,
-        provider.resolve_active_selection(
+        resolve_verified_active_selection(
+            provider,
             context,
+            tenant_id,
             ChannelSelection::IdAndSlug {
                 id,
                 slug: slug.into(),
@@ -88,15 +90,13 @@ pub(crate) async fn public_channel_identity_available_with_port(
         )
     })?;
     match result {
-        Ok(identity)
-            if identity.tenant_id == tenant_id && identity.id == id && identity.slug == slug =>
-        {
-            Ok(true)
+        Ok(_) => Ok(true),
+        Err(error) if error.code == "channel.selection_projection_invalid" => {
+            Err(PortError::invariant_violation(
+                "commerce.channel_projection_invalid",
+                "Channel owner returned a different identity",
+            ))
         }
-        Ok(_) => Err(PortError::invariant_violation(
-            "commerce.channel_projection_invalid",
-            "Channel owner returned a different identity",
-        )),
         Err(error)
             if matches!(
                 error.kind,
@@ -150,13 +150,13 @@ async fn admit_buyer_modules(
     request: &RequestContext,
     modules: &[&str],
 ) -> Result<(), PortError> {
-    if tenant_id.is_nil() || request.tenant_id != tenant_id {
+    if !request.matches_binding(tenant_id) {
         return Err(PortError::forbidden(
             "commerce.cart_tenant_mismatch",
             "Storefront request scope was refused",
         ));
     }
-    require_buyer_tenant_modules(host, tenant_id, modules).await?;
+    require_buyer_modules(host, request, modules).await?;
     require_buyer_channel_identity(host, tenant_id, request).await
 }
 
@@ -196,9 +196,9 @@ fn buyer_module_disabled() -> PortError {
     )
 }
 
-async fn require_buyer_tenant_modules(
+async fn require_buyer_modules(
     host: Option<&HostRuntimeContext>,
-    tenant_id: Uuid,
+    request: &RequestContext,
     modules: &[&str],
 ) -> Result<(), PortError> {
     let unavailable = || {
@@ -210,16 +210,11 @@ async fn require_buyer_tenant_modules(
     let reader = host
         .and_then(|host| host.shared_get::<SharedModuleEffectivePolicyReader>())
         .ok_or_else(unavailable)?;
-    let policy = tokio::time::timeout(Duration::from_secs(2), reader.0.resolve(tenant_id))
+    if !reader
+        .all_enabled_for(request, modules)
         .await
         .map_err(|_| unavailable())?
-        .map_err(|_| unavailable())?;
-    if !modules.iter().all(|slug| {
-        policy
-            .decisions
-            .iter()
-            .any(|decision| decision.module_slug == *slug && decision.enabled)
-    }) {
+    {
         return Err(buyer_module_disabled());
     }
     Ok(())
@@ -316,7 +311,12 @@ pub(crate) async fn resolve_saved_checkout_channel_with_port(
     let deadline = Duration::from_millis(context.deadline_ms.unwrap_or(2000).min(2000));
     let identity = tokio::time::timeout(
         deadline,
-        owner.resolve_active_selection(read_context.with_deadline(deadline), selector),
+        resolve_verified_active_selection(
+            owner,
+            read_context.with_deadline(deadline),
+            tenant,
+            selector,
+        ),
     )
     .await
     .map_err(|_| {
@@ -324,21 +324,17 @@ pub(crate) async fn resolve_saved_checkout_channel_with_port(
             "commerce.checkout_channel_timeout",
             "Cart channel verification exceeded its deadline",
         )
-    })??;
-    if identity.tenant_id != tenant
-        || identity.id.is_nil()
-        || channel_id.is_some_and(|expected| identity.id != expected)
-        || slug
-            .as_ref()
-            .is_some_and(|expected| &identity.slug != expected)
-        || !normalize_channel_selection_slug(&identity.slug)
-            .is_ok_and(|canonical| canonical == identity.slug)
-    {
-        return Err(PortError::invariant_violation(
-            "commerce.checkout_channel_projection_invalid",
-            "Channel owner returned a different or invalid saved identity",
-        ));
-    }
+    })?
+    .map_err(|error| {
+        if error.code == "channel.selection_projection_invalid" {
+            PortError::invariant_violation(
+                "commerce.checkout_channel_projection_invalid",
+                "Channel owner returned a different or invalid saved identity",
+            )
+        } else {
+            error
+        }
+    })?;
     Ok(Some(identity.slug))
 }
 
@@ -484,11 +480,6 @@ mod tests {
         use uuid::Uuid;
 
         let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
-        db.execute_unprepared(
-            "CREATE TABLE tenant_modules (allowed BOOLEAN NOT NULL DEFAULT TRUE, tenant_id TEXT, module_slug TEXT, enabled BOOLEAN)",
-        )
-        .await
-        .unwrap();
         db.execute_unprepared("CREATE TABLE channels (id TEXT PRIMARY KEY, tenant_id TEXT, slug TEXT, is_active BOOLEAN, is_default BOOLEAN, settings TEXT, created_at TEXT, updated_at TEXT)")
             .await.unwrap();
         db.execute_unprepared("CREATE TABLE channel_translations (tenant_id TEXT, channel_id TEXT, locale TEXT, name TEXT)")
@@ -502,16 +493,12 @@ mod tests {
             .with_shared_value(rustok_channel::ports::in_process_active_selection_port(
                 db.clone(),
             ));
-        let tenant = Uuid::new_v4();
+        let tenant = rustok_test_host::setup_module_settings(&db).await.unwrap();
         let channel = Uuid::new_v4();
         for slug in ["commerce", "cart"] {
-            db.execute_raw(Statement::from_sql_and_values(
-                DatabaseBackend::Sqlite,
-                "INSERT INTO tenant_modules (tenant_id, module_slug, enabled) VALUES (?, ?, 1)",
-                vec![tenant.into(), slug.into()],
-            ))
-            .await
-            .unwrap();
+            rustok_test_host::enable_module(&db, tenant, slug, serde_json::json!({}))
+                .await
+                .unwrap();
         }
         db.execute_raw(Statement::from_sql_and_values(
             DatabaseBackend::Sqlite,
@@ -596,7 +583,7 @@ mod tests {
                 .await
                 .is_ok()
         );
-        db.execute_unprepared("UPDATE tenant_modules SET enabled = 0 WHERE module_slug = 'cart'")
+        rustok_test_host::set_module_enabled(&db, tenant, "cart", false)
             .await
             .unwrap();
         assert_eq!(
@@ -612,14 +599,12 @@ mod tests {
                 .await
                 .is_ok()
         );
-        db.execute_unprepared("UPDATE tenant_modules SET enabled = 1 WHERE module_slug = 'cart'")
+        rustok_test_host::set_module_enabled(&db, tenant, "cart", true)
             .await
             .unwrap();
-        db.execute_unprepared(
-            "UPDATE tenant_modules SET enabled = 0 WHERE module_slug = 'commerce'",
-        )
-        .await
-        .unwrap();
+        rustok_test_host::set_module_enabled(&db, tenant, "commerce", false)
+            .await
+            .unwrap();
         assert_eq!(
             super::admit_storefront_cart_request(Some(&host), tenant, &request)
                 .await
@@ -627,11 +612,9 @@ mod tests {
                 .code,
             "commerce.cart_module_disabled"
         );
-        db.execute_unprepared(
-            "UPDATE tenant_modules SET enabled = 1 WHERE module_slug = 'commerce'",
-        )
-        .await
-        .unwrap();
+        rustok_test_host::set_module_enabled(&db, tenant, "commerce", true)
+            .await
+            .unwrap();
         request.channel_id = Some(channel);
         request.channel_slug = Some("web".into());
         db.execute_unprepared(
@@ -662,8 +645,6 @@ mod tests {
     async fn buyer_channel_admission_uses_selected_ports_without_channel_tables() {
         use super::*;
         use rustok_channel_ports::ActiveChannelSelection;
-        use sea_orm::{ConnectionTrait, DbBackend, Statement};
-
         struct ChannelOwner {
             identity: ActiveChannelSelection,
             calls: std::sync::Mutex<Vec<String>>,
@@ -682,20 +663,11 @@ mod tests {
             }
         }
         let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
-        db.execute_unprepared(
-            "CREATE TABLE tenant_modules (allowed BOOLEAN NOT NULL DEFAULT TRUE, tenant_id TEXT, module_slug TEXT, enabled BOOLEAN)",
-        )
-        .await
-        .unwrap();
-        let tenant = Uuid::new_v4();
+        let tenant = rustok_test_host::setup_module_settings(&db).await.unwrap();
         for slug in ["commerce", "cart"] {
-            db.execute_raw(Statement::from_sql_and_values(
-                DbBackend::Sqlite,
-                "INSERT INTO tenant_modules (tenant_id, module_slug, enabled) VALUES (?, ?, 1)",
-                [tenant.into(), slug.into()],
-            ))
-            .await
-            .unwrap();
+            rustok_test_host::enable_module(&db, tenant, slug, serde_json::json!({}))
+                .await
+                .unwrap();
         }
         let id = Uuid::new_v4();
         let owner = Arc::new(ChannelOwner {
@@ -727,7 +699,7 @@ mod tests {
         admit_storefront_cart_request(Some(&host), tenant, &request)
             .await
             .unwrap();
-        db.execute_unprepared("UPDATE tenant_modules SET enabled = 0 WHERE module_slug = 'cart'")
+        rustok_test_host::set_module_enabled(&db, tenant, "cart", false)
             .await
             .unwrap();
         assert_eq!(

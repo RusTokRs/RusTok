@@ -358,13 +358,14 @@ async fn storefront_graphql_pricing_helpers_respect_explicit_channel_override() 
     .unwrap();
 
     let other_tenant = Uuid::new_v4();
-    db.execute_raw(Statement::from_sql_and_values(
-        DatabaseBackend::Sqlite,
-        "INSERT INTO tenants (id, name, slug, settings, default_locale, is_active, created_at, updated_at)
-         SELECT ?, name, 'foreign-pricing-tenant', settings, default_locale, is_active, created_at, updated_at
-         FROM tenants WHERE id = ?",
-        [other_tenant.into(), tenant_id.into()],
-    ))
+    rustok_test_host::insert_project(
+        &db,
+        other_tenant,
+        "Parity Tenant",
+        "foreign-pricing-tenant",
+        "en",
+        None,
+    )
     .await
     .unwrap();
     seed_active_channel_fixture(&db, other_tenant, Uuid::new_v4(), "foreign", true).await;

@@ -10,6 +10,39 @@ pub struct ModuleWorkItem {
     pub payload: serde_json::Value,
 }
 
+impl ModuleWorkItem {
+    /// Discovery-only work, one item per binding. The token is ephemeral.
+    /// Handlers must support concurrent duplicate delivery.
+    pub fn for_partition(worker: &str, binding: Uuid) -> Result<Self, ModuleWorkError> {
+        let scope = crate::StorageScope::try_from(binding)
+            .map_err(|_| ModuleWorkError::Source("Invalid work binding".into()))?;
+        Ok(Self {
+            id: scope.for_adapter(),
+            tenant_id: binding,
+            worker_slug: worker.into(),
+            lease_token: Uuid::new_v4().to_string(),
+            payload: serde_json::json!({"tenant_id":binding}),
+        })
+    }
+
+    /// Only for the partition-wide discovery envelope above. Ordinary work
+    /// items may carry a different entity ID and payload.
+    pub fn partition_scope(&self, worker: &str) -> Result<crate::StorageScope, ModuleWorkError> {
+        let invalid = || ModuleWorkError::Handler("Work item binding mismatch".into());
+        let scope = crate::StorageScope::try_from(self.tenant_id).map_err(|_| invalid())?;
+        let receipt = self
+            .payload
+            .get("tenant_id")
+            .and_then(serde_json::Value::as_str)
+            .and_then(|v| Uuid::parse_str(v).ok())
+            .ok_or_else(invalid)?;
+        if self.worker_slug != worker || !scope.matches(self.id) || !scope.matches(receipt) {
+            return Err(invalid());
+        }
+        Ok(scope)
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ModuleWorkOutcome {
     Completed,

@@ -28,6 +28,7 @@ const servicePath = path.join(
 const dtoPath = path.join(
   repoRoot,
   "crates", "modules", "rustok-page-builder",
+  "ports",
   "src",
   "dto.rs",
 );

@@ -32,7 +32,7 @@ struct TenantPolicy {
 impl ModuleEffectivePolicyReader for TenantPolicy {
     async fn resolve(
         &self,
-        _tenant_id: Uuid,
+        _storage: rustok_api::StorageScope,
     ) -> Result<ModuleEffectivePolicyView, ModuleEffectivePolicyReaderError> {
         Ok(ModuleEffectivePolicyView {
             policy_revision: "blog-test".to_owned(),
@@ -267,7 +267,7 @@ async fn registered_binding_saves_localized_drafts_and_rejects_stale_or_public_t
     assert_eq!(draft.body, "Editorial paragraph");
     assert_eq!(
         owner
-            .get_post(tenant, owner_security.clone(), draft.id, "en")
+            .get_post(rustok_api::StorageScope::try_from(tenant).unwrap(), owner_security.clone(), draft.id, "en")
             .await
             .unwrap()
             .status,
@@ -367,7 +367,7 @@ async fn registered_binding_saves_localized_drafts_and_rejects_stale_or_public_t
 
     let scheduled_id = owner
         .create_post(
-            tenant,
+            rustok_api::StorageScope::try_from(tenant).unwrap(),
             owner_security.clone(),
             rustok_blog::CreatePostInput {
                 command_id: Uuid::new_v4(),
@@ -392,7 +392,7 @@ async fn registered_binding_saves_localized_drafts_and_rejects_stale_or_public_t
         .await
         .unwrap();
     let scheduled = owner
-        .get_post(tenant, owner_security.clone(), scheduled_id, "en")
+        .get_post(rustok_api::StorageScope::try_from(tenant).unwrap(), owner_security.clone(), scheduled_id, "en")
         .await
         .unwrap();
     assert_eq!(scheduled.status, BlogPostStatus::Draft);
@@ -421,7 +421,7 @@ async fn registered_binding_saves_localized_drafts_and_rejects_stale_or_public_t
     );
 
     owner
-        .publish_post(tenant, draft.id, owner_security.clone())
+        .publish_post(rustok_api::StorageScope::try_from(tenant).unwrap(), draft.id, owner_security.clone())
         .await
         .unwrap();
     assert_eq!(
@@ -432,7 +432,7 @@ async fn registered_binding_saves_localized_drafts_and_rejects_stale_or_public_t
         PortErrorKind::Conflict
     );
     let published = owner
-        .get_post(tenant, owner_security, draft.id, "en")
+        .get_post(rustok_api::StorageScope::try_from(tenant).unwrap(), owner_security, draft.id, "en")
         .await
         .unwrap();
     assert_eq!(published.status, BlogPostStatus::Published);

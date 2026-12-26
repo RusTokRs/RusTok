@@ -4,19 +4,19 @@ use async_trait::async_trait;
 use fly::{GrapesJsCodec, PageSelection, RenderPolicy};
 use rustok_api::{PortActor, PortContext};
 use rustok_page_builder::adapters::FlyAdapterBackedPageBuilderService;
-use rustok_page_builder::dto::{
-    PreviewPageBuilderInput, PublishPageBuilderInput, PublishPageBuilderResult,
-};
-use rustok_page_builder::preview_port::PageBuilderPreviewRenderingPort;
 use rustok_page_builder::runtime_scenario_release::{
     PAGE_BUILDER_SCENARIO_REGRESSION_BLOCKED_ERROR_CODE, PageBuilderScenarioBaselineStore,
 };
-use rustok_page_builder::service::{
-    PageBuilderCapabilityService, PageBuilderProjectSaveResult, PageBuilderProjectStore,
-    PageBuilderServiceResult,
-};
 use rustok_page_builder::{
     RuntimeContextScenario, RuntimeScenarioReleaseBaseline, RuntimeScenarioReleasePolicy,
+};
+use rustok_page_builder_ports::dto::{
+    PreviewPageBuilderInput, PublishPageBuilderInput, PublishPageBuilderResult,
+};
+use rustok_page_builder_ports::preview_port::PageBuilderPreviewRenderingPort;
+use rustok_page_builder_ports::service::{
+    PageBuilderCapabilityService, PageBuilderProjectSaveResult, PageBuilderProjectStore,
+    PageBuilderServiceResult,
 };
 use serde_json::{Value, json};
 use std::sync::{
@@ -170,7 +170,7 @@ async fn publish_rejects_blank_page_id_before_project_write() {
             .expect_err("blank page identity must fail");
         assert!(matches!(
             error,
-            rustok_page_builder::service::PageBuilderServiceError::Validation(message)
+            rustok_page_builder_ports::service::PageBuilderServiceError::Validation(message)
                 if message == "page_id must not be empty"
         ));
     }

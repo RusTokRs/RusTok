@@ -1,14 +1,12 @@
 use chrono::Utc;
-use rustok_api::{PLATFORM_FALLBACK_LOCALE, PortActor, PortContext, normalize_locale_tag};
+use rustok_api::StorageScope;
+use rustok_api::{PLATFORM_FALLBACK_LOCALE, PortActor, normalize_locale_tag};
 use rustok_profiles_ports::{
     MAX_PROFILE_HANDLE_LENGTH, MIN_PROFILE_HANDLE_LENGTH, ProfileHandleError,
     normalize_profile_handle,
 };
 use rustok_taxonomy_ports::{MAX_TAXONOMY_TERM_NAMES_PER_CALL, TAXONOMY_TERM_NAMES_READ_CLAIM};
-use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, DatabaseTransaction,
-    EntityTrait, QueryFilter, QueryOrder, Set, TransactionTrait,
-};
+use sea_orm::{ColumnTrait, DatabaseConnection, DatabaseTransaction, QueryFilter, QueryOrder, Set};
 use std::{
     collections::{HashMap, HashSet},
     time::Duration,
@@ -20,6 +18,8 @@ use crate::ProfileTaxonomyRuntime;
 use crate::dto::{ProfileStatus, ProfileSummary, ProfileVisibility, UpsertProfileInput};
 use crate::entities::{self, ProfileRecord};
 use crate::error::{ProfileError, ProfileResult};
+use crate::mutations::ProfileWrite;
+use rustok_api::bound_table::begin_storage_write;
 
 const PROFILE_SCOPE_VALUE: &str = "profiles";
 const MAX_DISPLAY_NAME_LENGTH: usize = 255;
@@ -37,10 +37,9 @@ impl ProfileService {
         self
     }
 
-    fn taxonomy(&self) -> ProfileResult<&ProfileTaxonomyRuntime> {
-        self.taxonomy.as_ref().ok_or_else(|| {
-            ProfileError::TaxonomyUnavailable("taxonomy provider is not configured".into())
-        })
+    /// Bind once before issuing any native read or compatibility write.
+    pub fn bind(&self, scope: StorageScope) -> ProfileStore<'_> {
+        ProfileStore::new(&self.db, self.taxonomy.as_ref(), scope)
     }
 
     pub fn normalize_handle(handle: &str) -> ProfileResult<String> {
@@ -84,10 +83,10 @@ impl ProfileService {
     pub fn locale_candidates(
         requested_locale: Option<&str>,
         preferred_locale: Option<&str>,
-        tenant_default_locale: Option<&str>,
+        default_locale: Option<&str>,
     ) -> ProfileResult<Vec<String>> {
         let mut locales = Vec::new();
-        for candidate in [requested_locale, preferred_locale, tenant_default_locale] {
+        for candidate in [requested_locale, preferred_locale, default_locale] {
             if let Some(locale) = Self::normalize_locale(candidate)?
                 && !locales.contains(&locale)
             {
@@ -96,83 +95,56 @@ impl ProfileService {
         }
         Ok(locales)
     }
+}
 
-    #[instrument(skip(self, input), fields(tenant_id = %tenant_id, user_id = %user_id))]
+/// One admitted native operation. The binding cannot be switched by an
+/// individual query, tag synchronization, or compatibility method.
+pub struct ProfileStore<'a> {
+    db: &'a DatabaseConnection,
+    taxonomy: Option<&'a ProfileTaxonomyRuntime>,
+    scope: StorageScope,
+}
+
+impl<'a> ProfileStore<'a> {
+    pub(crate) fn new(
+        db: &'a DatabaseConnection,
+        taxonomy: Option<&'a ProfileTaxonomyRuntime>,
+        scope: StorageScope,
+    ) -> Self {
+        Self {
+            db,
+            taxonomy,
+            scope,
+        }
+    }
+
+    fn taxonomy(&self) -> ProfileResult<&ProfileTaxonomyRuntime> {
+        self.taxonomy.ok_or_else(|| {
+            ProfileError::TaxonomyUnavailable("taxonomy provider is not configured".into())
+        })
+    }
+
+    #[instrument(skip(self, input), fields(scope = ?self.scope, user_id = %user_id))]
     #[deprecated(
         note = "use ProfileMutationService::upsert_profile_with_event so owner writes and durable ProfileUpdated publication remain atomic"
     )]
     pub async fn upsert_profile(
         &self,
-        tenant_id: Uuid,
         user_id: Uuid,
         input: UpsertProfileInput,
-        tenant_default_locale: Option<&str>,
+        default_locale: Option<&str>,
     ) -> ProfileResult<ProfileRecord> {
-        let handle = Self::normalize_handle(&input.handle)?;
-        let display_name = Self::normalize_display_name(&input.display_name)?;
-        let preferred_locale = Self::normalize_locale(input.preferred_locale.as_deref())?;
-        let normalized_tenant_default_locale = Self::normalize_locale(tenant_default_locale)?;
-        let translation_locale = preferred_locale
-            .clone()
-            .or(normalized_tenant_default_locale.clone())
-            .ok_or_else(|| {
-                ProfileError::InvalidLocale("effective profile locale is required".to_string())
-            })?;
-
-        self.ensure_handle_available(tenant_id, &handle, Some(user_id))
-            .await?;
-
-        let txn = self.db.begin().await?;
-        let existing = entities::profile::Entity::find_by_id(user_id)
-            .filter(entities::profile::Column::TenantId.eq(tenant_id))
-            .one(&txn)
-            .await?;
-
-        let now = Utc::now();
-        match existing {
-            Some(profile) => {
-                let mut active: entities::profile::ActiveModel = profile.into();
-                active.handle = Set(handle.clone());
-                active.avatar_media_id = Set(input.avatar_media_id);
-                active.banner_media_id = Set(input.banner_media_id);
-                active.preferred_locale = Set(preferred_locale.clone());
-                active.visibility = Set(input.visibility);
-                active.status = Set(ProfileStatus::Active);
-                active.updated_at = Set(now.into());
-                active.update(&txn).await?;
-            }
-            None => {
-                entities::profile::ActiveModel {
-                    user_id: Set(user_id),
-                    tenant_id: Set(tenant_id),
-                    handle: Set(handle.clone()),
-                    avatar_media_id: Set(input.avatar_media_id),
-                    banner_media_id: Set(input.banner_media_id),
-                    preferred_locale: Set(preferred_locale.clone()),
-                    visibility: Set(input.visibility),
-                    status: Set(ProfileStatus::Active),
-                    created_at: Set(now.into()),
-                    updated_at: Set(now.into()),
-                }
-                .insert(&txn)
-                .await?;
-            }
-        }
-
-        self.upsert_translation_in_conn(
-            &txn,
-            user_id,
-            &translation_locale,
-            &display_name,
-            input.bio.as_deref(),
-        )
-        .await?;
-        self.sync_profile_tags_in_tx(&txn, tenant_id, user_id, &translation_locale, &input.tags)
-            .await?;
+        let (txn, _, _) = self
+            .prepare_profile(
+                user_id,
+                input,
+                default_locale,
+                crate::upsert_write::ExistingProfilePolicy::Update,
+            )
+            .await?
+            .ok_or(ProfileError::ProfileNotFound(user_id))?;
         txn.commit().await?;
-
-        self.get_profile(tenant_id, user_id, None, tenant_default_locale)
-            .await
+        self.get_profile(user_id, None, default_locale).await
     }
 
     #[deprecated(
@@ -181,23 +153,26 @@ impl ProfileService {
     #[instrument(skip(self))]
     pub async fn update_profile_handle(
         &self,
-        tenant_id: Uuid,
         user_id: Uuid,
         handle: &str,
-        tenant_default_locale: Option<&str>,
+        default_locale: Option<&str>,
     ) -> ProfileResult<ProfileRecord> {
-        let handle = Self::normalize_handle(handle)?;
-        self.ensure_handle_available(tenant_id, &handle, Some(user_id))
-            .await?;
+        let handle = ProfileService::normalize_handle(handle)?;
+        self.ensure_handle_available(&handle, Some(user_id)).await?;
 
-        let profile = self.get_existing_profile_model(tenant_id, user_id).await?;
-        let mut active: entities::profile::ActiveModel = profile.into();
-        active.handle = Set(handle);
-        active.updated_at = Set(Utc::now().into());
-        active.update(&self.db).await?;
+        let txn = begin_storage_write(self.db).await?;
+        ProfileWrite::lock_on(&txn, self.scope, user_id)
+            .await?
+            .ok_or(ProfileError::ProfileNotFound(user_id))?;
+        let active = entities::profile::ActiveModel {
+            handle: Set(handle),
+            updated_at: Set(Utc::now().into()),
+            ..Default::default()
+        };
+        ProfileWrite::update_on(&txn, self.scope, user_id, active).await?;
+        txn.commit().await?;
 
-        self.get_profile(tenant_id, user_id, None, tenant_default_locale)
-            .await
+        self.get_profile(user_id, None, default_locale).await
     }
 
     #[deprecated(
@@ -206,32 +181,29 @@ impl ProfileService {
     #[instrument(skip(self))]
     pub async fn update_profile_content(
         &self,
-        tenant_id: Uuid,
         user_id: Uuid,
         display_name: &str,
         bio: Option<&str>,
-        tenant_default_locale: Option<&str>,
+        default_locale: Option<&str>,
     ) -> ProfileResult<ProfileRecord> {
-        let display_name = Self::normalize_display_name(display_name)?;
-        let profile = self.get_existing_profile_model(tenant_id, user_id).await?;
-        let translation_locale =
-            resolve_profile_translation_locale(&profile, tenant_default_locale)?;
+        let display_name = ProfileService::normalize_display_name(display_name)?;
+        let txn = begin_storage_write(self.db).await?;
+        let profile = ProfileWrite::lock_on(&txn, self.scope, user_id)
+            .await?
+            .ok_or(ProfileError::ProfileNotFound(user_id))?;
+        let translation_locale = resolve_profile_translation_locale(&profile, default_locale)?;
 
-        let txn = self.db.begin().await?;
-        let mut active: entities::profile::ActiveModel = profile.into();
-        active.updated_at = Set(Utc::now().into());
-        active.update(&txn).await?;
-        self.upsert_translation_in_conn(&txn, user_id, &translation_locale, &display_name, bio)
+        let active = entities::profile::ActiveModel {
+            updated_at: Set(Utc::now().into()),
+            ..Default::default()
+        };
+        let saved = ProfileWrite::update_on(&txn, self.scope, user_id, active).await?;
+        Self::upsert_translation_in_tx(&txn, &saved, &translation_locale, &display_name, bio)
             .await?;
         txn.commit().await?;
 
-        self.get_profile(
-            tenant_id,
-            user_id,
-            Some(translation_locale.as_str()),
-            tenant_default_locale,
-        )
-        .await
+        self.get_profile(user_id, Some(translation_locale.as_str()), default_locale)
+            .await
     }
 
     #[deprecated(
@@ -240,34 +212,50 @@ impl ProfileService {
     #[instrument(skip(self))]
     pub async fn update_profile_locale(
         &self,
-        tenant_id: Uuid,
         user_id: Uuid,
         preferred_locale: Option<&str>,
-        tenant_default_locale: Option<&str>,
+        default_locale: Option<&str>,
     ) -> ProfileResult<ProfileRecord> {
-        let preferred_locale = Self::normalize_locale(preferred_locale)?;
+        let preferred_locale = ProfileService::normalize_locale(preferred_locale)?;
         let requested_locale = preferred_locale
             .clone()
-            .or(Self::normalize_locale(tenant_default_locale)?)
+            .or(ProfileService::normalize_locale(default_locale)?)
             .ok_or_else(|| {
                 ProfileError::InvalidLocale("effective profile locale is required".to_string())
             })?;
-        let profile = self.get_existing_profile_model(tenant_id, user_id).await?;
-
-        let mut active: entities::profile::ActiveModel = profile.into();
-        active.preferred_locale = Set(preferred_locale);
-        active.updated_at = Set(Utc::now().into());
-        active.update(&self.db).await?;
+        let txn = begin_storage_write(self.db).await?;
+        let root = ProfileWrite::lock_on(&txn, self.scope, user_id)
+            .await?
+            .ok_or(ProfileError::ProfileNotFound(user_id))?;
+        if !ProfileWrite::has_child_on::<entities::profile_translation::Entity>(
+            &txn,
+            &root,
+            entities::profile_translation::Column::Locale,
+            ProfileService::locale_candidates(
+                Some(&requested_locale),
+                preferred_locale.as_deref(),
+                default_locale,
+            )?,
+        )
+        .await?
+        {
+            return Err(ProfileError::Validation(
+                "profile copy is unavailable in the new preferred or tenant default language"
+                    .into(),
+            ));
+        }
+        let active = entities::profile::ActiveModel {
+            preferred_locale: Set(preferred_locale),
+            updated_at: Set(Utc::now().into()),
+            ..Default::default()
+        };
+        ProfileWrite::update_on(&txn, self.scope, user_id, active).await?;
+        txn.commit().await?;
 
         // Locale preference changes selection policy only. They must never copy
         // localized display copy into a different locale and fabricate a translation.
-        self.get_profile(
-            tenant_id,
-            user_id,
-            Some(requested_locale.as_str()),
-            tenant_default_locale,
-        )
-        .await
+        self.get_profile(user_id, Some(requested_locale.as_str()), default_locale)
+            .await
     }
 
     #[deprecated(
@@ -276,19 +264,23 @@ impl ProfileService {
     #[instrument(skip(self))]
     pub async fn update_profile_visibility(
         &self,
-        tenant_id: Uuid,
         user_id: Uuid,
         visibility: crate::dto::ProfileVisibility,
-        tenant_default_locale: Option<&str>,
+        default_locale: Option<&str>,
     ) -> ProfileResult<ProfileRecord> {
-        let profile = self.get_existing_profile_model(tenant_id, user_id).await?;
-        let mut active: entities::profile::ActiveModel = profile.into();
-        active.visibility = Set(visibility);
-        active.updated_at = Set(Utc::now().into());
-        active.update(&self.db).await?;
+        let txn = begin_storage_write(self.db).await?;
+        ProfileWrite::lock_on(&txn, self.scope, user_id)
+            .await?
+            .ok_or(ProfileError::ProfileNotFound(user_id))?;
+        let active = entities::profile::ActiveModel {
+            visibility: Set(visibility),
+            updated_at: Set(Utc::now().into()),
+            ..Default::default()
+        };
+        ProfileWrite::update_on(&txn, self.scope, user_id, active).await?;
+        txn.commit().await?;
 
-        self.get_profile(tenant_id, user_id, None, tenant_default_locale)
-            .await
+        self.get_profile(user_id, None, default_locale).await
     }
 
     #[deprecated(
@@ -297,26 +289,29 @@ impl ProfileService {
     #[instrument(skip(self))]
     pub async fn update_profile_media(
         &self,
-        tenant_id: Uuid,
         user_id: Uuid,
         avatar_media_id: Option<Uuid>,
         banner_media_id: Option<Uuid>,
-        tenant_default_locale: Option<&str>,
+        default_locale: Option<&str>,
     ) -> ProfileResult<ProfileRecord> {
-        let profile = self.get_existing_profile_model(tenant_id, user_id).await?;
-        let mut active: entities::profile::ActiveModel = profile.into();
-        active.avatar_media_id = Set(avatar_media_id);
-        active.banner_media_id = Set(banner_media_id);
-        active.updated_at = Set(Utc::now().into());
-        active.update(&self.db).await?;
+        let txn = begin_storage_write(self.db).await?;
+        ProfileWrite::lock_on(&txn, self.scope, user_id)
+            .await?
+            .ok_or(ProfileError::ProfileNotFound(user_id))?;
+        let active = entities::profile::ActiveModel {
+            avatar_media_id: Set(avatar_media_id),
+            banner_media_id: Set(banner_media_id),
+            updated_at: Set(Utc::now().into()),
+            ..Default::default()
+        };
+        ProfileWrite::update_on(&txn, self.scope, user_id, active).await?;
+        txn.commit().await?;
 
-        self.get_profile(tenant_id, user_id, None, tenant_default_locale)
-            .await
+        self.get_profile(user_id, None, default_locale).await
     }
 
     pub async fn plan_backfill_profile(
         &self,
-        tenant_id: Uuid,
         user_id: Uuid,
         email: &str,
         display_name: Option<&str>,
@@ -325,7 +320,7 @@ impl ProfileService {
     ) -> ProfileResult<UpsertProfileInput> {
         let normalized_display_name = resolve_backfill_display_name(display_name, email, user_id)?;
         let handle = self
-            .generate_available_handle(tenant_id, &normalized_display_name, email, user_id)
+            .generate_available_handle(&normalized_display_name, email, user_id)
             .await?;
 
         Ok(UpsertProfileInput {
@@ -335,27 +330,25 @@ impl ProfileService {
             tags: Vec::new(),
             avatar_media_id: None,
             banner_media_id: None,
-            preferred_locale: Self::normalize_locale(preferred_locale)?,
+            preferred_locale: ProfileService::normalize_locale(preferred_locale)?,
             visibility,
         })
     }
 
-    #[allow(clippy::too_many_arguments, deprecated)]
     #[deprecated(
         note = "use ProfileMutationService::backfill_profile_with_event so profile creation and durable ProfileUpdated publication remain atomic"
     )]
     pub async fn backfill_profile(
         &self,
-        tenant_id: Uuid,
         user_id: Uuid,
         email: &str,
         display_name: Option<&str>,
         preferred_locale: Option<&str>,
         visibility: ProfileVisibility,
-        tenant_default_locale: Option<&str>,
+        default_locale: Option<&str>,
     ) -> ProfileResult<ProfileBackfillResult> {
         match self
-            .get_profile(tenant_id, user_id, preferred_locale, tenant_default_locale)
+            .get_profile(user_id, preferred_locale, default_locale)
             .await
         {
             Ok(profile) => {
@@ -369,59 +362,54 @@ impl ProfileService {
         }
 
         let input = self
-            .plan_backfill_profile(
-                tenant_id,
+            .plan_backfill_profile(user_id, email, display_name, preferred_locale, visibility)
+            .await?;
+        let pending = self
+            .prepare_profile(
                 user_id,
-                email,
-                display_name,
-                preferred_locale,
-                visibility,
+                input,
+                default_locale,
+                crate::upsert_write::ExistingProfilePolicy::Skip,
             )
             .await?;
+        let created = if let Some((txn, _, created)) = pending {
+            txn.commit().await?;
+            created
+        } else {
+            false
+        };
         let profile = self
-            .upsert_profile(tenant_id, user_id, input, tenant_default_locale)
+            .get_profile(user_id, preferred_locale, default_locale)
             .await?;
-
-        Ok(ProfileBackfillResult {
-            profile,
-            created: true,
-        })
+        Ok(ProfileBackfillResult { profile, created })
     }
 
     pub async fn get_profile(
         &self,
-        tenant_id: Uuid,
         user_id: Uuid,
         requested_locale: Option<&str>,
-        tenant_default_locale: Option<&str>,
+        default_locale: Option<&str>,
     ) -> ProfileResult<ProfileRecord> {
-        self.find_profile_records_map(
-            tenant_id,
-            &[user_id],
-            requested_locale,
-            tenant_default_locale,
-        )
-        .await?
-        .remove(&user_id)
-        .ok_or(ProfileError::ProfileNotFound(user_id))
+        self.find_profile_records_map(&[user_id], requested_locale, default_locale)
+            .await?
+            .remove(&user_id)
+            .ok_or(ProfileError::ProfileNotFound(user_id))
     }
 
     pub(crate) async fn load_mention_identity_rows(
         &self,
-        tenant_id: Uuid,
         handles: impl IntoIterator<Item = String>,
     ) -> Result<Vec<entities::profile::Model>, sea_orm::DbErr> {
-        crate::reader::mention_identity_selection(tenant_id, handles)
-            .all(&self.db)
+        crate::reader::mention_identity_selection(self.scope, handles)
+            .all(self.db)
             .await
     }
 
     pub async fn find_profile_records_by_handles(
         &self,
-        tenant_id: Uuid,
         handles: &[String],
         requested_locale: Option<&str>,
-        tenant_default_locale: Option<&str>,
+        default_locale: Option<&str>,
     ) -> ProfileResult<HashMap<String, ProfileRecord>> {
         if handles.len() > MAX_PROFILE_HANDLE_BATCH {
             return Err(ProfileError::Validation(format!(
@@ -431,7 +419,7 @@ impl ProfileService {
 
         let mut normalized_handles = Vec::with_capacity(handles.len());
         for handle in handles {
-            let normalized = Self::normalize_handle(handle)?;
+            let normalized = ProfileService::normalize_handle(handle)?;
             if !normalized_handles.contains(&normalized) {
                 normalized_handles.push(normalized);
             }
@@ -440,10 +428,11 @@ impl ProfileService {
             return Ok(HashMap::new());
         }
 
-        let profiles = entities::profile::Entity::find()
-            .filter(entities::profile::Column::TenantId.eq(tenant_id))
+        let profiles = self
+            .scope
+            .rows::<entities::profile::Entity>()
             .filter(entities::profile::Column::Handle.is_in(normalized_handles))
-            .all(&self.db)
+            .all(self.db)
             .await?;
 
         if profiles.is_empty() {
@@ -451,15 +440,10 @@ impl ProfileService {
         }
 
         let translations = self
-            .load_translations_map(&profiles, requested_locale, tenant_default_locale)
+            .load_translations_map(&profiles, requested_locale, default_locale)
             .await?;
         let tags = self
-            .load_profile_tag_map(
-                tenant_id,
-                &profiles,
-                requested_locale,
-                tenant_default_locale,
-            )
+            .load_profile_tag_map(&profiles, requested_locale, default_locale)
             .await?;
 
         profiles
@@ -467,12 +451,8 @@ impl ProfileService {
             .map(|profile| {
                 let handle = profile.handle.clone();
                 let user_id = profile.user_id;
-                let translation = select_translation(
-                    &translations,
-                    &profile,
-                    requested_locale,
-                    tenant_default_locale,
-                )?;
+                let translation =
+                    select_translation(&translations, &profile, requested_locale, default_locale)?;
                 let profile = map_profile(
                     profile,
                     translation,
@@ -485,16 +465,16 @@ impl ProfileService {
 
     pub async fn get_profile_by_handle(
         &self,
-        tenant_id: Uuid,
         handle: &str,
         requested_locale: Option<&str>,
-        tenant_default_locale: Option<&str>,
+        default_locale: Option<&str>,
     ) -> ProfileResult<ProfileRecord> {
-        let normalized_handle = Self::normalize_handle(handle)?;
-        let profile = entities::profile::Entity::find()
-            .filter(entities::profile::Column::TenantId.eq(tenant_id))
+        let normalized_handle = ProfileService::normalize_handle(handle)?;
+        let profile = self
+            .scope
+            .rows::<entities::profile::Entity>()
             .filter(entities::profile::Column::Handle.eq(normalized_handle.clone()))
-            .one(&self.db)
+            .one(self.db)
             .await?
             .ok_or(ProfileError::ProfileByHandleNotFound(normalized_handle))?;
 
@@ -503,15 +483,14 @@ impl ProfileService {
                 profile.user_id,
                 requested_locale,
                 profile.preferred_locale.as_deref(),
-                tenant_default_locale,
+                default_locale,
             )
             .await?;
         let profile_tags = self
             .load_profile_tag_map(
-                tenant_id,
                 std::slice::from_ref(&profile),
                 requested_locale,
-                tenant_default_locale,
+                default_locale,
             )
             .await?;
 
@@ -527,13 +506,12 @@ impl ProfileService {
 
     pub async fn get_profile_summary(
         &self,
-        tenant_id: Uuid,
         user_id: Uuid,
         requested_locale: Option<&str>,
-        tenant_default_locale: Option<&str>,
+        default_locale: Option<&str>,
     ) -> ProfileResult<ProfileSummary> {
         let profile = self
-            .get_profile(tenant_id, user_id, requested_locale, tenant_default_locale)
+            .get_profile(user_id, requested_locale, default_locale)
             .await?;
         Ok(ProfileSummary {
             user_id: profile.user_id,
@@ -548,18 +526,12 @@ impl ProfileService {
 
     pub async fn get_profile_summaries(
         &self,
-        tenant_id: Uuid,
         user_ids: &[Uuid],
         requested_locale: Option<&str>,
-        tenant_default_locale: Option<&str>,
+        default_locale: Option<&str>,
     ) -> ProfileResult<Vec<ProfileSummary>> {
         let profiles = self
-            .find_profile_summaries_map(
-                tenant_id,
-                user_ids,
-                requested_locale,
-                tenant_default_locale,
-            )
+            .find_profile_summaries_map(user_ids, requested_locale, default_locale)
             .await?;
         let mut summaries = Vec::with_capacity(user_ids.len());
         for user_id in user_ids {
@@ -575,13 +547,12 @@ impl ProfileService {
 
     pub(crate) async fn find_profile_summaries_map(
         &self,
-        tenant_id: Uuid,
         user_ids: &[Uuid],
         requested_locale: Option<&str>,
-        tenant_default_locale: Option<&str>,
+        default_locale: Option<&str>,
     ) -> ProfileResult<HashMap<Uuid, ProfileSummary>> {
         Ok(self
-            .find_profile_records_map(tenant_id, user_ids, requested_locale, tenant_default_locale)
+            .find_profile_records_map(user_ids, requested_locale, default_locale)
             .await?
             .into_iter()
             .map(|(user_id, profile)| {
@@ -603,14 +574,14 @@ impl ProfileService {
 
     async fn ensure_handle_available(
         &self,
-        tenant_id: Uuid,
         handle: &str,
         except_user_id: Option<Uuid>,
     ) -> ProfileResult<()> {
-        let existing = entities::profile::Entity::find()
-            .filter(entities::profile::Column::TenantId.eq(tenant_id))
+        let existing = self
+            .scope
+            .rows::<entities::profile::Entity>()
             .filter(entities::profile::Column::Handle.eq(handle))
-            .one(&self.db)
+            .one(self.db)
             .await?;
 
         if let Some(existing) = existing
@@ -624,7 +595,6 @@ impl ProfileService {
 
     async fn generate_available_handle(
         &self,
-        tenant_id: Uuid,
         display_name: &str,
         email: &str,
         user_id: Uuid,
@@ -651,7 +621,7 @@ impl ProfileService {
                     continue;
                 };
                 match self
-                    .ensure_handle_available(tenant_id, &candidate, Some(user_id))
+                    .ensure_handle_available(&candidate, Some(user_id))
                     .await
                 {
                     Ok(()) => return Ok(candidate),
@@ -667,50 +637,155 @@ impl ProfileService {
         )))
     }
 
-    async fn upsert_translation_in_conn<C>(
+    pub(crate) async fn prepare_profile(
         &self,
-        conn: &C,
         user_id: Uuid,
+        input: UpsertProfileInput,
+        default_locale: Option<&str>,
+        existing_policy: crate::upsert_write::ExistingProfilePolicy,
+    ) -> ProfileResult<Option<(sea_orm::DatabaseTransaction, entities::profile::Model, bool)>> {
+        let db = self.db;
+        let scope = self.scope;
+        let UpsertProfileInput {
+            handle,
+            display_name,
+            bio,
+            tags,
+            avatar_media_id,
+            banner_media_id,
+            preferred_locale,
+            visibility,
+        } = input;
+        let handle = ProfileService::normalize_handle(&handle)?;
+        let display_name = ProfileService::normalize_display_name(&display_name)?;
+        let preferred_locale = ProfileService::normalize_locale(preferred_locale.as_deref())?;
+        let translation_locale = preferred_locale
+            .clone()
+            .or(ProfileService::normalize_locale(default_locale)?)
+            .ok_or_else(|| {
+                ProfileError::InvalidLocale("effective profile locale is required".to_string())
+            })?;
+
+        let txn = begin_storage_write(db).await?;
+        let existing = ProfileWrite::lock_on(&txn, scope, user_id).await?;
+        if existing_policy == crate::upsert_write::ExistingProfilePolicy::Skip && existing.is_some()
+        {
+            txn.rollback().await?;
+            return Ok(None);
+        }
+
+        let handle_owner = scope
+            .rows::<entities::profile::Entity>()
+            .filter(entities::profile::Column::Handle.eq(handle.clone()))
+            .one(&txn)
+            .await?;
+        if let Some(handle_owner) = handle_owner
+            && handle_owner.user_id != user_id
+        {
+            txn.rollback().await?;
+            return Err(ProfileError::DuplicateHandle(handle));
+        }
+
+        let created = existing.is_none();
+        let now = Utc::now();
+        let write_result = match existing {
+            Some(_) => {
+                let active = entities::profile::ActiveModel {
+                    handle: Set(handle.clone()),
+                    avatar_media_id: Set(avatar_media_id),
+                    banner_media_id: Set(banner_media_id),
+                    preferred_locale: Set(preferred_locale),
+                    visibility: Set(visibility),
+                    status: Set(ProfileStatus::Active),
+                    updated_at: Set(now.into()),
+                    ..Default::default()
+                };
+                ProfileWrite::update_on(&txn, scope, user_id, active).await
+            }
+            None => {
+                ProfileWrite::insert_on(
+                    &txn,
+                    scope,
+                    entities::profile::Model {
+                        user_id,
+
+                        handle: handle.clone(),
+                        avatar_media_id,
+                        banner_media_id,
+                        preferred_locale,
+                        visibility,
+                        status: ProfileStatus::Active,
+                        created_at: now.into(),
+                        updated_at: now.into(),
+                    },
+                )
+                .await
+            }
+        };
+        let profile = match write_result {
+            Ok(profile) => profile,
+            Err(err) => {
+                txn.rollback().await?;
+                // PostgreSQL cannot row-lock an absent root. If another provisioning
+                // operation won the insert, resolve the winner only in this binding.
+                if created
+                    && existing_policy == crate::upsert_write::ExistingProfilePolicy::Skip
+                    && matches!(
+                        err.sql_err(),
+                        Some(sea_orm::SqlErr::UniqueConstraintViolation(_))
+                    )
+                    && scope
+                        .rows::<entities::profile::Entity>()
+                        .filter(entities::profile::Column::UserId.eq(user_id))
+                        .one(db)
+                        .await?
+                        .is_some()
+                {
+                    return Ok(None);
+                }
+                return Err(crate::mutations::map_profile_handle_write_db_err(
+                    db, scope, user_id, handle, err,
+                )
+                .await);
+            }
+        };
+
+        ProfileStore::upsert_translation_in_tx(
+            &txn,
+            &profile,
+            &translation_locale,
+            &display_name,
+            bio.as_deref(),
+        )
+        .await?;
+
+        self.sync_profile_tags_in_tx(&txn, user_id, &translation_locale, &tags)
+            .await?;
+
+        Ok(Some((txn, profile, created)))
+    }
+
+    async fn upsert_translation_in_tx(
+        tx: &DatabaseTransaction,
+        saved: &entities::profile::Model,
         locale: &str,
         display_name: &str,
         bio: Option<&str>,
-    ) -> ProfileResult<()>
-    where
-        C: ConnectionTrait,
-    {
-        let normalized_locale = Self::normalize_locale(Some(locale))?.ok_or_else(|| {
-            ProfileError::InvalidLocale("effective profile locale is required".to_string())
-        })?;
-        let now = Utc::now();
-        let existing = entities::profile_translation::Entity::find()
-            .filter(entities::profile_translation::Column::ProfileUserId.eq(user_id))
-            .filter(entities::profile_translation::Column::Locale.eq(normalized_locale.clone()))
-            .one(conn)
-            .await?;
-
-        match existing {
-            Some(translation) => {
-                let mut active: entities::profile_translation::ActiveModel = translation.into();
-                active.display_name = Set(display_name.to_string());
-                active.bio = Set(bio.map(str::to_string));
-                active.updated_at = Set(now.into());
-                active.update(conn).await?;
-            }
-            None => {
-                entities::profile_translation::ActiveModel {
-                    id: Set(Uuid::new_v4()),
-                    profile_user_id: Set(user_id),
-                    locale: Set(normalized_locale),
-                    display_name: Set(display_name.to_string()),
-                    bio: Set(bio.map(str::to_string)),
-                    created_at: Set(now.into()),
-                    updated_at: Set(now.into()),
-                }
-                .insert(conn)
-                .await?;
-            }
-        }
-
+    ) -> ProfileResult<()> {
+        use entities::profile_translation as translation;
+        ProfileWrite::upsert_child_on::<translation::Entity>(
+            tx,
+            saved,
+            translation::copy_changes(
+                locale.to_owned(),
+                display_name.to_owned(),
+                bio.map(str::to_owned),
+                Utc::now().into(),
+            ),
+            translation::Column::Locale,
+            translation::EDITABLE,
+        )
+        .await?;
         Ok(())
     }
 
@@ -719,16 +794,18 @@ impl ProfileService {
         user_id: Uuid,
         requested_locale: Option<&str>,
         preferred_locale: Option<&str>,
-        tenant_default_locale: Option<&str>,
+        default_locale: Option<&str>,
     ) -> ProfileResult<Option<entities::profile_translation::Model>> {
         let candidates =
-            Self::locale_candidates(requested_locale, preferred_locale, tenant_default_locale)?;
+            ProfileService::locale_candidates(requested_locale, preferred_locale, default_locale)?;
 
         for locale in candidates {
-            let translation = entities::profile_translation::Entity::find()
+            let translation = self
+                .scope
+                .children::<entities::profile::Entity, entities::profile_translation::Entity>()
                 .filter(entities::profile_translation::Column::ProfileUserId.eq(user_id))
                 .filter(entities::profile_translation::Column::Locale.eq(locale))
-                .one(&self.db)
+                .one(self.db)
                 .await?;
 
             if translation.is_some() {
@@ -741,20 +818,20 @@ impl ProfileService {
 
     async fn find_profile_records_map(
         &self,
-        tenant_id: Uuid,
         user_ids: &[Uuid],
         requested_locale: Option<&str>,
-        tenant_default_locale: Option<&str>,
+        default_locale: Option<&str>,
     ) -> ProfileResult<HashMap<Uuid, ProfileRecord>> {
         let user_ids = unique_user_ids(user_ids);
         if user_ids.is_empty() {
             return Ok(HashMap::new());
         }
 
-        let profiles = entities::profile::Entity::find()
-            .filter(entities::profile::Column::TenantId.eq(tenant_id))
+        let profiles = self
+            .scope
+            .rows::<entities::profile::Entity>()
             .filter(entities::profile::Column::UserId.is_in(user_ids))
-            .all(&self.db)
+            .all(self.db)
             .await?;
 
         if profiles.is_empty() {
@@ -762,27 +839,18 @@ impl ProfileService {
         }
 
         let translations = self
-            .load_translations_map(&profiles, requested_locale, tenant_default_locale)
+            .load_translations_map(&profiles, requested_locale, default_locale)
             .await?;
         let tags = self
-            .load_profile_tag_map(
-                tenant_id,
-                &profiles,
-                requested_locale,
-                tenant_default_locale,
-            )
+            .load_profile_tag_map(&profiles, requested_locale, default_locale)
             .await?;
 
         profiles
             .into_iter()
             .map(|profile| {
                 let user_id = profile.user_id;
-                let translation = select_translation(
-                    &translations,
-                    &profile,
-                    requested_locale,
-                    tenant_default_locale,
-                )?;
+                let translation =
+                    select_translation(&translations, &profile, requested_locale, default_locale)?;
                 let profile = map_profile(
                     profile,
                     translation,
@@ -795,10 +863,9 @@ impl ProfileService {
 
     async fn load_profile_tag_map(
         &self,
-        tenant_id: Uuid,
         profiles: &[entities::profile::Model],
         requested_locale: Option<&str>,
-        tenant_default_locale: Option<&str>,
+        default_locale: Option<&str>,
     ) -> ProfileResult<HashMap<Uuid, Vec<String>>> {
         if profiles.is_empty() {
             return Ok(HashMap::new());
@@ -808,12 +875,13 @@ impl ProfileService {
             .iter()
             .map(|profile| profile.user_id)
             .collect::<Vec<_>>();
-        let relations = entities::profile_tag::Entity::find()
-            .filter(entities::profile_tag::Column::TenantId.eq(tenant_id))
+        let relations = self
+            .scope
+            .rows::<entities::profile_tag::Entity>()
             .filter(entities::profile_tag::Column::ProfileUserId.is_in(profile_user_ids))
             .order_by_asc(entities::profile_tag::Column::ProfileUserId)
             .order_by_asc(entities::profile_tag::Column::CreatedAt)
-            .all(&self.db)
+            .all(self.db)
             .await?;
 
         if relations.is_empty() {
@@ -821,10 +889,11 @@ impl ProfileService {
         }
 
         let mut term_ids = Vec::new();
+        let mut seen_terms = HashSet::new();
         let mut relations_by_profile: HashMap<Uuid, Vec<entities::profile_tag::Model>> =
             HashMap::new();
         for relation in relations {
-            if !term_ids.contains(&relation.term_id) {
+            if seen_terms.insert(relation.term_id) {
                 term_ids.push(relation.term_id);
             }
             relations_by_profile
@@ -836,16 +905,17 @@ impl ProfileService {
         let taxonomy = self.taxonomy()?;
         let mut names = HashMap::new();
         for chunk in term_ids.chunks(MAX_TAXONOMY_TERM_NAMES_PER_CALL) {
-            let context = PortContext::new(
-                tenant_id.to_string(),
-                PortActor::service(PROFILE_SCOPE_VALUE),
-                requested_locale
-                    .or(tenant_default_locale)
-                    .unwrap_or(PLATFORM_FALLBACK_LOCALE),
-                Uuid::new_v4().to_string(),
-            )
-            .with_deadline(Duration::from_secs(3))
-            .with_claim(TAXONOMY_TERM_NAMES_READ_CLAIM);
+            let context = self
+                .scope
+                .port_context(
+                    PortActor::service(PROFILE_SCOPE_VALUE),
+                    requested_locale
+                        .or(default_locale)
+                        .unwrap_or(PLATFORM_FALLBACK_LOCALE),
+                    Uuid::new_v4().to_string(),
+                )
+                .with_deadline(Duration::from_secs(3))
+                .with_claim(TAXONOMY_TERM_NAMES_READ_CLAIM);
             let result = taxonomy
                 .read_port()
                 .read_attached_tag_names(context, chunk.to_vec())
@@ -864,10 +934,10 @@ impl ProfileService {
 
         let mut tags_by_profile = HashMap::new();
         for profile in profiles {
-            let locale_chain = Self::locale_candidates(
+            let locale_chain = ProfileService::locale_candidates(
                 requested_locale,
                 profile.preferred_locale.as_deref(),
-                tenant_default_locale,
+                default_locale,
             )?;
             if locale_chain.is_empty() {
                 return Err(ProfileError::InvalidLocale(
@@ -893,18 +963,20 @@ impl ProfileService {
         Ok(tags_by_profile)
     }
 
-    pub(crate) async fn sync_profile_tags_in_tx(
+    async fn sync_profile_tags_in_tx(
         &self,
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
         user_id: Uuid,
         locale: &str,
         tag_names: &[String],
     ) -> ProfileResult<()> {
         let normalized_tags = normalize_tag_names(tag_names);
-        entities::profile_tag::Entity::delete_many()
-            .filter(entities::profile_tag::Column::ProfileUserId.eq(user_id))
-            .exec(txn)
+        self.scope
+            .delete_links_on::<entities::profile_tag::Entity>(
+                txn,
+                entities::profile_tag::Column::ProfileUserId,
+                user_id,
+            )
             .await?;
 
         if normalized_tags.is_empty() {
@@ -914,7 +986,7 @@ impl ProfileService {
         let term_ids = self
             .taxonomy()?
             .write_port()
-            .ensure_profile_tags_in_tx(txn, tenant_id, locale, &normalized_tags)
+            .ensure_profile_tags_in_tx(txn, self.scope, locale, &normalized_tags)
             .await
             .map_err(ProfileError::from_taxonomy_port)?;
         let mut unique = HashSet::new();
@@ -928,17 +1000,17 @@ impl ProfileService {
         }
 
         let now = Utc::now();
-        for (index, term_id) in term_ids.into_iter().enumerate() {
-            entities::profile_tag::ActiveModel {
-                profile_user_id: Set(user_id),
-                term_id: Set(term_id),
-                tenant_id: Set(tenant_id),
-                // Preserve caller-provided tag order in read paths that sort by created_at.
-                created_at: Set((now + chrono::Duration::microseconds(index as i64)).into()),
+        let links = term_ids.into_iter().enumerate().map(|(index, term_id)| {
+            entities::profile_tag::Model {
+                profile_user_id: user_id,
+                term_id,
+                // The reader sorts by creation time, preserving first occurrence order.
+                created_at: (now + chrono::Duration::microseconds(index as i64)).into(),
             }
-            .insert(txn)
+        });
+        self.scope
+            .insert_on::<entities::profile_tag::Entity>(txn, links)
             .await?;
-        }
 
         Ok(())
     }
@@ -947,9 +1019,9 @@ impl ProfileService {
         &self,
         profiles: &[entities::profile::Model],
         requested_locale: Option<&str>,
-        tenant_default_locale: Option<&str>,
+        default_locale: Option<&str>,
     ) -> ProfileResult<HashMap<(Uuid, String), entities::profile_translation::Model>> {
-        let locales = collect_batch_locales(profiles, requested_locale, tenant_default_locale)?;
+        let locales = collect_batch_locales(profiles, requested_locale, default_locale)?;
         if locales.is_empty() {
             return Ok(HashMap::new());
         }
@@ -958,10 +1030,12 @@ impl ProfileService {
             .iter()
             .map(|profile| profile.user_id)
             .collect::<Vec<_>>();
-        let translations = entities::profile_translation::Entity::find()
+        let translations = self
+            .scope
+            .children::<entities::profile::Entity, entities::profile_translation::Entity>()
             .filter(entities::profile_translation::Column::ProfileUserId.is_in(profile_user_ids))
             .filter(entities::profile_translation::Column::Locale.is_in(locales))
-            .all(&self.db)
+            .all(self.db)
             .await?;
 
         Ok(translations
@@ -973,18 +1047,6 @@ impl ProfileService {
                 )
             })
             .collect())
-    }
-
-    async fn get_existing_profile_model(
-        &self,
-        tenant_id: Uuid,
-        user_id: Uuid,
-    ) -> ProfileResult<entities::profile::Model> {
-        entities::profile::Entity::find_by_id(user_id)
-            .filter(entities::profile::Column::TenantId.eq(tenant_id))
-            .one(&self.db)
-            .await?
-            .ok_or(ProfileError::ProfileNotFound(user_id))
     }
 }
 
@@ -1001,13 +1063,12 @@ pub struct ProfileBackfillResult {
 }
 
 fn unique_user_ids(user_ids: &[Uuid]) -> Vec<Uuid> {
-    let mut unique = Vec::with_capacity(user_ids.len());
-    for user_id in user_ids {
-        if !unique.contains(user_id) {
-            unique.push(*user_id);
-        }
-    }
-    unique
+    let mut seen = HashSet::with_capacity(user_ids.len());
+    user_ids
+        .iter()
+        .copied()
+        .filter(|id| seen.insert(*id))
+        .collect()
 }
 
 fn resolve_backfill_display_name(
@@ -1119,12 +1180,12 @@ fn short_user_suffix(user_id: Uuid) -> String {
     user_id.simple().to_string()[..8].to_string()
 }
 
-fn resolve_profile_translation_locale(
+pub(crate) fn resolve_profile_translation_locale(
     profile: &entities::profile::Model,
-    tenant_default_locale: Option<&str>,
+    default_locale: Option<&str>,
 ) -> ProfileResult<String> {
     ProfileService::normalize_locale(profile.preferred_locale.as_deref())?
-        .or(ProfileService::normalize_locale(tenant_default_locale)?)
+        .or(ProfileService::normalize_locale(default_locale)?)
         .ok_or_else(|| {
             ProfileError::InvalidLocale("effective profile locale is required".to_string())
         })
@@ -1133,13 +1194,13 @@ fn resolve_profile_translation_locale(
 fn collect_batch_locales(
     profiles: &[entities::profile::Model],
     requested_locale: Option<&str>,
-    tenant_default_locale: Option<&str>,
+    default_locale: Option<&str>,
 ) -> ProfileResult<Vec<String>> {
     let mut locales = Vec::new();
 
     for locale in [
         ProfileService::normalize_locale(requested_locale)?,
-        ProfileService::normalize_locale(tenant_default_locale)?,
+        ProfileService::normalize_locale(default_locale)?,
     ]
     .into_iter()
     .flatten()
@@ -1164,12 +1225,12 @@ fn select_translation(
     translations: &HashMap<(Uuid, String), entities::profile_translation::Model>,
     profile: &entities::profile::Model,
     requested_locale: Option<&str>,
-    tenant_default_locale: Option<&str>,
+    default_locale: Option<&str>,
 ) -> ProfileResult<Option<entities::profile_translation::Model>> {
     for locale in ProfileService::locale_candidates(
         requested_locale,
         profile.preferred_locale.as_deref(),
-        tenant_default_locale,
+        default_locale,
     )? {
         if let Some(translation) = translations.get(&(profile.user_id, locale)) {
             return Ok(Some(translation.clone()));
@@ -1187,7 +1248,6 @@ fn map_profile(
     let translation = translation.ok_or(ProfileError::LocalizedCopyNotFound(profile.user_id))?;
 
     Ok(ProfileRecord {
-        tenant_id: profile.tenant_id,
         user_id: profile.user_id,
         handle: profile.handle,
         display_name: translation.display_name,

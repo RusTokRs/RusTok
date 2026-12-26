@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 /// Require shared write semantics for transactional email delivery calls.
 pub fn require_email_delivery_policy(context: &PortContext) -> Result<(), PortError> {
-    if context.tenant_id.trim().is_empty() {
+    if !context.has_binding() {
         return Err(PortError::validation(
             "email.tenant_id_empty",
             "email delivery port calls require a non-empty tenant id",

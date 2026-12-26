@@ -21,6 +21,13 @@ use crate::service::SocialGraphService;
 pub const MAX_SOCIAL_GRAPH_RECEIPT_CLEANUP_BATCH: u32 = 1_000;
 pub const MAX_SOCIAL_GRAPH_RELATION_EVENT_REPLAY_BATCH: u32 = 1_000;
 
+impl relation::Model {
+    /// Validate the returned relation against the original operation binding.
+    pub fn belongs_to(&self, scope: rustok_api::StorageScope) -> bool {
+        scope.matches(self.tenant_id)
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SetSocialRelationCommand {
     pub source_user_id: Uuid,

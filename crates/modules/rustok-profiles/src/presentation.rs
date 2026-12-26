@@ -1,3 +1,4 @@
+use rustok_api::StorageScope;
 use std::collections::HashMap;
 
 use crate::ProfileTaxonomyRuntime;
@@ -8,7 +9,7 @@ use crate::api::{
 use async_trait::async_trait;
 use rustok_api::PortError;
 use rustok_social_graph_ports::SocialGraphPrivacyRuntime;
-use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter};
+use sea_orm::{ColumnTrait, DatabaseConnection, QueryFilter};
 use uuid::Uuid;
 
 use crate::{
@@ -61,28 +62,23 @@ impl ProfilePresentationService {
 
     pub async fn find_profile_summary(
         &self,
-        tenant_id: Uuid,
+        scope: StorageScope,
         user_id: Uuid,
         requested_locale: Option<&str>,
-        tenant_default_locale: Option<&str>,
+        default_locale: Option<&str>,
     ) -> ProfileResult<Option<ProfileSummary>> {
         let mut summaries = self
-            .find_profile_summaries(
-                tenant_id,
-                &[user_id],
-                requested_locale,
-                tenant_default_locale,
-            )
+            .find_profile_summaries(scope, &[user_id], requested_locale, default_locale)
             .await?;
         Ok(summaries.remove(&user_id))
     }
 
     pub async fn find_profile_summaries(
         &self,
-        tenant_id: Uuid,
+        scope: StorageScope,
         user_ids: &[Uuid],
         requested_locale: Option<&str>,
-        tenant_default_locale: Option<&str>,
+        default_locale: Option<&str>,
     ) -> ProfileResult<HashMap<Uuid, ProfileSummary>> {
         if user_ids.is_empty() {
             return Ok(HashMap::new());
@@ -90,7 +86,7 @@ impl ProfilePresentationService {
 
         let decisions = self
             .privacy_service()
-            .evaluate_access_batch(tenant_id, user_ids, self.audience)
+            .evaluate_access_batch(scope, user_ids, self.audience)
             .await
             .map_err(map_privacy_error)?;
         let visible_user_ids = user_ids
@@ -102,66 +98,48 @@ impl ProfilePresentationService {
             return Ok(HashMap::new());
         }
 
-        ProfileService::new(self.db.clone())
-            .with_taxonomy_runtime(self.taxonomy.clone())
-            .find_profile_summaries_map(
-                tenant_id,
-                &visible_user_ids,
-                requested_locale,
-                tenant_default_locale,
-            )
+        crate::services::ProfileStore::new(&self.db, self.taxonomy.as_ref(), scope)
+            .find_profile_summaries_map(&visible_user_ids, requested_locale, default_locale)
             .await
     }
 
     pub async fn get_profile_by_handle(
         &self,
-        tenant_id: Uuid,
+        scope: StorageScope,
         handle: &str,
         requested_locale: Option<&str>,
-        tenant_default_locale: Option<&str>,
+        default_locale: Option<&str>,
     ) -> ProfileResult<ProfileRecord> {
         let normalized_handle = ProfileService::normalize_handle(handle)?;
-        let profile = entities::profile::Entity::find()
-            .filter(entities::profile::Column::TenantId.eq(tenant_id))
+        let profile = scope
+            .rows::<entities::profile::Entity>()
             .filter(entities::profile::Column::Handle.eq(normalized_handle.clone()))
             .one(&self.db)
             .await?
             .ok_or_else(|| ProfileError::ProfileByHandleNotFound(normalized_handle.clone()))?;
         let decision = self
             .privacy_service()
-            .evaluate_access(tenant_id, profile.user_id, self.audience)
+            .evaluate_access(scope, profile.user_id, self.audience)
             .await
             .map_err(map_privacy_error)?;
         if decision != ProfilePrivacyDecision::Allow {
             return Err(ProfileError::ProfileByHandleNotFound(normalized_handle));
         }
 
-        ProfileService::new(self.db.clone())
-            .with_taxonomy_runtime(self.taxonomy.clone())
-            .get_profile(
-                tenant_id,
-                profile.user_id,
-                requested_locale,
-                tenant_default_locale,
-            )
+        crate::services::ProfileStore::new(&self.db, self.taxonomy.as_ref(), scope)
+            .get_profile(profile.user_id, requested_locale, default_locale)
             .await
     }
 
     pub async fn find_profile_records_by_handles(
         &self,
-        tenant_id: Uuid,
+        scope: StorageScope,
         handles: &[String],
         requested_locale: Option<&str>,
-        tenant_default_locale: Option<&str>,
+        default_locale: Option<&str>,
     ) -> ProfileResult<HashMap<String, ProfileRecord>> {
-        let records = ProfileService::new(self.db.clone())
-            .with_taxonomy_runtime(self.taxonomy.clone())
-            .find_profile_records_by_handles(
-                tenant_id,
-                handles,
-                requested_locale,
-                tenant_default_locale,
-            )
+        let records = crate::services::ProfileStore::new(&self.db, self.taxonomy.as_ref(), scope)
+            .find_profile_records_by_handles(handles, requested_locale, default_locale)
             .await?;
         if records.is_empty() {
             return Ok(HashMap::new());
@@ -170,7 +148,7 @@ impl ProfilePresentationService {
         let user_ids = records.values().map(|r| r.user_id).collect::<Vec<_>>();
         let decisions = self
             .privacy_service()
-            .evaluate_access_batch(tenant_id, &user_ids, self.audience)
+            .evaluate_access_batch(scope, &user_ids, self.audience)
             .await
             .map_err(map_privacy_error)?;
 
@@ -185,68 +163,68 @@ impl ProfilePresentationService {
 impl ProfilesReader for ProfilePresentationService {
     async fn find_profile_summary(
         &self,
-        tenant_id: Uuid,
+        scope: StorageScope,
         user_id: Uuid,
         requested_locale: Option<&str>,
-        tenant_default_locale: Option<&str>,
+        default_locale: Option<&str>,
     ) -> ProfileResult<Option<ProfileSummary>> {
         ProfilePresentationService::find_profile_summary(
             self,
-            tenant_id,
+            scope,
             user_id,
             requested_locale,
-            tenant_default_locale,
+            default_locale,
         )
         .await
     }
 
     async fn find_profile_summaries(
         &self,
-        tenant_id: Uuid,
+        scope: StorageScope,
         user_ids: &[Uuid],
         requested_locale: Option<&str>,
-        tenant_default_locale: Option<&str>,
+        default_locale: Option<&str>,
     ) -> ProfileResult<HashMap<Uuid, ProfileSummary>> {
         ProfilePresentationService::find_profile_summaries(
             self,
-            tenant_id,
+            scope,
             user_ids,
             requested_locale,
-            tenant_default_locale,
+            default_locale,
         )
         .await
     }
 
     async fn find_profile_records_by_handles(
         &self,
-        tenant_id: Uuid,
+        scope: StorageScope,
         handles: &[String],
         requested_locale: Option<&str>,
-        tenant_default_locale: Option<&str>,
+        default_locale: Option<&str>,
     ) -> ProfileResult<HashMap<String, ProfileRecord>> {
         ProfilePresentationService::find_profile_records_by_handles(
             self,
-            tenant_id,
+            scope,
             handles,
             requested_locale,
-            tenant_default_locale,
+            default_locale,
         )
         .await
     }
 
     async fn get_profile_by_handle(
         &self,
-        tenant_id: Uuid,
+        scope: StorageScope,
         handle: &str,
         requested_locale: Option<&str>,
-        tenant_default_locale: Option<&str>,
+        default_locale: Option<&str>,
     ) -> ProfileResult<ProfileRecord> {
         ProfilePresentationService::get_profile_by_handle(
             self,
-            tenant_id,
+            scope,
             handle,
             requested_locale,
-            tenant_default_locale,
+            default_locale,
         )
         .await
     }
@@ -265,17 +243,17 @@ fn map_privacy_error(error: PortError) -> ProfileError {
 impl ProfileSummaryReader for ProfilePresentationService {
     async fn find_profile_summaries(
         &self,
-        tenant_id: Uuid,
+        scope: StorageScope,
         user_ids: &[Uuid],
         requested_locale: Option<&str>,
-        tenant_default_locale: Option<&str>,
+        default_locale: Option<&str>,
         audience: ProfileSummaryAudience,
     ) -> Result<HashMap<Uuid, ApiProfileSummary>, ProfileSummaryReadError> {
         let reader = Self::for_audience(self.db.clone(), audience)
             .with_social_graph_runtime(self.social_graph.clone())
             .with_taxonomy_runtime(self.taxonomy.clone());
         reader
-            .find_profile_summaries(tenant_id, user_ids, requested_locale, tenant_default_locale)
+            .find_profile_summaries(scope, user_ids, requested_locale, default_locale)
             .await
             .map(|summaries| {
                 summaries
@@ -285,7 +263,7 @@ impl ProfileSummaryReader for ProfilePresentationService {
             })
             .map_err(|error| {
                 tracing::warn!(
-                    tenant_id = %tenant_id,
+                    scope = ?scope,
                     requested_count = user_ids.len(),
                     error = %error,
                     "Profile summary presentation provider is unavailable"

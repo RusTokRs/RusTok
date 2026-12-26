@@ -1,7 +1,7 @@
 use std::{sync::Arc, time::Duration};
 
 use async_graphql::{ComplexObject, Context, Enum, InputObject, MaybeUndefined, SimpleObject};
-use rustok_api::{ChannelContext, Patch, PortActor, PortContext, RequestContext};
+use rustok_api::{ChannelContext, Patch, PortActor, RequestContext, StorageScope};
 use rustok_core::ModuleRuntimeExtensions;
 use rustok_media_ports::{MediaPublicImageProvider, MediaPublicImageReadPort};
 use uuid::Uuid;
@@ -79,7 +79,8 @@ impl From<ProfileImagePresentation> for GqlProfileImage {
 #[derive(SimpleObject, Debug, Clone)]
 #[graphql(complex)]
 pub struct GqlProfile {
-    pub tenant_id: Uuid,
+    #[graphql(skip)]
+    scope: StorageScope,
     pub user_id: Uuid,
     pub handle: String,
     pub display_name: String,
@@ -94,10 +95,16 @@ pub struct GqlProfile {
 
 #[ComplexObject]
 impl GqlProfile {
+    /// Compatibility receipt for clients that fence saves across account changes.
+    #[graphql(name = "tenantId")]
+    async fn binding_receipt(&self) -> Uuid {
+        self.scope.for_adapter()
+    }
+
     async fn avatar_image(&self, ctx: &Context<'_>) -> Option<GqlProfileImage> {
         resolve_public_profile_image(
             ctx,
-            self.tenant_id,
+            self.scope,
             self.user_id,
             self.avatar_media_id,
             Some(self.display_name.clone()),
@@ -109,7 +116,7 @@ impl GqlProfile {
     async fn banner_image(&self, ctx: &Context<'_>) -> Option<GqlProfileImage> {
         resolve_public_profile_image(
             ctx,
-            self.tenant_id,
+            self.scope,
             self.user_id,
             self.banner_media_id,
             Some(self.display_name.clone()),
@@ -119,10 +126,10 @@ impl GqlProfile {
     }
 }
 
-impl From<ProfileRecord> for GqlProfile {
-    fn from(value: ProfileRecord) -> Self {
+impl GqlProfile {
+    pub(super) fn bound(value: ProfileRecord, scope: StorageScope) -> Self {
         Self {
-            tenant_id: value.tenant_id,
+            scope,
             user_id: value.user_id,
             handle: value.handle,
             display_name: value.display_name,
@@ -148,7 +155,7 @@ fn public_image_provider(ctx: &Context<'_>) -> Option<Arc<dyn MediaPublicImageRe
 
 async fn resolve_public_profile_image(
     ctx: &Context<'_>,
-    tenant_id: Uuid,
+    scope: StorageScope,
     profile_user_id: Uuid,
     media_id: Option<Uuid>,
     alt: Option<String>,
@@ -160,17 +167,17 @@ async fn resolve_public_profile_image(
     let locale = request
         .map(|request| request.locale.as_str())
         .unwrap_or("und");
-    let mut port_context = PortContext::new(
-        tenant_id.to_string(),
-        PortActor::service("profiles-graphql-presentation"),
-        locale,
-        format!(
-            "profiles-graphql-{}-image-{}",
-            slot.as_str(),
-            Uuid::new_v4()
-        ),
-    )
-    .with_deadline(PROFILE_MEDIA_PRESENTATION_DEADLINE);
+    let mut port_context = scope
+        .port_context(
+            PortActor::service("profiles-graphql-presentation"),
+            locale,
+            format!(
+                "profiles-graphql-{}-image-{}",
+                slot.as_str(),
+                Uuid::new_v4()
+            ),
+        )
+        .with_deadline(PROFILE_MEDIA_PRESENTATION_DEADLINE);
     if let Some(channel) = ctx.data_opt::<ChannelContext>() {
         port_context = port_context.with_channel(channel.slug.clone());
     }
@@ -181,10 +188,10 @@ async fn resolve_public_profile_image(
     {
         Ok(public_asset) => {
             if let Err(error) =
-                validate_profile_media_asset(tenant_id, profile_user_id, slot, &public_asset.asset)
+                validate_profile_media_asset(scope, profile_user_id, slot, &public_asset.asset)
             {
                 tracing::warn!(
-                    tenant_id = %tenant_id,
+                    scope = ?scope,
                     profile_user_id = %profile_user_id,
                     profile_media_slot = slot.as_str(),
                     media_id = %media_id,
@@ -200,7 +207,7 @@ async fn resolve_public_profile_image(
         }
         Err(error) => {
             tracing::warn!(
-                tenant_id = %tenant_id,
+                scope = ?scope,
                 profile_user_id = %profile_user_id,
                 profile_media_slot = slot.as_str(),
                 media_id = %media_id,
@@ -303,7 +310,7 @@ mod profile_media_patch_tests {
 mod profile_media_presentation_tests {
     use super::*;
     use async_graphql::{EmptyMutation, EmptySubscription, Object, Schema};
-    use rustok_api::PortError;
+    use rustok_api::{PortContext, PortError};
     use rustok_media_ports::{MediaImageDescriptor, MediaItem, MediaPublicImageAsset};
 
     struct ProfileQuery(GqlProfile);
@@ -360,7 +367,7 @@ mod profile_media_presentation_tests {
     #[tokio::test]
     async fn profile_media_uses_host_provider_and_keeps_the_profile_when_absent() {
         let profile = GqlProfile {
-            tenant_id: Uuid::new_v4(),
+            scope: StorageScope::try_from(Uuid::new_v4()).unwrap(),
             user_id: Uuid::new_v4(),
             handle: "example".into(),
             display_name: "Example".into(),
@@ -389,7 +396,7 @@ mod profile_media_presentation_tests {
 
         let mut extensions = ModuleRuntimeExtensions::default();
         extensions.insert(MediaPublicImageProvider::new(Arc::new(PublishedImages {
-            tenant: profile.tenant_id,
+            tenant: profile.scope.for_adapter(),
             owner: profile.user_id,
             avatar: profile.avatar_media_id.unwrap(),
             banner: profile.banner_media_id.unwrap(),

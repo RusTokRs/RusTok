@@ -12,7 +12,7 @@ async fn stale_edit_preserves_owner_localized_rows_and_durable_events() {
     let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
     let post_id = service
         .create_post(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             admin.clone(),
             CreatePostInput {
                 command_id: uuid::Uuid::new_v4(),
@@ -35,12 +35,17 @@ async fn stale_edit_preserves_owner_localized_rows_and_durable_events() {
         .await
         .unwrap();
     let original = service
-        .get_post(tenant_id, admin.clone(), post_id, "en")
+        .get_post(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            admin.clone(),
+            post_id,
+            "en",
+        )
         .await
         .unwrap();
     service
         .update_post(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             post_id,
             admin.clone(),
             uuid::Uuid::new_v4(),
@@ -56,7 +61,7 @@ async fn stale_edit_preserves_owner_localized_rows_and_durable_events() {
     let before = post_edit_persisted_state(&db, post_id).await;
     let result = service
         .update_post(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             post_id,
             admin.clone(),
             uuid::Uuid::new_v4(),
@@ -73,7 +78,12 @@ async fn stale_edit_preserves_owner_localized_rows_and_durable_events() {
     assert!(matches!(result, Err(BlogError::EditRejected(ref public)) if public.status == 409));
     assert_eq!(post_edit_persisted_state(&db, post_id).await, before);
     let saved = service
-        .get_post(tenant_id, admin, post_id, "en")
+        .get_post(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            admin,
+            post_id,
+            "en",
+        )
         .await
         .unwrap();
     assert_eq!(saved.title, "First writer");
@@ -93,7 +103,7 @@ async fn persisted_patches_and_new_locale_validation_preserve_write_provenance()
     let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
     let post_id = service
         .create_post(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             admin.clone(),
             CreatePostInput {
                 command_id: uuid::Uuid::new_v4(),
@@ -116,12 +126,17 @@ async fn persisted_patches_and_new_locale_validation_preserve_write_provenance()
         .await
         .unwrap();
     let original = service
-        .get_post(tenant_id, admin.clone(), post_id, "en")
+        .get_post(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            admin.clone(),
+            post_id,
+            "en",
+        )
         .await
         .unwrap();
     service
         .update_post(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             post_id,
             admin.clone(),
             uuid::Uuid::new_v4(),
@@ -137,7 +152,12 @@ async fn persisted_patches_and_new_locale_validation_preserve_write_provenance()
         .await
         .unwrap();
     let set = service
-        .get_post(tenant_id, admin.clone(), post_id, "en")
+        .get_post(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            admin.clone(),
+            post_id,
+            "en",
+        )
         .await
         .unwrap();
     assert_eq!(set.excerpt.as_deref(), Some("Summary"));
@@ -146,7 +166,7 @@ async fn persisted_patches_and_new_locale_validation_preserve_write_provenance()
     assert_eq!(set.featured_image_url.as_deref(), Some("/cover.png"));
     service
         .update_post(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             post_id,
             admin.clone(),
             uuid::Uuid::new_v4(),
@@ -158,7 +178,12 @@ async fn persisted_patches_and_new_locale_validation_preserve_write_provenance()
         .await
         .unwrap();
     let kept = service
-        .get_post(tenant_id, admin.clone(), post_id, "fr")
+        .get_post(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            admin.clone(),
+            post_id,
+            "fr",
+        )
         .await
         .unwrap();
     assert_eq!(kept.effective_locale, "en");
@@ -171,7 +196,7 @@ async fn persisted_patches_and_new_locale_validation_preserve_write_provenance()
     let before = post_edit_persisted_state(&db, post_id).await;
     let rejected = service
         .update_post(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             post_id,
             admin.clone(),
             uuid::Uuid::new_v4(),
@@ -187,7 +212,7 @@ async fn persisted_patches_and_new_locale_validation_preserve_write_provenance()
 
     service
         .update_post(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             post_id,
             admin.clone(),
             uuid::Uuid::new_v4(),
@@ -203,7 +228,12 @@ async fn persisted_patches_and_new_locale_validation_preserve_write_provenance()
         .await
         .unwrap();
     let cleared = service
-        .get_post(tenant_id, admin, post_id, "en")
+        .get_post(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            admin,
+            post_id,
+            "en",
+        )
         .await
         .unwrap();
     assert_eq!(cleared.excerpt, None);
@@ -227,7 +257,7 @@ async fn deleting_post_purges_routes_before_target_and_rejects_cross_tenant_targ
 
     let post_id = service
         .create_post(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             admin.clone(),
             CreatePostInput {
                 command_id: Uuid::new_v4(),
@@ -251,7 +281,7 @@ async fn deleting_post_purges_routes_before_target_and_rejects_cross_tenant_targ
         .unwrap();
     let foreign_post_id = service
         .create_post(
-            foreign_tenant_id,
+            rustok_api::StorageScope::try_from(foreign_tenant_id).unwrap(),
             admin.clone(),
             CreatePostInput {
                 command_id: Uuid::new_v4(),
@@ -278,7 +308,7 @@ async fn deleting_post_purges_routes_before_target_and_rejects_cross_tenant_targ
     let cross_tenant_target = route_owner
         .redirect_source_route_in_tx(
             &txn,
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             admin.user_id,
             "/modules/blog?slug=foreign-alias",
             BLOG_POST_TARGET_TYPE,
@@ -296,7 +326,7 @@ async fn deleting_post_purges_routes_before_target_and_rejects_cross_tenant_targ
     route_owner
         .redirect_retired_slug_in_tx(
             &txn,
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             admin.user_id,
             post_id,
             "retired-draft",
@@ -307,7 +337,11 @@ async fn deleting_post_purges_routes_before_target_and_rejects_cross_tenant_targ
     txn.commit().await.unwrap();
 
     let route_rows = crate::entities::blog_post_route::Entity::find()
-        .filter(crate::entities::blog_post_route::Column::TenantId.eq(tenant_id))
+        .filter(
+            rustok_api::StorageScope::try_from(tenant_id)
+                .unwrap()
+                .predicate::<crate::entities::blog_post_route::Entity>(),
+        )
         .filter(crate::entities::blog_post_route::Column::TargetId.eq(post_id))
         .all(&db)
         .await
@@ -315,12 +349,20 @@ async fn deleting_post_purges_routes_before_target_and_rejects_cross_tenant_targ
     assert_eq!(route_rows.len(), 1);
 
     service
-        .delete_post(tenant_id, post_id, admin.clone())
+        .delete_post(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            post_id,
+            admin.clone(),
+        )
         .await
         .unwrap();
 
     let remaining_routes = crate::entities::blog_post_route::Entity::find()
-        .filter(crate::entities::blog_post_route::Column::TenantId.eq(tenant_id))
+        .filter(
+            rustok_api::StorageScope::try_from(tenant_id)
+                .unwrap()
+                .predicate::<crate::entities::blog_post_route::Entity>(),
+        )
         .filter(crate::entities::blog_post_route::Column::TargetId.eq(post_id))
         .all(&db)
         .await
@@ -350,7 +392,7 @@ async fn customer_cannot_create_or_read_draft_posts() {
 
     let denied_create = post_service
         .create_post(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             customer.clone(),
             CreatePostInput {
                 command_id: uuid::Uuid::new_v4(),
@@ -376,7 +418,7 @@ async fn customer_cannot_create_or_read_draft_posts() {
 
     let post_id = post_service
         .create_post(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             admin.clone(),
             CreatePostInput {
                 command_id: uuid::Uuid::new_v4(),
@@ -400,14 +442,19 @@ async fn customer_cannot_create_or_read_draft_posts() {
         .expect("admin draft should be created");
 
     let denied_read = post_service
-        .get_post(tenant_id, customer.clone(), post_id, "en")
+        .get_post(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            customer.clone(),
+            post_id,
+            "en",
+        )
         .await
         .expect_err("customer should not read drafts");
     assert!(matches!(denied_read, BlogError::Forbidden(_)));
 
     let listed = post_service
         .list_posts(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             customer,
             PostListQuery {
                 per_page: Some(10),

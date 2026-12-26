@@ -1,3 +1,6 @@
+#[path = "support/runtime.rs"]
+mod runtime;
+
 use std::any::Any;
 use std::sync::Arc;
 
@@ -6,7 +9,6 @@ use rustok_api::TenantContext;
 use rustok_core::events::TransactionalEventBus;
 use rustok_core::{Error, EventEnvelope, EventTransport, ReliabilityLevel};
 use rustok_seo::entities::{seo_event_delivery, seo_sitemap_file};
-use rustok_seo::{SeoApplicationServices, SeoTargetRegistry};
 use sea_orm::{
     ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbBackend, EntityTrait,
     PaginatorTrait, Statement,
@@ -38,20 +40,12 @@ async fn sitemap_generation_rolls_back_when_transactional_event_fails() {
     let db = test_db().await;
     create_tables(&db).await;
 
+    rustok_test_host::create_module_settings_schema(&db)
+        .await
+        .expect("create settings schema");
     let tenant_id = Uuid::new_v4();
     insert_seo_settings(&db, tenant_id).await;
-    let extensions = rustok_test_host::registry()
-        .build_runtime_extensions()
-        .unwrap();
-    let job_factory = extensions
-        .get::<rustok_api::JobContextFactory<DatabaseConnection>>()
-        .unwrap();
-    let service = SeoApplicationServices::new(
-        db.clone(),
-        TransactionalEventBus::new(Arc::new(FailingTransport)),
-        Arc::new(SeoTargetRegistry::default()),
-    )
-    .with_job_context_port((job_factory.0)(db.clone()));
+    let service = runtime::services(&db, TransactionalEventBus::new(Arc::new(FailingTransport)));
 
     service
         .sitemaps()
@@ -105,26 +99,6 @@ async fn test_db() -> DatabaseConnection {
 
 async fn create_tables(db: &DatabaseConnection) {
     for sql in [
-        "CREATE TABLE tenants (
-            id TEXT PRIMARY KEY,
-            slug TEXT NOT NULL,
-            name TEXT NOT NULL,
-            default_locale TEXT NOT NULL,
-            domain TEXT NULL,
-            settings TEXT NOT NULL DEFAULT '{}',
-            is_active INTEGER NOT NULL DEFAULT 1,
-            created_at TEXT NOT NULL,
-            updated_at TEXT NOT NULL
-        )",
-        "CREATE TABLE tenant_modules (
-            allowed BOOLEAN NOT NULL DEFAULT TRUE, id TEXT PRIMARY KEY,
-            tenant_id TEXT NOT NULL,
-            module_slug TEXT NOT NULL,
-            enabled INTEGER NOT NULL,
-            settings TEXT NOT NULL,
-            created_at TEXT NOT NULL,
-            updated_at TEXT NOT NULL
-        )",
         "CREATE TABLE seo_sitemap_jobs (
             id TEXT PRIMARY KEY,
             tenant_id TEXT NOT NULL,

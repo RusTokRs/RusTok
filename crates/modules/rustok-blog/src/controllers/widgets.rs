@@ -1,5 +1,5 @@
 use axum::{Json, extract::State, http::StatusCode};
-use rustok_api::{AuthContext, Permission, RequestContext, TenantContext};
+use rustok_api::{AuthContext, Permission, RequestContext};
 use rustok_web::HttpResult;
 
 use super::authorization::{ensure_blog_permission, security_context};
@@ -10,11 +10,11 @@ use crate::{
 
 async fn authorize(
     runtime: &BlogHttpRuntime,
-    tenant: &TenantContext,
+    binding: &rustok_api::bound_table::RequestStorage,
     auth: &AuthContext,
 ) -> HttpResult<()> {
     ensure_blog_permission(
-        tenant,
+        binding,
         auth,
         &[Permission::BLOG_POSTS_READ],
         "Permission denied: blog_posts:read required",
@@ -25,17 +25,17 @@ async fn authorize(
             "Authentication required",
         ));
     }
-    ensure_blog_module_enabled(runtime, tenant.id).await
+    ensure_blog_module_enabled(runtime, binding.scope).await
 }
 
 #[utoipa::path(get, path = "/api/blog/widgets/catalog", tag = "blog",
     responses((status = 200, description = "Blog widget schemas", body = BlogWidgetCatalog)))]
 pub async fn catalog(
     State(runtime): State<BlogHttpRuntime>,
-    tenant: TenantContext,
+    binding: rustok_api::bound_table::RequestStorage,
     auth: AuthContext,
 ) -> HttpResult<Json<BlogWidgetCatalog>> {
-    authorize(&runtime, &tenant, &auth).await?;
+    authorize(&runtime, &binding, &auth).await?;
     Ok(Json(BlogWidgetService::catalog()))
 }
 
@@ -43,11 +43,11 @@ pub async fn catalog(
     responses((status = 200, description = "Valid normalized props", body = BlogWidgetValidation), (status = 422, description = "Invalid props", body = BlogWidgetValidation)))]
 pub async fn validate(
     State(runtime): State<BlogHttpRuntime>,
-    tenant: TenantContext,
+    binding: rustok_api::bound_table::RequestStorage,
     auth: AuthContext,
     Json(input): Json<BlogWidgetInput>,
 ) -> HttpResult<(StatusCode, Json<BlogWidgetValidation>)> {
-    authorize(&runtime, &tenant, &auth).await?;
+    authorize(&runtime, &binding, &auth).await?;
     let response = BlogWidgetService::validate(input);
     let status = if response.valid {
         StatusCode::OK
@@ -61,20 +61,20 @@ pub async fn validate(
     responses((status = 200, description = "Owner preview data", body = BlogWidgetPreview), (status = 422, description = "Invalid props", body = BlogWidgetPreview)))]
 pub async fn preview(
     State(runtime): State<BlogHttpRuntime>,
-    tenant: TenantContext,
+    binding: rustok_api::bound_table::RequestStorage,
     auth: AuthContext,
     request: RequestContext,
     Json(input): Json<BlogWidgetInput>,
 ) -> HttpResult<(StatusCode, Json<BlogWidgetPreview>)> {
-    authorize(&runtime, &tenant, &auth).await?;
-    ensure_request_context(tenant.id, auth.user_id, &request)?;
+    authorize(&runtime, &binding, &auth).await?;
+    ensure_request_context(binding.scope.for_adapter(), auth.user_id, &request)?;
     let response = runtime
         .widget_service()
         .preview(
-            tenant.id,
+            binding.scope,
             security_context(&auth),
             &request.locale,
-            Some(&tenant.default_locale),
+            Some(&binding.default_locale),
             request.channel_slug.as_deref(),
             input,
         )
@@ -93,7 +93,7 @@ fn ensure_request_context(
     user: uuid::Uuid,
     request: &RequestContext,
 ) -> HttpResult<()> {
-    if request.tenant_id != tenant || request.user_id != Some(user) {
+    if !request.matches_binding(tenant) || request.user_id != Some(user) {
         return Err(rustok_web::HttpError::forbidden(
             "blog_widget_context_mismatch",
             "Widget preview request context does not match the authenticated principal",

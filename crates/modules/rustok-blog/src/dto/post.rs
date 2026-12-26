@@ -100,7 +100,6 @@ pub struct UpdatePostCommand {
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct PostResponse {
     pub id: Uuid,
-    pub tenant_id: Uuid,
     pub author_id: Uuid,
     pub title: String,
     pub slug: String,

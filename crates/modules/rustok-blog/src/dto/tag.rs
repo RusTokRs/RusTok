@@ -24,7 +24,6 @@ pub struct UpdateTagInput {
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct TagResponse {
     pub id: Uuid,
-    pub tenant_id: Uuid,
     pub locale: String,
     pub effective_locale: String,
     pub name: String,

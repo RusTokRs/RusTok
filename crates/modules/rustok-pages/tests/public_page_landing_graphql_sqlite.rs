@@ -36,7 +36,7 @@ use rustok_channel_ports::{
 };
 use rustok_core::{MigrationSource, Rbac, SecurityContext, UserRole};
 use rustok_outbox::{OutboxTransport, SysEventsMigration, TransactionalEventBus};
-use rustok_page_builder::PageBuilderReviewedPublishRuntime;
+use rustok_page_builder_ports::PageBuilderReviewedPublishRuntime;
 use rustok_pages::PageStatus;
 use rustok_pages::dto::{
     CreatePageInput, ListPagesFilter, PageBodyInput, PageBodyRevisionInput, PageTranslationInput,
@@ -1863,7 +1863,7 @@ async fn enable_pages_module(db: &DatabaseConnection, tenant_id: Uuid) -> TestRe
             VALUES (?, ?, ?, ?, ?, ?, ?)",
         [
             Uuid::new_v4().to_string().into(),
-            tenant_id.to_string().into(),
+            tenant_id.into(),
             "pages".into(),
             true.into(),
             "{}".into(),

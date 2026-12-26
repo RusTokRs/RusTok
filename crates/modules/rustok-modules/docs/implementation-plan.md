@@ -408,6 +408,16 @@ statement, reject ambiguous parents and orphaned rows, and support both stored
 representations. Aggregate claim comparisons also recognize native and text
 claim keys. Override updates constrain the previously read row and enablement
 intent, so a concurrent replacement or toggle cannot silently overwrite it.
+The selected static settings seam also exposes exact grant independently from
+nullable/effective enablement, for Pages builder feature admission. The same
+owner read implementation supplies ordinary and caller-transaction reads;
+absence cannot be inferred from denial. Host ordinary and native transaction
+selection are independent and honor explicit withdrawal. On base `918ce55e27`,
+689 Modules tests passed (67 ignored), including SQLite disabled-intent vs grant
+denial/absence in both read modes. The real `mod-pages` host selection test
+passed. The PostgreSQL missing-row gate regression now also asserts exact grant
+contention; it remains ignored locally for lack of a disposable PostgreSQL URL.
+
 The shared static settings reader, lifecycle policy reader, transaction-bound
 policy consumer, and bounded operator override snapshots now recognize either
 SQLite UUID representation only when it matches the unique key published by

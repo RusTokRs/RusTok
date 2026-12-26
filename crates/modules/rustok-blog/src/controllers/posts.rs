@@ -4,7 +4,7 @@ use axum::{
     http::StatusCode,
 };
 use rustok_api::Permission;
-use rustok_api::{AuthContext, RequestContext, TenantContext};
+use rustok_api::{AuthContext, RequestContext};
 use rustok_telemetry::metrics;
 use rustok_web::{HttpError, HttpResult};
 use std::{collections::HashMap, time::Instant};
@@ -39,19 +39,19 @@ use crate::{ArchivePostInput, CreatePostInput, PostListQuery, PostResponse};
 )]
 pub async fn list_posts(
     State(runtime): State<BlogHttpRuntime>,
-    tenant: TenantContext,
+    binding: rustok_api::bound_table::RequestStorage,
     auth: AuthContext,
     request_context: RequestContext,
     Query(mut query): Query<PostListQuery>,
 ) -> HttpResult<Json<crate::PostListResponse>> {
     tracing::debug!(
-        tenant_id = %tenant.id,
+        storage = ?binding.scope,
         user_id = ?auth.user_id,
         "Handling list_posts HTTP request"
     );
-    ensure_blog_module_enabled(&runtime, tenant.id).await?;
+    ensure_blog_module_enabled(&runtime, binding.scope).await?;
     ensure_blog_permission(
-        &tenant,
+        &binding,
         &auth,
         &[Permission::BLOG_POSTS_LIST],
         "Permission denied: blog_posts:list required",
@@ -64,10 +64,10 @@ pub async fn list_posts(
     let list_started_at = Instant::now();
     let result = service
         .list_posts_with_locale_fallback_on_channel(
-            tenant.id,
+            binding.scope,
             security_context(&auth),
             query,
-            Some(tenant.default_locale.as_str()),
+            Some(binding.default_locale.as_str()),
             request_context.channel_slug.as_deref(),
         )
         .await
@@ -109,14 +109,14 @@ pub async fn list_posts(
 )]
 pub async fn get_post(
     State(runtime): State<BlogHttpRuntime>,
-    tenant: TenantContext,
+    binding: rustok_api::bound_table::RequestStorage,
     auth: AuthContext,
     request_context: RequestContext,
     Path(id): Path<Uuid>,
     Query(params): Query<HashMap<String, String>>,
 ) -> HttpResult<Json<PostResponse>> {
     tracing::debug!(
-        tenant_id = %tenant.id,
+        storage = ?binding.scope,
         post_id = %id,
         "Handling get_post HTTP request"
     );
@@ -126,9 +126,9 @@ pub async fn get_post(
             "Post ID must not be nil",
         ));
     }
-    ensure_blog_module_enabled(&runtime, tenant.id).await?;
+    ensure_blog_module_enabled(&runtime, binding.scope).await?;
     ensure_blog_permission(
-        &tenant,
+        &binding,
         &auth,
         &[Permission::BLOG_POSTS_READ],
         "Permission denied: blog_posts:read required",
@@ -141,11 +141,11 @@ pub async fn get_post(
     let service = runtime.post_service();
     let post = service
         .get_post_with_locale_fallback_on_channel(
-            tenant.id,
+            binding.scope,
             security_context(&auth),
             id,
             locale,
-            Some(tenant.default_locale.as_str()),
+            Some(binding.default_locale.as_str()),
             request_context.channel_slug.as_deref(),
         )
         .await
@@ -169,18 +169,18 @@ pub async fn get_post(
 )]
 pub async fn create_post(
     State(runtime): State<BlogHttpRuntime>,
-    tenant: TenantContext,
+    binding: rustok_api::bound_table::RequestStorage,
     auth: AuthContext,
     Json(input): Json<CreatePostInput>,
 ) -> HttpResult<(StatusCode, Json<Uuid>)> {
     tracing::debug!(
-        tenant_id = %tenant.id,
+        storage = ?binding.scope,
         user_id = ?auth.user_id,
         "Handling create_post HTTP request"
     );
-    ensure_blog_module_enabled(&runtime, tenant.id).await?;
+    ensure_blog_module_enabled(&runtime, binding.scope).await?;
     ensure_blog_permission(
-        &tenant,
+        &binding,
         &auth,
         &[Permission::BLOG_POSTS_CREATE],
         "Permission denied: blog_posts:create required",
@@ -188,7 +188,7 @@ pub async fn create_post(
 
     let service = runtime.post_service();
     let post_id = service
-        .create_post(tenant.id, security_context(&auth), input)
+        .create_post(binding.scope, security_context(&auth), input)
         .await
         .map_err(crate::error::public::to_http_error)?;
     Ok((StatusCode::CREATED, Json(post_id)))
@@ -212,13 +212,13 @@ pub async fn create_post(
 )]
 pub async fn update_post(
     State(runtime): State<BlogHttpRuntime>,
-    tenant: TenantContext,
+    binding: rustok_api::bound_table::RequestStorage,
     auth: AuthContext,
     Path(id): Path<Uuid>,
     Json(command): Json<UpdatePostCommand>,
 ) -> HttpResult<()> {
     tracing::debug!(
-        tenant_id = %tenant.id,
+        storage = ?binding.scope,
         post_id = %id,
         "Handling update_post HTTP request"
     );
@@ -228,9 +228,9 @@ pub async fn update_post(
             "Post ID must not be nil",
         ));
     }
-    ensure_blog_module_enabled(&runtime, tenant.id).await?;
+    ensure_blog_module_enabled(&runtime, binding.scope).await?;
     ensure_blog_permission(
-        &tenant,
+        &binding,
         &auth,
         &[Permission::BLOG_POSTS_UPDATE],
         "Permission denied: blog_posts:update required",
@@ -239,7 +239,7 @@ pub async fn update_post(
     let service = runtime.post_service();
     service
         .update_post(
-            tenant.id,
+            binding.scope,
             id,
             security_context(&auth),
             command.command_id,
@@ -267,12 +267,12 @@ pub async fn update_post(
 )]
 pub async fn delete_post(
     State(runtime): State<BlogHttpRuntime>,
-    tenant: TenantContext,
+    binding: rustok_api::bound_table::RequestStorage,
     auth: AuthContext,
     Path(id): Path<Uuid>,
 ) -> HttpResult<StatusCode> {
     tracing::debug!(
-        tenant_id = %tenant.id,
+        storage = ?binding.scope,
         post_id = %id,
         "Handling delete_post HTTP request"
     );
@@ -282,9 +282,9 @@ pub async fn delete_post(
             "Post ID must not be nil",
         ));
     }
-    ensure_blog_module_enabled(&runtime, tenant.id).await?;
+    ensure_blog_module_enabled(&runtime, binding.scope).await?;
     ensure_blog_permission(
-        &tenant,
+        &binding,
         &auth,
         &[Permission::BLOG_POSTS_DELETE],
         "Permission denied: blog_posts:delete required",
@@ -292,7 +292,7 @@ pub async fn delete_post(
 
     let service = runtime.post_service();
     service
-        .delete_post(tenant.id, id, security_context(&auth))
+        .delete_post(binding.scope, id, security_context(&auth))
         .await
         .map_err(crate::error::public::to_http_error)?;
     Ok(StatusCode::NO_CONTENT)
@@ -315,12 +315,12 @@ pub async fn delete_post(
 )]
 pub async fn publish_post(
     State(runtime): State<BlogHttpRuntime>,
-    tenant: TenantContext,
+    binding: rustok_api::bound_table::RequestStorage,
     auth: AuthContext,
     Path(id): Path<Uuid>,
 ) -> HttpResult<()> {
     tracing::debug!(
-        tenant_id = %tenant.id,
+        storage = ?binding.scope,
         post_id = %id,
         "Handling publish_post HTTP request"
     );
@@ -330,9 +330,9 @@ pub async fn publish_post(
             "Post ID must not be nil",
         ));
     }
-    ensure_blog_module_enabled(&runtime, tenant.id).await?;
+    ensure_blog_module_enabled(&runtime, binding.scope).await?;
     ensure_blog_permission(
-        &tenant,
+        &binding,
         &auth,
         &[Permission::BLOG_POSTS_PUBLISH],
         "Permission denied: blog_posts:publish required",
@@ -340,7 +340,7 @@ pub async fn publish_post(
 
     let service = runtime.post_service();
     service
-        .publish_post(tenant.id, id, security_context(&auth))
+        .publish_post(binding.scope, id, security_context(&auth))
         .await
         .map_err(crate::error::public::to_http_error)?;
     Ok(())
@@ -363,12 +363,12 @@ pub async fn publish_post(
 )]
 pub async fn unpublish_post(
     State(runtime): State<BlogHttpRuntime>,
-    tenant: TenantContext,
+    binding: rustok_api::bound_table::RequestStorage,
     auth: AuthContext,
     Path(id): Path<Uuid>,
 ) -> HttpResult<()> {
     tracing::debug!(
-        tenant_id = %tenant.id,
+        storage = ?binding.scope,
         post_id = %id,
         "Handling unpublish_post HTTP request"
     );
@@ -378,9 +378,9 @@ pub async fn unpublish_post(
             "Post ID must not be nil",
         ));
     }
-    ensure_blog_module_enabled(&runtime, tenant.id).await?;
+    ensure_blog_module_enabled(&runtime, binding.scope).await?;
     ensure_blog_permission(
-        &tenant,
+        &binding,
         &auth,
         &[Permission::BLOG_POSTS_PUBLISH],
         "Permission denied: blog_posts:publish required",
@@ -388,7 +388,7 @@ pub async fn unpublish_post(
 
     let service = runtime.post_service();
     service
-        .unpublish_post(tenant.id, id, security_context(&auth))
+        .unpublish_post(binding.scope, id, security_context(&auth))
         .await
         .map_err(crate::error::public::to_http_error)?;
     Ok(())
@@ -411,13 +411,13 @@ pub async fn unpublish_post(
 )]
 pub async fn archive_post(
     State(runtime): State<BlogHttpRuntime>,
-    tenant: TenantContext,
+    binding: rustok_api::bound_table::RequestStorage,
     auth: AuthContext,
     Path(id): Path<Uuid>,
     Json(input): Json<ArchivePostInput>,
 ) -> HttpResult<()> {
     tracing::debug!(
-        tenant_id = %tenant.id,
+        storage = ?binding.scope,
         post_id = %id,
         "Handling archive_post HTTP request"
     );
@@ -427,9 +427,9 @@ pub async fn archive_post(
             "Post ID must not be nil",
         ));
     }
-    ensure_blog_module_enabled(&runtime, tenant.id).await?;
+    ensure_blog_module_enabled(&runtime, binding.scope).await?;
     ensure_blog_permission(
-        &tenant,
+        &binding,
         &auth,
         &[Permission::BLOG_POSTS_PUBLISH],
         "Permission denied: blog_posts:publish required",
@@ -437,7 +437,7 @@ pub async fn archive_post(
 
     runtime
         .post_service()
-        .archive_post(tenant.id, id, security_context(&auth), input.reason)
+        .archive_post(binding.scope, id, security_context(&auth), input.reason)
         .await
         .map_err(crate::error::public::to_http_error)
 }
@@ -458,12 +458,12 @@ pub async fn archive_post(
 )]
 pub async fn restore_post(
     State(runtime): State<BlogHttpRuntime>,
-    tenant: TenantContext,
+    binding: rustok_api::bound_table::RequestStorage,
     auth: AuthContext,
     Path(id): Path<Uuid>,
 ) -> HttpResult<()> {
     tracing::debug!(
-        tenant_id = %tenant.id,
+        storage = ?binding.scope,
         post_id = %id,
         "Handling restore_post HTTP request"
     );
@@ -473,9 +473,9 @@ pub async fn restore_post(
             "Post ID must not be nil",
         ));
     }
-    ensure_blog_module_enabled(&runtime, tenant.id).await?;
+    ensure_blog_module_enabled(&runtime, binding.scope).await?;
     ensure_blog_permission(
-        &tenant,
+        &binding,
         &auth,
         &[Permission::BLOG_POSTS_PUBLISH],
         "Permission denied: blog_posts:publish required",
@@ -483,7 +483,7 @@ pub async fn restore_post(
 
     runtime
         .post_service()
-        .restore_post(tenant.id, id, security_context(&auth))
+        .restore_post(binding.scope, id, security_context(&auth))
         .await
         .map_err(crate::error::public::to_http_error)
 }
@@ -565,12 +565,12 @@ pub struct PreviewQueryParams {
 )]
 pub async fn pin_post(
     State(runtime): State<BlogHttpRuntime>,
-    tenant: TenantContext,
+    binding: rustok_api::bound_table::RequestStorage,
     auth: AuthContext,
     Path(id): Path<Uuid>,
 ) -> HttpResult<()> {
     tracing::debug!(
-        tenant_id = %tenant.id,
+        storage = ?binding.scope,
         post_id = %id,
         "Handling pin_post HTTP request"
     );
@@ -580,9 +580,9 @@ pub async fn pin_post(
             "Post ID must not be nil",
         ));
     }
-    ensure_blog_module_enabled(&runtime, tenant.id).await?;
+    ensure_blog_module_enabled(&runtime, binding.scope).await?;
     ensure_blog_permission(
-        &tenant,
+        &binding,
         &auth,
         &[Permission::BLOG_POSTS_UPDATE],
         "Permission denied: blog_posts:update required",
@@ -590,7 +590,7 @@ pub async fn pin_post(
 
     let service = runtime.post_service();
     service
-        .pin_post(tenant.id, id, security_context(&auth))
+        .pin_post(binding.scope, id, security_context(&auth))
         .await
         .map_err(crate::error::public::to_http_error)?;
     Ok(())
@@ -613,12 +613,12 @@ pub async fn pin_post(
 )]
 pub async fn unpin_post(
     State(runtime): State<BlogHttpRuntime>,
-    tenant: TenantContext,
+    binding: rustok_api::bound_table::RequestStorage,
     auth: AuthContext,
     Path(id): Path<Uuid>,
 ) -> HttpResult<()> {
     tracing::debug!(
-        tenant_id = %tenant.id,
+        storage = ?binding.scope,
         post_id = %id,
         "Handling unpin_post HTTP request"
     );
@@ -628,9 +628,9 @@ pub async fn unpin_post(
             "Post ID must not be nil",
         ));
     }
-    ensure_blog_module_enabled(&runtime, tenant.id).await?;
+    ensure_blog_module_enabled(&runtime, binding.scope).await?;
     ensure_blog_permission(
-        &tenant,
+        &binding,
         &auth,
         &[Permission::BLOG_POSTS_UPDATE],
         "Permission denied: blog_posts:update required",
@@ -638,7 +638,7 @@ pub async fn unpin_post(
 
     let service = runtime.post_service();
     service
-        .unpin_post(tenant.id, id, security_context(&auth))
+        .unpin_post(binding.scope, id, security_context(&auth))
         .await
         .map_err(crate::error::public::to_http_error)?;
     Ok(())
@@ -658,21 +658,21 @@ pub struct BulkPostsInput {
 
 async fn bulk_transition(
     runtime: &BlogHttpRuntime,
-    tenant: &TenantContext,
+    binding: &rustok_api::bound_table::RequestStorage,
     auth: &AuthContext,
     post_ids: Vec<Uuid>,
     target: BlogPostStatus,
 ) -> HttpResult<Json<BulkOperationResult>> {
-    ensure_blog_module_enabled(runtime, tenant.id).await?;
+    ensure_blog_module_enabled(runtime, binding.scope).await?;
     ensure_blog_permission(
-        tenant,
+        binding,
         auth,
         &[Permission::BLOG_POSTS_PUBLISH],
         "Permission denied: blog_posts:publish required",
     )?;
     let result = runtime
         .post_service()
-        .bulk_transition_posts(tenant.id, &post_ids, target, security_context(auth))
+        .bulk_transition_posts(binding.scope, &post_ids, target, security_context(auth))
         .await
         .map_err(crate::error::public::to_http_error)?;
     Ok(Json(result))
@@ -691,13 +691,13 @@ async fn bulk_transition(
 )]
 pub async fn bulk_publish_posts(
     State(runtime): State<BlogHttpRuntime>,
-    tenant: TenantContext,
+    binding: rustok_api::bound_table::RequestStorage,
     auth: AuthContext,
     Json(input): Json<BulkPostsInput>,
 ) -> HttpResult<Json<BulkOperationResult>> {
     bulk_transition(
         &runtime,
-        &tenant,
+        &binding,
         &auth,
         input.post_ids,
         BlogPostStatus::Published,
@@ -718,20 +718,20 @@ pub async fn bulk_publish_posts(
 )]
 pub async fn bulk_unpublish_posts(
     State(runtime): State<BlogHttpRuntime>,
-    tenant: TenantContext,
+    binding: rustok_api::bound_table::RequestStorage,
     auth: AuthContext,
     Json(input): Json<BulkPostsInput>,
 ) -> HttpResult<Json<BulkOperationResult>> {
-    ensure_blog_module_enabled(&runtime, tenant.id).await?;
+    ensure_blog_module_enabled(&runtime, binding.scope).await?;
     ensure_blog_permission(
-        &tenant,
+        &binding,
         &auth,
         &[Permission::BLOG_POSTS_PUBLISH],
         "Permission denied: blog_posts:publish required",
     )?;
     let result = runtime
         .post_service()
-        .bulk_unpublish_posts(tenant.id, &input.post_ids, security_context(&auth))
+        .bulk_unpublish_posts(binding.scope, &input.post_ids, security_context(&auth))
         .await
         .map_err(crate::error::public::to_http_error)?;
     Ok(Json(result))
@@ -750,20 +750,20 @@ pub async fn bulk_unpublish_posts(
 )]
 pub async fn bulk_restore_posts(
     State(runtime): State<BlogHttpRuntime>,
-    tenant: TenantContext,
+    binding: rustok_api::bound_table::RequestStorage,
     auth: AuthContext,
     Json(input): Json<BulkPostsInput>,
 ) -> HttpResult<Json<BulkOperationResult>> {
-    ensure_blog_module_enabled(&runtime, tenant.id).await?;
+    ensure_blog_module_enabled(&runtime, binding.scope).await?;
     ensure_blog_permission(
-        &tenant,
+        &binding,
         &auth,
         &[Permission::BLOG_POSTS_PUBLISH],
         "Permission denied: blog_posts:publish required",
     )?;
     let result = runtime
         .post_service()
-        .bulk_restore_posts(tenant.id, &input.post_ids, security_context(&auth))
+        .bulk_restore_posts(binding.scope, &input.post_ids, security_context(&auth))
         .await
         .map_err(crate::error::public::to_http_error)?;
     Ok(Json(result))
@@ -782,13 +782,13 @@ pub async fn bulk_restore_posts(
 )]
 pub async fn bulk_archive_posts(
     State(runtime): State<BlogHttpRuntime>,
-    tenant: TenantContext,
+    binding: rustok_api::bound_table::RequestStorage,
     auth: AuthContext,
     Json(input): Json<BulkPostsInput>,
 ) -> HttpResult<Json<BulkOperationResult>> {
     bulk_transition(
         &runtime,
-        &tenant,
+        &binding,
         &auth,
         input.post_ids,
         BlogPostStatus::Archived,
@@ -809,20 +809,20 @@ pub async fn bulk_archive_posts(
 )]
 pub async fn bulk_delete_posts(
     State(runtime): State<BlogHttpRuntime>,
-    tenant: TenantContext,
+    binding: rustok_api::bound_table::RequestStorage,
     auth: AuthContext,
     Json(input): Json<BulkPostsInput>,
 ) -> HttpResult<Json<BulkOperationResult>> {
-    ensure_blog_module_enabled(&runtime, tenant.id).await?;
+    ensure_blog_module_enabled(&runtime, binding.scope).await?;
     ensure_blog_permission(
-        &tenant,
+        &binding,
         &auth,
         &[Permission::BLOG_POSTS_DELETE],
         "Permission denied: blog_posts:delete required",
     )?;
     let result = runtime
         .post_service()
-        .bulk_delete_posts(tenant.id, &input.post_ids, security_context(&auth))
+        .bulk_delete_posts(binding.scope, &input.post_ids, security_context(&auth))
         .await
         .map_err(crate::error::public::to_http_error)?;
     Ok(Json(result))

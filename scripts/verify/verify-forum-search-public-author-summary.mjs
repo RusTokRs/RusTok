@@ -62,6 +62,7 @@ const paths = {
   forumLib: "crates/modules/rustok-forum/src/lib.rs",
   presentation: "crates/modules/rustok-profiles/src/presentation.rs",
   profilesLib: "crates/modules/rustok-profiles/src/lib.rs",
+  boundWrite: "crates/libs/rustok-core/src/bound_write.rs",
   mutationFacade: "crates/modules/rustok-profiles/src/mutations.rs",
   graphqlMutation: "crates/modules/rustok-profiles/src/graphql/mutation.rs",
   profileEvent: "crates/modules/rustok-profiles/src/profile_updated_event.rs",
@@ -250,7 +251,7 @@ requireAll(
     "publish_profile_updated_in_tx",
     "publish_profile_updated_with_actor_in_tx",
     "actor_id: Option<Uuid>",
-    ".publish_in_tx(",
+    ".publish_bound_in_tx(",
     "DomainEvent::ProfileUpdated",
     "ProfileError::EventPublishUnavailable",
   ],
@@ -258,40 +259,39 @@ requireAll(
 );
 
 for (const [helperPath, helper] of [
-  [paths.contentWrite, contentWrite],
+
   [paths.handleWrite, handleWrite],
   [paths.localeWrite, localeWrite],
   [paths.mediaWrite, mediaWrite],
   [paths.visibilityWrite, visibilityWrite],
 ]) {
-  requireAll(
-    helper,
-    ["db.begin().await?", "publish_profile_updated_in_tx", "txn.rollback().await?", "txn.commit().await?"],
-    helperPath,
-  );
-  requireOrder(helper, ["db.begin().await?", "publish_profile_updated_in_tx", "txn.commit().await?"], helperPath);
+  requireAll(helper, ["edit: ProfileEdit", "edit.save("], helperPath);
+  rejectAll(helper, ["DatabaseConnection", "DatabaseTransaction", "tenant_id"], helperPath);
 }
-requireMarker(localeWrite, "profile_translation::Entity::find()", paths.localeWrite);
-rejectAll(
-  localeWrite,
-  [
-    "profile_translation::ActiveModel",
-    "profile_translation::Entity::insert",
-    "profile_translation::Entity::update",
-    "profile_translation::Entity::delete",
-  ],
-  paths.localeWrite,
-);
+requireOrder(mutationFacade, [
+  "ProfileWrite::lock(", "self.write.update(changes)", "profile_updated(write.root())",
+  ".commit_with_event(event)",
+], paths.mutationFacade);
+const boundWrite = read(paths.boundWrite);
+requireOrder(boundWrite, [
+  "begin_storage_write(db)", "Self::lock_on(", "pub async fn commit_with_event(",
+  ".publish_bound_in_tx(&self.tx, self.partition, Some(self.actor), event)",
+  "self.tx.rollback().await?", "self.tx.commit().await?",
+], paths.boundWrite);
+requireAll(contentWrite, ["edit: ProfileEdit", "edit.save_translation("], paths.contentWrite);
+requireOrder(mutationFacade, [
+  "async fn save_translation(", ".upsert_child::<translation::Entity>", "self.save(",
+], paths.mutationFacade);
+requireMarker(mutationFacade, ".has_child::<translation::Entity>", paths.mutationFacade);
+requireMarker(localeWrite, "edit.has_translation(candidates)", paths.localeWrite);
+rejectAll(localeWrite, ["save_translation", "upsert_child", "translation::ActiveModel", "translation::copy_changes"], paths.localeWrite);
 requireAll(
   upsertWrite,
   [
     "pub(crate) async fn backfill_profile_with_event(",
     "ExistingProfilePolicy::Update",
     "ExistingProfilePolicy::Skip",
-    "db.begin().await?",
-    "entities::profile::ActiveModel",
-    "entities::profile_translation::Entity::find()",
-    ".sync_profile_tags_in_tx(&txn,",
+    ".prepare_profile(user_id, input, default_locale, existing_policy)",
     "publish_profile_updated_in_tx",
     "publish_profile_updated_with_actor_in_tx",
     "txn.rollback().await?",
@@ -299,8 +299,20 @@ requireAll(
   ],
   paths.upsertWrite,
 );
-requireOrder(upsertWrite, ["db.begin().await?", ".sync_profile_tags_in_tx(&txn,", "let publish_result =", "txn.commit().await?"], paths.upsertWrite);
-requireOrder(profileService, ["pub(crate) async fn sync_profile_tags_in_tx(", "entities::profile_tag::Entity::delete_many()", ".ensure_profile_tags_in_tx(", "entities::profile_tag::ActiveModel"], paths.profileService);
+requireOrder(upsertWrite, [
+  ".prepare_profile(", "let publish_result =", "txn.rollback().await?", "txn.commit().await?",
+], paths.upsertWrite);
+requireOrder(profileService, [
+  "async fn prepare_profile(", "begin_storage_write(db).await?",
+  "ProfileWrite::lock_on(&txn, scope, user_id)", "ProfileWrite::update_on(",
+  "ProfileWrite::insert_on(", "ProfileStore::upsert_translation_in_tx(",
+  ".sync_profile_tags_in_tx(&txn,", "Ok(Some((txn, profile, created)))",
+], paths.profileService);
+requireOrder(profileService, [
+  "async fn sync_profile_tags_in_tx(", ".delete_links_on::<entities::profile_tag::Entity>(",
+  ".ensure_profile_tags_in_tx(", "entities::profile_tag::Model",
+  ".insert_on::<entities::profile_tag::Entity>(",
+], paths.profileService);
 rejectAll(profileService, ["TaxonomyService::new", "TaxonomyOwnerReader::new"], paths.profileService);
 requireAll(
   cli,
@@ -321,10 +333,11 @@ requireAll(
   [
     "pub async fn redact_profile_for_account_deactivation_in_tx(",
     "transaction: &DatabaseTransaction",
-    "Column::TenantId.eq(tenant_id)",
+    "ProfileWrite::lock_on(transaction, scope, user_id)",
     "return Ok(false);",
-    "active.status = Set(ProfileStatus::Hidden)",
-    "active.update(transaction).await?",
+    "ProfileWrite::update_on(",
+    "status: Set(ProfileStatus::Hidden)",
+    "persisted.status != ProfileStatus::Hidden",
   ],
   paths.accountRedaction,
 );

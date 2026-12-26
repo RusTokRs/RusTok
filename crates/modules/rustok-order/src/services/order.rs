@@ -23,7 +23,9 @@ use tracing::instrument;
 use uuid::Uuid;
 use validator::Validate;
 
-use rustok_api::{PLATFORM_FALLBACK_LOCALE, impl_field_definition_source, normalize_locale_tag};
+use rustok_api::{
+    impl_field_definition_source, normalize_locale_tag, storage_namespace::display_locale_on,
+};
 use rustok_core::events::TransactionalEventBus;
 use rustok_core::field_schema::{
     CustomFieldsSchema, FieldDefinition, field_definition_from_source,
@@ -659,8 +661,10 @@ impl OrderService {
         let order_id = generate_id();
         let now = Utc::now();
         let txn = self.db.begin().await?;
-        let preferred_locale = Self::preferred_order_locale_from_metadata(&input.metadata)
-            .unwrap_or(load_tenant_default_locale(&txn, tenant_id).await?);
+        let preferred_locale = match Self::preferred_order_locale_from_metadata(&input.metadata) {
+            Some(locale) => locale,
+            None => display_locale_on(&txn, tenant_id).await?,
+        };
         let flex_fence = FieldSchemaGeneration::observe_in_tx(&txn).await?;
         let prepared_custom_fields = self
             .prepare_order_custom_fields_for_create(
@@ -855,7 +859,7 @@ impl OrderService {
     #[instrument(skip(self), fields(tenant_id = %tenant_id, order_id = %order_id))]
     pub async fn get_order(&self, tenant_id: Uuid, order_id: Uuid) -> OrderResult<OrderResponse> {
         let txn = self.read_snapshot().await?;
-        let default_locale = load_tenant_default_locale(&txn, tenant_id).await?;
+        let default_locale = display_locale_on(&txn, tenant_id).await?;
         let result = self
             .get_order_response_in_tx(&txn, tenant_id, order_id, &default_locale, None)
             .await?;
@@ -890,7 +894,7 @@ impl OrderService {
         input: ListOrdersInput,
     ) -> OrderResult<(Vec<OrderResponse>, u64)> {
         let txn = self.read_snapshot().await?;
-        let default_locale = load_tenant_default_locale(&txn, tenant_id).await?;
+        let default_locale = display_locale_on(&txn, tenant_id).await?;
         let result = self
             .list_orders_in_tx(&txn, tenant_id, input, &default_locale, None)
             .await?;
@@ -1108,8 +1112,11 @@ impl OrderService {
 
         let txn = self.db.begin().await?;
         let existing = find_order_for_update_in_tx(&txn, tenant_id, order_id).await?;
-        let preferred_locale = Self::preferred_order_locale_from_metadata(&existing.metadata)
-            .unwrap_or(load_tenant_default_locale(&txn, tenant_id).await?);
+        let preferred_locale = match Self::preferred_order_locale_from_metadata(&existing.metadata)
+        {
+            Some(locale) => locale,
+            None => display_locale_on(&txn, tenant_id).await?,
+        };
         if existing.status != STATUS_SHIPPED {
             txn.rollback().await?;
             return Err(OrderError::InvalidTransition {
@@ -1272,8 +1279,13 @@ impl OrderService {
 
         let txn = self.db.begin().await.map_err(OrderError::from)?;
         let existing = find_order_for_update_in_tx(&txn, tenant_id, order_id).await?;
-        let preferred_locale = Self::preferred_order_locale_from_metadata(&existing.metadata)
-            .unwrap_or(load_tenant_default_locale(&txn, tenant_id).await?);
+        let preferred_locale = match Self::preferred_order_locale_from_metadata(&existing.metadata)
+        {
+            Some(locale) => locale,
+            None => display_locale_on(&txn, tenant_id)
+                .await
+                .map_err(OrderError::from)?,
+        };
         if !admission.allows(&existing.status) {
             txn.rollback().await.map_err(OrderError::from)?;
             return Err(OrderError::InvalidTransition {
@@ -1383,8 +1395,11 @@ impl OrderService {
 
         let txn = self.db.begin().await?;
         let existing = find_order_for_update_in_tx(&txn, tenant_id, order_id).await?;
-        let preferred_locale = Self::preferred_order_locale_from_metadata(&existing.metadata)
-            .unwrap_or(load_tenant_default_locale(&txn, tenant_id).await?);
+        let preferred_locale = match Self::preferred_order_locale_from_metadata(&existing.metadata)
+        {
+            Some(locale) => locale,
+            None => display_locale_on(&txn, tenant_id).await?,
+        };
         if existing.status != expected_from {
             txn.rollback().await?;
             return Err(OrderError::InvalidTransition {
@@ -2257,31 +2272,6 @@ fn select_order_line_item_title(
         .map(|row| row.title.clone())
 }
 
-async fn load_tenant_default_locale<C>(conn: &C, tenant_id: Uuid) -> OrderResult<String>
-where
-    C: ConnectionTrait,
-{
-    use sea_orm::sea_query::ExprTrait;
-
-    let query = sea_orm::sea_query::Query::select()
-        .column(sea_orm::sea_query::Alias::new("default_locale"))
-        .from(sea_orm::sea_query::Alias::new("tenants"))
-        .and_where(
-            sea_orm::sea_query::Expr::col(sea_orm::sea_query::Alias::new("id")).eq(tenant_id),
-        )
-        .to_owned();
-
-    let default_locale = match conn.query_one(&query).await {
-        Ok(Some(row)) => row
-            .try_get::<String>("", "default_locale")
-            .ok()
-            .and_then(|locale| normalize_locale_tag(&locale))
-            .unwrap_or_else(|| PLATFORM_FALLBACK_LOCALE.to_string()),
-        _ => PLATFORM_FALLBACK_LOCALE.to_string(),
-    };
-
-    Ok(default_locale)
-}
 impl OrderService {
     #[instrument(skip(self, input, idempotency_key), fields(tenant_id = %tenant_id, order_id = %order_id, actor_id = %actor_id))]
     pub async fn create_order_change(

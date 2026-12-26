@@ -335,7 +335,7 @@ and decision packets, not another production-consumer or provider-health archite
   - `scripts/verify/verify-fly-ssr-control-contract.mjs`;
   - `scripts/verify/verify-page-builder-admin-accessibility.mjs`;
   - `contracts/page-builder-consumer-properties.json`;
-  - `src/publish_runtime.rs`;
+  - `ports/src/publish_runtime.rs`;
   - `src/static_publish_policy.rs`;
   - `src/static_publish_resource_limits.rs`;
   - `src/publish_sanitization.rs`;
@@ -475,3 +475,40 @@ Environment-bound browser, provider-health, rollout and database evidence remain
   correlates accepted Pages/Forum evidence and does not own the observed Wave result.
 - Cache/server infrastructure owns shared connection, byte storage and generation primitives only.
 - Host frameworks render or bind module surfaces and do not define provider-local contracts.
+
+### Public capability contract packaging pass
+
+The canonical FBA owner package is now `rustok-page-builder-ports`, without a
+separate module identity. The capability request/result and typed error catalog,
+contextual service/consumer persistence and renderer ports, and reviewed
+publication runtime identity move there without changes to wire keys, operation
+ordering or hash formats. Pages consumes the review contract in the domain API,
+reviewed publish and retained-source rebuild; Pages admin and Page Builder admin
+use the same request/result types. The base package depends on the pure Fly
+depth validator, not Page Builder runtime, database, server or transport
+implementations. The existing guarded native pipeline remains responsible for
+authorization, rollout, policy checks and Fly validation before invoking the
+consumer renderer/storage port. Static layout/starter preview, deterministic
+materialization, immutable artifact verification and Pages transaction/receipt
+ownership remain distinct. There is no claim of a new remote provider, standalone
+service, or remote publication atomicity. The remaining native engine dependency
+must be classified/extracted separately rather than relabeled as a port.
+
+The locked local owner/consumer packet on base `918ce55e27` passed 419 tests:
+195 native Builder unit, 14 Builder preview/release integration, five contract
+(unit and standalone-consumer fixture in the combined profile), 157 Pages unit,
+25 Pages SQLite (explicit rebuild, public landing GraphQL, reviewed layout and
+selected immutable artifact), and 23 SSR Storefront unit/integration. The locked
+isolated package tree contains Fly but no Page Builder root, ORM, SQLx, Axum or
+native runtime dependency. Architecture guard, table checker, remediation gate
+and scoped contract/source parity gates passed; those source gates do not
+constitute browser or remote-profile execution evidence. The separate locked isolated ports run also passed all five contract tests;
+`cargo xtask module lint page_builder --fba` passed. Both actual Leptos SSR admin
+packages passed 523 unit tests (340 Builder admin + 183 Pages admin) after
+placing the six existing editor runtime test fixtures inside a real Leptos
+Owner scope. No production editor transition changed. Total distinct tests:
+942, plus the five repeated in an isolated no-server profile; zero final
+failures. The Pages admin hydrate profile (including Builder admin) also passed
+`cargo check --locked --offline -p rustok-pages-admin --no-default-features
+--features hydrate --target wasm32-unknown-unknown`. No PostgreSQL restart,
+remote-provider deployment or mounted browser acceptance is claimed.

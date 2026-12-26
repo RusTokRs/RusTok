@@ -19,7 +19,6 @@ pub struct ReadBlogPublishedPost {
 /// The post detail that the Blog owner has admitted for public display.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct BlogPublishedPost {
-    pub tenant_id: Uuid,
     pub id: Uuid,
     pub author_id: Uuid,
     pub slug: String,
@@ -51,7 +50,7 @@ pub struct BlogPublishedPost {
 pub fn published_post_read_scope(
     context: &PortContext,
     request: &ReadBlogPublishedPost,
-) -> Result<(Uuid, Duration), PortError> {
+) -> Result<(rustok_api::StorageScope, Duration), PortError> {
     context.require_read_semantics()?;
     if context.actor.kind != PortActorKind::Service
         || context.actor.id.trim().is_empty()
@@ -65,15 +64,12 @@ pub fn published_post_read_scope(
             "Blog public post access is denied",
         ));
     }
-    let tenant_id = Uuid::parse_str(&context.tenant_id)
-        .ok()
-        .filter(|id| !id.is_nil())
-        .ok_or_else(|| {
-            PortError::validation(
-                "blog.published_post_tenant_invalid",
-                "Blog public reads require a tenant",
-            )
-        })?;
+    let storage = rustok_api::StorageScope::from_port(context).map_err(|_| {
+        PortError::validation(
+            "blog.published_post_tenant_invalid",
+            "Blog public reads require a tenant",
+        )
+    })?;
     let deadline = Duration::from_millis(context.deadline_ms.unwrap_or_default());
     if deadline > MAX_READ_DEADLINE || request.slug.trim().len() > MAX_BLOG_POST_SLUG_BYTES {
         return Err(PortError::validation(
@@ -81,7 +77,7 @@ pub fn published_post_read_scope(
             "Blog public read exceeds its request bounds",
         ));
     }
-    Ok((tenant_id, deadline))
+    Ok((storage, deadline))
 }
 
 /// Reads an admitted published post by its current slug or a historical route.

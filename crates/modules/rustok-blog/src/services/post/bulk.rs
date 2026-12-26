@@ -49,7 +49,7 @@ impl PostService {
     /// but do not abort the entire operation.
     pub async fn bulk_transition_posts(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         post_ids: &[Uuid],
         target_status: BlogPostStatus,
         security: SecurityContext,
@@ -62,41 +62,35 @@ impl PostService {
             BlogPostStatus::Draft => BulkLifecycleCommand::Unpublish,
             BlogPostStatus::Archived => BulkLifecycleCommand::Archive,
         };
-        self.bulk_apply(tenant_id, post_ids, command, security)
-            .await
+        self.bulk_apply(storage, post_ids, command, security).await
     }
 
     /// Bulk unpublish: only Published posts move to Draft; archived posts are
     /// recorded as failures, exactly as the single unpublish command behaves.
     pub async fn bulk_unpublish_posts(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         post_ids: &[Uuid],
         security: SecurityContext,
     ) -> BlogResult<BulkOperationResult> {
-        self.bulk_apply(
-            tenant_id,
-            post_ids,
-            BulkLifecycleCommand::Unpublish,
-            security,
-        )
-        .await
+        self.bulk_apply(storage, post_ids, BulkLifecycleCommand::Unpublish, security)
+            .await
     }
 
     /// Bulk restore: only Archived posts move to Draft.
     pub async fn bulk_restore_posts(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         post_ids: &[Uuid],
         security: SecurityContext,
     ) -> BlogResult<BulkOperationResult> {
-        self.bulk_apply(tenant_id, post_ids, BulkLifecycleCommand::Restore, security)
+        self.bulk_apply(storage, post_ids, BulkLifecycleCommand::Restore, security)
             .await
     }
 
     async fn bulk_apply(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         post_ids: &[Uuid],
         command: BulkLifecycleCommand,
         security: SecurityContext,
@@ -106,7 +100,7 @@ impl PostService {
 
         for &post_id in &deduped(post_ids) {
             match self
-                .apply_bulk_command(tenant_id, post_id, command, security.clone())
+                .apply_bulk_command(storage, post_id, command, security.clone())
                 .await
             {
                 Ok(()) => result.record_success(post_id),
@@ -123,7 +117,7 @@ impl PostService {
     /// must be unpublished first. Each post is processed independently.
     pub async fn bulk_delete_posts(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         post_ids: &[Uuid],
         security: SecurityContext,
     ) -> BlogResult<BulkOperationResult> {
@@ -131,7 +125,7 @@ impl PostService {
         let mut result = BulkOperationResult::new();
 
         for &post_id in &deduped(post_ids) {
-            match self.delete_post(tenant_id, post_id, security.clone()).await {
+            match self.delete_post(storage, post_id, security.clone()).await {
                 Ok(()) => result.record_success(post_id),
                 Err(error) => result.record_failure(post_id, error),
             }
@@ -143,20 +137,20 @@ impl PostService {
     /// Apply one lifecycle command to one post (internal helper for bulk operations).
     async fn apply_bulk_command(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         post_id: Uuid,
         command: BulkLifecycleCommand,
         security: SecurityContext,
     ) -> BlogResult<()> {
         match command {
-            BulkLifecycleCommand::Publish => self.publish_post(tenant_id, post_id, security).await,
+            BulkLifecycleCommand::Publish => self.publish_post(storage, post_id, security).await,
             BulkLifecycleCommand::Unpublish => {
-                self.unpublish_post(tenant_id, post_id, security).await
+                self.unpublish_post(storage, post_id, security).await
             }
             BulkLifecycleCommand::Archive => {
-                self.archive_post(tenant_id, post_id, security, None).await
+                self.archive_post(storage, post_id, security, None).await
             }
-            BulkLifecycleCommand::Restore => self.restore_post(tenant_id, post_id, security).await,
+            BulkLifecycleCommand::Restore => self.restore_post(storage, post_id, security).await,
         }
     }
 }

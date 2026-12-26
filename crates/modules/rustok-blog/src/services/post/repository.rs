@@ -24,10 +24,7 @@ impl PostService {
         )))
     }
 
-    pub(super) fn validate_post_identity(tenant_id: Uuid, post_id: Uuid) -> BlogResult<()> {
-        if tenant_id.is_nil() {
-            return Err(BlogError::validation("Tenant ID must not be nil"));
-        }
+    pub(super) fn validate_post_identity(post_id: Uuid) -> BlogResult<()> {
         if post_id.is_nil() {
             return Err(BlogError::validation("Post ID must not be nil"));
         }
@@ -36,12 +33,12 @@ impl PostService {
 
     pub(crate) async fn find_post(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         post_id: Uuid,
     ) -> BlogResult<blog_post::Model> {
-        Self::validate_post_identity(tenant_id, post_id)?;
+        Self::validate_post_identity(post_id)?;
         blog_post::Entity::find_by_id(post_id)
-            .filter(blog_post::Column::TenantId.eq(tenant_id))
+            .filter(storage.predicate::<blog_post::Entity>())
             .one(&self.db)
             .await
             .map_err(BlogError::from)?
@@ -57,12 +54,12 @@ impl PostService {
     /// serialization fence because SQLite does not implement SELECT FOR UPDATE.
     pub(super) async fn lock_post_in_tx(
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         post_id: Uuid,
     ) -> BlogResult<blog_post::Model> {
-        Self::validate_post_identity(tenant_id, post_id)?;
+        Self::validate_post_identity(post_id)?;
         let post = blog_post::Entity::find_by_id(post_id)
-            .filter(blog_post::Column::TenantId.eq(tenant_id))
+            .filter(storage.predicate::<blog_post::Entity>())
             .lock_exclusive()
             .one(txn)
             .await
@@ -79,7 +76,7 @@ impl PostService {
     /// business revision or updated_at timestamp.
     pub(super) async fn confirm_post_snapshot_in_tx(
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         post: &blog_post::Model,
     ) -> BlogResult<()> {
         let result = blog_post::Entity::update_many()
@@ -88,7 +85,7 @@ impl PostService {
                 sea_orm::sea_query::Expr::col(blog_post::Column::Version),
             )
             .filter(blog_post::Column::Id.eq(post.id))
-            .filter(blog_post::Column::TenantId.eq(tenant_id))
+            .filter(storage.predicate::<blog_post::Entity>())
             .filter(blog_post::Column::AuthorId.eq(post.author_id))
             .filter(blog_post::Column::Status.eq(post.status.clone()))
             .filter(blog_post::Column::Version.eq(post.version))
@@ -105,18 +102,14 @@ impl PostService {
 
     pub(super) async fn load_translations(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         post_id: Uuid,
     ) -> BlogResult<Vec<blog_post_translation::Model>> {
-        if tenant_id.is_nil() {
-            return Err(BlogError::validation("Tenant ID must not be nil"));
-        }
         if post_id.is_nil() {
             return Err(BlogError::validation("Post ID must not be nil"));
         }
-        blog_post_translation::Entity::find()
-            .inner_join(blog_post::Entity)
-            .filter(blog_post::Column::TenantId.eq(tenant_id))
+        storage
+            .children::<blog_post::Entity, blog_post_translation::Entity>()
             .filter(blog_post_translation::Column::PostId.eq(post_id))
             .all(&self.db)
             .await
@@ -125,19 +118,15 @@ impl PostService {
 
     pub(super) async fn load_translations_map(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         post_ids: &[Uuid],
     ) -> BlogResult<HashMap<Uuid, Vec<blog_post_translation::Model>>> {
-        if tenant_id.is_nil() {
-            return Err(BlogError::validation("Tenant ID must not be nil"));
-        }
         if post_ids.is_empty() {
             return Ok(HashMap::new());
         }
 
-        let translations = blog_post_translation::Entity::find()
-            .inner_join(blog_post::Entity)
-            .filter(blog_post::Column::TenantId.eq(tenant_id))
+        let translations = storage
+            .children::<blog_post::Entity, blog_post_translation::Entity>()
             .filter(blog_post_translation::Column::PostId.is_in(post_ids.to_vec()))
             .all(&self.db)
             .await
@@ -154,11 +143,11 @@ impl PostService {
 
     pub(super) async fn load_channel_slugs(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         post_id: Uuid,
     ) -> BlogResult<Vec<String>> {
-        let records = blog_post_channel_visibility::Entity::find()
-            .filter(blog_post_channel_visibility::Column::TenantId.eq(tenant_id))
+        let records = storage
+            .rows::<blog_post_channel_visibility::Entity>()
             .filter(blog_post_channel_visibility::Column::PostId.eq(post_id))
             .order_by_asc(blog_post_channel_visibility::Column::ChannelSlug)
             .all(&self.db)
@@ -169,15 +158,15 @@ impl PostService {
 
     pub(super) async fn load_channel_slugs_map(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         post_ids: &[Uuid],
     ) -> BlogResult<HashMap<Uuid, Vec<String>>> {
         if post_ids.is_empty() {
             return Ok(HashMap::new());
         }
 
-        let records = blog_post_channel_visibility::Entity::find()
-            .filter(blog_post_channel_visibility::Column::TenantId.eq(tenant_id))
+        let records = storage
+            .rows::<blog_post_channel_visibility::Entity>()
             .filter(blog_post_channel_visibility::Column::PostId.is_in(post_ids.to_vec()))
             .order_by_asc(blog_post_channel_visibility::Column::ChannelSlug)
             .all(&self.db)
@@ -196,7 +185,7 @@ impl PostService {
     pub(super) async fn replace_channel_visibility_in_tx(
         &self,
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         post_id: Uuid,
         channel_slugs: &[String],
     ) -> BlogResult<()> {
@@ -214,7 +203,7 @@ impl PostService {
                 let identity = provider
                     .lock_channel_reference(
                         txn,
-                        tenant_id,
+                        storage.for_adapter(),
                         rustok_channel_ports::ChannelSelection::Slug(slug.clone()),
                     )
                     .await
@@ -228,24 +217,27 @@ impl PostService {
         }
 
         blog_post_channel_visibility::Entity::delete_many()
-            .filter(blog_post_channel_visibility::Column::TenantId.eq(tenant_id))
+            .filter(storage.predicate::<blog_post_channel_visibility::Entity>())
             .filter(blog_post_channel_visibility::Column::PostId.eq(post_id))
             .exec(txn)
             .await
             .map_err(BlogError::from)?;
 
-        for channel_slug in channel_slugs {
-            blog_post_channel_visibility::ActiveModel {
-                id: Set(Uuid::new_v4()),
-                post_id: Set(post_id),
-                tenant_id: Set(tenant_id),
-                channel_slug: Set(channel_slug.clone()),
-                created_at: Set(chrono::Utc::now().into()),
-            }
-            .insert(txn)
-            .await
-            .map_err(BlogError::from)?;
-        }
+        let created_at = chrono::Utc::now().fixed_offset();
+        storage
+            .insert_on::<blog_post_channel_visibility::Entity>(
+                txn,
+                channel_slugs
+                    .iter()
+                    .map(|slug| blog_post_channel_visibility::Model {
+                        id: Uuid::new_v4(),
+                        post_id,
+                        channel_slug: slug.clone(),
+                        created_at,
+                    })
+                    .collect::<Vec<_>>(),
+            )
+            .await?;
 
         Ok(())
     }
@@ -260,12 +252,12 @@ impl PostService {
     pub(super) async fn ensure_slug_unique_in_tx(
         &self,
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         slug: &str,
         exclude_post_id: Option<Uuid>,
     ) -> BlogResult<()> {
-        let mut query = blog_post::Entity::find()
-            .filter(blog_post::Column::TenantId.eq(tenant_id))
+        let mut query = storage
+            .rows::<blog_post::Entity>()
             .filter(blog_post::Column::Slug.eq(slug));
         if let Some(exclude_post_id) = exclude_post_id {
             query = query.filter(blog_post::Column::Id.ne(exclude_post_id));
@@ -286,7 +278,7 @@ impl PostService {
     pub(super) async fn claim_post_route_in_tx(
         &self,
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         actor_id: Option<Uuid>,
         post_id: Uuid,
         slug: &str,
@@ -294,11 +286,11 @@ impl PostService {
     ) -> BlogResult<()> {
         let owner = BlogPostRouteOwner::new(self.event_bus.clone());
         owner
-            .release_slug_route_in_tx(txn, tenant_id, actor_id, slug)
+            .release_slug_route_in_tx(txn, storage, actor_id, slug)
             .await?;
         if let Some(previous_slug) = previous_slug {
             owner
-                .redirect_retired_slug_in_tx(txn, tenant_id, actor_id, post_id, previous_slug, slug)
+                .redirect_retired_slug_in_tx(txn, storage, actor_id, post_id, previous_slug, slug)
                 .await?;
         }
         Ok(())
@@ -311,11 +303,11 @@ impl PostService {
     /// serve it.
     pub(super) async fn find_post_by_current_or_canonical_route(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         slug: &str,
     ) -> BlogResult<Option<blog_post::Model>> {
-        if let Some(post) = blog_post::Entity::find()
-            .filter(blog_post::Column::TenantId.eq(tenant_id))
+        if let Some(post) = storage
+            .rows::<blog_post::Entity>()
             .filter(blog_post::Column::Slug.eq(slug))
             .one(&self.db)
             .await
@@ -326,7 +318,7 @@ impl PostService {
         }
 
         let Some(redirect) =
-            BlogPostRouteOwner::find_redirect(&self.db, tenant_id, &canonical_post_route(slug))
+            BlogPostRouteOwner::find_redirect(&self.db, storage, &canonical_post_route(slug))
                 .await?
         else {
             return Ok(None);
@@ -336,7 +328,7 @@ impl PostService {
         }
 
         let post = blog_post::Entity::find_by_id(redirect.target_id)
-            .filter(blog_post::Column::TenantId.eq(tenant_id))
+            .filter(storage.predicate::<blog_post::Entity>())
             .one(&self.db)
             .await
             .map_err(BlogError::from)?;
@@ -351,7 +343,7 @@ impl PostService {
                 "warning",
             );
             tracing::warn!(
-                tenant_id = %tenant_id,
+                storage = ?storage,
                 source_route = %canonical_post_route(slug),
                 target_id = %redirect.target_id,
                 "Blog redirect points at a post that no longer exists; the route is left for reconciliation"
@@ -365,7 +357,7 @@ impl PostService {
     pub(super) async fn upsert_translation_in_tx(
         &self,
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         post_id: Uuid,
         locale: &str,
         input: PostTranslationUpsertInput,
@@ -379,9 +371,8 @@ impl PostService {
             now,
         } = input;
         let locale = normalize_locale(locale)?;
-        let existing = blog_post_translation::Entity::find()
-            .inner_join(blog_post::Entity)
-            .filter(blog_post::Column::TenantId.eq(tenant_id))
+        let existing = storage
+            .children::<blog_post::Entity, blog_post_translation::Entity>()
             .filter(blog_post_translation::Column::PostId.eq(post_id))
             .filter(blog_post_translation::Column::Locale.eq(locale.as_str()))
             .one(txn)
@@ -452,11 +443,11 @@ impl PostService {
 
 pub(crate) async fn load_post_subject_snapshot(
     db: &DatabaseConnection,
-    tenant_id: Uuid,
+    storage: rustok_api::StorageScope,
     post_id: Uuid,
 ) -> BlogResult<Option<PostSubjectSnapshot>> {
     let Some(post) = blog_post::Entity::find_by_id(post_id)
-        .filter(blog_post::Column::TenantId.eq(tenant_id))
+        .filter(storage.predicate::<blog_post::Entity>())
         .one(db)
         .await
         .map_err(BlogError::from)?
@@ -466,8 +457,8 @@ pub(crate) async fn load_post_subject_snapshot(
 
     PostService::validate_persisted_version(&post)?;
 
-    let channel_slugs = blog_post_channel_visibility::Entity::find()
-        .filter(blog_post_channel_visibility::Column::TenantId.eq(tenant_id))
+    let channel_slugs = storage
+        .rows::<blog_post_channel_visibility::Entity>()
         .filter(blog_post_channel_visibility::Column::PostId.eq(post_id))
         .order_by_asc(blog_post_channel_visibility::Column::ChannelSlug)
         .all(db)

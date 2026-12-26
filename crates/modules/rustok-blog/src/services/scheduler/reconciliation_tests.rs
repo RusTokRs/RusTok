@@ -39,10 +39,14 @@ async fn reconciliation_removes_stale_routes_and_then_stops_claiming() {
         .expect("reconciliation should run");
     assert!(matches!(outcome, ModuleWorkOutcome::Completed));
     assert!(
-        BlogPostRouteOwner::find_redirect(&db, tenant_id, &canonical_post_route("ghost-reconcile"))
-            .await
-            .expect("route read")
-            .is_none(),
+        BlogPostRouteOwner::find_redirect(
+            &db,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            &canonical_post_route("ghost-reconcile")
+        )
+        .await
+        .expect("route read")
+        .is_none(),
         "reconciliation must remove the stale route"
     );
     assert_eq!(
@@ -76,10 +80,14 @@ async fn reconciliation_removes_stale_routes_and_then_stops_claiming() {
             .is_none()
     );
     assert!(
-        BlogPostRouteOwner::find_redirect(&db, tenant_id, &canonical_post_route("live-route"))
-            .await
-            .expect("route read")
-            .is_some(),
+        BlogPostRouteOwner::find_redirect(
+            &db,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            &canonical_post_route("live-route")
+        )
+        .await
+        .expect("route read")
+        .is_some(),
         "a live target keeps its route"
     );
 }

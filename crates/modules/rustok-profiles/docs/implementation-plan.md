@@ -6,6 +6,20 @@
 - FBA status: `not_started`
 - Structural shape: `core_transport_ui`
 
+## Storage isolation
+
+[Bound storage](README.md#storage-binding) covers profile reads, summaries,
+privacy, mentions, creation, backfill, tag synchronization, existing edits,
+account redaction and deprecated writes. GraphQL and native adapters bind
+before calling owner operations. The schema and client receipts remain
+compatible. Rust consumers must use the new binding signatures.
+
+Execution is pending. Exercise the existing SQLite and PostgreSQL scenarios
+for foreign reads and edits, the same handle in two projects, ordered mention
+locks, translation identity, tag constraints, provider withdrawal, publication
+rollback and retry. Check GraphQL override rejection and unchanged client
+receipts through the host.
+
 ## Current state
 
 `rustok-profiles` owns profile storage, translations, tags, handles, visibility

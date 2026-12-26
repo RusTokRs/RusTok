@@ -1,3 +1,4 @@
+use rustok_api::StorageScope;
 use std::{
     collections::{HashMap, HashSet},
     sync::Arc,
@@ -9,7 +10,7 @@ use rustok_api::{PortActor, PortActorKind, PortCallPolicy, PortContext, PortErro
 use rustok_social_graph_ports::{
     MAX_SOCIAL_GRAPH_FOLLOW_TARGETS, SocialGraphFollowBatchRequest, SocialGraphPrivacyRuntime,
 };
-use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter};
+use sea_orm::{ColumnTrait, DatabaseConnection, QueryFilter};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -117,12 +118,12 @@ impl ProfilePrivacyService {
 
     pub async fn evaluate_access(
         &self,
-        tenant_id: Uuid,
+        scope: StorageScope,
         recipient_id: Uuid,
         audience: ProfileAccessAudience,
     ) -> Result<ProfilePrivacyDecision, PortError> {
         let decisions = self
-            .evaluate_access_batch(tenant_id, &[recipient_id], audience)
+            .evaluate_access_batch(scope, &[recipient_id], audience)
             .await?;
         Ok(decisions
             .get(&recipient_id)
@@ -138,7 +139,7 @@ impl ProfilePrivacyService {
     /// Graph owner batches before presentation summaries are loaded.
     pub async fn evaluate_access_batch(
         &self,
-        tenant_id: Uuid,
+        scope: StorageScope,
         recipient_ids: &[Uuid],
         audience: ProfileAccessAudience,
     ) -> Result<HashMap<Uuid, ProfilePrivacyDecision>, PortError> {
@@ -153,14 +154,14 @@ impl ProfilePrivacyService {
 
         let recipient_ids = decisions.keys().copied().collect::<Vec<_>>();
         let recipient_count = recipient_ids.len();
-        let profiles = entities::profile::Entity::find()
-            .filter(entities::profile::Column::TenantId.eq(tenant_id))
+        let profiles = scope
+            .rows::<entities::profile::Entity>()
             .filter(entities::profile::Column::UserId.is_in(recipient_ids))
             .all(&self.db)
             .await
             .map_err(|error| {
                 tracing::warn!(
-                    tenant_id = %tenant_id,
+                    scope = ?scope,
                     recipient_count,
                     error = %error,
                     "Profile privacy batch read failed"
@@ -192,7 +193,7 @@ impl ProfilePrivacyService {
 
         if let Some(actor_id) = actor_id {
             let followed_profile_ids = self
-                .followed_profile_ids(tenant_id, actor_id, &follower_candidates)
+                .followed_profile_ids(scope, actor_id, &follower_candidates)
                 .await?;
             apply_followed_profile_access(&mut decisions, &followed_profile_ids);
         }
@@ -202,7 +203,7 @@ impl ProfilePrivacyService {
 
     async fn followed_profile_ids(
         &self,
-        tenant_id: Uuid,
+        scope: StorageScope,
         actor_id: Uuid,
         profile_ids: &[Uuid],
     ) -> Result<Vec<Uuid>, PortError> {
@@ -222,13 +223,13 @@ impl ProfilePrivacyService {
             .port();
         let mut followed = HashSet::new();
         for chunk in profile_ids.chunks(MAX_SOCIAL_GRAPH_FOLLOW_TARGETS) {
-            let context = PortContext::new(
-                tenant_id.to_string(),
-                PortActor::service("profiles-privacy"),
-                "und",
-                Uuid::new_v4().to_string(),
-            )
-            .with_deadline(PROFILE_FOLLOW_READ_DEADLINE);
+            let context = scope
+                .port_context(
+                    PortActor::service("profiles-privacy"),
+                    "und",
+                    Uuid::new_v4().to_string(),
+                )
+                .with_deadline(PROFILE_FOLLOW_READ_DEADLINE);
             let result = social_graph
                 .source_follows_targets(
                     context,
@@ -264,18 +265,15 @@ impl ProfilePrivacyReadPort for ProfilePrivacyService {
         request: ProfilePrivacyReadRequest,
     ) -> Result<ProfilePrivacyDecision, PortError> {
         context.require_policy(PortCallPolicy::read())?;
-        let tenant_id = Uuid::parse_str(&context.tenant_id)
-            .ok()
-            .filter(|id| !id.is_nil())
-            .ok_or_else(|| {
-                PortError::validation(
-                    "profiles.tenant_id_invalid",
-                    "profile privacy reads require a valid tenant identifier",
-                )
-            })?;
+        let scope = StorageScope::from_port(&context).map_err(|_| {
+            PortError::validation(
+                "profiles.tenant_id_invalid",
+                "profile privacy reads require a valid storage binding",
+            )
+        })?;
         let audience = audience_from_port_context(&context, request.actor_id)?;
 
-        self.evaluate_access(tenant_id, request.recipient_id, audience)
+        self.evaluate_access(scope, request.recipient_id, audience)
             .await
     }
 }

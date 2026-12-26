@@ -96,3 +96,10 @@ pub struct RequestContext {
     pub locale: String,
     pub correlation_id: String,
 }
+
+impl RequestContext {
+    /// Reject a missing or conflicting request binding before accessing providers.
+    pub fn matches_binding(&self, resolved: uuid::Uuid) -> bool {
+        !resolved.is_nil() && resolved == self.tenant_id
+    }
+}

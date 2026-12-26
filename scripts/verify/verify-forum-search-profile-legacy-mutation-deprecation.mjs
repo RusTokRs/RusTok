@@ -20,7 +20,7 @@ const eventAwareContractPath =
 const contractPath =
   "crates/modules/rustok-forum/contracts/forum-search-profile-legacy-mutation-deprecation.json";
 const notePath =
-  "crates/modules/rustok-forum/docs/forum-23a10-profile-legacy-mutation-deprecation.md";
+  "crates/modules/rustok-forum/docs/README.md";
 
 const deprecatedMethods = {
   upsert_profile: {
@@ -113,15 +113,13 @@ if (countOccurrences(services, "#[deprecated(") !== Object.keys(deprecatedMethod
 
 for (const [method, policy] of Object.entries(deprecatedMethods)) {
   const expected = `#[deprecated(\n        note = "${policy.note}"\n    )]\n    pub async fn ${method}(`;
-  requireMarker(services, expected, servicesPath);
+  requireMarker(services.replaceAll("    #[instrument(skip(self))]\n", ""), expected, servicesPath);
   requireMarker(facade, `pub async fn ${method}_with_event(`, facadePath);
 }
 
-requireMarker(
-  services,
-  "#[allow(clippy::too_many_arguments, deprecated)]\n    #[deprecated(\n        note = \"use ProfileMutationService::backfill_profile_with_event",
-  servicesPath,
-);
+const backfill = services.slice(services.indexOf("pub async fn backfill_profile("), services.indexOf("pub async fn get_profile("));
+requireMarker(backfill, "ExistingProfilePolicy::Skip", servicesPath);
+rejectMarker(backfill, ".upsert_profile(", servicesPath);
 
 for (const safeMethod of [
   "new",
@@ -162,22 +160,19 @@ for (const marker of [
 }
 
 for (const marker of [
-  "older mutation methods on `ProfileService` only as deprecated compatibility shims",
+  "older mutation methods on `ProfileStore` only as deprecated compatibility shims",
   "New callers must use the corresponding event-aware `ProfileMutationService` methods",
-  "ProfileService` for reads, normalization, planning, and deprecated mutation compatibility only",
+  "ProfileStore` for bound reads, planning and deprecated mutations",
   "ProfileMutationService` for production profile writes",
 ]) {
   requireMarker(profilesReadme, marker, profilesReadmePath);
 }
 
 for (const marker of [
-  "FORUM-23A10",
-  "Rust `#[deprecated]` diagnostics",
-  "compiler deprecation",
-  "FORUM-23A8",
-  "FORUM-23A9",
-  "does not claim",
-  "Not run by the implementation agent",
+  "Production writers use `ProfileMutationService`",
+  "seven legacy writes on `ProfileStore`",
+  "Rust `#[deprecated]` diagnostics naming their replacements",
+  "rejects direct calls in production sources",
 ]) {
   requireMarker(note, marker, notePath);
 }
@@ -196,6 +191,7 @@ if (eventAwareContract?.mutation_api_boundary?.facade_is_publicly_exported !== t
 }
 
 if (contract) {
+  if (contract.owner_note !== notePath) failures.push(`${contractPath}: owner_note drift`);
   if (contract.task !== "FORUM-23A10") failures.push(`${contractPath}: unexpected task`);
   if (contract.status !== "source_complete_execution_pending") {
     failures.push(`${contractPath}: unexpected status`);
@@ -224,7 +220,7 @@ if (contract) {
   }
 
   for (const key of [
-    "legacy_method_signatures_are_retained",
+    "legacy_method_names_are_retained_on_bound_store",
     "legacy_methods_emit_rust_deprecation_diagnostics",
     "each_diagnostic_names_the_event_aware_replacement",
     "each_diagnostic_explains_atomic_owner_write_event_coupling",
@@ -232,7 +228,7 @@ if (contract) {
     "graphql_self_service_uses_event_aware_facade",
     "cli_backfill_uses_event_aware_facade",
     "profile_read_and_planning_methods_are_not_deprecated",
-    "legacy_backfill_internal_call_is_locally_allow_deprecated",
+    "legacy_backfill_skips_existing_profiles",
     "profiles_readme_documents_compatibility_shim_status",
   ]) {
     if (contract.deprecation_boundary?.[key] !== true) {
@@ -241,16 +237,23 @@ if (contract) {
   }
 
   for (const key of [
-    "legacy_profile_service_methods_removed",
     "legacy_method_signatures_changed",
     "profile_read_api_changed",
+    "dependency_added",
+    "cargo_lock_changed",
+  ]) {
+    if (contract.compatibility?.[key] !== true) {
+      failures.push(`${contractPath}: missing native binding change ${key}`);
+    }
+  }
+
+  for (const key of [
+    "legacy_profile_service_methods_removed",
     "graphql_schema_changed",
     "forum_rest_changed",
     "search_query_api_changed",
     "search_document_schema_changed",
     "database_migration_added",
-    "dependency_added",
-    "cargo_lock_changed",
   ]) {
     if (contract.compatibility?.[key] !== false) {
       failures.push(`${contractPath}: compatibility ${key} must remain false`);

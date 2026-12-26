@@ -74,7 +74,7 @@ async fn comment_create_grant_cannot_bypass_owner_draft_policy() {
 
     let error = service
         .create_comment(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             commenter,
             post_id,
             CreateCommentInput {

@@ -56,7 +56,7 @@ pub(crate) async fn execute(
     let handler = BlogCommentProjectionHandler::new(db, events, Some(comments_port));
     let report = handler
         .reconcile_comment_counts(
-            options.tenant_id,
+            super::options::storage_scope(options.tenant_id)?,
             options.after_post_id,
             options.limit,
             request.dry_run,

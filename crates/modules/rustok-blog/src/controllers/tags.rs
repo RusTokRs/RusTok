@@ -4,7 +4,7 @@ use axum::{
     http::StatusCode,
 };
 use rustok_api::Permission;
-use rustok_api::{AuthContext, RequestContext, TenantContext};
+use rustok_api::{AuthContext, RequestContext};
 use rustok_web::{HttpError, HttpResult};
 use serde::Serialize;
 use utoipa::ToSchema;
@@ -33,14 +33,14 @@ pub struct TagListResponse {
 )]
 pub async fn list_tags(
     State(runtime): State<BlogHttpRuntime>,
-    tenant: TenantContext,
+    binding: rustok_api::bound_table::RequestStorage,
     auth: AuthContext,
     request_context: RequestContext,
     Query(mut filter): Query<ListTagsFilter>,
 ) -> HttpResult<Json<TagListResponse>> {
-    ensure_blog_module_enabled(&runtime, tenant.id).await?;
+    ensure_blog_module_enabled(&runtime, binding.scope).await?;
     ensure_blog_permission(
-        &tenant,
+        &binding,
         &auth,
         &[Permission::TAGS_LIST],
         "Permission denied: tags:list required",
@@ -49,7 +49,7 @@ pub async fn list_tags(
 
     let (items, total) = runtime
         .tag_service()
-        .list_tags(tenant.id, security_context(&auth), filter)
+        .list_tags(binding.scope, security_context(&auth), filter)
         .await
         .map_err(crate::error::public::to_http_error)?;
     Ok(Json(TagListResponse { items, total }))
@@ -72,7 +72,7 @@ pub async fn list_tags(
 )]
 pub async fn get_tag(
     State(runtime): State<BlogHttpRuntime>,
-    tenant: TenantContext,
+    binding: rustok_api::bound_table::RequestStorage,
     auth: AuthContext,
     request_context: RequestContext,
     Path(id): Path<Uuid>,
@@ -84,9 +84,9 @@ pub async fn get_tag(
             "Tag ID must not be nil",
         ));
     }
-    ensure_blog_module_enabled(&runtime, tenant.id).await?;
+    ensure_blog_module_enabled(&runtime, binding.scope).await?;
     ensure_blog_permission(
-        &tenant,
+        &binding,
         &auth,
         &[Permission::TAGS_READ],
         "Permission denied: tags:read required",
@@ -98,7 +98,7 @@ pub async fn get_tag(
 
     let tag = runtime
         .tag_service()
-        .get_tag(tenant.id, security_context(&auth), id, locale)
+        .get_tag(binding.scope, security_context(&auth), id, locale)
         .await
         .map_err(crate::error::public::to_http_error)?;
     Ok(Json(tag))
@@ -118,13 +118,13 @@ pub async fn get_tag(
 )]
 pub async fn create_tag(
     State(runtime): State<BlogHttpRuntime>,
-    tenant: TenantContext,
+    binding: rustok_api::bound_table::RequestStorage,
     auth: AuthContext,
     Json(input): Json<CreateTagInput>,
 ) -> HttpResult<(StatusCode, Json<Uuid>)> {
-    ensure_blog_module_enabled(&runtime, tenant.id).await?;
+    ensure_blog_module_enabled(&runtime, binding.scope).await?;
     ensure_blog_permission(
-        &tenant,
+        &binding,
         &auth,
         &[Permission::TAGS_CREATE],
         "Permission denied: tags:create required",
@@ -132,7 +132,7 @@ pub async fn create_tag(
 
     let tag_id = runtime
         .tag_service()
-        .create_tag(tenant.id, security_context(&auth), input)
+        .create_tag(binding.scope, security_context(&auth), input)
         .await
         .map_err(crate::error::public::to_http_error)?;
     Ok((StatusCode::CREATED, Json(tag_id)))
@@ -154,7 +154,7 @@ pub async fn create_tag(
 )]
 pub async fn update_tag(
     State(runtime): State<BlogHttpRuntime>,
-    tenant: TenantContext,
+    binding: rustok_api::bound_table::RequestStorage,
     auth: AuthContext,
     Path(id): Path<Uuid>,
     Json(input): Json<UpdateTagInput>,
@@ -165,9 +165,9 @@ pub async fn update_tag(
             "Tag ID must not be nil",
         ));
     }
-    ensure_blog_module_enabled(&runtime, tenant.id).await?;
+    ensure_blog_module_enabled(&runtime, binding.scope).await?;
     ensure_blog_permission(
-        &tenant,
+        &binding,
         &auth,
         &[Permission::TAGS_UPDATE],
         "Permission denied: tags:update required",
@@ -175,7 +175,7 @@ pub async fn update_tag(
 
     let tag = runtime
         .tag_service()
-        .update_tag(tenant.id, id, security_context(&auth), input)
+        .update_tag(binding.scope, id, security_context(&auth), input)
         .await
         .map_err(crate::error::public::to_http_error)?;
     Ok(Json(tag))
@@ -195,7 +195,7 @@ pub async fn update_tag(
 )]
 pub async fn delete_tag(
     State(runtime): State<BlogHttpRuntime>,
-    tenant: TenantContext,
+    binding: rustok_api::bound_table::RequestStorage,
     auth: AuthContext,
     Path(id): Path<Uuid>,
 ) -> HttpResult<StatusCode> {
@@ -205,9 +205,9 @@ pub async fn delete_tag(
             "Tag ID must not be nil",
         ));
     }
-    ensure_blog_module_enabled(&runtime, tenant.id).await?;
+    ensure_blog_module_enabled(&runtime, binding.scope).await?;
     ensure_blog_permission(
-        &tenant,
+        &binding,
         &auth,
         &[Permission::TAGS_DELETE],
         "Permission denied: tags:delete required",
@@ -215,7 +215,7 @@ pub async fn delete_tag(
 
     runtime
         .tag_service()
-        .delete_tag(tenant.id, id, security_context(&auth))
+        .delete_tag(binding.scope, id, security_context(&auth))
         .await
         .map_err(crate::error::public::to_http_error)?;
     Ok(StatusCode::NO_CONTENT)

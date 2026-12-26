@@ -16,11 +16,11 @@ use fly_ui::{
     CapabilityState, ContributionAssemblyResult, EditorCapabilityEvaluation, EditorMessages,
     UiIntent,
 };
-use rustok_page_builder::dto::{
+use rustok_page_builder::{RuntimeContextScenario, RuntimePublishGatePolicy};
+use rustok_page_builder_ports::dto::{
     BuilderCapabilityKind, PageBuilderCapabilityRequest, PageBuilderCapabilityResponse,
     PublishPageBuilderInput,
 };
-use rustok_page_builder::{RuntimeContextScenario, RuntimePublishGatePolicy};
 use rustok_ui_core::{UiCspNonce, UiRouteContext};
 use serde_json::Value;
 use std::{rc::Rc, sync::Arc};
