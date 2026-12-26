@@ -25,6 +25,8 @@ or host infrastructure.
   rendered authoring fixtures in prepublication CI.
 - [x] Verify the script-free guest registry dependency closure and immutable
   cold cache seed through the unchanged production worker policy in CI.
+- [x] Qualify the exact unpublished SDK Cargo package and compile both guest
+  fixtures from its verified unpacked archive.
 - [x] Publish SDK/template identity into the canonical module init/build CLI
   flow. `rustok module init` invokes the template renderer, returns exact SDK
   and template versions in its owner-local outcome, and produces the pinned
@@ -205,8 +207,29 @@ is introduced; the fixture's path override still records a local dependency.
 The prepublication CI retains the candidate `.crate`, digest, clean source
 revision, package inventory and runtime proof. The qualified artifact is
 specific to that revision, not any subsequent documentation commit.
-See the [verification evidence](../../../../docs/verification/README.md)
-for the exact passing run; package and runtime CI are pending.
+[Run 51947404738](https://github.com/RusTokRs/RusTok/actions/runs/51947404738)
+on `43d3e7089811147d360ceb0331522b0a77362c6f` passed all 34 exact
+invocations (15 Template, 19 Alloy), pinned generation, and scoped formatting.
+Both clean packages independently produced `rustok-module-sdk-0.1.0.crate`,
+16 regular files, 18,815 compressed bytes, 57,217 expanded file bytes, SHA-256
+`d87a30804d92031dc305bed30713f26fd98d6355f4285c227305bbc0b97515cc`.
+The package lock SHA-256 is
+`3ac5b65e62fff3c0c7d2fe0a75ab2f6d5849ad1d30e25db26b39c7696039bd21`;
+the canonical license SHA-256 is
+`62170a354e7a9146e0e8166169733c9557c6984d1a2eca015366845d3ef6e48a`.
+Both exact native author API tests, unchanged source inventory checks and
+strict archive-parser inspections passed; the latter consumed 70,656
+expanded archive bytes including tar framing. Each fixture retained the
+four-archive registry lock and immutable seed digests recorded above.
+The exact component hashes, sizes, 290-byte WIT digest, success/refusal
+outcomes, fuel and linear memory values matched the preceding run. The
+compiled SDK source was the verified package extraction, not the checkout.
+The actual candidate and full file/checksum evidence are retained in the
+[Template artifact](https://github.com/RusTokRs/RusTok/actions/runs/51947404738/artifacts/17911414291)
+and [Alloy artifact](https://github.com/RusTokRs/RusTok/actions/runs/51947404738/artifacts/17911418196)
+(7-day CI retention). A later package or source revision must be independently
+qualified before release. This does not establish SDK registry availability,
+published lockfile or full isolated worker admission.
 The renderer remains independently versioned in the CLI and depends on
 workspace owners; this is SDK package qualification, not publication of
 the renderer or its owner dependencies.

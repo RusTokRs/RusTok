@@ -429,8 +429,19 @@ files remain identical, and independently inspects the SDK archive through the
 worker's existing strict parser. The four registry archives still undergo
 the actual unchanged cache stage and verified seed. The candidate `.crate`
 and source/lock/component evidence are retained as CI artifacts; they do not
-create a registry release. Actual new package and component results are
-pending; see the [SDK package gate](../../crates/utils/rustok-module-sdk/docs/implementation-plan.md#exact-release-candidate-package).
+create a registry release. [Run 51947404738](https://github.com/RusTokRs/RusTok/actions/runs/51947404738)
+on `43d3e70` passed 34 exact invocations (15 Template, 19 Alloy) and scoped
+formatting. Both independent packages contained the same 16 regular files,
+18,815 compressed bytes and SHA-256
+`d87a30804d92031dc305bed30713f26fd98d6355f4285c227305bbc0b97515cc`.
+The native SDK author test, actual package archive parser and four-archive
+cold seed passed in both jobs. The exact component hashes, WIT digests and
+Wasmtime metrics matched the preceding checkout SDK run. The archive and
+full source inventory are available in the [Template](https://github.com/RusTokRs/RusTok/actions/runs/51947404738/artifacts/17911414291)
+and [Alloy](https://github.com/RusTokRs/RusTok/actions/runs/51947404738/artifacts/17911418196)
+artifacts (7-day retention). See the [SDK package gate](../../crates/utils/rustok-module-sdk/docs/implementation-plan.md#exact-release-candidate-package).
+Qualification is for the exact tested revision and archive; publication and
+full worker admission remain separate.
 
 Dependency-specific checks on manifest/lockfile changes, release workflows,
 and required repository approval evaluators retain their own triggers.
