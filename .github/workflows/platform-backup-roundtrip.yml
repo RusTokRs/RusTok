@@ -94,7 +94,8 @@ jobs:
             journal::tests::rejects_empty_duplicate_unsorted_and_changed_journal \
             journal::tests::historical_journal_previews_newer_declared_inventory_without_ddl_authority \
             identity::tests::rejects_incomplete_or_inconsistent_registry_pages \
-            identity::tests::binds_report_to_exact_inventory_and_source_metadata; do
+            identity::tests::binds_report_to_exact_inventory_and_source_metadata \
+            partial::tests::partial_plan_binds_archive_target_and_exact_optional_exception; do
             cargo test --locked -p rustok-backup-archive --lib "$case" -- --exact | tee "$RUNNER_TEMP/backup-unit.log"
             grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/backup-unit.log"
           done
@@ -158,11 +159,14 @@ jobs:
           assert result["scope"] == "disposable-canonical-migrator-forward-restore-fixture"
           assert result["source_applied"] == 2 and result["target_applied"] == 4
           assert result["new_steps"] == 2 and result["source_modules"] == 2 and result["target_modules"] == 3
+          assert result["partial_isolated_restores"] == 2 and result["partial_retained_custom_rows"] == 1 and result["partial_empty_custom_rows"] == 0
           for key in ("target_nonprefix_refused", "transactional_failure_rolled_back",
                       "repeat_phase_noop", "original_journal_rows_preserved",
                       "source_unchanged_by_restore", "historical_data_backfilled",
                       "custom_owner_data_preserved", "extra_owner_initialized",
-                      "object_hash_preserved", "preview_did_not_authorize_execution"):
+                      "object_hash_preserved", "preview_did_not_authorize_execution",
+                      "partial_journal_preserved", "partial_stale_acknowledgement_refused_before_db_creation",
+                      "partial_receipt_and_objects_preserved", "partial_serving_not_authorized", "partial_public_connect_refused"):
               assert result[key] is True
           result["revision"] = os.environ["GITHUB_SHA"]
           (temp / "backup-forward-evidence.json").write_text(json.dumps(result, indent=2) + "\n")

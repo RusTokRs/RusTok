@@ -285,6 +285,12 @@ async fn older_archive_forward_migrates_on_newer_composition() {
         "postgres",
         "CREATE ROLE forward_restore LOGIN NOSUPERUSER CREATEDB PASSWORD 'backup-fixture-only'",
     );
+    sql(
+        TARGET,
+        "postgres",
+        "postgres",
+        "CREATE ROLE forward_reader LOGIN NOSUPERUSER PASSWORD 'backup-fixture-only'",
+    );
 
     let source_url = url(SOURCE, "forward_backup", "forward_source");
     let mut source_runner = StepRunner::connect(
@@ -637,6 +643,258 @@ async fn older_archive_forward_migrates_on_newer_composition() {
         ),
         "t"
     );
+    // A composition without Business Plus may explicitly import the
+    // historical database for inspection. The excluded owner's data and
+    // history remain intact; this does not run migrations or start serving.
+    let partial_target = root.path().join("partial-modules.toml");
+    let partial_toml = "schema=2\n[modules]\nfixture_base={crate='rustok-fixture-base',required=true}\nfixture_extra={crate='rustok-fixture-extra'}\n";
+    fs::write(&partial_target, partial_toml).unwrap();
+    let count = || {
+        sql(
+            TARGET,
+            "postgres",
+            "postgres",
+            "SELECT count(*) FROM pg_database WHERE datname LIKE 'rustok_restore_%'",
+        )
+        .parse::<u32>()
+        .unwrap()
+    };
+    let initial_count = count();
+    let preview = |archive: &Path| {
+        let output = success(
+            invoke(
+                TARGET,
+                "forward_restore",
+                "postgres",
+                &[
+                    "preview-partial-restore",
+                    path(archive),
+                    path(&partial_target),
+                    "business_plus",
+                ],
+            ),
+            "preview partial import",
+        );
+        serde_json::from_str::<Value>(&output).unwrap()
+    };
+    let partial = preview(&archive);
+    assert_eq!(
+        partial["plan"]["excluded_modules"][0]["slug"],
+        "business_plus"
+    );
+    assert_eq!(
+        partial["plan"]["excluded_modules"][0]["data_status"],
+        "unknown"
+    );
+    assert_eq!(
+        partial["plan"]["excluded_modules"][0]["recorded_migration_names"],
+        json!([BUSINESS])
+    );
+    assert_eq!(
+        partial["plan"]["archive_sha256"],
+        digest(&fs::read(&archive).unwrap())
+    );
+    assert_eq!(partial["plan"]["serving_authorized"], false);
+    let acknowledgement = partial["acknowledgement_sha256"].as_str().unwrap();
+    let apply_partial = |archive: &Path, ack: &str| {
+        invoke(
+            TARGET,
+            "forward_restore",
+            "postgres",
+            &[
+                "restore-db-partial",
+                "--isolated-target",
+                "--trusted-archive",
+                "--acknowledge",
+                ack,
+                path(archive),
+                path(&parent),
+                path(&partial_target),
+                "business_plus",
+            ],
+        )
+    };
+    assert!(!apply_partial(&archive, &"0".repeat(64)).status.success());
+    let wrong_excluded = invoke(
+        TARGET,
+        "forward_restore",
+        "postgres",
+        &[
+            "restore-db-partial",
+            "--isolated-target",
+            "--trusted-archive",
+            "--acknowledge",
+            acknowledgement,
+            path(&archive),
+            path(&parent),
+            path(&partial_target),
+            "business_plus",
+            "fixture_base",
+        ],
+    );
+    assert!(!wrong_excluded.status.success());
+
+    assert_eq!(count(), initial_count);
+    fs::write(
+        &partial_target,
+        format!("{partial_toml}# changed manifest\n"),
+    )
+    .unwrap();
+    assert!(!apply_partial(&archive, acknowledgement).status.success());
+    assert_eq!(count(), initial_count);
+    fs::write(&partial_target, partial_toml).unwrap();
+    let receipt: Value = serde_json::from_str(&success(
+        apply_partial(&archive, acknowledgement),
+        "partial isolated import with retained custom data",
+    ))
+    .unwrap();
+    let partial_db = receipt["database"].as_str().unwrap();
+    assert_ne!(partial_db, db);
+    assert_eq!(receipt["outcome"], "isolated_partial_database_import");
+    assert_eq!(receipt["excluded_modules"], json!(["business_plus"]));
+    assert_eq!(receipt["serving_authorized"], false);
+    assert_eq!(receipt["migration_authorized"], false);
+    assert_eq!(receipt["storage_imported"], false);
+    assert_eq!(
+        receipt["archive_migration_journal_sha256"],
+        captured.migration_journal.entries_sha256
+    );
+    let denied = command("psql", TARGET, "forward_reader", partial_db)
+        .args(["-XAtq", "--no-password", "--command", "SELECT 1"])
+        .output()
+        .unwrap();
+    assert!(!denied.status.success());
+    assert!(String::from_utf8_lossy(&denied.stderr).contains("permission denied"));
+    assert_eq!(count(), initial_count + 1);
+    assert_eq!(
+        sql(
+            TARGET,
+            "forward_restore",
+            partial_db,
+            "SELECT note FROM business_notes"
+        ),
+        "retain custom owner"
+    );
+    assert_eq!(
+        sql(
+            TARGET,
+            "forward_restore",
+            partial_db,
+            "SELECT count(*) FROM public.seaql_migrations"
+        ),
+        "2"
+    );
+    assert_eq!(
+        sql(
+            TARGET,
+            "forward_restore",
+            partial_db,
+            "SELECT to_regclass('public.extra_preferences') IS NULL"
+        ),
+        "t"
+    );
+    let staged = PathBuf::from(receipt["staging"].as_str().unwrap());
+    let persisted: Value =
+        serde_json::from_slice(&fs::read(staged.join("partial-import-receipt.json")).unwrap())
+            .unwrap();
+    assert_eq!(persisted, receipt);
+    let persisted_plan: Value =
+        serde_json::from_slice(&fs::read(staged.join("partial-restore-plan.json")).unwrap())
+            .unwrap();
+    assert_eq!(persisted_plan, partial);
+    assert_eq!(fs::read(staged.join("objects/00000000")).unwrap(), object);
+    let partial_storage = success(
+        invoke(
+            TARGET,
+            "forward_restore",
+            "postgres",
+            &["restore-local-storage", path(&archive), path(&parent)],
+        ),
+        "restore partial point Storage independently",
+    );
+    assert_eq!(
+        fs::read(PathBuf::from(partial_storage.trim()).join("restore/file.bin")).unwrap(),
+        object
+    );
+
+    // An explicitly emptied *disposable fixture* owner still has its
+    // migration history. A new archive needs a new exact acknowledgement.
+    sql(
+        SOURCE,
+        "forward_backup",
+        "forward_source",
+        "DELETE FROM business_notes",
+    );
+    let empty_archive = root.path().join("empty-business.tar");
+    success(
+        invoke(
+            SOURCE,
+            "forward_backup",
+            "forward_source",
+            &[
+                "capture",
+                "--writers-drained",
+                path(&staging),
+                path(&empty_archive),
+            ],
+        ),
+        "capture empty fixture owner",
+    );
+    let empty_preview = preview(&empty_archive);
+    let empty_ack = empty_preview["acknowledgement_sha256"].as_str().unwrap();
+    assert_ne!(empty_ack, acknowledgement);
+    assert!(
+        !apply_partial(&empty_archive, acknowledgement)
+            .status
+            .success()
+    );
+    assert_eq!(count(), initial_count + 1);
+    let empty: Value = serde_json::from_str(&success(
+        apply_partial(&empty_archive, empty_ack),
+        "partial isolated import empty custom owner",
+    ))
+    .unwrap();
+    let empty_db = empty["database"].as_str().unwrap();
+    assert_ne!(empty_db, partial_db);
+    assert_eq!(count(), initial_count + 2);
+    assert_eq!(
+        sql(
+            TARGET,
+            "forward_restore",
+            empty_db,
+            "SELECT count(*) FROM business_notes"
+        ),
+        "0"
+    );
+    assert_eq!(
+        sql(
+            TARGET,
+            "forward_restore",
+            empty_db,
+            "SELECT count(*) FROM public.seaql_migrations"
+        ),
+        "2"
+    );
+    assert_eq!(
+        sql(
+            TARGET,
+            "forward_restore",
+            partial_db,
+            "SELECT count(*) FROM business_notes"
+        ),
+        "1"
+    );
+    assert_eq!(
+        sql(
+            TARGET,
+            "forward_restore",
+            partial_db,
+            "SELECT object_sha256 FROM recovery_records"
+        ),
+        hash
+    );
+    assert_eq!(empty["serving_authorized"], false);
+
     println!(
         "backup-forward: {}",
         json!({
@@ -645,7 +903,10 @@ async fn older_archive_forward_migrates_on_newer_composition() {
             "target_nonprefix_refused":true,"transactional_failure_rolled_back":true,"repeat_phase_noop":true,
             "original_journal_rows_preserved":true,"source_unchanged_by_restore":true,
             "historical_data_backfilled":true,"custom_owner_data_preserved":true,"extra_owner_initialized":true,
-            "object_hash_preserved":true,"preview_did_not_authorize_execution":true
+            "object_hash_preserved":true,"preview_did_not_authorize_execution":true,
+        "partial_isolated_restores":2,"partial_retained_custom_rows":1,"partial_empty_custom_rows":0,
+        "partial_journal_preserved":true,"partial_stale_acknowledgement_refused_before_db_creation":true,
+        "partial_receipt_and_objects_preserved":true,"partial_serving_not_authorized":true,"partial_public_connect_refused":true
         })
     );
 }

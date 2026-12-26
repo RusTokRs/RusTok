@@ -133,6 +133,12 @@ history was refused by both preview and actual runner. The CI fixture does
 not establish a production module's schema compatibility or authorize
 serving. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51964442220/artifacts/17918816519).
 
+The forward fixture now also checks the named partial isolated import path
+with retained and empty custom-owner cases, explicit acknowledgement
+binding, staged object preservation and no serving authority. The new
+controls are pending CI; excluded-owner migration/activation is not
+implemented.
+
 ## Target recovery contract
 
 The [Core Backup and offline restore ADR](../../../DECISIONS/2026-12-26-core-backup-and-offline-restore.md)
@@ -164,7 +170,9 @@ allows the operator to acknowledge named absent optional owners after
 preview. It preserves any retained owner data and history, reports affected
 capabilities and a partial result, and never bypasses Core, required
 cross-owner dependencies, archive integrity, security or serving gates.
-This exceptional operation remains target work, not a CLI capability today. Initialize extra
+The standalone CLI now supports the acknowledged **isolated database import**
+portion of this exception. Serving admission and sparse/history-aware
+migration execution remain target work. Initialize extra
 owners through their normal migrations. Equal versions do not prove
 compatibility; newer versions should support old published migration history,
 but missing or divergent history, failed migration or unsupported downgrade
@@ -309,7 +317,7 @@ module declarations with the proposed target composition. It reports:
 - `target_default_disabled` and `enablement_candidates`: present modules
   disabled by the target defaults; candidates were enabled by source defaults.
   Full restore requires a composition containing each missing module; the
-  future explicit partial mode permits a named optional-owner exception.
+  explicit partial isolated import permits a named optional-owner exception.
   A present module
   can be reviewed for enablement without rebuilding it.
 - `target_default_unknown`: no explicit target default list.
@@ -363,6 +371,57 @@ Module defaults are not live tenant grants. The preview never enables,
 installs, grants, runs migrations or replaces data and always reports
 `restore_authorized: false`. The low-level isolated import commands remain
 non-serving inspection primitives.
+
+## Acknowledge and import without named missing optional modules
+
+Use this only when you deliberately cannot add every missing optional
+native module. The default full-restore compatibility rules remain strict.
+Inspect the source/target composition first, then name **every** missing
+optional module explicitly:
+
+```sh
+cargo run -p rustok-backup-archive -- preview-partial-restore ./platform-backup.tar ./target/modules.toml business_plus
+```
+
+The preview verifies and hashes the exact archive bytes, binds the target
+composition digest and the exact sorted exclusion set, reports any observed
+source version and known migration contributor names, and warns that
+owner data status is unknown. Acknowledgment does not assert that the
+excluded module has no data. Missing Core/required/selected deployment
+extension modules, a retained source owner depending on an excluded
+module, unnamed missing modules or unnecessary exclusions are refused.
+A contradictory observed source registry is not silently ignored.
+
+To acknowledge the exact preview and import into a new isolated database:
+
+```sh
+PGHOST=restore-lab PGDATABASE=postgres PGUSER=restore_operator \
+  cargo run -p rustok-backup-archive -- restore-db-partial --isolated-target --trusted-archive \
+  --acknowledge <preview-acknowledgement-sha256> ./platform-backup.tar \
+  ./private-restore-parent ./target/modules.toml business_plus
+```
+
+Use the hash from the preview JSON, not a generic force flag. The command
+stages and checks the entire archive again; a changed archive, target
+manifest or missing-owner set invalidates acknowledgement before PostgreSQL
+is contacted. The exact same isolated database importer preserves all
+database rows, objects staged from the archive and the applied journal,
+including excluded-owner data/history; it does not drop, filter or
+reassign owner records. The JSON receipt and private
+`partial-restore-plan.json` / `partial-import-receipt.json` identify the
+new non-serving database and exclusions. Local Storage can be rebuilt
+independently from the same archive with `restore-local-storage`. The
+database receipt does not claim that Storage was imported.
+
+This is an explicit isolated partial **import**, not a serving deployment
+or an authorization receipt from Auth/RBAC. The plan binds the reviewed
+target declaration, not its installed runtime or host identity. The
+operator still owns isolation/trust acknowledgement; the recorded receipt
+always has `migration_authorized: false` and `serving_authorized: false`.
+Current prefix-only migration execution cannot account for retained
+excluded-owner history in the target plan. No force option bypasses that
+gate; owner-aware admission and inactive owner access still need verified
+runtime implementation.
 
 ## Stage an archive for restore without touching the installation
 

@@ -1,4 +1,8 @@
-use crate::stage_verified;
+use crate::{
+    CompositionPassport, Manifest, PartialRestorePreview,
+    partial::{ArchiveDigestReader, plan_partial},
+    stage_verified,
+};
 use anyhow::{Context, Result, ensure};
 use std::{
     io::Read,
@@ -6,6 +10,7 @@ use std::{
     process::{Command, Stdio},
 };
 
+#[derive(serde::Serialize)]
 pub struct DatabaseRestore {
     pub database: String,
     pub staging: PathBuf,
@@ -15,6 +20,48 @@ pub struct DatabaseRestore {
 /// Never selects an existing restore database, applies grants from the source,
 /// activates RusTok, or touches a Storage provider.
 pub fn restore_database(reader: impl Read, private_parent: &Path) -> Result<DatabaseRestore> {
+    let (staged, manifest) = stage_verified(reader, private_parent)?;
+    import_staged(staged, manifest, None).map(|(database, _)| database)
+}
+
+#[derive(serde::Serialize)]
+pub struct PartialDatabaseRestore {
+    pub database: String,
+    pub staging: PathBuf,
+    pub outcome: &'static str,
+    pub acknowledgement_sha256: String,
+    pub excluded_modules: Vec<String>,
+    pub archive_migration_journal_sha256: String,
+    pub storage_imported: bool,
+    pub migration_authorized: bool,
+    pub serving_authorized: bool,
+}
+
+/// Verify/stage and rederive the exact acknowledgement *before* contacting
+/// PostgreSQL, then import all data through the same isolated DB primitive.
+pub fn restore_database_partial(
+    reader: impl Read,
+    private_parent: &Path,
+    target: &CompositionPassport,
+    excluded: &[String],
+    acknowledgement: &str,
+) -> Result<PartialDatabaseRestore> {
+    let mut reader = ArchiveDigestReader::new(reader);
+    let (staged, manifest) = stage_verified(&mut reader, private_parent)?;
+    let preview = plan_partial(&manifest, reader.finish(), target, excluded)?;
+    ensure!(
+        preview.acknowledgement_sha256 == acknowledgement,
+        "partial restore acknowledgement does not match verified archive, target and named exclusions"
+    );
+    let (_, receipt) = import_staged(staged, manifest, Some(preview))?;
+    receipt.context("partial import did not record an isolated receipt")
+}
+
+fn import_staged(
+    staged: tempfile::TempDir,
+    manifest: Manifest,
+    partial: Option<PartialRestorePreview>,
+) -> Result<(DatabaseRestore, Option<PartialDatabaseRestore>)> {
     let host = std::env::var("PGHOST")
         .context("set PGHOST explicitly to the isolated PostgreSQL instance")?;
     ensure!(
@@ -28,7 +75,6 @@ pub fn restore_database(reader: impl Read, private_parent: &Path) -> Result<Data
         "PGDATABASE must be a plain maintenance database name"
     );
 
-    let (staged, manifest) = stage_verified(reader, private_parent)?;
     let database = staged
         .path()
         .file_name()
@@ -99,10 +145,46 @@ pub fn restore_database(reader: impl Read, private_parent: &Path) -> Result<Data
         restored_journal == manifest.migration_journal,
         "migration journal mismatch in isolated database {database}; inspect or remove it manually"
     );
-    Ok(DatabaseRestore {
+    let receipt = if let Some(preview) = partial {
+        let receipt = PartialDatabaseRestore {
+            database: database.clone(),
+            staging: staged.path().to_owned(),
+            outcome: "isolated_partial_database_import",
+            acknowledgement_sha256: preview.acknowledgement_sha256.clone(),
+            excluded_modules: preview
+                .plan
+                .excluded_modules
+                .iter()
+                .map(|module| module.slug.clone())
+                .collect(),
+            archive_migration_journal_sha256: restored_journal.entries_sha256,
+            storage_imported: false,
+            migration_authorized: false,
+            serving_authorized: false,
+        };
+        let save = || -> Result<()> {
+            let file =
+                crate::create_private_file(&staged.path().join("partial-restore-plan.json"))?;
+            serde_json::to_writer_pretty(&file, &preview)?;
+            file.sync_all()?;
+            let file =
+                crate::create_private_file(&staged.path().join("partial-import-receipt.json"))?;
+            serde_json::to_writer_pretty(&file, &receipt)?;
+            file.sync_all()?;
+            Ok(())
+        };
+        save().with_context(|| {
+            format!("record isolated partial import for {database}; inspect or remove it manually")
+        })?;
+        Some(receipt)
+    } else {
+        None
+    };
+    let result = DatabaseRestore {
         database,
         staging: staged.keep(),
-    })
+    };
+    Ok((result, receipt))
 }
 
 fn postgres_tool(program: &str, host: &str) -> Command {

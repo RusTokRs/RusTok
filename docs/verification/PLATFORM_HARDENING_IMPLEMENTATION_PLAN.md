@@ -555,7 +555,11 @@ structurally rather than through a broad text allowlist.
      without writes. Interleaved non-prefix history was refused.
      Non-prefix/retained optional-owner history still needs
      an owner-approved execution contract. Deliver [explicit partial restore](../../DECISIONS/2026-12-26-explicit-partial-backup-restore.md)
-     with a named operator-authorized missing optional owner set. Verify empty
+     with a named operator-authorized missing optional owner set. The
+     standalone CLI implements preview and digest-acknowledged isolated
+     database import, preserving all rows, journal history and staged
+     objects; targeted retained/empty custom-owner fixture CI is pending.
+     This does not admit serving or sparse migration execution. Verify empty
      and retained-data cases, preserve owner rows/objects/history and expose
      partial outcome; Core, active dependency, integrity and security failures
      still block serving.

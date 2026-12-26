@@ -88,8 +88,11 @@ migration compatibility on independently admitted target compositions and
 effective tenant-state verification remain separate required gates. The
 [explicit partial restore contract](../../DECISIONS/2026-12-26-explicit-partial-backup-restore.md)
 also requires named optional-owner exception, preserved data/history,
-separate partial outcome and refusal of unsafe serving; it has no runtime
-verification yet.
+separate partial outcome and refusal of unsafe serving. The isolated
+partial import CLI and fixture cover exact archive/target/exclusion
+acknowledgement, retained and empty custom-owner data, preserved journal
+and no serving authority; targeted evidence is pending. Owner-aware
+migration and partial serving remain unimplemented.
 
 ## Main Documents
 
