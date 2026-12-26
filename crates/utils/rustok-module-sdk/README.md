@@ -42,14 +42,12 @@ project separately; the SDK remains the sole WIT/bindings owner.
 
 ## Known Limitations / Pending Implementation
 
-Both rendered checkout-SDK fixtures now pass strict four-archive cold cache
-and immutable seed verification, actual WIT signatures and Wasmtime execution.
-The previous lock contained 38 registry archives and 12 denied build scripts.
-The prepublication release gate packages the SDK with its canonical license,
-API contract, WIT, generated source and author test, then compiles the generated
-guest fixtures using only that archive's verified unpacked bytes. Actual SDK
-publication, canonical registry-backed CLI lockfile, full isolated worker build
-and deployment evidence remain open.
-See the [implementation evidence](./docs/implementation-plan.md#script-free-guest-dependency-closure).
+Two independently created SDK `0.1.0` release-candidate archives from the same
+clean revision match byte-for-byte. Both rendered guests compiled from the
+verified unpacked package and passed the strict archive parser, four-archive
+cold cache and seed verification, WIT signatures and real Wasmtime execution.
+Actual SDK publication, canonical registry-backed CLI lockfile, full isolated
+worker build and deployment evidence remain open.
+See the [exact candidate evidence](./docs/implementation-plan.md#exact-release-candidate-package).
 
 See the [local documentation](./docs/README.md).

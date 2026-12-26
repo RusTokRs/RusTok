@@ -7,7 +7,6 @@ const CHANNEL_MIGRATION: &str = "m20261214_000023_bind_legacy_shop_routes_to_def
 const SLUG: &str = "native-update-test";
 const NAME: &str = "Created on the predecessor";
 const SUCCESSOR_NAME: &str = "Created on the successor";
-const JOURNAL_MISMATCH: &str = "migration journal does not exactly match its executable plan";
 
 #[derive(Serialize, Deserialize)]
 struct Account {
@@ -21,17 +20,29 @@ pub(in super::super) fn with_version_migration() -> bool {
     std::env::var_os("RUSTOK_NATIVE_STOCK_VERSION_MIGRATION").is_some()
 }
 
+fn version_migration_name() -> String {
+    let name = std::env::var("RUSTOK_NATIVE_STOCK_VERSION_MIGRATION")
+        .expect("version migration fixture must name its added executable migration");
+    if name == "1" {
+        CHANNEL_MIGRATION.to_owned()
+    } else {
+        assert!(
+            name.starts_with('m')
+                && name
+                    .bytes()
+                    .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_'),
+            "version migration fixture needs a canonical migration identity"
+        );
+        name
+    }
+}
+
 async fn version_applied(db: &DatabaseConnection) -> bool {
-    db.query_one_raw(Statement::from_sql_and_values(
-        DbBackend::Postgres,
-        "SELECT EXISTS(SELECT 1 FROM seaql_migrations WHERE version = $1) AS applied",
-        [CHANNEL_MIGRATION.into()],
-    ))
-    .await
-    .unwrap()
-    .unwrap()
-    .try_get("", "applied")
-    .unwrap()
+    let migration = version_migration_name();
+    migration_journal(db)
+        .await
+        .iter()
+        .any(|(name, _)| name == &migration)
 }
 
 pub(in super::super) async fn record_compatible_release_evidence(
@@ -127,6 +138,12 @@ pub(super) async fn verify_account(fixture: &SuccessorBootFixture, port: u16) {
     login_and_read(port, &account).await;
 }
 
+pub(super) async fn verify_source_after_denied_update(fixture: &SuccessorBootFixture, port: u16) {
+    verify_account(fixture, port).await;
+    let written = register(port, "Created after rejected maintenance").await;
+    login_and_read(port, &written).await;
+}
+
 async fn login_and_read(port: u16, account: &Account) {
     let client = client();
     let response = client
@@ -162,6 +179,7 @@ pub(super) async fn rehearse_before_maintenance(
         fixture.endpoint != endpoint,
         "rehearsal must not target the source database"
     );
+    let source_journal = migration_journal(db).await;
     let pg_dump = PathBuf::from(std::env::var_os("RUSTOK_NATIVE_STOCK_TEST_PG_DUMP").unwrap());
     let mut command = Command::new(pg_dump.with_file_name("pg_restore"));
     command
@@ -184,6 +202,11 @@ pub(super) async fn rehearse_before_maintenance(
         "isolated rehearsal restore failed"
     );
     let clone = rehearsal.connection();
+    assert_eq!(
+        migration_journal(&clone).await,
+        source_journal,
+        "restored rehearsal must preserve the exact original journal"
+    );
     let target = clone.query_one_raw(Statement::from_string(
         DbBackend::Postgres,
         "SELECT c.system_identifier::text, d.oid::bigint AS database_oid, d.datname::text AS database_name,
@@ -215,6 +238,25 @@ pub(super) async fn rehearse_before_maintenance(
         );
     }
     let journal = migration_journal(&clone).await;
+    if with_version_migration() {
+        let migration = version_migration_name();
+        assert_eq!(
+            journal.len(),
+            source_journal.len() + 1,
+            "the fixture must exercise exactly one new executable migration"
+        );
+        assert_eq!(
+            journal
+                .iter()
+                .filter(|(name, _)| name != &migration)
+                .cloned()
+                .collect::<Vec<_>>(),
+            source_journal,
+            "the successor must not rewrite or remove prior migration rows"
+        );
+    } else {
+        assert_eq!(journal, source_journal);
+    }
     let journal_digest =
         digest(&rustok_api::manifest_hash::canonical_json_bytes(&journal).unwrap());
     let old = spawn_fixture_host(fixture, rehearsal, predecessor, port, false);
@@ -228,12 +270,27 @@ pub(super) async fn rehearse_before_maintenance(
         .expect("the unmodified old build must reject the expanded journal")
         .unwrap();
         drop(control);
-        assert!(!output.status.success());
-        let err = String::from_utf8_lossy(&output.stderr);
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        assert!(err.contains(JOURNAL_MISMATCH) || stdout.contains(JOURNAL_MISMATCH));
+        // Managed hosts deliberately redact the underlying schema error.
+        // The same executable already served the source journal successfully;
+        // the exact single added row plus this typed startup stage proves
+        // refusal at schema readiness, not a random crash or missing config.
+        let stage = rustok_runtime::ManagedCoreStartupStage::SchemaReadiness;
+        let failure = rustok_runtime::ManagedCoreStartupFailure { stage };
+        assert_eq!(
+            output.status.code(),
+            Some(i32::from(stage.exit_code())),
+            "the retained host must fail at schema readiness"
+        );
+        assert!(String::from_utf8_lossy(&output.stderr).contains(&failure.to_string()));
         assert!(TcpStream::connect(("127.0.0.1", port)).await.is_err());
-        (false, json!({"result": JOURNAL_MISMATCH}))
+        (
+            false,
+            json!({
+                "result": "incompatible_migration_inventory",
+                "startup_stage": stage.label(),
+                "exit_code": stage.exit_code(),
+            }),
+        )
     } else {
         wait_for_fixture_ready(port, &old).await;
         verify_account(fixture, port).await;
@@ -251,6 +308,11 @@ pub(super) async fn rehearse_before_maintenance(
         "the old build must not edit the journal"
     );
     assert!(TcpStream::connect(("127.0.0.1", port)).await.is_err());
+    assert_eq!(
+        migration_journal(db).await,
+        source_journal,
+        "isolated rehearsal must not change the live source journal"
+    );
     // The group keeps both stores until native owner settlement, not just
     // until this rehearsal's host has exited.
     let evidence = digest(&rustok_api::manifest_hash::canonical_json_bytes(&read_write).unwrap());
@@ -443,21 +505,10 @@ impl RetainedPredecessorProbe {
     }
 }
 
-async fn migration_journal(db: &DatabaseConnection) -> Vec<(String, i64)> {
-    db.query_all_raw(Statement::from_string(
-        DbBackend::Postgres,
-        "SELECT version, applied_at FROM public.seaql_migrations ORDER BY version",
-    ))
-    .await
-    .unwrap()
-    .into_iter()
-    .map(|row| {
-        (
-            row.try_get("", "version").unwrap(),
-            row.try_get("", "applied_at").unwrap(),
-        )
-    })
-    .collect()
+pub(super) async fn migration_journal(db: &DatabaseConnection) -> Vec<(String, i64)> {
+    rustok_core::migrations::observe_postgres_migration_journal(db)
+        .await
+        .unwrap()
 }
 
 fn client() -> reqwest::Client {

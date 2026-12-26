@@ -321,22 +321,34 @@ separate rehearsal database, uses fixture release/admission state, and
 does not test the first-install supervisor's in-process handoff.
 
 Set `RUSTOK_NATIVE_STOCK_VERSION_MIGRATION=1` only with the complete cutover
-fixture and two builds whose migration inventories differ. The older build
-must not contain Channel migration
+fixture and two builds whose migration inventories differ by exactly one
+migration. The older build must not contain Channel migration
 `m20261214_000023_bind_legacy_shop_routes_to_default_channel`; the newer
-build must contain it. This mode creates an account through the predecessor API, restores a test
-copy from that database's backup, and runs the new migration only on the
-copy. The exact predecessor refuses that expanded journal. The separately
-signed negative rehearsal must be rejected by `update-maintenance` before
-any stop authorization, while the old process still serves the account.
-The original database is not migrated. This is a negative compatibility
-check, not a rollback command. Never remove migration history to make the
-old executable start.
+build must contain it. Alternatively set the variable to the exact added
+migration identity for another independently linked pair. This mode creates
+an account through the predecessor API, restores a test copy from that
+database's backup, and runs the new migration only on the copy. It verifies
+that every original journal row and timestamp survives and exactly the
+named row is added. The exact predecessor refuses that expanded journal
+at the managed host's typed `schema_readiness` startup stage, without
+exposing the underlying database error or opening a listener.
+The separately signed negative rehearsal must be rejected by
+`update-maintenance` before any stop authorization, while the old listening
+process continues to read existing accounts and accept new writes. Both
+owner heads and the original journal remain unchanged. This is a negative
+compatibility check, not a rollback command. Never remove migration history
+to make the old executable start. For local fixture builds, a deliberately
+added migration must be confined to a disposable source/build variant and
+never registered in the production inventory.
 
 Without the version-migration flag, use two compatible artifacts with the
 same inventory. The same fixture signs a positive rehearsal only after the
 predecessor reads the original account, creates another on the copy and
-reads it back via the API. The maintenance grant can then trigger the real
+reads it back via the API. The Recovery CLI scenario also signs an otherwise
+exact negative rehearsal and requires refusal before permitting a separate
+compatible approval. A positive signature bound to a different journal
+must also be refused by the live owner. Neither refusal may change the
+owner heads or live journal or stop the incumbent from serving. The maintenance grant can then trigger the real
 exit, followed by the separate launch and optional activation steps.
 With agent cutover enabled, the fixture creates another account through the
 active successor and stops it through the supervisor. It then starts the

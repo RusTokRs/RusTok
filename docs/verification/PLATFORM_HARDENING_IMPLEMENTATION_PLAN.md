@@ -477,15 +477,32 @@ structurally rather than through a broad text allowlist.
   from an operator-drained source alongside staged Storage. It can also stage
   verified payloads, import PostgreSQL into a new database on an isolated
   instance, and rebuild a new Local Storage root under the original keys.
+  The first scoped [physical archive roundtrip](../../crates/utils/rustok-backup-archive/README.md#verification-boundary)
+  exercises the existing tool with two disposable PostgreSQL clusters and
+  actual Local Storage readback; [run 51952040749](https://github.com/RusTokRs/RusTok/actions/runs/51952040749)
+  on `b1848448` passed five exact invocations. Two independent PostgreSQL
+  clusters, repeated restores, database/object reference hashes, corrupt and
+  unconfirmed restore refusal and unchanged source/target state were verified.
+  This baseline does not establish an installed platform recovery point.
   Remaining work, in order:
-  1. Finish coordinated PostgreSQL + Local Storage capture: writer fencing and
+  1. Bind each recovery point to the canonical immutable release/role-bundle,
+     selected module set, capture time, migration identity and protected artifact
+     availability. Store data separately from the binary artifact retention;
+     do not copy executables into every archive or use mutable source to recreate
+     a previous release. Maintain independent disaster-recovery copies of the
+     retained release artifacts and trust evidence.
+  2. Finish coordinated PostgreSQL + Local Storage capture: writer fencing and
      export of permanent local objects into the same archive.
-  2. Complete and verify isolated Local Storage restores: check release/module
-     compatibility and migrations, retain target deployment settings (including
-     Monolith-to-Headless restores), and verify database references to restored objects.
-  3. Document PostgreSQL point-in-time recovery and the local backup/restore
+  3. Complete and verify isolated Local Storage restores: install the matching
+     release, check release/module compatibility and migrations, retain target
+     deployment settings (including Monolith-to-Headless restores), and verify
+     database references to restored objects. Restore an earlier point with the
+     exact compatible release, preserve the incumbent before a separately
+     authorized selection, verify post-point changes do not silently reappear,
+     and reconcile any external effects before traffic or worker admission.
+  4. Document PostgreSQL point-in-time recovery and the local backup/restore
      procedure, and run scheduled end-to-end drills on isolated targets.
-  4. Add S3-compatible backup and restore, including provider-versioned objects,
+  5. Add S3-compatible backup and restore, including provider-versioned objects,
      only after the local workflow is verified. S3 is the final item and does not
      block delivery of Local Storage support.
 - `HARD-305` Add secret rotation, key rotation and emergency credential revocation runbooks.

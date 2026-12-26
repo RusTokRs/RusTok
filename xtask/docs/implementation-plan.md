@@ -913,6 +913,41 @@ richtext/schema features and did not register Content as a native module.
 Both embedded Admin build commands explicitly select `mod-content` rather
 than hiding the missing registry entry or using the default full server.
 
+**Live embedded hydrated FBA browser evidence, 2026-12-26.** The selected
+actual server with `embed-admin-hydrate,mod-content,mod-translation,mod-scaffold_matrix_localized`
+built successfully on main `43d3e708` after the admission-accessor and
+explicit Content registration corrections. The actual 0.2.130 bindgen
+JS/WASM assets and selected host ran on a newly created PostgreSQL
+18.7 cluster, Chromium 159.0.8154.6 and Playwright 1.65.1. The first
+browser execution reached the genuine hydrated login DOM but a JWT
+generation-fence failure terminated the debug host. Preserve the existing
+fence; reserve CPU headroom for the database/host by running Chromium
+at lower priority on a subset of the fixture computer's CPUs. The
+subsequent run reached all four owner writes and correctly rejected the
+disabled module through the current tenant-wide permission check rather
+than the later availability code. Require the documented authority
+denial and confirm actual module state before and after this replay.
+The unchanged selected server and emitted WASM, with that narrow
+test assertion correction, completed `--profile hydrated-fba-admin`
+**1/1 PASS (1.2 minutes), exit 0**. The original server login and
+protected record DOM survived Auth, Modules and owner-read comparison;
+genuine create/edit/publish replies were withheld twice each. Same-tab
+journal recovery after full document loads and a real same-actor login
+used an updated session ID with the exact original native JSON and UUID,
+then withdrawal retained one record at revision 4. Wrong actor/tenant,
+anonymous and disabled-module replay were refused, re-enabled historical
+publication replay did not resurrect the withdrawn record, and no
+scriptless or owner GraphQL browser fallback occurred. The independent
+real database witness passed: exactly four completed generated-owner
+receipts and two durable localized refresh facts at revisions 3 and 4.
+Strict TypeScript, six focused launcher tests and scoped server rustfmt
+passed; the SQL witness independently rejects deliberately duplicated facts.
+The final main sync `1e6118c7` changes only docs, workflows, tests and
+CLI/worker code outside the resolved host and WASM graphs; no Cargo
+manifest, lockfile or selected runtime source changed. No platform-wide
+suite, deployed TLS, separate broker or release host qualification is
+claimed.
+
 **Selected remote FBA projection transport increment.** Generate an
 external selected Distribution profile with the actual gRPC owner
 entrypoint and two separately provisioned PostgreSQL databases. The
@@ -939,18 +974,32 @@ and intent-generation migrations instead of an outdated tenant_modules shape.
 After [two consumers](../../crates/utils/rustok-test-utils/docs/implementation-plan.md#mounted-consumer-tests)
 verify the shared helpers, extend the current scaffold and integration profile.
 
-- [ ] Generate a real operation through each selected transport, with its
+- [x] Generate a real operation through each selected transport, with its
   declared result, denied request and tenant boundary. Exercise writes
   through replay and inspect their documented effects. Generate a port
   consumer for a published port without an HTTP or GraphQL surface.
   Keep private modules on owner-local tests.
-- [ ] Include test-only dependencies, setup and a runnable example. Preview
+- [x] Include test-only dependencies, setup and a runnable example. Preview
   the named target, fixtures, selected providers and required services
   before execution. Keep real external adapters opt-in.
-- [ ] Run the generated checks unchanged in a disposable checkout. Break
+- [x] Run the generated checks unchanged in a disposable checkout. Break
   the response shape or authorization in a disposable fixture and require
   the test to fail for that reason. Verify no unrelated owner or default
   server build enters the test graph.
+
+**Contract-level closeout.** The named generated API, mounted HTTP,
+port-only and separately supervised gRPC/Distribution cases above meet
+the selected transport and dependency-graph criteria; the P1 private/local
+record control below supplies owner-local evidence without published
+ports or endpoints. Both native and FBA selected integrations exercise
+the declared read/write contracts with independent authority, response and
+effect assertions; the disposable negative controls and explicit previews
+witness the runner requirements. The supplementary real Next, scriptless
+Leptos and hydrated Leptos cases prove browser recovery, not isolation of
+the existing embedded host's mandatory schema/UI packages. External TLS,
+separate broker, independent package lifecycle and production release-host
+qualification remain distinct gates rather than implicit claims of this
+generated API checklist.
 
 ## Module authoring sequence
 

@@ -7,6 +7,67 @@ connects to PostgreSQL or Storage, changes a manifest, or admits traffic.
 cargo run -p rustok-backup-archive -- verify platform-backup.tar
 ```
 
+## Verification boundary
+
+The focused [Platform Backup Roundtrip workflow](../../../.github/workflows/platform-backup-roundtrip.yml)
+runs the real binary against two independently provisioned, disposable
+PostgreSQL 16 clusters and a private Local Storage staging/restore tree.
+It captures a quiesced synthetic source, verifies the actual archive,
+restores only into new databases and a new Local Storage root, and checks
+database object references against the restored byte counts and SHA-256.
+A payload over 8 MiB exercises multipart import and an empty object exercises
+the create-only path. It verifies an existing archive is not overwritten,
+a corrupted archive and missing operator acknowledgement cannot create a
+database, a non-authorized role cannot connect to the restored database,
+foreign key and RLS policy metadata survive, and repeat restore builds a
+distinct target. Post-capture source changes remain on the source, not in
+the restored snapshot. It measures fixture capture/restore duration and
+retains redacted evidence only, never the dump. This is the first physical
+archive primitive verification, not an installed module profile, coordinated
+writer fence, full security/grant restore, PITR, or production disaster
+recovery.
+[Run 51952040749](https://github.com/RusTokRs/RusTok/actions/runs/51952040749)
+on `b1848448a6bf66d347c64ca783d173e58050f06d` passed all five exact
+invocations and scoped formatting. Two independent PostgreSQL 16 clusters
+used 16.16 client tools. The verified archive contained an actual 5,829-byte
+custom-format database dump and three Local Storage objects totaling
+8,388,645 bytes, with 8,400,384 archive bytes. Capture took 120 ms; isolated
+PostgreSQL + Local Storage restoration took 256 ms in this disposable
+fixture (not a platform RPO/RTO guarantee). Two restores had distinct database
+identities, retained the same snapshot, and matched database references to
+restored bytes. Existing database and archive were unchanged, corrupt input
+created no database, unauthorized CONNECT was denied, foreign key and RLS
+policy metadata survived, and a post-capture receipt remained exclusively
+in the source. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51952040749/artifacts/17912484720).
+
+## Target recovery contract
+
+The intended operator experience is install the required RusTok composition,
+select a recovery point, preview the replacement, and restore its data. The
+backup archive contains data, not a duplicate of the server or UI executable.
+A recovery point must bind its capture time and source deployment to the
+canonical immutable release/role-bundle and exact selected module/migration
+identities, including the artifact digests needed to redeploy that composition.
+The current format 1 source-release text is descriptive rather than this
+complete authority. Reuse the [release owner contract](../../../docs/modules/module-release-rollback-plan.md#snapshots-and-restore)
+and its separately retained artifacts; never reconstruct an old release from
+mutable source or infer compatibility from a version string. Artifact bundles
+and verification/trust evidence must have independent protected retention and
+backup sufficient for the lifetime of all referenced recovery points.
+
+Restore the selected point into new isolated PostgreSQL and Storage targets
+before any cutover, verify the admitted release, journal/schema, references,
+owners, tenant/security state and external effects, and keep target deployment
+configuration and external secret authority separate. Capture the incumbent
+state before a destructive selection. Source credentials and serving state
+do not cross by implication. Code rollback against current data requires its
+own compatibility proof; data rollback to a prior recovery point intentionally
+omits later changes unless independently reconciled. Restore never automatically
+clears current quarantine/revocation or replays irreversible external effects.
+Cutover and eventual deletion of the predecessor remain separate confirmed
+owner operations. The current archive primitives do not yet implement this
+complete contract.
+
 ## Pack an already captured recovery point
 
 Prepare a **private and immutable** staging directory. The operator or capture

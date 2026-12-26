@@ -201,7 +201,12 @@ async function signIn(page: Page, context: BrowserContext) {
   await page.locator("#signin-tenant").fill(tenant);
   await page.locator("#signin-email").fill(email);
   await page.locator("#signin-password").fill(password);
+  const loginResponse = page.waitForResponse(response =>
+    new URL(response.url()).pathname === "/api/fn/auth/sign-in" && response.request().method() === "POST");
   await page.locator('form:has(#signin-password) button[type="submit"]').click();
+  const admitted = await loginResponse;
+  expect(admitted.ok(), "real native Auth sign-in HTTP status " + admitted.status()).toBe(true);
+  expect(admitted.headers()["serverfnerror"]).toBeUndefined();
   await expect(page).toHaveURL(/\/admin\/dashboard/);
   await expect.poll(async () => (await context.cookies(origin)).some(cookie =>
     cookie.name === refreshCookie && cookie.httpOnly)).toBe(true);
@@ -337,10 +342,15 @@ test("embedded hydrated FBA Admin retains exact native writes across lost replie
   expect(await wrongTenant.text()).toContain("PERMISSION_DENIED: Invalid admin request authority");
   expect((await nativeReplay(publish, publish.wire, false)).ok).toBe(false);
   await setEnabled(false);
+  expect((await settings()).enabled).toBe(false);
   const revoked = await nativeReplay(publish);
   expect(revoked.ok).toBe(false);
-  expect(await revoked.text()).toContain("MODULE_NOT_ENABLED");
+  // Disabling native grants can remove the current tenant-wide permission
+  // before the module availability check runs. Both documented authority
+  // denials are valid, not an arbitrary transport or owner failure.
+  expect(await revoked.text()).toMatch(/MODULE_NOT_ENABLED:|PERMISSION_DENIED: Current tenant-wide permission is required/);
   await setEnabled(true);
+  expect((await settings()).enabled).toBe(true);
   const historical = await nativeReplay(publish);
   expect(historical.ok).toBe(true);
   expect(await historical.json()).toEqual(publish.record);

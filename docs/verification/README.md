@@ -21,6 +21,27 @@ This section collects verification plans for the main platform circuits and capt
 
 Execution plans and remediation backlogs should not live in this section as an endless task list. Only verification rules, target commands, and links to profile plans remain here.
 
+## Platform backup and restore verification
+
+The [Platform Backup Roundtrip workflow](../../.github/workflows/platform-backup-roundtrip.yml)
+runs four exact archive/refusal controls and the real isolated PostgreSQL +
+Local Storage roundtrip (two disposable PostgreSQL 16 clusters, synthetic
+data and actual file bytes). It requires verified referenced objects,
+non-overwriting capture and restore, corrupted archive refusal, preserved
+post-capture source state, restored foreign key/RLS policy metadata,
+restricted database connection and measured capture/restore duration. It
+retains redacted JSON evidence only. See the
+[archive owner contract](../../crates/utils/rustok-backup-archive/README.md#verification-boundary).
+[Run 51952040749](https://github.com/RusTokRs/RusTok/actions/runs/51952040749)
+on `b1848448` passed all five exact invocations and scoped formatting. It
+verified an actual 5,829-byte database dump and 8,388,645 Storage bytes,
+8,400,384 archive bytes, 120 ms capture and 256 ms isolated restore on two
+separate disposable PostgreSQL 16 clusters. Both restores retained the same
+snapshot; the post-capture source receipt remained absent from the restored
+copy. The existing database/archive and unauthorized CONNECT denial were
+verified. This is a primitive smoke, not a coordinated backup of a running
+installation, deployment RPO/RTO target or full platform disaster recovery.
+
 ## Main Documents
 
 - [Summary Verification Plan](./PLATFORM_VERIFICATION_PLAN.md)
@@ -429,8 +450,33 @@ files remain identical, and independently inspects the SDK archive through the
 worker's existing strict parser. The four registry archives still undergo
 the actual unchanged cache stage and verified seed. The candidate `.crate`
 and source/lock/component evidence are retained as CI artifacts; they do not
-create a registry release. Actual new package and component results are
-pending; see the [SDK package gate](../../crates/utils/rustok-module-sdk/docs/implementation-plan.md#exact-release-candidate-package).
+create a registry release. [Run 51947404738](https://github.com/RusTokRs/RusTok/actions/runs/51947404738)
+on `43d3e70` passed 34 exact invocations (15 Template, 19 Alloy) and scoped
+formatting. Both independent packages contained the same 16 regular files,
+18,815 compressed bytes and SHA-256
+`d87a30804d92031dc305bed30713f26fd98d6355f4285c227305bbc0b97515cc`.
+The native SDK author test, actual package archive parser and four-archive
+cold seed passed in both jobs. The exact component hashes, WIT digests and
+Wasmtime metrics matched the preceding checkout SDK run. The archive and
+full source inventory are available in the [Template](https://github.com/RusTokRs/RusTok/actions/runs/51947404738/artifacts/17911414291)
+and [Alloy](https://github.com/RusTokRs/RusTok/actions/runs/51947404738/artifacts/17911418196)
+artifacts (7-day retention). See the [SDK package gate](../../crates/utils/rustok-module-sdk/docs/implementation-plan.md#exact-release-candidate-package).
+Qualification is for the exact tested revision and archive; publication and
+full worker admission remain separate.
+
+The same workflow supports explicit manual registry-only verification:
+select `sdk_registry_mode=true` with the qualified source revision and
+archive SHA-256. It exclusively consumes the official index and registry
+archive, validates the exact standalone source through the real module-init
+owner command without regenerating its lock, and compiles both guests with
+no Cargo patch. The unchanged worker stage must accept all five registry
+archives and verify the seed. Prepublication CI exercises the exact registry
+identity negative controls and owner CLI dry-run compilation.
+[Run 51949970457](https://github.com/RusTokRs/RusTok/actions/runs/51949970457)
+on `beb66bb` passed 35 exact Rust invocations, four exact Python controls,
+both identical local packages, strict cache/seed, WIT and Wasmtime verification.
+The positive registry path requires the SDK release and has not run. No
+publication command is in the workflow. See the [SDK registry mode](../../crates/utils/rustok-module-sdk/docs/README.md#verify-an-already-published-sdk).
 
 Dependency-specific checks on manifest/lockfile changes, release workflows,
 and required repository approval evaluators retain their own triggers.

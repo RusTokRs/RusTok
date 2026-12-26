@@ -107,6 +107,31 @@ registry dependencies. Evidence and the candidate `.crate` are retained in
 CI artifacts. No registry record or checksum for the unpublished SDK is
 fabricated; the isolated release build remains a later gate.
 
+## Verify an already-published SDK
+
+The same workflow has an explicit manual registry-only mode. It never
+publishes a package. After confirming a release exists in crates.io, dispatch
+with the exact source revision and SHA-256 from the qualified archive:
+```sh
+gh workflow run rendered-wasi-component.yml --ref main \
+  -f sdk_registry_mode=true \
+  -f sdk_release_revision=43d3e7089811147d360ceb0331522b0a77362c6f \
+  -f sdk_release_sha256=d87a30804d92031dc305bed30713f26fd98d6355f4285c227305bbc0b97515cc
+```
+These example identities are the already qualified SDK 0.1.0 candidate,
+not authorization to publish it. A later release needs its own exact
+qualified revision and archive checksum. Registry mode refuses a missing,
+duplicate, yanked or substituted index row, and compares the downloaded
+Cargo archive with the source checkout at the exact release commit. It
+runs the real module-init command provider to generate the standalone
+fixture's lock and validates it without regenerating the lock. The other
+fixture resolves directly via Cargo. Neither uses a patch. Both verify the
+actual Cargo registry package identity, lock checksum, source files,
+all five compressed archives (SDK plus four dependencies), worker cache
+stage, immutable seed, component ABI and real Wasmtime. This mode is still
+a focused pre-deployment check; mTLS, hardened OCI worker, publication
+and runtime admission have their own evidence.
+
 The build worker compiles guest crates with the pinned component toolchain and
 then derives the WIT surface from the produced component. Admission rejects an
 artifact whose imports, exports, package, world, or package version differs

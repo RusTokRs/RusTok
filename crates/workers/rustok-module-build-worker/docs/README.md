@@ -593,8 +593,36 @@ through the same bounded archive parser and strict manifest admission, using
 the SDK identity from the actual fixture lock. It remains a local package in
 that lock; its locally computed digest is not a registry checksum and it is
 not added to the registry cache. All four registry archives go through the
-same complete stage and seed checks. The package candidate and its evidence
-are retained in CI; exact runtime/packaging evidence is pending.
+same complete stage and seed checks.
+[Run 51947404738](https://github.com/RusTokRs/RusTok/actions/runs/51947404738)
+on `43d3e7089811147d360ceb0331522b0a77362c6f` passed both independent
+actual package inspections: SDK `0.1.0`, 18,815 compressed bytes, SHA-256
+`d87a30804d92031dc305bed30713f26fd98d6355f4285c227305bbc0b97515cc`,
+70,656 expanded bytes including tar framing. Both clean packages contained
+16 files, matched all original source/license/manifest bytes as appropriate,
+passed the exact native author API test and retained the same four registry
+archives and cold seed digest as the preceding CI. All 34 exact invocations
+(15 Template, 19 Alloy), component and WIT hashes, real Wasmtime outcomes
+and scoped formatting passed. The exact qualified local archive and evidence
+are available through the [SDK owner evidence](../../../utils/rustok-module-sdk/docs/implementation-plan.md#exact-release-candidate-package).
+This is not the published SDK archive or isolated OCI build admission.
+
+The explicit registry verification mode of the same workflow independently
+requires the official crates.io sparse-index entry to match the qualified
+SDK checksum and be non-yanked, then checks the corresponding actual
+registry archive against the release revision. Only this mode requires the
+SDK itself to appear as a registry package in the actual fixture lock.
+The unchanged production cold-cache stage and seed verification then cover
+all five registry archives, not four plus a fabricated SDK entry. Local mode
+keeps the SDK as an explicitly patched local package and inspects the local
+archive separately. [Run 51949970457](https://github.com/RusTokRs/RusTok/actions/runs/51949970457)
+on `beb66bb` passed both prepublication paths, 35 exact Rust invocations
+and four exact Python index controls. The new local archive's SHA-256 was
+`9717cd3248075058d54b14bbf9c07d7aba4b4105c4ac6a9df5c889b4933dd0c0`,
+20,245 bytes, accepted independently by the strict parser; four registry
+archives, unchanged seed and actual component checks remained green.
+Registry-positive execution is pending publication; the manual workflow
+neither publishes nor executes a remote OCI worker.
 
 The resolved metadata package identities and edges must be a subset of the
 exact verified lock graph; ambiguous short dependency identities, unknown
