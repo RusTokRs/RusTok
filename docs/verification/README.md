@@ -99,7 +99,14 @@ creation and denied unauthorized CONNECT. The [restored journal phase](../../DEC
 adds a distinct typed isolated execution boundary. The physical backup
 fixture now tests canonical planning and execution on the excluded-owner
 journal with interleaved active steps, exact replay and unchanged captured
-timestamps; targeted evidence is pending. Ordinary prefix rejection remains.
+timestamps. [Run 51969143925](https://github.com/RusTokRs/RusTok/actions/runs/51969143925)
+on `b037b4f8` passed twelve exact unit invocations, both physical fixtures
+and scoped formatting. One excluded journal row was retained, two active
+steps committed, the terminal journal had four rows, original timestamps
+and owner data survived, failure/restart resumed an exact boundary and replay
+was a no-op. Wrong owner/target/steps/timestamp and unmet prerequisite were
+refused; ordinary prefix rejection remains.
+[Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51969143925/artifacts/17919698733).
 Authenticated owner-aware execution admission and partial serving are open.
 
 ## Main Documents

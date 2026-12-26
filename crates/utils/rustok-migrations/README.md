@@ -442,8 +442,14 @@ restore plan. Recovering from a failed phase requires a fresh connection
 and reconciliation of the same reviewed plan. A phase is not an admission
 receipt: owner-authenticated code/schema, archive and target trust, source
 data ownership, external effects, tenant/RBAC and serving authorization
-remain separate. Targeted backup CI covers the synthetic physical fixture;
-no production partial serving is mounted.
+remain separate. [Platform Backup Roundtrip run 51969143925](https://github.com/RusTokRs/RusTok/actions/runs/51969143925)
+on `b037b4f8` passed the physical fixture using the actual target composer
+and isolated restored-phase runner: one excluded historical row was kept,
+two active pending steps committed, and the original captured timestamps
+remained exact. Failure/restart preserved a committed pending prefix and
+replay did not execute again; conflicting contributors, unmet prerequisite,
+wrong target/order, changed timestamp and ordinary-prefix execution were
+refused. No production partial serving is mounted.
 
 ### Verification evidence
 

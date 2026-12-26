@@ -154,8 +154,19 @@ fixture owners, preserves the excluded Business Plus row/timestamp,
 executes a newly interleaved owner initialization and active backfill,
 and rejects wrong owner, exclusion, target, order and captured timestamp.
 Ordinary prefix execution continues to refuse the same sparse journal.
-CI evidence is pending; actual authenticated phase admission and serving
-are not implemented.
+[Run 51969143925](https://github.com/RusTokRs/RusTok/actions/runs/51969143925)
+on `b037b4f84e182c8b52d50e88d912da4f02dafae9` passed twelve exact unit
+invocations, both physical fixtures and scoped formatting. The new isolated
+phase retained the Business Plus migration row with its original timestamp
+and applied two active steps (one interleaved owner initialization, one
+backfill), leaving four journal rows. An injected failure in the second
+step preserved the first committed step, a new session resumed the exact
+pending boundary and completed-phase replay was a no-op. The wrong owner,
+excluded executable owner, unmet prerequisite, database, step ordering and
+changed original timestamp were refused, as was ordinary prefix execution
+of the partial history. The custom data remained intact and the separate
+empty-owner restore remained unchanged. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51969143925/artifacts/17919698733).
+Actual authenticated phase admission and serving are not implemented.
 
 ## Target recovery contract
 

@@ -556,8 +556,13 @@ structurally rather than through a broad text allowlist.
      The [restored journal phase ADR](../../DECISIONS/2026-12-26-restored-journal-migration-phase.md)
      extends the canonical runner with a separate isolated typed recovery
      boundary for non-prefix and explicitly excluded owner history.
-     Targeted fixture CI is pending; authenticated execution admission,
-     source-code/schema evidence and serving remain separate. Deliver [explicit partial restore](../../DECISIONS/2026-12-26-explicit-partial-backup-restore.md)
+     [Run 51969143925](https://github.com/RusTokRs/RusTok/actions/runs/51969143925)
+     on `b037b4f8` passed twelve exact unit invocations, both physical
+     fixtures and scoped formatting. The restored phase retained one
+     excluded journal row and applied two active steps; failure/restart,
+     exact replay, preserved original timestamps, wrong-owner/target/order
+     rejection and unmet prerequisite refusal were observed. Authenticated
+     execution admission, source-code/schema evidence and serving remain separate. Deliver [explicit partial restore](../../DECISIONS/2026-12-26-explicit-partial-backup-restore.md)
      with a named operator-authorized missing optional owner set. The
      standalone CLI implements preview and digest-acknowledged isolated
      database import, preserving all rows, journal history and staged
