@@ -1,0 +1,129 @@
+# Restored journal migration phase
+
+- Date: 2026-12-26
+- Decision status: Accepted
+- Implementation status: In progress
+- Owners: rustok-migrations, Backup (target), Modules, Installer
+- Extends: [Bounded migration execution](./2026-11-05-bounded-migration-execution.md), [Explicit partial backup restore](./2026-12-26-explicit-partial-backup-restore.md), [Core Backup and offline restore](./2026-12-26-core-backup-and-offline-restore.md)
+- Supersedes: None
+- Superseded by: None
+
+## Context
+
+A restored archive may retain the complete journal of an omitted optional
+module. A newly included module can also contribute migrations earlier in
+the global order than already-applied steps. The current global-prefix
+contract intentionally refuses both for ordinary installation and update.
+Erasing rows or marking pending DDL applied to create a prefix loses history.
+
+## Decision
+
+Keep the ordinary prefix runner and bounded phase unchanged. Add a distinct
+restored-history execution boundary using the same neutral MigrationInventory
+and StepRunner, restricted to a named isolated restored database. The plan
+contains the exact captured journal rows (including applied timestamps and
+contributor identities), explicitly omitted owner set, and exact ordered
+pending target steps. Derive the latter from actual executable inventory,
+never from arbitrary SQL, a synthetic journal or a list of names alone.
+
+For a captured row already in the target, require the same migration
+contributor and verify its target-declared prerequisites were captured.
+An absent captured migration is retained as history only for an explicitly
+excluded module contributor. Platform, unaccounted or changed contributors
+are refused. An excluded owner must have no executable migrations in the
+target plan. The target may add interleaving independent pending identities:
+use the canonical target order and dependency graph for actual execution.
+Transactional recovery remains required. Exact history matching is necessary,
+not proof of compatible source code/schema or authority to migrate.
+
+## Sources of truth and ownership
+
+The applied migration journal is the durable history. MigrationInventory
+owns selected executable order and contributors. Backup owns source archive
+integrity, exact isolated-target acknowledgement and verified owner/source
+evidence; Modules and Installer own composition/release, schema admission and
+serving authority. A contributor slug is not the stable data owner or
+permission to mutate its data.
+
+## Invariants
+
+- Never delete, rewrite, fake or repurpose a captured journal entry.
+- Keep ordinary prefix and installer behavior unchanged.
+- Check the original captured rows and timestamps plus the exact committed
+  prefix of pending steps under the same migration session lock before and
+  after each step. Unknown rows or changed captured history fail.
+- An omitted owner is not executable; an active owner's unmet prerequisite
+  fails rather than being assumed applied.
+- Restrict the restored runner to the explicitly named create-only recovery
+  database, with its non-superuser owner and no default PUBLIC CONNECT.
+  These structural checks do not establish network isolation or authorize
+  any deployment.
+
+## Non-goals
+
+This is not a second migration engine, general live sparse update, generic
+data merge, schema confinement for arbitrary SQL, source provenance service,
+or partial serving admission. No CLI command automatically executes it until
+the owner can verify all execution, schema, security and effect prerequisites.
+
+## Data, transaction, and concurrency boundary
+
+Reuse the same session-bound PostgreSQL lock, no reconnect and one migration
+commit path. Reconcile preserved history and executed pending boundaries;
+interruptions poison the runner and replay needs a new session with the
+same reviewed request. Missing journal fails without installing it. Reject
+nontransactional pending steps. Preserve all original applied timestamps;
+the new committed prefix is observed as recorded migration identities.
+Durable authenticated operation receipts and new-row timestamp reconciliation
+across process restarts remain with the recovery owner.
+
+## Context dimensions
+
+This is whole-database, isolated operator execution. The recovery owner must
+independently bind current platform operator, target, archive, source code,
+schema, exclusion authority and reconciliation of external effects. Restored
+credentials, a name prefix, database permissions and the phase request grant
+no platform authority.
+
+## Events and projections
+
+No serving lifecycle or tenant grant is emitted by the runner. A committed
+step is journal evidence only. Excluded owner data and historical rows remain
+intact and inactive; workers and external effects await independent admission.
+
+## Failure semantics
+
+Abort on unknown or altered journal data, incompatible contributor or
+prerequisite, excluded executable owner, wrong target or boundary, unsupported
+transaction mode, migration failure or lost session. Never force past those
+conditions; preserve the isolated target and original archive.
+
+## Migration and cutover
+
+Opt in through the separate typed restored-phase API; existing CLI and
+ordinary installation/update prefix contracts do not change. Cutover, later
+owner activation, source identity trust, schema checks and operator admission
+remain independent. Do not select a restored database based on phase success.
+
+## Alternatives considered
+
+Deleting excluded journal rows fabricates history. Applying arbitrarily
+filtered steps with an independent executor duplicates lock and transaction
+logic. Relaxing the ordinary prefix rule silently weakens deployment update
+safety. A named isolated recovery boundary preserves the normal contracts.
+
+## Verification
+
+Isolated CI restores a synthetic historical custom-owner archive, retains its
+excluded journal row, initializes an interleaved new owner and backfills the
+active owner through the real shared StepRunner. Verify ordinary prefix
+refusal, wrong contributor/exclusion, changed timestamp, wrong database,
+reordered steps and replay; original rows and timestamps, custom data and
+Storage remain unaffected. Production admission and real deployed owner
+compatibility require separate evidence.
+
+## Consequences
+
+Backup can compose an exact recovery execution request without modifying
+history or retaining every old binary. The typed isolated runner is an
+implementation prerequisite for full partial recovery, not a serving outcome.

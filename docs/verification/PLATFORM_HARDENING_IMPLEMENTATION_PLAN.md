@@ -553,8 +553,11 @@ structurally rather than through a broad text allowlist.
      target with two new bounded steps; preserved history, data and object
      references; rolled back a failed step and repeated a successful phase
      without writes. Interleaved non-prefix history was refused.
-     Non-prefix/retained optional-owner history still needs
-     an owner-approved execution contract. Deliver [explicit partial restore](../../DECISIONS/2026-12-26-explicit-partial-backup-restore.md)
+     The [restored journal phase ADR](../../DECISIONS/2026-12-26-restored-journal-migration-phase.md)
+     extends the canonical runner with a separate isolated typed recovery
+     boundary for non-prefix and explicitly excluded owner history.
+     Targeted fixture CI is pending; authenticated execution admission,
+     source-code/schema evidence and serving remain separate. Deliver [explicit partial restore](../../DECISIONS/2026-12-26-explicit-partial-backup-restore.md)
      with a named operator-authorized missing optional owner set. The
      standalone CLI implements preview and digest-acknowledged isolated
      database import, preserving all rows, journal history and staged
@@ -565,7 +568,8 @@ structurally rather than through a broad text allowlist.
      and zero rows respectively, both journals and staged objects. Stale
      archive/target acknowledgement prevented database creation, and
      unauthorized CONNECT was denied.
-     This does not admit serving or sparse migration execution. Verify empty
+     The standalone partial import does not admit serving or invoke the
+     restored-history runner. Verify empty
      and retained-data cases, preserve owner rows/objects/history and expose
      partial outcome; Core, active dependency, integrity and security failures
      still block serving.

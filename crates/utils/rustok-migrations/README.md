@@ -422,6 +422,29 @@ Production updates still require owner admission, observed-schema/source/build
 binding, fences and durable operation receipts. SQL side effects remain owned
 by each migration. The installer's sparse bootstrap entrypoints remain separate.
 
+### Isolated restored-history execution
+
+The [restored journal migration phase ADR](../../../DECISIONS/2026-12-26-restored-journal-migration-phase.md)
+adds a **distinct** typed recovery boundary, not a relaxed ordinary prefix
+or CLI command. `plan_restored_migrations` takes the actual target
+MigrationInventory, original applied name/timestamp/contributor rows and
+explicit excluded owner set, retains absent excluded history, checks active
+contributor/prerequisite and transactional eligibility and derives the exact
+pending steps in canonical target order. An independent earlier migration
+may be pending without rewriting a historical applied row.
+
+`StepRunner::connect_restored_phase` rederives the exact list and uses its
+same non-reconnecting session, advisory lock and migration commit path.
+It checks the explicitly named isolated database, its non-superuser owner,
+PUBLIC CONNECT denial and original journal rows/timestamps plus exact
+committed new prefix. It never creates or edits a journal to satisfy a
+restore plan. Recovering from a failed phase requires a fresh connection
+and reconciliation of the same reviewed plan. A phase is not an admission
+receipt: owner-authenticated code/schema, archive and target trust, source
+data ownership, external effects, tenant/RBAC and serving authorization
+remain separate. Targeted backup CI covers the synthetic physical fixture;
+no production partial serving is mounted.
+
 ### Verification evidence
 
 The seeded Modules phase test compares one uninterrupted run with a fresh

@@ -145,8 +145,17 @@ Both preserved the two applied migration rows and staged objects.
 The exact archive/target/module acknowledgement prevented database
 creation when stale or mismatched; private plan/receipt matched and
 unauthorized CONNECT was refused. All preceding forward and roundtrip
-checks remained green. Excluded-owner migration/activation is not yet
+checks remained green. At that revision excluded-owner migration/activation was not yet
 implemented. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51966820802/artifacts/17918324676).
+
+The restored-journal fixture additionally uses the same canonical
+StepRunner in the explicit restored-only mode. It plans from actual compiled
+fixture owners, preserves the excluded Business Plus row/timestamp,
+executes a newly interleaved owner initialization and active backfill,
+and rejects wrong owner, exclusion, target, order and captured timestamp.
+Ordinary prefix execution continues to refuse the same sparse journal.
+CI evidence is pending; actual authenticated phase admission and serving
+are not implemented.
 
 ## Target recovery contract
 
@@ -180,8 +189,11 @@ preview. It preserves any retained owner data and history, reports affected
 capabilities and a partial result, and never bypasses Core, required
 cross-owner dependencies, archive integrity, security or serving gates.
 The standalone CLI now supports the acknowledged **isolated database import**
-portion of this exception. Serving admission and sparse/history-aware
-migration execution remain target work. Initialize extra
+portion of this exception. The neutral migration library now exposes the
+typed [restored journal phase](../../../DECISIONS/2026-12-26-restored-journal-migration-phase.md)
+to plan/execute exact pending steps on an isolated restored target with
+preserved omitted history. Recovery-owner integration and serving admission
+remain target work. Initialize extra
 owners through their normal migrations. Equal versions do not prove
 compatibility; newer versions should support old published migration history,
 but missing or divergent history, failed migration or unsupported downgrade
@@ -369,9 +381,14 @@ authorized exact execution evidence.
 The current runner requires the complete applied set to match a global
 ordered prefix. Extra module migration identities interleaving earlier in
 the target plan, and retained excluded-owner journal histories absent from
-the target plan, need an owner-approved sparse/history-aware migration
-execution contract before serving. Do not edit or discard journal rows to
-manufacture a prefix. The isolated import remains available for inspection.
+the target plan, need the separate restored-history contract before serving.
+The [typed recovered-history phase](../../../DECISIONS/2026-12-26-restored-journal-migration-phase.md)
+rederives the active pending plan from the actual executable inventory and
+preserves the full captured journal. Targeted CI tests it against the
+partial fixture with retained Business Plus history and an interleaved
+new owner. No automatic command invokes it from an archive; independent
+owner/source/schema/security admission is required. Do not edit or discard
+journal rows to manufacture a prefix.
 
 A target superset may satisfy membership; this is not compatibility or an
 authorization to restore. Compare actual admitted owner package and migration identities, the
@@ -427,10 +444,11 @@ or an authorization receipt from Auth/RBAC. The plan binds the reviewed
 target declaration, not its installed runtime or host identity. The
 operator still owns isolation/trust acknowledgement; the recorded receipt
 always has `migration_authorized: false` and `serving_authorized: false`.
-Current prefix-only migration execution cannot account for retained
-excluded-owner history in the target plan. No force option bypasses that
-gate; owner-aware admission and inactive owner access still need verified
-runtime implementation.
+Ordinary prefix-only migration execution cannot account for retained
+excluded-owner history. The separate typed restored-history phase is the
+new isolated execution prerequisite, with targeted evidence pending; the
+CLI does not yet invoke it. No force option bypasses current owner-aware
+admission or inactive owner access and serving gates.
 
 ## Stage an archive for restore without touching the installation
 

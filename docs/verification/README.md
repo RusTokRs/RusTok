@@ -95,8 +95,12 @@ and no serving authority. [Run 51966820802](https://github.com/RusTokRs/RusTok/a
 on `26bf1484` passed twelve exact unit invocations, both physical fixtures
 and formatting; partial imports preserved one and zero custom rows, both
 journals and staged objects, refused stale acknowledgement before database
-creation and denied unauthorized CONNECT. Owner-aware
-migration and partial serving remain unimplemented.
+creation and denied unauthorized CONNECT. The [restored journal phase](../../DECISIONS/2026-12-26-restored-journal-migration-phase.md)
+adds a distinct typed isolated execution boundary. The physical backup
+fixture now tests canonical planning and execution on the excluded-owner
+journal with interleaved active steps, exact replay and unchanged captured
+timestamps; targeted evidence is pending. Ordinary prefix rejection remains.
+Authenticated owner-aware execution admission and partial serving are open.
 
 ## Main Documents
 

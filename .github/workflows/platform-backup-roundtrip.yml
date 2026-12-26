@@ -10,6 +10,7 @@ on:
       - 'crates/utils/rustok-storage/src/key.rs'
       - 'crates/libs/rustok-manifest/**'
       - 'crates/utils/rustok-migrations/src/execution.rs'
+      - 'crates/utils/rustok-migrations/src/execution/**'
       - 'crates/utils/rustok-migrations/src/inventory.rs'
       - 'crates/libs/rustok-core/src/module.rs'
       - 'modules.digital-case.toml'
@@ -160,20 +161,27 @@ jobs:
           assert result["source_applied"] == 2 and result["target_applied"] == 4
           assert result["new_steps"] == 2 and result["source_modules"] == 2 and result["target_modules"] == 3
           assert result["partial_isolated_restores"] == 2 and result["partial_retained_custom_rows"] == 1 and result["partial_empty_custom_rows"] == 0
+          assert result["restored_phase_active_steps"] == 2 and result["restored_phase_retained_excluded_history"] == 1 and result["restored_phase_terminal_journal"] == 4
           for key in ("target_nonprefix_refused", "transactional_failure_rolled_back",
                       "repeat_phase_noop", "original_journal_rows_preserved",
                       "source_unchanged_by_restore", "historical_data_backfilled",
                       "custom_owner_data_preserved", "extra_owner_initialized",
                       "object_hash_preserved", "preview_did_not_authorize_execution",
                       "partial_journal_preserved", "partial_stale_acknowledgement_refused_before_db_creation",
-                      "partial_receipt_and_objects_preserved", "partial_serving_not_authorized", "partial_public_connect_refused"):
+                      "partial_receipt_and_objects_preserved", "partial_serving_not_authorized", "partial_public_connect_refused",
+                      "restored_phase_ordinary_runner_refused", "restored_phase_wrong_owner_target_steps_timestamp_refused",
+                      "restored_phase_replay_noop", "restored_phase_original_data_and_timestamps_preserved", "restored_phase_failure_resume_exact", "restored_phase_unmet_prerequisite_refused"):
               assert result[key] is True
           result["revision"] = os.environ["GITHUB_SHA"]
           (temp / "backup-forward-evidence.json").write_text(json.dumps(result, indent=2) + "\n")
           PYTHON
       - name: Check affected package formatting
         if: always()
-        run: cargo fmt -p rustok-backup-archive -- --check
+        run: |
+          cargo fmt -p rustok-backup-archive -- --check
+          rustfmt --check --edition 2024 --config skip_children=true \
+            crates/utils/rustok-migrations/src/execution.rs \
+            crates/utils/rustok-migrations/src/execution/recovery.rs
       - name: Retain redacted fixture evidence only
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
