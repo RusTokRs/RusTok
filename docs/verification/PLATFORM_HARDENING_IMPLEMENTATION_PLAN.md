@@ -683,7 +683,12 @@ structurally rather than through a broad text allowlist.
      fence and local root placement) to the archive and migration receipt
      and rechecks live schema and journal. Targeted coverage evidence is
      pending; the supplied roster and unsigned observations cannot declare
-     complete owner coverage or grant serving authority.
+     complete owner coverage or grant serving authority. The first aggregate
+     CI run exposed nested Tokio runtime construction in the synchronous
+     Local Storage library path. Both restore and verification now await
+     the caller runtime and isolate blocking archive and tree I/O; the CLI
+     alone owns its executor. The direct async library regression is included
+     in the targeted rerun.
      Modules' owner-specific artifact-data snapshots, references and
      protected copy verification stay with the existing Modules control
      plane; reuse its admitted evidence rather than inspecting its tables

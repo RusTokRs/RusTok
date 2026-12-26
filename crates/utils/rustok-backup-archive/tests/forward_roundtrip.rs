@@ -1538,7 +1538,33 @@ async fn older_archive_forward_migrates_on_newer_composition() {
         Path::new(local.trim()),
         &scope_candidate.request.archive_sha256,
     )
+    .await
     .unwrap();
+    // Direct async library entry points also run inside this Tokio test.
+    // The CLI paths are covered independently by the existing roundtrip.
+    let second_root =
+        rustok_backup_archive::restore_local_storage(fs::File::open(&archive).unwrap(), &parent)
+            .await
+            .unwrap();
+    let second_observation = rustok_backup_archive::verify_local_storage(
+        fs::File::open(&archive).unwrap(),
+        &second_root,
+        &scope_candidate.request.archive_sha256,
+    )
+    .await
+    .unwrap();
+    assert_ne!(
+        second_observation.root_inode,
+        storage_observation.root_inode
+    );
+    assert_eq!(
+        second_observation.archive_sha256,
+        storage_observation.archive_sha256
+    );
+    assert_eq!(
+        second_observation.object_bytes,
+        storage_observation.object_bytes
+    );
     let scope_a = RestoredOwnerScope {
         owner: "fixture_base".into(),
         tenant_id: "00000000-0000-0000-0000-000000000011".parse().unwrap(),
@@ -2552,6 +2578,7 @@ async fn older_archive_forward_migrates_on_newer_composition() {
         "independent_scope_schema_reference_matches_actual_definitions",
         "independent_scope_schema_drift_refused_without_journal_change",
         "owner_coverage_matches_exact_database_journal_and_root",
+        "storage_library_async_restore_and_verify_inside_existing_runtime",
         "owner_coverage_refuses_missing_duplicate_foreign_and_failed",
     ] {
         evidence[key] = json!(true);

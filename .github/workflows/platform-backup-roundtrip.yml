@@ -199,7 +199,8 @@ jobs:
                       "signed_scope_terminal_receipt_exact_and_no_clobber", "signed_scope_partial_or_tampered_completion_refused",
                       "independent_scope_completion_matches_live_journal", "independent_scope_completion_refuses_lock_forgery_and_live_drift",
                       "independent_scope_schema_reference_matches_actual_definitions", "independent_scope_schema_drift_refused_without_journal_change",
-                      "owner_coverage_matches_exact_database_journal_and_root", "owner_coverage_refuses_missing_duplicate_foreign_and_failed"):
+                      "owner_coverage_matches_exact_database_journal_and_root", "owner_coverage_refuses_missing_duplicate_foreign_and_failed",
+                      "storage_library_async_restore_and_verify_inside_existing_runtime"):
               assert result[key] is True
           result["revision"] = os.environ["GITHUB_SHA"]
           (temp / "backup-forward-evidence.json").write_text(json.dumps(result, indent=2) + "\n")

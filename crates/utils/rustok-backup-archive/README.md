@@ -734,6 +734,15 @@ Provider-versioned objects are rejected: this command cannot reproduce a
 provider version or know whether restored database records require it.
 S3-compatible and multi-root restore are not implemented by this command.
 
+The reusable `restore_local_storage` and `verify_local_storage` library
+entry points are async and use the caller's Tokio runtime. Archive reads,
+staging and physical directory inspection run on the blocking executor;
+only the standalone CLI constructs a runtime. Callers in the future Backup
+control plane await these typed operations rather than starting a nested
+executor. The disposable forward-restore fixture exercises both directly
+within its existing async runtime as well as the existing standalone CLI.
+
+
 Do not route traffic to this directory until the database, module
 compatibility and target deployment settings have been verified together.
 
