@@ -27,10 +27,37 @@ guest.
   admitted standalone Index broker contract exists.
 - [x] Connect create-new writes and lockfile generation through the owner-local
   `rustok module init` CLI provider.
-- [ ] Compile the rendered fixture with the pinned native component target in
-  isolated CI evidence.
+- [x] Compile the rendered fixture with the pinned native component target in
+  isolated prepublication CI evidence.
+- [ ] Verify the compiled component's exact admitted root WIT surface.
 - [ ] Add executable standalone Index integration only after a host-owned,
   versioned, capability-constrained broker contract is implemented and admitted.
+
+## Rendered guest verification
+
+The [Rendered WASI Component Evidence](../../../../.github/workflows/rendered-wasi-component.yml)
+workflow renders the exact ten files with the owner renderer into a fresh
+outside-workspace directory, runs one generated host contract test, and
+compiles the pinned native WASI P2 target without changing the rendered
+files. The current SDK has not been published to crates.io at version
+`0.1.0`; a checkout-only Cargo patch and explicit fixture lock are used for
+prepublication evidence. The worker checks the actual binary's admitted
+root interface and records the digest.
+[Run 51891598797](https://github.com/RusTokRs/RusTok/actions/runs/51891598797)
+on `d1155b6` passed rendering, the generated host-contract test and
+native WASI P2 compilation, but the real binary's root-interface comparison
+failed with `Mismatch`. A bounded root-name diagnostic is added before
+admission to identify the difference without relaxing policy. This fixture
+does not bypass or claim the canonical CLI's strict published lockfile policy,
+full worker WIT decoding, or deployment acceptance.
+
+The SDK and template package manifests declare their own unchanged
+`0.1.0` release identities in accordance with the
+[accepted worker decision](../../../../DECISIONS/2026-07-16-module-build-worker-transport.md#consequences).
+Workspace version inheritance had drifted from the independent provenance
+contract; the source guard now rejects that inheritance for either package
+without hardcoding the next release's number. No version bump or publication
+is performed.
 
 ## Completion Condition
 

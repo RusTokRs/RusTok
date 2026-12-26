@@ -1,0 +1,253 @@
+// The path under test is the actual generated HTML form handler, which
+// invokes the actual canonical GraphQL HTTP transport against a selected
+// remote gRPC owner. Fixture session admission is explicit, not a login test.
+#![allow(dead_code, unused_imports, unused_macros)]
+include!("support/admin.rs");
+include!("support/bridge.rs");
+include!("support/client.rs");
+
+#[tokio::test]
+#[ignore = "requires explicit disposable PostgreSQL and supervised owner"]
+async fn postgres_selected_standalone_record_form() {
+    let url = std::env::var("RUSTOK_SCAFFOLD_TEST_POSTGRES_URL").unwrap();
+    let owner = unique_postgres_database_name("scaffold_form_owner");
+    let host = unique_postgres_database_name("scaffold_form_host");
+    with_postgres_databases(&url, [&owner, &host], |[owner, host]| async move {
+        contract(owner, host).await;
+        Ok::<_, sea_orm::DbErr>(())
+    })
+    .await
+    .unwrap();
+}
+async fn contract(owner: PostgresDatabase, host_db: PostgresDatabase) {
+    let db = owner.connection();
+    let host_db = host_db.connection();
+    let tenants = [Uuid::new_v4(), Uuid::new_v4()];
+    prepare(&db, &host_db, tenants).await;
+    let actor = auth(tenants[0]);
+    let foreign = auth(tenants[1]);
+    let service = start(&owner, tenants);
+    ready(&service, &actor).await;
+    let host = composition(&host_db);
+    let forms = Forms {
+        active: identity(&actor),
+        revoked: identity(&actor),
+        foreign: identity(&foreign),
+        create: Uuid::new_v4(),
+        edit: Uuid::new_v4(),
+        publish: Uuid::new_v4(),
+        withdraw: Uuid::new_v4(),
+    };
+    let bridge = FormBridge {
+        schema: schema(host.clone()),
+        actor: actor.clone(),
+        foreign,
+        forms: forms.clone(),
+        calls: Arc::new(Mutex::new(vec![])),
+    };
+    let (server, endpoint) = Server::start(routes(bridge.clone())).await;
+    // The separate process receives only fixture-scoped credentials and
+    // loopback endpoint. No unsafe mutation of process-global environment.
+    let mut command = Command::new(std::env::current_exe().unwrap());
+    command
+        .args([
+            "standalone_record_form_worker",
+            "--exact",
+            "--ignored",
+            "--nocapture",
+        ])
+        .env("RUSTOK_GRAPHQL_URL", endpoint)
+        .env(
+            "RUSTOK_FORM_FIXTURE",
+            serde_json::to_string(&forms).unwrap(),
+        )
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    let worker = owner.spawn_child(&mut command).unwrap();
+    let output = tokio::time::timeout(
+        Duration::from_secs(75),
+        worker.wait_with_output_bounded(64 * 1024),
+    )
+    .await
+    .expect("form worker must finish")
+    .unwrap();
+    server.stop().await;
+    let calls = bridge.calls.lock().unwrap().clone();
+    let matching = |key: Uuid| {
+        calls
+            .iter()
+            .filter(|call| call.variables["idempotencyKey"] == key.to_string())
+            .collect::<Vec<_>>()
+    };
+    let publish = matching(forms.publish);
+    // Check the real outgoing owner intent even if a flipped publication
+    // prevents the later worker redirect; this is the independent negative.
+    if let Some(call) = publish.first() {
+        assert_eq!(
+            call.variables["published"], true,
+            "standalone publication intent reaches the actual owner"
+        );
+    }
+    assert!(
+        output.status.success(),
+        "actual mounted form worker failed:\n{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&output.stdout)
+            .contains("test standalone_record_form_worker ... ok")
+    );
+    let create = matching(forms.create);
+    assert_eq!(
+        create.len(),
+        5,
+        "two lost replies, revoked replay, two authorized replays"
+    );
+    assert_eq!(
+        create.iter().map(|c| c.mode).collect::<Vec<_>>(),
+        [0, 0, 1, 0, 0]
+    );
+    assert!(create[0].dropped && create[1].dropped);
+    assert_eq!(
+        create[2].reply["errors"][0]["extensions"]["code"],
+        "PERMISSION_DENIED"
+    );
+    assert!(create.iter().all(|c| c.variables == create[0].variables));
+    assert_eq!(create[0].reply, create[1].reply);
+    assert_eq!(create[0].reply, create[3].reply);
+    assert_eq!(create[0].reply, create[4].reply);
+    let record = |c: &FormCall, path: &str| {
+        serde_json::from_value::<Record>(c.reply["data"][path.trim_start_matches('/')].clone())
+            .unwrap()
+    };
+    let created = record(create[0], CREATE);
+    assert_eq!(
+        (
+            created.title.as_str(),
+            created.revision.as_str(),
+            created.published
+        ),
+        ("Standalone draft", "1", false)
+    );
+    let edit = matching(forms.edit);
+    assert_eq!(edit.len(), 3);
+    assert!(edit[0].dropped && edit[1].dropped && !edit[2].dropped);
+    assert!(
+        edit.iter()
+            .all(|c| c.variables == edit[0].variables && c.reply == edit[0].reply)
+    );
+    let edited = record(edit[0], EDIT);
+    assert_eq!(
+        (edited.id, edited.revision.as_str(), edited.title.as_str()),
+        (created.id, "2", "Titre SSR")
+    );
+    let withdraw = matching(forms.withdraw);
+    assert_eq!(publish.len(), 2);
+    assert_eq!(withdraw.len(), 1);
+    assert_eq!(publish[0].variables["expectedRevision"], "2");
+    assert_eq!(withdraw[0].variables["expectedRevision"], "3");
+    assert_eq!(withdraw[0].variables["published"], false);
+    assert_eq!(publish[0].variables, publish[1].variables);
+    assert_eq!(publish[0].reply, publish[1].reply);
+    let published = record(publish[0], PUBLISH);
+    let withdrawn = record(withdraw[0], PUBLISH);
+    assert!(published.published && !withdrawn.published);
+    assert_eq!(published.revision, "3");
+    assert_eq!(withdrawn.revision, "4");
+    assert_eq!(
+        calls.len(),
+        11,
+        "denied cross-origin, foreign and unsaved title must never dispatch"
+    );
+    receipt(
+        &db,
+        &actor,
+        forms.create,
+        "create",
+        None,
+        &RecordOperation::Create(SaveTitle {
+            locale: "en".into(),
+            title: "Standalone draft".into(),
+        }),
+        &created,
+    )
+    .await;
+    receipt(
+        &db,
+        &actor,
+        forms.edit,
+        "save_title",
+        Some(created.id),
+        &RecordOperation::SaveTitle {
+            id: created.id,
+            revision: 1,
+            input: SaveTitle {
+                locale: "fr".into(),
+                title: "Titre SSR".into(),
+            },
+        },
+        &edited,
+    )
+    .await;
+    for (key, revision, published, record) in [
+        (forms.publish, 2, true, &published),
+        (forms.withdraw, 3, false, &withdrawn),
+    ] {
+        receipt(
+            &db,
+            &actor,
+            key,
+            "set_publication",
+            Some(created.id),
+            &RecordOperation::SetPublication {
+                id: created.id,
+                revision,
+                published,
+                locale: "fr".into(),
+            },
+            record,
+        )
+        .await;
+    }
+    assert_eq!(receipt_count(&db).await, 4);
+    let facts = SysEvents::find().all(&db).await.unwrap();
+    assert_eq!(facts.len(), 2);
+    let mut revisions = Vec::new();
+    for fact in facts {
+        let envelope: rustok_events::ContractEventEnvelope =
+            serde_json::from_value(fact.payload).unwrap();
+        assert_eq!(envelope.actor_id(), Some(actor.user_id));
+        let rustok_events::ContractEventPayload::LocalizedIndexRefresh(fact) =
+            envelope.payload().unwrap()
+        else {
+            panic!("expected refresh fact")
+        };
+        assert_eq!(fact.record_id, created.id);
+        revisions.push(fact.source_version);
+    }
+    revisions.sort();
+    assert_eq!(revisions, [3, 4]);
+    let current: Record = mounted(
+        &host,
+        "record",
+        actor.tenant_id,
+        &actor,
+        json!({"id":created.id,"locale":"fr"}),
+    )
+    .await;
+    assert_eq!(
+        current, withdrawn,
+        "historical publish replay must not revive the record"
+    );
+    let page: Page = mounted(
+        &host,
+        "records",
+        actor.tenant_id,
+        &actor,
+        json!({"input":{"page":1,"order":"NEWEST_FIRST"}}),
+    )
+    .await;
+    assert_eq!(page.total, 1);
+    service.terminate().await.unwrap();
+}

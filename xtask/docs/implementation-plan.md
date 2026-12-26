@@ -762,6 +762,25 @@ This is not full standalone browser cookie verification or a durable form
 journal across newly rendered pages. Record settings form replay is a separate
 contract.
 
+**Selected standalone form owner transport increment.** The separate
+`--generated-selected-standalone-form-api-tests-only --postgres` profile
+exercises the actual emitted HTML record server function with independent
+URL-encoded browser form fields and HTML redirects. A supervised child test
+uses the canonical Rust GraphQL HTTP transport against an isolated HTTP
+bridge executing the actual selected remote administration schema and
+independent gRPC owner on distinct PostgreSQL databases. Inject the explicit
+fixture-verified Auth projection, without claiming production login or
+cookie exchange. Discard both committed create/edit responses, then submit
+the identical body through fresh admission; revoked, foreign, cross-origin
+and dirty-title operations may not create effects. Check exact original
+revision and UUID, durable receipts, a historical publication replay after
+withdrawal, one stored record and two sealed publication/withdrawal facts.
+Flip only the generated publication command in the disposable source and
+require the actual owner intent assertion to fail. Preview the service,
+worker, selected graph, named commands and negative control before execution.
+This does not claim a deployed browser or full host middleware acceptance.
+Record exact executable evidence separately.
+
 **Selected remote FBA projection transport increment.** Generate an
 external selected Distribution profile with the actual gRPC owner
 entrypoint and two separately provisioned PostgreSQL databases. The

@@ -461,6 +461,17 @@ the same native mounted, FBA mounted and FBA replay contracts against three
 independently supervised PostgreSQL databases. The dry-run lists these
 ignored cases only when explicitly selected and never reads the URL.
 
+For a real standalone HTML form through the remote FBA GraphQL owner use
+`cargo xtask module verify-scaffold --generated-selected-standalone-form-api-tests-only --postgres`
+with the explicit disposable PostgreSQL URL. It supervises the selected
+remote owner and a loopback GraphQL schema, and mounts the unmodified emitted
+URL-encoded server function in an exact child test. Check HTML redirects,
+discarded committed responses, exact body/UUID replay, restored authority,
+durable receipts and Outbox; invert the emitted publication intention to
+prove the owner assertion rejects it. The request-local verified session is
+a fixture projection, not production cookie verification or browser runtime.
+`--dry-run` previews the same named case, graph and negative control.
+
 For a native public SSR storefront run
 `cargo xtask module verify-scaffold --generated-public-mounted-api-tests-only`.
 It sends an independent JSON detail request through the registered

@@ -1,0 +1,133 @@
+use axum::{Json, Router, extract::State, http::HeaderMap, routing::post};
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+use std::sync::Mutex;
+
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+struct Identity {
+    actor: Uuid,
+    tenant: Uuid,
+    token: String,
+}
+fn identity(actor: &AuthContext) -> Identity {
+    // This is an explicitly fixture-admitted token. The random suffix is
+    // matched exactly by the isolated bridge; it is not a production JWT.
+    let claims = URL_SAFE_NO_PAD.encode(json!({"tenant_id":actor.tenant_id}).to_string());
+    Identity {
+        actor: actor.user_id,
+        tenant: actor.tenant_id,
+        token: format!("fixture.{claims}.{}", Uuid::new_v4().simple()),
+    }
+}
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+struct Forms {
+    active: Identity,
+    revoked: Identity,
+    foreign: Identity,
+    create: Uuid,
+    edit: Uuid,
+    publish: Uuid,
+    withdraw: Uuid,
+}
+#[derive(Clone, Debug)]
+struct FormCall {
+    mode: usize,
+    variables: Value,
+    reply: Value,
+    dropped: bool,
+}
+#[derive(Clone)]
+struct FormBridge {
+    schema: AdminSchema,
+    actor: AuthContext,
+    foreign: AuthContext,
+    forms: Forms,
+    calls: Arc<Mutex<Vec<FormCall>>>,
+}
+async fn form_bridge(
+    State(state): State<FormBridge>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> axum::response::Response {
+    let header = |name: &str| {
+        headers
+            .get(name)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+    };
+    let bearer = header("authorization")
+        .strip_prefix("Bearer ")
+        .unwrap_or("");
+    let Some(mode) = [
+        &state.forms.active,
+        &state.forms.revoked,
+        &state.forms.foreign,
+    ]
+    .iter()
+    .position(|identity| identity.token == bearer) else {
+        return StatusCode::UNAUTHORIZED.into_response();
+    };
+    let mut actor = if mode == 2 {
+        state.foreign.clone()
+    } else {
+        state.actor.clone()
+    };
+    if mode == 1 {
+        actor.permissions.clear();
+    }
+    if header("x-tenant-slug") != actor.tenant_id.to_string() {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
+    let Some(query) = body["query"].as_str() else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    let variables = body["variables"].clone();
+    let result = state
+        .schema
+        .execute(request(
+            query,
+            variables.clone(),
+            actor.tenant_id,
+            Some(&actor),
+        ))
+        .await;
+    let succeeded = result.errors.is_empty();
+    let reply = serde_json::to_value(result).unwrap();
+    let mut calls = state.calls.lock().unwrap();
+    let key = variables["idempotencyKey"].as_str();
+    // An actual committed reply is intentionally lost twice, including the
+    // generated server adapter's immediate same-UUID retry. A later manual
+    // HTML resubmission must not derive a new owner intent.
+    let dropped = succeeded
+        && mode == 0
+        && [state.forms.create, state.forms.edit]
+            .iter()
+            .any(|id| key == Some(id.to_string().as_str()))
+        && calls
+            .iter()
+            .filter(|call| {
+                call.dropped && call.variables["idempotencyKey"] == variables["idempotencyKey"]
+            })
+            .count()
+            < 2;
+    calls.push(FormCall {
+        mode,
+        variables,
+        reply: reply.clone(),
+        dropped,
+    });
+    drop(calls);
+    if dropped {
+        return (
+            StatusCode::BAD_GATEWAY,
+            "fixture discarded committed owner reply",
+        )
+            .into_response();
+    }
+    Json(reply).into_response()
+}
+fn routes(state: FormBridge) -> Router {
+    Router::new()
+        .route("/api/graphql", post(form_bridge))
+        .with_state(state)
+}
+include!("server.rs");

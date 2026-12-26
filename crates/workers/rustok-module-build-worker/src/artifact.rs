@@ -1024,6 +1024,52 @@ mod tests {
         }
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "requires the exact rendered WASI P2 component from the CI fixture"]
+    fn rendered_template_component_has_admitted_root_interface() {
+        assert_eq!(
+            std::env::var("RUSTOK_RENDERED_COMPONENT_CI")
+                .ok()
+                .as_deref(),
+            Some("1")
+        );
+        let root = PathBuf::from(std::env::var_os("RUNNER_TEMP").expect("CI temp directory"))
+            .canonicalize()
+            .unwrap();
+        let path = root
+            .join("rendered-module-component-target/wasm32-wasip2/release/contract_module.wasm");
+        let metadata = fs::symlink_metadata(&path).unwrap();
+        assert!(metadata.is_file() && metadata.len() <= MAX_COMPONENT_BYTES);
+        let bytes = fs::read(&path).unwrap();
+        Validator::new().validate_all(&bytes).unwrap();
+        let interface =
+            inspect_component_interface(&bytes).expect("valid component root interface");
+        // Emit only the bounded root names of this generated fixture before
+        // admission, so a mismatch can be diagnosed without changing policy.
+        println!(
+            "rendered-component-root: imports={:?} exports={:?}",
+            interface.imports, interface.exports
+        );
+        // Compare actual binary imports/exports with the SDK's existing WIT,
+        // using the worker's canonical surface comparison (not a second list).
+        let wit = include_str!("../../../utils/rustok-module-sdk/wit/module-runtime.wit");
+        inspect_wit_contract(
+            &interface,
+            rustok_modules::MODULE_BUILD_WIT_WORLD,
+            rustok_modules::MODULE_BUILD_WIT_VERSION,
+            wit,
+        )
+        .expect("rendered component must expose exactly the admitted root surface");
+        println!(
+            "rendered-component: imports={} exports={} bytes={} sha256={}",
+            interface.imports.len(),
+            interface.exports.len(),
+            bytes.len(),
+            hex::encode(Sha256::digest(&bytes))
+        );
+    }
+
     #[test]
     fn provenance_rejects_a_substituted_immutable_request_fact() {
         let document = provenance();

@@ -342,6 +342,19 @@ passed all four exact backend/owner cases and all four attribution controls
 on `04ac980`. Neither claims mounted or installed PostgreSQL performance
 or global telemetry-disabled acceptance.
 
+[Rendered WASI Component Evidence](../../.github/workflows/rendered-wasi-component.yml)
+uses the real standalone owner renderer, one generated host contract test,
+the pinned WASI P2 compilation target and the worker's actual root
+interface validator. Until the SDK is published, the fixture explicitly
+uses the checkout SDK via a Cargo command-line patch; it does not modify
+the rendered manifest or substitute a published lockfile. It retains
+bounded source, lockfile and component digests, not release admission.
+[Run 51891598797](https://github.com/RusTokRs/RusTok/actions/runs/51891598797)
+on `d1155b6` passed the renderer, generated host contract and actual
+native WASI P2 compile, but failed the worker root-interface comparison
+with `Mismatch`. The next run retains the actual bounded root import and
+export names before admission. This is not an accepted component yet.
+
 Dependency-specific checks on manifest/lockfile changes, release workflows,
 and required repository approval evaluators retain their own triggers.
 
