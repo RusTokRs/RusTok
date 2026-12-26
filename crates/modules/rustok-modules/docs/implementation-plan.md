@@ -3052,9 +3052,21 @@ were intentionally not run.
   explicit platform release approval, and checks exact actor, scope and
   request authority at each owner transaction boundary. It shares the
   tenant pipeline, CAS, verifier, registrar and I/O limit; no browser receives
-  a host credential and no activation follows admission. Platform lifecycle,
-  private credential access and mounted platform-specific verification
-  remain separate production milestones. See the
+  a host credential and no activation follows admission. The host-only
+  governed lifecycle now has scope-bound inventory, activation, rollback,
+  finalization, deactivation and inactive uninstall; exact platform serving
+  policy separately approves global selection. Cross-tenant reads fail closed
+  under incomplete RLS and retained disable intents cannot be lost by a
+  replacement. All applicable composed executor pools must provide current
+  candidate/predecessor smoke; a runtime/ABI change requires maintenance.
+  Private credential access and mounted platform-specific verification
+  remain separate production milestones. Scoped verification passed 55
+  installation-owner tests, 13 runtime cases, three transition preflight
+  cases and four PostgreSQL 17.12 cases including dual-replica scope,
+  withdrawal, incomplete RLS visibility and overlapping claim fencing.
+  The multi-pool governed case uses an injected smoke probe and real owner
+  checkpoints/receipts; it does not establish mounted executor/fleet behavior.
+  See the
   [server README](../../../../apps/server/docs/README.md#tenant-initial-artifact-admission-2026-12-25)
   and [consolidation plan §3.2](../../../../docs/modules/module-control-plane-consolidation-plan.md#32-dependency-resolution-and-lock-graph).
   Tenant admission follow-up (2026-12-25, owner base `18cf560b`):

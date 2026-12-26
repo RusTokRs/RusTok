@@ -4,7 +4,7 @@
 use chrono::{Duration, Utc};
 use rustok_core::events::TransactionalEventBus;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, PaginatorTrait, QueryFilter,
+    ActiveModelTrait, DatabaseConnection, EntityTrait, PaginatorTrait, QueryFilter,
     Set,
 };
 use uuid::Uuid;
@@ -45,8 +45,8 @@ async fn insert_expired_token(
         .insert_on::<blog_preview_token::Entity>(
             &tx,
             [blog_preview_token::Model {
-                id: id,
-                post_id: post_id,
+                id,
+                post_id,
                 token: format!("expired-{id}"),
                 created_by: None,
                 expires_at: created.into(),

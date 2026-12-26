@@ -1202,8 +1202,77 @@ Its local startup returned exit 101 because io_uring is prohibited
 (`Operation not permitted`). Neither sandbox privileges nor the broker
 implementation were changed. The selected manifest/preview assertion
 passed 1/1; the actual broker case remains pending on the dedicated
-isolated PR runner. Do not count it as a runtime contract until the named case
-passes with the real broker. Record actual execution evidence separately.
+isolated PR runner. Do not count compilation alone as runtime evidence.
+
+**Separate broker runtime evidence, 2026-12-26.** The dedicated
+[real broker run 51972088194](https://github.com/RusTokRs/RusTok/actions/runs/51972088194/job/160689069799)
+passed the exact `postgres_generated_selected_fba_broker_projection_contract`
+case **1/1** on head `cf3e38d8`, source snapshot
+`205670aadffd013e6c316fd516377682925c3a63c7fdd0dc092c83c6c10ca419`.
+The actual pinned Iggy server 0.10.0, PostgreSQL 16.16, OpenSSL 3.0.13,
+selected graph and scaffold architecture passed. The owner outage left
+both handler/cursor obligations pending with no projection rows and no
+offset advancement; source retention was held until recovery. Three sealed
+facts completed, all three sources were then pruned, and redelivery of the
+original envelope through actual Iggy advanced the cursor 2→3 without
+new completion evidence or resurrecting the tombstone/Search row.
+The true separate broker and remote TLS owner are proven; external ingress,
+real release-host deployment and broker TLS are not claimed. Total:
+33 named executable runtime contracts.
+
+### Independent remote release artifact acceptance
+
+Use `--generated-remote-release-api-tests-only --postgres` with a generated
+compact owner. Build the actual service-only owner and a separate external
+client-only package from its published port with `cargo build --locked
+--release`; exclude owner/storage/host crates from the consumer graph and
+the client transport feature from the owner's production graph. Stage the
+exact named Cargo executable artifacts with byte length and SHA-256, and
+verify each copied artifact before spawn. A tampered same-length copy must
+be refused. The supervisor alone provisions the disposable owner database:
+an actual release service must refuse an unmigrated schema rather than
+creating it. Run the real executables from independent fresh deployment
+directories with a cleared inherited environment; the consumer never
+receives the owner database URL. After create/edit with durable UUID
+receipts, redeploy both exact release artifacts to different directories
+and rotate CA/leaf and record credential. The retired CA and credential
+must refuse writes; fresh trust must return both original receipts and
+exact current revision without new records, receipts or Outbox facts.
+This is a repeatable independent binary deployment stand, not a claim of a
+signed registry package lifecycle, production external network, public
+ingress, release orchestrator or real-world PKI. Record actual execution
+evidence separately.
+
+**Independent release artifact evidence, 2026-12-26.** The exact
+`cargo xtask module verify-scaffold --generated-remote-release-api-tests-only --postgres`
+run exited 0 on source snapshot
+`7d55dddc0e131e74886d9075689f216bd4ffe5691aabc8cb8194d0637fde0db6`
+from synced main `e8ef75ba`, PostgreSQL 18.7 and OpenSSL 3.5.10.
+Canonical scaffold previews, architecture lint, package metadata and
+independent graphs passed. The initial feature-edge graph check incorrectly
+assumed root feature forwarding was printed as a forward edge; the
+corrected production normal/build graph reads the actual resolved feature
+set, confirming owner `default,grpc-server` only and consumer
+`grpc-client` only. Both exact executables were built with Cargo
+`--locked --release`:
+- Owner 22,670,288 bytes, SHA-256
+  `29520d9c01342f23f07fed98080a451039a145d7be3ca94dc0947e68b002b5fa`.
+- Independent consumer 5,672,904 bytes, SHA-256
+  `8d6a966a2b5e1215f7a295a2345d74e882f9fece0a5e7dab5aa3f3029c2c5405`.
+
+The named `postgres_generated_remote_release_artifact_contract`
+**PASS 1/1** verifies same-length tampering refusal, actual owner
+unmigrated-schema startup refusal, real fixture provisioning, two distinct
+release executable locations per role, cleared inherited environment,
+separate client without database credentials, true TLS create/edit and
+redeployment under a replacement CA/leaf and credential. The retired CA
+and token fail; the new client replays both original UUID receipts
+unchanged. Exactly one owner record at revision 2, two completed receipts,
+and zero Outbox facts remain. Scoped manifest/preview 1/1 passed;
+changed Rust/templates formatted and independent supervisor graph excluded
+unrelated owners or default host. **34 named executable runtime contracts**.
+A disposable binary deployment stands proven; signed package publication,
+production external deployment/ingress and real-world PKI remain separate.
 
 ## Module authoring sequence
 

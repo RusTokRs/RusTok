@@ -294,6 +294,7 @@ mod visibility_tests {
              CREATE TABLE module_artifact_installations (installation_id uuid PRIMARY KEY); \
              CREATE TABLE module_artifact_admissions (installation_id uuid PRIMARY KEY); \
              CREATE TABLE module_artifact_uninstall_operations (installation_id uuid PRIMARY KEY); \
+             CREATE TABLE module_artifact_tenant_lifecycle (installation_id uuid PRIMARY KEY); \
              INSERT INTO module_artifact_admissions VALUES ('11111111-1111-4111-8111-111111111111'); \
              ALTER TABLE module_artifact_admissions ENABLE ROW LEVEL SECURITY; \
              CREATE POLICY hide_admission ON module_artifact_admissions USING (false)"
@@ -322,6 +323,19 @@ mod visibility_tests {
             matches!(require_complete_admission_visibility(&tx, SupportedBackend::Postgres).await,
             Err(ModuleInstallationError::Store(message)) if message.contains("active RLS"))
         );
+        tx.execute_unprepared("RESET ROLE; ALTER TABLE module_artifact_uninstall_operations DISABLE ROW LEVEL SECURITY; ALTER TABLE module_artifact_tenant_lifecycle ENABLE ROW LEVEL SECURITY; SET LOCAL ROLE pg_read_all_data").await.unwrap();
+        assert!(matches!(
+            crate::lifecycle_transition_fence::ensure_artifact_selection_visibility(&tx).await,
+            Err(crate::lifecycle_transition_fence::LifecycleAdmissionError::Database(message)) if message.contains("complete selection visibility")
+        ));
+        tx.execute_unprepared(
+            "RESET ROLE; ALTER TABLE module_artifact_tenant_lifecycle DISABLE ROW LEVEL SECURITY",
+        )
+        .await
+        .unwrap();
+        crate::lifecycle_transition_fence::ensure_artifact_selection_visibility(&tx)
+            .await
+            .unwrap();
         tx.rollback().await.unwrap();
     }
 }

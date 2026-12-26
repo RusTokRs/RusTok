@@ -338,7 +338,7 @@ impl BlogTaxonomyPort for BlogTaxonomyAdapter {
                 load_tags(txn, tenant_id, tag_ids, locale, fallback_locale).await?
             }
         };
-        Ok(terms.into_iter().map(|term| tag_snapshot(term)).collect())
+        Ok(terms.into_iter().map(tag_snapshot).collect())
     }
 
     async fn resolve_tag_id_for_module(

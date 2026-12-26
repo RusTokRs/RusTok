@@ -168,10 +168,14 @@ of the partial history. The custom data remained intact and the separate
 empty-owner restore remained unchanged. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51969143925/artifacts/17919698733).
 Actual authenticated phase admission and serving are not implemented.
 
-The next scoped check exercises the actual backup CLI's migration handoff,
-its acknowledged request adapter and the stock target CLI build. It checks
-the exact inventory binding, modified request/acknowledgement refusal and
-explicit installation-scope marker mismatch. Evidence is pending CI.
+[Run 51970685540](https://github.com/RusTokRs/RusTok/actions/runs/51970685540)
+on `21967c28` passed twelve exact unit invocations, both physical fixtures,
+scoped formatting and a stock `rustok-migrate` composition-base binary
+`cargo check`. The actual backup CLI handoff and shared target adapter
+verified exact inventory binding, modified request/acknowledgement refusal,
+and explicit installation-scope marker mismatch; rollback, resume and
+replay remained exact. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51970685540/artifacts/17920792793).
+The executed target inventory was synthetic, not a stock cross-scope restore.
 
 ## Target recovery contract
 
@@ -461,9 +465,8 @@ target declaration, not its installed runtime or host identity. The
 operator still owns isolation/trust acknowledgement; the recorded receipt
 always has `migration_authorized: false` and `serving_authorized: false`.
 Ordinary prefix-only migration execution cannot account for retained
-excluded-owner history. The separate typed restored-history phase is the
-new isolated execution prerequisite, with targeted evidence pending; the
-explicit CLI handoff is separate. No force option bypasses current owner-aware
+excluded-owner history. The separate typed restored-history phase and explicit CLI handoff are
+verified in isolated fixtures; stock cross-scope admission remains open. No force option bypasses current owner-aware
 admission or inactive owner access and serving gates.
 
 ## Prepare and run an isolated restored migration phase
@@ -519,6 +522,17 @@ contract before arbitrary stock composition restore; never delete or
 fabricate a binding row. The scoped CI fixture exercises the shared
 target runner with synthetic executable owners, not this still-open
 stock rebinding path.
+
+`preview-restore` now returns `installation_binding_review` alongside
+the raw changed names, with original and target declarations and
+`same_declaration`, `standard_scope_change` or
+`unsupported_layout_change`. An unmarked declaration is not a verified
+layout. Multiple, conflicting or malformed reserved names fail closed
+even if the source and target names match. The classifier does not
+authorize execution or serving; the separate
+[admission contract](../../../DECISIONS/2026-12-26-restored-journal-migration-phase.md#standard-composition-change-and-layout-admission)
+keeps original binding provenance and the currently admitted scope distinct.
+Targeted diagnostic evidence is pending CI.
 
 ## Stage an archive for restore without touching the installation
 

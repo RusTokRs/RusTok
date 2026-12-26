@@ -183,6 +183,34 @@ pub fn plan_restored_migrations(
     if target.values().any(|entry| matches!(&entry.owner, MigrationOwner::Module { slug } if excluded.contains(slug.as_str()))) {
         return Err(invalid("excluded owner has a migration in the target inventory"));
     }
+    let binding = assess_restored_installation_binding(
+        captured.iter().map(|row| row.version.as_str()),
+        inventory.migrations().iter().map(String::as_str),
+    )?;
+    if captured
+        .iter()
+        .any(|row| installation_binding(&row.version) && row.owner != MigrationOwner::Platform)
+        || inventory.entries().iter().any(|entry| {
+            installation_binding(&entry.migration) && entry.owner != MigrationOwner::Platform
+        })
+    {
+        return Err(invalid(
+            "installation binding must be a platform contributor",
+        ));
+    }
+    match binding.transition {
+        InstallationBindingTransition::SameDeclaration => {}
+        InstallationBindingTransition::StandardScopeChange => {
+            return Err(invalid(
+                "installation schema/composition binding differs; explicit rebinding is required",
+            ));
+        }
+        InstallationBindingTransition::UnsupportedLayoutChange => {
+            return Err(invalid(
+                "installation schema layout conversion is unsupported",
+            ));
+        }
+    }
     let mut retained_excluded = Vec::new();
     let mut selected = BTreeSet::new();
     for row in captured {
@@ -241,13 +269,96 @@ pub fn plan_restored_migrations(
     })
 }
 
-/// Reserved historical installation binding identities, not ordinary data
+const STANDARD_SCOPE_PREFIX: &str = "m20250101_000000_bind_standard_scope_";
+const IGGY_BINDING: &str = "m20250101_000000_bind_iggy_installation_schema";
+
+/// A declaration observed in the source journal or target inventory. Absence
+/// of a marker is the historical unmarked Standard *candidate*, not proof
+/// of schema compatibility or of the actual backend.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum DeclaredInstallationBinding {
+    Unmarked,
+    StandardScoped { marker: String },
+    Iggy,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InstallationBindingTransition {
+    SameDeclaration,
+    StandardScopeChange,
+    UnsupportedLayoutChange,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct RestoredInstallationBindingReview {
+    pub source: DeclaredInstallationBinding,
+    pub target: DeclaredInstallationBinding,
+    pub transition: InstallationBindingTransition,
+    /// This review never authorizes isolated migration or serving.
+    pub execution_authorized: bool,
+}
+
+/// Compare complete binding declarations, not just their symmetric
+/// difference. Reject ambiguous and malformed reserved names even when
+/// identical in source and target. No ordinary journal admission is changed.
+pub fn assess_restored_installation_binding<'a>(
+    source: impl IntoIterator<Item = &'a str>,
+    target: impl IntoIterator<Item = &'a str>,
+) -> Result<RestoredInstallationBindingReview> {
+    let source = declared_binding(source)?;
+    let target = declared_binding(target)?;
+    let transition = if source == target {
+        InstallationBindingTransition::SameDeclaration
+    } else if matches!(source, DeclaredInstallationBinding::Iggy)
+        || matches!(target, DeclaredInstallationBinding::Iggy)
+    {
+        InstallationBindingTransition::UnsupportedLayoutChange
+    } else {
+        InstallationBindingTransition::StandardScopeChange
+    };
+    Ok(RestoredInstallationBindingReview {
+        source,
+        target,
+        transition,
+        execution_authorized: false,
+    })
+}
+
+fn declared_binding<'a>(
+    versions: impl IntoIterator<Item = &'a str>,
+) -> Result<DeclaredInstallationBinding> {
+    let mut binding = DeclaredInstallationBinding::Unmarked;
+    for name in versions {
+        let candidate = if name == IGGY_BINDING {
+            DeclaredInstallationBinding::Iggy
+        } else if let Some(suffix) = name.strip_prefix(STANDARD_SCOPE_PREFIX) {
+            if !valid_digest(suffix) {
+                return Err(invalid("malformed Standard composition binding"));
+            }
+            DeclaredInstallationBinding::StandardScoped {
+                marker: name.to_owned(),
+            }
+        } else if name.starts_with("m20250101_000000_bind_") {
+            return Err(invalid("unknown reserved installation binding"));
+        } else {
+            continue;
+        };
+        if binding != DeclaredInstallationBinding::Unmarked {
+            return Err(invalid("multiple or conflicting installation bindings"));
+        }
+        binding = candidate;
+    }
+    Ok(binding)
+}
+
+/// Recognized historical installation binding identities, not ordinary data
 /// migrations. Rebinding is a separate owner operation; never fake either row.
-/// See the Standard/Iggy composition owner in crate::lib.
 pub fn installation_binding(name: &str) -> bool {
-    name == "m20250101_000000_bind_iggy_installation_schema"
+    name == IGGY_BINDING
         || name
-            .strip_prefix("m20250101_000000_bind_standard_scope_")
+            .strip_prefix(STANDARD_SCOPE_PREFIX)
             .is_some_and(valid_digest)
 }
 

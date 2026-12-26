@@ -1541,6 +1541,24 @@ async fn lifecycle_rejects_inconsistent_descriptor_identity_before_serving_or_in
     assert_admission(&database, predecessor, "inactive", 3).await;
     assert_admission(&database, candidate, "active", 2).await;
     set_version(&database, predecessor, "1.0.0").await;
+    // Recovery cannot silently re-enable the tenant that disabled the
+    // current release. Keep the existing descriptor-identity assertions,
+    // then preserve the withdrawal on the actual rollback target.
+    assert!(matches!(
+        store.rollback_artifact(rollback.clone()).await,
+        Err(ModuleInstallationError::AdmissionRevisionConflict(reason))
+            if reason.contains("withdraw")
+    ));
+    store
+        .disable_artifact_for_tenant(ArtifactTenantDisableRequest {
+            installation_id: predecessor,
+            tenant_id,
+            expected_revision: 1,
+            context: lifecycle_context(Some(tenant_id)),
+            reason: "retain the withdrawal on recovery target".into(),
+        })
+        .await
+        .unwrap();
     store.rollback_artifact(rollback).await.unwrap();
     assert_admission(&database, predecessor, "active", 4).await;
     assert_admission(&database, candidate, "rolled_back", 3).await;

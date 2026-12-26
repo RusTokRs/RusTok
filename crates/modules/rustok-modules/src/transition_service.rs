@@ -22,15 +22,15 @@ use crate::installation::GovernedArtifactActivation;
 use crate::{
     ArtifactActivationRequest, ArtifactActivationResult, ControlPlaneInfrastructure,
     EvaluateReadinessCommand, ExecutorPoolIdentity, ExecutorReadinessError,
-    ExecutorReadinessService, ExecutorSmokeReceipt, InstalledModuleArtifact,
-    MAX_EXPIRED_RETENTION_HOLDS_PER_REAP, MigrationPreflightInput, MigrationPreflightReceipt,
-    ModuleBindingIdempotency, ModuleCommandContext, ModuleInstallationScope,
-    ModuleRuntimeBindingKind, ModuleTransitionCheckpoint, ModuleTransitionCoordinator,
-    ModuleTransitionFinalizeCommand, ModuleTransitionState, ModuleTransitionWatchdogCursor,
-    OwnerPlacementPolicy, ReleaseReadinessTarget, RetentionHoldReapCursor, RetentionHoldReapReport,
-    RetentionHoldStore, SeaOrmArtifactInstallationStore, SeaOrmSecurityEpochStore,
-    StartTransitionInput, TransitionCheckpointStore, TransitionCoordinatorError,
-    TransitionStoreError, UpdateMode, data::uuid_from_row, evaluate_migration_preflight,
+    ExecutorReadinessService, InstalledModuleArtifact, MAX_EXPIRED_RETENTION_HOLDS_PER_REAP,
+    MigrationPreflightInput, MigrationPreflightReceipt, ModuleBindingIdempotency,
+    ModuleCommandContext, ModuleInstallationScope, ModuleRuntimeBindingKind,
+    ModuleTransitionCheckpoint, ModuleTransitionCoordinator, ModuleTransitionFinalizeCommand,
+    ModuleTransitionState, ModuleTransitionWatchdogCursor, OwnerPlacementPolicy,
+    ReleaseReadinessTarget, RetentionHoldReapCursor, RetentionHoldReapReport, RetentionHoldStore,
+    SeaOrmArtifactInstallationStore, SeaOrmSecurityEpochStore, StartTransitionInput,
+    TransitionCheckpointStore, TransitionCoordinatorError, TransitionStoreError, UpdateMode,
+    data::uuid_from_row, evaluate_migration_preflight,
 };
 
 const OPERATION_KIND: &str = "finalize";
@@ -241,6 +241,13 @@ fn map_serving_gate_error(
         crate::ModuleInstallationError::ServingPolicyDenied => {
             GovernedArtifactTransitionError::Conflict(
                 "current deployment serving approval is missing or stale".into(),
+            )
+        }
+        crate::ModuleInstallationError::AdmissionRevisionConflict(_)
+        | crate::ModuleInstallationError::DependencyLock(_)
+        | crate::ModuleInstallationError::DependencyResolution(_) => {
+            GovernedArtifactTransitionError::Conflict(
+                "current installation or dependency selection is no longer eligible".into(),
             )
         }
         _ => GovernedArtifactTransitionError::Installation(error.to_string()),
@@ -564,6 +571,12 @@ impl SeaOrmModuleTransitionService {
             });
         }
 
+        let serving_pools =
+            select_governed_readiness_pools(readiness_services, &command, &candidate)?;
+        let required_pools = serving_pools
+            .iter()
+            .map(|(pool, _)| pool.clone())
+            .collect::<Vec<_>>();
         let security_registry = SeaOrmSecurityEpochStore::load_registry(&self.db)
             .await
             .map_err(|error| GovernedArtifactTransitionError::Store(error.to_string()))?;
@@ -591,8 +604,7 @@ impl SeaOrmModuleTransitionService {
                         tenant_id,
                         predecessor_digest: predecessor_digest.clone(),
                         candidate_digest: candidate_digest.clone(),
-                        affected_nodes: command
-                            .required_pools
+                        affected_nodes: required_pools
                             .iter()
                             .map(|pool| pool.pool_id.clone())
                             .collect(),
@@ -614,30 +626,35 @@ impl SeaOrmModuleTransitionService {
             }
         };
 
-        let candidate_receipt = evaluate_readiness_on_supporting_pool(
-            readiness_services,
-            &command,
-            operation_id,
-            &candidate,
-        )
-        .await?;
-        let mut readiness_receipt_ids = vec![candidate_receipt.id];
-        if let Some(predecessor) = &predecessor {
-            let predecessor_receipt = evaluate_readiness_on_supporting_pool(
-                readiness_services,
-                &command,
-                operation_id,
-                predecessor,
-            )
-            .await?;
-            readiness_receipt_ids.push(predecessor_receipt.id);
+        let mut readiness_receipt_ids = Vec::new();
+        // Every pool that can serve this release must smoke the candidate
+        // and retained predecessor, not only the first matching service.
+        for (pool, service) in &serving_pools {
+            for artifact in std::iter::once(&candidate).chain(predecessor.iter()) {
+                let receipt = service
+                    .evaluate_readiness(readiness_command(&command, operation_id, artifact))
+                    .await?;
+                if receipt.pool_id != pool.pool_id
+                    || receipt.pool_generation != pool.pool_generation
+                    || receipt.runtime_fingerprint != pool.fingerprint.compute_digest()
+                {
+                    return Err(GovernedArtifactTransitionError::Conflict(
+                        "executor readiness pool identity changed".into(),
+                    ));
+                }
+                readiness_receipt_ids.push(receipt.id);
+            }
         }
-        readiness_services[0]
+        // Every service writes the same owner's receipt ledger.
+        let (_, first_service) = serving_pools.first().ok_or_else(|| {
+            GovernedArtifactTransitionError::InvalidCommand("no eligible serving pool".into())
+        })?;
+        first_service
             .check_automatic_mode_eligibility(
                 operation_id,
                 &candidate,
                 predecessor.as_ref(),
-                &command.required_pools,
+                &required_pools,
                 &command.placement_policy,
             )
             .await?;
@@ -1335,7 +1352,6 @@ fn validate_governed_command(
     }
     for (index, pool) in command.required_pools.iter().enumerate() {
         pool.validate()?;
-        command.placement_policy.enforce(pool)?;
         for other in &command.required_pools[..index] {
             if other.pool_id == pool.pool_id && other.pool_generation == pool.pool_generation {
                 return Err(invalid(
@@ -1366,63 +1382,44 @@ fn readiness_command(
     }
 }
 
-/// Evaluates smoke readiness on the composed pool that supports this
-/// artifact's payload kind. Mixed deployments compose one readiness
-/// service per executor pool (for example an in-process WASM pool and an
-/// isolated Rhai pool); an unsupported-kind or wrong-placement result
-/// from one pool is a routing fact, while every other failure is
-/// terminal for the start.
-/// The produced receipt must belong to one of the command's required
-/// pools, so a host cannot accidentally smoke on an unlisted pool and
-/// then claim required-pool eligibility from stale receipts alone.
-async fn evaluate_readiness_on_supporting_pool(
-    readiness_services: &[ExecutorReadinessService],
+/// Prove the composed identities match the complete host-declared topology.
+/// Filter only pools whose registered runtime does not support the payload;
+/// placement policy and actual smoke failures of relevant pools deny selection.
+fn select_governed_readiness_pools<'a>(
+    services: &'a [ExecutorReadinessService],
     command: &GovernedArtifactTransitionCommand,
-    operation_id: Uuid,
-    artifact: &InstalledModuleArtifact,
-) -> Result<ExecutorSmokeReceipt, GovernedArtifactTransitionError> {
-    let mut last_pool_mismatch: Option<ExecutorReadinessError> = None;
-    for service in readiness_services {
-        match service
-            .evaluate_readiness(readiness_command(command, operation_id, artifact))
-            .await
+    candidate: &InstalledModuleArtifact,
+) -> Result<
+    Vec<(ExecutorPoolIdentity, &'a ExecutorReadinessService)>,
+    GovernedArtifactTransitionError,
+> {
+    if services.len() != command.required_pools.len() {
+        return Err(GovernedArtifactTransitionError::InvalidCommand(
+            "composed readiness services must match every declared pool".into(),
+        ));
+    }
+    let mut selected = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    for service in services {
+        let pool = service.pool_identity()?;
+        if !command.required_pools.contains(&pool)
+            || !seen.insert((pool.pool_id.clone(), pool.pool_generation))
         {
-            Ok(receipt) => {
-                if !command.required_pools.iter().any(|pool| {
-                    pool.pool_id == receipt.pool_id
-                        && pool.pool_generation == receipt.pool_generation
-                        && pool.fingerprint.compute_digest() == receipt.runtime_fingerprint
-                }) {
-                    return Err(GovernedArtifactTransitionError::InvalidCommand(
-                        "the readiness service pool must be one of the required serving or recovery pools"
-                            .to_string(),
-                    ));
-                }
-                return Ok(receipt);
-            }
-            // Placement policy is enforced before payload-kind support
-            // inside `evaluate_readiness`, so a pool that is simply the
-            // wrong pool for this artifact can fail with a placement
-            // error rather than `UnsupportedPayloadKind`. All three are
-            // per-pool routing facts: try the next composed pool. If no
-            // pool qualifies, the last mismatch is the truthful error.
-            Err(
-                error @ (ExecutorReadinessError::UnsupportedPayloadKind(_)
-                | ExecutorReadinessError::IsolatedWorkerRequired
-                | ExecutorReadinessError::MissingWorkerAttestation),
-            ) => {
-                last_pool_mismatch = Some(error);
-            }
-            Err(error) => return Err(error.into()),
+            return Err(GovernedArtifactTransitionError::InvalidCommand(
+                "composed readiness service identity is missing, duplicate or stale".into(),
+            ));
+        }
+        if service.supports_payload_kind(candidate.descriptor.payload_kind) {
+            command.placement_policy.enforce(&pool)?;
+            selected.push((pool, service));
         }
     }
-    match last_pool_mismatch {
-        Some(error) => Err(error.into()),
-        None => Err(GovernedArtifactTransitionError::InvalidCommand(format!(
-            "no composed executor readiness pool supports payload kind {:?}",
-            artifact.descriptor.payload_kind
-        ))),
+    if selected.is_empty() {
+        return Err(GovernedArtifactTransitionError::InvalidCommand(
+            "no declared pool supports the candidate payload kind".into(),
+        ));
     }
+    Ok(selected)
 }
 
 /// Canonical digest standing for "no brokered data schema" in preflight
@@ -1465,6 +1462,16 @@ fn derive_governed_preflight(
             || artifact.descriptor.data_schema_digest != candidate.descriptor.data_schema_digest
     });
     let mut migration_reasons = Vec::new();
+    let runtime_changed = predecessor.is_some_and(|artifact| {
+        artifact.descriptor.payload_kind != candidate.descriptor.payload_kind
+            || artifact.descriptor.runtime_abi != candidate.descriptor.runtime_abi
+    });
+    if runtime_changed {
+        migration_reasons.push(
+            "Artifact runtime kind or ABI changed; automatic recovery pools are not equivalent"
+                .into(),
+        );
+    }
     if settings_changed {
         migration_reasons.push(
             "Artifact settings schema changed and no guarded settings migration is available"
@@ -1519,7 +1526,10 @@ fn derive_governed_preflight(
         source_schema_digest,
         target_schema_digest,
         migration_plan_digest,
-        migration_safety: if settings_changed || requires_cross_revision_data_copy {
+        migration_safety: if runtime_changed
+            || settings_changed
+            || requires_cross_revision_data_copy
+        {
             rustok_core::MigrationSafetyAssessment::MaintenanceRequired {
                 reasons: migration_reasons,
                 locks_table: false,
@@ -1986,6 +1996,8 @@ mod preflight_tests {
             schema_digest: changed_digest.clone(),
             indexes: vec![],
         });
+        let mut runtime = candidate.clone();
+        runtime.descriptor.payload_kind = crate::ArtifactPayloadKind::WasmComponent;
         let mut lifecycle = candidate;
         lifecycle.descriptor.bindings.push(
             serde_json::from_value(serde_json::json!({
@@ -1996,7 +2008,7 @@ mod preflight_tests {
             }))
             .unwrap(),
         );
-        for candidate in [settings, data, persistence, lifecycle] {
+        for candidate in [settings, data, persistence, runtime, lifecycle] {
             let receipt =
                 derive_governed_preflight(Uuid::new_v4(), &candidate, Some(&predecessor)).unwrap();
             assert_eq!(receipt.mode, UpdateMode::Maintenance);

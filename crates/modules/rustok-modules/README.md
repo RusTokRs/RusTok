@@ -246,7 +246,10 @@ digests and cannot change the active composition or an existing intake record.
   neither infers activation from admission. The separate host manage REST
   entry explicitly approves platform-scope releases through the same owner
   review and transaction-bound scope/actor authorization, never tenant RBAC
-  or a browser-supplied scope. Platform lifecycle activation, private registry
+  or a browser-supplied scope. The separate governed platform lifecycle
+  requires exact serving approval, complete tenant overlay visibility, preserved
+  tenant withdrawals, and every applicable pool's candidate/predecessor smoke.
+  Platform lifecycle events invalidate all tenant caches. Private registry
   access and mounted platform-specific verification remain open (see
   consolidation plan §3.2).
 - Activation (including governed activation) and both rollback entrypoints

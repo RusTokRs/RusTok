@@ -462,6 +462,14 @@ continue to use ordinary admission. The same restored-phase runner
 rechecks the target and executes only the verified pending boundary.
 This operation is restricted to an isolated operator-controlled database,
 not a production authorization or serving receipt.
+[Run 51970685540](https://github.com/RusTokRs/RusTok/actions/runs/51970685540)
+on `21967c28` passed twelve exact unit invocations, both physical fixtures,
+scoped formatting and `cargo check --locked -p rustok-migrations
+--no-default-features --features composition-base --bin rustok-migrate`.
+The physical fixture exercised the real backup CLI handoff and shared
+adapter with synthetic executable owners; changed acknowledgement,
+compiled inventory and scope marker were refused. This is not an
+executed stock cross-scope restore.
 
 The Standard scope-binding marker is a separate installer admission fact
 currently represented in the journal, not a domain migration. A different
@@ -470,6 +478,15 @@ binding into separately admitted installation composition state, or
 another owner-proven non-destructive rebinding contract, is required before
 arbitrary differently scoped stock builds can serve restored data; no marker
 is deleted, forged or re-executed on a populated database.
+
+The recovery planner and archive preview now share one read-only binding
+classifier: unmarked, scoped Standard and Iggy declarations; exact same,
+Standard scope change, or unsupported layout change. Ambiguous, malformed
+or foreign-owner reserved markers fail closed. An unmarked declaration
+alone proves no layout. The separate admission design is recorded in the
+[restored journal ADR](../../../DECISIONS/2026-12-26-restored-journal-migration-phase.md#standard-composition-change-and-layout-admission).
+Targeted diagnostics and refusal evidence are pending CI; no ordinary
+host, installer or update behavior changes in this slice.
 
 ### Verification evidence
 

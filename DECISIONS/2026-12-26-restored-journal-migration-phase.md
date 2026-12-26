@@ -111,6 +111,47 @@ non-destructive owner-authorized resolution before serving. Cutover, later
 owner activation, source identity trust, schema checks and operator admission
 remain independent. Do not select a restored database based on phase success.
 
+### Standard composition change and layout admission
+
+The current scoped Standard marker hashes absent migration contributors.
+It describes the original installer selection rather than a data migration.
+A target Standard scope change (including scoped to historically unmarked
+and the reverse) is a candidate for module-level recovery, not a request to
+convert the database layout. The Iggy marker instead selects a different
+installation schema; crossing Standard/Iggy requires a separate
+owner-supported layout conversion and is not authorized by partial restore.
+An absent marker identifies only an unmarked declaration, not verified
+Standard layout. Multiple, conflicting, malformed or non-platform binding
+identities fail closed, even if names match between source and target.
+
+Separate three facts: immutable captured binding provenance, actual
+target executable schema and ordered owner inventory, and the current
+admitted installation composition. The last fact belongs to the existing
+Installer/Modules release and candidate admission boundary outside the
+replaceable application database, not the archive or an operator-edited
+JSON file. Until that owner boundary is implemented, a changed binding
+remains a blocker to execution and serving. The read-only classifier
+reports the exact two declarations and distinguishes a Standard scope
+change from an unsupported layout change without authorizing either.
+
+The subsequent isolated execution contract must independently verify source
+layout and platform marker provenance, target layout and current signed
+composition, owner evidence, retained-owner exclusions and all domain
+migration prerequisites. A changed Standard scope marker has no data DDL
+and its fresh-only migration must not execute on the restored database.
+Preserve its original captured row if present; do not append a replacement
+marker to the journal or delete the old one. A separate target admission
+fact must bind the exact original archive and journal, selected target
+inventory and owner set, isolated target identity, excluded history and
+terminal journal. It must be produced by the current authorized owner
+operation, not by the backup itself. Verify it and the live active schema
+under the migration and serving fences; a stale, missing or foreign
+admission must still refuse startup, ordinary updates and workers. Define
+subsequent migration admission and later reactivation of omitted owners
+against that admitted active inventory plus preserved history, not a
+fabricated global prefix. The ordinary un-restored install/update path
+continues using its current strict marker and prefix checks.
+
 ## Alternatives considered
 
 Deleting excluded journal rows fabricates history. Applying arbitrarily

@@ -95,6 +95,7 @@ jobs:
             composition::tests::unknown_default_is_not_inferred_as_disabled_or_granted \
             journal::tests::rejects_empty_duplicate_unsorted_and_changed_journal \
             journal::tests::historical_journal_previews_newer_declared_inventory_without_ddl_authority \
+            journal::tests::distinguishes_scope_change_layout_change_and_ambiguous_bindings \
             identity::tests::rejects_incomplete_or_inconsistent_registry_pages \
             identity::tests::binds_report_to_exact_inventory_and_source_metadata \
             partial::tests::partial_plan_binds_archive_target_and_exact_optional_exception; do
@@ -173,7 +174,8 @@ jobs:
                       "restored_phase_ordinary_runner_refused", "restored_phase_wrong_owner_target_steps_timestamp_refused",
                       "restored_phase_replay_noop", "restored_phase_original_data_and_timestamps_preserved", "restored_phase_failure_resume_exact", "restored_phase_unmet_prerequisite_refused",
                       "restored_request_bound_to_import_and_compiled_inventory",
-                      "restored_request_changed_ack_or_inventory_refused", "changed_installation_scope_refused"):
+                      "restored_request_changed_ack_or_inventory_refused", "changed_installation_scope_refused",
+                      "ambiguous_and_foreign_binding_refused"):
               assert result[key] is True
           result["revision"] = os.environ["GITHUB_SHA"]
           (temp / "backup-forward-evidence.json").write_text(json.dumps(result, indent=2) + "\n")

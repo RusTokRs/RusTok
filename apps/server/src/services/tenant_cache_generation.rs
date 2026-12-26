@@ -111,15 +111,16 @@ impl TenantCacheGenerationTransport {
     }
 
     async fn publish_generation_if_needed(&self, envelope: &EventEnvelope) -> Result<()> {
-        let (tenant_id, invalidation_key) = if platform_wide_policy_event(&envelope.event) {
-            (None, PLATFORM_POLICY_INVALIDATION_KEY.to_string())
-        } else if let Some(tenant_id) =
-            tenant_cache_event_tenant_id(&envelope.event, Some(envelope.tenant_id))
-        {
-            (Some(tenant_id), tenant_id.to_string())
-        } else {
-            return Ok(());
-        };
+        let (tenant_id, invalidation_key) =
+            if platform_wide_policy_event(&envelope.event, envelope.tenant_id) {
+                (None, PLATFORM_POLICY_INVALIDATION_KEY.to_string())
+            } else if let Some(tenant_id) =
+                tenant_cache_event_tenant_id(&envelope.event, Some(envelope.tenant_id))
+            {
+                (Some(tenant_id), tenant_id.to_string())
+            } else {
+                return Ok(());
+            };
 
         // Hold the bounded per-event stripe across probe, validation, rotation, publication, and
         // commit. This closes the concurrent false-negative window without precommitting failed
@@ -288,7 +289,7 @@ fn tenant_cache_event_tenant_id(
 /// tenant, so no per-tenant key can express the invalidation. Listeners react
 /// to these by dropping all cached effective policies (the cache TTL remains
 /// as the final fail-safe if an event is ever missed).
-fn platform_wide_policy_event(event: &DomainEvent) -> bool {
+fn platform_wide_policy_event(event: &DomainEvent, tenant_id: uuid::Uuid) -> bool {
     matches!(
         event,
         DomainEvent::ModuleArtifactSecurityStateChanged { .. }
@@ -299,7 +300,20 @@ fn platform_wide_policy_event(event: &DomainEvent) -> bool {
             | DomainEvent::ModuleStaticDistributionRecoveryConverged { .. }
             | DomainEvent::ModuleStaticPromotionApproved { .. }
             | DomainEvent::ModuleArtifactNodeReconciliationStatusChanged { .. }
-    )
+    ) || (tenant_id.is_nil()
+        && matches!(
+            event,
+            DomainEvent::ModuleArtifactActivated { .. }
+                | DomainEvent::ModuleArtifactRolledBack { .. }
+                | DomainEvent::ModuleArtifactDeactivated { .. }
+                | DomainEvent::ModuleArtifactUninstalled { .. }
+                | DomainEvent::ModuleArtifactAdmitted { .. }
+                | DomainEvent::ModuleArtifactReverified { .. }
+                | DomainEvent::ModuleTransitionFinalized { .. }
+                | DomainEvent::ModuleTransitionFailedClosed { .. }
+                | DomainEvent::ModuleEffectivePolicyRevisionChanged { .. }
+                | DomainEvent::PlatformSettingsChanged { .. }
+        ))
 }
 
 /// Fence this process's effective-policy cache synchronously before an outbox
@@ -315,7 +329,7 @@ pub(crate) fn invalidate_effective_policy_cache_for_event(
         return false;
     };
 
-    if platform_wide_policy_event(&envelope.event) {
+    if platform_wide_policy_event(&envelope.event, envelope.tenant_id) {
         policy_cache.clear();
         return true;
     }
@@ -1096,7 +1110,8 @@ mod tests {
                 tenant_cache_event_tenant_id(&event, Some(tenant_id)),
                 Some(tenant_id)
             );
-            assert!(!platform_wide_policy_event(&event));
+            assert!(!platform_wide_policy_event(&event, tenant_id));
+            assert!(platform_wide_policy_event(&event, uuid::Uuid::nil()));
         }
 
         // Release-scoped security changes are platform-wide: every tenant's
@@ -1110,7 +1125,59 @@ mod tests {
             policy_revision: "rev-2".to_string(),
             reason_code: "cve".to_string(),
         };
-        assert!(platform_wide_policy_event(&quarantined));
+        assert!(platform_wide_policy_event(&quarantined, tenant_id));
+    }
+
+    #[tokio::test]
+    async fn platform_artifact_lifecycle_invalidates_every_cached_tenant() {
+        let _guard = generation_test_lock().lock().await;
+        bind_tenant_backend_generations().unwrap();
+        let cache = CacheService::from_url(None);
+        let primary = rustok_core::events::MemoryTransport::with_capacity(8);
+        let _receiver = primary.subscribe();
+        let transport = TenantCacheGenerationTransport::new(Arc::new(primary), cache.clone());
+        let mut invalidations = cache
+            .invalidations()
+            .subscribe_local_channel(TENANT_CACHE_GENERATION_CHANNEL);
+        let policies = rustok_modules::ModuleEffectivePolicyCache::new();
+        let tenant_a = Uuid::new_v4();
+        let tenant_b = Uuid::new_v4();
+        policies.insert(tenant_a, cached_policy_fixture()).unwrap();
+        policies.insert(tenant_b, cached_policy_fixture()).unwrap();
+        let listener = TenantCacheGenerationListener::new(cache.clone(), Some(policies.clone()));
+        let base = cache
+            .read_authoritative_backend_generation(TENANT_CACHE_BACKEND_PREFIX)
+            .await
+            .unwrap();
+        listener
+            .tracker
+            .seed(TENANT_CACHE_GENERATION_CHANNEL, base)
+            .unwrap();
+        let envelope = EventEnvelope::new(
+            Uuid::nil(),
+            None,
+            DomainEvent::ModuleArtifactActivated {
+                installation_id: Uuid::new_v4(),
+                predecessor_installation_id: None,
+                revision: 2,
+            },
+        );
+        transport.publish(envelope.clone()).await.unwrap();
+        let message = invalidations.recv().await.unwrap();
+        let event = VersionedCacheInvalidation::from_message(&message).unwrap();
+        assert_eq!(event.key, PLATFORM_POLICY_INVALIDATION_KEY);
+        listener.handle_message(message).await.unwrap();
+        assert!(policies.is_empty());
+
+        // The synchronous path has the same scope classification before
+        // downstream local consumers observe the event.
+        let db = rustok_test_utils::setup_test_db().await;
+        let ctx = ServerRuntimeContext::new(db, Default::default());
+        let local = ctx.effective_policy_cache();
+        local.insert(tenant_a, cached_policy_fixture()).unwrap();
+        local.insert(tenant_b, cached_policy_fixture()).unwrap();
+        assert!(invalidate_effective_policy_cache_for_event(&ctx, &envelope));
+        assert!(local.is_empty());
     }
 
     #[test]

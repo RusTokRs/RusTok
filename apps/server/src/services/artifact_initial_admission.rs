@@ -81,6 +81,10 @@ struct ApprovedReleasePolicy {
     /// fallback. Never grants authority to admit or activate platform scope.
     #[serde(default)]
     allow_platform_fallback: bool,
+    /// Explicit authorization to select this platform release as the globally
+    /// inherited default. Admission alone does not authorize selection.
+    #[serde(default)]
+    allow_platform_serving: bool,
     grants: Vec<CapabilityGrant>,
     limits: SandboxLimits,
 }
@@ -237,6 +241,7 @@ impl InitialAdmissionPolicy {
         for release in &policy.releases {
             if release.tenant_id.is_some_and(|id| id.is_nil())
                 || (release.tenant_id.is_none() && release.allow_platform_fallback)
+                || (release.tenant_id.is_some() && release.allow_platform_serving)
                 || !valid_selection(&release.slug, &release.version)
                 || reserved_native_slug(&release.slug)
                 || !canonical_digest(&release.manifest_digest)
@@ -381,7 +386,7 @@ fn context(actor_id: Uuid, tenant_id: Option<Uuid>, idempotency_key: Uuid) -> Mo
     }
 }
 
-fn control_plane(ctx: &ServerRuntimeContext) -> ModuleControlPlane {
+pub(crate) fn control_plane(ctx: &ServerRuntimeContext) -> ModuleControlPlane {
     ModuleControlPlane::with_infrastructure(
         ctx.db_clone(),
         ControlPlaneInfrastructure::for_database(ctx.db_clone())
@@ -406,11 +411,11 @@ async fn authorize(
 /// the authenticated request task. Host credentials are deployment-owned, not
 /// mutable database memberships; their authenticated evidence must survive all
 /// three owner authorization boundaries without being converted to tenant RBAC.
-struct PlatformAdmissionAuthorizer {
+struct PlatformArtifactOperatorAuthorizer {
     authority: HostAuthorityContext,
 }
 
-impl PlatformAdmissionAuthorizer {
+impl PlatformArtifactOperatorAuthorizer {
     fn new(authority: HostAuthorityContext) -> Result<Self> {
         if !authority.allows(HostAuthority::Manage)
             || rustok_api::current_host_authority() != Some(authority)
@@ -438,7 +443,7 @@ impl PlatformAdmissionAuthorizer {
 }
 
 #[async_trait::async_trait]
-impl ArtifactOperatorAuthorizer for PlatformAdmissionAuthorizer {
+impl ArtifactOperatorAuthorizer for PlatformArtifactOperatorAuthorizer {
     async fn authorize_identity(
         &self,
         _tx: &sea_orm::DatabaseTransaction,
@@ -473,7 +478,7 @@ pub async fn preview_platform(
     slug: &str,
     version: &str,
 ) -> Result<ArtifactAdmissionPreviewView> {
-    PlatformAdmissionAuthorizer::new(authority)?;
+    PlatformArtifactOperatorAuthorizer::new(authority)?;
     if !valid_selection(slug, version) {
         return Err(Error::BadRequest("Invalid module slug or version".into()));
     }
@@ -491,7 +496,7 @@ pub async fn confirm_platform(
     authority: HostAuthorityContext,
     input: ArtifactAdmissionConfirmation,
 ) -> Result<ArtifactAdmissionReceiptView> {
-    let authorizer = Arc::new(PlatformAdmissionAuthorizer::new(authority)?);
+    let authorizer = Arc::new(PlatformArtifactOperatorAuthorizer::new(authority)?);
     validate_confirmation(&input)?;
     let command_context = context(authority.actor_id(), None, input.idempotency_key);
     confirm_scoped(ctx, command_context, authorizer, input).await
@@ -499,12 +504,12 @@ pub async fn confirm_platform(
 
 /// Deployment approval is an immutable runtime snapshot. No caller supplies
 /// policy revisions, registry hosts, grant constraints, or resource limits.
-struct TenantDeploymentServingPolicy {
-    tenant_id: Uuid,
+struct DeploymentServingPolicy {
+    tenant_id: Option<Uuid>,
     policy: Arc<InitialAdmissionPolicy>,
 }
 
-impl ArtifactServingPolicy for TenantDeploymentServingPolicy {
+impl ArtifactServingPolicy for DeploymentServingPolicy {
     fn authorize_selection(
         &self,
         artifact: &InstalledModuleArtifact,
@@ -514,14 +519,18 @@ impl ArtifactServingPolicy for TenantDeploymentServingPolicy {
         let policy = &self.policy;
         let release = policy
             .select(
-                Some(self.tenant_id),
+                self.tenant_id,
                 &artifact.release.slug,
                 &artifact.release.version,
             )
             .map_err(|_| ModuleInstallationError::ServingPolicyDenied)?;
-        let scope_approved = match &artifact.scope {
-            ModuleInstallationScope::Tenant { tenant_id } => *tenant_id == self.tenant_id,
-            ModuleInstallationScope::Platform => release.allow_platform_fallback,
+        let scope_approved = match (self.tenant_id, &artifact.scope) {
+            (Some(expected), ModuleInstallationScope::Tenant { tenant_id }) => {
+                *tenant_id == expected
+            }
+            (Some(_), ModuleInstallationScope::Platform) => release.allow_platform_fallback,
+            (None, ModuleInstallationScope::Platform) => release.allow_platform_serving,
+            (None, ModuleInstallationScope::Tenant { .. }) => false,
         };
         if !scope_approved
             || reserved_native_slug(&artifact.release.slug)
@@ -555,16 +564,43 @@ pub(crate) async fn serving_authorization(
     let operator = authorize(ctx, auth, principal, tenant_id).await?;
     // A disabled deployment policy must not suppress terminal receipt recovery.
     // The owner denies a fresh serving mutation when this is absent.
-    let policy = ctx
-        .shared_get::<RuntimeInitialAdmissionConfig>()
+    Ok(ArtifactServingAuthorization {
+        operator,
+        policy: serving_policy(ctx, Some(tenant_id)),
+    })
+}
+
+fn serving_policy(
+    ctx: &ServerRuntimeContext,
+    tenant_id: Option<Uuid>,
+) -> Option<Arc<dyn ArtifactServingPolicy>> {
+    ctx.shared_get::<RuntimeInitialAdmissionConfig>()
         .and_then(|config| config.0)
         .map(|config| {
-            Arc::new(TenantDeploymentServingPolicy {
+            Arc::new(DeploymentServingPolicy {
                 tenant_id,
                 policy: Arc::clone(&config.policy),
             }) as Arc<dyn ArtifactServingPolicy>
-        });
-    Ok(ArtifactServingAuthorization { operator, policy })
+        })
+}
+
+pub(crate) fn platform_serving_authorization(
+    ctx: &ServerRuntimeContext,
+    authority: HostAuthorityContext,
+) -> Result<ArtifactServingAuthorization> {
+    Ok(ArtifactServingAuthorization {
+        operator: Arc::new(PlatformArtifactOperatorAuthorizer::new(authority)?),
+        policy: serving_policy(ctx, None),
+    })
+}
+
+pub(crate) fn platform_command_context(
+    authority: HostAuthorityContext,
+    idempotency_key: Uuid,
+) -> ModuleCommandContext {
+    let mut command = context(authority.actor_id(), None, idempotency_key);
+    command.trace_id = format!("platform-artifact-lifecycle:{idempotency_key}");
+    command
 }
 
 async fn prepare(
@@ -825,8 +861,8 @@ mod tests {
             InitialAdmissionPolicy::parse(&artifact_initial_admission_policy(tenant).to_string())
                 .unwrap(),
         );
-        let serving = TenantDeploymentServingPolicy {
-            tenant_id: tenant,
+        let serving = DeploymentServingPolicy {
+            tenant_id: Some(tenant),
             policy: policy.clone(),
         };
         let artifact = InstalledModuleArtifact {
@@ -883,10 +919,48 @@ mod tests {
             serving.authorize_selection(&wrong_artifact, &evidence, &allowed),
             Err(ModuleInstallationError::ServingPolicyDenied)
         ));
+        let mut global_policy = artifact_initial_admission_policy(tenant);
+        global_policy["releases"][0]["tenant_id"] = serde_json::Value::Null;
+        let admission_only = DeploymentServingPolicy {
+            tenant_id: None,
+            policy: Arc::new(InitialAdmissionPolicy::parse(&global_policy.to_string()).unwrap()),
+        };
+        assert!(
+            admission_only
+                .authorize_selection(&wrong_artifact, &evidence, &allowed)
+                .is_err()
+        );
+        global_policy["releases"][0]["allow_platform_serving"] = serde_json::json!(true);
+        let global = DeploymentServingPolicy {
+            tenant_id: None,
+            policy: Arc::new(InitialAdmissionPolicy::parse(&global_policy.to_string()).unwrap()),
+        };
+        assert!(
+            global
+                .authorize_selection(&wrong_artifact, &evidence, &allowed)
+                .is_ok()
+        );
+        assert!(
+            global
+                .authorize_selection(&artifact, &evidence, &allowed)
+                .is_err()
+        );
+        assert!(
+            global
+                .authorize_selection(&wrong_artifact, &stale, &allowed)
+                .is_err()
+        );
+        assert!(
+            serving
+                .authorize_selection(&wrong_artifact, &evidence, &allowed)
+                .is_err()
+        );
+        global_policy["releases"][0]["tenant_id"] = serde_json::json!(tenant);
+        assert!(InitialAdmissionPolicy::parse(&global_policy.to_string()).is_err());
         let mut fallback_policy = artifact_initial_admission_policy(tenant);
         fallback_policy["releases"][0]["allow_platform_fallback"] = serde_json::json!(true);
-        let fallback_serving = TenantDeploymentServingPolicy {
-            tenant_id: tenant,
+        let fallback_serving = DeploymentServingPolicy {
+            tenant_id: Some(tenant),
             policy: Arc::new(InitialAdmissionPolicy::parse(&fallback_policy.to_string()).unwrap()),
         };
         assert!(
@@ -931,8 +1005,8 @@ mod tests {
                 .authorize_selection(&artifact, &evidence, &wrong_grants)
                 .is_err()
         );
-        let foreign = TenantDeploymentServingPolicy {
-            tenant_id: Uuid::new_v4(),
+        let foreign = DeploymentServingPolicy {
+            tenant_id: Some(Uuid::new_v4()),
             policy,
         };
         assert!(
@@ -1097,14 +1171,14 @@ mod tests {
         let read = HostAuthorityContext::read(actor).unwrap();
         let mut command = context(actor, None, Uuid::new_v4());
         let scope = ModuleInstallationScope::Platform;
-        assert!(PlatformAdmissionAuthorizer::new(manage).is_err());
+        assert!(PlatformArtifactOperatorAuthorizer::new(manage).is_err());
         rustok_api::with_host_authority_scope(Some(read), async {
-            assert!(PlatformAdmissionAuthorizer::new(read).is_err());
-            assert!(PlatformAdmissionAuthorizer::new(manage).is_err());
+            assert!(PlatformArtifactOperatorAuthorizer::new(read).is_err());
+            assert!(PlatformArtifactOperatorAuthorizer::new(manage).is_err());
         })
         .await;
         let authorizer = rustok_api::with_host_authority_scope(Some(manage), async {
-            let authorizer = PlatformAdmissionAuthorizer::new(manage).unwrap();
+            let authorizer = PlatformArtifactOperatorAuthorizer::new(manage).unwrap();
             assert!(authorizer.require(&scope, &command).is_ok());
             assert!(
                 authorizer

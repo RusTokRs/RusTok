@@ -94,6 +94,14 @@ use crate::services::server_runtime_context::ServerRuntimeContext;
         crate::controllers::artifact_initial_admission::confirm_artifact_admission,
         crate::controllers::artifact_initial_admission::preview_platform_artifact_admission,
         crate::controllers::artifact_initial_admission::confirm_platform_artifact_admission,
+        crate::controllers::artifact_platform_lifecycle::platform_artifact_lifecycle_inventory,
+        crate::controllers::artifact_platform_lifecycle::platform_artifact_lifecycle_start,
+        crate::controllers::artifact_platform_lifecycle::platform_artifact_lifecycle_checkpoint,
+        crate::controllers::artifact_platform_lifecycle::platform_artifact_lifecycle_rollback,
+        crate::controllers::artifact_platform_lifecycle::platform_artifact_lifecycle_finalize,
+        crate::controllers::artifact_platform_lifecycle::platform_artifact_lifecycle_deactivate,
+        crate::controllers::artifact_platform_lifecycle::platform_artifact_lifecycle_uninstall,
+
         // Global artifact release security
         crate::controllers::artifact_security::get_artifact_security_snapshot,
         crate::controllers::artifact_security::quarantine_artifact_release,
@@ -203,6 +211,17 @@ use crate::services::server_runtime_context::ServerRuntimeContext;
             rustok_api::module_marketplace::ArtifactAdmissionDependencyView,
             rustok_api::module_marketplace::ArtifactAdmissionConfirmation,
             rustok_api::module_marketplace::ArtifactAdmissionReceiptView,
+            rustok_api::module_marketplace::ArtifactInstallationInventoryItem,
+            rustok_api::module_marketplace::ArtifactTenantIntentInventory,
+            rustok_api::module_transition::GovernedArtifactTransitionView,
+            rustok_api::module_transition::ArtifactLifecycleMutationView,
+            rustok_api::module_transition::ArtifactRollbackView,
+            rustok_api::module_transition::ModuleTransitionCheckpointView,
+            rustok_api::module_transition::ModuleTransitionStateView,
+            crate::controllers::artifact_platform_lifecycle::PlatformArtifactActivation,
+            crate::controllers::artifact_platform_lifecycle::PlatformArtifactWithdrawal,
+            crate::controllers::artifact_platform_lifecycle::PlatformTransitionRollback,
+            crate::controllers::artifact_platform_lifecycle::PlatformTransitionFinalization,
             crate::controllers::artifact_security::ArtifactSecurityLookup,
             crate::controllers::artifact_security::ArtifactSecurityCommandRequest,
             crate::services::artifact_security::ArtifactSecuritySnapshotView,
@@ -684,6 +703,49 @@ mod tests {
                 .paths
                 .get_path_operation(path, HttpMethod::Post)
                 .and_then(|operation| operation.security.as_ref())
+                .unwrap();
+            assert_eq!(
+                serde_json::to_value(security).unwrap(),
+                serde_json::json!([{"host_authority": []}])
+            );
+        }
+    }
+
+    #[test]
+    fn platform_artifact_lifecycle_openapi_requires_host_authority() {
+        use crate::controllers::artifact_platform_lifecycle::*;
+        use utoipa::openapi::HttpMethod;
+        let openapi = ApiDoc::openapi();
+        let components = openapi.components.as_ref().unwrap();
+        for name in [
+            "PlatformArtifactActivation",
+            "PlatformArtifactWithdrawal",
+            "PlatformTransitionRollback",
+            "PlatformTransitionFinalization",
+            "GovernedArtifactTransitionView",
+            "ArtifactLifecycleMutationView",
+            "ArtifactInstallationInventoryItem",
+            "ModuleTransitionCheckpointView",
+            "ArtifactRollbackView",
+        ] {
+            assert!(
+                components.schemas.contains_key(name),
+                "missing lifecycle schema {name}"
+            );
+        }
+        for (path, method) in [
+            (INVENTORY_PATH, HttpMethod::Get),
+            (CHECKPOINT_PATH, HttpMethod::Get),
+            (START_PATH, HttpMethod::Post),
+            (ROLLBACK_PATH, HttpMethod::Post),
+            (FINALIZE_PATH, HttpMethod::Post),
+            (DEACTIVATE_PATH, HttpMethod::Post),
+            (UNINSTALL_PATH, HttpMethod::Post),
+        ] {
+            let security = openapi
+                .paths
+                .get_path_operation(path, method)
+                .and_then(|op| op.security.as_ref())
                 .unwrap();
             assert_eq!(
                 serde_json::to_value(security).unwrap(),

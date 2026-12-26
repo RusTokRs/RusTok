@@ -42,7 +42,7 @@ pub async fn apply_blog_schema(
         .migrations()
         .into_iter()
         .chain(rustok_taxonomy::TaxonomyModule.migrations())
-        .chain(rustok_channel::migrations::migrations().into_iter())
+        .chain(rustok_channel::migrations::migrations())
         .chain(blog_migrations)
     {
         migration.up(&manager).await?;

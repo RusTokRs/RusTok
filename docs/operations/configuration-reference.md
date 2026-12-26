@@ -201,7 +201,7 @@ Replace placeholders with the exact owner-published identities. The `tenant_id`
 field is mandatory: a nonnil UUID approves only that tenant and explicit
 JSON `null` approves only platform scope. Omission is invalid; the same
 slug/version can have distinct scope approvals. Platform entries cannot set
-`allow_platform_fallback` to true. They are consumed exclusively through
+`allow_platform_fallback` to true. Admission consumes them through
 `POST /api/operator/modules/artifact-admission/preview` and
 `POST /api/operator/modules/artifact-admission` with a separately configured
 `X-RusTok-Host-Token` of `manage` authority (see host authority credentials
@@ -211,6 +211,45 @@ platform actor comes solely from the host credential. The tenant endpoints
 and tenant session privileges cannot admit a platform artifact. Both paths
 share the same two concurrent external-I/O slots per application host.
 Platform admission does not activate the artifact or grant tenant access.
+
+Platform serving is separately opt-in. On an exact **platform** release entry
+(`"tenant_id": null`), set `"allow_platform_serving": true` only when the
+deployment has approved it as the platform default, including the exact
+frozen platform dependency closure. Omitted/false denies new selection;
+tenant entries cannot set it. The global default is inherited according to
+the existing per-installation tenant intent contract. A prior explicit tenant
+withdrawal cannot be lost when replacing/restoring a platform release: the
+target must retain an explicit disabled intent for that tenant before selection.
+This requires review, not synthesizing tenant receipts.
+
+The machine-operator lifecycle uses the same host manage credential on these
+application-host-only paths:
+
+- `GET /api/operator/modules/artifacts`: bounded platform admission inventory
+  and exact selection CAS revisions, not observed node readiness.
+- `POST /api/operator/modules/artifact-transitions/start`: reviewed
+  `installationId`, decimal-string `expectedRevision`, bounded
+  `observationSeconds`, `reason`, and `idempotencyKey`. The host derives
+  placement, matching executor pools and readiness; no direct activation.
+- `GET /api/operator/modules/artifact-transitions/checkpoint?operationId=<uuid>`:
+  exact platform checkpoint; no tenant checkpoint fallback.
+- `POST /api/operator/modules/artifact-transitions/rollback`: exact
+  `operationId`, decimal-string `expectedRevision`, `reason` and
+  `idempotencyKey`; the owner selects only its retained direct predecessor.
+- `POST /api/operator/modules/artifact-transitions/finalize`: exact
+  `operationId`, decimal-string `expectedRevision`, `idempotencyKey`;
+  the owner checks observation/finalization conditions.
+- `POST /api/operator/modules/artifacts/deactivate` and `/uninstall` use
+  `installationId`, decimal-string `expectedRevision`, `reason` and
+  `idempotencyKey`; only inactive eligible installations are removable,
+  and removal never purges retained data.
+
+Fresh global selection/withdrawal fails closed when the database owner cannot
+prove complete admission, uninstall and tenant intent visibility under RLS.
+Do not weaken tenant policies to bypass this guard. A successful owner
+selection is not fleet-mounted readiness. Host credentials must never be
+exposed through either tenant Admin.
+
 
 An empty grant list explicitly denies all host capabilities; nonempty grants must
 name declared capabilities with their concrete constraints. Neither

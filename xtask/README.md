@@ -539,6 +539,18 @@ Use `--dry-run` to inspect the exact test, dependency graph and disposable
 PostgreSQL requirements (`pg_trgm`). This does not test broker
 delivery, host middleware or remote projection providers.
 
+Use `cargo xtask module verify-scaffold --generated-remote-release-api-tests-only --postgres`
+for independent compact FBA release executable acceptance. The runner builds
+the generated server-only owner and separate client-only consumer crate
+with `cargo build --locked --release`, stages the exact Cargo executable
+artifacts with byte counts and SHA-256, then starts only deployed copies in
+fresh runtime directories with cleared inherited environment. Actual owner
+schema preflight, explicit private CA and credentials, independent process
+redeployment and durable receipt replay are required; a modified artifact
+must be rejected before execution. Requires the disposable PostgreSQL URL
+and OpenSSL. This does not publish a registry package, deploy to a public
+network, or certify production ingress/PKI.
+
 Use `cargo xtask module verify-scaffold --generated-selected-fba-public-projection-api-tests-only --postgres`
 for the actual selected **remote FBA** public projection composition. A
 supervised generated service on loopback owns one PostgreSQL database and

@@ -2,8 +2,8 @@ use super::{GENERATED_POSTGRES_URL, Matrix, port_api, preview_cargo};
 use anyhow::{Result, ensure};
 use std::{fs, path::Path};
 
-const OWNER: &str = "rustok-scaffold-matrix-remote-port-api";
-const PORTS: &str = "rustok-scaffold-matrix-remote-port-api-ports";
+pub(super) const OWNER: &str = "rustok-scaffold-matrix-remote-port-api";
+pub(super) const PORTS: &str = "rustok-scaffold-matrix-remote-port-api-ports";
 const CASE: &str = "postgres_generated_remote_record_port_contract";
 const TLS_CASE: &str = "postgres_generated_remote_tls_contract";
 const TLS_CASE_ARGS: &[&str] = &[
@@ -20,7 +20,7 @@ const TLS_CASE_ARGS: &[&str] = &[
     "--exact",
     "--ignored",
 ];
-const FIXTURE: &[&str] = &[
+pub(super) const FIXTURE: &[&str] = &[
     "scaffold_matrix_remote_port_api",
     "--with-db",
     "--entity",
