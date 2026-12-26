@@ -31,6 +31,8 @@ mod recovery;
 mod scope_authorization;
 #[cfg(feature = "scope-execution")]
 mod scope_completion;
+#[cfg(feature = "scope-execution")]
+mod scope_schema;
 pub use recovery::{
     CapturedMigration, DeclaredInstallationBinding, InstallationBindingTransition,
     RESTORED_DATABASE_OBSERVATION_SQL, RestoredDatabaseIdentity, RestoredExecutionPhase,
@@ -47,8 +49,11 @@ pub use scope_authorization::{
 #[cfg(feature = "scope-execution")]
 pub use scope_completion::{
     RestoredJournalRow, StandardScopeCompletionPayload, StandardScopeCompletionReceipt,
-    verify_standard_scope_completion,
+    verify_standard_scope_completion, verify_standard_scope_schema,
 };
+
+#[cfg(feature = "scope-execution")]
+pub use scope_schema::{StandardScopeSchemaEvidence, observe_standard_scope_schema_reference};
 
 const MIGRATION_LOCK_KEY: &str = "pg_catalog.hashtext('rustok-migrate'), 1";
 

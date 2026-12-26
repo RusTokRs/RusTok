@@ -174,9 +174,16 @@ stock CLI checks and formatting. [Redacted evidence](https://github.com/RusTokRs
 The separate `verify-local-storage` command checks the exact archive digest,
 private existing root, complete file/directory set and all object hashes
 without writes. The targeted isolated roundtrip covers same-size corruption,
-extra/missing entries, symlink/hardlink and missing-root refusal; CI evidence
-is pending. Current policy, active schema, database owner references,
-external effects and serving remain independent gates.
+extra/missing entries, symlink/hardlink and missing-root refusal. [Run 51994478194](https://github.com/RusTokRs/RusTok/actions/runs/51994478194)
+on `de835dc6` passed fifteen exact unit invocations, both physical fixtures,
+stock CLI and formatting. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51994478194/artifacts/17930296160).
+The read-only `observe-standard-scope-schema` and
+`verify-standard-scope-schema` commands bind independent schema evidence
+to the signed permit and exact linked inventory, then compare actual
+schema-only definitions and trigger/index state together with the live
+journal under the migration fence. Targeted CI evidence is pending;
+reference provenance, full owner/schema admission, database owner
+references, external effects and serving remain separate.
 
 ## Main Documents
 

@@ -285,24 +285,7 @@ pub async fn observe_database(
     // pg_dump covers schema objects, ACLs, default privileges, comments, security
     // labels, routines, types and global database objects. Do not strip owners,
     // privileges or extension declarations to make a comparison pass.
-    let snapshot_id = strings(&tx, "SELECT pg_export_snapshot() AS item").await?;
-    let dump = run_pg_dump(
-        pg_dump,
-        &[
-            "--schema-only",
-            "--quote-all-identifiers",
-            "--no-password",
-            "--lock-wait-timeout=5s",
-            "--snapshot",
-            &snapshot_id[0],
-        ],
-        Some(database_url),
-        MAX_BYTES,
-    )?;
-    let schema = normalize_dump(
-        String::from_utf8(dump)
-            .map_err(|_| VerificationError::Incomplete("schema dump is not UTF-8".into()))?,
-    )?;
+    let schema = schema_dump(&tx, database_url, pg_dump).await?;
     // pg_dump omits internal trigger states and invalid-index state. It also
     // represents extension objects by CREATE EXTENSION. Supported extension
     // member definitions are observed below; unknown classes fail closed.
@@ -424,6 +407,85 @@ pub async fn observe_database(
         sequences,
         migration_versions,
     })
+}
+
+async fn schema_dump(
+    tx: &DatabaseTransaction,
+    database_url: &str,
+    pg_dump: &Path,
+) -> Result<String> {
+    let snapshots = strings(tx, "SELECT pg_export_snapshot() AS item").await?;
+    let snapshot_id = snapshots
+        .first()
+        .filter(|_| snapshots.len() == 1)
+        .ok_or_else(|| VerificationError::Incomplete("invalid exported schema snapshot".into()))?;
+    let dump = run_pg_dump(
+        pg_dump,
+        &[
+            "--schema-only",
+            "--quote-all-identifiers",
+            "--no-password",
+            "--lock-wait-timeout=5s",
+            "--snapshot",
+            snapshot_id,
+        ],
+        Some(database_url),
+        MAX_BYTES,
+    )?;
+    normalize_dump(
+        String::from_utf8(dump)
+            .map_err(|_| VerificationError::Incomplete("schema dump is not UTF-8".into()))?,
+    )
+}
+
+/// Observe bounded PostgreSQL schema definitions and enforcement state
+/// without querying application rows. The caller holds a migration fence
+/// and an existing read-only repeatable-read transaction.
+#[cfg(feature = "scope-execution")]
+pub(crate) async fn restore_schema_definition_sha256(
+    tx: &DatabaseTransaction,
+    database_url: &str,
+    pg_dump: &Path,
+) -> Result<String> {
+    for setting in [
+        "SET LOCAL search_path = pg_catalog",
+        "SET LOCAL statement_timeout = '30s'",
+        "SET LOCAL lock_timeout = '5s'",
+    ] {
+        tx.execute_unprepared(setting).await?;
+    }
+    let version = strings(tx, "SELECT current_setting('server_version_num') AS item").await?;
+    if version
+        .first()
+        .and_then(|version| version.parse::<u32>().ok())
+        .map(|num| num / 10000)
+        != Some(16)
+    {
+        return Err(VerificationError::Incomplete(
+            "only PostgreSQL major 16 is supported".into(),
+        ));
+    }
+    let tool = run_pg_dump(pg_dump, &["--version"], None, 4096)?;
+    let tool = String::from_utf8(tool)
+        .map_err(|_| VerificationError::Tool("pg_dump version is not UTF-8".into()))?;
+    if !tool.contains("(PostgreSQL) 16.") {
+        return Err(VerificationError::Incomplete(
+            "pg_dump major 16 is required".into(),
+        ));
+    }
+    let schema = schema_dump(tx, database_url, pg_dump).await?;
+    let triggers = strings(tx, format!("SELECT jsonb_build_array(n.nspname,c.relname,CASE WHEN t.tgisinternal THEN NULL ELSE t.tgname END,t.tgisinternal,t.tgenabled,t.tgtype,t.tgdeferrable,t.tginitdeferred, t.tgfoid::regprocedure::text, con.conname)::text AS item FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid JOIN pg_namespace n ON n.oid=c.relnamespace LEFT JOIN pg_constraint con ON con.oid=t.tgconstraint WHERE {APPLICATION_SCHEMA} ORDER BY 1 LIMIT 100001")).await?;
+    let indexes = strings(tx, format!("SELECT jsonb_build_array(n.nspname,c.relname,i.indisvalid,i.indisready,i.indislive,i.indisreplident)::text AS item FROM pg_index i JOIN pg_class c ON c.oid=i.indexrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE {APPLICATION_SCHEMA} ORDER BY 1 LIMIT 100001")).await?;
+    let invalid = strings(tx, format!("SELECT 'invalid' AS item FROM pg_index i JOIN pg_class c ON c.oid=i.indexrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE {APPLICATION_SCHEMA} AND (NOT i.indisvalid OR NOT i.indisready OR NOT i.indislive) LIMIT 1")).await?;
+    if triggers.len() > MAX_ROWS || indexes.len() > MAX_ROWS || !invalid.is_empty() {
+        return Err(VerificationError::Incomplete(
+            "schema enforcement observation exceeds bounds or contains invalid indexes".into(),
+        ));
+    }
+    // Version and definitions, not application rows. This is intentionally an
+    // exact diagnostic, not the fixture equivalence or full owner verifier.
+    let payload = (tool.trim(), version, schema, triggers, indexes);
+    Ok(hex::encode(Sha256::digest(serde_json::to_vec(&payload)?)))
 }
 
 fn libpq_connection_environment(database_url: &str) -> Result<Vec<(&'static str, String)>> {

@@ -652,8 +652,16 @@ structurally rather than through a broad text allowlist.
      The separate exact Local Storage verifier checks the reviewed archive
      digest, actual existing private physical root, complete file/directory
      set and object hashes and lengths without repair or provisioning.
-     Targeted evidence is pending; owner references and live schema remain
-     separate.
+     [Run 51994478194](https://github.com/RusTokRs/RusTok/actions/runs/51994478194)
+     on `de835dc6` passed fifteen exact unit invocations, both physical
+     fixtures, stock CLI and formatting; three objects verified and drift,
+     hidden/extra/missing entries, links and missing root refused.
+     The separate schema definition verifier now compares actual normalized
+     PostgreSQL 16 schema-only dump and trigger/index state in the locked
+     journal snapshot with independently observed, signed-reference evidence
+     for the exact linked inventory. Targeted evidence is pending. This
+     does not authenticate reference provenance or verify owner data,
+     extension internals, Storage references, policy or serving.
      Verify empty
      and retained-data cases, preserve owner rows/objects/history and expose
      partial outcome; Core, active dependency, integrity and security failures

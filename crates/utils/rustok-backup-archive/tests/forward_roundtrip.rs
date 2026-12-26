@@ -8,8 +8,9 @@ use rustok_migrations::{
         CapturedMigration, ExecutionError, ExecutionPhase, RestoredDatabaseIdentity,
         RestoredExecutionPhase, RestoredPhasePreview, STANDARD_SCOPE_EXECUTION_CONTRACT,
         StandardScopeExecutionAuthorization, StandardScopeExecutionPayload, StepRunner,
-        plan_restored_migrations, review_standard_scope_migrations, review_standard_scope_request,
-        verify_standard_scope_completion,
+        observe_standard_scope_schema_reference, plan_restored_migrations,
+        review_standard_scope_migrations, review_standard_scope_request,
+        verify_standard_scope_completion, verify_standard_scope_schema,
     },
 };
 use sea_orm_migration::prelude::*;
@@ -1199,6 +1200,47 @@ async fn older_archive_forward_migrates_on_newer_composition() {
         .as_bytes(),
     )
     .unwrap();
+    // Independently replay the target owner schemas from an empty database.
+    // The synthetic scope marker has no data DDL and does not belong in this
+    // reference schema. The separate review still binds its exact inventory.
+    let reference_db = "rustok_restore_schema_reference";
+    sql(
+        TARGET,
+        "forward_restore",
+        "postgres",
+        &format!("CREATE DATABASE {reference_db} TEMPLATE template0"),
+    );
+    sql(
+        TARGET,
+        "forward_restore",
+        "postgres",
+        &format!("REVOKE CONNECT ON DATABASE {reference_db} FROM PUBLIC"),
+    );
+    let reference_url = url(TARGET, "forward_restore", reference_db);
+    let mut reference_runner = StepRunner::connect(
+        &reference_url,
+        inventory(true, false, true).into_migrations(),
+    )
+    .await
+    .unwrap();
+    while reference_runner.apply_next().await.unwrap().is_some() {}
+    reference_runner.close().await.unwrap();
+    let schema_evidence = observe_standard_scope_schema_reference(
+        &reference_url,
+        &scoped_inventory(),
+        Path::new("pg_dump"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(schema_evidence.reference_database, reference_db);
+    assert_ne!(
+        schema_evidence.reference_database_identity,
+        scope_candidate.request.phase.database_identity
+    );
+    assert_eq!(
+        schema_evidence.target_inventory_sha256,
+        scope_candidate.request.target_inventory_sha256
+    );
     let signing_key = SigningKey::from_bytes(&[43; 32]);
     let trusted_key = STANDARD.encode(signing_key.verifying_key().to_bytes());
     let now = Utc::now();
@@ -1218,7 +1260,7 @@ async fn older_archive_forward_migrates_on_newer_composition() {
         request_sha256: scope_candidate.acknowledgement_sha256.clone(),
         target_release_receipt_digest: format!("sha256:{}", "a".repeat(64)),
         source_compatibility_evidence_digest: format!("sha256:{}", "b".repeat(64)),
-        target_schema_evidence_digest: format!("sha256:{}", "c".repeat(64)),
+        target_schema_evidence_digest: schema_evidence.digest().unwrap(),
         signer_key_digest: format!("sha256:{}", digest(&signing_key.verifying_key().to_bytes())),
         issued_at: now - Duration::seconds(1),
         expires_at: now + Duration::minutes(10),
@@ -1444,6 +1486,62 @@ async fn older_archive_forward_migrates_on_newer_composition() {
     replay_scope.close().await.unwrap();
     // Independent, read-only observation of the exact terminal journal.
     verify_completion!(&scope_url, &permit, &trusted_key, &completion).unwrap();
+    macro_rules! verify_schema {
+        ($url:expr, $evidence:expr) => {
+            verify_standard_scope_schema(
+                $url,
+                scoped_inventory(),
+                &scope_candidate,
+                &scope_candidate.acknowledgement_sha256,
+                &permit,
+                &trusted_key,
+                &completion,
+                $evidence,
+                Path::new("pg_dump"),
+            )
+            .await
+        };
+    }
+    verify_schema!(&scope_url, &schema_evidence).unwrap();
+    let mut false_reference = schema_evidence.clone();
+    false_reference.schema_definition_sha256 = "c".repeat(64);
+    assert!(matches!(
+        verify_schema!("not-a-db-url", &false_reference),
+        Err(ExecutionError::InvalidRestoredHistory(
+            "schema reference differs from signed independent evidence"
+        ))
+    ));
+    sql(
+        TARGET,
+        "forward_restore",
+        scope_db,
+        "ALTER TABLE recovery_records ALTER COLUMN normalized_label DROP NOT NULL",
+    );
+    // Migration history alone keeps matching while the actual schema does not.
+    verify_completion!(&scope_url, &permit, &trusted_key, &completion).unwrap();
+    assert!(matches!(
+        verify_schema!(&scope_url, &schema_evidence),
+        Err(ExecutionError::InvalidRestoredHistory(
+            "live schema definitions differ from signed reference"
+        ))
+    ));
+    assert_eq!(
+        sql(
+            TARGET,
+            "forward_restore",
+            scope_db,
+            "SELECT is_nullable FROM information_schema.columns WHERE table_name='recovery_records' AND column_name='normalized_label'"
+        ),
+        "YES"
+    );
+    sql(
+        TARGET,
+        "forward_restore",
+        scope_db,
+        "ALTER TABLE recovery_records ALTER COLUMN normalized_label SET NOT NULL",
+    );
+    verify_schema!(&scope_url, &schema_evidence).unwrap();
+
     assert!(verify_completion!(&scope_url, &permit, &wrong_key, &completion).is_err());
     assert!(verify_completion!(&full_url, &permit, &trusted_key, &completion).is_err());
     let mut forged = completion.clone();
@@ -2353,6 +2451,8 @@ async fn older_archive_forward_migrates_on_newer_composition() {
         "signed_scope_partial_or_tampered_completion_refused",
         "independent_scope_completion_matches_live_journal",
         "independent_scope_completion_refuses_lock_forgery_and_live_drift",
+        "independent_scope_schema_reference_matches_actual_definitions",
+        "independent_scope_schema_drift_refused_without_journal_change",
     ] {
         evidence[key] = json!(true);
     }

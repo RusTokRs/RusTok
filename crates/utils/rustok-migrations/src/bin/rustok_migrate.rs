@@ -12,8 +12,9 @@ use rustok_migrations::{
     InstallationSchema,
     execution::{
         ExecutionPhase, RestoredPhasePreview, StandardScopeCompletionReceipt,
-        StandardScopeExecutionAuthorization, StepRunner, review_standard_scope_request,
-        verify_standard_scope_completion,
+        StandardScopeExecutionAuthorization, StandardScopeSchemaEvidence, StepRunner,
+        observe_standard_scope_schema_reference, review_standard_scope_request,
+        verify_standard_scope_completion, verify_standard_scope_schema,
     },
     installation_inventory, pending_installation_migrations,
     verification::APPLIED_STEP_PREFIX,
@@ -21,7 +22,7 @@ use rustok_migrations::{
 use sea_orm_migration::sea_orm::Database;
 
 const PHASE_LIMIT: u64 = 1024 * 1024;
-const USAGE: &str = "usage: rustok-migrate <up [--phase <json-file> | --schema iggy]|status|review-standard-scope --acknowledge <sha256> <request.json>|restore-standard-scope --isolated-target --acknowledge <sha256> --authorization <permit.json> --completion <receipt.json> <request.json>|verify-standard-scope-completion --isolated-target --acknowledge <sha256> --authorization <permit.json> --completion <receipt.json> <request.json>|restore-phase --schema standard|iggy --isolated-target --acknowledge <sha256> <request.json>>";
+const USAGE: &str = "usage: rustok-migrate <up [--phase <json-file> | --schema iggy]|status|review-standard-scope --acknowledge <sha256> <request.json>|restore-standard-scope --isolated-target --acknowledge <sha256> --authorization <permit.json> --completion <receipt.json> <request.json>|verify-standard-scope-completion --isolated-target --acknowledge <sha256> --authorization <permit.json> --completion <receipt.json> <request.json>|observe-standard-scope-schema --writers-drained --pg-dump <pg_dump>|verify-standard-scope-schema --isolated-target --writers-drained --acknowledge <sha256> --authorization <permit.json> --completion <receipt.json> --schema-evidence <schema.json> --pg-dump <pg_dump> <request.json>|restore-phase --schema standard|iggy --isolated-target --acknowledge <sha256> <request.json>>";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Command {
@@ -40,6 +41,17 @@ enum Command {
         acknowledgement: String,
         authorization: PathBuf,
         completion: PathBuf,
+        path: PathBuf,
+    },
+    ObserveStandardScopeSchema {
+        pg_dump: PathBuf,
+    },
+    VerifyStandardScopeSchema {
+        acknowledgement: String,
+        authorization: PathBuf,
+        completion: PathBuf,
+        evidence: PathBuf,
+        pg_dump: PathBuf,
         path: PathBuf,
     },
     ReviewStandardScope {
@@ -134,6 +146,59 @@ fn parse_command(arguments: &[String]) -> Result<Command, Box<dyn Error + Send +
                 })
             }
         }
+        [command, drained, flag, pg_dump]
+            if command == "observe-standard-scope-schema"
+                && drained == "--writers-drained"
+                && flag == "--pg-dump"
+                && !pg_dump.trim().is_empty() =>
+        {
+            Ok(Command::ObserveStandardScopeSchema {
+                pg_dump: pg_dump.into(),
+            })
+        }
+        [
+            command,
+            isolated,
+            drained,
+            ack_flag,
+            acknowledgement,
+            authorization_flag,
+            authorization,
+            completion_flag,
+            completion,
+            evidence_flag,
+            evidence,
+            dump_flag,
+            pg_dump,
+            path,
+        ] if command == "verify-standard-scope-schema"
+            && isolated == "--isolated-target"
+            && drained == "--writers-drained"
+            && ack_flag == "--acknowledge"
+            && authorization_flag == "--authorization"
+            && completion_flag == "--completion"
+            && evidence_flag == "--schema-evidence"
+            && dump_flag == "--pg-dump"
+            && [
+                acknowledgement,
+                authorization,
+                completion,
+                evidence,
+                pg_dump,
+                path,
+            ]
+            .iter()
+            .all(|arg| !arg.trim().is_empty()) =>
+        {
+            Ok(Command::VerifyStandardScopeSchema {
+                acknowledgement: acknowledgement.clone(),
+                authorization: authorization.into(),
+                completion: completion.into(),
+                evidence: evidence.into(),
+                pg_dump: pg_dump.into(),
+                path: path.into(),
+            })
+        }
         [command, flag, acknowledgement, path]
             if command == "review-standard-scope"
                 && flag == "--acknowledge"
@@ -148,7 +213,7 @@ fn parse_command(arguments: &[String]) -> Result<Command, Box<dyn Error + Send +
         [command] if command == "status" => Ok(Command::Status),
         [] => Err(invalid_input(format!("missing command; {USAGE}"))),
         [command] => Err(invalid_input(format!(
-            "unsupported command {command:?}; only up, status, review-standard-scope, restore-standard-scope, verify-standard-scope-completion and restore-phase are allowed",
+            "unsupported command {command:?}; only up, status, review-standard-scope, restore-standard-scope, verify-standard-scope-completion, observe-standard-scope-schema, verify-standard-scope-schema and restore-phase are allowed",
         ))),
         _ => Err(invalid_input(format!("invalid arguments; {USAGE}"))),
     }
@@ -181,6 +246,46 @@ async fn run() -> Result<(), Box<dyn Error + Send + Sync>> {
         .map_err(|_| invalid_input("DATABASE_URL must be set for rustok-migrate"))?;
     if database_url.trim().is_empty() {
         return Err(invalid_input("DATABASE_URL must not be empty"));
+    }
+    if let Command::ObserveStandardScopeSchema { pg_dump } = &command {
+        let inventory = InstallationSchema::Standard.inventory()?;
+        let evidence =
+            observe_standard_scope_schema_reference(&database_url, &inventory, pg_dump).await?;
+        println!("{}", serde_json::to_string_pretty(&evidence)?);
+        return Ok(());
+    }
+    if let Command::VerifyStandardScopeSchema {
+        acknowledgement,
+        authorization,
+        completion,
+        evidence,
+        pg_dump,
+        path,
+    } = &command
+    {
+        let trusted_key = env::var("RUSTOK_RESTORE_AUTHORITY_PUBLIC_KEY").map_err(|_| {
+            invalid_input("independent RUSTOK_RESTORE_AUTHORITY_PUBLIC_KEY is required")
+        })?;
+        let preview = RestoredPhasePreview::read(File::open(path)?)?;
+        let permit = StandardScopeExecutionAuthorization::read(File::open(authorization)?)?;
+        let receipt = StandardScopeCompletionReceipt::read(File::open(completion)?)?;
+        let evidence = StandardScopeSchemaEvidence::read(File::open(evidence)?)?;
+        verify_standard_scope_schema(
+            &database_url,
+            InstallationSchema::Standard.inventory()?,
+            &preview,
+            acknowledgement,
+            &permit,
+            &trusted_key,
+            &receipt,
+            &evidence,
+            pg_dump,
+        )
+        .await?;
+        println!(
+            "isolated Standard scope terminal journal and schema definitions match signed reference; owner-data, storage and serving not authorized"
+        );
+        return Ok(());
     }
     if let Command::VerifyStandardScopeCompletion {
         acknowledgement,
@@ -295,7 +400,9 @@ async fn run() -> Result<(), Box<dyn Error + Send + Sync>> {
         | Command::RestorePhase { .. }
         | Command::ReviewStandardScope { .. }
         | Command::ExecuteStandardScope { .. }
-        | Command::VerifyStandardScopeCompletion { .. } => {
+        | Command::VerifyStandardScopeCompletion { .. }
+        | Command::ObserveStandardScopeSchema { .. }
+        | Command::VerifyStandardScopeSchema { .. } => {
             unreachable!("command returned before selecting the ordinary write plan")
         }
     }

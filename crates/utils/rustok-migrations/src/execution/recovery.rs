@@ -531,6 +531,18 @@ pub(super) async fn check_database(
     identity: &RestoredDatabaseIdentity,
 ) -> Result<()> {
     identity.validate()?;
+    let (name, observed) = observe_isolated_database(database).await?;
+    if name != expected || &observed != identity {
+        return Err(invalid(
+            "target must match the reviewed PostgreSQL cluster and database OID and be the named isolated non-public database owned by the non-superuser operator",
+        ));
+    }
+    Ok(())
+}
+
+pub(super) async fn observe_isolated_database(
+    database: &impl ConnectionTrait,
+) -> Result<(String, RestoredDatabaseIdentity)> {
     let row = database
         .query_one_raw(Statement::from_string(
             DbBackend::Postgres,
@@ -543,8 +555,9 @@ pub(super) async fn check_database(
         database_oid: u32::try_from(row.try_get::<i64>("", "database_oid")?)
             .map_err(|_| invalid("invalid observed PostgreSQL database OID"))?,
     };
-    if row.try_get::<String>("", "database")? != expected
-        || &observed != identity
+    let name: String = row.try_get("", "database")?;
+    observed.validate()?;
+    if !valid_isolated_database(&name)
         || !row.try_get::<bool>("", "non_superuser")?
         || !row.try_get::<bool>("", "owned")?
         || !row.try_get::<bool>("", "public_denied")?
@@ -553,7 +566,7 @@ pub(super) async fn check_database(
             "target must match the reviewed PostgreSQL cluster and database OID and be the named isolated non-public database owned by the non-superuser operator",
         ));
     }
-    Ok(())
+    Ok((name, observed))
 }
 
 /// Compare the whole observed journal against the exact captured rows and

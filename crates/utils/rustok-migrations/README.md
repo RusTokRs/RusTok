@@ -631,6 +631,48 @@ journal check, writer conflict, foreign target, rehashed forged receipt and
 live row drift refusal without repair; expired historical signatures could
 be inspected but continued to block DDL. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51993308434/artifacts/17929738571).
 
+### Independent reference schema definition evidence
+
+Prepare an independent isolated PostgreSQL 16 reference with the exact target
+owner schema and role/privilege definitions, including any explicitly retained
+omitted-owner schema. Keep writers drained and use the trusted PostgreSQL 16
+tool installed for the operator. Observe its definitions before issuing the
+signed execution permit:
+
+```sh
+DATABASE_URL=<independent-private-reference-url> rustok-migrate \
+  observe-standard-scope-schema --writers-drained --pg-dump /path/to/pg_dump > schema.json
+```
+
+The receipt includes the reference's physical identity, the linked target
+inventory digest and an exact digest of the normalized schema-only dump,
+server/tool versions and internal trigger/index states. It reads no
+application table rows. The independent authority reviews the reference's
+actual owner provenance and attests the canonical `sha256:` manifest digest
+of this typed evidence in `target_schema_evidence_digest`. A schema observed
+from an arbitrary database, or an archive's self-supplied reference, is not
+authority. The reference and restored target cannot be the same physical DB.
+
+```sh
+RUSTOK_RESTORE_AUTHORITY_PUBLIC_KEY=<trusted-base64-key> \
+  DATABASE_URL=<isolated-target-url> rustok-migrate verify-standard-scope-schema \
+  --isolated-target --writers-drained --acknowledge <reviewed-sha256> \
+  --authorization permit.json --completion receipt.json --schema-evidence schema.json \
+  --pg-dump /path/to/pg_dump request.json
+```
+
+The verifier compares the exact journal and schema definitions in the same
+read-only snapshot under the migration fence. A changed schema with the
+same migration journal, invalid indexes, different reference digest or
+self-reference is refused. Comparison is intentionally exact, not a
+semantic equivalence algorithm; differences in versions, owners, ACLs or
+dump order cause a conservative refusal. The diagnostic does not certify
+all extension internals, role memberships, reference provenance, schema
+compatibility, database owner data, Storage, external effects or serving.
+An independent current authority still needs to validate those boundaries;
+no ordinary startup or migration prefix checks are relaxed. Targeted schema
+reference observation evidence is pending CI.
+
 ### Verification evidence
 
 The seeded Modules phase test compares one uninterrupted run with a fresh

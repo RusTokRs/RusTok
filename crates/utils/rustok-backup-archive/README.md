@@ -757,7 +757,12 @@ The report identifies the archive and host-local root device/inode,
 object count and total bytes, not object keys or contents.
 This observation does not prove writer/mount fencing, source authenticity,
 database owner references, active schema or permission to serve traffic.
-Targeted independent Storage observation evidence is pending CI.
+[Run 51994478194](https://github.com/RusTokRs/RusTok/actions/runs/51994478194)
+on `de835dc6` passed fifteen exact unit invocations, both physical fixtures,
+stock CLI checks and formatting. The fixture independently checked three
+objects (8,388,645 bytes, including empty and multipart), exact replay and
+refusal of different bytes, missing/extra/hidden entries, links, wrong
+archive digest and missing root without repair. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51994478194/artifacts/17930296160).
 
 ## Format 3
 

@@ -76,7 +76,7 @@ fn invalid(reason: &'static str) -> ExecutionError {
     ExecutionError::InvalidRestoredHistory(reason)
 }
 
-fn valid_digest(digest: &str) -> bool {
+pub(super) fn valid_digest(digest: &str) -> bool {
     digest.len() == 64
         && digest
             .bytes()
@@ -284,10 +284,70 @@ pub async fn verify_standard_scope_completion(
     trusted_key_base64: &str,
     receipt: &StandardScopeCompletionReceipt,
 ) -> Result<()> {
+    verify_scope_completion_inner(
+        url,
+        inventory,
+        preview,
+        acknowledgement,
+        authorization,
+        trusted_key_base64,
+        receipt,
+        None,
+    )
+    .await
+}
+
+/// Match the actual terminal journal and schema definitions in the same
+/// locked read-only snapshot. The reference evidence must match the exact
+/// schema evidence digest attested by the historical signed permit.
+pub async fn verify_standard_scope_schema(
+    url: &str,
+    inventory: crate::MigrationInventory,
+    preview: &RestoredPhasePreview,
+    acknowledgement: &str,
+    authorization: &StandardScopeExecutionAuthorization,
+    trusted_key_base64: &str,
+    receipt: &StandardScopeCompletionReceipt,
+    evidence: &super::scope_schema::StandardScopeSchemaEvidence,
+    pg_dump: &Path,
+) -> Result<()> {
+    verify_scope_completion_inner(
+        url,
+        inventory,
+        preview,
+        acknowledgement,
+        authorization,
+        trusted_key_base64,
+        receipt,
+        Some((evidence, pg_dump)),
+    )
+    .await
+}
+
+async fn verify_scope_completion_inner(
+    url: &str,
+    inventory: crate::MigrationInventory,
+    preview: &RestoredPhasePreview,
+    acknowledgement: &str,
+    authorization: &StandardScopeExecutionAuthorization,
+    trusted_key_base64: &str,
+    receipt: &StandardScopeCompletionReceipt,
+    schema: Option<(&super::scope_schema::StandardScopeSchemaEvidence, &Path)>,
+) -> Result<()> {
     receipt.validate_integrity()?;
     let review = review_standard_scope_request(&inventory, preview, acknowledgement)?;
     let authority = authorization.verify_historical_signature(preview, trusted_key_base64)?;
     let phase = &preview.request.phase;
+    if let Some((evidence, _)) = schema {
+        if evidence.digest()? != authorization.payload.target_schema_evidence_digest
+            || evidence.target_inventory_sha256 != preview.request.target_inventory_sha256
+            || evidence.reference_database_identity == phase.database_identity
+        {
+            return Err(invalid(
+                "schema reference differs from signed independent evidence",
+            ));
+        }
+    }
     let selected: BTreeSet<_> = review
         .migration_plan
         .pending
@@ -345,6 +405,17 @@ pub async fn verify_standard_scope_completion(
                 return Err(invalid(
                     "live isolated journal differs from scope completion",
                 ));
+            }
+            if let Some((evidence, pg_dump)) = schema {
+                let actual =
+                    crate::verification::restore_schema_definition_sha256(&tx, url, pg_dump)
+                        .await
+                        .map_err(|_| invalid("live schema definition observation failed"))?;
+                if actual != evidence.schema_definition_sha256 {
+                    return Err(invalid(
+                        "live schema definitions differ from signed reference",
+                    ));
+                }
             }
             Ok(())
         }
