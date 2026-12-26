@@ -576,8 +576,13 @@ structurally rather than through a broad text allowlist.
      The standalone partial import does not admit serving. The read-only
      request handoff binds the exact imported archive/receipt to the target
      exported migration inventory, and the explicitly acknowledged target
-     CLI re-exports the linked inventory before isolated execution. Scoped
-     handoff/CLI build evidence is pending. Standard scope-specific journal
+     CLI re-exports the linked inventory before isolated execution.
+     [Run 51970685540](https://github.com/RusTokRs/RusTok/actions/runs/51970685540)
+     on `21967c28` passed twelve exact unit invocations, both physical
+     fixtures, scoped formatting and stock composition-base CLI compilation.
+     Actual backup handoff, canonical synthetic target adapter, changed
+     acknowledgement/inventory/scope-marker refusal and rollback/replay
+     passed; no stock cross-scope restore was executed. Standard scope-specific journal
      binding and Iggy layout markers cannot be treated as ordinary module
      steps or rewritten; cross-scope restore needs a separate owner-approved
      rebinding and active-schema validation contract. Verify empty
