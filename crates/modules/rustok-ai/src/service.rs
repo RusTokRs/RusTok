@@ -206,9 +206,8 @@ impl AiManagementService {
             }
         }
         let resolved_locale = resolve_task_locale(
-            db,
-            operator.tenant_id,
-            operator.preferred_locale.as_deref(),
+            runtime,
+            operator,
             input.locale.as_deref(),
             task_profile.as_ref().map(|profile| profile.slug.as_str()),
         )
@@ -368,9 +367,8 @@ impl AiManagementService {
         }
 
         let resolved_locale = resolve_task_locale(
-            db,
-            operator.tenant_id,
-            operator.preferred_locale.as_deref(),
+            runtime,
+            operator,
             input.locale.as_deref(),
             Some(task_profile.slug.as_str()),
         )

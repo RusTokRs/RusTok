@@ -1033,7 +1033,6 @@ mod tests {
             _: &serde_json::Value,
             ctx: crate::steps::StepContext,
         ) -> WorkflowResult<crate::steps::StepOutput> {
-            use sea_orm::ConnectionTrait;
             self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             if let Some(firing_id) = self.fence {
                 firing::Entity::update_many()
@@ -1045,11 +1044,13 @@ mod tests {
                     .exec(&self.db)
                     .await?;
             } else {
-                self.db
-                    .execute_unprepared(
-                        "UPDATE tenant_modules SET enabled=0 WHERE module_slug='test-author'",
-                    )
-                    .await?;
+                rustok_test_host::set_module_enabled(
+                    &self.db,
+                    ctx.tenant_id.expect("bound cron execution"),
+                    "test-author",
+                    false,
+                )
+                .await?;
             }
             if self.fail {
                 Err(WorkflowError::StepFailed(

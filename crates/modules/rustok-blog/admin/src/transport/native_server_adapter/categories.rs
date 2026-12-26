@@ -52,13 +52,13 @@ async fn blog_admin_category_details_native(
         use rustok_blog::ListCategoriesFilter;
 
         let context = native_context().await?;
-        let locale = requested_locale(locale, context.tenant.default_locale.as_str());
+        let locale = requested_locale(locale, context.default_locale.as_str());
         let service = context.category_service();
         let mut items = Vec::new();
         for page in 1.. {
             let (rows, total) = service
                 .list(
-                    context.tenant.id,
+                    context.storage,
                     security_context(&context.auth),
                     ListCategoriesFilter {
                         locale: Some(locale.clone()),
@@ -109,7 +109,7 @@ async fn blog_admin_create_category_native(
         let category_id = context
             .category_service()
             .create(
-                context.tenant.id,
+                context.storage,
                 security_context(&context.auth),
                 CreateCategoryInput {
                     locale: draft.locale,
@@ -152,7 +152,7 @@ async fn blog_admin_update_category_native(
         let response = context
             .category_service()
             .update(
-                context.tenant.id,
+                context.storage,
                 category_id,
                 security_context(&context.auth),
                 UpdateCategoryInput {
@@ -200,7 +200,7 @@ async fn blog_admin_delete_category_native(id: String) -> Result<bool, ServerFnE
         context
             .category_service()
             .delete(
-                context.tenant.id,
+                context.storage,
                 category_id,
                 security_context(&context.auth),
             )

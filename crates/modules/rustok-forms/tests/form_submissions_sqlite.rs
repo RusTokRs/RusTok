@@ -3,6 +3,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+use rustok_api::bound_table::BoundTable;
 use rustok_api::{Permission, PortActor, PortContext, PortError};
 use rustok_core::{MigrationSource, SecurityContext, UserRole};
 use rustok_email_ports::{
@@ -11,10 +12,8 @@ use rustok_email_ports::{
 };
 use rustok_forms::dto::{FormSubmissionState, ListFormSubmissionsFilter};
 use rustok_forms::{FormSubmission, FormsModule, FormsNotification, FormsService};
-use sea_orm::{
-    ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbBackend, EntityTrait,
-    Statement,
-};
+use rustok_test_host::bound_table;
+use sea_orm::{ConnectOptions, Database, DatabaseConnection};
 use sea_orm_migration::SchemaManager;
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
@@ -30,28 +29,18 @@ fn test_fields() -> Map<String, Value> {
 
 #[tokio::test]
 async fn honeypot_capture_is_stored_as_spam() -> TestResult<()> {
-    let tenant_id = Uuid::new_v4();
     let db = setup_db().await?;
-    let service = FormsService::new(db.clone(), None);
+    let service = FormsService::new(bound_table(&db, Uuid::new_v4())?, None);
 
     let mut fields = test_fields();
     fields.insert("website".to_string(), json!("http://spam.example"));
     let response = service
-        .submit(
-            tenant_id,
-            "contact",
-            None,
-            Some("en"),
-            fields,
-            "ip-hash-input",
-            None,
-        )
+        .submit("contact", None, Some("en"), fields, "ip-hash-input", None)
         .await?;
     assert!(response.accepted, "honeypot answers exactly like success");
 
     let stored = service
         .list(
-            tenant_id,
             read_security(),
             ListFormSubmissionsFilter {
                 form_id: Some("contact".to_string()),
@@ -72,13 +61,11 @@ async fn honeypot_capture_is_stored_as_spam() -> TestResult<()> {
 
 #[tokio::test]
 async fn accepted_submission_persists_payload_without_event_storage() -> TestResult<()> {
-    let tenant_id = Uuid::new_v4();
     let db = setup_db().await?;
-    let service = FormsService::new(db.clone(), None);
+    let service = FormsService::new(bound_table(&db, Uuid::new_v4())?, None);
 
     let response = service
         .submit(
-            tenant_id,
             "contact",
             None,
             Some("en"),
@@ -91,7 +78,6 @@ async fn accepted_submission_persists_payload_without_event_storage() -> TestRes
 
     let stored = service
         .list(
-            tenant_id,
             read_security(),
             ListFormSubmissionsFilter {
                 form_id: Some("contact".to_string()),
@@ -109,7 +95,7 @@ async fn accepted_submission_persists_payload_without_event_storage() -> TestRes
 }
 
 struct RecordingDelivery {
-    db: DatabaseConnection,
+    submissions: BoundTable<FormSubmission>,
     fail: bool,
     calls: Mutex<Vec<(PortContext, EmailDeliveryRequest)>>,
 }
@@ -123,12 +109,18 @@ impl EmailDeliveryPort for RecordingDelivery {
     ) -> Result<EmailDeliveryReceipt, PortError> {
         require_email_delivery_policy(&context)?;
         let id = Uuid::parse_str(&context.correlation_id).expect("submission correlation ID");
-        let stored = FormSubmission::find_by_id(id)
-            .one(&self.db)
+        let stored = self
+            .submissions
+            .find(id)
             .await
             .expect("read from owner storage")
             .expect("submission must exist before notification");
-        assert_eq!(stored.tenant_id.to_string(), context.tenant_id);
+        let expected = self
+            .submissions
+            .port_context(PortActor::service("forms"), &stored.locale, &id.to_string())
+            .with_idempotency_key(format!("forms:submission:{id}"))
+            .with_deadline(std::time::Duration::from_secs(3));
+        assert_eq!(context, expected);
         assert_eq!(stored.locale, request.locale);
         assert_eq!(stored.payload, request.vars["payload"]);
         self.calls.lock().unwrap().push((context, request));
@@ -146,16 +138,16 @@ impl EmailDeliveryPort for RecordingDelivery {
 }
 
 fn with_notification(
-    db: &DatabaseConnection,
+    submissions: BoundTable<FormSubmission>,
     fail: bool,
 ) -> (FormsService, Arc<RecordingDelivery>) {
     let sender = Arc::new(RecordingDelivery {
-        db: db.clone(),
+        submissions: submissions.clone(),
         fail,
         calls: Mutex::new(Vec::new()),
     });
     let service = FormsService::new(
-        db.clone(),
+        submissions,
         Some(FormsNotification {
             sender: sender.clone(),
             to: "operator@example.test".into(),
@@ -168,12 +160,10 @@ fn with_notification(
 #[tokio::test]
 async fn public_email_port_receives_the_persisted_submission_and_write_context() -> TestResult<()> {
     let db = setup_db().await?;
-    let tenant_id = Uuid::new_v4();
     let page_id = Uuid::new_v4();
-    let (service, sender) = with_notification(&db, false);
+    let (service, sender) = with_notification(bound_table(&db, Uuid::new_v4())?, false);
     let saved = service
         .submit(
-            tenant_id,
             "contact",
             Some(page_id),
             Some(" EN "),
@@ -188,7 +178,6 @@ async fn public_email_port_receives_the_persisted_submission_and_write_context()
     let [(context, request)] = calls.as_slice() else {
         panic!("expected one delivery");
     };
-    assert_eq!(context.tenant_id, tenant_id.to_string());
     assert_eq!(context.actor, PortActor::service("forms"));
     assert_eq!(context.locale, "en");
     assert_eq!(context.correlation_id, saved.id.to_string());
@@ -209,66 +198,37 @@ async fn public_email_port_receives_the_persisted_submission_and_write_context()
 async fn spam_does_not_notify_and_delivery_failure_does_not_discard_or_retry_intake()
 -> TestResult<()> {
     let db = setup_db().await?;
-    let tenant_id = Uuid::new_v4();
-    let (service, sender) = with_notification(&db, true);
+    let (service, sender) = with_notification(bound_table(&db, Uuid::new_v4())?, true);
     let mut spam = test_fields();
     spam.insert("website".into(), json!("discard"));
     let captured = service
-        .submit(tenant_id, "contact", None, None, spam, "identity", None)
+        .submit("contact", None, None, spam, "identity", None)
         .await?;
     assert!(captured.accepted);
     assert!(sender.calls.lock().unwrap().is_empty());
 
     let saved = service
-        .submit(
-            tenant_id,
-            "contact",
-            None,
-            None,
-            test_fields(),
-            "identity",
-            None,
-        )
+        .submit("contact", None, None, test_fields(), "identity", None)
         .await?;
     assert!(saved.accepted);
     assert_eq!(sender.calls.lock().unwrap().len(), 1);
-    let stored = FormSubmission::find_by_id(saved.id)
-        .one(&db)
-        .await?
-        .unwrap();
+    let stored = sender.submissions.find(saved.id).await?.unwrap();
     assert_eq!(stored.state, FormSubmissionState::New.as_str());
     Ok(())
 }
 
 #[tokio::test]
 async fn rate_limit_rejects_sixth_submission_from_same_identity() -> TestResult<()> {
-    let tenant_id = Uuid::new_v4();
     let db = setup_db().await?;
-    let service = FormsService::new(db.clone(), None);
+    let service = FormsService::new(bound_table(&db, Uuid::new_v4())?, None);
 
     for _ in 0..5 {
         service
-            .submit(
-                tenant_id,
-                "contact",
-                None,
-                None,
-                test_fields(),
-                "same-identity",
-                None,
-            )
+            .submit("contact", None, None, test_fields(), "same-identity", None)
             .await?;
     }
     let failure = service
-        .submit(
-            tenant_id,
-            "contact",
-            None,
-            None,
-            test_fields(),
-            "same-identity",
-            None,
-        )
+        .submit("contact", None, None, test_fields(), "same-identity", None)
         .await
         .expect_err("sixth submission must be rejected");
     assert_eq!(
@@ -277,32 +237,94 @@ async fn rate_limit_rejects_sixth_submission_from_same_identity() -> TestResult<
     );
 
     service
-        .submit(
-            tenant_id,
-            "contact",
-            None,
-            None,
-            test_fields(),
-            "other-identity",
-            None,
-        )
+        .submit("contact", None, None, test_fields(), "other-identity", None)
         .await
         .expect("a different identity is not rate limited");
     Ok(())
 }
 
 #[tokio::test]
-async fn payload_bounds_are_enforced() -> TestResult<()> {
-    let tenant_id = Uuid::new_v4();
+async fn competing_submissions_share_the_last_available_slot() -> TestResult<()> {
     let db = setup_db().await?;
-    let service = FormsService::new(db.clone(), None);
+    let service = FormsService::new(bound_table(&db, Uuid::new_v4())?, None);
+    let submit = || service.submit("contact", None, None, test_fields(), "same", None);
+    for _ in 1..rustok_forms::FORM_SUBMIT_RATE_LIMIT {
+        submit().await?;
+    }
+    let (left, right) = tokio::join!(submit(), submit());
+    let refused = match (left, right) {
+        (Err(error), Ok(_)) | (Ok(_), Err(error)) => error,
+        _ => panic!("exactly one request should claim the last slot"),
+    };
+    assert_eq!(
+        refused.error_code().as_deref(),
+        Some("FORM_SUBMIT_RATE_LIMITED")
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn shared_database_keeps_inboxes_limits_and_updates_separate() -> TestResult<()> {
+    let db = setup_db().await?;
+    let first = FormsService::new(bound_table(&db, Uuid::new_v4())?, None);
+    let second = FormsService::new(bound_table(&db, Uuid::new_v4())?, None);
+    for _ in 0..rustok_forms::FORM_SUBMIT_RATE_LIMIT {
+        first
+            .submit("contact", None, None, test_fields(), "same", None)
+            .await?;
+    }
+    let saved = second
+        .submit("contact", None, None, test_fields(), "same", None)
+        .await?;
+    let filter = || ListFormSubmissionsFilter {
+        form_id: Some("contact".into()),
+        state: None,
+        page: 1,
+        per_page: 20,
+    };
+    let first_rows = first.list(read_security(), filter()).await?;
+    assert_eq!(
+        first_rows.len() as u64,
+        rustok_forms::FORM_SUBMIT_RATE_LIMIT
+    );
+    assert!(first_rows.iter().all(|row| row.id != saved.id));
+    let denied = first
+        .set_state(
+            manage_security(Uuid::new_v4()),
+            saved.id,
+            FormSubmissionState::Spam,
+        )
+        .await
+        .expect_err("a foreign row must look absent");
+    assert_eq!(
+        denied.error_code().as_deref(),
+        Some("FORM_SUBMISSION_NOT_FOUND")
+    );
+    let second_rows = second.list(read_security(), filter()).await?;
+    assert_eq!(second_rows.len(), 1);
+    assert_eq!(second_rows[0].id, saved.id);
+    assert_eq!(second_rows[0].state, FormSubmissionState::New);
+    second
+        .set_state(
+            manage_security(Uuid::new_v4()),
+            saved.id,
+            FormSubmissionState::Read,
+        )
+        .await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn payload_bounds_are_enforced() -> TestResult<()> {
+    let db = setup_db().await?;
+    let service = FormsService::new(bound_table(&db, Uuid::new_v4())?, None);
 
     let mut too_many = Map::new();
     for index in 0..51 {
         too_many.insert(format!("field-{index}"), json!("x"));
     }
     let failure = service
-        .submit(tenant_id, "contact", None, None, too_many, "ip", None)
+        .submit("contact", None, None, too_many, "ip", None)
         .await
         .expect_err("payload with too many fields is rejected");
     assert_eq!(
@@ -312,7 +334,7 @@ async fn payload_bounds_are_enforced() -> TestResult<()> {
 
     let long_value = Map::from_iter([("message".to_string(), json!("x".repeat(4097)))]);
     let failure = service
-        .submit(tenant_id, "contact", None, None, long_value, "ip", None)
+        .submit("contact", None, None, long_value, "ip", None)
         .await
         .expect_err("oversized field value is rejected");
     assert_eq!(
@@ -324,45 +346,29 @@ async fn payload_bounds_are_enforced() -> TestResult<()> {
 
 #[tokio::test]
 async fn triage_state_machine_enforces_allowed_transitions() -> TestResult<()> {
-    let tenant_id = Uuid::new_v4();
     let handler_id = Uuid::new_v4();
     let db = setup_db().await?;
-    let service = FormsService::new(db.clone(), None);
+    let service = FormsService::new(bound_table(&db, Uuid::new_v4())?, None);
     let security = manage_security(handler_id);
 
     let response = service
-        .submit(tenant_id, "contact", None, None, test_fields(), "ip", None)
+        .submit("contact", None, None, test_fields(), "ip", None)
         .await?;
 
     let read = service
-        .set_state(
-            tenant_id,
-            security.clone(),
-            response.id,
-            FormSubmissionState::Read,
-        )
+        .set_state(security.clone(), response.id, FormSubmissionState::Read)
         .await?;
     assert_eq!(read.state, FormSubmissionState::Read);
 
     let handled = service
-        .set_state(
-            tenant_id,
-            security.clone(),
-            response.id,
-            FormSubmissionState::Handled,
-        )
+        .set_state(security.clone(), response.id, FormSubmissionState::Handled)
         .await?;
     assert_eq!(handled.state, FormSubmissionState::Handled);
     assert_eq!(handled.handled_by, Some(handler_id));
     assert!(handled.handled_at.is_some());
 
     let failure = service
-        .set_state(
-            tenant_id,
-            security.clone(),
-            response.id,
-            FormSubmissionState::Handled,
-        )
+        .set_state(security.clone(), response.id, FormSubmissionState::Handled)
         .await
         .expect_err("handled -> handled is not allowed");
     assert_eq!(
@@ -371,7 +377,7 @@ async fn triage_state_machine_enforces_allowed_transitions() -> TestResult<()> {
     );
 
     let reopened = service
-        .set_state(tenant_id, security, response.id, FormSubmissionState::Read)
+        .set_state(security, response.id, FormSubmissionState::Read)
         .await?;
     assert_eq!(reopened.state, FormSubmissionState::Read);
     Ok(())
@@ -379,29 +385,15 @@ async fn triage_state_machine_enforces_allowed_transitions() -> TestResult<()> {
 
 #[tokio::test]
 async fn nil_uuid_validation_is_enforced() -> TestResult<()> {
-    let tenant_id = Uuid::new_v4();
     let db = setup_db().await?;
-    let service = FormsService::new(db.clone(), None);
+    let service = FormsService::new(bound_table(&db, Uuid::new_v4())?, None);
 
-    // Nil tenant_id rejected in submit
-    let err = service
-        .submit(
-            Uuid::nil(),
-            "contact",
-            None,
-            None,
-            test_fields(),
-            "ip",
-            None,
-        )
-        .await
-        .expect_err("nil tenant_id in submit must fail");
-    assert!(err.to_string().contains("tenant_id must not be nil"));
+    // Invalid admission is rejected before constructing any service.
+    assert!(bound_table::<FormSubmission>(&db, Uuid::nil()).is_err());
 
     // Nil page_id rejected in submit
     let err = service
         .submit(
-            tenant_id,
             "contact",
             Some(Uuid::nil()),
             None,
@@ -413,26 +405,9 @@ async fn nil_uuid_validation_is_enforced() -> TestResult<()> {
         .expect_err("nil page_id in submit must fail");
     assert!(err.to_string().contains("page_id must not be nil"));
 
-    // Nil tenant_id rejected in list
-    let err = service
-        .list(
-            Uuid::nil(),
-            read_security(),
-            ListFormSubmissionsFilter {
-                form_id: None,
-                state: None,
-                page: 1,
-                per_page: 20,
-            },
-        )
-        .await
-        .expect_err("nil tenant_id in list must fail");
-    assert!(err.to_string().contains("tenant_id must not be nil"));
-
     // Nil submission id rejected in set_state
     let err = service
         .set_state(
-            tenant_id,
             manage_security(Uuid::new_v4()),
             Uuid::nil(),
             FormSubmissionState::Read,
@@ -471,26 +446,6 @@ async fn setup_db() -> TestResult<DatabaseConnection> {
         .min_connections(1)
         .sqlx_logging(false);
     let db = Database::connect(options).await?;
-
-    db.execute_raw(Statement::from_string(
-        DbBackend::Sqlite,
-        "CREATE TABLE tenants (id TEXT PRIMARY KEY NOT NULL)".to_string(),
-    ))
-    .await?;
-    db.execute_raw(Statement::from_string(
-        DbBackend::Sqlite,
-        "CREATE TABLE tenant_modules (allowed BOOLEAN NOT NULL DEFAULT TRUE, \
-            id TEXT PRIMARY KEY NOT NULL, \
-            tenant_id TEXT NOT NULL, \
-            module_slug TEXT NOT NULL, \
-            enabled INTEGER NOT NULL, \
-            settings TEXT NOT NULL, \
-            created_at TEXT NOT NULL, \
-            updated_at TEXT NOT NULL\
-        )"
-        .to_string(),
-    ))
-    .await?;
 
     let manager = SchemaManager::new(&db);
     for migration in FormsModule.migrations() {

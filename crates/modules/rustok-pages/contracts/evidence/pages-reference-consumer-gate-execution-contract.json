@@ -280,7 +280,7 @@
     "apps/next-admin/playwright.pages-builder-rollout-feature-preflight.config.ts",
     "apps/next-admin/tests/pages-builder-rollout-feature-preflight/feature-preflight.spec.ts",
     "crates/modules/rustok-pages/src/graphql/builder_rollout.rs",
-    "crates/modules/rustok-page-builder/src/dto.rs",
+    "crates/modules/rustok-page-builder/ports/src/dto.rs",
     "crates/modules/rustok-page-builder/src/rollout.rs",
     "crates/modules/rustok-page-builder/src/service.rs",
     "crates/modules/rustok-page-builder/src/publish_sanitization.rs",

@@ -17,7 +17,6 @@ use sea_orm::{
 };
 use uuid::Uuid;
 
-use super::{tenant_scoped_work_item, work_item_tenant};
 use crate::entities::blog_comment_projection_delivery;
 
 /// Stable scheduler identity for Blog comment projection ledger retention.
@@ -42,7 +41,11 @@ fn compactable_deliveries(
         .column((newer.clone(), Column::PostId))
         .from_as(Entity, newer.clone())
         .and_where(
-            Expr::col((newer.clone(), Column::TenantId)).eq(Expr::col((Entity, Column::TenantId))),
+            Expr::col((
+                newer.clone(),
+                Alias::new(rustok_api::bound_table::PARTITION),
+            ))
+            .eq(rustok_api::bound_table::partition_key::<Entity>()),
         )
         .and_where(
             Expr::col((newer.clone(), Column::PostId)).eq(Expr::col((Entity, Column::PostId))),
@@ -70,14 +73,14 @@ pub struct BlogCommentProjectionRetentionWorkAdapter {
     database: DatabaseConnection,
     // Fairness hint only, like the scheduled-publish cursor: the stale-delivery
     // predicate remains the durable source of truth.
-    last_claimed_tenant: Arc<tokio::sync::Mutex<Option<Uuid>>>,
+    last_claimed_partition: Arc<tokio::sync::Mutex<Option<Uuid>>>,
 }
 
 impl BlogCommentProjectionRetentionWorkAdapter {
     pub fn new(database: DatabaseConnection) -> Self {
         Self {
             database,
-            last_claimed_tenant: Arc::new(tokio::sync::Mutex::new(None)),
+            last_claimed_partition: Arc::new(tokio::sync::Mutex::new(None)),
         }
     }
 
@@ -90,57 +93,37 @@ impl BlogCommentProjectionRetentionWorkAdapter {
     }
 
     /// Rotate only over tenants that hold compactable delivery rows.
-    async fn next_due_tenant(&self) -> Result<Option<Uuid>, ModuleWorkError> {
+    async fn next_due_partition(&self) -> Result<Option<Uuid>, ModuleWorkError> {
         let cutoff = (Utc::now() - Duration::days(COMMENT_PROJECTION_DELIVERY_RETENTION_DAYS))
             .fixed_offset();
         // An async mutex is held over discovery to prevent concurrent local
         // claims from advancing the fairness cursor based on the same state.
-        let mut last = self.last_claimed_tenant.lock().await;
-        let stale_tenants_query = || {
-            compactable_deliveries(cutoff)
-                .select_only()
-                .column(blog_comment_projection_delivery::Column::TenantId)
-                .group_by(blog_comment_projection_delivery::Column::TenantId)
-                .order_by_asc(blog_comment_projection_delivery::Column::TenantId)
-        };
-
-        let next = if let Some(last_tenant) = *last {
-            let higher = stale_tenants_query()
-                .filter(blog_comment_projection_delivery::Column::TenantId.gt(last_tenant))
-                .into_tuple::<Uuid>()
-                .one(&self.database)
-                .await
-                .map_err(|error| ModuleWorkError::Source(error.to_string()))?;
-            match higher {
-                Some(tenant_id) => Some(tenant_id),
-                None => stale_tenants_query()
-                    .into_tuple::<Uuid>()
-                    .one(&self.database)
-                    .await
-                    .map_err(|error| ModuleWorkError::Source(error.to_string()))?,
-            }
-        } else {
-            stale_tenants_query()
-                .into_tuple::<Uuid>()
-                .one(&self.database)
-                .await
-                .map_err(|error| ModuleWorkError::Source(error.to_string()))?
-        };
-
-        if let Some(tenant_id) = next {
-            *last = Some(tenant_id);
+        let mut last = self.last_claimed_partition.lock().await;
+        let next = rustok_api::bound_table::next_work_partition(
+            &self.database,
+            compactable_deliveries(cutoff),
+            *last,
+            &[],
+        )
+        .await
+        .map_err(|error| ModuleWorkError::Source(error.to_string()))?;
+        if let Some(key) = next {
+            *last = Some(key);
         }
         Ok(next)
     }
 
     /// Compact up to [`COMMENT_PROJECTION_RETENTION_BATCH`] stale ledger rows of one
     /// tenant, always keeping the highest projection revision for each post.
-    async fn compact_tenant(&self, tenant_id: Uuid) -> Result<u64, ModuleWorkError> {
+    async fn compact_partition(
+        &self,
+        storage: rustok_api::StorageScope,
+    ) -> Result<u64, ModuleWorkError> {
         let cutoff = (Utc::now() - Duration::days(COMMENT_PROJECTION_DELIVERY_RETENTION_DAYS))
             .fixed_offset();
 
         let deletable: Vec<Uuid> = compactable_deliveries(cutoff)
-            .filter(blog_comment_projection_delivery::Column::TenantId.eq(tenant_id))
+            .filter(storage.predicate::<blog_comment_projection_delivery::Entity>())
             .select_only()
             .column(blog_comment_projection_delivery::Column::EventId)
             .order_by_asc(blog_comment_projection_delivery::Column::ProcessedAt)
@@ -159,7 +142,7 @@ impl BlogCommentProjectionRetentionWorkAdapter {
         // post deletion cascades the entire scope. No whole-history UUID
         // aggregation or materialization is needed.
         let deleted = blog_comment_projection_delivery::Entity::delete_many()
-            .filter(blog_comment_projection_delivery::Column::TenantId.eq(tenant_id))
+            .filter(storage.predicate::<blog_comment_projection_delivery::Entity>())
             .filter(blog_comment_projection_delivery::Column::EventId.is_in(deletable))
             .exec(&self.database)
             .await
@@ -189,9 +172,10 @@ impl ModuleWorkSource for BlogCommentProjectionRetentionWorkAdapter {
         if worker_slug != BLOG_COMMENT_PROJECTION_RETENTION_WORKER {
             return Ok(None);
         }
-        Ok(self.next_due_tenant().await?.map(|tenant_id| {
-            tenant_scoped_work_item(BLOG_COMMENT_PROJECTION_RETENTION_WORKER, tenant_id)
-        }))
+        self.next_due_partition()
+            .await?
+            .map(|key| ModuleWorkItem::for_partition(BLOG_COMMENT_PROJECTION_RETENTION_WORKER, key))
+            .transpose()
     }
 
     async fn complete(
@@ -211,11 +195,11 @@ impl ModuleWorkHandler for BlogCommentProjectionRetentionWorkAdapter {
     }
 
     async fn execute(&self, item: ModuleWorkItem) -> Result<ModuleWorkOutcome, ModuleWorkError> {
-        let tenant_id = work_item_tenant(&item, BLOG_COMMENT_PROJECTION_RETENTION_WORKER)?;
-        let purged = self.compact_tenant(tenant_id).await?;
+        let storage = item.partition_scope(BLOG_COMMENT_PROJECTION_RETENTION_WORKER)?;
+        let purged = self.compact_partition(storage).await?;
         if purged > 0 {
             tracing::info!(
-                tenant_id = %tenant_id,
+                storage = ?storage,
                 purged,
                 "Blog comment projection retention compacted stale deliveries"
             );
@@ -228,7 +212,6 @@ impl ModuleWorkHandler for BlogCommentProjectionRetentionWorkAdapter {
 mod tests {
     use super::*;
     use crate::tests::hardening::{create_draft_post, setup_hardening_schema};
-    use sea_orm::Set;
 
     #[tokio::test]
     async fn retention_drains_eligible_rows_past_old_frontiers_and_stops_claiming() {
@@ -244,95 +227,107 @@ mod tests {
         // These old single-delivery rows are superseded by later revisions
         // for the same post and must not become permanent per-comment frontiers.
         for index in 1..=COMMENT_PROJECTION_RETENTION_BATCH {
-            rows.push(blog_comment_projection_delivery::ActiveModel {
-                event_id: Set(Uuid::from_u128(u128::from(index))),
-                tenant_id: Set(tenant_id),
-                post_id: Set(post_id),
-                comment_id: Set(Uuid::new_v4()),
-                delta: Set(0),
-                projection_revision: Set(index as i64),
-                processed_at: Set((now - Duration::days(90)).fixed_offset()),
+            rows.push(blog_comment_projection_delivery::Model {
+                event_id: Uuid::from_u128(u128::from(index)),
+                post_id,
+                comment_id: Uuid::new_v4(),
+                delta: 0,
+                projection_revision: index as i64,
+                processed_at: (now - Duration::days(90)).fixed_offset(),
             });
         }
 
         let history_count = COMMENT_PROJECTION_RETENTION_BATCH + 1;
         for index in 1..=history_count {
-            rows.push(blog_comment_projection_delivery::ActiveModel {
-                event_id: Set(Uuid::from_u128(1000 + u128::from(index))),
-                tenant_id: Set(tenant_id),
-                post_id: Set(post_id),
-                comment_id: Set(comment_id),
-                delta: Set(0),
-                projection_revision: Set((COMMENT_PROJECTION_RETENTION_BATCH + index) as i64),
-                processed_at: Set((now - Duration::days(60)).fixed_offset()),
+            rows.push(blog_comment_projection_delivery::Model {
+                event_id: Uuid::from_u128(1000 + u128::from(index)),
+                post_id,
+                comment_id,
+                delta: 0,
+                projection_revision: (COMMENT_PROJECTION_RETENTION_BATCH + index) as i64,
+                processed_at: (now - Duration::days(60)).fixed_offset(),
             });
         }
 
         let frontier_id = Uuid::from_u128(2000);
         let frontier_revision = (COMMENT_PROJECTION_RETENTION_BATCH + history_count + 1) as i64;
-        rows.push(blog_comment_projection_delivery::ActiveModel {
-            event_id: Set(frontier_id),
-            tenant_id: Set(tenant_id),
-            post_id: Set(post_id),
-            comment_id: Set(comment_id),
-            delta: Set(1),
-            projection_revision: Set(frontier_revision),
-            processed_at: Set(now.fixed_offset()),
+        rows.push(blog_comment_projection_delivery::Model {
+            event_id: frontier_id,
+            post_id,
+            comment_id,
+            delta: 1,
+            projection_revision: frontier_revision,
+            processed_at: now.fixed_offset(),
         });
 
         let foreign_frontier = Uuid::from_u128(3000);
-        rows.push(blog_comment_projection_delivery::ActiveModel {
-            event_id: Set(foreign_frontier),
-            tenant_id: Set(other_tenant),
-            post_id: Set(other_post),
-            comment_id: Set(Uuid::new_v4()),
-            delta: Set(0),
-            projection_revision: Set(1),
-            processed_at: Set((now - Duration::days(90)).fixed_offset()),
+        rows.push(blog_comment_projection_delivery::Model {
+            event_id: foreign_frontier,
+            post_id: other_post,
+            comment_id: Uuid::new_v4(),
+            delta: 0,
+            projection_revision: 1,
+            processed_at: (now - Duration::days(90)).fixed_offset(),
         });
 
-        // Keep fixture inserts below SQLite's portable bind-parameter limit.
-        while !rows.is_empty() {
-            let count = rows.len().min(100);
-            blog_comment_projection_delivery::Entity::insert_many(rows.drain(..count))
-                .exec(&db)
-                .await
-                .expect("delivery fixtures must be stored");
-        }
-
+        let foreign = rows.pop().unwrap();
+        let tx = sea_orm::TransactionTrait::begin(&db).await.unwrap();
+        rustok_api::StorageScope::try_from(tenant_id)
+            .unwrap()
+            .insert_on::<blog_comment_projection_delivery::Entity>(&tx, rows)
+            .await
+            .unwrap();
+        rustok_api::StorageScope::try_from(other_tenant)
+            .unwrap()
+            .insert_on::<blog_comment_projection_delivery::Entity>(&tx, [foreign])
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
         let adapter = BlogCommentProjectionRetentionWorkAdapter::new(db.clone());
         assert_eq!(
-            adapter.next_due_tenant().await.expect("claim"),
+            adapter.next_due_partition().await.expect("claim"),
             Some(tenant_id)
         );
         assert_eq!(
             adapter
-                .compact_tenant(tenant_id)
+                .compact_partition(rustok_api::StorageScope::try_from(tenant_id).unwrap())
                 .await
                 .expect("first batch"),
             COMMENT_PROJECTION_RETENTION_BATCH
         );
         assert_eq!(
-            adapter.next_due_tenant().await.expect("claim"),
+            adapter.next_due_partition().await.expect("claim"),
             Some(tenant_id)
         );
         assert_eq!(
             adapter
-                .compact_tenant(tenant_id)
+                .compact_partition(rustok_api::StorageScope::try_from(tenant_id).unwrap())
                 .await
                 .expect("second batch"),
             COMMENT_PROJECTION_RETENTION_BATCH
         );
         assert_eq!(
-            adapter.next_due_tenant().await.expect("claim"),
+            adapter.next_due_partition().await.expect("claim"),
             Some(tenant_id)
         );
         assert_eq!(
-            adapter.compact_tenant(tenant_id).await.expect("last row"),
+            adapter
+                .compact_partition(rustok_api::StorageScope::try_from(tenant_id).unwrap())
+                .await
+                .expect("last row"),
             1
         );
-        assert_eq!(adapter.next_due_tenant().await.expect("idle claim"), None);
-        assert_eq!(adapter.compact_tenant(tenant_id).await.expect("repeat"), 0);
+        assert_eq!(
+            adapter.next_due_partition().await.expect("idle claim"),
+            None
+        );
+        assert_eq!(
+            adapter
+                .compact_partition(rustok_api::StorageScope::try_from(tenant_id).unwrap())
+                .await
+                .expect("repeat"),
+            0
+        );
 
         let remaining = blog_comment_projection_delivery::Entity::find()
             .all(&db)

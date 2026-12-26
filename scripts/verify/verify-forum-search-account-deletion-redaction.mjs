@@ -20,8 +20,7 @@ const paths = {
   ingestion: "crates/modules/rustok-search/src/ingestion.rs",
   contract: "crates/modules/rustok-forum/contracts/forum-search-account-deletion-redaction.json",
   umbrellaContract: "crates/modules/rustok-forum/contracts/forum-search-public-author-summary.json",
-  note: "crates/modules/rustok-forum/docs/forum-23a11-account-deletion-redaction.md",
-  umbrellaNote: "crates/modules/rustok-forum/docs/forum-23a-search-public-author-summary.md",
+  note: "crates/modules/rustok-forum/docs/README.md",
   verifier: "scripts/verify/verify-forum-search-account-deletion-redaction.mjs",
 };
 
@@ -77,7 +76,6 @@ const profilesLib = read(paths.profilesLib);
 const inbox = read(paths.inbox);
 const ingestion = read(paths.ingestion);
 const note = read(paths.note);
-const umbrellaNote = read(paths.umbrellaNote);
 const contract = parseJson(paths.contract);
 const umbrellaContract = parseJson(paths.umbrellaContract);
 
@@ -88,12 +86,13 @@ requireAll(
   [
     "pub async fn redact_profile_for_account_deactivation_in_tx(",
     "transaction: &DatabaseTransaction",
-    "Column::TenantId.eq(tenant_id)",
-    "let Some(profile) = profile else",
+    "ProfileWrite::lock_on(transaction, scope, user_id)",
+    ".is_none()",
     "return Ok(false);",
-    "active.status = Set(ProfileStatus::Hidden)",
-    "active.updated_at = Set(Utc::now().into())",
-    "active.update(transaction).await?",
+    "ProfileWrite::update_on(",
+    "status: Set(ProfileStatus::Hidden)",
+    "updated_at: Set(Utc::now().into())",
+    "persisted.status != ProfileStatus::Hidden",
     "Ok(true)",
   ],
   paths.profilesRedaction,
@@ -101,10 +100,11 @@ requireAll(
 requireOrder(
   profilesRedaction,
   [
-    "Column::TenantId.eq(tenant_id)",
-    "let Some(profile) = profile else",
-    "active.status = Set(ProfileStatus::Hidden)",
-    "active.update(transaction).await?",
+    "ProfileWrite::lock_on(transaction, scope, user_id)",
+    ".is_none()",
+    "ProfileWrite::update_on(",
+    "status: Set(ProfileStatus::Hidden)",
+    "persisted.status != ProfileStatus::Hidden",
   ],
   paths.profilesRedaction,
 );
@@ -133,12 +133,9 @@ requireAll(
 requireAll(
   auth,
   [
-    "rustok_core::events::EventTransport",
     "rustok_events::DomainEvent",
-    "rustok_outbox::{OutboxTransport, TransactionalEventBus}",
     "async fn delete_user(",
-    "TransactionalEventBus::new(",
-    "OutboxTransport::new(self.db.clone())",
+    "let event_bus = &self.event_bus;",
     "AuthLifecycleService::deactivate_user_in_tx",
     "rustok_profiles::redact_profile_for_account_deactivation_in_tx(",
     "revoke_active_sessions(&tx",
@@ -149,7 +146,7 @@ requireAll(
     "tx.rollback().await.err()",
     "Durable UserDeleted publication failed; account deactivation rolled back",
     "durable user deletion invalidation is unavailable",
-    "publish_committed_user_invalidation(context.tenant_id, user.id, durable_generation).await",
+    "publish_committed_user_invalidation(",
   ],
   paths.auth,
 );
@@ -157,19 +154,24 @@ requireOrder(
   auth,
   [
     "async fn delete_user(",
-    "let event_bus = TransactionalEventBus::new(",
-    "let tx = self",
+    "let event_bus = &self.event_bus;",
+    "let tx = self.prepare_admin_transaction(true).await?",
     "AuthLifecycleService::deactivate_user_in_tx",
     "rustok_profiles::redact_profile_for_account_deactivation_in_tx(",
     "revoke_active_sessions(&tx",
     "reserve_rbac_invalidation_generation(&tx)",
     ".publish_in_tx(",
     "DomainEvent::UserDeleted { user_id: user.id }",
-    "tx.commit()",
-    "publish_committed_user_invalidation(context.tenant_id, user.id, durable_generation).await",
+    "tx.rollback().await.err()",
+    'commit_auth_transaction(tx, "delete_user")',
+    "fence_unconfirmed_user_rbac_commit(",
+    "publish_committed_user_invalidation(",
   ],
   paths.auth,
 );
+if (!/publish_committed_user_invalidation\(\s*&self\.cache_service,\s*context\.tenant_id,\s*user\.id,\s*durable_generation,?\s*\)\s*\.await/.test(auth.slice(auth.indexOf('commit_auth_transaction(tx, "delete_user")')))) {
+  failures.push(`${paths.auth}: missing committed user invalidation after account deactivation`);
+}
 rejectMarker(auth, "event_bus.publish(", paths.auth);
 
 requireAll(
@@ -203,27 +205,15 @@ requireAll(
 requireAll(
   note,
   [
-    "FORUM-23A11",
-    "deactivation, not hard erasure",
+    "Auth admin account deletion deactivates the user",
     "redact_profile_for_account_deactivation_in_tx",
-    "TransactionalEventBus::publish_in_tx",
-    "authenticated administrator",
-    "explicitly rolled back",
+    "`UserDeleted` with the authenticated administrator as actor",
+    "Publication failure rolls back the transaction",
     "forum_author:<user_id>",
-    "update_user(status = inactive|banned)",
-    "Not run by the implementation agent",
+    "hard erasure or arbitrary",
+    "`update_user` status changes",
   ],
   paths.note,
-);
-requireAll(
-  umbrellaNote,
-  [
-    "Latest slice: `FORUM-23A11`",
-    "FORUM-23A11: canonical account deletion redaction",
-    "UserDeleted` is sufficient deletion-redaction evidence for this canonical path",
-    "arbitrary `update_user` status changes",
-  ],
-  paths.umbrellaNote,
 );
 
 if (contract) {

@@ -76,10 +76,12 @@ async fn fetch_preview_post_native(
         if tenant.id.is_nil() || !tenant.is_active {
             return Err(public_internal_error());
         }
-        let (tenant_id, fallback_locale) = (tenant.id, tenant.default_locale);
+        let storage =
+            rustok_api::StorageScope::from_active(&tenant).map_err(|_| public_internal_error())?;
+        let fallback_locale = tenant.default_locale;
 
         let db = runtime_ctx.db_clone();
-        match rustok_blog::blog_module_available_from_host(&runtime_ctx, tenant_id).await {
+        match rustok_blog::blog_module_available_from_host(&runtime_ctx, storage).await {
             Ok(true) => {}
             Ok(false) => return Ok(None),
             Err(_) => return Err(public_internal_error()),
@@ -89,8 +91,8 @@ async fn fetch_preview_post_native(
             .with_taxonomy_port(rustok_blog::blog_taxonomy_from_runtime(&runtime_ctx));
         let effective_req_locale = locale.as_deref().unwrap_or(&fallback_locale);
         let post = preview_service
-            .get_post_by_token_for_tenant(
-                tenant_id,
+            .get_post_by_token_in_scope(
+                storage,
                 &token,
                 effective_req_locale,
                 Some(&fallback_locale),
@@ -105,7 +107,7 @@ async fn fetch_preview_post_native(
         let authors = [post.author_id];
         let mut author_profiles = load_author_profiles(
             &runtime_ctx,
-            tenant_id,
+            storage,
             &authors,
             &post.effective_locale,
             &fallback_locale,
@@ -147,7 +149,9 @@ async fn create_blog_comment_native(
         let tenant = leptos_axum::extract::<rustok_api::TenantContext>()
             .await
             .map_err(|_| public_internal_error())?;
-        if auth.tenant_id != tenant.id {
+        let storage =
+            rustok_api::StorageScope::from_active(&tenant).map_err(|_| public_internal_error())?;
+        if !storage.matches_actor(&auth) {
             return Err(ServerFnError::new(
                 "Blog comment creation must use the current authenticated tenant",
             ));
@@ -160,7 +164,7 @@ async fn create_blog_comment_native(
         }
 
         let runtime_ctx = use_context::<HostRuntimeContext>().ok_or_else(public_internal_error)?;
-        match rustok_blog::blog_module_available_from_host(&runtime_ctx, tenant.id).await {
+        match rustok_blog::blog_module_available_from_host(&runtime_ctx, storage).await {
             Ok(true) => {}
             Ok(false) => return Err(ServerFnError::new("Blog module is not enabled")),
             Err(_error) => {
@@ -172,7 +176,7 @@ async fn create_blog_comment_native(
         let request_context = leptos_axum::extract::<rustok_api::RequestContext>()
             .await
             .ok();
-        require_blog_comment_channel_enabled(&runtime_ctx, tenant.id, request_context.as_ref())
+        require_blog_comment_channel_enabled(&runtime_ctx, storage, request_context.as_ref())
             .await?;
 
         let command_id = uuid::Uuid::parse_str(request.command_id.trim())
@@ -199,7 +203,7 @@ async fn create_blog_comment_native(
 
         let comment = comment_service(&runtime_ctx)
             .create_public_comment(
-                tenant.id,
+                storage,
                 rustok_core::security_context_from_access_token(
                     auth.user_id,
                     &auth.grant_type,
@@ -255,27 +259,27 @@ async fn fetch_storefront_blog_server(
 async fn editorial_scope() -> Result<
     (
         rustok_api::HostRuntimeContext,
-        rustok_api::TenantContext,
+        rustok_api::bound_table::RequestStorage,
         rustok_api::RequestContext,
     ),
     ServerFnError,
 > {
-    use rustok_api::{AuthContext, HostRuntimeContext, RequestContext, TenantContext};
+    use rustok_api::{AuthContext, HostRuntimeContext, RequestContext};
 
     let host = use_context::<HostRuntimeContext>().ok_or_else(public_internal_error)?;
-    let tenant = leptos_axum::extract::<TenantContext>()
+    let tenant = leptos_axum::extract::<rustok_api::bound_table::RequestStorage>()
         .await
         .map_err(|_| public_internal_error())?;
     let request = leptos_axum::extract::<RequestContext>()
         .await
         .map_err(|_| public_internal_error())?;
-    if tenant.id.is_nil() || !tenant.is_active || request.tenant_id != tenant.id {
+    if !request.matches_binding(tenant.scope.for_adapter()) {
         return Err(public_internal_error());
     }
     let auth = leptos_axum::extract::<AuthContext>().await.ok();
-    ensure_storefront_tenant_binding(auth.as_ref(), tenant.id)?;
+    ensure_storefront_tenant_binding(auth.as_ref(), tenant.scope)?;
 
-    match rustok_blog::blog_module_available_from_host(&host, tenant.id).await {
+    match rustok_blog::blog_module_available_from_host(&host, tenant.scope).await {
         Ok(true) => {}
         Ok(false) => return Err(ServerFnError::new("Blog module is not enabled")),
         Err(_) => {
@@ -285,7 +289,7 @@ async fn editorial_scope() -> Result<
         }
     }
     // The published blocks apply the public channel gate even for signed-in users.
-    if read_blog_channel_identity(&host, tenant.id, Some(&request)).await? == Some(false) {
+    if read_blog_channel_identity(&host, tenant.scope, Some(&request)).await? == Some(false) {
         return Err(blog_channel_disabled());
     }
     Ok((host, tenant, request))
@@ -298,12 +302,13 @@ pub(super) async fn read_category_directory(
     published_only: bool,
 ) -> Result<Vec<rustok_blog::BlogCategoryDirectoryEntry>, ServerFnError> {
     let (host, tenant, request) = editorial_scope().await?;
+    let storage = tenant.scope;
     let event_bus = host
         .shared_get::<rustok_core::events::TransactionalEventBus>()
         .ok_or_else(public_internal_error)?;
     let rows = rustok_blog::CategoryService::new(host.db_clone(), event_bus.clone())
         .with_taxonomy_port(rustok_blog::blog_taxonomy_from_runtime(&host))
-        .public_directory(tenant.id, locale, root_only)
+        .public_directory(storage, locale, root_only)
         .await
         .map_err(public_blog_error)?;
     if !published_only || rows.is_empty() {
@@ -312,7 +317,7 @@ pub(super) async fn read_category_directory(
     let channel = normalize_channel_slug(request.channel_slug.as_deref());
     rustok_blog::PostService::new(host.db_clone(), event_bus)
         .with_channel_availability(rustok_blog::BlogChannelAvailability::from_runtime(&host))
-        .filter_public_directory_by_articles(tenant.id, channel.as_deref(), rows)
+        .filter_public_directory_by_articles(storage, channel.as_deref(), rows)
         .await
         .map_err(public_blog_error)
 }
@@ -322,6 +327,7 @@ pub(super) async fn read_tag_directory(
     locale: &str,
 ) -> Result<Vec<rustok_blog::BlogTagDirectoryEntry>, ServerFnError> {
     let (host, tenant, request) = editorial_scope().await?;
+    let storage = tenant.scope;
     let event_bus = host
         .shared_get::<rustok_core::events::TransactionalEventBus>()
         .ok_or_else(public_internal_error)?;
@@ -329,7 +335,7 @@ pub(super) async fn read_tag_directory(
         .with_taxonomy_port(rustok_blog::blog_taxonomy_from_runtime(&host))
         .with_channel_availability(rustok_blog::BlogChannelAvailability::from_runtime(&host))
         .public_tag_directory(
-            tenant.id,
+            storage,
             locale,
             Some(tenant.default_locale.as_str()),
             normalize_channel_slug(request.channel_slug.as_deref()).as_deref(),
@@ -345,6 +351,7 @@ pub(super) async fn read_editorial_feed(
     latest_selection: rustok_blog::PublicLatestSelection<'_>,
 ) -> Result<crate::core::editorial::EditorialPage, ServerFnError> {
     let (host, tenant, request) = editorial_scope().await?;
+    let storage = tenant.scope;
     let event_bus = host
         .shared_get::<rustok_core::events::TransactionalEventBus>()
         .ok_or_else(public_internal_error)?;
@@ -352,7 +359,7 @@ pub(super) async fn read_editorial_feed(
         .with_taxonomy_port(rustok_blog::blog_taxonomy_from_runtime(&host))
         .with_channel_availability(rustok_blog::BlogChannelAvailability::from_runtime(&host))
         .public_editorial_feed(
-            tenant.id,
+            storage,
             locale,
             Some(tenant.default_locale.as_str()),
             normalize_channel_slug(request.channel_slug.as_deref()).as_deref(),
@@ -364,7 +371,7 @@ pub(super) async fn read_editorial_feed(
     let reader = host.shared_get::<Arc<dyn rustok_profiles_ports::ProfileSummaryReader>>();
     let authors = rustok_blog::read_public_editorial_authors(
         reader.as_deref(),
-        tenant.id,
+        storage,
         feed.featured
             .iter()
             .chain(&feed.latest)
@@ -432,11 +439,13 @@ async fn storefront_blog_native(
         if tenant.id.is_nil() || !tenant.is_active {
             return Err(public_internal_error());
         }
-        let (tenant_id, fallback_locale) = (tenant.id, tenant.default_locale);
+        let storage =
+            rustok_api::StorageScope::from_active(&tenant).map_err(|_| public_internal_error())?;
+        let fallback_locale = tenant.default_locale;
 
         // Native server functions are callable independently of the host UI
         // registry. Enforce the same tenant module gate as the GraphQL query.
-        match rustok_blog::blog_module_available_from_host(&runtime_ctx, tenant_id).await {
+        match rustok_blog::blog_module_available_from_host(&runtime_ctx, storage).await {
             Ok(true) => {}
             Ok(false) => return Err(ServerFnError::new("Blog module is not enabled")),
             Err(_) => {
@@ -448,13 +457,13 @@ async fn storefront_blog_native(
 
         if request_context
             .as_ref()
-            .is_some_and(|context| context.tenant_id != tenant_id)
+            .is_some_and(|context| !context.matches_binding(storage.for_adapter()))
         {
             return Err(public_internal_error());
         }
 
         let auth_context = leptos_axum::extract::<rustok_api::AuthContext>().await.ok();
-        ensure_storefront_tenant_binding(auth_context.as_ref(), tenant_id)?;
+        ensure_storefront_tenant_binding(auth_context.as_ref(), storage)?;
         let is_authenticated = auth_context.is_some();
         let profile_audience = auth_context
             .as_ref()
@@ -467,7 +476,7 @@ async fn storefront_blog_native(
 
         require_blog_channel_enabled(
             &runtime_ctx,
-            tenant_id,
+            storage,
             request_context.as_ref(),
             is_authenticated,
         )
@@ -494,7 +503,7 @@ async fn storefront_blog_native(
             ServerFnError::new(format!("{}: {}", error.code, error.message))
         };
         let context =
-            published_post_read_context(tenant_id, &requested_locale, request_context.as_ref())
+            published_post_read_context(storage, &requested_locale, request_context.as_ref())
                 .map_err(public_read_error)?;
         // Listing-only reads do not resolve an article, load its comments or read its author.
         let selected_post = if post_slug.trim().is_empty() {
@@ -518,7 +527,7 @@ async fn storefront_blog_native(
             let public_comments = list_public_comments_with_snapshot(
                 &comments,
                 snapshot_store.as_ref(),
-                tenant_id,
+                storage,
                 post.id,
                 requested_locale.as_str(),
                 Some(fallback_locale.as_str()),
@@ -540,7 +549,7 @@ async fn storefront_blog_native(
             };
             let mut author_profiles = load_author_profiles(
                 &runtime_ctx,
-                tenant_id,
+                storage,
                 &[post.author_id],
                 requested_locale.as_str(),
                 fallback_locale.as_str(),
@@ -582,7 +591,7 @@ async fn storefront_blog_native(
 
         let page = service
             .list_public_visible_keyset(
-                tenant_id,
+                storage,
                 PublicPostsPageQuery {
                     category_id: category_uuid,
                     tag: tag_normalized,
@@ -604,7 +613,7 @@ async fn storefront_blog_native(
             .collect::<Vec<_>>();
         let author_profiles = load_author_profiles(
             &runtime_ctx,
-            tenant_id,
+            storage,
             author_ids.as_slice(),
             requested_locale.as_str(),
             fallback_locale.as_str(),
@@ -646,7 +655,7 @@ async fn storefront_blog_native(
 #[cfg(feature = "ssr")]
 async fn load_author_profiles(
     runtime: &rustok_api::HostRuntimeContext,
-    tenant_id: uuid::Uuid,
+    storage: rustok_api::StorageScope,
     authors: &[uuid::Uuid],
     locale: &str,
     fallback_locale: &str,
@@ -665,7 +674,7 @@ async fn load_author_profiles(
 
     let summaries = match reader
         .find_profile_summaries(
-            tenant_id,
+            storage,
             authors,
             Some(locale),
             Some(fallback_locale),
@@ -676,7 +685,7 @@ async fn load_author_profiles(
         Ok(summaries) => summaries,
         Err(error) => {
             tracing::warn!(
-                "Blog author profile presentation unavailable for tenant {tenant_id}: {}",
+                "Blog author profile presentation unavailable for {storage:?}: {}",
                 error.code()
             );
             return HashMap::new();
@@ -715,10 +724,10 @@ fn comment_service(runtime_ctx: &rustok_api::HostRuntimeContext) -> rustok_blog:
 #[cfg(feature = "ssr")]
 async fn require_blog_comment_channel_enabled(
     runtime_ctx: &rustok_api::HostRuntimeContext,
-    tenant_id: uuid::Uuid,
+    storage: rustok_api::StorageScope,
     request_context: Option<&rustok_api::RequestContext>,
 ) -> Result<(), ServerFnError> {
-    match read_blog_channel_identity(runtime_ctx, tenant_id, request_context).await? {
+    match read_blog_channel_identity(runtime_ctx, storage, request_context).await? {
         Some(true) => Ok(()),
         Some(false) => Err(blog_channel_disabled()),
         None => Err(public_internal_error()),
@@ -728,11 +737,11 @@ async fn require_blog_comment_channel_enabled(
 #[cfg(feature = "ssr")]
 async fn read_blog_channel_identity(
     runtime_ctx: &rustok_api::HostRuntimeContext,
-    tenant_id: uuid::Uuid,
+    storage: rustok_api::StorageScope,
     request_context: Option<&rustok_api::RequestContext>,
 ) -> Result<Option<bool>, ServerFnError> {
     rustok_blog::BlogChannelAvailability::from_runtime(runtime_ctx)
-        .for_request(tenant_id, request_context)
+        .for_request(storage, request_context)
         .await
         .map_err(|_| ServerFnError::new("Blog channel state is temporarily unavailable"))
 }
@@ -745,9 +754,9 @@ fn blog_channel_disabled() -> ServerFnError {
 #[cfg(feature = "ssr")]
 fn ensure_storefront_tenant_binding(
     auth_context: Option<&rustok_api::AuthContext>,
-    tenant_id: uuid::Uuid,
+    storage: rustok_api::StorageScope,
 ) -> Result<(), ServerFnError> {
-    if auth_context.is_some_and(|auth| auth.tenant_id != tenant_id) {
+    if auth_context.is_some_and(|auth| !storage.matches_actor(auth)) {
         return Err(public_internal_error());
     }
     Ok(())
@@ -756,12 +765,12 @@ fn ensure_storefront_tenant_binding(
 #[cfg(feature = "ssr")]
 async fn require_blog_channel_enabled(
     runtime_ctx: &rustok_api::HostRuntimeContext,
-    tenant_id: uuid::Uuid,
+    storage: rustok_api::StorageScope,
     request_context: Option<&rustok_api::RequestContext>,
     is_authenticated: bool,
 ) -> Result<(), ServerFnError> {
     if !is_authenticated
-        && read_blog_channel_identity(runtime_ctx, tenant_id, request_context).await? == Some(false)
+        && read_blog_channel_identity(runtime_ctx, storage, request_context).await? == Some(false)
     {
         return Err(blog_channel_disabled());
     }
@@ -932,9 +941,27 @@ fn storefront_tenant_binding_rejects_cross_tenant_authenticated_context() {
         grant_type: "direct".to_string(),
     };
 
-    assert!(ensure_storefront_tenant_binding(Some(&auth), tenant_id).is_err());
-    assert!(ensure_storefront_tenant_binding(Some(&auth), other_tenant_id).is_ok());
-    assert!(ensure_storefront_tenant_binding(None, tenant_id).is_ok());
+    assert!(
+        ensure_storefront_tenant_binding(
+            Some(&auth),
+            rustok_api::StorageScope::try_from(tenant_id).unwrap()
+        )
+        .is_err()
+    );
+    assert!(
+        ensure_storefront_tenant_binding(
+            Some(&auth),
+            rustok_api::StorageScope::try_from(other_tenant_id).unwrap()
+        )
+        .is_ok()
+    );
+    assert!(
+        ensure_storefront_tenant_binding(
+            None,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap()
+        )
+        .is_ok()
+    );
 }
 
 #[cfg(all(test, feature = "ssr"))]

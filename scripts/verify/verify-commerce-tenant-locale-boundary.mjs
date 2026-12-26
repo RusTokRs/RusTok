@@ -66,16 +66,22 @@ for (const marker of [
   'resolve_context_rejects_foreign_or_invalid_locale_policy',
   'locale: Some("pt_br".to_string())',
   'assert_eq!(resolved.locale, "pt-BR")',
-  'policy_revision',
+  'rustok_test_host::insert_language(',
+  'rustok_test_host::disable_language(',
 ]) {
   if (!tests.includes(marker)) fail(`commerce tenant locale runtime regression missing ${marker}`);
 }
 
+if (!support.includes('rustok_test_host::create_project_schema(')) {
+  fail('Commerce must use the embedded project schema');
+}
+const fixture = read('crates/utils/rustok-test-host/src/lib.rs');
 for (const marker of [
-  'policy_revision INTEGER NOT NULL DEFAULT 0',
-  'updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP',
+  'schema.create_table_from_entity(tenant_locale::Entity)',
+  'policy_revision: Set(0)',
+  'updated_at: Set(now)',
 ]) {
-  if (!support.includes(marker)) fail(`commerce tenant fixture schema missing ${marker}`);
+  if (!fixture.includes(marker)) fail(`embedded language fixture missing ${marker}`);
 }
 
 for (const marker of [

@@ -292,7 +292,7 @@ async fn test_starter_engine_import_default_blueprint_and_verify_storefront_visi
         PostService::new(db.clone(), event_bus.clone()).with_taxonomy_port(blog_taxonomy);
     let post = post_service
         .get_post_by_slug(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             SecurityContext::system(),
             "ru",
             "welcome-to-rustok",

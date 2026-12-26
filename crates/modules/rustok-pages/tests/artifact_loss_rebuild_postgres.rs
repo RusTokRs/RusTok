@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use rustok_core::{MigrationSource, SecurityContext};
 use rustok_outbox::{OutboxModule, OutboxTransport, SysEvents, TransactionalEventBus};
-use rustok_page_builder::PageBuilderReviewedPublishRuntime;
+use rustok_page_builder_ports::PageBuilderReviewedPublishRuntime;
 use rustok_pages::PagesModule;
 use rustok_pages::dto::{
     CreatePageInput, PageBodyInput, PageBodyRevisionInput, PageTranslationInput, PublishPageInput,

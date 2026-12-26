@@ -1,8 +1,8 @@
 use async_graphql::{Context, FieldError, InputObject, Object, Result, SimpleObject};
+use rustok_api::bound_table::BoundTable;
 use rustok_api::graphql::{GraphQLError, require_module_enabled};
-use rustok_api::{AuthContext, Permission, TenantContext, has_any_effective_permission};
+use rustok_api::{AuthContext, Permission, has_any_effective_permission};
 use rustok_core::SecurityContext;
-use sea_orm::DatabaseConnection;
 use uuid::Uuid;
 
 use crate::dto::{FormSubmissionResponse, FormSubmissionState, ListFormSubmissionsFilter};
@@ -58,7 +58,7 @@ pub struct FormsQuery;
 
 #[Object]
 impl FormsQuery {
-    /// Stored form submissions of the current tenant, newest first.
+    /// Stored form submissions newest first.
     async fn form_submissions(
         &self,
         ctx: &Context<'_>,
@@ -66,11 +66,7 @@ impl FormsQuery {
     ) -> Result<Vec<GqlFormSubmission>> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
         let auth = require_forms_permission(ctx, Permission::FORMS_READ)?;
-        let db = ctx.data::<DatabaseConnection>()?;
-        let tenant = ctx.data::<TenantContext>()?;
-        if tenant.id.is_nil() {
-            return Err(async_graphql::Error::new("tenant_id must not be nil"));
-        }
+        let submissions = BoundTable::from_graphql(ctx)?;
         let filter = filter.unwrap_or(ListGqlFormSubmissionsFilter {
             form_id: None,
             state: None,
@@ -84,9 +80,8 @@ impl FormsQuery {
             ),
             None => None,
         };
-        FormsService::new(db.clone(), None)
+        FormsService::new(submissions, None)
             .list(
-                tenant.id,
                 security(&auth),
                 ListFormSubmissionsFilter {
                     form_id: filter.form_id,
@@ -115,18 +110,14 @@ impl FormsMutation {
     ) -> Result<GqlFormSubmission> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
         let auth = require_forms_permission(ctx, Permission::FORMS_MANAGE)?;
-        let db = ctx.data::<DatabaseConnection>()?;
-        let tenant = ctx.data::<TenantContext>()?;
-        if tenant.id.is_nil() {
-            return Err(async_graphql::Error::new("tenant_id must not be nil"));
-        }
+        let submissions = BoundTable::from_graphql(ctx)?;
         if id.is_nil() {
             return Err(async_graphql::Error::new("submission id must not be nil"));
         }
         let state = FormSubmissionState::parse(input.state.as_str())
             .ok_or_else(|| async_graphql::Error::new("unknown submission state"))?;
-        FormsService::new(db.clone(), None)
-            .set_state(tenant.id, security(&auth), id, state)
+        FormsService::new(submissions, None)
+            .set_state(security(&auth), id, state)
             .await
             .map(Into::into)
             .map_err(|error| async_graphql::Error::new(error.to_string()))

@@ -73,7 +73,7 @@ async fn post_category_name_projects_across_detail_and_list_paths() {
 
     let category_id = category_service
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             admin.clone(),
             CreateCategoryInput {
                 locale: "de".to_string(),
@@ -90,7 +90,7 @@ async fn post_category_name_projects_across_detail_and_list_paths() {
 
     let post_id = post_service
         .create_post(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             admin.clone(),
             CreatePostInput {
                 command_id: uuid::Uuid::new_v4(),
@@ -114,7 +114,13 @@ async fn post_category_name_projects_across_detail_and_list_paths() {
         .expect("post should be created");
 
     let detail = post_service
-        .get_post_with_locale_fallback(tenant_id, admin.clone(), post_id, "fr", Some("de"))
+        .get_post_with_locale_fallback(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            admin.clone(),
+            post_id,
+            "fr",
+            Some("de"),
+        )
         .await
         .expect("detail should resolve Taxonomy category name through fallback");
     assert_eq!(detail.category_id, Some(category_id));
@@ -122,7 +128,7 @@ async fn post_category_name_projects_across_detail_and_list_paths() {
 
     let listed = post_service
         .list_posts_with_locale_fallback(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             admin,
             PostListQuery {
                 locale: Some("fr".to_string()),
@@ -142,7 +148,7 @@ async fn post_category_name_projects_across_detail_and_list_paths() {
 
     let public = post_service
         .list_public_visible_keyset(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             PublicPostsPageQuery {
                 locale: Some("fr".to_string()),
                 per_page: Some(10),
@@ -162,7 +168,7 @@ async fn post_category_name_projects_across_detail_and_list_paths() {
 
     let latest = post_service
         .public_editorial_feed(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             "fr",
             Some("de"),
             None,
@@ -188,7 +194,7 @@ async fn post_category_name_projects_across_detail_and_list_paths() {
     ] {
         let feed = post_service
             .public_editorial_feed(
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).unwrap(),
                 "fr",
                 Some("de"),
                 None,

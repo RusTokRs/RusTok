@@ -449,7 +449,13 @@ pub(crate) async fn resolve_forum_mentions_with_reader(
     }
     let profiles_by_handle = profiles
         .ok_or_else(mention_reader_unavailable)?
-        .find_mention_targets(tenant_id, &handles, requested_locale, tenant_default_locale)
+        .find_mention_targets(
+            rustok_api::StorageScope::try_from(tenant_id)
+                .map_err(|_| ForumError::mention_target_unavailable())?,
+            &handles,
+            requested_locale,
+            tenant_default_locale,
+        )
         .await
         .map_err(map_profile_mention_error)?;
 
@@ -719,7 +725,7 @@ pub(crate) fn validate_resolved_profile(
     requested_handle: &str,
     profile: &ProfileMentionTarget,
 ) -> ForumResult<()> {
-    if profile.tenant_id != tenant_id
+    if !profile.scope.matches(tenant_id)
         || profile.handle != requested_handle
         || profile.user_id.is_nil()
     {

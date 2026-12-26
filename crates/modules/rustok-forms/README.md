@@ -7,6 +7,11 @@ email notification after the submission is saved.
 
 For the formal public contract and architectural boundaries, see [CRATE_API.md](CRATE_API.md).
 
+The host binds [submission storage](../../libs/rustok-api/docs/README.md#bound-tables)
+for each request. Forms receives the same service inputs on a single site
+and on a shared deployment. REST routes, GraphQL fields and the existing
+database layout remain unchanged.
+
 ## What it does
 
 - **Intake** — `POST /api/forms/{form_id}/submit` (JSON, one flat object of
@@ -19,7 +24,7 @@ For the formal public contract and architectural boundaries, see [CRATE_API.md](
 - **Abuse controls** — honeypot field `website` (any non-empty value is stored
   as `spam` and answers exactly like success), per-identity rate limit
   (`FORM_SUBMIT_RATE_LIMIT = 5` per `FORM_SUBMIT_RATE_WINDOW_MINUTES = 10`
-  minutes, keyed by `(tenant, form_id, ip_hash)`, answer `429
+  minutes, keyed by `(form_id, ip_hash) within the active project`, answer `429
   FORM_SUBMIT_RATE_LIMITED`) and payload bounds (`MAX_FORM_PAYLOAD_BYTES =
   16384`, `MAX_FORM_PAYLOAD_FIELDS = 50`, `MAX_FORM_FIELD_NAME_BYTES = 64`,
   `MAX_FORM_FIELD_VALUE_BYTES = 4096`).
@@ -34,7 +39,7 @@ For the formal public contract and architectural boundaries, see [CRATE_API.md](
   submission is committed. Requires a host-supplied `Arc<dyn EmailDeliveryPort>`
   and `FORMS_NOTIFY_TO`; setting a recipient alone does not install or enable
   SMTP. The template is selected by `FORMS_NOTIFY_TEMPLATE` (default
-  `form_submission`). Forms supplies the persisted tenant and submission ID,
+  `form_submission`). The platform supplies the storage binding. Forms supplies the submission ID,
   a three-second port deadline, and a stable write key. Forms does not retry.
 - **Triage inbox** — admin routes and GraphQL for the module state machine:
   `new -> read|handled|spam`, `read -> handled|spam`, `spam|handled -> read`.

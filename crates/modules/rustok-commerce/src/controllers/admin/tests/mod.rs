@@ -134,35 +134,18 @@ pub(crate) fn test_app_context(
 }
 
 pub(crate) async fn seed_tenant_context(db: &sea_orm::DatabaseConnection, tenant_id: Uuid) {
-    db.execute_raw(sea_orm::Statement::from_sql_and_values(
-            sea_orm::DatabaseBackend::Sqlite,
-            "INSERT INTO tenants (id, name, slug, domain, settings, default_locale, is_active, created_at, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
-            vec![
-                tenant_id.into(),
-                "Admin Test Tenant".into(),
-                format!("admin-test-{tenant_id}").into(),
-                sea_orm::Value::String(None),
-                json!({}).to_string().into(),
-                "en".into(),
-                true.into(),
-            ],
-        ))
-        .await
-        .expect("tenant should be inserted");
+    rustok_test_host::insert_project(
+        db,
+        tenant_id,
+        "Admin Test Tenant",
+        &format!("admin-test-{tenant_id}"),
+        "en",
+        None,
+    )
+    .await
+    .expect("tenant should be inserted");
 
-    db.execute_raw(sea_orm::Statement::from_sql_and_values(
-            sea_orm::DatabaseBackend::Sqlite,
-            "INSERT INTO tenant_modules (id, tenant_id, module_slug, enabled, settings, created_at, updated_at)
-             VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
-            vec![
-                Uuid::new_v4().into(),
-                tenant_id.into(),
-                "commerce".into(),
-                true.into(),
-                json!({}).to_string().into(),
-            ],
-        ))
+    rustok_test_host::enable_module(db, tenant_id, "commerce", serde_json::json!({}))
         .await
         .expect("commerce module should be enabled for tenant");
 }

@@ -64,6 +64,7 @@ impl BlogReactionSubjectProvider {
 
     async fn authorize_post(
         &self,
+        storage: rustok_api::StorageScope,
         context: &PortContext,
         request: &ReactionSubjectRequest,
     ) -> ReactionProviderResult<ReactionSubjectAuthorization> {
@@ -72,7 +73,7 @@ impl BlogReactionSubjectProvider {
             return Err(ReactionProviderError::CapabilityUnavailable { retryable: false });
         };
         let Some(snapshot) = settings_reader
-            .settings(subject.tenant_id(), "blog")
+            .settings(storage.for_adapter(), "blog")
             .await
             .map_err(|_| ReactionProviderError::CapabilityUnavailable { retryable: true })?
         else {
@@ -87,10 +88,13 @@ impl BlogReactionSubjectProvider {
             return Ok(ReactionSubjectAuthorization::Unavailable);
         }
 
-        let Some(snapshot) =
-            load_post_subject_snapshot(&self.db, subject.tenant_id(), subject.subject_id())
-                .await
-                .map_err(owner_read_error)?
+        let Some(snapshot) = load_post_subject_snapshot(
+            &self.db,
+            storage,
+            subject.subject_id(),
+        )
+        .await
+        .map_err(owner_read_error)?
         else {
             return Ok(ReactionSubjectAuthorization::Unavailable);
         };
@@ -143,16 +147,16 @@ impl ReactionSubjectProvider for BlogReactionSubjectProvider {
         request
             .validate()
             .map_err(|_| ReactionProviderError::InvalidRequest)?;
-        let tenant_id = uuid::Uuid::parse_str(&context.tenant_id)
+        let storage = rustok_api::StorageScope::from_port(&context)
             .map_err(|_| ReactionProviderError::InvalidRequest)?;
-        if tenant_id != request.subject.tenant_id()
+        if !storage.matches(request.subject.tenant_id())
             || request.subject.source().as_str() != BLOG_REACTION_SOURCE
         {
             return Err(ReactionProviderError::InvalidRequest);
         }
 
         match request.subject.kind().as_str() {
-            BLOG_POST_REACTION_KIND => self.authorize_post(&context, &request).await,
+            BLOG_POST_REACTION_KIND => self.authorize_post(storage, &context, &request).await,
             _ => Err(ReactionProviderError::InvalidRequest),
         }
     }
@@ -226,60 +230,49 @@ mod tests {
         use crate::entities::{blog_post, blog_post_channel_visibility};
         use rustok_api::PortActor;
         use rustok_reactions_ports::{ReactionSubjectAccess, ReactionSubjectRef};
-        use sea_orm::{
-            ActiveModelTrait, ActiveValue::Set, ConnectionTrait, Database, DatabaseBackend, Schema,
-        };
+        use sea_orm::{ActiveModelTrait, ActiveValue::Set, TransactionTrait};
         use uuid::Uuid;
-        let db = Database::connect("sqlite::memory:").await.unwrap();
-        let schema = Schema::new(DatabaseBackend::Sqlite);
-        db.execute_raw(
-            DatabaseBackend::Sqlite.build(&schema.create_table_from_entity(blog_post::Entity)),
-        )
-        .await
-        .unwrap();
-        db.execute_raw(
-            DatabaseBackend::Sqlite
-                .build(&schema.create_table_from_entity(blog_post_channel_visibility::Entity)),
-        )
-        .await
-        .unwrap();
+        let (db, _) = crate::tests::hardening::setup_hardening_schema().await;
         let tenant = Uuid::new_v4();
         let post_id = Uuid::new_v4();
         let now: chrono::DateTime<chrono::FixedOffset> = chrono::Utc::now().into();
-        let post = blog_post::ActiveModel {
-            id: Set(post_id),
-            tenant_id: Set(tenant),
-            author_id: Set(Uuid::new_v4()),
-            category_id: Set(None),
-            status: Set("published".into()),
-            slug: Set("post".into()),
-            metadata: Set(serde_json::json!({})),
-            featured_image_url: Set(None),
-            published_at: Set(Some(now)),
-            created_at: Set(now),
-            updated_at: Set(now),
-            archived_at: Set(None),
-            scheduled_at: Set(None),
-            is_pinned: Set(false),
-            pinned_at: Set(None),
-            comment_count: Set(0),
-            comment_projection_revision: Set(0),
-            version: Set(3),
-        }
-        .insert(&db)
-        .await
-        .unwrap();
-        blog_post_channel_visibility::ActiveModel {
-            id: Set(Uuid::new_v4()),
-            post_id: Set(post_id),
-            tenant_id: Set(tenant),
-            channel_slug: Set("editorial".into()),
-            created_at: Set(now),
-        }
-        .insert(&db)
-        .await
-        .unwrap();
+        let post = blog_post::Model {
+            id: post_id,
+            author_id: Uuid::new_v4(),
+            category_id: None,
+            status: "published".into(),
+            slug: "post".into(),
+            metadata: serde_json::json!({}),
+            featured_image_url: None,
+            published_at: Some(now),
+            created_at: now,
+            updated_at: now,
+            archived_at: None,
+            scheduled_at: None,
+            is_pinned: false,
+            pinned_at: None,
+            comment_count: 0,
+            comment_projection_revision: 0,
+            version: 3,
+        };
+        let visibility = blog_post_channel_visibility::Model {
+            id: Uuid::new_v4(),
+            post_id,
+            channel_slug: "editorial".into(),
+            created_at: now,
+        };
 
+        let tx = db.begin().await.unwrap();
+        let binding = rustok_api::StorageScope::try_from(tenant).unwrap();
+        binding
+            .insert_on::<blog_post::Entity>(&tx, [post.clone()])
+            .await
+            .unwrap();
+        binding
+            .insert_on::<blog_post_channel_visibility::Entity>(&tx, [visibility])
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
         let settings = SharedStaticModuleSettingsReader(Arc::new(Settings {
             enabled: Some(true),
             use_reactions: true,

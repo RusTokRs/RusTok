@@ -4,6 +4,7 @@
 
 use async_trait::async_trait;
 use rustok_api::PortError;
+use rustok_api::StorageScope;
 use rustok_taxonomy_ports::TaxonomyAttachedTagNamesReadPort;
 use sea_orm::DatabaseTransaction;
 use std::sync::Arc;
@@ -17,7 +18,7 @@ pub trait ProfileTagWritePort: Send + Sync {
     async fn ensure_profile_tags_in_tx(
         &self,
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        scope: StorageScope,
         locale: &str,
         labels: &[String],
     ) -> Result<Vec<Uuid>, PortError>;

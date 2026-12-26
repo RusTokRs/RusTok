@@ -1,6 +1,6 @@
 use std::{collections::HashSet, sync::Mutex};
 
-use sea_orm::{ConnectionTrait, Database, DatabaseConnection, Statement};
+use sea_orm::{Database, DatabaseConnection};
 use sea_orm_migration::SchemaManager;
 
 use super::*;
@@ -82,7 +82,7 @@ async fn fixture() -> (DatabaseConnection, ActivityRegistry, AuthContext, Log) {
         migration.up(&SchemaManager::new(&db)).await.unwrap();
     }
     let auth = AuthContext {
-        tenant_id: Uuid::new_v4(),
+        tenant_id: rustok_test_host::setup_module_settings(&db).await.unwrap(),
         user_id: Uuid::new_v4(),
         session_id: Uuid::new_v4(),
         grant_type: "direct".into(),
@@ -90,18 +90,11 @@ async fn fixture() -> (DatabaseConnection, ActivityRegistry, AuthContext, Log) {
         permissions: vec![Permission::WORKFLOWS_EXECUTE],
         scopes: Vec::new(),
     };
-    db.execute_unprepared(
-        "CREATE TABLE tenant_modules (allowed BOOLEAN NOT NULL DEFAULT TRUE, tenant_id text, module_slug text, enabled integer)",
-    )
-    .await
-    .unwrap();
-    db.execute_raw(Statement::from_sql_and_values(
-        db.get_database_backend(),
-        "INSERT INTO tenant_modules (tenant_id, module_slug, enabled) VALUES (?1, 'workflow', 1), (?1, 'order', 1)",
-        [auth.tenant_id.to_string().into()],
-    ))
-    .await
-    .unwrap();
+    for slug in ["workflow", "order"] {
+        rustok_test_host::enable_module(&db, auth.tenant_id, slug, json!({}))
+            .await
+            .unwrap();
+    }
     let log = Log::default();
     let mut registry = ActivityRegistry::default();
     registry.register(Record::<false>(log.clone())).unwrap();
@@ -293,7 +286,7 @@ async fn provider_withdrawal_disallows_forward_and_reverse_effects_on_resume() {
         .unwrap()
         .unwrap();
     let step_id = serde_json::from_value(wait["step_id"].clone()).unwrap();
-    db.execute_unprepared("UPDATE tenant_modules SET enabled = 0 WHERE module_slug = 'order'")
+    rustok_test_host::set_module_enabled(&db, auth.tenant_id, "order", false)
         .await
         .unwrap();
     assert!(
@@ -322,7 +315,7 @@ async fn native_signal_does_not_advance_while_workflow_is_disabled() {
         .unwrap()
         .unwrap();
     let step_id = serde_json::from_value(wait["step_id"].clone()).unwrap();
-    db.execute_unprepared("UPDATE tenant_modules SET enabled=0 WHERE module_slug='workflow'")
+    rustok_test_host::set_module_enabled(&db, auth.tenant_id, "workflow", false)
         .await
         .unwrap();
     assert!(
@@ -340,7 +333,7 @@ async fn native_signal_does_not_advance_while_workflow_is_disabled() {
         wait
     );
     assert_eq!(log.0.lock().unwrap().len(), 1);
-    db.execute_unprepared("UPDATE tenant_modules SET enabled=1 WHERE module_slug='workflow'")
+    rustok_test_host::set_module_enabled(&db, auth.tenant_id, "workflow", true)
         .await
         .unwrap();
     let restarted = WorkflowEngine::new(db.clone()).with_activities(registry);

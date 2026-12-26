@@ -33,6 +33,7 @@ utoipa = { workspace = true, features = ["uuid", "chrono"], optional = true }
 uuid = { workspace = true, optional = true }
 
 [dev-dependencies]
+rustok-test-host = { workspace = true, features = ["server"] }
 rustok-channel.workspace = true
 rustok-test-utils.workspace = true
 tokio.workspace = true

@@ -10,6 +10,13 @@ The default `server` feature includes the runtime and historical schema.
 The global migrator selects only `migrations` without default features.
 The same owner, DDL, journal entries and dependencies are used in both modes.
 
+## Native storage
+
+Bind the admitted operation once with `service.bind(scope)`. The resulting
+`ProfileStore` accepts user IDs, handles and locale preferences. See the
+[storage binding and compatibility contract](docs/README.md#storage-binding)
+before upgrading native consumers.
+
 ## Responsibilities
 
 - Provide a single profile boundary for any authenticated platform user.
@@ -25,7 +32,7 @@ The same owner, DDL, journal entries and dependencies are used in both modes.
 - Use the Media-owned `MediaPublicImageProvider` for embedded or extracted public image presentation.
 - Provide explicit backfill helpers for provisioning missing profiles from existing user/customer data.
 - Expose `ProfileMutationService` as the preferred production mutation boundary; its constructor requires a database connection and transactional event bus, and every mutation delegates to an owner-write/outbox transaction.
-- Keep the older mutation methods on `ProfileService` only as deprecated compatibility shims. New callers must use the corresponding event-aware `ProfileMutationService` methods; repository production call sites are rejected by the Forum Search mutation boundary verifier.
+- Keep the older mutation methods on `ProfileStore` only as deprecated compatibility shims. New callers must use the corresponding event-aware `ProfileMutationService` methods; repository production call sites are rejected by the Forum Search mutation boundary verifier.
 - Expose `redact_profile_for_account_deactivation_in_tx` for host-owned account deletion orchestration. It hides tenant-scoped public presentation inside the caller transaction before durable `UserDeleted` publication; a missing profile is already a valid redacted state.
 - Expose a request-scoped GraphQL `ProfileSummaryLoader` for host applications that need DataLoader-based batching and caching.
 - Expose module-owned GraphQL transport for self-service and public profile lookups, including targeted profile update mutations.
@@ -56,7 +63,7 @@ The same owner, DDL, journal entries and dependencies are used in both modes.
 ## Entry points
 
 - `ProfilesModule`
-- `ProfileService` for reads, normalization, planning, and deprecated mutation compatibility only
+- `ProfileService` for normalization and binding. Use `ProfileStore` for bound reads, planning and deprecated mutations
 - `ProfileMutationService` for production profile writes
 - `redact_profile_for_account_deactivation_in_tx` for caller-owned account deactivation transactions
 - `ProfilesReader`

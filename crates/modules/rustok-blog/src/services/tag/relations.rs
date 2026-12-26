@@ -16,13 +16,13 @@ use sea_orm::{ConnectionTrait, DatabaseBackend, Statement};
 /// Replacing relations and recounting usage take place under the same lock.
 pub async fn lock_tag_attachments_writer_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: rustok_api::StorageScope,
 ) -> BlogResult<()> {
     if txn.get_database_backend() == DatabaseBackend::Postgres {
         txn.execute_raw(Statement::from_sql_and_values(
             DatabaseBackend::Postgres,
             "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
-            [format!("blog-tag-attachments:{tenant_id}").into()],
+            [format!("blog-tag-attachments:{}", storage.for_adapter()).into()],
         ))
         .await?;
     }
@@ -32,7 +32,7 @@ pub async fn lock_tag_attachments_writer_in_tx(
 
 pub(super) async fn bump_posts_for_tag_relation_removal_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: rustok_api::StorageScope,
     tag_id: Uuid,
 ) -> BlogResult<()> {
     use sea_orm::{ExprTrait, QueryTrait};
@@ -40,7 +40,7 @@ pub(super) async fn bump_posts_for_tag_relation_removal_in_tx(
     let valid_post_ids = blog_post::Entity::find()
         .select_only()
         .column(blog_post::Column::Id)
-        .filter(blog_post::Column::TenantId.eq(tenant_id))
+        .filter(storage.predicate::<blog_post::Entity>())
         .filter(blog_post::Column::Version.gt(0))
         .filter(blog_post::Column::Version.ne(i32::MAX))
         .into_query();
@@ -48,18 +48,18 @@ pub(super) async fn bump_posts_for_tag_relation_removal_in_tx(
     let relation_filter = blog_post_tag::Entity::find()
         .select_only()
         .column(blog_post_tag::Column::PostId)
-        .filter(blog_post_tag::Column::TenantId.eq(tenant_id))
+        .filter(storage.predicate::<blog_post_tag::Entity>())
         .filter(blog_post_tag::Column::TagId.eq(tag_id))
         .into_query();
 
-    let relation_count = blog_post_tag::Entity::find()
-        .filter(blog_post_tag::Column::TenantId.eq(tenant_id))
+    let relation_count = storage
+        .rows::<blog_post_tag::Entity>()
         .filter(blog_post_tag::Column::TagId.eq(tag_id))
         .count(txn)
         .await?;
 
-    let valid_relation_count = blog_post_tag::Entity::find()
-        .filter(blog_post_tag::Column::TenantId.eq(tenant_id))
+    let valid_relation_count = storage
+        .rows::<blog_post_tag::Entity>()
         .filter(blog_post_tag::Column::TagId.eq(tag_id))
         .filter(blog_post_tag::Column::PostId.in_subquery(valid_post_ids))
         .count(txn)
@@ -67,7 +67,7 @@ pub(super) async fn bump_posts_for_tag_relation_removal_in_tx(
 
     if relation_count != valid_relation_count {
         tracing::warn!(
-            tenant_id = %tenant_id,
+            storage = ?storage,
             tag_id = %tag_id,
             relation_count,
             valid_relation_count,
@@ -82,7 +82,7 @@ pub(super) async fn bump_posts_for_tag_relation_removal_in_tx(
             Expr::col(blog_post::Column::Version).add(1),
         )
         .col_expr(blog_post::Column::UpdatedAt, Expr::value(now))
-        .filter(blog_post::Column::TenantId.eq(tenant_id))
+        .filter(storage.predicate::<blog_post::Entity>())
         .filter(blog_post::Column::Id.in_subquery(relation_filter))
         .filter(blog_post::Column::Version.gt(0))
         .filter(blog_post::Column::Version.ne(i32::MAX))
@@ -101,13 +101,13 @@ pub(super) async fn bump_posts_for_tag_relation_removal_in_tx(
 
 pub(crate) async fn list_tag_post_ids(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: rustok_api::StorageScope,
     tag_id: Uuid,
     after: Option<Uuid>,
     limit: u64,
 ) -> Result<Vec<Uuid>, sea_orm::DbErr> {
-    let mut query = blog_post_tag::Entity::find()
-        .filter(blog_post_tag::Column::TenantId.eq(tenant_id))
+    let mut query = storage
+        .rows::<blog_post_tag::Entity>()
         .filter(blog_post_tag::Column::TagId.eq(tag_id));
     if let Some(after) = after {
         query = query.filter(blog_post_tag::Column::PostId.gt(after));
@@ -126,19 +126,19 @@ pub(crate) async fn list_tag_post_ids(
 pub(crate) async fn publish_tag_post_refreshes_in_tx(
     events: &TransactionalEventBus,
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: rustok_api::StorageScope,
     tag_id: Uuid,
     actor_id: Option<Uuid>,
 ) -> BlogResult<()> {
     const BATCH_SIZE: u64 = 100;
     let mut after = None;
     loop {
-        let post_ids = list_tag_post_ids(txn, tenant_id, tag_id, after, BATCH_SIZE).await?;
+        let post_ids = list_tag_post_ids(txn, storage, tag_id, after, BATCH_SIZE).await?;
         for &post_id in &post_ids {
             events
-                .publish_in_tx(
+                .publish_bound_in_tx(
                     txn,
-                    tenant_id,
+                    storage,
                     actor_id,
                     DomainEvent::ReindexRequested {
                         target_type: crate::services::search_projection::BLOG_SOURCE_MODULE
@@ -158,7 +158,7 @@ pub(crate) async fn publish_tag_post_refreshes_in_tx(
 pub(crate) async fn sync_post_tags_in_tx(
     port: &dyn BlogTaxonomyPort,
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: rustok_api::StorageScope,
     post_id: Uuid,
     tag_names: &[String],
     locale: &str,
@@ -171,27 +171,27 @@ pub(crate) async fn sync_post_tags_in_tx(
     }
 
     if normalized_names.is_empty() {
-        return remove_post_tag_links_with_port_in_tx(Some(port), txn, tenant_id, post_id).await;
+        return remove_post_tag_links_with_port_in_tx(Some(port), txn, storage, post_id).await;
     }
 
     let term_ids = port
         .ensure_module_tags_in_tx(
             txn,
-            tenant_id,
+            storage,
             &normalized_locale,
             &normalized_names,
             allow_create,
         )
         .await?;
 
-    validate_post_tag_terms_in_tx(port, txn, tenant_id, &term_ids, &normalized_locale).await?;
-    replace_post_tag_links_with_port_in_tx(Some(port), txn, tenant_id, post_id, &term_ids).await
+    validate_post_tag_terms_in_tx(port, txn, storage, &term_ids, &normalized_locale).await?;
+    replace_post_tag_links_with_port_in_tx(Some(port), txn, storage, post_id, &term_ids).await
 }
 
 async fn validate_post_tag_terms_in_tx(
     port: &dyn BlogTaxonomyPort,
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: rustok_api::StorageScope,
     tag_ids: &[Uuid],
     locale: &str,
 ) -> BlogResult<()> {
@@ -202,7 +202,7 @@ async fn validate_post_tag_terms_in_tx(
     let terms = port
         .load_tags_by_ids(
             txn.into(),
-            tenant_id,
+            storage,
             tag_ids,
             locale,
             Some(PLATFORM_FALLBACK_LOCALE),
@@ -235,7 +235,7 @@ fn checked_tag_usage_count(count: u64) -> BlogResult<i32> {
 pub(super) async fn refresh_tag_usage_in_tx(
     port: Option<&dyn BlogTaxonomyPort>,
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: rustok_api::StorageScope,
     tag_ids: &[Uuid],
 ) -> BlogResult<()> {
     if tag_ids.is_empty() {
@@ -248,7 +248,7 @@ pub(super) async fn refresh_tag_usage_in_tx(
     let terms = if let Some(port) = port {
         port.load_tags_by_ids(
             txn.into(),
-            tenant_id,
+            storage,
             &unique_ids,
             PLATFORM_FALLBACK_LOCALE,
             None,
@@ -276,8 +276,8 @@ pub(super) async fn refresh_tag_usage_in_tx(
             )));
         }
 
-        let use_count = blog_post_tag::Entity::find()
-            .filter(blog_post_tag::Column::TenantId.eq(tenant_id))
+        let use_count = storage
+            .rows::<blog_post_tag::Entity>()
             .filter(blog_post_tag::Column::TagId.eq(tag_id))
             .count(txn)
             .await?;
@@ -286,7 +286,7 @@ pub(super) async fn refresh_tag_usage_in_tx(
         let is_global = term.map(|t| t.scope_type == "global").unwrap_or(false);
         if use_count == 0 && is_global {
             blog_tag_usage::Entity::delete_many()
-                .filter(blog_tag_usage::Column::TenantId.eq(tenant_id))
+                .filter(storage.predicate::<blog_tag_usage::Entity>())
                 .filter(blog_tag_usage::Column::TagId.eq(tag_id))
                 .exec(txn)
                 .await?;
@@ -297,29 +297,24 @@ pub(super) async fn refresh_tag_usage_in_tx(
             .map(|t| t.canonical_key.clone())
             .unwrap_or_else(|| tag_id.to_string());
 
-        blog_tag_usage::Entity::insert(blog_tag_usage::ActiveModel {
-            tenant_id: Set(tenant_id),
-            tag_id: Set(tag_id),
-            canonical_key: Set(canonical_key),
-            use_count: Set(use_count),
-            created_at: Set(term
-                .map(|snapshot| snapshot.created_at.fixed_offset())
-                .unwrap_or_else(|| Utc::now().fixed_offset())),
-        })
-        .on_conflict(
-            OnConflict::columns([
-                blog_tag_usage::Column::TenantId,
-                blog_tag_usage::Column::TagId,
-            ])
-            .update_columns([
-                blog_tag_usage::Column::UseCount,
-                blog_tag_usage::Column::CanonicalKey,
-            ])
-            .to_owned(),
-        )
-        .exec(txn)
-        .await
-        .map_err(BlogError::from)?;
+        storage
+            .upsert_on::<blog_tag_usage::Entity>(
+                txn,
+                blog_tag_usage::Model {
+                    tag_id,
+                    canonical_key,
+                    use_count,
+                    created_at: term
+                        .map(|snapshot| snapshot.created_at.fixed_offset())
+                        .unwrap_or_else(|| Utc::now().fixed_offset()),
+                },
+                &[
+                    blog_tag_usage::Column::UseCount,
+                    blog_tag_usage::Column::CanonicalKey,
+                ],
+            )
+            .await
+            .map_err(BlogError::from)?;
     }
     Ok(())
 }
@@ -328,19 +323,16 @@ pub(super) async fn refresh_tag_usage_in_tx(
 pub async fn replace_post_tag_links_with_port_in_tx(
     port: Option<&dyn BlogTaxonomyPort>,
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: rustok_api::StorageScope,
     post_id: Uuid,
     tag_ids: &[Uuid],
 ) -> BlogResult<()> {
-    if tenant_id.is_nil() {
-        return Err(BlogError::validation("Tenant ID must not be nil"));
-    }
     if post_id.is_nil() {
         return Err(BlogError::validation("Post ID must not be nil"));
     }
 
-    let previous_relations = blog_post_tag::Entity::find()
-        .filter(blog_post_tag::Column::TenantId.eq(tenant_id))
+    let previous_relations = storage
+        .rows::<blog_post_tag::Entity>()
         .filter(blog_post_tag::Column::PostId.eq(post_id))
         .all(txn)
         .await?;
@@ -350,7 +342,7 @@ pub async fn replace_post_tag_links_with_port_in_tx(
         .collect::<Vec<_>>();
 
     blog_post_tag::Entity::delete_many()
-        .filter(blog_post_tag::Column::TenantId.eq(tenant_id))
+        .filter(storage.predicate::<blog_post_tag::Entity>())
         .filter(blog_post_tag::Column::PostId.eq(post_id))
         .exec(txn)
         .await?;
@@ -359,29 +351,32 @@ pub async fn replace_post_tag_links_with_port_in_tx(
     unique_tag_ids.sort_unstable();
     unique_tag_ids.dedup();
     let now = Utc::now();
-    for tag_id in &unique_tag_ids {
-        blog_post_tag::ActiveModel {
-            post_id: Set(post_id),
-            tag_id: Set(*tag_id),
-            tenant_id: Set(tenant_id),
-            created_at: Set(now.into()),
-        }
-        .insert(txn)
+    storage
+        .insert_on::<blog_post_tag::Entity>(
+            txn,
+            unique_tag_ids
+                .iter()
+                .map(|&tag_id| blog_post_tag::Model {
+                    post_id,
+                    tag_id,
+                    created_at: now.into(),
+                })
+                .collect::<Vec<_>>(),
+        )
         .await?;
-    }
 
     let mut affected = previous_tag_ids;
     affected.extend(unique_tag_ids);
-    refresh_tag_usage_in_tx(port, txn, tenant_id, &affected).await
+    refresh_tag_usage_in_tx(port, txn, storage, &affected).await
 }
 
 pub async fn replace_post_tag_links_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: rustok_api::StorageScope,
     post_id: Uuid,
     tag_ids: &[Uuid],
 ) -> BlogResult<()> {
-    replace_post_tag_links_with_port_in_tx(None, txn, tenant_id, post_id, tag_ids).await
+    replace_post_tag_links_with_port_in_tx(None, txn, storage, post_id, tag_ids).await
 }
 
 /// Removes every tag link of a post inside the caller's transaction and
@@ -389,18 +384,15 @@ pub async fn replace_post_tag_links_in_tx(
 pub async fn remove_post_tag_links_with_port_in_tx(
     port: Option<&dyn BlogTaxonomyPort>,
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: rustok_api::StorageScope,
     post_id: Uuid,
 ) -> BlogResult<()> {
-    if tenant_id.is_nil() {
-        return Err(BlogError::validation("Tenant ID must not be nil"));
-    }
     if post_id.is_nil() {
         return Err(BlogError::validation("Post ID must not be nil"));
     }
 
-    let previous_relations = blog_post_tag::Entity::find()
-        .filter(blog_post_tag::Column::TenantId.eq(tenant_id))
+    let previous_relations = storage
+        .rows::<blog_post_tag::Entity>()
         .filter(blog_post_tag::Column::PostId.eq(post_id))
         .all(txn)
         .await?;
@@ -410,53 +402,48 @@ pub async fn remove_post_tag_links_with_port_in_tx(
         .collect::<Vec<_>>();
 
     blog_post_tag::Entity::delete_many()
-        .filter(blog_post_tag::Column::TenantId.eq(tenant_id))
+        .filter(storage.predicate::<blog_post_tag::Entity>())
         .filter(blog_post_tag::Column::PostId.eq(post_id))
         .exec(txn)
         .await?;
 
-    refresh_tag_usage_in_tx(port, txn, tenant_id, &previous_tag_ids).await
+    refresh_tag_usage_in_tx(port, txn, storage, &previous_tag_ids).await
 }
 
 pub async fn remove_post_tag_links_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: rustok_api::StorageScope,
     post_id: Uuid,
 ) -> BlogResult<()> {
-    remove_post_tag_links_with_port_in_tx(None, txn, tenant_id, post_id).await
+    remove_post_tag_links_with_port_in_tx(None, txn, storage, post_id).await
 }
 
 pub(crate) async fn initialize_tag_usage_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: rustok_api::StorageScope,
     tag_id: Uuid,
     canonical_key: &str,
 ) -> BlogResult<()> {
-    blog_tag_usage::Entity::insert(blog_tag_usage::ActiveModel {
-        tenant_id: Set(tenant_id),
-        tag_id: Set(tag_id),
-        canonical_key: Set(canonical_key.to_string()),
-        use_count: Set(0),
-        created_at: Set(Utc::now().fixed_offset()),
-    })
-    .on_conflict(
-        OnConflict::columns([
-            blog_tag_usage::Column::TenantId,
-            blog_tag_usage::Column::TagId,
-        ])
-        .do_nothing()
-        .to_owned(),
-    )
-    .exec(txn)
-    .await
-    .map_err(BlogError::from)?;
+    storage
+        .upsert_on::<blog_tag_usage::Entity>(
+            txn,
+            blog_tag_usage::Model {
+                tag_id,
+                canonical_key: canonical_key.to_string(),
+                use_count: 0,
+                created_at: Utc::now().fixed_offset(),
+            },
+            &[],
+        )
+        .await
+        .map_err(BlogError::from)?;
     Ok(())
 }
 
 pub(crate) async fn load_post_tags_map(
     port: &dyn BlogTaxonomyPort,
     db: &DatabaseConnection,
-    tenant_id: Uuid,
+    storage: rustok_api::StorageScope,
     post_ids: &[Uuid],
     locale: &str,
     fallback_locale: Option<&str>,
@@ -471,8 +458,8 @@ pub(crate) async fn load_post_tags_map(
         .map(|post_id| (post_id, Vec::new()))
         .collect::<HashMap<_, _>>();
 
-    let relations = blog_post_tag::Entity::find()
-        .filter(blog_post_tag::Column::TenantId.eq(tenant_id))
+    let relations = storage
+        .rows::<blog_post_tag::Entity>()
         .filter(blog_post_tag::Column::PostId.is_in(post_ids.to_vec()))
         .order_by_asc(blog_post_tag::Column::CreatedAt)
         .all(db)
@@ -484,7 +471,7 @@ pub(crate) async fn load_post_tags_map(
 
     let term_ids = relations.iter().map(|item| item.tag_id).collect::<Vec<_>>();
     let names = port
-        .load_tags_by_ids(db.into(), tenant_id, &term_ids, locale, fallback_locale)
+        .load_tags_by_ids(db.into(), storage, &term_ids, locale, fallback_locale)
         .await?;
 
     for relation in relations {
@@ -513,12 +500,12 @@ pub(crate) async fn load_post_tags_map(
 pub(crate) async fn resolve_tag_id_for_posts(
     port: &dyn BlogTaxonomyPort,
     db: &DatabaseConnection,
-    tenant_id: Uuid,
+    storage: rustok_api::StorageScope,
     tag: &str,
     locale: &str,
     fallback_locale: Option<&str>,
 ) -> BlogResult<Option<Uuid>> {
-    port.resolve_tag_id_for_module(db.into(), tenant_id, tag, locale, fallback_locale)
+    port.resolve_tag_id_for_module(db.into(), storage, tag, locale, fallback_locale)
         .await
 }
 

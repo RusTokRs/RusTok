@@ -9,7 +9,7 @@ use rustok_core::{Error, ModuleRuntimeExtensions, Result};
 
 pub(crate) fn register(extensions: &mut ModuleRuntimeExtensions) -> Result<()> {
     let binding = if remote_selected()? {
-        remote()?
+        remote(extensions)?
     } else {
         embedded()
     };
@@ -48,6 +48,33 @@ pub(super) fn allow_insecure_loopback() -> Result<bool> {
     }
 }
 
+// The Index and Admin registrations share one immutable connection-policy
+// snapshot for this extension generation. A CA replacement on disk becomes
+// effective only on a new composition, never halfway through registration.
+#[cfg(feature = "grpc-client")]
+#[derive(Clone)]
+pub(super) struct RemoteConnection {
+    pub(super) endpoint: String,
+    pub(super) tls: Option<__OWNER___ports::grpc::RecordClientTlsConfig>,
+    pub(super) allow_insecure_loopback: bool,
+}
+
+#[cfg(feature = "grpc-client")]
+pub(super) fn remote_connection(extensions: &mut ModuleRuntimeExtensions) -> Result<RemoteConnection> {
+    if let Some(existing) = extensions.get::<RemoteConnection>() {
+        return Ok(existing.clone());
+    }
+    let endpoint = setting("__ENV___INDEX_ENDPOINT")?;
+    let allow_insecure_loopback = allow_insecure_loopback()?;
+    let tls = std::env::var_os("__ENV___INDEX_CA_CERT_PATH").map(|path| {
+        __OWNER___ports::grpc::private_ca_tls_config(std::path::Path::new(&path))
+            .map_err(|error| Error::Validation(format!("__ENV___INDEX_CA_CERT_PATH: {}", error.message)))
+    }).transpose()?;
+    let selected = RemoteConnection { endpoint, tls, allow_insecure_loopback };
+    extensions.insert(selected.clone());
+    Ok(selected)
+}
+
 fn embedded() -> LocalizedIndexBinding {
     LocalizedIndexBinding::Embedded {
         build: |db| Arc::new(reader::RecordIndexReader::new(db)),
@@ -56,19 +83,18 @@ fn embedded() -> LocalizedIndexBinding {
 }
 
 #[cfg(feature = "grpc-client")]
-fn remote() -> Result<LocalizedIndexBinding> {
+fn remote(extensions: &mut ModuleRuntimeExtensions) -> Result<LocalizedIndexBinding> {
     use __OWNER___ports::grpc::GrpcRecords;
 
     let actor = setting("__ENV___GRPC_ACTOR")?
         .parse()
         .map_err(|_| Error::Validation("Invalid __ENV___GRPC_ACTOR".into()))?;
-    let endpoint = setting("__ENV___INDEX_ENDPOINT")?;
     let token = setting("__ENV___INDEX_TOKEN")?;
-    let allow_insecure = allow_insecure_loopback()?;
+    let connection = remote_connection(extensions)?;
     tokio::runtime::Handle::try_current().map_err(|_| {
         Error::Validation("The gRPC Index provider requires a Tokio runtime".into())
     })?;
-    let reader = GrpcRecords::connect_lazy(endpoint, &token, actor, None, allow_insecure)
+    let reader = GrpcRecords::connect_lazy(connection.endpoint, &token, actor, connection.tls, connection.allow_insecure_loopback)
         .map_err(|error| Error::Validation(error.message))?;
     Ok(LocalizedIndexBinding::Remote {
         reader: Arc::new(reader),
@@ -79,7 +105,7 @@ fn remote() -> Result<LocalizedIndexBinding> {
 }
 
 #[cfg(not(feature = "grpc-client"))]
-fn remote() -> Result<LocalizedIndexBinding> {
+fn remote(_: &mut ModuleRuntimeExtensions) -> Result<LocalizedIndexBinding> {
     Err(Error::Validation(
         "__ENV___INDEX_PROVIDER=grpc requires the grpc-client feature".into(),
     ))

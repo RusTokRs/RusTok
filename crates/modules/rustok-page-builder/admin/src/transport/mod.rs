@@ -1,5 +1,5 @@
 use crate::{ConsumerPropertyEditorRuntime, PageBuilderAdminProviderStatus};
-use rustok_page_builder::dto::{PageBuilderCapabilityRequest, PageBuilderCapabilityResponse};
+use rustok_page_builder_ports::dto::{PageBuilderCapabilityRequest, PageBuilderCapabilityResponse};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;

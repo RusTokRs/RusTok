@@ -4,12 +4,14 @@ use rustok_api::{
     has_effective_permission, tenant_module_settings,
 };
 use rustok_page_builder::{
-    dto::{BuilderCapabilityKind, PAGE_BUILDER_FEATURE_DISABLED_ERROR_CODE, PageBuilderErrorKind},
     health::ProviderHealthSnapshot,
     rollout::{
         BuilderCapabilityFlags, BuilderRolloutError, effective_provider_runtime_flags,
         ensure_capability,
     },
+};
+use rustok_page_builder_ports::dto::{
+    BuilderCapabilityKind, PAGE_BUILDER_FEATURE_DISABLED_ERROR_CODE, PageBuilderErrorKind,
 };
 use sea_orm::DatabaseConnection;
 

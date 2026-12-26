@@ -1,56 +1,8 @@
-use async_graphql::{Context, Result};
-use rustok_api::{Action, AuthContext, RequestContext, Resource, TenantContext};
+use async_graphql::Context;
+use rustok_api::{Action, AuthContext, RequestContext, Resource};
 use rustok_core::SecurityContext;
-use uuid::Uuid;
 
 use crate::services::{can_read_non_public_posts, is_post_visible_for_channel};
-
-pub(super) fn query_tenant_id(
-    ctx: &Context<'_>,
-    tenant: &TenantContext,
-    requested: Option<Uuid>,
-) -> Result<Uuid> {
-    if tenant.id.is_nil() {
-        return Err(
-            <async_graphql::FieldError as rustok_api::graphql::GraphQLError>::bad_user_input(
-                "Tenant ID must not be nil",
-            ),
-        );
-    }
-    if let Some(requested) = requested {
-        if requested.is_nil() {
-            return Err(
-                <async_graphql::FieldError as rustok_api::graphql::GraphQLError>::bad_user_input(
-                    "Requested tenant ID must not be nil",
-                ),
-            );
-        }
-        if requested != tenant.id {
-            return Err(
-                <async_graphql::FieldError as rustok_api::graphql::GraphQLError>::permission_denied(
-                    "Blog queries must use the current tenant",
-                ),
-            );
-        }
-    }
-    if let Some(auth) = ctx.data_opt::<AuthContext>() {
-        if auth.tenant_id.is_nil() {
-            return Err(
-                <async_graphql::FieldError as rustok_api::graphql::GraphQLError>::bad_user_input(
-                    "Authenticated tenant ID must not be nil",
-                ),
-            );
-        }
-        if auth.tenant_id != tenant.id {
-            return Err(
-                <async_graphql::FieldError as rustok_api::graphql::GraphQLError>::permission_denied(
-                    "Authenticated actor is not bound to the current tenant",
-                ),
-            );
-        }
-    }
-    Ok(tenant.id)
-}
 
 pub(super) fn request_security_context(ctx: &Context<'_>) -> SecurityContext {
     ctx.data_opt::<AuthContext>()

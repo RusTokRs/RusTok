@@ -144,6 +144,25 @@ pub struct CommandWorkspace {
     pub default_locale: String,
 }
 
+impl CommandWorkspace {
+    /// Project the resolved workspace into the existing flat CLI report format.
+    /// Command payloads cannot override the host's identity fields.
+    pub fn report(&self, mut payload: serde_json::Value) -> CliCoreResult<serde_json::Value> {
+        let fields = payload
+            .as_object_mut()
+            .ok_or_else(|| CliCoreError::CommandFailed {
+                message: "A workspace report must be a JSON object".into(),
+            })?;
+        fields.insert("tenant_id".into(), self.id.to_string().into());
+        fields.insert("tenant_slug".into(), self.slug.clone().into());
+        fields.insert(
+            "tenant_default_locale".into(),
+            self.default_locale.clone().into(),
+        );
+        Ok(payload)
+    }
+}
+
 #[async_trait::async_trait]
 pub trait CommandProvider: Send + Sync {
     fn commands(&self) -> Vec<CommandDescriptor>;

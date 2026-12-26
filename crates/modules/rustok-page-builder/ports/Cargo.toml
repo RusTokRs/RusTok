@@ -1,0 +1,24 @@
+[package]
+name = "rustok-page-builder-ports"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Transport-neutral Page Builder capability and reviewed runtime contracts"
+readme = "README.md"
+
+[dependencies]
+async-trait.workspace = true
+fly = { path = "../../../ui/fly", default-features = false }
+rustok-api.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tokio.workspace = true
+
+[lints]
+workspace = true

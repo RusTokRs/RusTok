@@ -96,7 +96,7 @@ impl TaxonomyModuleTermTranslationOwner for BlogTranslationOwner {
             .record_applied_in_tx(
                 &self.events,
                 transaction,
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id)?,
                 term_id,
                 &SecurityContext::try_from_port_context(context)?,
             )
@@ -137,8 +137,9 @@ impl BlogTaxonomyPort for BlogTaxonomyAdapter {
     async fn lock_category_hierarchy_writer_in_tx(
         &self,
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
     ) -> BlogResult<()> {
+        let tenant_id = storage.for_adapter();
         rustok_taxonomy::lock_category_hierarchy_writer_in_tx(txn, tenant_id)
             .await
             .map_err(blog_error)
@@ -147,11 +148,12 @@ impl BlogTaxonomyPort for BlogTaxonomyAdapter {
     async fn load_scoped_categories(
         &self,
         conn: BlogTaxonomyConnection<'_>,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         category_ids: Option<&[Uuid]>,
         locale: &str,
         fallback_locale: Option<&str>,
     ) -> BlogResult<Vec<BlogTaxonomyCategorySnapshot>> {
+        let tenant_id = storage.for_adapter();
         match conn {
             BlogTaxonomyConnection::Connection(conn) => {
                 load_categories(conn, tenant_id, category_ids, locale, fallback_locale).await
@@ -165,10 +167,11 @@ impl BlogTaxonomyPort for BlogTaxonomyAdapter {
     async fn load_category_locale_copy_in_tx(
         &self,
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         category_id: Uuid,
         locale: &str,
     ) -> BlogResult<Option<BlogTaxonomyCategoryLocaleCopy>> {
+        let tenant_id = storage.for_adapter();
         let copy = rustok_taxonomy::load_module_category_locale_copy_in_tx(
             txn,
             tenant_id,
@@ -188,9 +191,10 @@ impl BlogTaxonomyPort for BlogTaxonomyAdapter {
     async fn sync_category_copy_in_tx(
         &self,
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         input: BlogTaxonomySyncCategoryInput,
     ) -> BlogResult<()> {
+        let tenant_id = storage.for_adapter();
         rustok_taxonomy::sync_module_category_copy_in_tx(
             txn,
             tenant_id,
@@ -217,11 +221,12 @@ impl BlogTaxonomyPort for BlogTaxonomyAdapter {
     async fn move_category_in_tx(
         &self,
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         category_id: Uuid,
         new_parent_id: Option<Uuid>,
         position: Option<i32>,
     ) -> BlogResult<Vec<BlogTaxonomyPlacement>> {
+        let tenant_id = storage.for_adapter();
         let position =
             position.ok_or_else(|| BlogError::validation("Category position is required"))?;
         let placements = rustok_taxonomy::move_module_category_in_tx(
@@ -247,10 +252,11 @@ impl BlogTaxonomyPort for BlogTaxonomyAdapter {
     async fn reorder_category_siblings_in_tx(
         &self,
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         parent_id: Option<Uuid>,
         ordered_category_ids: &[Uuid],
     ) -> BlogResult<()> {
+        let tenant_id = storage.for_adapter();
         rustok_taxonomy::reorder_module_category_siblings_in_tx(
             txn,
             tenant_id,
@@ -265,9 +271,10 @@ impl BlogTaxonomyPort for BlogTaxonomyAdapter {
     async fn delete_category_placement_and_compact_in_tx(
         &self,
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         category_id: Uuid,
     ) -> BlogResult<()> {
+        let tenant_id = storage.for_adapter();
         rustok_taxonomy::delete_module_category_placement_and_compact_in_tx(
             txn,
             tenant_id,
@@ -281,11 +288,12 @@ impl BlogTaxonomyPort for BlogTaxonomyAdapter {
     async fn delete_module_category_with_cleanup(
         &self,
         conn: &DatabaseConnection,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         category_id: Uuid,
         _security: &SecurityContext,
         cleanup: Arc<dyn BlogCategoryDeleteCleanupPort>,
     ) -> BlogResult<()> {
+        let tenant_id = storage.for_adapter();
         TaxonomyService::new(conn.clone())
             .delete_module_category_with_cleanup(
                 tenant_id,
@@ -300,13 +308,13 @@ impl BlogTaxonomyPort for BlogTaxonomyAdapter {
     async fn load_tags_by_ids(
         &self,
         conn: BlogTaxonomyConnection<'_>,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         tag_ids: &[Uuid],
         locale: &str,
         fallback_locale: Option<&str>,
     ) -> BlogResult<HashMap<Uuid, BlogTaxonomyTagSnapshot>> {
         Ok(self
-            .load_scoped_tags(conn, tenant_id, Some(tag_ids), locale, fallback_locale)
+            .load_scoped_tags(conn, storage, Some(tag_ids), locale, fallback_locale)
             .await?
             .into_iter()
             .map(|tag| (tag.id, tag))
@@ -316,11 +324,12 @@ impl BlogTaxonomyPort for BlogTaxonomyAdapter {
     async fn load_scoped_tags(
         &self,
         conn: BlogTaxonomyConnection<'_>,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         tag_ids: Option<&[Uuid]>,
         locale: &str,
         fallback_locale: Option<&str>,
     ) -> BlogResult<Vec<BlogTaxonomyTagSnapshot>> {
+        let tenant_id = storage.for_adapter();
         let terms = match conn {
             BlogTaxonomyConnection::Connection(conn) => {
                 load_tags(conn, tenant_id, tag_ids, locale, fallback_locale).await?
@@ -329,20 +338,18 @@ impl BlogTaxonomyPort for BlogTaxonomyAdapter {
                 load_tags(txn, tenant_id, tag_ids, locale, fallback_locale).await?
             }
         };
-        Ok(terms
-            .into_iter()
-            .map(|term| tag_snapshot(tenant_id, term))
-            .collect())
+        Ok(terms.into_iter().map(|term| tag_snapshot(term)).collect())
     }
 
     async fn resolve_tag_id_for_module(
         &self,
         conn: BlogTaxonomyConnection<'_>,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         tag: &str,
         locale: &str,
         fallback_locale: Option<&str>,
     ) -> BlogResult<Option<Uuid>> {
+        let tenant_id = storage.for_adapter();
         match conn {
             BlogTaxonomyConnection::Connection(conn) => {
                 resolve_tag(conn, tenant_id, tag, locale, fallback_locale).await
@@ -357,8 +364,9 @@ impl BlogTaxonomyPort for BlogTaxonomyAdapter {
     async fn find_all_valid_tag_ids(
         &self,
         conn: BlogTaxonomyConnection<'_>,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
     ) -> BlogResult<HashSet<Uuid>> {
+        let tenant_id = storage.for_adapter();
         let kind = TaxonomyTermKind::Tag;
         match conn {
             BlogTaxonomyConnection::Connection(conn) => {
@@ -376,11 +384,12 @@ impl BlogTaxonomyPort for BlogTaxonomyAdapter {
     async fn ensure_module_tags_in_tx(
         &self,
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         locale: &str,
         tag_names: &[String],
         allow_create: bool,
     ) -> BlogResult<Vec<Uuid>> {
+        let tenant_id = storage.for_adapter();
         self.0
             .ensure_module_terms_for_owner_in_tx(
                 txn,
@@ -398,9 +407,10 @@ impl BlogTaxonomyPort for BlogTaxonomyAdapter {
     async fn create_tag_in_tx(
         &self,
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         input: BlogTaxonomyCreateTagInput,
     ) -> BlogResult<BlogTaxonomyCreatedTag> {
+        let tenant_id = storage.for_adapter();
         let locale = input.locale;
         let id = self
             .0
@@ -428,11 +438,12 @@ impl BlogTaxonomyPort for BlogTaxonomyAdapter {
     async fn update_tag_in_tx(
         &self,
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         tag_id: Uuid,
         security: &SecurityContext,
         input: BlogTaxonomyUpdateTagInput,
     ) -> BlogResult<BlogTaxonomyTagSnapshot> {
+        let tenant_id = storage.for_adapter();
         let updated = rustok_taxonomy::update_module_term_in_tx(
             txn,
             tenant_id,
@@ -449,16 +460,17 @@ impl BlogTaxonomyPort for BlogTaxonomyAdapter {
         .await
         .map_err(blog_error)?;
         let term = read_written_tag(txn, tenant_id, tag_id, &updated.locale).await?;
-        Ok(tag_snapshot(tenant_id, term))
+        Ok(tag_snapshot(term))
     }
 
     async fn delete_tag_in_tx(
         &self,
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         tag_id: Uuid,
         security: &SecurityContext,
     ) -> BlogResult<()> {
+        let tenant_id = storage.for_adapter();
         rustok_taxonomy::delete_module_term_in_tx(
             txn,
             tenant_id,
@@ -474,9 +486,10 @@ impl BlogTaxonomyPort for BlogTaxonomyAdapter {
     async fn lock_tag_in_tx(
         &self,
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         tag_id: Uuid,
     ) -> BlogResult<()> {
+        let tenant_id = storage.for_adapter();
         rustok_taxonomy::lock_module_term_in_tx(
             txn,
             tenant_id,
@@ -587,10 +600,9 @@ async fn read_written_tag(
     .ok_or_else(|| BlogError::invariant("Taxonomy did not return the written Blog tag and locale"))
 }
 
-fn tag_snapshot(tenant_id: Uuid, term: TaxonomyOwnerTerm) -> BlogTaxonomyTagSnapshot {
+fn tag_snapshot(term: TaxonomyOwnerTerm) -> BlogTaxonomyTagSnapshot {
     BlogTaxonomyTagSnapshot {
         id: term.id,
-        tenant_id,
         canonical_key: term.canonical_key,
         name: term.name,
         slug: term.slug,
@@ -638,7 +650,12 @@ impl TaxonomyCategoryDeleteCleanupPort<DatabaseTransaction, BlogDeleteError> for
         category_id: Uuid,
     ) -> Result<(), BlogDeleteError> {
         self.0
-            .cleanup_in_tx(txn, tenant_id, category_id)
+            .cleanup_in_tx(
+                txn,
+                rustok_api::StorageScope::try_from(tenant_id)
+                    .map_err(|e| BlogDeleteError(BlogError::from(e)))?,
+                category_id,
+            )
             .await
             .map_err(BlogDeleteError)
     }
@@ -653,11 +670,11 @@ impl BlogCategoryDeleteCleanupPort for BlogCapabilityCleanup {
     async fn cleanup_in_tx(
         &self,
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         category_id: Uuid,
     ) -> BlogResult<()> {
         self.0
-            .cleanup_in_tx(txn, tenant_id, category_id)
+            .cleanup_in_tx(txn, storage.for_adapter(), category_id)
             .await
             .map_err(blog_error)
     }

@@ -19,6 +19,7 @@ const provider = read(contract.provider.source);
 const sanitizer = read(contract.provider.sanitization.source);
 const publishPolicy = read(contract.provider.sanitization.policy.source);
 const staticLanding = read(contract.provider.sanitization.exact_materialized_recheck_source);
+const portsLib = read("crates/modules/rustok-page-builder/ports/src/lib.rs");
 const providerLib = read("crates/modules/rustok-page-builder/src/lib.rs");
 const pages = read(contract.pages_consumer.source);
 const pagesDto = read(contract.pages_consumer.dto_source);
@@ -135,8 +136,8 @@ for (const marker of [
 ]) {
   requireMarker(provider, marker, "reviewed runtime provider");
 }
-requireMarker(providerLib, "pub mod publish_runtime;", "provider runtime export");
-requireMarker(providerLib, contract.provider.dto, "provider runtime export");
+requireMarker(portsLib, "pub mod publish_runtime;", "provider runtime export");
+requireMarker(portsLib, contract.provider.dto, "provider runtime export");
 
 for (const marker of [
   `pub fn ${contract.provider.sanitization.function}`,

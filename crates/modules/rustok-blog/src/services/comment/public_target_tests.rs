@@ -21,7 +21,7 @@ fn public_comment_target_requires_a_published_post() {
 #[test]
 fn compensation_write_context_uses_the_trusted_system_actor() {
     let context = comments_write_port_context(
-        Uuid::new_v4(),
+        rustok_api::StorageScope::try_from(Uuid::new_v4()).unwrap(),
         &SecurityContext::system(),
         PLATFORM_FALLBACK_LOCALE,
         "delete-after-public-target-loss",

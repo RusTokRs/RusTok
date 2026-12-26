@@ -47,7 +47,7 @@ async fn executes_declared_live_provider_through_durable_structured_runtime() {
     let tenant_id = Uuid::new_v4();
     let provider_profile_id = Uuid::new_v4();
     config.tenant_id = tenant_id;
-    structured_test_support::insert_tenant(&database, tenant_id).await;
+    structured_test_support::insert_project(&database, tenant_id).await;
 
     let target_id =
         ProviderTargetId::new("live_structured_probe").expect("live structured provider target id");

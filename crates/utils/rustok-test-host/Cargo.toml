@@ -7,7 +7,14 @@ license.workspace = true
 publish = false
 description = "Embedded platform fixtures for module integration tests"
 
+[features]
+server = ["rustok-api/server"]
+graphql = ["dep:async-graphql", "server"]
+module-settings = ["dep:rustok-modules", "rustok-api/runtime"]
+
 [dependencies]
+async-graphql = { workspace = true, optional = true }
+rustok-modules = { workspace = true, optional = true }
 rustok-api.workspace = true
 rustok-core.workspace = true
 rustok-tenant.workspace = true

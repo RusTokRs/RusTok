@@ -858,7 +858,7 @@ mod tests {
     async fn ledger() -> (StructuredExecutionLedger, Uuid) {
         let database = structured_test_support::database().await;
         let tenant_id = Uuid::new_v4();
-        structured_test_support::insert_tenant(&database, tenant_id).await;
+        structured_test_support::insert_project(&database, tenant_id).await;
         (StructuredExecutionLedger::new(database), tenant_id)
     }
 

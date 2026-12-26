@@ -139,7 +139,7 @@ pub use provider_health_binding::{
     SharedPagesProviderHealthAuthority, page_builder_provider_health_authority_from_environment,
 };
 #[cfg(feature = "server")]
-pub use rustok_page_builder::{
+pub use rustok_page_builder_ports::{
     PageBuilderPublishRuntimeReviewError, PageBuilderReviewedPublishRuntime,
 };
 #[cfg(feature = "server")]

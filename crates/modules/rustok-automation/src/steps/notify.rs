@@ -1,19 +1,13 @@
 use async_trait::async_trait;
 use serde_json::Value;
-use uuid::Uuid;
 
 use super::{StepContext, StepOutput, WorkflowStep};
 use crate::error::{WorkflowError, WorkflowResult};
 
-#[derive(Debug, Clone)]
-pub struct NotificationScope {
-    pub tenant_id: Uuid,
-    pub actor_id: Option<Uuid>,
-    pub effect_key: String,
-}
+pub use rustok_api::PortContext as NotificationScope;
 
-/// Abstract interface for sending notifications. The owner must authorize
-/// the tenant and recipient and reconcile effects using the supplied key.
+/// The owner authorizes delivery and reconciles effects using the
+/// idempotency key supplied by the workflow journal.
 /// Implement and register to support email, Telegram, Slack, etc.
 #[async_trait]
 pub trait NotificationSender: Send + Sync {
@@ -60,28 +54,8 @@ impl WorkflowStep for NotifyStep {
 
     async fn execute(&self, config: &Value, context: StepContext) -> WorkflowResult<StepOutput> {
         let (channel, recipient, subject, body) = parse_config(config)?;
-        let tenant = context.tenant_id.filter(|id| !id.is_nil()).ok_or_else(|| {
-            WorkflowError::InvalidTriggerConfig("Missing execution tenant".into())
-        })?;
-        let effect_key = context
-            .effect_key
-            .as_deref()
-            .filter(|key| !key.is_empty())
-            .ok_or_else(|| {
-                WorkflowError::InvalidStepConfig("Missing execution effect key".into())
-            })?;
         self.sender
-            .send(
-                NotificationScope {
-                    tenant_id: tenant,
-                    actor_id: context.actor_id,
-                    effect_key: effect_key.to_owned(),
-                },
-                channel,
-                recipient,
-                subject,
-                body,
-            )
+            .send(context.effect_context()?, channel, recipient, subject, body)
             .await?;
 
         Ok(StepOutput::continue_with(

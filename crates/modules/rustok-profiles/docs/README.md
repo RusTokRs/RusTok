@@ -15,6 +15,47 @@
 - publish a profile-by-handle storefront page and authenticated follow/unfollow control without moving domain ownership into the host application;
 - expose stable operation names, error codes, outcomes, duration, and retryability for GraphQL owner writes, event publication, and CLI backfill without recording profile content or infrastructure secrets.
 
+## Storage binding
+
+The host supplies [StorageScope](../../../libs/rustok-api/docs/README.md#storage-scope).
+Call `ProfileService::bind` once to obtain a `ProfileStore`. Its reads, backfill
+planning and deprecated writes take business keys only. A lookup by handle,
+user or mention starts with a bound query. Translations join the parent and
+tag reads and deletes match both the binding and parent. The loader includes
+the binding in its cache and batch keys. Provider responses still undergo
+owner and binding checks.
+
+Full saves and backfill share one transaction for the root, localized copy,
+Taxonomy resolution, ordered tag links and publication. An empty tag list
+clears only the bound profile's links. Backfill never overwrites a concurrent
+winner. After a unique conflict it looks for the same user in the same
+binding before reporting a skipped creation. Deprecated compatibility writes share
+the storage logic but lack event publication. Production writers must use
+`ProfileMutationService`.
+
+GraphQL keeps the existing `tenantId` hint and receipt for clients that
+detect a changed session. The hint can only confirm the server binding. The
+receipt is projected from the admitted operation, never from a profile row.
+The CLI keeps the existing report keys and uses the host's workspace. No
+database migration or rewrite of existing profiles is needed.
+
+## Profile edits
+
+The native facade checks the current actor at the GraphQL boundary and
+opens a [bound write](../../../libs/rustok-core/docs/README.md#bound-writes)
+for handle, content, locale, visibility and media edits. Commands receive
+a locked profile. They cannot select another project. The existing unique
+index on profile and locale arbitrates translation updates, which preserve
+the original ID and creation time. Locale changes require a readable copy,
+including through the deprecated compatibility method.
+
+The selected transactional writer records `ProfileUpdated` before commit.
+Publication failure rolls back both profile and translation. The facade
+reloads presentation through the owner reader after commit, so a read
+failure at that point cannot roll back a committed edit. Provisioning and
+account deactivation keep their own transactions. Deactivation uses the
+Auth-owned `UserDeleted` event.
+
 ## Scope
 
 - profile aggregate: `profiles`, `profile_translations`, `profile_tags`;

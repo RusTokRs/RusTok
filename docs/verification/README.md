@@ -53,9 +53,15 @@ three Storage objects totaling 8,388,645 bytes against database references,
 and excluded the post-capture source receipt. The run captured 8,400,896
 archive bytes in 68 ms and restored in 141 ms; see the
 [redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51956272242/artifacts/17915217062).
-Actual module/data-owner and applied migration identity, verified forward
+Format 3 adds a bounded source journal, restored journal equality and
+read-only comparison with the declared target migration inventory. Its CI
+evidence is pending. Actual module/data-owner and migration source identity, verified forward
 migration compatibility on independently admitted target compositions and
-effective tenant-state verification remain separate required gates.
+effective tenant-state verification remain separate required gates. The
+[explicit partial restore contract](../../DECISIONS/2026-12-26-explicit-partial-backup-restore.md)
+also requires named optional-owner exception, preserved data/history,
+separate partial outcome and refusal of unsafe serving; it has no runtime
+verification yet.
 
 ## Main Documents
 

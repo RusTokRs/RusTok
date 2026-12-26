@@ -1,8 +1,29 @@
 # rustok-test-host
 
-Development dependency for integration fixtures that require a real embedded
-platform owner. Commerce and SEO use the same module registration, schema
-builders and readers as the platform. Fixture functions create isolated
-test data and return application contracts. They expose no Tenant services
-or entities. Keep runtime code and the owner-independent
-[rustok-test-utils](../rustok-test-utils/README.md) independent of this crate.
+A development dependency for fixtures that need real platform data or
+registration. Use `create_project_schema`, `insert_project` and
+`insert_language` for language fixtures. AI consumes `language_policy`
+and Commerce consumes `storefront_languages`. The `server` feature
+provides `bound_table` for service fixtures on an isolated test database.
+Bind two handles to distinct projects on the same connection to exercise
+data separation. The optional `graphql` feature
+provides `graphql_request` for detached schemas with a fresh direct user.
+SEO and Forum enable `module-settings` to use the Modules reader through the
+application ports. Other consumers avoid linking the Modules runtime.
+
+On an empty SQLite database, call `setup_module_settings` to create the
+schema and a project. Use `create_module_settings_schema` and `insert_project`
+instead when a scenario needs a particular domain or identity.
+`enable_module` inserts one granted, enabled module. `replace_module_settings`
+changes only the settings and modification time of an existing row.
+Use `set_module_enabled` to change only the selected project's module state.
+Both updates require exactly one matching row. Packages that include a
+shared fixture source also declare this dev dependency in their own manifest.
+
+Keep this crate out of production dependency trees and the owner-independent
+[`rustok-test-utils`](../rustok-test-utils/README.md).
+
+
+`setup_project_users` installs a minimal account projection on an isolated
+SQLite database for owner fixtures that require user foreign keys.
+`active_project` supplies anonymous request state for detached native schemas.

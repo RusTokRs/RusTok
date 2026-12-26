@@ -2433,7 +2433,8 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
             #[cfg(feature = "mod-profiles")]
             rustok_profiles::redact_profile_for_account_deactivation_in_tx(
                 &tx,
-                context.tenant_id,
+                rustok_api::StorageScope::try_from(context.tenant_id)
+                    .map_err(super::internal_admin_error)?,
                 user.id,
             )
             .await

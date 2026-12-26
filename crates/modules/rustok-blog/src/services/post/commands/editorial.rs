@@ -4,7 +4,7 @@
 use super::*;
 use rustok_api::{PortError, PortErrorKind};
 use rustok_core::error::{ErrorKind, RichError};
-use rustok_outbox_storage::idempotency::{self, Admission, Lease, OwnerOperationScope};
+use rustok_outbox_storage::idempotency::{self, Admission, Lease};
 
 const EDITORIAL_OPERATION: &str = "update_editorial_draft";
 const EDITORIAL_REJECTION: &str = "blog.editorial_edit_rejected";
@@ -17,27 +17,27 @@ impl PostService {
     #[instrument(skip(self, security, input))]
     pub async fn update_editorial_draft(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         post_id: Uuid,
         security: SecurityContext,
         command_id: Uuid,
         input: UpdatePostInput,
     ) -> BlogResult<i32> {
-        self.run_edit_command(tenant_id, post_id, security, command_id, input, true)
+        self.run_edit_command(storage, post_id, security, command_id, input, true)
             .await
             .map(|ack| ack.revision)
     }
 
     pub(super) async fn run_edit_command(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         post_id: Uuid,
         security: SecurityContext,
         command_id: Uuid,
         input: UpdatePostInput,
         editorial_draft_only: bool,
     ) -> BlogResult<EditAcknowledgement> {
-        Self::validate_post_identity(tenant_id, post_id)?;
+        Self::validate_post_identity(post_id)?;
         if command_id.is_nil() {
             return Err(BlogError::validation("Command ID must not be nil"));
         }
@@ -51,27 +51,21 @@ impl PostService {
         }
 
         let actor_id = enforce_create_author(&security, Resource::BlogPosts, Action::Update)?;
-        self.authorize_post_update(tenant_id, post_id, &security)
+        self.authorize_post_update(storage, post_id, &security)
             .await?;
         let (operation, rejection) = if editorial_draft_only {
             (EDITORIAL_OPERATION, EDITORIAL_REJECTION)
         } else {
             (UPDATE_OPERATION, UPDATE_REJECTION)
         };
-        let key = idempotency::scoped_caller_idempotency_key(
+        let lease = match idempotency::admit_bound(
+            &self.db,
+            storage,
             "blog",
-            tenant_id,
             actor_id,
             operation,
             Some(post_id),
             &command_id.to_string(),
-        );
-        let lease = match idempotency::admit(
-            &self.db,
-            OwnerOperationScope::Tenant(tenant_id),
-            "blog",
-            &key,
-            operation,
             &input,
         )
         .await
@@ -99,7 +93,7 @@ impl PostService {
                 // current schedule comparison. A publisher whose permission was
                 // revoked cannot replay a committed scheduling mutation.
                 let post = self
-                    .authorize_post_update(tenant_id, post_id, &security)
+                    .authorize_post_update(storage, post_id, &security)
                     .await?;
                 if ack.schedule_changed {
                     enforce_owned_scope(
@@ -136,7 +130,7 @@ impl PostService {
             let ack = self
                 .update_post_in_tx(
                     &txn,
-                    tenant_id,
+                    storage,
                     post_id,
                     security,
                     input,

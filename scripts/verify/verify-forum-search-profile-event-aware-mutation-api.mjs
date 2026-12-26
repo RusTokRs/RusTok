@@ -81,10 +81,15 @@ for (const marker of [
   "db: &'a DatabaseConnection",
   "event_bus: &'a TransactionalEventBus",
   "pub fn new(db: &'a DatabaseConnection, event_bus: &'a TransactionalEventBus)",
-  "Self { db, event_bus }",
+  "ProfileWrite::lock(",
+  ".commit_with_event(event)",
   "commits the owner write only after",
 ]) {
   requireMarker(facade, marker, facadePath);
+}
+
+if (!/Self\s*\{\s*db,\s*event_bus,\s*taxonomy:\s*None,?\s*\}/.test(facade)) {
+  failures.push(`${facadePath}: constructor must retain the database and event bus`);
 }
 
 for (const method of eventAwareMethods) {
@@ -231,14 +236,21 @@ if (contract) {
 
   for (const key of [
     "legacy_profile_service_signatures_removed",
+    "dependency_added",
+    "cargo_lock_changed",
+  ]) {
+    if (contract.compatibility?.[key] !== true) {
+      failures.push(`${contractPath}: missing native binding change ${key}`);
+    }
+  }
+
+  for (const key of [
     "public_backfill_helper_removed",
     "graphql_schema_changed",
     "forum_rest_changed",
     "search_query_api_changed",
     "search_document_schema_changed",
     "database_migration_added",
-    "dependency_added",
-    "cargo_lock_changed",
   ]) {
     if (contract.compatibility?.[key] !== false) {
       failures.push(`${contractPath}: compatibility ${key} must remain false`);

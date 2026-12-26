@@ -75,7 +75,7 @@ async fn tag_creation_without_attachments_needs_no_event_publisher() {
     let security = admin();
     let tag = tags
         .create_tag(
-            tenant,
+            rustok_api::StorageScope::try_from(tenant).unwrap(),
             security.clone(),
             rustok_blog::CreateTagInput {
                 name: "Events".into(),
@@ -94,7 +94,7 @@ async fn tag_creation_without_attachments_needs_no_event_publisher() {
     );
     let (visible, total) = tags
         .list_tags(
-            tenant,
+            rustok_api::StorageScope::try_from(tenant).unwrap(),
             security,
             ListTagsFilter {
                 locale: Some("en".into()),
@@ -156,7 +156,7 @@ async fn post_tags_create_blog_scoped_taxonomy_terms_and_usage_counts() {
 
     let post_id = post_service
         .create_post(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             security.clone(),
             CreatePostInput {
                 command_id: uuid::Uuid::new_v4(),
@@ -184,7 +184,12 @@ async fn post_tags_create_blog_scoped_taxonomy_terms_and_usage_counts() {
         .expect("post should be created");
 
     let post = post_service
-        .get_post(tenant_id, security.clone(), post_id, "en")
+        .get_post(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            security.clone(),
+            post_id,
+            "en",
+        )
         .await
         .expect("post should load");
     assert_eq!(post.tags.len(), 2);
@@ -206,7 +211,7 @@ async fn post_tags_create_blog_scoped_taxonomy_terms_and_usage_counts() {
 
     let (tags, total) = tag_service
         .list_tags(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             security,
             ListTagsFilter {
                 locale: Some("en".to_string()),
@@ -233,7 +238,7 @@ async fn tag_list_is_bounded_by_database_pagination_and_preserves_zero_use_modul
 
     tag_service
         .create_tag(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             security.clone(),
             rustok_blog::CreateTagInput {
                 locale: "en".to_string(),
@@ -246,7 +251,7 @@ async fn tag_list_is_bounded_by_database_pagination_and_preserves_zero_use_modul
 
     post_service
         .create_post(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             security.clone(),
             CreatePostInput {
                 command_id: uuid::Uuid::new_v4(),
@@ -271,7 +276,7 @@ async fn tag_list_is_bounded_by_database_pagination_and_preserves_zero_use_modul
 
     post_service
         .create_post(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             security.clone(),
             CreatePostInput {
                 command_id: uuid::Uuid::new_v4(),
@@ -296,7 +301,7 @@ async fn tag_list_is_bounded_by_database_pagination_and_preserves_zero_use_modul
 
     let (page_one, total) = tag_service
         .list_tags(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             security.clone(),
             ListTagsFilter {
                 locale: Some("en".to_string()),
@@ -315,7 +320,7 @@ async fn tag_list_is_bounded_by_database_pagination_and_preserves_zero_use_modul
 
     let (page_two, total_again) = tag_service
         .list_tags(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             security,
             ListTagsFilter {
                 locale: Some("en".to_string()),
@@ -332,7 +337,7 @@ async fn tag_list_is_bounded_by_database_pagination_and_preserves_zero_use_modul
 
     post_service
         .create_post(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             admin(),
             CreatePostInput {
                 command_id: Uuid::new_v4(),
@@ -355,7 +360,12 @@ async fn tag_list_is_bounded_by_database_pagination_and_preserves_zero_use_modul
         .await
         .expect("draft tagged post should be created");
     let directory = post_service
-        .public_tag_directory(tenant_id, "fr", Some("en"), None)
+        .public_tag_directory(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            "fr",
+            Some("en"),
+            None,
+        )
         .await
         .expect("public tag directory should load");
     assert_eq!(
@@ -398,7 +408,7 @@ async fn post_tag_sync_reuses_existing_global_taxonomy_term() {
 
     let _post_id = post_service
         .create_post(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             security,
             CreatePostInput {
                 command_id: uuid::Uuid::new_v4(),
@@ -426,7 +436,7 @@ async fn post_tag_sync_reuses_existing_global_taxonomy_term() {
     );
     let (visible_tags, _) = tag_service
         .list_tags(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             admin(),
             ListTagsFilter {
                 locale: Some("en".to_string()),
@@ -453,14 +463,19 @@ async fn post_tag_sync_reuses_existing_global_taxonomy_term() {
     assert_eq!(blog_scoped_terms[0].canonical_key, "backend");
 
     let options = tag_service
-        .editorial_tag_options(tenant_id, admin(), "en", "en")
+        .editorial_tag_options(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            admin(),
+            "en",
+            "en",
+        )
         .await
         .expect("routable tags should be suggested");
     assert!(options.iter().any(|tag| tag.id == global_rust_term_id));
 
     let scoped_id = tag_service
         .create_tag(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             admin(),
             rustok_blog::CreateTagInput {
                 locale: "en".into(),
@@ -471,7 +486,12 @@ async fn post_tag_sync_reuses_existing_global_taxonomy_term() {
         .await
         .expect("Blog scope can have its own rust route");
     let options = tag_service
-        .editorial_tag_options(tenant_id, admin(), "en", "en")
+        .editorial_tag_options(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            admin(),
+            "en",
+            "en",
+        )
         .await
         .expect("the picker should prefer the actually reachable tag");
     assert!(
@@ -484,7 +504,12 @@ async fn post_tag_sync_reuses_existing_global_taxonomy_term() {
     let unprivileged = SecurityContext::from_permissions(UserRole::Admin, Some(Uuid::new_v4()), []);
     assert!(matches!(
         tag_service
-            .editorial_tag_options(tenant_id, unprivileged, "en", "en")
+            .editorial_tag_options(
+                rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+                unprivileged,
+                "en",
+                "en"
+            )
             .await,
         Err(BlogError::Forbidden(_)),
     ));
@@ -518,7 +543,7 @@ async fn shared_global_tags_are_readable_but_not_mutable_through_blog() {
     );
     let update_error = service
         .update_tag(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             global_tag_id,
             admin(),
             UpdateTagInput {
@@ -532,7 +557,11 @@ async fn shared_global_tags_are_readable_but_not_mutable_through_blog() {
     assert!(matches!(update_error, BlogError::Forbidden(_)));
 
     let delete_error = service
-        .delete_tag(tenant_id, global_tag_id, admin())
+        .delete_tag(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            global_tag_id,
+            admin(),
+        )
         .await
         .expect_err("Blog must not delete shared Taxonomy tags");
     assert!(matches!(delete_error, BlogError::Forbidden(_)));
@@ -557,7 +586,7 @@ async fn post_read_does_not_resurrect_metadata_tags_after_relations_are_removed(
 
     let post_id = post_service
         .create_post(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             security.clone(),
             CreatePostInput {
                 command_id: uuid::Uuid::new_v4(),
@@ -589,7 +618,12 @@ async fn post_read_does_not_resurrect_metadata_tags_after_relations_are_removed(
     .expect("test should remove canonical relations directly at the persistence boundary");
 
     let post = post_service
-        .get_post(tenant_id, security, post_id, "en")
+        .get_post(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            security,
+            post_id,
+            "en",
+        )
         .await
         .expect("post should load after relation removal");
     assert!(post.tags.is_empty());
@@ -612,7 +646,7 @@ async fn tag_update_commits_dictionary_change_and_blog_reindex_together() {
 
     let post_id = post_service
         .create_post(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             security.clone(),
             CreatePostInput {
                 command_id: uuid::Uuid::new_v4(),
@@ -636,7 +670,7 @@ async fn tag_update_commits_dictionary_change_and_blog_reindex_together() {
         .expect("post should be created");
     let (visible_tags, _) = tag_service
         .list_tags(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             security.clone(),
             ListTagsFilter {
                 locale: Some("en".to_string()),
@@ -661,7 +695,7 @@ async fn tag_update_commits_dictionary_change_and_blog_reindex_together() {
 
     let updated = tag_service
         .update_tag(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             tag_id,
             security.clone(),
             UpdateTagInput {
@@ -676,7 +710,12 @@ async fn tag_update_commits_dictionary_change_and_blog_reindex_together() {
     assert_eq!(updated.slug, "backend");
 
     let post = post_service
-        .get_post(tenant_id, security, post_id, "en")
+        .get_post(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            security,
+            post_id,
+            "en",
+        )
         .await
         .expect("post should resolve renamed taxonomy tag");
     assert_eq!(post.tags, vec!["backend".to_string()]);
@@ -714,7 +753,7 @@ async fn tag_update_rolls_back_when_blog_reindex_outbox_write_fails() {
 
     let _post_id = post_service
         .create_post(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             security.clone(),
             CreatePostInput {
                 command_id: uuid::Uuid::new_v4(),
@@ -738,7 +777,7 @@ async fn tag_update_rolls_back_when_blog_reindex_outbox_write_fails() {
         .expect("post should be created");
     let (visible_tags, _) = tag_service
         .list_tags(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             security.clone(),
             ListTagsFilter {
                 locale: Some("en".to_string()),
@@ -760,7 +799,7 @@ async fn tag_update_rolls_back_when_blog_reindex_outbox_write_fails() {
 
     tag_service
         .update_tag(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             tag_id,
             security,
             UpdateTagInput {
@@ -806,7 +845,7 @@ async fn tag_delete_relies_on_taxonomy_fk_cascade_and_retains_reindex() {
 
     let post_id = post_service
         .create_post(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             security.clone(),
             CreatePostInput {
                 command_id: uuid::Uuid::new_v4(),
@@ -830,7 +869,7 @@ async fn tag_delete_relies_on_taxonomy_fk_cascade_and_retains_reindex() {
         .expect("post should be created");
     let (visible_tags, _) = tag_service
         .list_tags(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             security.clone(),
             ListTagsFilter {
                 locale: Some("en".to_string()),
@@ -869,7 +908,11 @@ async fn tag_delete_relies_on_taxonomy_fk_cascade_and_retains_reindex() {
         .expect("existing outbox events should load");
 
     tag_service
-        .delete_tag(tenant_id, tag_id, security)
+        .delete_tag(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            tag_id,
+            security,
+        )
         .await
         .expect("tag delete should commit");
 
@@ -881,7 +924,12 @@ async fn tag_delete_relies_on_taxonomy_fk_cascade_and_retains_reindex() {
             .is_none()
     );
     let post = post_service
-        .get_post(tenant_id, admin(), post_id, "en")
+        .get_post(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            admin(),
+            post_id,
+            "en",
+        )
         .await
         .expect("post should still be readable after tag deletion");
     assert!(post.tags.is_empty());

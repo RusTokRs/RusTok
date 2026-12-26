@@ -10,8 +10,7 @@ use rustok_api::{AuthContext, HostRuntimeContext, TenantContext};
 use rustok_core::{MigrationSource, UserRole};
 use rustok_outbox::{OutboxTransport, TransactionalEventBus};
 use sea_orm::{
-    ConnectionTrait, DatabaseConnection,
-    sea_query::{Alias, Expr, Query},
+    DatabaseConnection,
 };
 use sea_orm_migration::SchemaManager;
 use serde_json::{Value, json};
@@ -91,36 +90,8 @@ pub(super) async fn fixture() -> Fixture {
         default_locale: "en".into(),
         is_active: true,
     };
-    let mut insert = Query::insert();
-    insert
-        .into_table(Alias::new("tenants"))
-        .columns([Alias::new("id"), Alias::new("name"), Alias::new("slug")])
-        .values_panic([
-            Expr::value(tenant.id),
-            Expr::value(&tenant.name),
-            Expr::value(&tenant.slug),
-        ]);
-    db.execute_raw(db.get_database_backend().build(&insert))
-        .await
-        .unwrap();
-    let mut insert = Query::insert();
-    insert
-        .into_table(Alias::new("tenant_modules"))
-        .columns([
-            Alias::new("id"),
-            Alias::new("tenant_id"),
-            Alias::new("module_slug"),
-            Alias::new("enabled"),
-        ])
-        .values_panic([
-            Expr::value(Uuid::new_v4()),
-            Expr::value(tenant.id),
-            Expr::value("blog"),
-            Expr::value(true),
-        ]);
-    db.execute_raw(db.get_database_backend().build(&insert))
-        .await
-        .unwrap();
+    rustok_test_host::insert_project(&db, tenant.id, &tenant.name, &tenant.slug, &tenant.default_locale, None).await.unwrap();
+    rustok_test_host::enable_module(&db, tenant.id, "blog", serde_json::json!({})).await.unwrap();
     let auth = AuthContext {
         user_id: Uuid::new_v4(),
         session_id: Uuid::new_v4(),

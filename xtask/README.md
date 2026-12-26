@@ -315,8 +315,18 @@ On the host set `KNOWLEDGE_BASE_INDEX_PROVIDER=grpc`,
 `KNOWLEDGE_BASE_GRPC_ACTOR` to the owner's configured actor UUID.
 The owner limits replay to `KNOWLEDGE_BASE_GRPC_TENANTS`. A local fixture
 can enable `KNOWLEDGE_BASE_INDEX_ALLOW_INSECURE_LOOPBACK=true` on the host
-alongside the owner's loopback setting. The host uses the remote reader for
-live Index refresh and replay. An unset provider selects embedded replay.
+alongside the owner's loopback setting. For privately issued HTTPS
+certificates set `KNOWLEDGE_BASE_INDEX_CA_CERT_PATH` to a regular PEM CA
+certificate bundle (maximum 1 MiB). An explicit bundle replaces public
+roots; malformed, empty, oversized or unreadable files reject composition,
+never silently fall back to public trust. The endpoint identity is still
+verified against the certificate SAN, and a CA bundle cannot be used with
+plaintext. Index and Admin share one endpoint/TLS policy snapshot per
+runtime extension composition. Replace the root file and recompose the
+host to adopt new trust; existing channels retain their previous trust.
+With no CA file configured HTTPS retains the standard public roots.
+The host uses the remote reader for live Index refresh and replay. An
+unset provider selects embedded replay.
 
 The host exposes `storefrontKnowledgeBaseRecords` and
 `storefrontKnowledgeBaseRecord` for the remote profile. Enable the module
@@ -583,6 +593,20 @@ in the durable receipt and publication fact, and recheck current allowance
 and permissions. The isolated service also exercises credential boundaries,
 conflicts and restart; dependencies exclude the default host and unrelated
 owners. Fixture delegation is not production RBAC or middleware.
+
+Use `cargo xtask module verify-scaffold --generated-selected-fba-tls-api-tests-only --postgres`
+for the separate selected Distribution private-CA profile. The actual
+generated owner service is supervised on loopback TLS with ephemeral
+OpenSSL CA and leaf identities. The selected Admin and Index registrations
+must share the same explicit trust policy; the actual GraphQL and mounted
+native writes, exact Index reads, wrong trust refusals, and owner receipt/
+fact invariance are checked against separate disposable PostgreSQL databases.
+Changing the CA file leaves existing providers unchanged, new composition
+adopts the new root, and replacing the owner's TLS identity during a real
+restart permits authorized replay only after trust is updated. Missing,
+malformed, empty and oversized explicit CA files refuse composition.
+`--dry-run` previews the named test. This profile is not deployed ingress
+or production PKI evidence.
 
 Use `cargo xtask module verify-scaffold --generated-remote-port-api-tests-only --postgres`
 for the portable generated RecordPort consumer bound through its real

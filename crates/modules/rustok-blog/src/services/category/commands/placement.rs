@@ -1,10 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use sea_orm::{
-    ColumnTrait, DatabaseConnection, DatabaseTransaction, EntityTrait, QueryFilter, QueryOrder,
-    QuerySelect, TransactionTrait,
-};
+use sea_orm::{DatabaseConnection, DatabaseTransaction, QueryOrder, QuerySelect, TransactionTrait};
 use uuid::Uuid;
 
 use rustok_api::{Action, Resource};
@@ -48,14 +45,11 @@ impl CategoryCommandService {
 
     pub async fn move_category(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         category_id: Uuid,
         security: SecurityContext,
         input: MoveCategoryInput,
     ) -> BlogResult<MoveCategoryResponse> {
-        if tenant_id.is_nil() {
-            return Err(BlogError::validation("Tenant ID must not be nil"));
-        }
         if category_id.is_nil() {
             return Err(BlogError::validation("Category ID must not be nil"));
         }
@@ -63,10 +57,10 @@ impl CategoryCommandService {
 
         let txn = self.db.begin().await?;
         self.taxonomy_port
-            .lock_category_hierarchy_writer_in_tx(&txn, tenant_id)
+            .lock_category_hierarchy_writer_in_tx(&txn, storage)
             .await?;
 
-        let categories = load_categories_in_tx(&txn, tenant_id).await?;
+        let categories = load_categories_in_tx(&txn, storage).await?;
         let blog_ids = categories
             .iter()
             .map(|category| category.id)
@@ -83,7 +77,7 @@ impl CategoryCommandService {
             .taxonomy_port
             .load_scoped_categories(
                 (&txn).into(),
-                tenant_id,
+                storage,
                 Some(&category_ids),
                 rustok_api::PLATFORM_FALLBACK_LOCALE,
                 None,
@@ -146,7 +140,7 @@ impl CategoryCommandService {
                 persist_sibling_order(
                     &*self.taxonomy_port,
                     &txn,
-                    tenant_id,
+                    storage,
                     &desired_depths,
                     source_parent_id,
                     &siblings,
@@ -162,13 +156,7 @@ impl CategoryCommandService {
                 .map_err(|_| BlogError::validation("Category position exceeds i32 range"))?;
             let placements = self
                 .taxonomy_port
-                .move_category_in_tx(
-                    &txn,
-                    tenant_id,
-                    category_id,
-                    input.parent_id,
-                    Some(position),
-                )
+                .move_category_in_tx(&txn, storage, category_id, input.parent_id, Some(position))
                 .await?;
 
             for placement in placements {
@@ -203,9 +191,9 @@ impl CategoryCommandService {
             .ok_or_else(|| BlogError::invariant("Moved category placement was not persisted"))?;
 
         self.event_bus
-            .publish_in_tx(
+            .publish_bound_in_tx(
                 &txn,
-                tenant_id,
+                storage,
                 security.user_id,
                 DomainEvent::ReindexRequested {
                     target_type: "blog".to_string(),
@@ -222,10 +210,10 @@ impl CategoryCommandService {
 
 async fn load_categories_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: rustok_api::StorageScope,
 ) -> BlogResult<Vec<blog_category::Model>> {
-    let categories = blog_category::Entity::find()
-        .filter(blog_category::Column::TenantId.eq(tenant_id))
+    let categories = storage
+        .rows::<blog_category::Entity>()
         .order_by_asc(blog_category::Column::Id)
         .limit(MAX_BLOG_CATEGORY_TREE_NODES + 1)
         .all(txn)
@@ -276,13 +264,13 @@ fn sibling_ids(
 async fn persist_sibling_order(
     port: &dyn BlogTaxonomyPort,
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: rustok_api::StorageScope,
     desired_depths: &HashMap<Uuid, i32>,
     parent_id: Option<Uuid>,
     ordered_ids: &[Uuid],
     touched: &mut HashSet<Uuid>,
 ) -> BlogResult<Vec<CategoryPlacementResponse>> {
-    port.reorder_category_siblings_in_tx(txn, tenant_id, parent_id, ordered_ids)
+    port.reorder_category_siblings_in_tx(txn, storage, parent_id, ordered_ids)
         .await?;
 
     let mut placements = Vec::with_capacity(ordered_ids.len());

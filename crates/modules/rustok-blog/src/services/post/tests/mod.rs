@@ -31,18 +31,7 @@ async fn ensure_blog_schema(db: &DatabaseConnection) {
 }
 
 async fn seed_tenant(db: &DatabaseConnection, tenant_id: Uuid) {
-    db.execute_raw(Statement::from_sql_and_values(
-        db.get_database_backend(),
-        "INSERT OR IGNORE INTO tenants (id, name, slug, settings, default_locale, is_active, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
-        [
-            tenant_id.into(),
-            format!("Tenant {tenant_id}").into(),
-            format!("tenant-{tenant_id}").into(),
-            "{}".to_string().into(),
-            "en".to_string().into(),
-            true.into(),
-        ],
-    ))
+    rustok_test_host::insert_project(db, tenant_id, &format!("Tenant {tenant_id}"), &format!("tenant-{tenant_id}"), "en", None)
     .await
     .expect("tenant should be seeded");
 }

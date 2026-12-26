@@ -25,10 +25,37 @@ The remaining three application packages now use platform operations.
 Automation resolves a webhook destination, SEO restores the original context
 of queued work and Commerce reads the admitted storefront language policy.
 The [dependency guard](../../../../scripts/architecture_dependency_guard.py)
-rejects production dependencies on Tenant and its ports in ordinary modules,
-including nested UI and CLI packages. The
+rejects direct dependencies on Tenant and its ports in ordinary modules,
+including build targets, tests and nested UI and CLI packages. The
 [embedded test host](../../../utils/rustok-test-host/README.md) provides
-fixtures for SEO and Commerce as a development dependency.
+fixtures for AI, Automation, Cart, Commerce, Forum, Order, Pricing Admin,
+SEO and Workflow as a development dependency. Forum and SEO use the Modules reader
+for stored settings in their SQLite fixtures.
+
+The guard also checks direct SQL and table aliases in the converted backend
+source and fixture paths of AI, Automation, Cart, Commerce, Email, Order,
+SEO and Workflow, plus Commerce and Pricing admin sources. It rejects explicit `tenant_id`
+and `TenantContext` in Automation and Email backend sources and fixtures.
+Historical migrations retain their keys. Automation binds draft authoring
+through Workflow, Email derives delivery identity through the platform,
+AI consumes the language policy and Cart and Order use the transaction's
+storage namespace for legacy display languages. Commerce checks the buyer's
+module selection through the platform reader using one policy snapshot.
+
+[Forms](../../rustok-forms/docs/README.md) uses the platform's first
+[bound table adapter](../../../libs/rustok-api/docs/README.md#bound-tables)
+for public intake, per-identity limits, triage and notification context.
+The Forms backend no longer declares a partition field in its application
+model or passes one to services. The migration still owns the existing
+physical column and indexes. The dependency guard covers this source and
+its fixtures.
+
+[Profiles](../../rustok-profiles/docs/README.md#storage-binding) now uses
+the platform binding for reads, profile and translation writes, tag links,
+backfill, the legacy Rust methods and transactional publication. The guard
+covers production sources, ports, native storefront and CLI. Shared host
+fixtures supply module and account state. The GraphQL receipt, CLI report
+and physical constraints remain compatible.
 
 This removes direct package edges. Explicit request context and shared-table
 predicates remain until the platform can enforce equivalent data isolation.

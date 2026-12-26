@@ -66,7 +66,7 @@ struct PublicCommentsSnapshotEnvelope {
 pub async fn list_public_comments_with_snapshot(
     service: &CommentService,
     snapshot_store: Option<&Arc<dyn PublicCommentsSnapshotStore>>,
-    tenant_id: Uuid,
+    storage: rustok_api::StorageScope,
     post_id: Uuid,
     requested_locale: &str,
     fallback_locale: Option<&str>,
@@ -76,10 +76,10 @@ pub async fn list_public_comments_with_snapshot(
 ) -> BlogResult<PublicCommentsRead> {
     let (page, per_page) = crate::dto::bounded_public_comment_page(page, per_page);
     service
-        .ensure_public_post_visible(tenant_id, post_id, public_channel_slug)
+        .ensure_public_post_visible(storage, post_id, public_channel_slug)
         .await?;
 
-    let comments_mode = match service.public_comments_mode(tenant_id).await {
+    let comments_mode = match service.public_comments_mode(storage).await {
         Ok(mode) => mode,
         Err(BlogError::CommentsPolicyUnavailable) => {
             return Ok(PublicCommentsRead {
@@ -106,7 +106,7 @@ pub async fn list_public_comments_with_snapshot(
     let stable_cursor_before = if snapshot_store.is_some() {
         Some(
             service
-                .public_comments_projection_cursor(tenant_id, post_id)
+                .public_comments_projection_cursor(storage, post_id)
                 .await?,
         )
     } else {
@@ -115,7 +115,7 @@ pub async fn list_public_comments_with_snapshot(
 
     match service
         .list_for_post_with_locale_fallback(
-            tenant_id,
+            storage,
             rustok_core::SecurityContext::public_read(),
             post_id,
             ListCommentsFilter {
@@ -132,7 +132,7 @@ pub async fn list_public_comments_with_snapshot(
             // The mode can change while the Comments provider read is in
             // flight. Use the latest Blog policy for availability and forbid
             // snapshot writes after discussion was disabled.
-            let comments_mode = match service.public_comments_mode(tenant_id).await {
+            let comments_mode = match service.public_comments_mode(storage).await {
                 Ok(mode) => mode,
                 Err(BlogError::CommentsPolicyUnavailable) => {
                     return Ok(unavailable_comments());
@@ -149,14 +149,14 @@ pub async fn list_public_comments_with_snapshot(
                 (snapshot_store, stable_cursor_before)
             {
                 let projection_revision_after = service
-                    .public_comments_projection_cursor(tenant_id, post_id)
+                    .public_comments_projection_cursor(storage, post_id)
                     .await?;
                 if let Some(projection_revision) = stable_projection_revision(
                     projection_revision_before,
                     projection_revision_after,
                 ) {
                     let identity = snapshot_identity(
-                        tenant_id,
+                        storage,
                         post_id,
                         requested_locale,
                         fallback_locale,
@@ -168,7 +168,7 @@ pub async fn list_public_comments_with_snapshot(
                     store_snapshot_best_effort(store.as_ref(), &identity, &items, total).await;
                 } else {
                     tracing::debug!(
-                        tenant_id = %tenant_id,
+                        storage = ?storage,
                         post_id = %post_id,
                         before = projection_revision_before,
                         after = projection_revision_after,
@@ -188,7 +188,7 @@ pub async fn list_public_comments_with_snapshot(
                     // is a policy/read disagreement: report it instead of panicking.
                     crate::domain::comment_policy::BlogCommentsMode::Disabled => {
                         tracing::error!(
-                            tenant_id = %tenant_id,
+                            storage = ?storage,
                             post_id = %post_id,
                             "Blog comments policy reported disabled after a successful provider read"
                         );
@@ -226,12 +226,12 @@ pub async fn list_public_comments_with_snapshot(
             // last processed invalidation. Blog's projection revision cannot
             // prove current moderation freshness, so never serve cached items.
             service
-                .ensure_public_post_visible(tenant_id, post_id, public_channel_slug)
+                .ensure_public_post_visible(storage, post_id, public_channel_slug)
                 .await?;
 
             // Re-check Blog's discussion policy while the Comments read was
             // in flight. A disabled discussion remains absent even on outage.
-            match service.public_comments_mode(tenant_id).await {
+            match service.public_comments_mode(storage).await {
                 Ok(crate::domain::comment_policy::BlogCommentsMode::Disabled) => {
                     return Ok(disabled_comments());
                 }
@@ -246,10 +246,10 @@ pub async fn list_public_comments_with_snapshot(
             // is deliberately withheld from the public response.
             if let Some(store) = snapshot_store {
                 let projection_revision = service
-                    .public_comments_projection_cursor(tenant_id, post_id)
+                    .public_comments_projection_cursor(storage, post_id)
                     .await?;
                 let identity = snapshot_identity(
-                    tenant_id,
+                    storage,
                     post_id,
                     requested_locale,
                     fallback_locale,
@@ -263,7 +263,7 @@ pub async fn list_public_comments_with_snapshot(
                     .is_some()
                 {
                     tracing::debug!(
-                        tenant_id = %tenant_id,
+                        storage = ?storage,
                         post_id = %post_id,
                         "Blog withheld a cached public comments snapshot because moderation freshness could not be proven"
                     );
@@ -307,7 +307,7 @@ fn stable_projection_revision(before: i64, after: i64) -> Option<i64> {
 }
 
 fn snapshot_identity(
-    tenant_id: Uuid,
+    storage: rustok_api::StorageScope,
     post_id: Uuid,
     requested_locale: &str,
     fallback_locale: Option<&str>,
@@ -317,7 +317,7 @@ fn snapshot_identity(
     projection_revision: i64,
 ) -> PublicCommentsSnapshotIdentity {
     PublicCommentsSnapshotIdentity {
-        tenant_id,
+        tenant_id: storage.for_adapter(),
         post_id,
         requested_locale: requested_locale.to_string(),
         fallback_locale: fallback_locale.map(str::to_string),

@@ -68,11 +68,11 @@ impl crate::EmailService {
 }
 
 // Fixed delivery namespace. Contract display names must not change the
-// correlation identity emitted for a given tenant and idempotency key.
+// correlation identity emitted when the same request is replayed.
 const DELIVERY_MESSAGE_ID_NAMESPACE: uuid::Uuid =
     uuid::Uuid::from_u128(0x5b08aeee_cce0_5e67_9072_805ee86a70b4);
 
-/// Stable, tenant-scoped correlation identity, not a relay deduplication guarantee.
+/// Stable correlation identity. The relay may still deliver duplicates.
 fn delivery_message_id(context: &PortContext) -> Result<String, PortError> {
     let key = context.idempotency_key.as_deref().ok_or_else(|| {
         PortError::validation(
@@ -80,8 +80,7 @@ fn delivery_message_id(context: &PortContext) -> Result<String, PortError> {
             "email delivery requires an idempotency key",
         )
     })?;
-    let tenant = uuid::Uuid::new_v5(&DELIVERY_MESSAGE_ID_NAMESPACE, context.tenant_id.as_bytes());
-    let identity = uuid::Uuid::new_v5(&tenant, key.as_bytes());
+    let identity = context.scoped_uuid(&DELIVERY_MESSAGE_ID_NAMESPACE, key);
     Ok(format!("<{identity}@delivery.rustok.invalid>"))
 }
 
@@ -261,7 +260,14 @@ mod tests {
         let mut replay = original.clone();
         replay.correlation_id = "another-trace".into();
         assert_eq!(id, delivery_message_id(&replay).unwrap());
-        replay.tenant_id = "tenant-b".into();
+        replay = PortContext::new(
+            "tenant-b",
+            replay.actor,
+            replay.locale,
+            replay.correlation_id,
+        )
+        .with_idempotency_key("email-send-a")
+        .with_deadline(Duration::from_secs(3));
         assert_ne!(id, delivery_message_id(&replay).unwrap());
         replay = original.with_idempotency_key("different\r\nkey");
         let different = delivery_message_id(&replay).unwrap();

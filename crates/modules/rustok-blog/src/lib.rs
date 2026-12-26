@@ -108,6 +108,8 @@ pub use ports::{
     load_post_tag_ids_in_tx,
 };
 #[cfg(feature = "server")]
+pub use rustok_api::StorageScope;
+#[cfg(feature = "server")]
 pub use rustok_comments_ports::CommentsThreadPort;
 #[cfg(feature = "server")]
 pub use services::BlogWidgetService;

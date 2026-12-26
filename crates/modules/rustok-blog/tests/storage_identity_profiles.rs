@@ -15,24 +15,12 @@ use rustok_test_utils::{
 };
 use sea_orm::{
     ConnectionTrait, DatabaseConnection, DbBackend, Statement, TransactionTrait,
-    sea_query::{Alias, Expr, Query},
 };
 use uuid::Uuid;
 
 async fn insert_tenant(db: &DatabaseConnection) -> Uuid {
     let id = Uuid::new_v4();
-    let mut insert = Query::insert();
-    insert
-        .into_table(Alias::new("tenants"))
-        .columns([Alias::new("id"), Alias::new("name"), Alias::new("slug")])
-        .values_panic([
-            Expr::value(id),
-            Expr::value("Fixture"),
-            Expr::value(id.to_string()),
-        ]);
-    db.execute_raw(db.get_database_backend().build(&insert))
-        .await
-        .unwrap();
+    rustok_test_host::insert_project(db, id, "Fixture", &id.to_string(), "en", None).await.unwrap();
     id
 }
 
@@ -134,7 +122,7 @@ async fn blog_storage_identity_contract(db: DatabaseConnection) {
         .with_taxonomy_port(in_process_blog_taxonomy_port(db.clone()));
     let first_tag = tags
         .create_tag(
-            tenant,
+            rustok_api::StorageScope::try_from(tenant).unwrap(),
             admin.clone(),
             CreateTagInput {
                 locale: "en".into(),
@@ -146,7 +134,7 @@ async fn blog_storage_identity_contract(db: DatabaseConnection) {
         .unwrap();
     let second_tag = tags
         .create_tag(
-            tenant,
+            rustok_api::StorageScope::try_from(tenant).unwrap(),
             admin.clone(),
             CreateTagInput {
                 locale: "en".into(),
@@ -157,12 +145,16 @@ async fn blog_storage_identity_contract(db: DatabaseConnection) {
         .await
         .unwrap();
     let first = posts
-        .create_post(tenant, admin.clone(), draft_post("Identity source"))
+        .create_post(
+            rustok_api::StorageScope::try_from(tenant).unwrap(),
+            admin.clone(),
+            draft_post("Identity source"),
+        )
         .await
         .unwrap();
     let second = posts
         .create_post(
-            foreign_tenant,
+            rustok_api::StorageScope::try_from(foreign_tenant).unwrap(),
             admin.clone(),
             draft_post("Identity destination"),
         )
@@ -170,7 +162,12 @@ async fn blog_storage_identity_contract(db: DatabaseConnection) {
         .unwrap();
     let tokens = rustok_blog::PreviewTokenService::new(db.clone(), bus);
     let token = tokens
-        .create_token(tenant, first, admin.clone(), None)
+        .create_token(
+            rustok_api::StorageScope::try_from(tenant).unwrap(),
+            first,
+            admin.clone(),
+            None,
+        )
         .await
         .unwrap();
     let category = Uuid::new_v4();
@@ -419,29 +416,54 @@ async fn blog_storage_identity_contract(db: DatabaseConnection) {
 
     // Ordinary lifecycle writes and credential deletion remain permitted.
     let original = posts
-        .get_post(tenant, admin.clone(), first, "en")
+        .get_post(
+            rustok_api::StorageScope::try_from(tenant).unwrap(),
+            admin.clone(),
+            first,
+            "en",
+        )
         .await
         .unwrap();
     assert_eq!(original.title, "Identity source");
     assert!(matches!(
         posts
-            .get_post(foreign_tenant, admin.clone(), first, "en")
+            .get_post(
+                rustok_api::StorageScope::try_from(foreign_tenant).unwrap(),
+                admin.clone(),
+                first,
+                "en"
+            )
             .await,
         Err(BlogError::PostNotFound(_))
     ));
     assert_eq!(
         tokens
-            .list_tokens(tenant, first, admin.clone())
+            .list_tokens(
+                rustok_api::StorageScope::try_from(tenant).unwrap(),
+                first,
+                admin.clone()
+            )
             .await
             .unwrap()
             .len(),
         1
     );
     tokens
-        .revoke_token(tenant, token.id, admin.clone())
+        .revoke_token(
+            rustok_api::StorageScope::try_from(tenant).unwrap(),
+            token.id,
+            admin.clone(),
+        )
         .await
         .unwrap();
-    posts.publish_post(tenant, first, admin).await.unwrap();
+    posts
+        .publish_post(
+            rustok_api::StorageScope::try_from(tenant).unwrap(),
+            first,
+            admin,
+        )
+        .await
+        .unwrap();
 }
 
 #[tokio::test]
@@ -468,7 +490,7 @@ async fn postgres_blog_route_target_insert_and_delete_are_serialized() {
         let events = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
         let posts = PostService::new(db.clone(), events);
         let post = posts
-            .create_post(tenant, admin, draft_post("Route target"))
+            .create_post(rustok_api::StorageScope::try_from(tenant).unwrap(), admin, draft_post("Route target"))
             .await
             .unwrap();
 
@@ -594,12 +616,21 @@ async fn sqlite_blog_identity_upgrade_rejects_existing_tenant_mismatch() {
     let bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
     let posts = PostService::new(db.clone(), bus.clone());
     let post = posts
-        .create_post(tenant, admin.clone(), draft_post("Upgrade source"))
+        .create_post(
+            rustok_api::StorageScope::try_from(tenant).unwrap(),
+            admin.clone(),
+            draft_post("Upgrade source"),
+        )
         .await
         .unwrap();
     let tokens = rustok_blog::PreviewTokenService::new(db.clone(), bus);
     let token = tokens
-        .create_token(tenant, post, admin.clone(), None)
+        .create_token(
+            rustok_api::StorageScope::try_from(tenant).unwrap(),
+            post,
+            admin.clone(),
+            None,
+        )
         .await
         .unwrap();
     let move_post = |destination: Uuid| {
@@ -640,7 +671,15 @@ async fn sqlite_blog_identity_upgrade_rejects_existing_tenant_mismatch() {
         .expect_err("the repaired schema must reject another tenant move");
     assert!(error.to_string().contains("Blog identity is immutable"));
     assert_eq!(
-        tokens.list_tokens(tenant, post, admin).await.unwrap().len(),
+        tokens
+            .list_tokens(
+                rustok_api::StorageScope::try_from(tenant).unwrap(),
+                post,
+                admin
+            )
+            .await
+            .unwrap()
+            .len(),
         1
     );
 }

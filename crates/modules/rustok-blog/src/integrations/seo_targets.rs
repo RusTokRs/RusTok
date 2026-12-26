@@ -76,7 +76,8 @@ impl SeoTargetProvider for BlogSeoTargetProvider {
         };
         let result = service
             .get_post_with_locale_fallback_on_channel(
-                request.tenant_id,
+                rustok_api::StorageScope::try_from(request.tenant_id)
+                    .map_err(SeoTargetError::provider)?,
                 security,
                 request.target_id,
                 request.locale,
@@ -103,7 +104,8 @@ impl SeoTargetProvider for BlogSeoTargetProvider {
         let service = seo_post_service(runtime);
         let post = service
             .get_post_by_slug_on_channel(
-                request.tenant_id,
+                rustok_api::StorageScope::try_from(request.tenant_id)
+                    .map_err(SeoTargetError::provider)?,
                 SecurityContext::public_read(),
                 request.locale,
                 slug.as_str(),
@@ -132,7 +134,8 @@ impl SeoTargetProvider for BlogSeoTargetProvider {
             .map_err(|_| SeoTargetError::provider("invalid blog SEO bulk cursor"))?;
         let scan = service
             .scan_published_posts(
-                request.tenant_id,
+                rustok_api::StorageScope::try_from(request.tenant_id)
+                    .map_err(SeoTargetError::provider)?,
                 request.locale,
                 Some(request.default_locale),
                 after,
@@ -164,7 +167,8 @@ impl SeoTargetProvider for BlogSeoTargetProvider {
         loop {
             let page = service
                 .scan_published_posts(
-                    request.tenant_id,
+                    rustok_api::StorageScope::try_from(request.tenant_id)
+                        .map_err(SeoTargetError::provider)?,
                     request.default_locale,
                     Some(request.default_locale),
                     after,
@@ -423,7 +427,11 @@ mod tests {
                 .is_some()
         );
         post_service(&db, &event_bus)
-            .publish_post(tenant_id, post_id, admin())
+            .publish_post(
+                rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+                post_id,
+                admin(),
+            )
             .await
             .unwrap();
         request.scope = SeoTargetLoadScope::PublicRoute;

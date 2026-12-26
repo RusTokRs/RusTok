@@ -19,18 +19,18 @@ use crate::ports::taxonomy::{
 pub(super) async fn load_category_locale_copy_in_tx(
     port: &dyn BlogTaxonomyPort,
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: rustok_api::StorageScope,
     category_id: Uuid,
     locale: &str,
 ) -> BlogResult<Option<BlogTaxonomyCategoryLocaleCopy>> {
-    port.load_category_locale_copy_in_tx(txn, tenant_id, category_id, locale)
+    port.load_category_locale_copy_in_tx(txn, storage, category_id, locale)
         .await
 }
 
 pub(super) async fn sync_category_copy_in_tx(
     port: &dyn BlogTaxonomyPort,
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: rustok_api::StorageScope,
     category_id: Uuid,
     parent_id: Option<Uuid>,
     position: i32,
@@ -41,7 +41,7 @@ pub(super) async fn sync_category_copy_in_tx(
 ) -> BlogResult<()> {
     port.sync_category_copy_in_tx(
         txn,
-        tenant_id,
+        storage,
         BlogTaxonomySyncCategoryInput {
             category_id,
             parent_id,

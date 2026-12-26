@@ -1,9 +1,10 @@
 use std::sync::Arc;
 
 use chrono::{DateTime, Duration, Utc};
+use sea_orm::sea_query::ExprTrait;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder,
-    QuerySelect, Set, TransactionTrait,
+    ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
+    TransactionTrait,
 };
 use tracing::instrument;
 use uuid::Uuid;
@@ -122,14 +123,11 @@ impl PreviewTokenService {
     #[instrument(skip(self, security))]
     pub async fn create_token(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         post_id: Uuid,
         security: SecurityContext,
         ttl_hours: Option<i64>,
     ) -> BlogResult<PreviewToken> {
-        if tenant_id.is_nil() {
-            return Err(BlogError::validation("Tenant ID must not be nil"));
-        }
         if post_id.is_nil() {
             return Err(BlogError::validation("Post ID must not be nil"));
         }
@@ -152,7 +150,7 @@ impl PreviewTokenService {
         // survive and silently reactivate when the post returned to draft.
         let txn = self.db.begin().await.map_err(BlogError::from)?;
         let post = blog_post::Entity::find_by_id(post_id)
-            .filter(blog_post::Column::TenantId.eq(tenant_id))
+            .filter(storage.predicate::<blog_post::Entity>())
             .lock_exclusive()
             .one(&txn)
             .await
@@ -177,8 +175,8 @@ impl PreviewTokenService {
         // The post row is locked, so this count and the eviction below cannot
         // race another mint of the same post. Expired rows do not consume the
         // cap: they are already dead credentials waiting for the cleanup worker.
-        let active = blog_preview_token::Entity::find()
-            .filter(blog_preview_token::Column::TenantId.eq(tenant_id))
+        let active = storage
+            .rows::<blog_preview_token::Entity>()
             .filter(blog_preview_token::Column::PostId.eq(post_id))
             .filter(blog_preview_token::Column::ExpiresAt.gt(now))
             .order_by_asc(blog_preview_token::Column::CreatedAt)
@@ -194,7 +192,7 @@ impl PreviewTokenService {
                 .map(|token| token.id)
                 .collect::<Vec<_>>();
             blog_preview_token::Entity::delete_many()
-                .filter(blog_preview_token::Column::TenantId.eq(tenant_id))
+                .filter(storage.predicate::<blog_preview_token::Entity>())
                 .filter(blog_preview_token::Column::Id.is_in(evicted_ids))
                 .exec(&txn)
                 .await
@@ -206,18 +204,20 @@ impl PreviewTokenService {
         let token = generate_preview_token();
 
         let id = Uuid::new_v4();
-        blog_preview_token::ActiveModel {
-            id: Set(id),
-            tenant_id: Set(tenant_id),
-            post_id: Set(post_id),
-            token: Set(preview_token_digest(&token)),
-            created_by: Set(security.user_id),
-            expires_at: Set(expires_at.into()),
-            created_at: Set(now.into()),
-        }
-        .insert(&txn)
-        .await
-        .map_err(BlogError::from)?;
+        storage
+            .insert_on::<blog_preview_token::Entity>(
+                &txn,
+                [blog_preview_token::Model {
+                    id,
+                    post_id,
+                    token: preview_token_digest(&token),
+                    created_by: security.user_id,
+                    expires_at: expires_at.into(),
+                    created_at: now.into(),
+                }],
+            )
+            .await
+            .map_err(BlogError::from)?;
         txn.commit().await.map_err(BlogError::from)?;
 
         Ok(PreviewToken {
@@ -251,23 +251,20 @@ impl PreviewTokenService {
     /// GraphQL preview read bound to the *request's* tenant. The token remains
     /// a bearer credential, but it cannot cause the GraphQL tenant-scoped
     /// endpoint to serve a draft belonging to a different tenant.
-    pub async fn get_post_by_token_for_tenant(
+    pub async fn get_post_by_token_in_scope(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         token: &str,
         locale: &str,
         fallback_locale: Option<&str>,
     ) -> BlogResult<Option<PostResponse>> {
-        if tenant_id.is_nil() {
-            return Err(BlogError::validation("Tenant ID must not be nil"));
-        }
-        self.get_post_by_token_scoped(Some(tenant_id), token, locale, fallback_locale)
+        self.get_post_by_token_scoped(Some(storage), token, locale, fallback_locale)
             .await
     }
 
     async fn get_post_by_token_scoped(
         &self,
-        expected_tenant_id: Option<Uuid>,
+        expected_storage: Option<rustok_api::StorageScope>,
         token: &str,
         locale: &str,
         fallback_locale: Option<&str>,
@@ -276,15 +273,15 @@ impl PreviewTokenService {
         if token.is_empty() || token.len() > 128 {
             return Ok(None);
         }
-        let mut lookup = blog_preview_token::Entity::find()
-            .filter(blog_preview_token::Column::TenantId.is_not_null())
-            .filter(blog_preview_token::Column::Token.eq(preview_token_digest(token)));
-        if let Some(tenant_id) = expected_tenant_id {
-            lookup = lookup.filter(blog_preview_token::Column::TenantId.eq(tenant_id));
-        }
-        let token_record = lookup.one(&self.db).await.map_err(BlogError::from)?;
-
-        let Some(token_record) = token_record else {
+        let Some((storage, token_record)) =
+            rustok_api::bound_table::lookup_credential::<blog_preview_token::Entity>(
+                &self.db,
+                expected_storage,
+                blog_preview_token::Column::Token,
+                preview_token_digest(token),
+            )
+            .await?
+        else {
             return Ok(None);
         };
 
@@ -294,11 +291,11 @@ impl PreviewTokenService {
             return Ok(None);
         }
 
-        match rustok_api::is_tenant_module_enabled(&self.db, token_record.tenant_id, "blog").await {
+        match storage.module_enabled(&self.db, "blog").await {
             Ok(true) => {}
             Ok(false) => {
                 tracing::warn!(
-                    tenant_id = %token_record.tenant_id,
+                    storage = ?storage,
                     post_id = %token_record.post_id,
                     "Preview token read refused because the tenant no longer has the Blog module enabled"
                 );
@@ -312,12 +309,7 @@ impl PreviewTokenService {
         let post_service = PostService::new(self.db.clone(), self.event_bus.clone())
             .with_taxonomy_port(self.taxonomy_port.clone());
         let post = post_service
-            .get_draft_preview(
-                token_record.tenant_id,
-                token_record.post_id,
-                locale,
-                fallback_locale,
-            )
+            .get_draft_preview(storage, token_record.post_id, locale, fallback_locale)
             .await?;
         if post.is_none() {
             return Ok(None);
@@ -325,21 +317,26 @@ impl PreviewTokenService {
 
         // Projection may await other owners. Do not return content using a
         // credential revoked (including by publish/unpublish) during that read.
-        if !self.preview_token_is_live(&token_record).await? {
+        if !self.preview_token_is_live(storage, &token_record).await? {
             return Ok(None);
         }
         Ok(post)
     }
 
-    async fn preview_token_is_live(&self, token: &blog_preview_token::Model) -> BlogResult<bool> {
-        if !rustok_api::is_tenant_module_enabled(&self.db, token.tenant_id, "blog")
+    async fn preview_token_is_live(
+        &self,
+        storage: rustok_api::StorageScope,
+        token: &blog_preview_token::Model,
+    ) -> BlogResult<bool> {
+        if !storage
+            .module_enabled(&self.db, "blog")
             .await
             .map_err(BlogError::from)?
         {
             return Ok(false);
         }
         Ok(blog_preview_token::Entity::find_by_id(token.id)
-            .filter(blog_preview_token::Column::TenantId.eq(token.tenant_id))
+            .filter(storage.predicate::<blog_preview_token::Entity>())
             .filter(blog_preview_token::Column::PostId.eq(token.post_id))
             .filter(blog_preview_token::Column::Token.eq(token.token.as_str()))
             .filter(blog_preview_token::Column::ExpiresAt.gt(Utc::now()))
@@ -356,18 +353,15 @@ impl PreviewTokenService {
     #[instrument(skip(self, security))]
     pub async fn revoke_token(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         token_id: Uuid,
         security: SecurityContext,
     ) -> BlogResult<()> {
-        if tenant_id.is_nil() {
-            return Err(BlogError::validation("Tenant ID must not be nil"));
-        }
         if token_id.is_nil() {
             return Err(BlogError::validation("Token ID must not be nil"));
         }
         let token_record = blog_preview_token::Entity::find_by_id(token_id)
-            .filter(blog_preview_token::Column::TenantId.eq(tenant_id))
+            .filter(storage.predicate::<blog_preview_token::Entity>())
             .one(&self.db)
             .await
             .map_err(BlogError::from)?;
@@ -381,7 +375,7 @@ impl PreviewTokenService {
         // under that lock rather than authorizing against a stale post.
         let txn = self.db.begin().await.map_err(BlogError::from)?;
         let post = blog_post::Entity::find_by_id(token_record.post_id)
-            .filter(blog_post::Column::TenantId.eq(tenant_id))
+            .filter(storage.predicate::<blog_post::Entity>())
             .lock_exclusive()
             .one(&txn)
             .await
@@ -396,7 +390,7 @@ impl PreviewTokenService {
 
         let deleted = blog_preview_token::Entity::delete_many()
             .filter(blog_preview_token::Column::Id.eq(token_id))
-            .filter(blog_preview_token::Column::TenantId.eq(tenant_id))
+            .filter(storage.predicate::<blog_preview_token::Entity>())
             .filter(blog_preview_token::Column::PostId.eq(post.id))
             .exec(&txn)
             .await
@@ -414,13 +408,13 @@ impl PreviewTokenService {
     #[instrument(skip(self, security))]
     pub async fn list_tokens(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         post_id: Uuid,
         security: SecurityContext,
     ) -> BlogResult<Vec<PreviewToken>> {
         // Verify the caller has permission
         let post_service = PostService::new(self.db.clone(), self.event_bus.clone());
-        let post = post_service.find_post(tenant_id, post_id).await?;
+        let post = post_service.find_post(storage, post_id).await?;
         enforce_owned_scope(
             &security,
             Resource::BlogPosts,
@@ -428,8 +422,8 @@ impl PreviewTokenService {
             post.author_id,
         )?;
 
-        let tokens = blog_preview_token::Entity::find()
-            .filter(blog_preview_token::Column::TenantId.eq(tenant_id))
+        let tokens = storage
+            .rows::<blog_preview_token::Entity>()
             .filter(blog_preview_token::Column::PostId.eq(post_id))
             .order_by_desc(blog_preview_token::Column::CreatedAt)
             .order_by_desc(blog_preview_token::Column::Id)
@@ -458,10 +452,14 @@ impl PreviewTokenService {
     /// like every other platform work item; the table also cascades on post deletion,
     /// so this is bounded retention housekeeping rather than the only cleanup path.
     #[instrument(skip(self))]
-    pub async fn cleanup_expired(&self, tenant_id: Uuid, limit: u32) -> BlogResult<u64> {
+    pub async fn cleanup_expired(
+        &self,
+        storage: rustok_api::StorageScope,
+        limit: u32,
+    ) -> BlogResult<u64> {
         let now = Utc::now();
-        let ids = blog_preview_token::Entity::find()
-            .filter(blog_preview_token::Column::TenantId.eq(tenant_id))
+        let ids = storage
+            .rows::<blog_preview_token::Entity>()
             .filter(blog_preview_token::Column::ExpiresAt.lte(now))
             .select_only()
             .column(blog_preview_token::Column::Id)
@@ -476,7 +474,7 @@ impl PreviewTokenService {
             return Ok(0);
         }
         let result = blog_preview_token::Entity::delete_many()
-            .filter(blog_preview_token::Column::TenantId.eq(tenant_id))
+            .filter(storage.predicate::<blog_preview_token::Entity>())
             .filter(blog_preview_token::Column::ExpiresAt.lte(now))
             .filter(blog_preview_token::Column::Id.is_in(ids))
             .exec(&self.db)
@@ -488,45 +486,34 @@ impl PreviewTokenService {
 
     /// Count expired preview tokens for one tenant.
     #[instrument(skip(self))]
-    pub async fn count_expired(&self, tenant_id: Uuid) -> BlogResult<u64> {
+    pub async fn count_expired(&self, storage: rustok_api::StorageScope) -> BlogResult<u64> {
         use sea_orm::PaginatorTrait;
         let now = Utc::now();
-        blog_preview_token::Entity::find()
-            .filter(blog_preview_token::Column::TenantId.eq(tenant_id))
+        storage
+            .rows::<blog_preview_token::Entity>()
             .filter(blog_preview_token::Column::ExpiresAt.lte(now))
             .count(&self.db)
             .await
             .map_err(BlogError::from)
     }
 
-    /// List all distinct tenants with expired preview tokens.
-    #[instrument(skip(self))]
-    pub async fn list_tenants_with_expired_tokens(&self) -> BlogResult<Vec<Uuid>> {
-        let now = Utc::now();
-        blog_preview_token::Entity::find()
-            .filter(blog_preview_token::Column::TenantId.is_not_null())
-            .filter(blog_preview_token::Column::ExpiresAt.lte(now))
-            .select_only()
-            .column(blog_preview_token::Column::TenantId)
-            .group_by(blog_preview_token::Column::TenantId)
-            .order_by_asc(blog_preview_token::Column::TenantId)
-            .into_tuple::<Uuid>()
-            .all(&self.db)
-            .await
-            .map_err(BlogError::from)
+    /// Ordered discovery for the operator CLI. Each write still checks its binding.
+    pub async fn expired_token_scopes(&self) -> BlogResult<Vec<rustok_api::StorageScope>> {
+        rustok_api::bound_table::work_partitions(&self.db, blog_preview_token::Entity::find()
+            .filter(blog_preview_token::Column::ExpiresAt.lte(Utc::now()))).await.map_err(BlogError::from)
     }
 }
 
 /// Deletes every preview token of a post inside the caller's transaction. A deleted
 /// post must not leave a token that still resolves to a preview read.
-#[instrument(skip(txn), fields(tenant_id = %tenant_id, post_id = %post_id))]
+#[instrument(skip(txn), fields(storage = ?storage, post_id = %post_id))]
 pub(crate) async fn delete_post_preview_tokens_in_tx(
     txn: &sea_orm::DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: rustok_api::StorageScope,
     post_id: Uuid,
 ) -> BlogResult<u64> {
     let result = blog_preview_token::Entity::delete_many()
-        .filter(blog_preview_token::Column::TenantId.eq(tenant_id))
+        .filter(storage.predicate::<blog_preview_token::Entity>())
         .filter(blog_preview_token::Column::PostId.eq(post_id))
         .exec(txn)
         .await
@@ -559,7 +546,12 @@ mod tests {
         let post_id = create_draft_post(&db, &events, tenant_id, "preview-recheck").await;
         let service = PreviewTokenService::new(db.clone(), events.clone());
         let created = service
-            .create_token(tenant_id, post_id, admin(), None)
+            .create_token(
+                rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+                post_id,
+                admin(),
+                None,
+            )
             .await
             .expect("mint");
         let admitted = blog_preview_token::Entity::find_by_id(created.id)
@@ -569,28 +561,47 @@ mod tests {
             .expect("token exists");
         assert!(
             service
-                .preview_token_is_live(&admitted)
+                .preview_token_is_live(
+                    rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+                    &admitted
+                )
                 .await
                 .expect("live")
         );
 
         let posts = post_service(&db, &events);
         posts
-            .publish_post(tenant_id, post_id, admin())
+            .publish_post(
+                rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+                post_id,
+                admin(),
+            )
             .await
             .expect("publish");
         posts
-            .unpublish_post(tenant_id, post_id, admin())
+            .unpublish_post(
+                rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+                post_id,
+                admin(),
+            )
             .await
             .expect("unpublish");
         service
-            .create_token(tenant_id, post_id, admin(), None)
+            .create_token(
+                rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+                post_id,
+                admin(),
+                None,
+            )
             .await
             .expect("new token");
 
         assert!(
             !service
-                .preview_token_is_live(&admitted)
+                .preview_token_is_live(
+                    rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+                    &admitted
+                )
                 .await
                 .expect("recheck")
         );

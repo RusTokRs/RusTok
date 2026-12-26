@@ -33,3 +33,24 @@ impl Related<super::profile::Entity> for Entity {
 }
 
 impl ActiveModelBehavior for ActiveModel {}
+
+/// Conflict updates preserve the stored identity, parent, language and creation time.
+pub(crate) const EDITABLE: &[Column] = &[Column::DisplayName, Column::Bio, Column::UpdatedAt];
+
+pub(crate) fn copy_changes(
+    locale: String,
+    display_name: String,
+    bio: Option<String>,
+    now: DateTimeWithTimeZone,
+) -> ActiveModel {
+    use sea_orm::Set;
+    ActiveModel {
+        id: Set(Uuid::new_v4()),
+        locale: Set(locale),
+        display_name: Set(display_name),
+        bio: Set(bio),
+        created_at: Set(now),
+        updated_at: Set(now),
+        ..Default::default()
+    }
+}

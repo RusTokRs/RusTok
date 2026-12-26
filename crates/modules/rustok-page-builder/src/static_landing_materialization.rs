@@ -1,4 +1,3 @@
-use crate::dto::PageBuilderPreviewRuntime;
 use crate::interaction_providers::HostFormProviderEndpoints;
 use crate::landing::LandingProjectError;
 use crate::static_landing::StaticLandingCompiler;
@@ -7,6 +6,7 @@ use fly::{
     PageSelection, ProjectHash, ValidationSeverity,
     materialize_project_with_runtime_context_with_providers,
 };
+use rustok_page_builder_ports::dto::PageBuilderPreviewRuntime;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};

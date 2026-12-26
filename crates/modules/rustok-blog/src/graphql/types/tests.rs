@@ -106,8 +106,8 @@ fn update_post_input_conversion_rejects_invalid_scheduled_at() {
 }
 
 #[test]
-fn post_comment_fallback_locale_fails_closed_on_tenant_mismatch() {
-    use crate::graphql::types::{GqlContentStatus, GqlPost, post_comment_fallback_locale};
+fn nested_post_binding_fails_closed_on_mismatch() {
+    use crate::graphql::types::{GqlContentStatus, GqlPost};
     use rustok_api::TenantContext;
 
     let tenant = TenantContext {
@@ -120,7 +120,7 @@ fn post_comment_fallback_locale_fails_closed_on_tenant_mismatch() {
         is_active: true,
     };
     let mut post = GqlPost {
-        tenant_id: Uuid::new_v4(),
+        storage: rustok_api::StorageScope::try_from(Uuid::new_v4()).unwrap(),
         id: Uuid::new_v4(),
         requested_locale: "en".to_string(),
         effective_locale: "en".to_string(),
@@ -148,8 +148,15 @@ fn post_comment_fallback_locale_fails_closed_on_tenant_mismatch() {
         channel_slugs: Vec::new(),
         version: 1,
     };
-    assert!(post_comment_fallback_locale(&tenant, &post).is_err());
+    assert!(
+        rustok_api::StorageScope::admitted(&tenant, None, Some(post.storage.for_adapter()))
+            .is_err()
+    );
 
-    post.tenant_id = tenant.id;
-    assert_eq!(post_comment_fallback_locale(&tenant, &post).unwrap(), "en");
+    post.storage = rustok_api::StorageScope::from_active(&tenant).unwrap();
+    assert_eq!(
+        rustok_api::StorageScope::admitted(&tenant, None, Some(post.storage.for_adapter()))
+            .unwrap(),
+        post.storage
+    );
 }

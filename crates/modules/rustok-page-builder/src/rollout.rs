@@ -1,5 +1,5 @@
-use crate::dto::BuilderCapabilityKind;
 use crate::health::{ProviderHealthSnapshot, ProviderHealthState};
+use rustok_page_builder_ports::dto::BuilderCapabilityKind;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 

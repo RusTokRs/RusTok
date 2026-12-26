@@ -1,7 +1,7 @@
 use chrono::Utc;
 use sea_orm::{
-    ActiveModelTrait, ActiveValue::Set, ColumnTrait, DatabaseConnection, DatabaseTransaction,
-    EntityTrait, PaginatorTrait, QueryFilter, QuerySelect, TransactionTrait, sea_query::Expr,
+    ColumnTrait, DatabaseConnection, DatabaseTransaction, EntityTrait, PaginatorTrait, QueryFilter,
+    QuerySelect, TransactionTrait, sea_query::Expr,
 };
 use tracing::instrument;
 use uuid::Uuid;
@@ -55,13 +55,10 @@ impl CategoryCommandCore {
     #[instrument(skip(self, security, input))]
     pub async fn create(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         security: SecurityContext,
         input: CreateCategoryInput,
     ) -> BlogResult<Uuid> {
-        if tenant_id.is_nil() {
-            return Err(BlogError::validation("Tenant ID must not be nil"));
-        }
         if let Some(parent_id) = input.parent_id
             && parent_id.is_nil()
         {
@@ -87,7 +84,7 @@ impl CategoryCommandCore {
         // the write transaction opens: a rejected position must not open a
         // transaction, write a row and sync the canonical copy only to roll all of
         // it back. The authoritative check inside the transaction still runs.
-        if let Some(sibling_count) = self.count_siblings(tenant_id, parent_id).await? {
+        if let Some(sibling_count) = self.count_siblings(storage, parent_id).await? {
             let requested = u64::try_from(requested_position).unwrap_or(u64::MAX);
             if requested > sibling_count {
                 return Err(BlogError::validation(format!(
@@ -100,29 +97,31 @@ impl CategoryCommandCore {
         let txn = self.db.begin().await.map_err(BlogError::from)?;
 
         self.taxonomy_port
-            .lock_category_hierarchy_writer_in_tx(&txn, tenant_id)
+            .lock_category_hierarchy_writer_in_tx(&txn, storage)
             .await?;
-        ensure_category_tree_capacity_in_tx(&txn, tenant_id).await?;
+        ensure_category_tree_capacity_in_tx(&txn, storage).await?;
         if let Some(parent_id) = parent_id {
-            Self::ensure_exists_in_tx(&*self.taxonomy_port, &txn, tenant_id, parent_id).await?;
+            Self::ensure_exists_in_tx(&*self.taxonomy_port, &txn, storage, parent_id).await?;
         }
-        ensure_hierarchy_coverage_in_tx(&*self.taxonomy_port, &txn, tenant_id).await?;
+        ensure_hierarchy_coverage_in_tx(&*self.taxonomy_port, &txn, storage).await?;
 
-        blog_category::ActiveModel {
-            id: Set(id),
-            tenant_id: Set(tenant_id),
-            settings: Set(settings),
-            revision: Set(1),
-            created_at: Set(now.into()),
-            updated_at: Set(now.into()),
-        }
-        .insert(&txn)
-        .await?;
+        storage
+            .insert_on::<blog_category::Entity>(
+                &txn,
+                [blog_category::Model {
+                    id,
+                    settings,
+                    revision: 1,
+                    created_at: now.into(),
+                    updated_at: now.into(),
+                }],
+            )
+            .await?;
 
         category_taxonomy_sync::sync_category_copy_in_tx(
             &*self.taxonomy_port,
             &txn,
-            tenant_id,
+            storage,
             id,
             parent_id,
             requested_position,
@@ -136,14 +135,14 @@ impl CategoryCommandCore {
         canonicalize_siblings_for_insert_in_tx(
             &*self.taxonomy_port,
             &txn,
-            tenant_id,
+            storage,
             id,
             parent_id,
             requested_position,
         )
         .await?;
 
-        self.publish_blog_reindex_in_tx(&txn, tenant_id, security.user_id)
+        self.publish_blog_reindex_in_tx(&txn, storage, security.user_id)
             .await?;
         txn.commit().await.map_err(BlogError::from)?;
         Ok(id)
@@ -156,7 +155,7 @@ impl CategoryCommandCore {
     /// skipped, and the authoritative check inside the write transaction decides.
     async fn count_siblings(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         parent_id: Option<Uuid>,
     ) -> BlogResult<Option<u64>> {
         // Only identities are needed for the coverage check; do not load full
@@ -164,7 +163,7 @@ impl CategoryCommandCore {
         let category_ids = blog_category::Entity::find()
             .select_only()
             .column(blog_category::Column::Id)
-            .filter(blog_category::Column::TenantId.eq(tenant_id))
+            .filter(storage.predicate::<blog_category::Entity>())
             .into_tuple::<Uuid>()
             .all(&self.db)
             .await?;
@@ -176,7 +175,7 @@ impl CategoryCommandCore {
             .taxonomy_port
             .load_scoped_categories(
                 (&self.db).into(),
-                tenant_id,
+                storage,
                 Some(&category_ids),
                 PLATFORM_FALLBACK_LOCALE,
                 None,
@@ -197,14 +196,11 @@ impl CategoryCommandCore {
     #[instrument(skip(self, security, input))]
     pub async fn update(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         category_id: Uuid,
         security: SecurityContext,
         input: UpdateCategoryInput,
     ) -> BlogResult<CategoryResponse> {
-        if tenant_id.is_nil() {
-            return Err(BlogError::validation("Tenant ID must not be nil"));
-        }
         if category_id.is_nil() {
             return Err(BlogError::validation("Category ID must not be nil"));
         }
@@ -217,10 +213,10 @@ impl CategoryCommandCore {
         // Serialize before reading hierarchy so a concurrent structural move cannot be
         // overwritten by a stale parent/position snapshot from this update transaction.
         self.taxonomy_port
-            .lock_category_hierarchy_writer_in_tx(&txn, tenant_id)
+            .lock_category_hierarchy_writer_in_tx(&txn, storage)
             .await?;
         let category = blog_category::Entity::find_by_id(category_id)
-            .filter(blog_category::Column::TenantId.eq(tenant_id))
+            .filter(storage.predicate::<blog_category::Entity>())
             .one(&txn)
             .await?
             .ok_or_else(|| BlogError::category_not_found(category_id))?;
@@ -229,7 +225,7 @@ impl CategoryCommandCore {
         let category_ids = [category_id];
         let canonical = self
             .taxonomy_port
-            .load_scoped_categories((&txn).into(), tenant_id, Some(&category_ids), &locale, None)
+            .load_scoped_categories((&txn).into(), storage, Some(&category_ids), &locale, None)
             .await?;
         if canonical.len() != 1 {
             return Err(BlogError::invariant(format!(
@@ -240,7 +236,7 @@ impl CategoryCommandCore {
         let existing_canonical = category_taxonomy_sync::load_category_locale_copy_in_tx(
             &*self.taxonomy_port,
             &txn,
-            tenant_id,
+            storage,
             category_id,
             &locale,
         )
@@ -306,7 +302,7 @@ impl CategoryCommandCore {
             let response = load_category_response_in_tx(
                 &*self.taxonomy_port,
                 &txn,
-                tenant_id,
+                storage,
                 category_id,
                 &locale,
             )
@@ -315,7 +311,8 @@ impl CategoryCommandCore {
             return Ok(response);
         }
 
-        update_category_revision_in_tx(&txn, &category, next_resource_revision, settings).await?;
+        update_category_revision_in_tx(storage, &txn, &category, next_resource_revision, settings)
+            .await?;
 
         let placement = canonical.into_iter().next().ok_or_else(|| {
             BlogError::invariant(format!(
@@ -327,7 +324,7 @@ impl CategoryCommandCore {
         category_taxonomy_sync::sync_category_copy_in_tx(
             &*self.taxonomy_port,
             &txn,
-            tenant_id,
+            storage,
             category_id,
             parent_id,
             position,
@@ -338,19 +335,14 @@ impl CategoryCommandCore {
         )
         .await?;
 
-        self.publish_blog_reindex_in_tx(&txn, tenant_id, security.user_id)
+        self.publish_blog_reindex_in_tx(&txn, storage, security.user_id)
             .await?;
         // The canonical projection is part of command success. Read it through
         // this transaction so a broken projection also rolls back copy, revision,
         // settings, and the durable reindex event before returning an error.
-        let response = load_category_response_in_tx(
-            &*self.taxonomy_port,
-            &txn,
-            tenant_id,
-            category_id,
-            &locale,
-        )
-        .await?;
+        let response =
+            load_category_response_in_tx(&*self.taxonomy_port, &txn, storage, category_id, &locale)
+                .await?;
         txn.commit().await.map_err(BlogError::from)?;
         Ok(response)
     }
@@ -358,17 +350,14 @@ impl CategoryCommandCore {
     pub(crate) async fn ensure_exists_in_tx(
         port: &dyn BlogTaxonomyPort,
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         category_id: Uuid,
     ) -> BlogResult<()> {
-        if tenant_id.is_nil() {
-            return Err(BlogError::validation("Tenant ID must not be nil"));
-        }
         if category_id.is_nil() {
             return Err(BlogError::validation("Category ID must not be nil"));
         }
         let exists = blog_category::Entity::find_by_id(category_id)
-            .filter(blog_category::Column::TenantId.eq(tenant_id))
+            .filter(storage.predicate::<blog_category::Entity>())
             .one(txn)
             .await?;
         if exists.is_none() {
@@ -379,7 +368,7 @@ impl CategoryCommandCore {
         let canonical = port
             .load_scoped_categories(
                 txn.into(),
-                tenant_id,
+                storage,
                 Some(&ids),
                 rustok_api::PLATFORM_FALLBACK_LOCALE,
                 None,
@@ -403,13 +392,13 @@ impl CategoryCommandCore {
     async fn publish_blog_reindex_in_tx(
         &self,
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         actor_id: Option<Uuid>,
     ) -> BlogResult<()> {
         self.event_bus
-            .publish_in_tx(
+            .publish_bound_in_tx(
                 txn,
-                tenant_id,
+                storage,
                 actor_id,
                 DomainEvent::ReindexRequested {
                     target_type: "blog".to_string(),
@@ -423,12 +412,9 @@ impl CategoryCommandCore {
 
 async fn ensure_category_tree_capacity_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: rustok_api::StorageScope,
 ) -> BlogResult<()> {
-    let count = blog_category::Entity::find()
-        .filter(blog_category::Column::TenantId.eq(tenant_id))
-        .count(txn)
-        .await?;
+    let count = storage.rows::<blog_category::Entity>().count(txn).await?;
     if count >= MAX_BLOG_CATEGORY_TREE_NODES {
         return Err(BlogError::validation(format!(
             "Blog category tree cannot exceed {MAX_BLOG_CATEGORY_TREE_NODES} nodes"
@@ -440,10 +426,10 @@ async fn ensure_category_tree_capacity_in_tx(
 async fn ensure_hierarchy_coverage_in_tx(
     port: &dyn BlogTaxonomyPort,
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: rustok_api::StorageScope,
 ) -> BlogResult<()> {
-    let blog_category_ids = blog_category::Entity::find()
-        .filter(blog_category::Column::TenantId.eq(tenant_id))
+    let blog_category_ids = storage
+        .rows::<blog_category::Entity>()
         .all(txn)
         .await?
         .into_iter()
@@ -457,7 +443,7 @@ async fn ensure_hierarchy_coverage_in_tx(
     let canonical = port
         .load_scoped_categories(
             txn.into(),
-            tenant_id,
+            storage,
             Some(&blog_category_ids),
             PLATFORM_FALLBACK_LOCALE,
             Some(PLATFORM_FALLBACK_LOCALE),
@@ -484,13 +470,13 @@ async fn ensure_hierarchy_coverage_in_tx(
 async fn canonicalize_siblings_for_insert_in_tx(
     port: &dyn BlogTaxonomyPort,
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: rustok_api::StorageScope,
     category_id: Uuid,
     parent_id: Option<Uuid>,
     requested_position: i32,
 ) -> BlogResult<()> {
-    let category_ids = blog_category::Entity::find()
-        .filter(blog_category::Column::TenantId.eq(tenant_id))
+    let category_ids = storage
+        .rows::<blog_category::Entity>()
         .all(txn)
         .await?
         .into_iter()
@@ -500,7 +486,7 @@ async fn canonicalize_siblings_for_insert_in_tx(
     let canonical = port
         .load_scoped_categories(
             txn.into(),
-            tenant_id,
+            storage,
             Some(&category_ids),
             PLATFORM_FALLBACK_LOCALE,
             None,
@@ -534,7 +520,7 @@ async fn canonicalize_siblings_for_insert_in_tx(
     let mut ordered_sibling_ids = siblings.into_iter().map(|(_, id)| id).collect::<Vec<_>>();
     ordered_sibling_ids.insert(insertion_index, category_id);
 
-    port.reorder_category_siblings_in_tx(txn, tenant_id, parent_id, &ordered_sibling_ids)
+    port.reorder_category_siblings_in_tx(txn, storage, parent_id, &ordered_sibling_ids)
         .await
 }
 
@@ -574,6 +560,7 @@ pub(in crate::services::category) fn validate_persisted_category_settings(
 }
 
 async fn update_category_revision_in_tx(
+    storage: rustok_api::StorageScope,
     txn: &DatabaseTransaction,
     category: &blog_category::Model,
     next_resource_revision: i64,
@@ -590,7 +577,7 @@ async fn update_category_revision_in_tx(
             Expr::value(Utc::now().fixed_offset()),
         )
         .filter(blog_category::Column::Id.eq(category.id))
-        .filter(blog_category::Column::TenantId.eq(category.tenant_id))
+        .filter(storage.predicate::<blog_category::Entity>())
         .filter(blog_category::Column::Revision.eq(category.revision))
         .exec(txn)
         .await?;
@@ -605,17 +592,24 @@ async fn update_category_revision_in_tx(
 /// The caller holds the same tenant hierarchy lock as a normal Category edit.
 pub(in crate::services) async fn record_category_copy_change_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: rustok_api::StorageScope,
     category_id: Uuid,
 ) -> BlogResult<()> {
     let category = blog_category::Entity::find_by_id(category_id)
-        .filter(blog_category::Column::TenantId.eq(tenant_id))
+        .filter(storage.predicate::<blog_category::Entity>())
         .one(txn)
         .await?
         .ok_or_else(|| BlogError::category_not_found(category_id))?;
     validate_persisted_category_settings(&category.settings)?;
     let next_revision = next_category_revision(&category)?;
-    update_category_revision_in_tx(txn, &category, next_revision, category.settings.clone()).await
+    update_category_revision_in_tx(
+        storage,
+        txn,
+        &category,
+        next_revision,
+        category.settings.clone(),
+    )
+    .await
 }
 
 fn validate_category_name(name: &str) -> BlogResult<()> {

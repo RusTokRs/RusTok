@@ -24,7 +24,7 @@ use rustok_outbox::entity::{Column as SysEventColumn, SysEventStatus};
 use rustok_outbox::{
     OutboxModule, OutboxRelay, OutboxTransport, RelayConfig, SysEvents, TransactionalEventBus,
 };
-use rustok_page_builder::PageBuilderReviewedPublishRuntime;
+use rustok_pages::PageBuilderReviewedPublishRuntime;
 use rustok_pages::dto::{
     CreatePageInput, PageBodyInput, PageBodyRevisionInput, PageTranslationInput,
     PatchPageMetadataInput, PublishPageInput, ReviewedPagePublishRuntimeInput,

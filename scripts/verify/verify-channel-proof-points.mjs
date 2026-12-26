@@ -119,18 +119,24 @@ assertAll('crates/modules/rustok-commerce/src/storefront_shop_routes.rs', [
 ]);
 const commerceChannel = assertAll('crates/modules/rustok-commerce/src/storefront_channel.rs', [
   'ChannelSelection::IdAndSlug',
-  'shared_get::<Arc<dyn ActiveChannelSelectionPort>>()',
+  'type ActiveChannelRead = Arc<dyn ActiveChannelSelectionPort>',
+  'host.shared_get::<Option<ActiveChannelRead>>()',
+  'unwrap_or_else(|| host.shared_get::<ActiveChannelRead>())',
   'public_channel_identity_available_with_port(provider.as_deref(), tenant_id, request)',
+]);
+assertAll('crates/modules/rustok-channel/ports/src/active_selection.rs', [
+  'identity.tenant_id != tenant_id',
+  'id.is_some_and(|id| id != identity.id)',
+  'slug.is_some_and(|slug| slug != &identity.slug)',
 ]);
 const publicAdmission = commerceChannel
   .split('async fn public_channel_identity_available(')[1]
   ?.split('pub(crate) fn normalize_public_channel_slug(')[0];
 if (!publicAdmission
   || !publicAdmission.includes('provider.ok_or_else(')
-  || !publicAdmission.includes('.resolve_active_selection(')
-  || !publicAdmission.includes('identity.tenant_id == tenant_id')
-  || !publicAdmission.includes('identity.id == id')
-  || !publicAdmission.includes('identity.slug == slug')
+  || !publicAdmission.includes('resolve_verified_active_selection(')
+  || !publicAdmission.includes('request.matches_binding(tenant_id)')
+  || !publicAdmission.includes('channel.selection_projection_invalid')
   || !publicAdmission.includes('tokio::time::timeout(')
   || publicAdmission.includes('module_slug')
   || publicAdmission.includes('ChannelService::new')

@@ -9,7 +9,11 @@ description = "Workflow activity and executable scenario contracts"
 [lints]
 workspace = true
 
+[features]
+graphql = ["dep:async-graphql"]
+
 [dependencies]
+async-graphql = { workspace = true, optional = true }
 rustok-api = { workspace = true, features = ["server"] }
 serde.workspace = true
 tracing.workspace = true

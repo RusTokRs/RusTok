@@ -2,7 +2,7 @@ use async_graphql::{ComplexObject, Context, Enum, FieldError, InputObject, Resul
 
 use chrono::{DateTime, Utc};
 use rustok_api::{
-    AuthContext, Patch, Permission, RichTextDocument, RichTextView, TenantContext,
+    AuthContext, Patch, Permission, RichTextDocument, RichTextView,
     graphql::{GraphQLError, require_live_graphql_read, require_module_enabled},
     has_effective_permission,
 };
@@ -108,7 +108,7 @@ impl From<PublicCommentsAvailability> for GqlBlogCommentsAvailability {
 #[graphql(complex)]
 pub struct GqlPost {
     #[graphql(skip)]
-    pub tenant_id: Uuid,
+    pub storage: rustok_api::StorageScope,
     pub id: Uuid,
     pub requested_locale: String,
     pub effective_locale: String,
@@ -204,14 +204,15 @@ impl GqlPost {
     ) -> Result<GqlPublicCommentList> {
         let db = ctx.data::<DatabaseConnection>()?;
         let runtime = ctx.data::<BlogGraphqlRuntimeData>()?;
-        let request_tenant = ctx.data::<TenantContext>()?;
+        let (storage, fallback_locale) =
+            rustok_api::StorageScope::graphql(ctx, Some(self.storage.for_adapter()))?;
         let requested_locale = comment_locale(locale.as_deref(), &self.effective_locale);
-        let fallback_locale = post_comment_fallback_locale(request_tenant, self)?;
+
         let service = runtime.comment_service(db.clone());
         let read = list_public_comments_with_snapshot(
             &service,
             runtime.public_comments_snapshot_store(),
-            self.tenant_id,
+            storage,
             self.id,
             requested_locale.as_str(),
             Some(fallback_locale),
@@ -239,19 +240,20 @@ impl GqlPost {
         page: Option<u64>,
         per_page: Option<u64>,
     ) -> Result<GqlModerationCommentList> {
-        let auth = require_live_graphql_read(ctx, self.tenant_id).await?;
+        let auth = require_live_graphql_read(ctx, self.storage.for_adapter()).await?;
         let security = comment_moderation_security(auth)?;
         require_module_enabled(ctx, "blog").await?;
         let db = ctx.data::<DatabaseConnection>()?;
         let runtime = ctx.data::<BlogGraphqlRuntimeData>()?;
-        let request_tenant = ctx.data::<TenantContext>()?;
-        ensure_comment_tenant_binding(request_tenant, auth, self.tenant_id)?;
+        let (storage, fallback_locale) =
+            rustok_api::StorageScope::graphql(ctx, Some(self.storage.for_adapter()))?;
+
         let requested_locale = comment_locale(locale.as_deref(), &self.effective_locale);
         let service = runtime.comment_service(db.clone());
 
         let (items, total) = service
             .list_for_post_with_locale_fallback(
-                self.tenant_id,
+                storage,
                 security,
                 self.id,
                 ListCommentsFilter {
@@ -259,7 +261,7 @@ impl GqlPost {
                     page: page.unwrap_or(1).max(1),
                     per_page: per_page.unwrap_or(50).clamp(1, 100),
                 },
-                Some(request_tenant.default_locale.as_str()),
+                Some(fallback_locale),
                 None,
             )
             .await
@@ -268,7 +270,7 @@ impl GqlPost {
         // Do not release a moderation queue if the admission changed during
         // the owner read. Public comments retain their own publication policy.
         require_module_enabled(ctx, "blog").await?;
-        require_live_graphql_read(ctx, self.tenant_id).await?;
+        require_live_graphql_read(ctx, self.storage.for_adapter()).await?;
         Ok(GqlModerationCommentList {
             items: items.into_iter().map(Into::into).collect(),
             total,
@@ -282,18 +284,6 @@ fn comment_locale(requested: Option<&str>, effective_locale: &str) -> String {
         .filter(|value| !value.is_empty())
         .map(ToOwned::to_owned)
         .unwrap_or_else(|| effective_locale.to_string())
-}
-
-fn post_comment_fallback_locale<'a>(
-    tenant: &'a TenantContext,
-    post: &'a GqlPost,
-) -> Result<&'a str, async_graphql::FieldError> {
-    if tenant.id != post.tenant_id {
-        return Err(<FieldError as GraphQLError>::permission_denied(
-            "Blog comments must use the current tenant",
-        ));
-    }
-    Ok(tenant.default_locale.as_str())
 }
 
 fn comment_moderation_security(auth: &AuthContext) -> Result<SecurityContext> {
@@ -312,19 +302,6 @@ fn comment_moderation_security(auth: &AuthContext) -> Result<SecurityContext> {
         &auth.grant_type,
         &auth.permissions,
     ))
-}
-
-fn ensure_comment_tenant_binding(
-    tenant: &TenantContext,
-    auth: &AuthContext,
-    post_tenant_id: Uuid,
-) -> Result<()> {
-    if tenant.id != post_tenant_id || auth.tenant_id != post_tenant_id {
-        return Err(<FieldError as GraphQLError>::permission_denied(
-            "Blog comment moderation must use the current authenticated tenant",
-        ));
-    }
-    Ok(())
 }
 
 #[derive(SimpleObject)]
@@ -499,10 +476,10 @@ pub struct PostsFilter {
     pub sort_order: Option<GqlPostSortOrder>,
 }
 
-impl From<PostResponse> for GqlPost {
-    fn from(post: PostResponse) -> Self {
+impl From<(rustok_api::StorageScope, PostResponse)> for GqlPost {
+    fn from((scope, post): (rustok_api::StorageScope, PostResponse)) -> Self {
         Self {
-            tenant_id: post.tenant_id,
+            storage: scope,
             id: post.id,
             requested_locale: post.requested_locale,
             effective_locale: post.effective_locale,
@@ -537,10 +514,20 @@ impl From<PostResponse> for GqlPost {
     }
 }
 
-impl From<rustok_blog_ports::BlogPublishedPost> for GqlPost {
-    fn from(post: rustok_blog_ports::BlogPublishedPost) -> Self {
+impl
+    From<(
+        rustok_api::StorageScope,
+        rustok_blog_ports::BlogPublishedPost,
+    )> for GqlPost
+{
+    fn from(
+        (storage, post): (
+            rustok_api::StorageScope,
+            rustok_blog_ports::BlogPublishedPost,
+        ),
+    ) -> Self {
         Self {
-            tenant_id: post.tenant_id,
+            storage,
             id: post.id,
             requested_locale: post.requested_locale,
             effective_locale: post.effective_locale,

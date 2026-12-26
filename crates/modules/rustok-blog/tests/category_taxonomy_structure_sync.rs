@@ -54,7 +54,7 @@ async fn create_category(
 ) -> Uuid {
     service
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             admin(),
             CreateCategoryInput {
                 locale: "en".to_string(),
@@ -111,7 +111,7 @@ async fn move_reparent_syncs_taxonomy_parent_and_both_sibling_sets() {
 
     command
         .move_category(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             child_a,
             admin(),
             MoveCategoryInput {

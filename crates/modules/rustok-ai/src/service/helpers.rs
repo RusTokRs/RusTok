@@ -1,7 +1,7 @@
 use chrono::{DateTime, Utc};
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, Condition, ConnectionTrait,
-    DatabaseConnection, DbBackend, EntityTrait, PaginatorTrait, QueryFilter, Statement,
+    DatabaseConnection, EntityTrait, PaginatorTrait, QueryFilter,
 };
 use serde_json::json;
 use std::sync::{Arc, Mutex};
@@ -379,36 +379,50 @@ pub fn enforce_task_permissions(
 }
 
 pub async fn resolve_task_locale(
-    db: &DatabaseConnection,
-    tenant_id: Uuid,
-    preferred_locale: Option<&str>,
+    runtime: &super::types::AiHostRuntime,
+    operator: &AiOperatorContext,
     requested_locale: Option<&str>,
     task_slug: Option<&str>,
 ) -> AiResult<String> {
     let requested = validate_locale_tag_opt(requested_locale)?;
-    let preferred = validate_locale_tag_opt(preferred_locale)?;
-    let (tenant_default_locale, tenant_enabled_locales) =
-        load_tenant_locale_policy(db, tenant_id).await?;
-    let tenant_default_locale = tenant_default_locale.unwrap_or_else(|| "en".to_string());
-
-    if task_slug.is_some_and(task_allows_free_locale) {
-        return Ok(requested.or(preferred).unwrap_or(tenant_default_locale));
+    let preferred = validate_locale_tag_opt(operator.preferred_locale.as_deref())?;
+    let budget = std::time::Duration::from_secs(3);
+    let context = crate::direct::direct_operator_port_context(
+        operator,
+        preferred
+            .as_deref()
+            .unwrap_or(rustok_api::PLATFORM_FALLBACK_LOCALE),
+        "language_policy",
+        budget,
+    );
+    let policy = tokio::time::timeout(
+        budget,
+        runtime.language_policy()?.read_locale_policy(context),
+    )
+    .await
+    .map_err(|_| AiError::Runtime("Language policy timed out".into()))?
+    .map_err(|_| AiError::Runtime("Language policy unavailable".into()))?;
+    // An existing project can have a default language before its first
+    // language list is provisioned. A failed lookup never means default-only.
+    if policy.revision != 0 || !policy.locales.is_empty() {
+        policy
+            .validate()
+            .map_err(|_| AiError::InvalidConfig("Invalid language policy".into()))?;
     }
-
-    for candidate in [
-        requested.clone(),
-        preferred,
-        Some(tenant_default_locale.clone()),
-    ]
-    .into_iter()
-    .flatten()
-    {
-        if tenant_enabled_locales.contains(&candidate) {
+    let unrestricted = task_slug.is_some_and(task_allows_free_locale);
+    let default = policy.default_locale.as_str();
+    for candidate in requested.into_iter().chain(preferred) {
+        if unrestricted
+            || candidate == default
+            || policy
+                .locales
+                .iter()
+                .any(|entry| entry.is_enabled && entry.locale.as_str() == candidate)
+        {
             return Ok(candidate);
         }
     }
-
-    Ok(tenant_default_locale)
+    Ok(default.to_owned())
 }
 
 pub fn validate_locale_tag_opt(locale: Option<&str>) -> AiResult<Option<String>> {
@@ -418,65 +432,6 @@ pub fn validate_locale_tag_opt(locale: Option<&str>) -> AiResult<Option<String>>
 pub fn validate_locale_tag(locale: &str) -> AiResult<String> {
     normalize_locale_tag(locale)
         .ok_or_else(|| AiError::Validation(format!("invalid locale `{locale}`")))
-}
-
-pub async fn load_tenant_locale_policy(
-    db: &DatabaseConnection,
-    tenant_id: Uuid,
-) -> AiResult<(Option<String>, Vec<String>)> {
-    let backend = db.get_database_backend();
-    let statement = match backend {
-        DbBackend::Sqlite => Statement::from_sql_and_values(
-            backend,
-            "SELECT default_locale, settings FROM tenants WHERE id = ?1",
-            vec![tenant_id.into()],
-        ),
-        _ => Statement::from_sql_and_values(
-            backend,
-            "SELECT default_locale, settings FROM tenants WHERE id = $1",
-            vec![tenant_id.into()],
-        ),
-    };
-
-    let Some(row) = db.query_one_raw(statement).await.map_err(db_err)? else {
-        return Ok((Some("en".to_string()), vec!["en".to_string()]));
-    };
-
-    let default_locale = row
-        .try_get::<String>("", "default_locale")
-        .ok()
-        .and_then(|value| validate_locale_tag_opt(Some(value.as_str())).ok().flatten());
-    let settings = row
-        .try_get::<serde_json::Value>("", "settings")
-        .unwrap_or_else(|_| json!({}));
-    let mut enabled_locales = locale_list_from_settings(&settings);
-    if let Some(default_locale) = default_locale.as_ref()
-        && !enabled_locales.contains(default_locale)
-    {
-        enabled_locales.push(default_locale.clone());
-    }
-    if enabled_locales.is_empty() {
-        enabled_locales.push(default_locale.clone().unwrap_or_else(|| "en".to_string()));
-    }
-
-    Ok((default_locale, enabled_locales))
-}
-
-pub fn locale_list_from_settings(settings: &serde_json::Value) -> Vec<String> {
-    let mut locales = Vec::new();
-    for key in ["enabled_locales", "supported_locales", "locales"] {
-        if let Some(values) = settings.get(key).and_then(|value| value.as_array()) {
-            for value in values {
-                if let Some(locale) = value.as_str()
-                    && let Ok(locale) = validate_locale_tag(locale)
-                    && !locales.contains(&locale)
-                {
-                    locales.push(locale);
-                }
-            }
-        }
-    }
-    locales
 }
 
 pub fn task_allows_free_locale(task_slug: &str) -> bool {

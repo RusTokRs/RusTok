@@ -54,6 +54,7 @@ uuid.workspace = true
 flex = { workspace = true, features = ["attached"] }
 flex-ports.workspace = true
 sea-orm-migration.workspace = true
+rustok-test-host.workspace = true
 rustok-test-utils = { workspace = true, features = ["test-transport-fallback"] }
 chrono.workspace = true
 rustok-cart.workspace = true

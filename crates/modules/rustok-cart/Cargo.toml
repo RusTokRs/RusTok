@@ -25,6 +25,7 @@ server = [
     "dep:chrono",
     "dep:rust_decimal",
     "dep:rustok-api",
+    "rustok-api/runtime",
     "dep:rustok-cart-ports",
     "dep:rustok-region-ports",
     "dep:rustok-tax-ports",
@@ -68,4 +69,4 @@ rustok-region.workspace = true
 rustok-fulfillment.workspace = true
 sea-orm-migration.workspace = true
 rustok-test-utils.workspace = true
-rustok-tenant.workspace = true
+rustok-test-host.workspace = true

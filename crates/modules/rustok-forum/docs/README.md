@@ -81,6 +81,21 @@ solutions. They continue to count pending topics and approved replies in active
 threads. The counter migration reconciles rows affected by archived topics, and
 solution reconciliation uses the same topic visibility rule.
 
+## Profile changes in Forum Search
+
+Production writers use `ProfileMutationService` to save profile changes and
+`ProfileUpdated` together. The seven legacy writes on `ProfileStore`
+carry Rust `#[deprecated]` diagnostics naming their replacements. The
+repository also rejects direct calls in production sources.
+
+Auth admin account deletion deactivates the user. The same transaction calls
+`redact_profile_for_account_deactivation_in_tx`, revokes sessions and records
+`UserDeleted` with the authenticated administrator as actor. A missing profile
+still requires the event. Publication failure rolls back the transaction.
+Search uses the `forum_author:<user_id>` barrier and rebuilds from current
+owner state. This contract does not cover hard erasure or arbitrary
+`update_user` status changes.
+
 ## Integration
 
 - uses the portable `rustok-content-richtext` policy and `rustok-api::locale`, not the Content runtime;
@@ -157,6 +172,12 @@ contract because Media lifecycle admission is a read fact and does not reserve a
 asset against deletion.
 
 ## Verification
+
+The SQLite posting and voting scenarios share
+[`stored_settings`](../tests/support/stored_settings.rs). The embedded test
+host provides the Modules readers for ordinary and transactional reads.
+The stale preflight scenario replaces only the ordinary reader. Voting
+fixtures set both cooldowns to zero when writing the test settings.
 
 - `cargo xtask module validate forum`
 - `cargo xtask module test forum`

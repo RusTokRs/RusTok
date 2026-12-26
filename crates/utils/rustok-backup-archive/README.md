@@ -40,7 +40,7 @@ created no database, unauthorized CONNECT was denied, foreign key and RLS
 policy metadata survived, and a post-capture receipt remained exclusively
 in the source. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51952040749/artifacts/17912484720).
 
-Format 2 was verified in [run 51956272242](https://github.com/RusTokRs/RusTok/actions/runs/51956272242)
+Historical format 2 was verified in [run 51956272242](https://github.com/RusTokRs/RusTok/actions/runs/51956272242)
 on `b537004860646bba92c47638341c0b1ddec1c736`: seven exact unit
 invocations, one physical roundtrip, and scoped formatting passed. The
 reviewed Digital Case to Content comparison reports missing Accounting,
@@ -61,6 +61,14 @@ fixture observations, not production RPO/RTO or proof of live tenant or
 installed release compatibility.
 [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51956272242/artifacts/17915217062).
 
+Format 3 adds a bounded, live PostgreSQL journal observation and rechecks
+the exact applied rows after isolated import. The focused workflow covers
+missing source journal refusal, journal validation, source build label
+absence, a newer declared inventory preview, two exact restored journals,
+a later source migration excluded from both restores, and a mismatched
+journal claim refused after isolated import. This is pending CI and is not
+a claim of compatible forward migration execution.
+
 ## Target recovery contract
 
 The [Core Backup and offline restore ADR](../../../DECISIONS/2026-12-26-core-backup-and-offline-restore.md)
@@ -76,16 +84,23 @@ backup archive contains data, not a duplicate of the server or UI executable.
 The target [module-level compatibility contract](../../../DECISIONS/2026-12-26-core-backup-and-offline-restore.md#module-level-restore-compatibility)
 binds the recovery point to its capture instant, actual stable module/data
 owner identities, versions and applied migrations (including shared platform
-migration state), not the source build or preset. Format 2 includes a
-data-free projection and digest of the reviewed source composition; the
-source-release label and declared module versions are descriptive, not proof
-of the installed owners, migration journal or effective tenant state.
+migration state), not the source build or preset. Format 3 includes the data-free source composition projection and an
+observed applied PostgreSQL migration journal. The source-release label is
+optional; declared module versions are descriptive. The journal establishes
+recorded applied identities/timestamps, not installed module versions,
+migration source code digests, owner attribution or effective tenant state.
 
 The ordinary restore target is a fresh admitted composition with all needed
 owners, possibly newer versions and extra modules. Verify the applied
 journal against the target's retained owner migration chains and execute
-the exact forward plan on an isolated copy. Missing modules require adding
-them; present disabled modules are enablement candidates. Initialize extra
+the exact forward plan on an isolated copy. Full restore requires missing
+modules to be added; present disabled modules are enablement candidates.
+The [explicit partial restore ADR](../../../DECISIONS/2026-12-26-explicit-partial-backup-restore.md)
+allows the operator to acknowledge named absent optional owners after
+preview. It preserves any retained owner data and history, reports affected
+capabilities and a partial result, and never bypasses Core, required
+cross-owner dependencies, archive integrity, security or serving gates.
+This exceptional operation remains target work, not a CLI capability today. Initialize extra
 owners through their normal migrations. Equal versions do not prove
 compatibility; newer versions should support old published migration history,
 but missing or divergent history, failed migration or unsupported downgrade
@@ -115,7 +130,12 @@ for example by draining writers and deletion jobs before capturing both.
 The packer does not connect to PostgreSQL or freeze a running installation.
 
 - `postgres.dump`: the staged custom-format dump.
-- `capture.json`: source identity and the ordered inventory of permanent objects.
+- `capture.json`: PostgreSQL major and the ordered inventory of permanent objects;
+  `source_release` is optional diagnostic metadata.
+- `migration-journal.json`: the exact recorded installed journal, observed
+  from the same drained source while obtaining the staged dump. Use the
+  read-only command below; the packer verifies its structure and digest, but
+  cannot prove it matches an externally staged dump until isolated import.
 - `modules.toml`: the reviewed source composition, required even for an empty
   Storage inventory. Only canonical module identity, declarations and default
   enablement are projected into the archive, not the original manifest, paths,
@@ -132,6 +152,7 @@ The packer does not connect to PostgreSQL or freeze a running installation.
 ```
 
 ```sh
+PGDATABASE=rustok cargo run -p rustok-backup-archive -- observe-migration-journal > ./staging/migration-journal.json
 cargo run -p rustok-backup-archive -- pack ./staging ./platform-backup.tar
 cargo run -p rustok-backup-archive -- verify ./platform-backup.tar
 ```
@@ -146,7 +167,7 @@ deployment settings are accepted in the inventory.
 1. Drain **all** sources of writes to PostgreSQL and Storage, including
    background jobs, pending uploads, and object deletion or lifecycle tasks.
 2. While they remain drained, export the permanent Storage objects and their
-   inventory as described above (no `postgres.dump` is needed in that directory).
+   inventory as described above (neither `postgres.dump` nor `migration-journal.json` is needed in that directory).
 3. Run `capture` and keep the source stable until the command returns.
    The flag is the operator's acknowledgement, not an automatic writer fence.
 
@@ -159,7 +180,11 @@ connection settings and credentials (such as `PGHOST` and `.pgpass`), not
 archive metadata. It uses trusted `psql` and `pg_dump` binaries from PATH with
 no interactive password prompt. It checks the source's PostgreSQL major
 against the inventory, creates a private custom-format dump and verifies the
-archive before publishing. The temporary dump and archive require space in
+archive before publishing. The command reads the exact nonempty
+`public.seaql_migrations` journal before and after the dump, including
+application timestamps. A missing, invalid or changed journal prevents
+publication. The writer-drained assertion remains necessary; equal journal
+observations are not evidence of a global write fence. The temporary dump and archive require space in
 the destination directory. A nonzero PostgreSQL tool exit prevents
 publication. The command does not start or stop services, export Storage on
 its own, or capture state of an external Events broker.
@@ -168,6 +193,8 @@ its own, or capture state of an external Events broker.
 
 ```sh
 cargo run -p rustok-backup-archive -- preview-restore ./platform-backup.tar ./target/modules.toml
+# Optionally supply the canonical target export-migration-plan JSON:
+cargo run -p rustok-backup-archive -- preview-restore ./platform-backup.tar ./target/modules.toml ./target/migration-plan.json
 ```
 
 This read-only command verifies the full archive and compares its source
@@ -177,12 +204,22 @@ module declarations with the proposed target composition. It reports:
   source-default-disabled modules that may have retained data.
 - `target_default_disabled` and `enablement_candidates`: present modules
   disabled by the target defaults; candidates were enabled by source defaults.
-  A missing module requires a composition containing it. A present module
+  Full restore requires a composition containing each missing module; the
+  future explicit partial mode permits a named optional-owner exception.
+  A present module
   can be reviewed for enablement without rebuilding it.
 - `target_default_unknown`: no explicit target default list.
 - `additional_target_modules`, `declaration_changes`, and
   `unresolved_versions`: additional owners, declaration drift and unknown
   version declarations, respectively.
+
+The preview includes the exact recorded source journal and its row digest.
+An optional migration-owner `export-migration-plan` inventory compares
+applied names with the proposed target, reports missing applied identities
+and declared target names not yet applied in their exported order. It never
+authorizes migrations (`migration_authorized: false`), and does not infer
+owner attribution, code identity, schema compatibility or the next safe
+execution plan from names. Without an inventory this comparison is null.
 
 A target superset may satisfy membership; this is not compatibility or an
 authorization to restore. Compare actual admitted owner package and migration identities, the
@@ -229,7 +266,10 @@ database dumps can contain executable SQL; SHA-256 checks only integrity.
 The archive is fully verified before PostgreSQL is contacted. The tool
 creates a randomly named database from `template0`, grants no public
 connection access, and imports in one transaction without source owners or
-grants. It does not accept an existing destination database or use
+grants. It reads the restored journal back and compares all names and
+applied timestamps with the archive claim before reporting success. A
+mismatch leaves only an isolated failed database for manual inspection;
+no target is selected. It does not accept an existing destination database or use
 `pg_restore --create`/`--clean`. When import fails, it reports the new
 database for inspection or manual cleanup and does not drop it. On success,
 it prints the database name and private staging directory for the next step.
@@ -259,7 +299,7 @@ S3-compatible and multi-root restore are not implemented by this command.
 Do not route traffic to this directory until the database, module
 compatibility and target deployment settings have been verified together.
 
-## Format 2
+## Format 3
 
 Use an uncompressed tar of regular files, in this order:
 
@@ -270,7 +310,7 @@ Use an uncompressed tar of regular files, in this order:
 
 ```json
 {
-  "format_version": 2,
+  "format_version": 3,
   "source_release": "1.2.3",
   "postgres_major": 16,
   "composition": {
@@ -281,6 +321,10 @@ Use an uncompressed tar of regular files, in this order:
       "required": false, "dependencies": [], "features": [],
       "enabled_by_default": true
     }]
+  },
+  "migration_journal": {
+    "entries": [{"version": "m20250101_000001_example", "applied_at": 1735689600}],
+    "entries_sha256": "<lowercase hex SHA-256 of canonical ordered entries JSON>"
   },
   "database": {"bytes": 1234, "sha256": "<lowercase hex SHA-256>"},
   "objects": [{
@@ -299,9 +343,13 @@ Metadata is limited to 16 MiB and 100,000 objects. Payloads are hashed as
 streams without extracting or loading an object into memory.
 
 The module list is ordered by slug and validated against the canonical
-composition graph. Format 1 lacks this inventory and is rejected by the
-format 2 verifier; do not invent missing source identity. Inspect historical
-pre-release format 1 archives with their original verified utility.
+composition graph. The journal contains 1 to 4,096 entries ordered by
+bytewise migration name with no duplicates, and a SHA-256 of its canonical
+ordered JSON entries. This is a row digest, not a migration source digest.
+The previously verified pre-release formats 1 and 2 lack required current
+identity evidence and are rejected by format 3; inspect them with their
+original utility instead of inventing missing metadata. This does not
+define a published archive compatibility policy.
 
 A valid archive is not evidence of provenance or a consistent capture. A
 future capture command must obtain a single PostgreSQL + Storage recovery

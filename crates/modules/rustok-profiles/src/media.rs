@@ -64,13 +64,12 @@ pub fn profile_image_presentation(
 /// This final owner-side guard keeps profiles from accepting an adapter result for
 /// another tenant, another uploader, or a non-image asset.
 pub fn validate_profile_media_asset(
-    tenant_id: Uuid,
+    scope: rustok_api::StorageScope,
     profile_user_id: Uuid,
     slot: ProfileMediaSlot,
     asset: &MediaItem,
 ) -> ProfileResult<()> {
-    // INVARIANT: Validate that the port-provided media asset strictly matches the target profile tenant.
-    if asset.tenant_id != tenant_id {
+    if !asset.belongs_to(scope) {
         return Err(ProfileError::Validation(format!(
             "profile {} media must belong to the current tenant",
             slot.as_str()
@@ -132,7 +131,13 @@ mod tests {
         let user_id = Uuid::new_v4();
         let asset = asset(tenant_id, Some(user_id), "image/png");
 
-        validate_profile_media_asset(tenant_id, user_id, ProfileMediaSlot::Avatar, &asset).unwrap();
+        validate_profile_media_asset(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            user_id,
+            ProfileMediaSlot::Avatar,
+            &asset,
+        )
+        .unwrap();
     }
 
     #[test]
@@ -140,9 +145,13 @@ mod tests {
         let user_id = Uuid::new_v4();
         let asset = asset(Uuid::new_v4(), Some(user_id), "image/png");
 
-        let error =
-            validate_profile_media_asset(Uuid::new_v4(), user_id, ProfileMediaSlot::Banner, &asset)
-                .unwrap_err();
+        let error = validate_profile_media_asset(
+            rustok_api::StorageScope::try_from(Uuid::new_v4()).unwrap(),
+            user_id,
+            ProfileMediaSlot::Banner,
+            &asset,
+        )
+        .unwrap_err();
         assert!(error.to_string().contains("current tenant"));
     }
 
@@ -152,7 +161,7 @@ mod tests {
         let asset = asset(tenant_id, Some(Uuid::new_v4()), "image/jpeg");
 
         let error = validate_profile_media_asset(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             Uuid::new_v4(),
             ProfileMediaSlot::Avatar,
             &asset,
@@ -167,9 +176,13 @@ mod tests {
         let user_id = Uuid::new_v4();
         let asset = asset(tenant_id, Some(user_id), "video/mp4");
 
-        let error =
-            validate_profile_media_asset(tenant_id, user_id, ProfileMediaSlot::Banner, &asset)
-                .unwrap_err();
+        let error = validate_profile_media_asset(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            user_id,
+            ProfileMediaSlot::Banner,
+            &asset,
+        )
+        .unwrap_err();
         assert!(error.to_string().contains("must be an image"));
     }
 

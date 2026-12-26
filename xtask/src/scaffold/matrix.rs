@@ -22,7 +22,7 @@ mod selected_next_storefront_api;
 mod selected_public_projection_api;
 mod selected_standalone_form_api;
 
-pub(crate) const USAGE: &str = "cargo xtask module verify-scaffold [--offline] [--generated-api-tests-only | --generated-fba-api-tests-only | --generated-mounted-api-tests-only | --generated-public-mounted-api-tests-only | --generated-fba-public-mounted-api-tests-only | --generated-fba-public-collection-api-tests-only | --generated-port-api-tests-only | --generated-remote-port-api-tests-only | --generated-remote-tls-api-tests-only | --generated-selected-public-projection-api-tests-only | --generated-selected-fba-public-projection-api-tests-only | --generated-selected-fba-admin-api-tests-only | --generated-selected-standalone-form-api-tests-only | --generated-selected-next-admin-api-tests-only | --generated-selected-next-storefront-api-tests-only | --record-ports-only | --flex-donor-only | --public-index-only | --public-search-only | --public-cache-only | --public-events-only | --standalone-outbox-only | --standalone-projections-only | --composition-only | --admin-clients-only | --storefront-browser-only] [--postgres (generated API tests only)] [--dry-run (generated API tests only)]";
+pub(crate) const USAGE: &str = "cargo xtask module verify-scaffold [--offline] [--generated-api-tests-only | --generated-fba-api-tests-only | --generated-mounted-api-tests-only | --generated-public-mounted-api-tests-only | --generated-fba-public-mounted-api-tests-only | --generated-fba-public-collection-api-tests-only | --generated-port-api-tests-only | --generated-remote-port-api-tests-only | --generated-remote-tls-api-tests-only | --generated-selected-public-projection-api-tests-only | --generated-selected-fba-public-projection-api-tests-only | --generated-selected-fba-admin-api-tests-only | --generated-selected-fba-tls-api-tests-only | --generated-selected-standalone-form-api-tests-only | --generated-selected-next-admin-api-tests-only | --generated-selected-next-storefront-api-tests-only | --record-ports-only | --flex-donor-only | --public-index-only | --public-search-only | --public-cache-only | --public-events-only | --standalone-outbox-only | --standalone-projections-only | --composition-only | --admin-clients-only | --storefront-browser-only] [--postgres (generated API tests only)] [--dry-run (generated API tests only)]";
 
 const GENERATED_FBA_API_OWNER: &str = "rustok-scaffold-matrix-fba-api";
 const GENERATED_FBA_API_TEST: &str = "generated_fba_admin_graphql_receipts";
@@ -269,6 +269,7 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
             | "--generated-selected-public-projection-api-tests-only"
             | "--generated-selected-fba-public-projection-api-tests-only"
             | "--generated-selected-fba-admin-api-tests-only"
+            | "--generated-selected-fba-tls-api-tests-only"
             | "--generated-selected-standalone-form-api-tests-only"
             | "--generated-selected-next-admin-api-tests-only"
             | "--generated-selected-next-storefront-api-tests-only"
@@ -307,7 +308,9 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
         profile == Some("--generated-selected-public-projection-api-tests-only");
     let selected_fba_projection_api =
         profile == Some("--generated-selected-fba-public-projection-api-tests-only");
-    let selected_fba_admin_api = profile == Some("--generated-selected-fba-admin-api-tests-only");
+    let selected_fba_tls_api = profile == Some("--generated-selected-fba-tls-api-tests-only");
+    let selected_fba_admin_api =
+        profile == Some("--generated-selected-fba-admin-api-tests-only") || selected_fba_tls_api;
     let selected_standalone_form_api =
         profile == Some("--generated-selected-standalone-form-api-tests-only");
     let selected_next_admin_api = profile == Some("--generated-selected-next-admin-api-tests-only");
@@ -355,7 +358,7 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
         } else if selected_standalone_form_api {
             selected_standalone_form_api::preview(offline, generated_postgres)
         } else if selected_fba_admin_api {
-            selected_fba_admin_api::preview(offline, generated_postgres)
+            selected_fba_admin_api::preview(offline, generated_postgres, selected_fba_tls_api)
         } else if selected_fba_projection_api {
             selected_fba_public_projection_api::preview(offline, generated_postgres)
         } else if selected_projection_api {
@@ -388,7 +391,7 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
             "--postgres requires an explicitly disposable {GENERATED_POSTGRES_URL} with CREATE DATABASE"
         );
     }
-    if remote_tls_api {
+    if remote_tls_api || selected_fba_tls_api {
         ensure!(
             Command::new("openssl")
                 .arg("version")
@@ -489,7 +492,7 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
     } else if selected_standalone_form_api {
         matrix.generated_selected_standalone_form_api_tests(&scratch.root)?;
     } else if selected_fba_admin_api {
-        matrix.generated_selected_fba_admin_api_tests(&scratch.root)?;
+        matrix.generated_selected_fba_admin_api_tests(&scratch.root, selected_fba_tls_api)?;
     } else if selected_fba_projection_api {
         matrix.generated_selected_fba_public_projection_api_tests(&scratch.root)?;
     } else if selected_projection_api {

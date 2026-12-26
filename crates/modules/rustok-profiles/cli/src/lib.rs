@@ -76,7 +76,11 @@ impl ProfilesCommandProvider {
         workspace: CommandWorkspace,
     ) -> CliCoreResult<CommandOutcome> {
         let options = options(&request.args)?;
-        let tenant_id = workspace.id;
+        let scope = rustok_api::StorageScope::try_from(workspace.id).map_err(|_| {
+            CliCoreError::InvalidInput {
+                message: "Invalid workspace binding".into(),
+            }
+        })?;
         let limit = optional_u64(options, "limit")?.unwrap_or(500);
         if limit == 0 {
             return Err(CliCoreError::InvalidInput {
@@ -86,7 +90,7 @@ impl ProfilesCommandProvider {
         let visibility = visibility(options)?;
         let dry_run = request.dry_run || flag(options, "dry_run");
         let emit_events = !dry_run;
-        let telemetry = ProfileBackfillTimer::start(tenant_id, dry_run, emit_events);
+        let telemetry = ProfileBackfillTimer::start(scope, dry_run, emit_events);
         let host = self.runtime.require_host().map_err(|error| {
             backfill_failed(
                 &telemetry,
@@ -97,9 +101,9 @@ impl ProfilesCommandProvider {
             )
         })?;
         let db = db_clone(host);
-        let context = port_context(tenant_id);
+        let context = port_context(scope);
         let users = AuthUserBackfillDbReader::new(db.clone())
-            .list_users_for_profile_backfill(AuthUserBackfillReadRequest { tenant_id, limit })
+            .list_users_for_profile_backfill(AuthUserBackfillReadRequest::bound(scope, limit))
             .await
             .map_err(|error| {
                 backfill_failed(
@@ -141,7 +145,7 @@ impl ProfilesCommandProvider {
         let profiles = ProfileService::new(db.clone()).with_taxonomy_runtime(taxonomy);
         let existing = profiles
             .find_profile_summaries(
-                tenant_id,
+                scope,
                 &users.iter().map(|user| user.id).collect::<Vec<_>>(),
                 Some(&workspace.default_locale),
                 Some(&workspace.default_locale),
@@ -167,8 +171,8 @@ impl ProfilesCommandProvider {
                 .unwrap_or(&workspace.default_locale);
             if dry_run {
                 let plan = profiles
+                    .bind(scope)
                     .plan_backfill_profile(
-                        tenant_id,
                         user.id,
                         &user.email,
                         display_name,
@@ -183,13 +187,13 @@ impl ProfilesCommandProvider {
             }
             let result = profile_mutations
                 .backfill_profile_with_event(ProfileBackfillRequest {
-                    tenant_id,
+                    scope,
                     user_id: user.id,
                     email: &user.email,
                     display_name,
                     preferred_locale: Some(locale),
                     visibility,
-                    tenant_default_locale: Some(&workspace.default_locale),
+                    default_locale: Some(&workspace.default_locale),
                 })
                 .await
                 .map_err(|error| backfill_profile_failed(&telemetry, "profile_create", error))?;
@@ -209,7 +213,20 @@ impl ProfilesCommandProvider {
             created_profiles,
             published_events,
         );
-        Ok(CommandOutcome::success("Profiles backfill complete").with_data(serde_json::json!({"generated_at": Utc::now().to_rfc3339(), "tenant_id": tenant_id, "tenant_slug": workspace.slug, "tenant_default_locale": workspace.default_locale, "dry_run": dry_run, "emit_events": emit_events, "visibility": visibility.to_string(), "limit": limit, "scanned_users": scanned_users, "skipped_existing": skipped_existing, "planned_creates": planned_creates, "created_profiles": created_profiles, "published_events": published_events, "items": items})))
+        let report = workspace.report(serde_json::json!({
+            "generated_at": Utc::now().to_rfc3339(),
+            "dry_run": dry_run,
+            "emit_events": emit_events,
+            "visibility": visibility.to_string(),
+            "limit": limit,
+            "scanned_users": scanned_users,
+            "skipped_existing": skipped_existing,
+            "planned_creates": planned_creates,
+            "created_profiles": created_profiles,
+            "published_events": published_events,
+            "items": items,
+        }))?;
+        Ok(CommandOutcome::success("Profiles backfill complete").with_data(report))
     }
 }
 
@@ -273,14 +290,10 @@ fn visibility(
     }
 }
 
-fn port_context(tenant_id: Uuid) -> PortContext {
-    PortContext::new(
-        tenant_id.to_string(),
-        PortActor::system(),
-        "en",
-        "profiles-backfill",
-    )
-    .with_deadline(BACKFILL_READ_TIMEOUT)
+fn port_context(scope: rustok_api::StorageScope) -> PortContext {
+    scope
+        .port_context(PortActor::system(), "en", "profiles-backfill")
+        .with_deadline(BACKFILL_READ_TIMEOUT)
 }
 
 // Customer is optional in the selected distribution. No provider means
@@ -495,7 +508,7 @@ mod tests {
     async fn optional_customer_enrichment_preserves_scope_chunking_and_errors() {
         let tenant = Uuid::new_v4();
         let user_ids = (0..501).map(|_| Uuid::new_v4()).collect::<Vec<_>>();
-        let context = port_context(tenant);
+        let context = port_context(rustok_api::StorageScope::try_from(tenant).unwrap());
         // Content without Customer must not touch the absent owner/schema.
         assert!(
             read_profile_enrichments(None, &context, &user_ids)

@@ -1,14 +1,16 @@
-use crate::dto::{
-    BuilderCapabilityKind, BuilderNodePropertiesInput, BuilderNodePropertiesResult,
-    BuilderTreeInput, BuilderTreeResult, PAGE_BUILDER_FEATURE_DISABLED_ERROR_CODE,
-    PageBuilderCapabilityRequest, PageBuilderCapabilityResponse, PageBuilderErrorKind,
-    PreviewPageBuilderInput, PreviewPageBuilderResult, PublishPageBuilderInput,
-    PublishPageBuilderResult,
-};
 use crate::rollout::{BuilderCapabilityFlags, BuilderRolloutError, ensure_capability};
 use async_trait::async_trait;
 use rustok_api::{Action, Permission, Resource, has_effective_permission};
-use rustok_api::{PortCallPolicy, PortContext, PortErrorKind};
+use rustok_api::{PortCallPolicy, PortContext};
+use rustok_page_builder_ports::dto::{
+    BuilderCapabilityKind, BuilderNodePropertiesInput, BuilderNodePropertiesResult,
+    BuilderTreeInput, BuilderTreeResult, PageBuilderCapabilityRequest,
+    PageBuilderCapabilityResponse, PreviewPageBuilderInput, PreviewPageBuilderResult,
+    PublishPageBuilderInput, PublishPageBuilderResult,
+};
+use rustok_page_builder_ports::service::{
+    PageBuilderCapabilityService, PageBuilderServiceError, PageBuilderServiceResult,
+};
 use serde::Serialize;
 
 pub const PAGE_BUILDER_PAGES_READ_PERMISSION: &str = "pages:read";
@@ -39,76 +41,6 @@ pub const PAGE_BUILDER_CAPABILITY_PERMISSIONS: [PageBuilderCapabilityPermissionD
         permission: PAGE_BUILDER_PAGES_PUBLISH_PERMISSION,
     },
 ];
-
-#[async_trait]
-pub trait PageBuilderCapabilityService: Send + Sync {
-    async fn preview(
-        &self,
-        context: &PortContext,
-        input: PreviewPageBuilderInput,
-    ) -> PageBuilderServiceResult<PreviewPageBuilderResult>;
-
-    async fn tree(
-        &self,
-        context: &PortContext,
-        input: BuilderTreeInput,
-    ) -> PageBuilderServiceResult<BuilderTreeResult>;
-
-    async fn properties(
-        &self,
-        context: &PortContext,
-        input: BuilderNodePropertiesInput,
-    ) -> PageBuilderServiceResult<BuilderNodePropertiesResult>;
-
-    async fn publish(
-        &self,
-        context: &PortContext,
-        input: PublishPageBuilderInput,
-    ) -> PageBuilderServiceResult<PublishPageBuilderResult>;
-}
-
-pub type PageBuilderServiceResult<T> = Result<T, PageBuilderServiceError>;
-
-#[derive(Debug, thiserror::Error)]
-pub enum PageBuilderServiceError {
-    #[error("validation failed: {0}")]
-    Validation(String),
-    #[error("sanitize failed: {0}")]
-    Sanitize(String),
-    #[error("forbidden: {0}")]
-    Forbidden(String),
-    #[error("capability disabled: {0}")]
-    CapabilityDisabled(String),
-    #[error("runtime error: {0}")]
-    Runtime(String),
-}
-
-impl PageBuilderServiceError {
-    pub fn kind(&self) -> PageBuilderErrorKind {
-        match self {
-            Self::Validation(_) => PageBuilderErrorKind::Validation,
-            Self::Sanitize(_) => PageBuilderErrorKind::Sanitize,
-            Self::Forbidden(_) | Self::Runtime(_) => PageBuilderErrorKind::Runtime,
-            Self::CapabilityDisabled(_) => PageBuilderErrorKind::FeatureDisabled,
-        }
-    }
-
-    pub fn stable_code(&self) -> Option<&'static str> {
-        match self {
-            Self::CapabilityDisabled(_) => Some(PAGE_BUILDER_FEATURE_DISABLED_ERROR_CODE),
-            _ => None,
-        }
-    }
-
-    pub fn from_port_error(error: rustok_api::PortError) -> Self {
-        match error.kind {
-            PortErrorKind::Validation => Self::Validation(error.message),
-            PortErrorKind::Forbidden => Self::Forbidden(error.message),
-            PortErrorKind::Timeout => Self::Runtime(error.message),
-            _ => Self::Runtime(error.message),
-        }
-    }
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PageBuilderCapabilityPermissions {
@@ -267,32 +199,6 @@ impl From<BuilderRolloutError> for PageBuilderServiceError {
             BuilderRolloutError::InvalidFlagCombination(message) => Self::Validation(message),
         }
     }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PageBuilderProjectSaveResult {
-    pub page_id: String,
-    pub revision_id: String,
-    pub published: bool,
-}
-
-/// Persistence port used by the current Fly-backed Page Builder service.
-/// Implementations own storage and must preserve tenant isolation from [`PortContext`].
-#[async_trait]
-pub trait PageBuilderProjectStore: Send + Sync {
-    async fn load_project(
-        &self,
-        context: &PortContext,
-        page_id: &str,
-    ) -> PageBuilderServiceResult<Option<serde_json::Value>>;
-
-    async fn save_project(
-        &self,
-        context: &PortContext,
-        page_id: &str,
-        revision_id: &str,
-        project_data: serde_json::Value,
-    ) -> PageBuilderServiceResult<PageBuilderProjectSaveResult>;
 }
 
 pub struct CapabilityGuardedService<S> {
@@ -505,6 +411,9 @@ mod tests {
     use super::*;
     use crate::rollout::BuilderToggleProfile;
     use rustok_api::PortActor;
+    use rustok_page_builder_ports::dto::{
+        PAGE_BUILDER_FEATURE_DISABLED_ERROR_CODE, PageBuilderErrorKind,
+    };
 
     struct StubService;
 

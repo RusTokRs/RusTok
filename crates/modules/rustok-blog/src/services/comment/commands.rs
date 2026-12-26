@@ -7,18 +7,18 @@ impl CommentService {
     #[instrument(skip(self, security, input))]
     pub async fn create_public_comment(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         security: SecurityContext,
         post_id: Uuid,
         public_channel_slug: Option<&str>,
         input: CreateCommentInput,
     ) -> BlogResult<CommentResponse> {
         enforce_scope(&security, Resource::Comments, Action::Create)?;
-        self.ensure_public_comment_creation_allowed(tenant_id, post_id, public_channel_slug)
+        self.ensure_public_comment_creation_allowed(storage, post_id, public_channel_slug)
             .await?;
 
         self.create_comment_internal(
-            tenant_id,
+            storage,
             security,
             post_id,
             public_channel_slug,
@@ -39,7 +39,7 @@ impl CommentService {
     #[instrument(skip(self, security, input))]
     pub async fn create_comment(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         security: SecurityContext,
         post_id: Uuid,
         input: CreateCommentInput,
@@ -49,7 +49,7 @@ impl CommentService {
         // never authorizes writing to drafts, archived or channel-hidden posts.
         enforce_scope(&security, Resource::Comments, Action::Moderate)?;
         self.create_comment_internal(
-            tenant_id,
+            storage,
             security,
             post_id,
             None,
@@ -61,7 +61,7 @@ impl CommentService {
 
     async fn create_comment_internal(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         security: SecurityContext,
         post_id: Uuid,
         public_channel_slug: Option<&str>,
@@ -69,7 +69,7 @@ impl CommentService {
         input: CreateCommentInput,
     ) -> BlogResult<CommentResponse> {
         enforce_scope(&security, Resource::Comments, Action::Create)?;
-        self.ensure_post_exists(tenant_id, post_id).await?;
+        self.ensure_post_exists(storage, post_id).await?;
 
         if security.user_id.is_none() {
             return Err(BlogError::AuthorRequired);
@@ -86,9 +86,9 @@ impl CommentService {
         }
 
         let locale = input.locale.clone();
-        let timeout = self.comments_port_timeout(tenant_id).await;
+        let timeout = self.comments_port_timeout(storage).await;
         let context = comments_write_port_context(
-            tenant_id,
+            storage,
             &security,
             locale.as_str(),
             "create",
@@ -97,7 +97,7 @@ impl CommentService {
             timeout,
         )?;
         let record = call_comments_port(
-            tenant_id,
+            storage,
             timeout,
             self.require_comments_thread_port()?.create_comment(
                 context,
@@ -126,9 +126,9 @@ impl CommentService {
         // visibility, but a post deleted during the port call must not leave
         // an orphan comment after its TargetDeleted cleanup was delivered.
         let revalidated = match target_policy {
-            CommentTargetPolicy::Owner => self.ensure_post_exists(tenant_id, post_id).await,
+            CommentTargetPolicy::Owner => self.ensure_post_exists(storage, post_id).await,
             CommentTargetPolicy::Public => {
-                self.ensure_public_comment_creation_allowed(tenant_id, post_id, public_channel_slug)
+                self.ensure_public_comment_creation_allowed(storage, post_id, public_channel_slug)
                     .await
             }
         };
@@ -139,7 +139,7 @@ impl CommentService {
                 // the final Blog target check means the create command cannot report
                 // success without leaving a committed foreign-side effect behind.
                 if let Err(compensation_error) =
-                    self.compensate_created_comment(tenant_id, record.id).await
+                    self.compensate_created_comment(storage, record.id).await
                 {
                     return Err(BlogError::invariant(format!(
                         "Blog post {post_id} target policy could not be confirmed after comment creation and the compensating comment delete failed: {compensation_error}"
@@ -155,7 +155,7 @@ impl CommentService {
 
     async fn compensate_created_comment(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         comment_id: Uuid,
     ) -> BlogResult<()> {
         // Deterministic per compensated comment: a retry after a lost response
@@ -163,9 +163,9 @@ impl CommentService {
         // command that could fail with NotFound and mask the original error.
         let compensation_command_id = comment_id;
         let system_security = SecurityContext::system();
-        let timeout = self.comments_port_timeout(tenant_id).await;
+        let timeout = self.comments_port_timeout(storage).await;
         let context = comments_write_port_context(
-            tenant_id,
+            storage,
             &system_security,
             PLATFORM_FALLBACK_LOCALE,
             "delete-after-public-target-loss",
@@ -174,7 +174,7 @@ impl CommentService {
             timeout,
         )?;
         call_comments_port(
-            tenant_id,
+            storage,
             timeout,
             self.require_comments_thread_port()?
                 .delete_comment(context, comment_id, None),
@@ -186,14 +186,11 @@ impl CommentService {
     #[instrument(skip(self, security, input))]
     pub async fn update_comment(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         comment_id: Uuid,
         security: SecurityContext,
         input: UpdateCommentInput,
     ) -> BlogResult<CommentResponse> {
-        if tenant_id.is_nil() {
-            return Err(BlogError::validation("Tenant ID must not be nil"));
-        }
         if comment_id.is_nil() {
             return Err(BlogError::validation("Comment ID must not be nil"));
         }
@@ -208,9 +205,9 @@ impl CommentService {
             body: input.content,
         };
 
-        let timeout = self.comments_port_timeout(tenant_id).await;
+        let timeout = self.comments_port_timeout(storage).await;
         let context = comments_write_port_context(
-            tenant_id,
+            storage,
             &security,
             locale.as_str(),
             "update",
@@ -219,12 +216,12 @@ impl CommentService {
             timeout,
         )?;
         if let Err(error) = self
-            .check_comment_write_target(tenant_id, comment_id, &locale, None, timeout)
+            .check_comment_write_target(storage, comment_id, &locale, None, timeout)
             .await
         {
             return match self
                 .recover_comment_write(
-                    tenant_id,
+                    storage,
                     timeout,
                     context,
                     comment_id,
@@ -240,7 +237,7 @@ impl CommentService {
             };
         }
         let record = call_comments_port(
-            tenant_id,
+            storage,
             timeout,
             self.require_comments_thread_port()?
                 .update_comment(context, comment_id, domain_input),
@@ -252,15 +249,12 @@ impl CommentService {
     #[instrument(skip(self, security, input))]
     pub async fn moderate_comment(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         comment_id: Uuid,
         security: SecurityContext,
         input: ModerateCommentInput,
         fallback_locale: Option<&str>,
     ) -> BlogResult<CommentResponse> {
-        if tenant_id.is_nil() {
-            return Err(BlogError::validation("Tenant ID must not be nil"));
-        }
         if comment_id.is_nil() {
             return Err(BlogError::validation("Comment ID must not be nil"));
         }
@@ -281,12 +275,12 @@ impl CommentService {
             .filter(|value| !value.is_empty())
             .unwrap_or(PLATFORM_FALLBACK_LOCALE);
 
-        let timeout = self.comments_port_timeout(tenant_id).await;
+        let timeout = self.comments_port_timeout(storage).await;
         // Preserve the authenticated principal and its effective permission ceiling.
         // Comments authorizes this actor again, binds the receipt to it, and
         // publishes the status-change event with its user identity.
         let context = comments_write_port_context(
-            tenant_id,
+            storage,
             &security,
             locale,
             "moderate",
@@ -300,12 +294,12 @@ impl CommentService {
             fallback_locale: fallback_locale.map(str::to_owned),
         };
         if let Err(error) = self
-            .check_comment_write_target(tenant_id, comment_id, locale, fallback_locale, timeout)
+            .check_comment_write_target(storage, comment_id, locale, fallback_locale, timeout)
             .await
         {
             return match self
                 .recover_comment_write(
-                    tenant_id,
+                    storage,
                     timeout,
                     context,
                     comment_id,
@@ -321,7 +315,7 @@ impl CommentService {
             };
         }
         let record = call_comments_port(
-            tenant_id,
+            storage,
             timeout,
             self.require_comments_thread_port()?
                 .set_comment_status(context, comment_id, request),
@@ -333,15 +327,12 @@ impl CommentService {
     #[instrument(skip(self, security))]
     pub async fn delete_comment(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         comment_id: Uuid,
         security: SecurityContext,
         command_id: Uuid,
         expected_revision: i64,
     ) -> BlogResult<()> {
-        if tenant_id.is_nil() {
-            return Err(BlogError::validation("Tenant ID must not be nil"));
-        }
         if comment_id.is_nil() {
             return Err(BlogError::validation("Comment ID must not be nil"));
         }
@@ -354,9 +345,9 @@ impl CommentService {
                 "Expected comment revision must be positive",
             ));
         }
-        let timeout = self.comments_port_timeout(tenant_id).await;
+        let timeout = self.comments_port_timeout(storage).await;
         let context = comments_write_port_context(
-            tenant_id,
+            storage,
             &security,
             PLATFORM_FALLBACK_LOCALE,
             "delete",
@@ -366,7 +357,7 @@ impl CommentService {
         )?;
         if let Err(error) = self
             .check_comment_write_target(
-                tenant_id,
+                storage,
                 comment_id,
                 PLATFORM_FALLBACK_LOCALE,
                 None,
@@ -376,7 +367,7 @@ impl CommentService {
         {
             return match self
                 .recover_comment_write(
-                    tenant_id,
+                    storage,
                     timeout,
                     context,
                     comment_id,
@@ -392,7 +383,7 @@ impl CommentService {
             };
         }
         call_comments_port(
-            tenant_id,
+            storage,
             timeout,
             self.require_comments_thread_port()?.delete_comment(
                 context,
@@ -407,21 +398,21 @@ impl CommentService {
 
     async fn check_comment_write_target(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         comment_id: Uuid,
         locale: &str,
         fallback_locale: Option<&str>,
         timeout: Duration,
     ) -> BlogResult<()> {
         let context = comments_read_port_context(
-            tenant_id,
+            storage,
             &SecurityContext::system(),
             locale,
             comment_id,
             timeout,
         )?;
         let existing = call_comments_port(
-            tenant_id,
+            storage,
             timeout,
             self.require_comments_thread_port()?.get_comment(
                 context,
@@ -431,21 +422,21 @@ impl CommentService {
         )
         .await?;
         let post_id = Self::ensure_blog_target(&existing)?;
-        self.ensure_post_exists(tenant_id, post_id).await
+        self.ensure_post_exists(storage, post_id).await
     }
 
     /// Recovery is read-only even when the target disappeared. Never execute
     /// a fresh Comments mutation after Blog's live target check failed.
     async fn recover_comment_write(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         timeout: Duration,
         context: PortContext,
         comment_id: Uuid,
         command: CommentRecoveryCommand,
     ) -> BlogResult<CommentRecoveryOutcome> {
         call_comments_port(
-            tenant_id,
+            storage,
             timeout,
             self.require_comments_thread_port()?
                 .recover_comment_command(

@@ -49,6 +49,7 @@ ssr = [
 workspace = true
 
 [dependencies]
+rustok-page-builder-ports.workspace = true
 fly = { path = "../../../ui/fly" }
 fly-browser = { path = "../../../ui/fly/browser" }
 fly-leptos = { path = "../../../ui/fly/leptos", default-features = false }

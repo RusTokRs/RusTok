@@ -23,8 +23,8 @@ use crate::entities::{
 use crate::error::{CartError, CartResult};
 
 use super::cart::helpers::{
-    build_response, ensure_active, load_cart, load_cart_for_update_in_tx, load_cart_in_tx,
-    load_tenant_default_locale, normalize_shipping_profile_slug, recalculate_totals,
+    build_response, cart_fallback_locale, ensure_active, load_cart, load_cart_for_update_in_tx,
+    load_cart_in_tx, normalize_shipping_profile_slug, recalculate_totals,
     reconcile_cart_shipping_state, sanitize_line_item_metadata,
 };
 
@@ -108,7 +108,7 @@ impl CartMarketplaceSnapshotService {
             .and_then(rustok_api::normalize_locale_tag)
         {
             Some(locale) => locale,
-            None => load_tenant_default_locale(&transaction, tenant_id).await?,
+            None => cart_fallback_locale(&transaction, &cart).await?,
         };
         let shipping_profile_slug = super::cart::helpers::normalize_line_item_shipping_profile(
             input.line_item.fulfillment_requirement,

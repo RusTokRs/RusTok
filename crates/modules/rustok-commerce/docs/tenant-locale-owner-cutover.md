@@ -36,8 +36,10 @@ Severity: `P1` cross-module ownership and multilingual consistency defect.
 - Retained regression sources cover a default switch between owner reads,
   a foreign or malformed policy projection, and region presentation after a
   requested language is disabled.
-- The shared commerce SQLite fixture now contains the current tenant locale
-  `policy_revision` and `updated_at` columns required by the owner entity.
+- The shared Commerce fixture uses the test host's owner schema and language
+  helpers. Changes to module enablement target one project and module.
+  Commerce and Pricing admin packages include shared fixtures and declare
+  the host as a development dependency.
 - Focused verification uses formatting, the source guard,
   `cargo check -p rustok-commerce --test context_service_test`,
   `cargo test -p rustok-commerce --test context_service_test`, and

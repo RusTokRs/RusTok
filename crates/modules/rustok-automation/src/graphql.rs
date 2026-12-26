@@ -2,10 +2,10 @@ use crate::templates::{BUILTIN_TEMPLATES, WorkflowTemplate};
 use async_graphql::{Context, Object, Result, SimpleObject};
 use rustok_api::{
     Permission,
-    graphql::{extract_graphql_context, require_graphql_auth, require_modules_enabled},
+    graphql::{require_bound_graphql_auth, require_modules_enabled},
 };
 use rustok_core::ModuleRuntimeExtensions;
-use rustok_workflow_ports::{ScenarioDraft, ScenarioFactory};
+use rustok_workflow_ports::{ScenarioDraft, ScenarioDraftWriter};
 use serde_json::Value;
 use std::sync::Arc;
 use uuid::Uuid;
@@ -17,12 +17,7 @@ pub struct AutomationQuery;
 impl AutomationQuery {
     async fn workflow_templates(&self, ctx: &Context<'_>) -> Result<Vec<GqlWorkflowTemplate>> {
         require_modules_enabled(ctx, &["workflow", "automation"]).await?;
-        if ctx.data::<rustok_api::AuthContext>()?.tenant_id
-            != ctx.data::<rustok_api::TenantContext>()?.id
-        {
-            return Err(async_graphql::Error::new("The active tenant changed"));
-        }
-        require_graphql_auth(
+        require_bound_graphql_auth(
             ctx,
             &[Permission::WORKFLOWS_READ],
             "workflows:read required",
@@ -42,17 +37,7 @@ impl AutomationMutation {
         description: String,
     ) -> Result<Uuid> {
         require_modules_enabled(ctx, &["workflow", "automation"]).await?;
-        if ctx.data::<rustok_api::AuthContext>()?.tenant_id
-            != ctx.data::<rustok_api::TenantContext>()?.id
-        {
-            return Err(async_graphql::Error::new("The active tenant changed"));
-        }
-        let (db, tenant) = extract_graphql_context(ctx)?;
-        let auth = require_graphql_auth(
-            ctx,
-            &[Permission::WORKFLOWS_CREATE],
-            "workflows:create required",
-        )?;
+        let writer = ScenarioDraftWriter::from_graphql(ctx)?;
         if description.trim().is_empty() || description.len() > 4096 {
             return Err(async_graphql::Error::new(
                 "Description must contain 1 to 4096 bytes",
@@ -65,11 +50,7 @@ impl AutomationMutation {
         require_modules_enabled(ctx, &[generator.owner()]).await?;
         let generated = generator
             .generate(
-                crate::steps::alloy_script::ScriptInvocation {
-                    tenant_id: tenant.id,
-                    actor_id: auth.human_user_id(),
-                    effect_key: None,
-                },
+                writer.generator_context("automation.generate_workflow"),
                 description.clone(),
             )
             .await
@@ -93,20 +74,13 @@ impl AutomationMutation {
                 config: step.get("config").cloned().ok_or_else(invalid)?,
             });
         }
-        let factory = extensions
-            .get::<ScenarioFactory>()
-            .ok_or_else(|| async_graphql::Error::new("Workflow provider unavailable"))?;
-        (factory.0)(db.clone(), None, extensions)
-            .create_draft(
-                tenant.id,
-                auth.human_user_id(),
-                ScenarioDraft {
-                    name: generated["name"].as_str().ok_or_else(invalid)?.to_string(),
-                    description,
-                    trigger: serde_json::json!({"type":"manual"}),
-                    steps,
-                },
-            )
+        writer
+            .create_draft(ScenarioDraft {
+                name: generated["name"].as_str().ok_or_else(invalid)?.to_string(),
+                description,
+                trigger: serde_json::json!({"type":"manual"}),
+                steps,
+            })
             .await
             .map_err(|_| invalid())
     }
@@ -118,43 +92,20 @@ impl AutomationMutation {
         name: String,
     ) -> Result<Uuid> {
         require_modules_enabled(ctx, &["workflow", "automation"]).await?;
-        if ctx.data::<rustok_api::AuthContext>()?.tenant_id
-            != ctx.data::<rustok_api::TenantContext>()?.id
-        {
-            return Err(async_graphql::Error::new("The active tenant changed"));
-        }
-        let (db, tenant) = extract_graphql_context(ctx)?;
-        let auth = require_graphql_auth(
-            ctx,
-            &[Permission::WORKFLOWS_CREATE],
-            "workflows:create required",
-        )?;
+        let writer = ScenarioDraftWriter::from_graphql(ctx)?;
         let template = BUILTIN_TEMPLATES
             .iter()
             .find(|t| t.id == template_id.trim())
             .ok_or_else(|| async_graphql::Error::new("Unknown automation template"))?;
-        let extensions = ctx.data::<Arc<ModuleRuntimeExtensions>>()?;
-        let factory = extensions
-            .get::<ScenarioFactory>()
-            .ok_or_else(|| async_graphql::Error::new("Workflow provider unavailable"))?;
-        let port = (factory.0)(
-            db.clone(),
-            ctx.data_opt::<rustok_core::events::TransactionalEventBus>()
-                .cloned(),
-            extensions,
-        );
-        port.create_draft(
-            tenant.id,
-            auth.human_user_id(),
-            ScenarioDraft {
+        writer
+            .create_draft(ScenarioDraft {
                 name,
                 description: template.description.to_owned(),
                 trigger: template.trigger_config.clone(),
                 steps: template.steps.clone(),
-            },
-        )
-        .await
-        .map_err(|_| async_graphql::Error::new("Automation draft could not be created"))
+            })
+            .await
+            .map_err(|_| async_graphql::Error::new("Automation draft could not be created"))
     }
 }
 #[derive(SimpleObject)]

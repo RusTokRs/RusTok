@@ -155,13 +155,13 @@ impl PostService {
 
 fn apply_tag_filter(
     select: Select<blog_post::Entity>,
-    tenant_id: Uuid,
+    storage: rustok_api::StorageScope,
     tag_id: Uuid,
 ) -> Select<blog_post::Entity> {
     let tagged_post_ids = Query::select()
         .column(blog_post_tag::Column::PostId)
         .from(blog_post_tag::Entity)
-        .and_where(blog_post_tag::Column::TenantId.eq(tenant_id))
+        .and_where(storage.predicate::<blog_post_tag::Entity>())
         .and_where(blog_post_tag::Column::TagId.eq(tag_id))
         .to_owned();
 
@@ -581,17 +581,17 @@ fn normalize_channel_slugs(channel_slugs: &[String]) -> BlogResult<Vec<String>> 
 
 pub(crate) fn apply_public_post_channel_filter(
     select: Select<blog_post::Entity>,
-    tenant_id: Uuid,
+    storage: rustok_api::StorageScope,
     channel_slug: Option<&str>,
 ) -> Select<blog_post::Entity> {
     let unrestricted =
-        blog_post::Column::Id.not_in_subquery(all_blog_post_channel_visibility_subquery(tenant_id));
+        blog_post::Column::Id.not_in_subquery(all_blog_post_channel_visibility_subquery(storage));
     let condition = match normalize_public_channel_slug(channel_slug) {
         Some(channel_slug) => {
             Condition::any()
                 .add(unrestricted)
                 .add(blog_post::Column::Id.in_subquery(
-                    matching_blog_post_channel_visibility_subquery(tenant_id, &channel_slug),
+                    matching_blog_post_channel_visibility_subquery(storage, &channel_slug),
                 ))
         }
         None => Condition::all().add(unrestricted),
@@ -612,14 +612,14 @@ pub(crate) struct PublishedPostSourceStamp {
 /// their channel-specific admission rule.
 pub(crate) async fn published_post_source_stamps(
     db: &DatabaseConnection,
-    tenant_id: Uuid,
+    storage: rustok_api::StorageScope,
     post_ids: &[Uuid],
 ) -> BlogResult<HashMap<Uuid, PublishedPostSourceStamp>> {
     if post_ids.is_empty() {
         return Ok(HashMap::new());
     }
-    let versions = blog_post::Entity::find()
-        .filter(blog_post::Column::TenantId.eq(tenant_id))
+    let versions = storage
+        .rows::<blog_post::Entity>()
         .filter(blog_post::Column::Id.is_in(post_ids.iter().copied()))
         .filter(blog_post::Column::Status.eq(status_to_storage(BlogPostStatus::Published)))
         .filter(blog_post::Column::PublishedAt.is_not_null())
@@ -645,22 +645,22 @@ pub(crate) async fn published_post_source_stamps(
         .collect())
 }
 
-fn all_blog_post_channel_visibility_subquery(tenant_id: Uuid) -> SelectStatement {
+fn all_blog_post_channel_visibility_subquery(storage: rustok_api::StorageScope) -> SelectStatement {
     Query::select()
         .column(blog_post_channel_visibility::Column::PostId)
         .from(blog_post_channel_visibility::Entity)
-        .and_where(blog_post_channel_visibility::Column::TenantId.eq(tenant_id))
+        .and_where(storage.predicate::<blog_post_channel_visibility::Entity>())
         .to_owned()
 }
 
 fn matching_blog_post_channel_visibility_subquery(
-    tenant_id: Uuid,
+    storage: rustok_api::StorageScope,
     channel_slug: &str,
 ) -> SelectStatement {
     Query::select()
         .column(blog_post_channel_visibility::Column::PostId)
         .from(blog_post_channel_visibility::Entity)
-        .and_where(blog_post_channel_visibility::Column::TenantId.eq(tenant_id))
+        .and_where(storage.predicate::<blog_post_channel_visibility::Entity>())
         .and_where(blog_post_channel_visibility::Column::ChannelSlug.eq(channel_slug))
         .to_owned()
 }

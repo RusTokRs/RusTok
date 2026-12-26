@@ -1,0 +1,192 @@
+//! Selected Distribution with actual remote Index/Admin bindings. The
+//! disposable CA is explicitly configured before owner composition.
+include!("support/admin.rs");
+#[path = "support/tls_identity.rs"]
+mod tls_identity;
+
+use rustok_api::localized_index::{LocalizedIndexBinding, LocalizedIndexKey, LocalizedIndexReader, LocalizedIndexSources};
+use std::path::PathBuf;
+use tonic::transport::{Certificate, ClientTlsConfig};
+
+const CA_SETTING: &str = "SCAFFOLD_MATRIX_FBA_PROJECTION_API_INDEX_CA_CERT_PATH";
+
+fn extensions() -> rustok_core::Result<rustok_core::ModuleRuntimeExtensions> {
+    let registry = rustok_distribution::build_registry();
+    assert!(registry.contains(MODULE));
+    rustok_distribution::build_runtime_extensions(&registry)
+}
+
+fn selected(db: &DatabaseConnection) -> (HostRuntimeContext, Arc<dyn LocalizedIndexReader>) {
+    let extensions = extensions().unwrap();
+    let sources = extensions.get::<LocalizedIndexSources>().unwrap();
+    let binding = &sources.sources().iter().find(|source| source.module_slug == MODULE).unwrap().binding;
+    let LocalizedIndexBinding::Remote { reader, .. } = binding else {
+        panic!("selected Distribution must register a real remote Index reader");
+    };
+    let reader = reader.clone();
+    let host = extensions.apply_to_host_runtime(HostRuntimeContext::new(db.clone()))
+        .with_shared_value(DatabaseStaticModuleSettingsReader::shared(db.clone()))
+        .with_shared_value(AdminDelegation(Arc::new(Authority(db.clone()))));
+    (host, reader)
+}
+
+fn invalid_ca() {
+    let error = extensions().err().expect("invalid explicit CA must reject composition");
+    assert!(error.to_string().contains("INDEX_CA_CERT_PATH"));
+}
+
+fn start_tls(owner: &PostgresDatabase, tenants: [Uuid; 2], identity: &tls_identity::TlsIdentity) -> PostgresChild {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_generated-fba-owner-service"));
+    command
+        .env("SCAFFOLD_MATRIX_FBA_PROJECTION_API_DATABASE_URL", owner.url())
+        .env("SCAFFOLD_MATRIX_FBA_PROJECTION_API_GRPC_BIND", std::env::var("RUSTOK_SELECTED_FBA_LOOPBACK").unwrap())
+        .env("SCAFFOLD_MATRIX_FBA_PROJECTION_API_GRPC_TENANTS", format!("{},{}", tenants[0], tenants[1]))
+        .env_remove("SCAFFOLD_MATRIX_FBA_PROJECTION_API_ALLOW_INSECURE_LOOPBACK")
+        .env("SCAFFOLD_MATRIX_FBA_PROJECTION_API_TLS_CERT", &identity.cert)
+        .env("SCAFFOLD_MATRIX_FBA_PROJECTION_API_TLS_KEY", &identity.key);
+    owner.spawn_child(&mut command).unwrap()
+}
+
+async fn tls_ready(child: &PostgresChild, actor: &AuthContext, ca: &[u8]) {
+    let tls = ClientTlsConfig::new().ca_certificate(Certificate::from_pem(ca));
+    let client = GrpcAdminRecords::connect_lazy(setting("INDEX_ENDPOINT"), &setting("ADMIN_TOKEN"), Some(tls), false).unwrap();
+    for _ in 0..80 {
+        assert!(child.try_wait().await.unwrap().is_none(), "generated TLS owner exited");
+        let context = PortContext::new(actor.tenant_id.to_string(), PortActor::user(actor.user_id.to_string()),
+            "en", "tls-admin-ready")
+            .with_claim(Permission::new(Resource::Posts, Action::Read).to_string())
+            .with_deadline(Duration::from_millis(300));
+        if client.execute_admin(context, AdminOperation::Record(RecordOperation::Get {
+            id: Uuid::new_v4(), fallback_locale: None,
+        })).await.is_err_and(|error| error.kind == PortErrorKind::NotFound) {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("actual TLS owner did not become ready");
+}
+
+fn transport_refusal(error: PortError) {
+    assert!(matches!((&error.kind, error.code.as_str(), error.retryable),
+        (PortErrorKind::Unavailable, "record.service_unavailable", true)
+        | (PortErrorKind::Timeout, "record.deadline", true)
+        | (PortErrorKind::InvariantViolation, "record.remote_failed", false)),
+        "expected actual remote transport refusal, got {:?} / {}", error.kind, error.code);
+}
+
+async fn assert_index(reader: &dyn LocalizedIndexReader, tenant: Uuid, id: Uuid) {
+    let key = LocalizedIndexKey { id, locale: "en".into() };
+    assert_eq!(reader.published_revision(tenant, key.clone()).await.unwrap().unwrap().get(), 2);
+    let rows = reader.load(tenant, vec![key.clone()]).await.unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].tenant_id, tenant);
+    assert_eq!(rows[0].key, key);
+    assert_eq!(rows[0].revision.get(), 2);
+    assert_eq!(rows[0].published_title.as_deref(), Some("TLS draft"));
+}
+
+#[tokio::test]
+#[ignore = "explicit disposable PostgreSQL, isolated TLS owner and OpenSSL"]
+async fn postgres_selected_remote_admin_tls_transport() {
+    let _ = any_spawner::Executor::init_tokio();
+    let url = std::env::var("RUSTOK_SCAFFOLD_TEST_POSTGRES_URL").unwrap();
+    let ca_path = PathBuf::from(std::env::var_os(CA_SETTING).expect("explicit isolated CA fixture path"));
+    let first = tls_identity::issue();
+    let replacement = tls_identity::issue();
+    assert_ne!(first.ca, replacement.ca);
+    // The launcher supplies a new path inside its disposable harness. Never
+    // mutate process environment or overwrite an existing operator CA.
+    assert!(!ca_path.exists());
+    invalid_ca();
+    std::fs::write(&ca_path, b"").unwrap();
+    invalid_ca();
+    std::fs::write(&ca_path, b"not a PEM certificate").unwrap();
+    invalid_ca();
+    std::fs::write(&ca_path, b"-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n").unwrap();
+    invalid_ca();
+    std::fs::write(&ca_path, vec![b'x'; 1024 * 1024 + 1]).unwrap();
+    invalid_ca();
+    std::fs::write(&ca_path, &first.ca).unwrap();
+    // Even the explicit loopback exception cannot combine plaintext with
+    // a configured CA: the actual generated transport rejects that policy.
+    let tls = rustok_scaffold_matrix_fba_projection_api_ports::grpc::private_ca_tls_config(&ca_path).unwrap();
+    let plaintext = format!("http://{}", std::env::var("RUSTOK_SELECTED_FBA_LOOPBACK").unwrap());
+    let refused = GrpcAdminRecords::connect_lazy(plaintext, &setting("ADMIN_TOKEN"), Some(tls), true)
+        .err().expect("explicit CA must reject plaintext");
+    assert_eq!(refused.kind, PortErrorKind::Validation);
+    assert_eq!(refused.code, "record.endpoint_invalid");
+
+    let owner_name = unique_postgres_database_name("scaffold_tls_admin_owner");
+    let host_name = unique_postgres_database_name("scaffold_tls_admin_host");
+    with_postgres_databases(&url, [&owner_name, &host_name], |[owner, host]| async move {
+        let db = owner.connection();
+        let host_db = host.connection();
+        let primary = Uuid::new_v4();
+        let foreign = Uuid::new_v4();
+        let tenants = [primary, foreign];
+        prepare(&db, &host_db, tenants).await;
+        let actor = auth(primary);
+        let service = start_tls(&owner, tenants, &first);
+        tls_ready(&service, &actor, &first.ca).await;
+        let (old_host, old_index) = selected(&host_db);
+        let graphql = schema(old_host.clone());
+
+        let create_key = Uuid::new_v4();
+        let create = |key: Uuid| request(document!("create_admin_record"),
+            json!({"input":{"locale":"en","title":"TLS draft"},"idempotencyKey":key}), primary, Some(&actor));
+        let created: Record = success(graphql.execute(create(create_key)).await, CREATE);
+        assert_eq!((created.title.as_str(), created.revision.as_str()), ("TLS draft", "1"));
+        let replay: Record = mounted(&old_host, "create-record", primary, &actor,
+            json!({"input":{"locale":"en","title":"TLS draft"},"idempotency_key":create_key})).await;
+        assert_eq!(replay, created);
+        receipt(&db, &actor, create_key, "create", None,
+            &RecordOperation::Create(SaveTitle {locale:"en".into(),title:"TLS draft".into()}), &created).await;
+
+        let publish_key = Uuid::new_v4();
+        let publish_wire = json!({"id":created.id,"expected_revision":"1","published":true,"locale":"en","idempotency_key":publish_key});
+        let published: Record = mounted(&old_host, "set-record-publication", primary, &actor, publish_wire.clone()).await;
+        assert_eq!((published.revision.as_str(), published.published), ("2", true));
+        assert_index(old_index.as_ref(), primary, created.id).await;
+        assert_eq!(old_index.published_revision(foreign, LocalizedIndexKey {id:created.id,locale:"en".into()}).await.unwrap(), None);
+        assert_eq!(receipt_count(&db).await, 2);
+        let facts = SysEvents::find().all(&db).await.unwrap();
+        assert_eq!(facts.len(), 1);
+        let sealed: rustok_events::ContractEventEnvelope = serde_json::from_value(facts[0].payload.clone()).unwrap();
+        assert_eq!(sealed.actor_id(), Some(actor.user_id));
+        assert_eq!(sealed.tenant_id(), primary);
+
+        // Changing the file does not silently replace either live provider's
+        // immutable policy snapshot. A new composition trusts only the new CA.
+        std::fs::write(&ca_path, &replacement.ca).unwrap();
+        assert_index(old_index.as_ref(), primary, created.id).await;
+        let read: Record = mounted(&old_host, "record", primary, &actor,
+            json!({"id":created.id,"locale":"en"})).await;
+        assert_eq!(read, published);
+        let (new_host, new_index) = selected(&host_db);
+        let new_graphql = schema(new_host.clone());
+        rejected(new_graphql.execute(create(Uuid::new_v4())).await, CREATE, "INTERNAL_ERROR");
+        blocked(&new_host, "set-record-publication", primary, Some(&actor), publish_wire.clone(), "INTERNAL_SERVER_ERROR").await;
+        transport_refusal(new_index.published_revision(primary, LocalizedIndexKey {id:created.id, locale:"en".into()}).await.unwrap_err());
+        assert_eq!(receipt_count(&db).await, 2);
+        assert_eq!(SysEvents::find().all(&db).await.unwrap()[0].id, facts[0].id);
+
+        service.terminate().await.unwrap();
+        let restarted = start_tls(&owner, tenants, &replacement);
+        tls_ready(&restarted, &actor, &replacement.ca).await;
+        // Even a newly issued write with the retired root cannot reach the
+        // owner. A new provider composition on the replacement CA may replay
+        // the original committed publication without another fact.
+        rejected(graphql.execute(create(Uuid::new_v4())).await, CREATE, "INTERNAL_ERROR");
+        transport_refusal(old_index.published_revision(primary, LocalizedIndexKey {id:created.id, locale:"en".into()}).await.unwrap_err());
+        let (recovered, recovered_index) = selected(&host_db);
+        let replay: Record = mounted(&recovered, "set-record-publication", primary, &actor, publish_wire).await;
+        assert_eq!(replay, published);
+        assert_index(recovered_index.as_ref(), primary, created.id).await;
+        assert_eq!(receipt_count(&db).await, 2);
+        let after = SysEvents::find().all(&db).await.unwrap();
+        assert_eq!(after.len(), 1);
+        assert_eq!(after[0].id, facts[0].id);
+        restarted.terminate().await.unwrap();
+        Ok::<_, sea_orm::DbErr>(())
+    }).await.unwrap();
+}

@@ -504,7 +504,9 @@ pub async fn ensure_commerce_schema(db: &DatabaseConnection) {
         schema.create_table_from_entity(channel_resolution_policy_rule::Entity),
     )
     .await;
-    ensure_tenant_tables(db).await;
+    rustok_test_host::create_project_schema(db)
+        .await
+        .expect("create project schema");
     ensure_field_definition_tables(db).await;
     let migration_manager = SchemaManager::new(db);
     if !migration_manager
@@ -702,42 +704,6 @@ async fn create_entity_table(
     db.execute_raw(builder.build(&statement))
         .await
         .expect("failed to create commerce test table");
-}
-
-async fn ensure_tenant_tables(db: &DatabaseConnection) {
-    for sql in [
-        "CREATE TABLE IF NOT EXISTS tenants (
-            id TEXT PRIMARY KEY NOT NULL,
-            name TEXT NOT NULL,
-            slug TEXT NOT NULL,
-            domain TEXT NULL,
-            settings TEXT NOT NULL DEFAULT '{}',
-            default_locale TEXT NOT NULL,
-            is_active INTEGER NOT NULL DEFAULT 1,
-            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-        )",
-        "CREATE TABLE IF NOT EXISTS tenant_locales (
-            id TEXT PRIMARY KEY NOT NULL,
-            tenant_id TEXT NOT NULL,
-            locale TEXT NOT NULL,
-            name TEXT NOT NULL,
-            native_name TEXT NOT NULL,
-            is_default INTEGER NOT NULL DEFAULT 0,
-            is_enabled INTEGER NOT NULL DEFAULT 1,
-            fallback_locale TEXT NULL,
-            policy_revision INTEGER NOT NULL DEFAULT 0,
-            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-        )",
-    ] {
-        db.execute_raw(Statement::from_string(
-            DatabaseBackend::Sqlite,
-            sql.to_string(),
-        ))
-        .await
-        .expect("failed to create tenant context test table");
-    }
 }
 
 async fn ensure_field_definition_tables(db: &DatabaseConnection) {

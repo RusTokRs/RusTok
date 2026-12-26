@@ -46,7 +46,7 @@ async fn public_visible_listing_filters_by_typed_channel_relation() {
     ] {
         post_service
             .create_post(
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).unwrap(),
                 admin.clone(),
                 CreatePostInput {
                     command_id: uuid::Uuid::new_v4(),
@@ -72,7 +72,7 @@ async fn public_visible_listing_filters_by_typed_channel_relation() {
 
     let visible = post_service
         .list_public_visible_keyset(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             PublicPostsPageQuery {
                 locale: Some("en".to_string()),
                 per_page: Some(10),
@@ -97,7 +97,7 @@ async fn public_visible_listing_filters_by_typed_channel_relation() {
 
     let editorial = post_service
         .public_editorial_feed(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             "fr",
             Some("en"),
             Some("web"),
@@ -115,7 +115,12 @@ async fn public_visible_listing_filters_by_typed_channel_relation() {
     editorial_slugs.sort();
     assert_eq!(editorial_slugs, ["global", "web-visible"]);
     let rss = post_service
-        .list_public_feed_posts(tenant_id, "fr", Some("en"), Some("web"))
+        .list_public_feed_posts(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            "fr",
+            Some("en"),
+            Some("web"),
+        )
         .await
         .unwrap();
     let mut rss_slugs = rss.into_iter().map(|item| item.slug).collect::<Vec<_>>();
@@ -126,7 +131,7 @@ async fn public_visible_listing_filters_by_typed_channel_relation() {
         let selection = crate::PublicFeaturedSelection::ArticleSlug(slug);
         let feed = post_service
             .public_editorial_feed(
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).unwrap(),
                 "fr",
                 Some("en"),
                 Some("web"),
@@ -177,7 +182,7 @@ async fn public_visible_listing_filters_by_typed_channel_relation() {
         assert!(
             post_service
                 .get_post_by_slug_on_channel(
-                    tenant,
+                    rustok_api::StorageScope::try_from(tenant).unwrap(),
                     SecurityContext::public_read(),
                     "en",
                     slug,
@@ -193,7 +198,14 @@ async fn public_visible_listing_filters_by_typed_channel_relation() {
 
     assert!(
         post_service
-            .get_post_by_slug_on_channel(tenant_id, admin, "en", "mobile-only", None, Some("web"))
+            .get_post_by_slug_on_channel(
+                rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+                admin,
+                "en",
+                "mobile-only",
+                None,
+                Some("web")
+            )
             .await
             .expect("tenant-wide editor lookup should succeed")
             .is_some()
@@ -212,7 +224,14 @@ async fn public_visible_listing_filters_by_typed_channel_relation() {
     let customer = SecurityContext::new(UserRole::Customer, Some(Uuid::new_v4()));
     assert!(
         post_service
-            .get_post_by_slug_on_channel(tenant_id, customer, "en", "global", None, Some("web"))
+            .get_post_by_slug_on_channel(
+                rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+                customer,
+                "en",
+                "global",
+                None,
+                Some("web")
+            )
             .await
             .expect("inactive channel should produce a normal absence result")
             .is_none()
@@ -238,7 +257,7 @@ async fn public_visible_keyset_keeps_pinned_post_via_cursor_rank() {
     for index in 0..5 {
         let post = post_service
             .create_post(
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).unwrap(),
                 admin.clone(),
                 CreatePostInput {
                     command_id: uuid::Uuid::new_v4(),
@@ -268,7 +287,11 @@ async fn public_visible_keyset_keeps_pinned_post_via_cursor_rank() {
     // repeat or skip the remaining posts.
     let pinned = created[0];
     post_service
-        .pin_post(tenant_id, pinned, admin.clone())
+        .pin_post(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            pinned,
+            admin.clone(),
+        )
         .await
         .expect("published post should be pinnable");
 
@@ -280,7 +303,7 @@ async fn public_visible_keyset_keeps_pinned_post_via_cursor_rank() {
         assert!(pages <= 5, "keyset pagination must terminate");
         let page = post_service
             .list_public_visible_keyset(
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).unwrap(),
                 PublicPostsPageQuery {
                     locale: Some("en".to_string()),
                     per_page: Some(2),
@@ -337,7 +360,7 @@ async fn editorial_latest_is_chronological_and_excludes_only_the_displayed_featu
     for day in 1..=26 {
         let id = service
             .create_post(
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).unwrap(),
                 admin.clone(),
                 CreatePostInput {
                     command_id: Uuid::new_v4(),
@@ -373,7 +396,7 @@ async fn editorial_latest_is_chronological_and_excludes_only_the_displayed_featu
     }
     let read = |featured_selection| {
         service.public_editorial_feed(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             "en",
             Some("en"),
             Some("web"),
@@ -390,7 +413,11 @@ async fn editorial_latest_is_chronological_and_excludes_only_the_displayed_featu
     );
 
     service
-        .pin_post(tenant_id, posts[0], admin.clone())
+        .pin_post(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            posts[0],
+            admin.clone(),
+        )
         .await
         .unwrap();
     let old_pinned = read(crate::PublicFeaturedSelection::Pinned).await.unwrap();
@@ -401,7 +428,12 @@ async fn editorial_latest_is_chronological_and_excludes_only_the_displayed_featu
     );
 
     let rss = service
-        .list_public_feed_posts(tenant_id, "en", Some("en"), Some("web"))
+        .list_public_feed_posts(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            "en",
+            Some("en"),
+            Some("web"),
+        )
         .await
         .unwrap();
     assert_eq!(
@@ -426,10 +458,21 @@ async fn editorial_latest_is_chronological_and_excludes_only_the_displayed_featu
     );
 
     service
-        .unpin_post(tenant_id, posts[0], admin.clone())
+        .unpin_post(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            posts[0],
+            admin.clone(),
+        )
         .await
         .unwrap();
-    service.pin_post(tenant_id, posts[25], admin).await.unwrap();
+    service
+        .pin_post(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            posts[25],
+            admin,
+        )
+        .await
+        .unwrap();
     let newest_pinned = read(crate::PublicFeaturedSelection::Automatic)
         .await
         .unwrap();
@@ -439,7 +482,12 @@ async fn editorial_latest_is_chronological_and_excludes_only_the_displayed_featu
         posts[20..25].iter().rev().copied().collect::<Vec<_>>()
     );
     let rss_after_pin = service
-        .list_public_feed_posts(tenant_id, "en", Some("en"), Some("web"))
+        .list_public_feed_posts(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            "en",
+            Some("en"),
+            Some("web"),
+        )
         .await
         .unwrap();
     assert_eq!(ids(&rss_after_pin), ids(&rss));
@@ -461,7 +509,7 @@ async fn customer_list_hides_a_published_post_without_a_publication_timestamp() 
 
     let healthy = post_service
         .create_post(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             admin.clone(),
             CreatePostInput {
                 command_id: uuid::Uuid::new_v4(),
@@ -485,7 +533,7 @@ async fn customer_list_hides_a_published_post_without_a_publication_timestamp() 
         .expect("published post should be created");
     let damaged = post_service
         .create_post(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             admin.clone(),
             CreatePostInput {
                 command_id: uuid::Uuid::new_v4(),
@@ -520,7 +568,7 @@ async fn customer_list_hides_a_published_post_without_a_publication_timestamp() 
 
     let listed_for_customer = post_service
         .list_posts(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             customer.clone(),
             PostListQuery {
                 per_page: Some(10),
@@ -541,13 +589,23 @@ async fn customer_list_hides_a_published_post_without_a_publication_timestamp() 
     );
 
     let denied_detail = post_service
-        .get_post(tenant_id, customer.clone(), damaged, "en")
+        .get_post(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            customer.clone(),
+            damaged,
+            "en",
+        )
         .await
         .expect_err("unstamped published detail is not public");
     assert!(matches!(denied_detail, BlogError::Forbidden(_)));
     assert!(
         post_service
-            .get_post_by_slug(tenant_id, customer.clone(), "en", "damaged")
+            .get_post_by_slug(
+                rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+                customer.clone(),
+                "en",
+                "damaged"
+            )
             .await
             .expect("slug lookup should succeed")
             .is_none(),
@@ -555,7 +613,12 @@ async fn customer_list_hides_a_published_post_without_a_publication_timestamp() 
     );
     assert_eq!(
         post_service
-            .get_post(tenant_id, admin.clone(), damaged, "en")
+            .get_post(
+                rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+                admin.clone(),
+                damaged,
+                "en"
+            )
             .await
             .expect("an editor may repair the broken post")
             .id,
@@ -566,7 +629,7 @@ async fn customer_list_hides_a_published_post_without_a_publication_timestamp() 
     // apply the same rule.
     let explicit = post_service
         .list_posts(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             customer,
             PostListQuery {
                 status: Some(BlogPostStatus::Published),
@@ -580,7 +643,7 @@ async fn customer_list_hides_a_published_post_without_a_publication_timestamp() 
 
     let listed_for_admin = post_service
         .list_posts(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             admin,
             PostListQuery {
                 per_page: Some(10),
@@ -612,17 +675,29 @@ async fn reader_lists_skip_untranslated_posts_before_limit() {
     let mut broken_input = crate::tests::hardening::post_input("missing-translation");
     broken_input.publish = true;
     let broken = post_service
-        .create_post(tenant_id, admin.clone(), broken_input)
+        .create_post(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            admin.clone(),
+            broken_input,
+        )
         .await
         .expect("published post should be created");
     let mut healthy_input = crate::tests::hardening::post_input("healthy-translation");
     healthy_input.publish = true;
     let healthy = post_service
-        .create_post(tenant_id, admin.clone(), healthy_input)
+        .create_post(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            admin.clone(),
+            healthy_input,
+        )
         .await
         .expect("second published post should be created");
     post_service
-        .pin_post(tenant_id, broken, admin)
+        .pin_post(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            broken,
+            admin,
+        )
         .await
         .expect("the future damaged post is pinnable");
 
@@ -634,7 +709,7 @@ async fn reader_lists_skip_untranslated_posts_before_limit() {
 
     let page = post_service
         .list_public_visible_keyset(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             PublicPostsPageQuery {
                 locale: Some("en".to_string()),
                 per_page: Some(1),
@@ -675,7 +750,7 @@ async fn reader_lists_skip_untranslated_posts_before_limit() {
     for status in [None, Some(crate::BlogPostStatus::Published)] {
         let page = post_service
             .list_posts_with_locale_fallback_on_channel(
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).unwrap(),
                 SecurityContext::public_read(),
                 PostListQuery {
                     status,
@@ -717,21 +792,29 @@ async fn customer_channel_scope_applies_before_post_list_keyset() {
     restricted.publish = true;
     restricted.channel_slugs = Some(vec!["mobile".to_string()]);
     let mobile_id = service
-        .create_post(tenant_id, admin.clone(), restricted)
+        .create_post(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            admin.clone(),
+            restricted,
+        )
         .await
         .expect("mobile published post should be created");
 
     let mut global = crate::tests::hardening::post_input("public-global");
     global.publish = true;
     let global_id = service
-        .create_post(tenant_id, admin.clone(), global)
+        .create_post(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            admin.clone(),
+            global,
+        )
         .await
         .expect("global published post should be created");
 
     assert!(
         service
             .get_post_with_locale_fallback_on_channel(
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).unwrap(),
                 customer.clone(),
                 mobile_id,
                 "en",
@@ -744,7 +827,13 @@ async fn customer_channel_scope_applies_before_post_list_keyset() {
     );
     assert!(
         service
-            .get_post_with_locale_fallback(tenant_id, customer.clone(), mobile_id, "en", Some("en"))
+            .get_post_with_locale_fallback(
+                rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+                customer.clone(),
+                mobile_id,
+                "en",
+                Some("en")
+            )
             .await
             .is_err(),
         "an unscoped public reader may only see globally visible posts"
@@ -752,7 +841,7 @@ async fn customer_channel_scope_applies_before_post_list_keyset() {
     assert_eq!(
         service
             .get_post_with_locale_fallback_on_channel(
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).unwrap(),
                 admin.clone(),
                 mobile_id,
                 "en",
@@ -767,7 +856,7 @@ async fn customer_channel_scope_applies_before_post_list_keyset() {
 
     let first = service
         .list_posts_with_locale_fallback_on_channel(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             customer.clone(),
             PostListQuery {
                 locale: Some("en".to_string()),
@@ -788,7 +877,7 @@ async fn customer_channel_scope_applies_before_post_list_keyset() {
 
     let mobile = service
         .list_posts_with_locale_fallback_on_channel(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             customer,
             PostListQuery {
                 locale: Some("en".to_string()),
@@ -804,7 +893,7 @@ async fn customer_channel_scope_applies_before_post_list_keyset() {
 
     let all_for_admin = service
         .list_posts_with_locale_fallback_on_channel(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             admin,
             PostListQuery::default(),
             Some("en"),
@@ -833,7 +922,7 @@ async fn public_comment_target_uses_same_normalized_channel_as_post_listing() {
     input.channel_slugs = Some(vec!["web".to_string()]);
     let post_id = posts
         .create_post(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4())),
             input,
         )
@@ -846,13 +935,21 @@ async fn public_comment_target_uses_same_normalized_channel_as_post_listing() {
     let comments = crate::CommentService::from_runtime_capabilities(db, None, None)
         .with_channel_availability(availability);
     comments
-        .ensure_public_post_visible(tenant_id, post_id, Some(" WEB "))
+        .ensure_public_post_visible(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            post_id,
+            Some(" WEB "),
+        )
         .await
         .expect("normalized channel permits the published post");
     assert!(
         matches!(
             comments
-                .ensure_public_post_visible(tenant_id, post_id, Some("other"))
+                .ensure_public_post_visible(
+                    rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+                    post_id,
+                    Some("other")
+                )
                 .await,
             Err(BlogError::PostNotFound(_))
         ),
@@ -861,7 +958,11 @@ async fn public_comment_target_uses_same_normalized_channel_as_post_listing() {
     assert!(
         matches!(
             comments
-                .ensure_public_post_visible(tenant_id, post_id, Some("  "))
+                .ensure_public_post_visible(
+                    rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+                    post_id,
+                    Some("  ")
+                )
                 .await,
             Err(BlogError::PostNotFound(_))
         ),
@@ -882,40 +983,74 @@ async fn public_revision_recheck_rejects_unpublished_and_republished_snapshots()
     let mut input = crate::tests::hardening::post_input("public-revision-fence");
     input.publish = true;
     let post_id = service
-        .create_post(tenant_id, admin.clone(), input)
+        .create_post(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            admin.clone(),
+            input,
+        )
         .await
         .unwrap();
-    let admitted = service.find_post(tenant_id, post_id).await.unwrap();
+    let admitted = service
+        .find_post(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            post_id,
+        )
+        .await
+        .unwrap();
 
     let versions = service
-        .current_public_post_versions(tenant_id, &[post_id], None)
+        .current_public_post_versions(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            &[post_id],
+            None,
+        )
         .await
         .unwrap();
     assert_eq!(versions.get(&post_id), Some(&admitted.version));
 
     service
-        .unpublish_post(tenant_id, post_id, admin.clone())
+        .unpublish_post(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            post_id,
+            admin.clone(),
+        )
         .await
         .unwrap();
     let versions = service
-        .current_public_post_versions(tenant_id, &[post_id], None)
+        .current_public_post_versions(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            &[post_id],
+            None,
+        )
         .await
         .unwrap();
     assert!(!versions.contains_key(&post_id));
 
     service
-        .publish_post(tenant_id, post_id, admin)
+        .publish_post(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            post_id,
+            admin,
+        )
         .await
         .unwrap();
     let versions = service
-        .current_public_post_versions(tenant_id, &[post_id], None)
+        .current_public_post_versions(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            &[post_id],
+            None,
+        )
         .await
         .unwrap();
     assert!(versions.contains_key(&post_id));
     assert_ne!(versions.get(&post_id), Some(&admitted.version));
 
     let foreign = service
-        .current_public_post_versions(Uuid::new_v4(), &[post_id], None)
+        .current_public_post_versions(
+            rustok_api::StorageScope::try_from(Uuid::new_v4()).unwrap(),
+            &[post_id],
+            None,
+        )
         .await
         .unwrap();
     assert!(foreign.is_empty());

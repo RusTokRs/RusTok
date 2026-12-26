@@ -12,7 +12,8 @@
 
 ## Entry points
 - `src/lib.rs` — module runtime metadata (`PageBuilderModule`) and permission surface;
-- `src/service.rs` — transport-neutral capability service, rollout guard, and authorized handler seam;
+- [`ports/`](ports/README.md) — public capability envelopes, contextual storage/rendering ports and reviewed runtime identity;
+- `src/service.rs` — rollout guard and authorized handler composition over those contracts;
 - `src/adapters.rs` — canonical transport adapters and Fly project inspection;
 - `admin/src/lib.rs` — no-prop generated host entrypoint plus explicit consumer-owned controller entrypoint;
 - `rustok-module.toml` — FBA provider and manifest-backed admin UI contract;
@@ -35,6 +36,10 @@ remove their original targets. Artifact snapshots are checked against the publis
 rebuild still checks retained hashes and fails closed if a corrected materialization changes them.
 
 ## Known Limitations
+- The public ports package is independent of the runtime root, but the current Pages authoring
+  provider is still composed natively. No independent remote service or selected remote publish
+  transaction is implemented. Pages retains its deterministic static engine dependency and reads
+  previously bound immutable artifacts without a live Builder provider.
 - The browser editor now has a Site symbols panel: convert a selected component
   into a shared definition and insert references through `EditorCommand`.
   `rustok-pages` synchronizes the catalog per tenant/locale and expands current

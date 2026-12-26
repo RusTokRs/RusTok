@@ -3,6 +3,7 @@
   "provider": {
     "module_slug": "page_builder",
     "manifest_module": "page-builder",
+    "contract_package": "rustok-page-builder-ports",
     "contract": "grapesjs",
     "builder_contract_version": "1.1",
     "consumer_min_version": "1.0",

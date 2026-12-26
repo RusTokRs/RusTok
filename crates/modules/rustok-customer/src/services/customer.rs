@@ -518,7 +518,8 @@ async fn load_customer_profile(
     let mut summaries = enrichment
         .reader
         .find_profile_summaries(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id)
+                .map_err(|_| crate::CustomerError::Validation("Invalid profile binding".into()))?,
             &[user_id],
             requested_locale,
             tenant_default_locale,

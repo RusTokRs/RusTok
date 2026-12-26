@@ -161,7 +161,11 @@ async fn failed_due_draft_does_not_starve_a_later_healthy_draft() {
     let service = PostService::new(db.clone(), events.clone())
         .with_scheduled_publish_admission(scheduled_publish_fixture());
     let (first, cursor) = service
-        .publish_scheduled_posts_after(tenant_id, 1, None)
+        .publish_scheduled_posts_after(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            1,
+            None,
+        )
         .await
         .expect("a failed row must not abort the batch");
     assert!(first.published_ids.is_empty());
@@ -175,20 +179,32 @@ async fn failed_due_draft_does_not_starve_a_later_healthy_draft() {
     );
 
     let (published, cursor) = service
-        .publish_scheduled_posts_after(tenant_id, 1, cursor)
+        .publish_scheduled_posts_after(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            1,
+            cursor,
+        )
         .await
         .expect("later healthy draft must be attempted on the next pass");
     assert_eq!(published.published_ids, vec![healthy]);
     assert_eq!(published.unconfirmed_attempts, 0);
     assert!(!published.needs_retry());
     let (exhausted, cursor) = service
-        .publish_scheduled_posts_after(tenant_id, 1, cursor)
+        .publish_scheduled_posts_after(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            1,
+            cursor,
+        )
         .await
         .unwrap();
     assert!(exhausted.published_ids.is_empty());
     assert!(cursor.is_none());
     let (retry, _) = service
-        .publish_scheduled_posts_after(tenant_id, 1, cursor)
+        .publish_scheduled_posts_after(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            1,
+            cursor,
+        )
         .await
         .unwrap();
     assert_eq!(retry.unconfirmed_attempts, 1);
@@ -304,8 +320,7 @@ async fn scheduled_worker_reports_unconfirmed_attempts_as_retryable() {
 
 #[test]
 fn work_envelope_rejects_nil_tenant() {
-    let item = tenant_scoped_work_item(BLOG_SCHEDULED_PUBLISH_WORKER, Uuid::nil());
-    assert!(work_item_tenant(&item, BLOG_SCHEDULED_PUBLISH_WORKER).is_err());
+    assert!(ModuleWorkItem::for_partition(BLOG_SCHEDULED_PUBLISH_WORKER, Uuid::nil()).is_err());
 }
 
 /// A schedule in the future is not due work, and another Blog worker's slug is not this
@@ -356,7 +371,7 @@ impl crate::services::ScheduledPublishAdmission for DenyScheduledPublishFixture 
     async fn admit(
         &self,
         _transaction: &sea_orm::DatabaseTransaction,
-        _tenant_id: Uuid,
+        _storage: rustok_api::StorageScope,
     ) -> crate::BlogResult<()> {
         Err(crate::BlogError::Forbidden("Blog disabled".into()))
     }
@@ -376,7 +391,11 @@ async fn denied_or_missing_admission_leaves_due_post_and_cursor_unchanged() {
         ),
     ] {
         let (report, cursor) = service
-            .publish_scheduled_posts_after(tenant, 1, None)
+            .publish_scheduled_posts_after(
+                rustok_api::StorageScope::try_from(tenant).unwrap(),
+                1,
+                None,
+            )
             .await
             .unwrap();
         assert!(report.interruption.is_some());

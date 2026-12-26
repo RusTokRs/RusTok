@@ -96,7 +96,7 @@ function lineForOffset(source, offset) {
 function findDirectCalls(source, method) {
   const patterns = [
     new RegExp(`\\.${method}\\s*\\(`, "g"),
-    new RegExp(`\\bProfileService\\s*::\\s*${method}\\s*\\(`, "g"),
+    new RegExp(`\\b(?:ProfileService|ProfileStore)\\s*::\\s*${method}\\s*\\(`, "g"),
   ];
   const matches = [];
   for (const pattern of patterns) {
@@ -135,12 +135,11 @@ const productionRustFiles = [
   ...collectRustFiles("crates"),
 ];
 for (const relativePath of productionRustFiles) {
-  if (relativePath === servicesPath) continue;
   const source = readFileSync(path.join(root, relativePath), "utf8");
   for (const method of directMethods) {
     for (const match of findDirectCalls(source, method)) {
       failures.push(
-        `${relativePath}:${lineForOffset(source, match.offset)}: direct non-event ProfileService call ${match.text.trim()}`,
+        `${relativePath}:${lineForOffset(source, match.offset)}: direct non-event Profiles call ${match.text.trim()}`,
       );
     }
   }

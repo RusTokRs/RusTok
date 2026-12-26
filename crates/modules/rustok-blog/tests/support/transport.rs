@@ -9,8 +9,7 @@ use rustok_core::UserRole;
 use rustok_outbox::{OutboxTransport, TransactionalEventBus};
 use rustok_test_utils::response::axum::{CollectedResponse, collect};
 use sea_orm::{
-    ConnectionTrait, DatabaseConnection,
-    sea_query::{Alias, Expr, Query},
+    DatabaseConnection,
 };
 use sea_orm_migration::SchemaManager;
 use serde_json::{Value, json};
@@ -54,36 +53,8 @@ pub async fn seed_transport_actor(db: &DatabaseConnection) -> (TenantContext, Au
         default_locale: "en".into(),
         is_active: true,
     };
-    let mut insert = Query::insert();
-    insert
-        .into_table(Alias::new("tenants"))
-        .columns([Alias::new("id"), Alias::new("name"), Alias::new("slug")])
-        .values_panic([
-            Expr::value(tenant.id),
-            Expr::value(&tenant.name),
-            Expr::value(&tenant.slug),
-        ]);
-    db.execute_raw(db.get_database_backend().build(&insert))
-        .await
-        .unwrap();
-    let mut insert = Query::insert();
-    insert
-        .into_table(Alias::new("tenant_modules"))
-        .columns([
-            Alias::new("id"),
-            Alias::new("tenant_id"),
-            Alias::new("module_slug"),
-            Alias::new("enabled"),
-        ])
-        .values_panic([
-            Expr::value(Uuid::new_v4()),
-            Expr::value(tenant.id),
-            Expr::value("blog"),
-            Expr::value(true),
-        ]);
-    db.execute_raw(db.get_database_backend().build(&insert))
-        .await
-        .unwrap();
+    rustok_test_host::insert_project(db, tenant.id, &tenant.name, &tenant.slug, &tenant.default_locale, None).await.unwrap();
+    rustok_test_host::enable_module(db, tenant.id, "blog", serde_json::json!({})).await.unwrap();
     let auth = AuthContext {
         user_id: Uuid::new_v4(),
         session_id: Uuid::new_v4(),
@@ -118,7 +89,7 @@ impl rustok_blog::BlogCategoryDeleteCleanupPort for UnusedCategoryCleanup {
     async fn cleanup_in_tx(
         &self,
         _txn: &sea_orm::DatabaseTransaction,
-        _tenant: Uuid,
+        _tenant: rustok_api::StorageScope,
         _category: Uuid,
     ) -> Result<(), rustok_blog::BlogError> {
         Err(rustok_blog::BlogError::Validation(

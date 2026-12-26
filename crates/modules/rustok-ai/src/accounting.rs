@@ -1941,7 +1941,7 @@ mod tests {
     ) -> (StructuredExecutionLedger, StructuredAccounting, Uuid, Uuid) {
         let tenant_id = Uuid::new_v4();
         let provider_id = Uuid::new_v4();
-        structured_test_support::insert_tenant(&database, tenant_id).await;
+        structured_test_support::insert_project(&database, tenant_id).await;
         structured_test_support::insert_provider_profile(
             &database,
             tenant_id,

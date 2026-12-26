@@ -36,6 +36,8 @@
 pub mod admin_delegation;
 pub mod artifact_permissions;
 pub mod artifact_ui;
+#[cfg(feature = "server")]
+pub mod bound_table;
 pub mod context;
 pub mod digest;
 pub mod document_read;
@@ -57,6 +59,8 @@ pub mod patch;
 pub mod permissions;
 pub mod platform_build;
 pub mod ports;
+mod storage_scope;
+pub use storage_scope::StorageScope;
 #[cfg(feature = "server")]
 pub mod request;
 pub mod richtext;

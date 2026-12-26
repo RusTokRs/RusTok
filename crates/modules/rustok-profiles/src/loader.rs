@@ -1,3 +1,4 @@
+use rustok_api::StorageScope;
 use std::collections::HashMap;
 
 use crate::ProfileTaxonomyRuntime;
@@ -10,25 +11,25 @@ use crate::{ProfileAccessAudience, ProfilePresentationService, ProfileSummary};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ProfileSummaryLoaderKey {
-    pub tenant_id: Uuid,
+    pub scope: StorageScope,
     pub user_id: Uuid,
     pub requested_locale: Option<String>,
-    pub tenant_default_locale: Option<String>,
+    pub default_locale: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct ProfileSummaryBatchKey {
-    tenant_id: Uuid,
+    scope: StorageScope,
     requested_locale: Option<String>,
-    tenant_default_locale: Option<String>,
+    default_locale: Option<String>,
 }
 
 impl From<&ProfileSummaryLoaderKey> for ProfileSummaryBatchKey {
     fn from(value: &ProfileSummaryLoaderKey) -> Self {
         Self {
-            tenant_id: value.tenant_id,
+            scope: value.scope,
             requested_locale: value.requested_locale.clone(),
-            tenant_default_locale: value.tenant_default_locale.clone(),
+            default_locale: value.default_locale.clone(),
         }
     }
 }
@@ -103,10 +104,10 @@ impl Loader<ProfileSummaryLoaderKey> for ProfileSummaryLoader {
             for (batch_key, user_ids) in grouped_user_ids {
                 let summaries = presentation
                     .find_profile_summaries(
-                        batch_key.tenant_id,
+                        batch_key.scope,
                         &user_ids,
                         batch_key.requested_locale.as_deref(),
-                        batch_key.tenant_default_locale.as_deref(),
+                        batch_key.default_locale.as_deref(),
                     )
                     .await
                     .map_err(|error| async_graphql::Error::new(error.to_string()))?;
@@ -114,10 +115,10 @@ impl Loader<ProfileSummaryLoaderKey> for ProfileSummaryLoader {
                 for (user_id, summary) in summaries {
                     result.insert(
                         ProfileSummaryLoaderKey {
-                            tenant_id: batch_key.tenant_id,
+                            scope: batch_key.scope,
                             user_id,
                             requested_locale: batch_key.requested_locale.clone(),
-                            tenant_default_locale: batch_key.tenant_default_locale.clone(),
+                            default_locale: batch_key.default_locale.clone(),
                         },
                         summary,
                     );

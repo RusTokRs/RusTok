@@ -34,7 +34,7 @@ pub async fn load_profile(
     match expected_user_id {
         Some(user_id) => {
             let tenant_slug = expected_tenant_slug.ok_or_else(|| {
-                NativeProfilesStorefrontError("verified profile tenant is unavailable".into())
+                NativeProfilesStorefrontError("verified profile workspace is unavailable".into())
             })?;
             profiles_storefront_authenticated_profile_native(handle, locale, user_id, tenant_slug)
                 .await
@@ -53,7 +53,7 @@ pub async fn set_follow(
         NativeProfilesStorefrontError("verified profile owner is unavailable".into())
     })?;
     let expected_tenant_slug = expected_tenant_slug.ok_or_else(|| {
-        NativeProfilesStorefrontError("verified profile tenant is unavailable".into())
+        NativeProfilesStorefrontError("verified profile workspace is unavailable".into())
     })?;
     profiles_storefront_follow_native(command, expected_user_id, expected_tenant_slug)
         .await
@@ -65,7 +65,7 @@ pub async fn avatar_choices(
     expected_tenant_slug: Option<String>,
 ) -> Result<Vec<ProfileAvatarChoice>, NativeProfilesStorefrontError> {
     let expected_tenant_slug = expected_tenant_slug.ok_or_else(|| {
-        NativeProfilesStorefrontError("verified profile tenant is unavailable".into())
+        NativeProfilesStorefrontError("verified profile workspace is unavailable".into())
     })?;
     profiles_avatar_choices_native(user_id, expected_tenant_slug)
         .await
@@ -78,7 +78,7 @@ pub async fn set_avatar(
     avatar_id: Option<String>,
 ) -> Result<ProfileAvatarReceipt, NativeProfilesStorefrontError> {
     let expected_tenant_slug = expected_tenant_slug.ok_or_else(|| {
-        NativeProfilesStorefrontError("verified profile tenant is unavailable".into())
+        NativeProfilesStorefrontError("verified profile workspace is unavailable".into())
     })?;
     profiles_avatar_set_native(user_id, expected_tenant_slug, avatar_id)
         .await
@@ -94,25 +94,24 @@ async fn avatar_owner(
     (
         rustok_api::HostRuntimeContext,
         rustok_api::AuthContext,
-        rustok_api::TenantContext,
+        rustok_api::bound_table::RequestStorage,
     ),
     ServerFnError,
 > {
-    use rustok_api::{AuthContext, HostRuntimeContext, TenantContext};
+    use rustok_api::{AuthContext, HostRuntimeContext, bound_table::RequestStorage};
     let runtime = expect_context::<HostRuntimeContext>();
     let auth = leptos_axum::extract::<AuthContext>()
         .await
         .map_err(ServerFnError::new)?;
-    let tenant = leptos_axum::extract::<TenantContext>()
+    let storage = leptos_axum::extract::<RequestStorage>()
         .await
         .map_err(ServerFnError::new)?;
     if auth.is_service_principal()
-        || auth.tenant_id != tenant.id
         || !profile_owner_scope_matches(
             expected_user_id,
             expected_tenant_slug,
             auth.user_id.to_string().as_str(),
-            tenant.slug.as_str(),
+            storage.slug.as_str(),
         )
     {
         return Err(ServerFnError::new("profile owner changed"));
@@ -121,14 +120,16 @@ async fn avatar_owner(
         .into_iter()
         .filter(|module| require_media || *module == "profiles")
     {
-        if !rustok_api::is_tenant_module_enabled(runtime.db(), tenant.id, module)
+        if !storage
+            .scope
+            .module_enabled(runtime.db(), module)
             .await
             .map_err(|_| ServerFnError::new("avatar module availability could not be verified"))?
         {
             return Err(ServerFnError::new("avatar selection is unavailable"));
         }
     }
-    Ok((runtime, auth, tenant))
+    Ok((runtime, auth, storage))
 }
 
 #[server(
@@ -142,14 +143,14 @@ async fn profiles_avatar_choices_native(
 ) -> Result<Vec<ProfileAvatarChoice>, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
-        let (runtime, auth, tenant) =
+        let (runtime, auth, storage) =
             avatar_owner(&expected_user_id, &expected_tenant_slug, true).await?;
         let provider = runtime
             .shared_get::<rustok_media_ports::MediaOwnReadyImageProvider>()
             .ok_or_else(|| ServerFnError::new("image selection is unavailable"))?;
         let choices = provider
             .0
-            .list_own_ready_images(own_ready_profile_image_context(&tenant, &auth))
+            .list_own_ready_images(own_ready_profile_image_context(&storage, &auth))
             .await
             .map_err(|_| ServerFnError::new("image selection is unavailable"))?;
         Ok(choices
@@ -188,12 +189,13 @@ async fn profiles_avatar_set_native(
             ProfileMediaSlot, ProfileMutationContext, ProfileMutationService,
             validate_profile_media_asset,
         };
-        let (runtime, auth, tenant) = avatar_owner(
+        let (runtime, auth, storage) = avatar_owner(
             &expected_user_id,
             &expected_tenant_slug,
             avatar_id.is_some(),
         )
         .await?;
+        let scope = storage.scope;
         let avatar = if let Some(id) = avatar_id {
             let id =
                 uuid::Uuid::parse_str(&id).map_err(|_| ServerFnError::new("invalid avatar ID"))?;
@@ -202,13 +204,13 @@ async fn profiles_avatar_set_native(
                 .ok_or_else(|| ServerFnError::new("image selection is unavailable"))?;
             let asset = provider
                 .0
-                .get_own_ready_image(own_ready_profile_image_context(&tenant, &auth), id)
+                .get_own_ready_image(own_ready_profile_image_context(&storage, &auth), id)
                 .await
                 .map_err(|_| ServerFnError::new("avatar is not an eligible image"))?;
             if asset.id != id {
                 return Err(ServerFnError::new("avatar is not an eligible image"));
             }
-            validate_profile_media_asset(tenant.id, auth.user_id, ProfileMediaSlot::Avatar, &asset)
+            validate_profile_media_asset(scope, auth.user_id, ProfileMediaSlot::Avatar, &asset)
                 .map_err(|_| ServerFnError::new("avatar is not an eligible image"))?;
             Patch::Set(id)
         } else {
@@ -221,10 +223,10 @@ async fn profiles_avatar_set_native(
             .with_taxonomy_runtime(runtime.shared_get::<rustok_profiles::ProfileTaxonomyRuntime>())
             .update_profile_media_with_event(
                 ProfileMutationContext {
-                    tenant_id: tenant.id,
+                    scope,
                     actor_id: auth.user_id,
                     user_id: auth.user_id,
-                    tenant_default_locale: Some(tenant.default_locale.as_str()),
+                    default_locale: Some(storage.default_locale.as_str()),
                 },
                 avatar,
                 Patch::Keep,
@@ -252,7 +254,7 @@ pub async fn set_locale(
     locale: Option<String>,
 ) -> Result<ProfileLocaleReceipt, NativeProfilesStorefrontError> {
     let expected_tenant_slug = expected_tenant_slug.ok_or_else(|| {
-        NativeProfilesStorefrontError("verified profile tenant is unavailable".into())
+        NativeProfilesStorefrontError("verified profile workspace is unavailable".into())
     })?;
     profiles_storefront_locale_native(expected_user_id, expected_tenant_slug, locale)
         .await
@@ -271,7 +273,7 @@ async fn profiles_storefront_locale_native(
 ) -> Result<ProfileLocaleReceipt, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
-        use rustok_api::{AuthContext, HostRuntimeContext, TenantContext};
+        use rustok_api::{AuthContext, HostRuntimeContext, bound_table::RequestStorage};
         use rustok_core::events::TransactionalEventBus;
         use rustok_profiles::{ProfileMutationContext, ProfileMutationService};
 
@@ -279,21 +281,23 @@ async fn profiles_storefront_locale_native(
         let auth = leptos_axum::extract::<AuthContext>()
             .await
             .map_err(ServerFnError::new)?;
-        let tenant = leptos_axum::extract::<TenantContext>()
+        let storage = leptos_axum::extract::<RequestStorage>()
             .await
             .map_err(ServerFnError::new)?;
         if auth.is_service_principal()
-            || auth.tenant_id != tenant.id
             || !profile_owner_scope_matches(
                 &expected_user_id,
                 &expected_tenant_slug,
                 auth.user_id.to_string().as_str(),
-                tenant.slug.as_str(),
+                storage.slug.as_str(),
             )
         {
             return Err(ServerFnError::new("profile owner changed"));
         }
-        let enabled = rustok_api::is_tenant_module_enabled(runtime.db(), tenant.id, "profiles")
+        let scope = storage.scope;
+        let enabled = storage
+            .scope
+            .module_enabled(runtime.db(), "profiles")
             .await
             .map_err(|_| {
                 ServerFnError::new("profiles module availability could not be verified")
@@ -308,10 +312,10 @@ async fn profiles_storefront_locale_native(
             .with_taxonomy_runtime(runtime.shared_get::<rustok_profiles::ProfileTaxonomyRuntime>())
             .update_profile_locale_with_event(
                 ProfileMutationContext {
-                    tenant_id: tenant.id,
+                    scope,
                     actor_id: auth.user_id,
                     user_id: auth.user_id,
-                    tenant_default_locale: Some(tenant.default_locale.as_str()),
+                    default_locale: Some(storage.default_locale.as_str()),
                 },
                 locale.as_deref(),
             )
@@ -348,16 +352,15 @@ async fn profiles_storefront_authenticated_profile_native(
         let auth = leptos_axum::extract::<rustok_api::AuthContext>()
             .await
             .map_err(ServerFnError::new)?;
-        let tenant = leptos_axum::extract::<rustok_api::TenantContext>()
+        let storage = leptos_axum::extract::<rustok_api::bound_table::RequestStorage>()
             .await
             .map_err(ServerFnError::new)?;
         if auth.is_service_principal()
-            || auth.tenant_id != tenant.id
             || !profile_owner_scope_matches(
                 &expected_user_id,
                 &expected_tenant_slug,
                 auth.user_id.to_string().as_str(),
-                tenant.slug.as_str(),
+                storage.slug.as_str(),
             )
         {
             return Err(ServerFnError::new("profile owner changed"));
@@ -382,7 +385,7 @@ async fn profiles_storefront_profile_native(
     {
         use leptos::prelude::expect_context;
         use rustok_api::{
-            HostRuntimeContext, OptionalAuthContext, PortActor, PortContext, TenantContext,
+            HostRuntimeContext, OptionalAuthContext, PortActor, bound_table::RequestStorage,
             request::RequestContext,
         };
         use rustok_media_ports::MediaPublicImageProvider;
@@ -397,7 +400,7 @@ async fn profiles_storefront_profile_native(
         use uuid::Uuid;
 
         let runtime = expect_context::<HostRuntimeContext>();
-        let tenant = leptos_axum::extract::<TenantContext>()
+        let storage = leptos_axum::extract::<RequestStorage>()
             .await
             .map_err(ServerFnError::new)?;
         let request = leptos_axum::extract::<RequestContext>()
@@ -407,12 +410,7 @@ async fn profiles_storefront_profile_native(
             .await
             .map_err(ServerFnError::new)?
             .0;
-        if auth
-            .as_ref()
-            .is_some_and(|auth| auth.tenant_id != tenant.id)
-        {
-            return Err(ServerFnError::new("profiles tenant mismatch"));
-        }
+        let scope = storage.scope;
         let human_auth = auth.filter(|auth| !auth.is_service_principal());
         let viewer_authenticated = human_auth.is_some();
         let audience = human_auth
@@ -432,10 +430,10 @@ async fn profiles_storefront_profile_native(
             .with_social_graph_runtime(runtime.shared_get::<SocialGraphPrivacyRuntime>())
             .with_taxonomy_runtime(runtime.shared_get::<rustok_profiles::ProfileTaxonomyRuntime>())
             .get_profile_by_handle(
-                tenant.id,
+                scope,
                 handle.trim(),
                 Some(effective_locale.as_str()),
-                Some(tenant.default_locale.as_str()),
+                Some(storage.default_locale.as_str()),
             )
             .await
         {
@@ -459,7 +457,7 @@ async fn profiles_storefront_profile_native(
             (
                 load_public_profile_image(
                     media.as_ref(),
-                    tenant.id,
+                    scope,
                     profile.user_id,
                     profile.avatar_media_id,
                     alt.clone(),
@@ -470,7 +468,7 @@ async fn profiles_storefront_profile_native(
                 .await,
                 load_public_profile_image(
                     media.as_ref(),
-                    tenant.id,
+                    scope,
                     profile.user_id,
                     profile.banner_media_id,
                     alt,
@@ -488,13 +486,14 @@ async fn profiles_storefront_profile_native(
             .as_ref()
             .is_some_and(|auth| auth.user_id == profile.user_id);
         let follow_state = if let Some(auth) = human_auth.as_ref().filter(|_| !is_self) {
-            let mut context = PortContext::new(
-                tenant.id.to_string(),
-                PortActor::user(auth.user_id.to_string()),
-                effective_locale.clone(),
-                format!("profiles-storefront-native-read-{}", Uuid::new_v4()),
-            )
-            .with_deadline(Duration::from_secs(5));
+            let mut context = storage
+                .scope
+                .port_context(
+                    PortActor::user(auth.user_id.to_string()),
+                    effective_locale.clone(),
+                    format!("profiles-storefront-native-read-{}", Uuid::new_v4()),
+                )
+                .with_deadline(Duration::from_secs(5));
             for permission in &auth.permissions {
                 context = context.with_claim(permission.to_string());
             }
@@ -550,7 +549,7 @@ async fn profiles_storefront_follow_native(
     {
         use leptos::prelude::expect_context;
         use rustok_api::{
-            AuthContext, HostRuntimeContext, PortActor, PortContext, TenantContext,
+            AuthContext, HostRuntimeContext, PortActor, bound_table::RequestStorage,
             request::RequestContext,
         };
         use rustok_core::events::TransactionalEventBus;
@@ -565,7 +564,7 @@ async fn profiles_storefront_follow_native(
         let auth = leptos_axum::extract::<AuthContext>()
             .await
             .map_err(ServerFnError::new)?;
-        let tenant = leptos_axum::extract::<TenantContext>()
+        let storage = leptos_axum::extract::<RequestStorage>()
             .await
             .map_err(ServerFnError::new)?;
         let request = leptos_axum::extract::<RequestContext>()
@@ -576,14 +575,12 @@ async fn profiles_storefront_follow_native(
                 "follow operations require human-user credentials",
             ));
         }
-        if auth.tenant_id != tenant.id
-            || !profile_owner_scope_matches(
-                &expected_user_id,
-                &expected_tenant_slug,
-                auth.user_id.to_string().as_str(),
-                tenant.slug.as_str(),
-            )
-        {
+        if !profile_owner_scope_matches(
+            &expected_user_id,
+            &expected_tenant_slug,
+            auth.user_id.to_string().as_str(),
+            storage.slug.as_str(),
+        ) {
             return Err(ServerFnError::new("profile owner changed"));
         }
         let target_user_id = Uuid::parse_str(command.user_id.trim())
@@ -608,14 +605,15 @@ async fn profiles_storefront_follow_native(
         if idempotency_key.is_empty() {
             return Err(ServerFnError::new("idempotency key must not be empty"));
         }
-        let mut context = PortContext::new(
-            tenant.id.to_string(),
-            PortActor::user(auth.user_id.to_string()),
-            request.locale,
-            format!("profiles-storefront-native-write-{}", Uuid::new_v4()),
-        )
-        .with_deadline(Duration::from_secs(5))
-        .with_idempotency_key(idempotency_key.to_string());
+        let mut context = storage
+            .scope
+            .port_context(
+                PortActor::user(auth.user_id.to_string()),
+                request.locale,
+                format!("profiles-storefront-native-write-{}", Uuid::new_v4()),
+            )
+            .with_deadline(Duration::from_secs(5))
+            .with_idempotency_key(idempotency_key.to_string());
         for permission in &auth.permissions {
             context = context.with_claim(permission.to_string());
         }
@@ -641,7 +639,7 @@ async fn profiles_storefront_follow_native(
         .await
         .map_err(|error| ServerFnError::new(error.message))?;
 
-        if relation.tenant_id != tenant.id
+        if !relation.belongs_to(storage.scope)
             || relation.source_user_id != auth.user_id
             || relation.target_user_id != target_user_id
             || relation.relation_kind != SocialRelationKind::Follow
@@ -707,24 +705,25 @@ mod owner_scope_tests {
 
 #[cfg(feature = "ssr")]
 fn own_ready_profile_image_context(
-    tenant: &rustok_api::TenantContext,
+    storage: &rustok_api::bound_table::RequestStorage,
     auth: &rustok_api::AuthContext,
 ) -> rustok_api::PortContext {
-    use rustok_api::{PortActor, PortContext};
+    use rustok_api::PortActor;
 
-    PortContext::new(
-        tenant.id.to_string(),
-        PortActor::user(auth.user_id.to_string()),
-        tenant.default_locale.as_str(),
-        format!("profile-avatar-{}", uuid::Uuid::new_v4()),
-    )
-    .with_deadline(std::time::Duration::from_secs(2))
+    storage
+        .scope
+        .port_context(
+            PortActor::user(auth.user_id.to_string()),
+            storage.default_locale.as_str(),
+            format!("profile-avatar-{}", uuid::Uuid::new_v4()),
+        )
+        .with_deadline(std::time::Duration::from_secs(2))
 }
 
 #[cfg(feature = "ssr")]
 async fn load_public_profile_image(
     media: &dyn rustok_media_ports::MediaPublicImageReadPort,
-    tenant_id: uuid::Uuid,
+    scope: rustok_api::StorageScope,
     profile_user_id: uuid::Uuid,
     media_id: Option<uuid::Uuid>,
     alt: Option<String>,
@@ -732,21 +731,21 @@ async fn load_public_profile_image(
     locale: &str,
     channel: Option<&str>,
 ) -> Option<ProfilesStorefrontImage> {
-    use rustok_api::{PortActor, PortContext};
+    use rustok_api::PortActor;
     use std::time::Duration;
 
     let media_id = media_id?;
-    let mut context = PortContext::new(
-        tenant_id.to_string(),
-        PortActor::service("profiles-storefront-presentation"),
-        locale,
-        format!(
-            "profiles-storefront-native-{}-image-{}",
-            slot.as_str(),
-            uuid::Uuid::new_v4()
-        ),
-    )
-    .with_deadline(Duration::from_secs(2));
+    let mut context = scope
+        .port_context(
+            PortActor::service("profiles-storefront-presentation"),
+            locale,
+            format!(
+                "profiles-storefront-native-{}-image-{}",
+                slot.as_str(),
+                uuid::Uuid::new_v4()
+            ),
+        )
+        .with_deadline(Duration::from_secs(2));
     if let Some(channel) = channel {
         context = context.with_channel(channel.to_string());
     }
@@ -754,13 +753,13 @@ async fn load_public_profile_image(
     match media.get_public_image_asset(context, media_id, alt).await {
         Ok(public_asset) => {
             if let Err(error) = rustok_profiles::validate_profile_media_asset(
-                tenant_id,
+                scope,
                 profile_user_id,
                 slot,
                 &public_asset.asset,
             ) {
                 tracing::warn!(
-                    tenant_id = %tenant_id,
+                    scope = ?scope,
                     profile_user_id = %profile_user_id,
                     profile_media_slot = slot.as_str(),
                     media_id = %media_id,
@@ -776,7 +775,7 @@ async fn load_public_profile_image(
         }
         Err(error) => {
             tracing::warn!(
-                tenant_id = %tenant_id,
+                scope = ?scope,
                 profile_user_id = %profile_user_id,
                 profile_media_slot = slot.as_str(),
                 media_id = %media_id,

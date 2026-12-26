@@ -51,7 +51,12 @@ expectFailure(missingRegistration, /ai runtime binding lacks register_media_ai_v
 
 const publishOrderDrift = fixture();
 const servicePath = path.join(publishOrderDrift, 'crates/modules/rustok-page-builder/src/service.rs');
-fs.writeFileSync(servicePath, fs.readFileSync(servicePath, 'utf8').replace('ensure_capability(&self.flags, BuilderCapabilityKind::Publish)?;', '/* publish capability guard removed */'));
+fs.writeFileSync(servicePath, fs.readFileSync(servicePath, 'utf8').replace('self.admit(context, BuilderCapabilityKind::Publish)', 'self.admit(context, BuilderCapabilityKind::Tree)'));
 expectFailure(publishOrderDrift, /page-builder guarded publish source marker missing/);
 
 console.log('orchestrator FBA runtime-order fixture regressions passed');
+
+const sharedAdmissionDrift = fixture();
+const sharedServicePath = path.join(sharedAdmissionDrift, 'crates/modules/rustok-page-builder/src/service.rs');
+fs.writeFileSync(sharedServicePath, fs.readFileSync(sharedServicePath, 'utf8').replace('ensure_capability(&self.flags, capability)?;', '/* shared rollout guard removed */'));
+expectFailure(sharedAdmissionDrift, /page-builder shared admission source marker missing/);

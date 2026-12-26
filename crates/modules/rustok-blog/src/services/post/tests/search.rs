@@ -19,7 +19,11 @@ async fn search_audience_rechecks_live_publication_and_channel_binding() {
     let mut global = crate::tests::hardening::post_input("search-global");
     global.publish = true;
     let global_id = posts
-        .create_post(tenant, admin.clone(), global)
+        .create_post(
+            rustok_api::StorageScope::try_from(tenant).unwrap(),
+            admin.clone(),
+            global,
+        )
         .await
         .expect("global published post");
 
@@ -27,13 +31,21 @@ async fn search_audience_rechecks_live_publication_and_channel_binding() {
     mobile.publish = true;
     mobile.channel_slugs = Some(vec!["mobile".to_string()]);
     let mobile_id = posts
-        .create_post(tenant, admin.clone(), mobile)
+        .create_post(
+            rustok_api::StorageScope::try_from(tenant).unwrap(),
+            admin.clone(),
+            mobile,
+        )
         .await
         .expect("mobile published post");
 
     let draft = crate::tests::hardening::post_input("search-draft");
     let draft_id = posts
-        .create_post(tenant, admin, draft)
+        .create_post(
+            rustok_api::StorageScope::try_from(tenant).unwrap(),
+            admin,
+            draft,
+        )
         .await
         .expect("draft post");
 
@@ -43,14 +55,14 @@ async fn search_audience_rechecks_live_publication_and_channel_binding() {
         rustok_channel::ports::in_process_active_selection_port(db.clone()),
     );
     assert_eq!(
-        owner(&db, &availability, tenant, Some(" WEB "), &requested)
+        owner(&db, &availability, rustok_api::StorageScope::try_from(tenant).unwrap(), Some(" WEB "), &requested)
             .await
             .expect("web audience"),
         vec![global_id],
         "a search row for another channel or a draft is not discoverable"
     );
     assert_eq!(
-        owner(&db, &availability, tenant, Some("mobile"), &requested)
+        owner(&db, &availability, rustok_api::StorageScope::try_from(tenant).unwrap(), Some("mobile"), &requested)
             .await
             .expect("mobile audience"),
         vec![global_id, mobile_id],
@@ -66,7 +78,7 @@ async fn search_audience_rechecks_live_publication_and_channel_binding() {
         .await
         .unwrap();
     assert!(
-        owner(&db, &availability, tenant, Some("mobile"), &requested)
+        owner(&db, &availability, rustok_api::StorageScope::try_from(tenant).unwrap(), Some("mobile"), &requested)
             .await
             .expect("disabled channel must be hidden")
             .is_empty(),
@@ -77,13 +89,13 @@ async fn search_audience_rechecks_live_publication_and_channel_binding() {
         .await
         .unwrap();
     assert_eq!(
-        owner(&db, &availability, tenant, Some("mobile"), &requested)
+        owner(&db, &availability, rustok_api::StorageScope::try_from(tenant).unwrap(), Some("mobile"), &requested)
             .await
             .expect("reenabled mobile"),
         vec![global_id, mobile_id],
     );
     assert_eq!(
-        owner(&db, &availability, tenant, None, &requested)
+        owner(&db, &availability, rustok_api::StorageScope::try_from(tenant).unwrap(), None, &requested)
             .await
             .expect("unscoped audience"),
         vec![global_id],
@@ -93,7 +105,7 @@ async fn search_audience_rechecks_live_publication_and_channel_binding() {
         owner(
             &db,
             &availability,
-            tenant,
+            rustok_api::StorageScope::try_from(tenant).unwrap(),
             Some("missing-channel"),
             &requested
         )
@@ -105,7 +117,7 @@ async fn search_audience_rechecks_live_publication_and_channel_binding() {
         owner(
             &db,
             &availability,
-            Uuid::new_v4(),
+            rustok_api::StorageScope::try_from(Uuid::new_v4()).unwrap(),
             Some("mobile"),
             &requested
         )

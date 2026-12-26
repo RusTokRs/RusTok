@@ -97,34 +97,32 @@ pub(crate) async fn execute(
     let service = PostService::new(db, events);
 
     if request.dry_run {
-        let due_count =
-            match options.tenant_id {
-                Some(tenant_id) => {
-                    service
-                        .count_due_scheduled_posts(tenant_id)
+        let due_count = match options.tenant_id {
+            Some(tenant_id) => service
+                .count_due_scheduled_posts(super::options::storage_scope(tenant_id)?)
+                .await
+                .map_err(|error| CliCoreError::CommandFailed {
+                    message: format!("failed to count due scheduled posts: {error}"),
+                })?,
+            None => {
+                let tenants = service
+                    .scheduled_post_scopes()
+                    .await
+                    .map_err(|error| CliCoreError::CommandFailed {
+                        message: format!("failed to discover tenants with due posts: {error}"),
+                    })?;
+                let mut total = 0u64;
+                for storage in tenants {
+                    total += service
+                        .count_due_scheduled_posts(storage)
                         .await
                         .map_err(|error| CliCoreError::CommandFailed {
                             message: format!("failed to count due scheduled posts: {error}"),
-                        })?
-                }
-                None => {
-                    let tenants = service
-                        .list_tenants_with_due_scheduled_posts()
-                        .await
-                        .map_err(|error| CliCoreError::CommandFailed {
-                            message: format!("failed to discover tenants with due posts: {error}"),
                         })?;
-                    let mut total = 0u64;
-                    for tenant_id in tenants {
-                        total += service.count_due_scheduled_posts(tenant_id).await.map_err(
-                            |error| CliCoreError::CommandFailed {
-                                message: format!("failed to count due scheduled posts: {error}"),
-                            },
-                        )?;
-                    }
-                    total
                 }
-            };
+                total
+            }
+        };
 
         let message = match options.tenant_id {
             Some(tenant_id) => {
@@ -160,8 +158,8 @@ pub(crate) async fn execute(
     let tenants = match options.tenant_id {
         Some(tenant_id) => vec![tenant_id],
         None => service
-            .list_tenants_with_due_scheduled_posts()
-            .await
+            .scheduled_post_scopes()
+            .await.map(|scopes| scopes.into_iter().map(rustok_blog::StorageScope::for_adapter).collect())
             .map_err(|error| CliCoreError::CommandFailed {
                 message: format!("failed to discover tenants with due posts: {error}"),
             })?,
@@ -189,7 +187,11 @@ pub(crate) async fn execute(
         }
         processed_tenants += 1;
         match service
-            .publish_scheduled_posts_after(tenant_id, remaining, after)
+            .publish_scheduled_posts_after(
+                super::options::storage_scope(tenant_id)?,
+                remaining,
+                after,
+            )
             .await
         {
             Ok((report, continuation)) => {

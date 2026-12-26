@@ -49,7 +49,7 @@ async fn demotion_rejects_posts_with_comments_and_preserves_the_source() {
 
     let post_id = PostService::new(db.clone(), events.clone())
         .create_post(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             security.clone(),
             CreatePostInput {
                 command_id: Uuid::new_v4(),
@@ -82,7 +82,7 @@ async fn demotion_rejects_posts_with_comments_and_preserves_the_source() {
     );
     blog_comment_service
         .create_public_comment(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             security.clone(),
             post_id,
             None,
@@ -97,7 +97,7 @@ async fn demotion_rejects_posts_with_comments_and_preserves_the_source() {
         .expect("first blog comment should be created");
     blog_comment_service
         .create_public_comment(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             security.clone(),
             post_id,
             None,
@@ -139,7 +139,7 @@ async fn demotion_rejects_posts_with_comments_and_preserves_the_source() {
             if message.contains("until Forum uses the canonical richtext contract")
     ));
     PostService::new(db.clone(), events)
-        .get_post(tenant_id, security.clone(), post_id, "en")
+        .get_post(rustok_api::StorageScope::try_from(tenant_id).unwrap(), security.clone(), post_id, "en")
         .await
         .unwrap();
     let (_, count) = CommentsService::new(db)
@@ -191,7 +191,7 @@ async fn demotion_purges_blog_aliases_and_redirects_canonical_route_to_forum() {
 
     let post_id = PostService::new(db.clone(), events.clone())
         .create_post(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             security.clone(),
             CreatePostInput {
                 command_id: Uuid::new_v4(),
@@ -219,7 +219,7 @@ async fn demotion_purges_blog_aliases_and_redirects_canonical_route_to_forum() {
     route_owner
         .redirect_retired_slug_in_tx(
             &txn,
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             None,
             post_id,
             "retired-legacy-post",
@@ -254,7 +254,7 @@ async fn demotion_purges_blog_aliases_and_redirects_canonical_route_to_forum() {
 
     let retired_route = canonical_post_route("retired-legacy-post");
     assert!(
-        BlogPostRouteOwner::find_redirect(&db, tenant_id, &retired_route)
+        BlogPostRouteOwner::find_redirect(&db, rustok_api::StorageScope::try_from(tenant_id).unwrap(), &retired_route)
             .await
             .unwrap()
             .is_none(),
@@ -262,7 +262,7 @@ async fn demotion_purges_blog_aliases_and_redirects_canonical_route_to_forum() {
     );
 
     let canonical_route = canonical_post_route("legacy-post");
-    let redirect = BlogPostRouteOwner::find_redirect(&db, tenant_id, &canonical_route)
+    let redirect = BlogPostRouteOwner::find_redirect(&db, rustok_api::StorageScope::try_from(tenant_id).unwrap(), &canonical_route)
         .await
         .unwrap()
         .expect("the canonical Blog route must redirect to the new Forum topic");
@@ -270,7 +270,7 @@ async fn demotion_purges_blog_aliases_and_redirects_canonical_route_to_forum() {
     assert_eq!(redirect.target_id, result.target_id);
 
     let source_post = PostService::new(db.clone(), events)
-        .get_post(tenant_id, security, post_id, "en")
+        .get_post(rustok_api::StorageScope::try_from(tenant_id).unwrap(), security, post_id, "en")
         .await;
     assert!(
         source_post.is_err(),

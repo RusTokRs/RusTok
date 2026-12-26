@@ -18,10 +18,10 @@ fn mutation_context<'a>(
     tenant_default_locale: Option<&'a str>,
 ) -> ProfileMutationContext<'a> {
     ProfileMutationContext {
-        tenant_id,
+        scope: support::scope(tenant_id),
         actor_id: user_id,
         user_id,
-        tenant_default_locale,
+        default_locale: tenant_default_locale,
     }
 }
 
@@ -44,8 +44,8 @@ fn profile_input(
 }
 
 async fn attached_term_id(db: &DatabaseConnection, tenant_id: Uuid, user_id: Uuid) -> Uuid {
-    entities::profile_tag::Entity::find()
-        .filter(entities::profile_tag::Column::TenantId.eq(tenant_id))
+    support::scope(tenant_id)
+        .rows::<entities::profile_tag::Entity>()
         .filter(entities::profile_tag::Column::ProfileUserId.eq(user_id))
         .one(db)
         .await
@@ -121,19 +121,22 @@ async fn profile_tags_follow_requested_preferred_then_tenant_default_locale() {
     .await;
 
     let preferred = service
-        .get_profile(tenant_id, user_id, None, Some("en"))
+        .bind(support::scope(tenant_id))
+        .get_profile(user_id, None, Some("en"))
         .await
         .expect("preferred-locale profile read should succeed");
     assert_eq!(preferred.tags, vec!["Preferred RU".to_string()]);
 
     let requested_missing = service
-        .get_profile(tenant_id, user_id, Some("de"), Some("en"))
+        .bind(support::scope(tenant_id))
+        .get_profile(user_id, Some("de"), Some("en"))
         .await
         .expect("missing requested locale should fall back through profile preference");
     assert_eq!(requested_missing.tags, vec!["Preferred RU".to_string()]);
 
     let requested_present = service
-        .get_profile(tenant_id, user_id, Some("fr"), Some("en"))
+        .bind(support::scope(tenant_id))
+        .get_profile(user_id, Some("fr"), Some("en"))
         .await
         .expect("requested tag locale should win");
     assert_eq!(requested_present.tags, vec!["Requested FR".to_string()]);
@@ -189,7 +192,7 @@ async fn batched_profile_tags_resolve_each_profiles_own_preferred_locale() {
 
     let summaries = ProfilesReader::find_profile_summaries(
         &service,
-        tenant_id,
+        support::scope(tenant_id),
         &[ru_user_id, fr_user_id],
         Some("de"),
         Some("en"),
@@ -259,7 +262,8 @@ async fn missing_taxonomy_provider_does_not_commit_tagged_profile() {
     );
     assert!(matches!(
         ProfileService::new(db)
-            .get_profile(tenant_id, user_id, None, Some("en"))
+            .bind(support::scope(tenant_id))
+            .get_profile(user_id, None, Some("en"))
             .await
             .unwrap_err(),
         rustok_profiles::ProfileError::TaxonomyUnavailable(_)

@@ -107,7 +107,7 @@ impl SearchAudiencePolicyPort for ServerBlogSearchResultEligibilityPort {
         rustok_blog::search_projection::filter_public_search_post_ids(
             &self.db,
             &self.channels,
-            request.tenant_id,
+            rustok_api::StorageScope::try_from(request.tenant_id)?,
             context.channel_slug.as_deref(),
             &post_ids,
         )

@@ -11,7 +11,7 @@ async fn storefront_cart_admission_requires_both_owners_without_hiding_product_c
         request_context(tenant_id, "en"),
         None,
     );
-    db.execute_unprepared("UPDATE tenant_modules SET enabled = 0 WHERE module_slug = 'cart'")
+    rustok_test_host::set_module_enabled(&db, tenant_id, "cart", false)
         .await
         .unwrap();
     for operation in [
@@ -33,10 +33,10 @@ async fn storefront_cart_admission_requires_both_owners_without_hiding_product_c
         .await;
     assert!(catalog.errors.is_empty(), "{:#?}", catalog.errors);
 
-    db.execute_unprepared("UPDATE tenant_modules SET enabled = 1 WHERE module_slug = 'cart'")
+    rustok_test_host::set_module_enabled(&db, tenant_id, "cart", true)
         .await
         .unwrap();
-    db.execute_unprepared("UPDATE tenant_modules SET enabled = 0 WHERE module_slug = 'commerce'")
+    rustok_test_host::set_module_enabled(&db, tenant_id, "commerce", false)
         .await
         .unwrap();
     let result = schema

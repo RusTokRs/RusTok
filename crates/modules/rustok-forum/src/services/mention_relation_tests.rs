@@ -32,14 +32,14 @@ struct FakeProfileMentionReader {
 impl ProfileMentionReader for FakeProfileMentionReader {
     async fn find_mention_targets(
         &self,
-        tenant_id: Uuid,
+        scope: rustok_api::StorageScope,
         handles: &[String],
         _requested_locale: Option<&str>,
         _tenant_default_locale: Option<&str>,
     ) -> Result<HashMap<String, ProfileMentionTarget>, ProfileMentionReadError> {
         let mut result = HashMap::new();
         for handle in handles {
-            if let Some(record) = self.records.get(&(tenant_id, handle.clone())) {
+            if let Some(record) = self.records.get(&(scope.for_adapter(), handle.clone())) {
                 result.insert(handle.clone(), record.clone());
             }
         }
@@ -55,14 +55,19 @@ impl ForumMentionTransactionReader for FakeProfileMentionReader {
         tenant_id: Uuid,
         handles: &[String],
     ) -> Result<HashMap<String, ProfileMentionTarget>, ProfileMentionReadError> {
-        self.find_mention_targets(tenant_id, handles, None, None)
-            .await
+        self.find_mention_targets(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            handles,
+            None,
+            None,
+        )
+        .await
     }
 }
 
 fn profile(tenant_id: Uuid, user_id: Uuid, handle: &str) -> ProfileMentionTarget {
     ProfileMentionTarget {
-        tenant_id,
+        scope: rustok_api::StorageScope::try_from(tenant_id).unwrap(),
         user_id,
         handle: handle.to_string(),
     }
@@ -1954,12 +1959,12 @@ async fn revoked_mention_target_is_not_persisted() {
     impl ProfileMentionReader for RevocableReader {
         async fn find_mention_targets(
             &self,
-            tenant_id: Uuid,
+            scope: rustok_api::StorageScope,
             handles: &[String],
             _requested_locale: Option<&str>,
             _tenant_default_locale: Option<&str>,
         ) -> Result<HashMap<String, ProfileMentionTarget>, ProfileMentionReadError> {
-            assert_eq!(tenant_id, self.target.tenant_id);
+            assert_eq!(scope, self.target.scope);
             assert_eq!(handles, &[self.target.handle.as_str()]);
             // The preflight keeps admitting Alice. Only the transaction
             // sees the revocation below, so falling back to this method fails.
@@ -1978,7 +1983,7 @@ async fn revoked_mention_target_is_not_persisted() {
             tenant_id: Uuid,
             handles: &[String],
         ) -> Result<HashMap<String, ProfileMentionTarget>, ProfileMentionReadError> {
-            assert_eq!(tenant_id, self.target.tenant_id);
+            assert!(self.target.scope.matches(tenant_id));
             assert_eq!(handles, &[self.target.handle.as_str()]);
             let row = txn
                 .query_one_raw(sea_orm::Statement::from_string(

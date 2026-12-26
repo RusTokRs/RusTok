@@ -1065,6 +1065,31 @@ selected remote Index/Admin composition currently uses public-root defaults;
 explicit private-CA configuration and its real selected host acceptance
 remain a distinct follow-up.
 
+### Selected Distribution private-CA transport acceptance
+
+Extend the generated publication owner's production remote Index and
+Admin provider composition with one explicit `INDEX_CA_CERT_PATH`
+configuration. Read and validate a bounded regular PEM CA bundle with no
+implicit public-root or plaintext fallback; absent configuration retains
+the existing public-root HTTPS policy. Both remote bindings share one
+immutable endpoint/trust snapshot per module runtime extension generation,
+with independent credentials and unchanged owner authority. Hostname/SAN
+verification remains enabled. Changing the file does not alter existing
+channels; a new host composition deliberately adopts new trust.
+
+The distinct `--generated-selected-fba-tls-api-tests-only --postgres`
+profile requires OpenSSL, two separately provisioned disposable PostgreSQL
+databases, and the actual generated owner binary. Reject missing, malformed,
+empty and oversized explicit CA settings at composition; exercise actual
+selected Distribution GraphQL/mounted Admin writes and native remote Index
+reads through the configured private CA, then change the configured root
+and prove the existing and newly composed providers differ in trust.
+Restart the real owner with the replacement CA/leaf, deny the retired root,
+and replay the original publication UUID under new trust without another
+receipt or sealed fact. The client uses real TLS, not an owner mock,
+separate ingress, production deployment or full platform test suite.
+Record scoped runtime evidence separately.
+
 ## Module authoring sequence
 
 1. In parallel with isolation, close applicable [registration and consumer

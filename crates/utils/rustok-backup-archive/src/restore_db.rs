@@ -93,6 +93,12 @@ pub fn restore_database(reader: impl Read, private_parent: &Path) -> Result<Data
         "import into {database} failed: {imported}; inspect or remove that database manually"
     );
 
+    let restored_journal = crate::journal::observe(psql(&host, &database))
+        .with_context(|| format!("verify migration journal in isolated database {database}; inspect or remove it manually"))?;
+    ensure!(
+        restored_journal == manifest.migration_journal,
+        "migration journal mismatch in isolated database {database}; inspect or remove it manually"
+    );
     Ok(DatabaseRestore {
         database,
         staging: staged.keep(),

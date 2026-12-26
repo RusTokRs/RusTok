@@ -296,7 +296,7 @@ impl CartService {
             .and_then(rustok_api::normalize_locale_tag)
         {
             Some(locale) => locale,
-            None => load_tenant_default_locale(&txn, tenant_id).await?,
+            None => cart_fallback_locale(&txn, &cart).await?,
         };
         let line_item_id = generate_id();
         let title = input.title.trim().to_string();

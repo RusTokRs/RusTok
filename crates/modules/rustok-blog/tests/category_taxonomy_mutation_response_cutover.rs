@@ -68,7 +68,7 @@ async fn response_projection_failure_rolls_back_category_copy_revision_and_outbo
     let tenant_id = Uuid::new_v4();
     let category_id = service
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             admin(),
             CreateCategoryInput {
                 locale: "en".into(),
@@ -94,7 +94,7 @@ async fn response_projection_failure_rolls_back_category_copy_revision_and_outbo
 
     let result = service
         .update(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             category_id,
             update_only(),
             UpdateCategoryInput {
@@ -109,7 +109,12 @@ async fn response_projection_failure_rolls_back_category_copy_revision_and_outbo
     assert!(matches!(result, Err(rustok_blog::BlogError::Invariant(_))));
     assert_eq!(category_transaction_state(&db, category_id).await, before);
     let persisted = service
-        .get(tenant_id, admin(), category_id, "en")
+        .get(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            admin(),
+            category_id,
+            "en",
+        )
         .await
         .unwrap();
     assert_eq!(persisted.name, "Original");
@@ -165,7 +170,7 @@ async fn update_response_comes_from_taxonomy_without_requiring_read_permission()
 
     let category_id = service
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             admin(),
             CreateCategoryInput {
                 locale: "en".to_string(),
@@ -211,7 +216,7 @@ async fn update_response_comes_from_taxonomy_without_requiring_read_permission()
     let restricted = update_only();
     let response = service
         .update(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             category_id,
             restricted.clone(),
             UpdateCategoryInput {
@@ -242,7 +247,12 @@ async fn update_response_comes_from_taxonomy_without_requiring_read_permission()
     );
 
     let read_error = service
-        .get(tenant_id, restricted, category_id, "en")
+        .get(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            restricted,
+            category_id,
+            "en",
+        )
         .await
         .expect_err("the same authority must not have Blog Category read permission");
     assert!(

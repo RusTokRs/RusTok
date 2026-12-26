@@ -6,22 +6,22 @@ impl PostService {
     #[instrument(skip(self, security))]
     pub async fn pin_post(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         post_id: Uuid,
         security: SecurityContext,
     ) -> BlogResult<()> {
-        self.set_pinned(tenant_id, post_id, security, true).await
+        self.set_pinned(storage, post_id, security, true).await
     }
 
     /// Unpin a post from the top of public listings.
     #[instrument(skip(self, security))]
     pub async fn unpin_post(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         post_id: Uuid,
         security: SecurityContext,
     ) -> BlogResult<()> {
-        self.set_pinned(tenant_id, post_id, security, false).await
+        self.set_pinned(storage, post_id, security, false).await
     }
 
     /// The one write path of Blog pin state.
@@ -49,19 +49,16 @@ impl PostService {
     /// any writer that reaches this path with a stale pin-state snapshot.
     async fn set_pinned(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         post_id: Uuid,
         security: SecurityContext,
         pinned: bool,
     ) -> BlogResult<()> {
-        if tenant_id.is_nil() {
-            return Err(BlogError::validation("Tenant ID must not be nil"));
-        }
         if post_id.is_nil() {
             return Err(BlogError::validation("Post ID must not be nil"));
         }
         enforce_scope(&security, Resource::BlogPosts, Action::Update)?;
-        let preflight = self.find_post(tenant_id, post_id).await?;
+        let preflight = self.find_post(storage, post_id).await?;
         enforce_owned_scope(
             &security,
             Resource::BlogPosts,
@@ -70,7 +67,7 @@ impl PostService {
         )?;
 
         let txn = self.db.begin().await.map_err(BlogError::from)?;
-        let post = Self::lock_post_in_tx(&txn, tenant_id, post_id).await?;
+        let post = Self::lock_post_in_tx(&txn, storage, post_id).await?;
         enforce_owned_scope(
             &security,
             Resource::BlogPosts,
@@ -83,7 +80,7 @@ impl PostService {
         // again or churn updated_at. The conditional self-update is the
         // SQLite write fence; PostgreSQL additionally holds the row lock.
         if post.is_pinned == pinned {
-            confirm_pin_state_in_tx(&txn, tenant_id, &post).await?;
+            confirm_pin_state_in_tx(&txn, storage, &post).await?;
             txn.commit().await.map_err(BlogError::from)?;
             return Ok(());
         }
@@ -108,7 +105,7 @@ impl PostService {
                 sea_orm::sea_query::Expr::value(now.fixed_offset()),
             )
             .filter(blog_post::Column::Id.eq(post_id))
-            .filter(blog_post::Column::TenantId.eq(tenant_id))
+            .filter(storage.predicate::<blog_post::Entity>())
             .filter(blog_post::Column::AuthorId.eq(post.author_id))
             .filter(blog_post::Column::Version.eq(post.version))
             .filter(blog_post::Column::IsPinned.eq(post.is_pinned));
@@ -139,7 +136,7 @@ impl PostService {
 /// the compare-and-set includes both pin columns and the author identity.
 pub(super) async fn confirm_pin_state_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: rustok_api::StorageScope,
     post: &blog_post::Model,
 ) -> BlogResult<()> {
     let mut confirm = blog_post::Entity::update_many()
@@ -148,7 +145,7 @@ pub(super) async fn confirm_pin_state_in_tx(
             sea_orm::sea_query::Expr::col(blog_post::Column::IsPinned),
         )
         .filter(blog_post::Column::Id.eq(post.id))
-        .filter(blog_post::Column::TenantId.eq(tenant_id))
+        .filter(storage.predicate::<blog_post::Entity>())
         .filter(blog_post::Column::AuthorId.eq(post.author_id))
         .filter(blog_post::Column::IsPinned.eq(post.is_pinned));
     if let Some(previous_pinned_at) = post.pinned_at.as_ref() {

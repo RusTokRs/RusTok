@@ -9,7 +9,6 @@ use std::sync::Arc;
 use rustok_core::SecurityContext;
 use rustok_core::events::TransactionalEventBus;
 use sea_orm::DatabaseConnection;
-use uuid::Uuid;
 
 use crate::dto::{BlogWidgetCatalog, BlogWidgetInput, BlogWidgetPreview, BlogWidgetValidation};
 use crate::error::BlogResult;
@@ -58,7 +57,7 @@ impl BlogWidgetService {
     /// Each read retains the owner service's resource scope, locale and channel policy.
     pub async fn preview(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         security: SecurityContext,
         locale: &str,
         fallback_locale: Option<&str>,
@@ -66,7 +65,7 @@ impl BlogWidgetService {
         input: BlogWidgetInput,
     ) -> BlogResult<BlogWidgetPreview> {
         self.preview_owner(
-            tenant_id,
+            storage,
             security,
             locale,
             fallback_locale,

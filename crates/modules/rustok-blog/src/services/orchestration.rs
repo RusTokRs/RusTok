@@ -69,22 +69,22 @@ impl BlogTaxonomyTranslationKind {
         self,
         events: &TransactionalEventBus,
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         term_id: Uuid,
         security: &SecurityContext,
     ) -> BlogResult<()> {
         self.authorize(security, Action::Update)?;
         match self {
             Self::Tag => {
-                publish_tag_post_refreshes_in_tx(events, txn, tenant_id, term_id, security.user_id)
+                publish_tag_post_refreshes_in_tx(events, txn, storage, term_id, security.user_id)
                     .await
             }
             Self::Category => {
-                record_category_copy_change_in_tx(txn, tenant_id, term_id).await?;
+                record_category_copy_change_in_tx(txn, storage, term_id).await?;
                 events
-                    .publish_in_tx(
+                    .publish_bound_in_tx(
                         txn,
-                        tenant_id,
+                        storage,
                         security.user_id,
                         DomainEvent::ReindexRequested {
                             target_type: "blog".to_string(),
@@ -101,17 +101,14 @@ impl BlogTaxonomyTranslationKind {
 /// Verifies that a Blog category exists for the given tenant within an active transaction.
 pub async fn ensure_blog_category_exists_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: rustok_api::StorageScope,
     category_id: Uuid,
 ) -> BlogResult<()> {
-    if tenant_id.is_nil() {
-        return Err(BlogError::validation("tenant_id must not be nil"));
-    }
     if category_id.is_nil() {
         return Err(BlogError::validation("category_id must not be nil"));
     }
     let exists = blog_category::Entity::find_by_id(category_id)
-        .filter(blog_category::Column::TenantId.eq(tenant_id))
+        .filter(storage.predicate::<blog_category::Entity>())
         .one(txn)
         .await
         .map_err(BlogError::from)?;
@@ -124,17 +121,14 @@ pub async fn ensure_blog_category_exists_in_tx(
 /// Verifies that a Blog post slug is unique for the given tenant within an active transaction.
 pub async fn ensure_blog_slug_unique_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: rustok_api::StorageScope,
     slug: &str,
 ) -> BlogResult<()> {
-    if tenant_id.is_nil() {
-        return Err(BlogError::validation("tenant_id must not be nil"));
-    }
     if slug.trim().is_empty() {
         return Err(BlogError::validation("slug must not be empty"));
     }
-    let count = blog_post::Entity::find()
-        .filter(blog_post::Column::TenantId.eq(tenant_id))
+    let count = storage
+        .rows::<blog_post::Entity>()
         .filter(blog_post::Column::Slug.eq(slug))
         .count(txn)
         .await
@@ -161,7 +155,7 @@ pub struct PromotedPostTranslationInput {
 #[derive(Debug, Clone)]
 pub struct CreatePromotedPostInput {
     pub post_id: Uuid,
-    pub tenant_id: Uuid,
+    pub storage: rustok_api::StorageScope,
     pub author_id: Uuid,
     /// Actor that performed the conversion; carried on the emitted Blog events.
     pub actor_id: Option<Uuid>,
@@ -177,15 +171,12 @@ pub struct CreatePromotedPostInput {
 }
 
 /// Inserts a promoted blog post and its translations within the caller's transaction.
-#[instrument(skip(events, txn, input), fields(tenant_id = %input.tenant_id, post_id = %input.post_id))]
+#[instrument(skip(events, txn, input), fields(storage = ?input.storage, post_id = %input.post_id))]
 pub async fn create_promoted_post_in_tx(
     events: &TransactionalEventBus,
     txn: &DatabaseTransaction,
     input: CreatePromotedPostInput,
 ) -> BlogResult<()> {
-    if input.tenant_id.is_nil() {
-        return Err(BlogError::validation("tenant_id must not be nil"));
-    }
     if input.post_id.is_nil() {
         return Err(BlogError::validation("post_id must not be nil"));
     }
@@ -220,29 +211,32 @@ pub async fn create_promoted_post_in_tx(
         }
     }
     let now = Utc::now();
-    blog_post::ActiveModel {
-        id: Set(input.post_id),
-        tenant_id: Set(input.tenant_id),
-        author_id: Set(input.author_id),
-        category_id: Set(input.category_id),
-        status: Set(status_to_storage(status).to_string()),
-        slug: Set(input.slug),
-        metadata: Set(input.metadata),
-        featured_image_url: Set(None),
-        published_at: Set(input.published_at.map(Into::into)),
-        created_at: Set(input.created_at.into()),
-        updated_at: Set(now.into()),
-        archived_at: Set(input.archived_at.map(Into::into)),
-        scheduled_at: Set(None),
-        is_pinned: Set(false),
-        pinned_at: Set(None),
-        comment_count: Set(input.comment_count),
-        comment_projection_revision: Set(0),
-        version: Set(1),
-    }
-    .insert(txn)
-    .await
-    .map_err(BlogError::from)?;
+    input
+        .storage
+        .insert_on::<blog_post::Entity>(
+            txn,
+            [blog_post::Model {
+                id: input.post_id,
+                author_id: input.author_id,
+                category_id: input.category_id,
+                status: status_to_storage(status).to_string(),
+                slug: input.slug,
+                metadata: input.metadata,
+                featured_image_url: None,
+                published_at: input.published_at.map(Into::into),
+                created_at: input.created_at.into(),
+                updated_at: now.into(),
+                archived_at: input.archived_at.map(Into::into),
+                scheduled_at: None,
+                is_pinned: false,
+                pinned_at: None,
+                comment_count: input.comment_count,
+                comment_projection_revision: 0,
+                version: 1,
+            }],
+        )
+        .await
+        .map_err(BlogError::from)?;
 
     let actor_id = input.actor_id;
     // The creation fact carries one representative locale; the reindex request
@@ -270,9 +264,9 @@ pub async fn create_promoted_post_in_tx(
     // raw insert stays invisible to search/feed/comment consumers that listen to
     // Blog events. These run in the caller's transaction.
     events
-        .publish_in_tx(
+        .publish_bound_in_tx(
             txn,
-            input.tenant_id,
+            input.storage,
             actor_id,
             DomainEvent::BlogPostCreated {
                 post_id: input.post_id,
@@ -283,9 +277,9 @@ pub async fn create_promoted_post_in_tx(
         .await?;
     if status == crate::state_machine::BlogPostStatus::Published {
         events
-            .publish_in_tx(
+            .publish_bound_in_tx(
                 txn,
-                input.tenant_id,
+                input.storage,
                 actor_id,
                 DomainEvent::BlogPostPublished {
                     post_id: input.post_id,
@@ -295,9 +289,9 @@ pub async fn create_promoted_post_in_tx(
             .await?;
     }
     events
-        .publish_in_tx(
+        .publish_bound_in_tx(
             txn,
-            input.tenant_id,
+            input.storage,
             actor_id,
             DomainEvent::ReindexRequested {
                 target_type: "blog".to_string(),
@@ -311,17 +305,14 @@ pub async fn create_promoted_post_in_tx(
 /// Loads tag taxonomy term IDs linked to a post in chronological link order.
 pub async fn load_post_tag_ids_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: rustok_api::StorageScope,
     post_id: Uuid,
 ) -> BlogResult<Vec<Uuid>> {
-    if tenant_id.is_nil() {
-        return Err(BlogError::validation("tenant_id must not be nil"));
-    }
     if post_id.is_nil() {
         return Err(BlogError::validation("post_id must not be nil"));
     }
-    let relations = blog_post_tag::Entity::find()
-        .filter(blog_post_tag::Column::TenantId.eq(tenant_id))
+    let relations = storage
+        .rows::<blog_post_tag::Entity>()
         .filter(blog_post_tag::Column::PostId.eq(post_id))
         .order_by_asc(blog_post_tag::Column::CreatedAt)
         .order_by_asc(blog_post_tag::Column::TagId)
@@ -335,7 +326,7 @@ pub async fn load_post_tag_ids_in_tx(
 pub async fn sync_promoted_post_tags_in_tx(
     taxonomy: &dyn BlogTaxonomyPort,
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: rustok_api::StorageScope,
     post_id: Uuid,
     tags: &[String],
     locale: &str,
@@ -344,32 +335,23 @@ pub async fn sync_promoted_post_tags_in_tx(
     validate_tags(tags)?;
     let allow_create =
         security.get_scope(Resource::Tags, Action::Create) != rustok_core::PermissionScope::None;
-    sync_post_tags_in_tx(
-        taxonomy,
-        txn,
-        tenant_id,
-        post_id,
-        tags,
-        locale,
-        allow_create,
-    )
-    .await
+    sync_post_tags_in_tx(taxonomy, txn, storage, post_id, tags, locale, allow_create).await
 }
 
 /// Read localized tag names for a conversion through the selected Blog provider.
 pub async fn load_post_tag_names_in_tx(
     taxonomy: &dyn BlogTaxonomyPort,
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: rustok_api::StorageScope,
     post_id: Uuid,
     locale: &str,
 ) -> BlogResult<Vec<String>> {
-    let ids = load_post_tag_ids_in_tx(txn, tenant_id, post_id).await?;
+    let ids = load_post_tag_ids_in_tx(txn, storage, post_id).await?;
     if ids.is_empty() {
         return Ok(Vec::new());
     }
     let mut tags = taxonomy
-        .load_tags_by_ids(txn.into(), tenant_id, &ids, locale, None)
+        .load_tags_by_ids(txn.into(), storage, &ids, locale, None)
         .await?;
     ids.into_iter()
         .map(|id| {
@@ -394,7 +376,6 @@ pub struct DemotedPostTranslationRecord {
 #[derive(Debug, Clone)]
 pub struct DemotedPostRecord {
     pub id: Uuid,
-    pub tenant_id: Uuid,
     pub author_id: Uuid,
     pub category_id: Option<Uuid>,
     pub status: String,
@@ -409,26 +390,23 @@ pub struct DemotedPostRecord {
 /// copied, losing any intervening edit when the source is removed.
 pub async fn load_post_for_demotion_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: rustok_api::StorageScope,
     post_id: Uuid,
 ) -> BlogResult<DemotedPostRecord> {
-    if tenant_id.is_nil() {
-        return Err(BlogError::validation("tenant_id must not be nil"));
-    }
     if post_id.is_nil() {
         return Err(BlogError::validation("post_id must not be nil"));
     }
-    lock_tag_attachments_writer_in_tx(txn, tenant_id).await?;
+    lock_tag_attachments_writer_in_tx(txn, storage).await?;
     let post = blog_post::Entity::find_by_id(post_id)
-        .filter(blog_post::Column::TenantId.eq(tenant_id))
+        .filter(storage.predicate::<blog_post::Entity>())
         .lock_exclusive()
         .one(txn)
         .await
         .map_err(BlogError::from)?
         .ok_or(BlogError::PostNotFound(post_id))?;
 
-    let translations = blog_post_translation::Entity::find()
-        // Tenant isolation: post was verified for tenant_id above
+    let translations = storage
+        .children::<blog_post::Entity, blog_post_translation::Entity>()
         .filter(blog_post_translation::Column::PostId.eq(post_id))
         .all(txn)
         .await
@@ -445,7 +423,6 @@ pub async fn load_post_for_demotion_in_tx(
 
     Ok(DemotedPostRecord {
         id: post.id,
-        tenant_id: post.tenant_id,
         author_id: post.author_id,
         category_id: post.category_id,
         status: post.status,
@@ -458,24 +435,21 @@ pub async fn load_post_for_demotion_in_tx(
 /// Deletes a demoted blog post, its routes, translations, and tag usage within the transaction.
 /// Emits both the Blog-owned deletion fact and generic target-deletion fact, then
 /// requests a targeted reindex so dependent projections drop the demoted post.
-#[instrument(skip(events, txn, taxonomy), fields(tenant_id = %tenant_id, post_id = %post_id))]
+#[instrument(skip(events, txn, taxonomy), fields(storage = ?storage, post_id = %post_id))]
 pub async fn delete_demoted_post_in_tx(
     events: &TransactionalEventBus,
     taxonomy: &dyn BlogTaxonomyPort,
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: rustok_api::StorageScope,
     post_id: Uuid,
     actor_id: Option<Uuid>,
 ) -> BlogResult<()> {
-    if tenant_id.is_nil() {
-        return Err(BlogError::validation("tenant_id must not be nil"));
-    }
     if post_id.is_nil() {
         return Err(BlogError::validation("post_id must not be nil"));
     }
-    lock_tag_attachments_writer_in_tx(txn, tenant_id).await?;
+    lock_tag_attachments_writer_in_tx(txn, storage).await?;
     let post = blog_post::Entity::find_by_id(post_id)
-        .filter(blog_post::Column::TenantId.eq(tenant_id))
+        .filter(storage.predicate::<blog_post::Entity>())
         .lock_exclusive()
         .one(txn)
         .await
@@ -485,23 +459,22 @@ pub async fn delete_demoted_post_in_tx(
     // Keep parent-before-child ordering even for a direct owner-command caller.
     // The source lock is already held when called from the demotion loader.
     // Remove tags and refresh usage projection.
-    remove_post_tag_links_with_port_in_tx(Some(taxonomy), txn, tenant_id, post_id).await?;
+    remove_post_tag_links_with_port_in_tx(Some(taxonomy), txn, storage, post_id).await?;
 
     // Delete comment projection delivery records
     blog_comment_projection_delivery::Entity::delete_many()
-        .filter(blog_comment_projection_delivery::Column::TenantId.eq(tenant_id))
+        .filter(storage.predicate::<blog_comment_projection_delivery::Entity>())
         .filter(blog_comment_projection_delivery::Column::PostId.eq(post_id))
         .exec(txn)
         .await
         .map_err(BlogError::from)?;
 
     // Delete preview tokens
-    crate::services::preview_token::delete_post_preview_tokens_in_tx(txn, tenant_id, post_id)
-        .await?;
+    crate::services::preview_token::delete_post_preview_tokens_in_tx(txn, storage, post_id).await?;
 
     // Delete channel visibility
     blog_post_channel_visibility::Entity::delete_many()
-        .filter(blog_post_channel_visibility::Column::TenantId.eq(tenant_id))
+        .filter(storage.predicate::<blog_post_channel_visibility::Entity>())
         .filter(blog_post_channel_visibility::Column::PostId.eq(post_id))
         .exec(txn)
         .await
@@ -517,12 +490,12 @@ pub async fn delete_demoted_post_in_tx(
     // Retire Blog-owned aliases in this owner transaction before the row disappears.
     // The database delete guard enforces this order for every writer.
     BlogPostRouteOwner::new((*events).clone())
-        .remove_post_routes_in_tx(txn, tenant_id, actor_id, post_id, &post.slug)
+        .remove_post_routes_in_tx(txn, storage, actor_id, post_id, &post.slug)
         .await?;
 
     // Delete post with optimistic concurrency verification
     let deleted = blog_post::Entity::delete_many()
-        .filter(blog_post::Column::TenantId.eq(tenant_id))
+        .filter(storage.predicate::<blog_post::Entity>())
         .filter(blog_post::Column::Id.eq(post_id))
         .filter(blog_post::Column::Version.eq(post.version))
         .exec(txn)
@@ -536,17 +509,17 @@ pub async fn delete_demoted_post_in_tx(
 
     // Publish after the row is gone so the reindex reflects the removal.
     events
-        .publish_in_tx(
+        .publish_bound_in_tx(
             txn,
-            tenant_id,
+            storage,
             actor_id,
             DomainEvent::BlogPostDeleted { post_id },
         )
         .await?;
     events
-        .publish_in_tx(
+        .publish_bound_in_tx(
             txn,
-            tenant_id,
+            storage,
             actor_id,
             DomainEvent::TargetDeleted {
                 target_type: BLOG_POST_TARGET_TYPE.to_string(),
@@ -555,9 +528,9 @@ pub async fn delete_demoted_post_in_tx(
         )
         .await?;
     events
-        .publish_in_tx(
+        .publish_bound_in_tx(
             txn,
-            tenant_id,
+            storage,
             actor_id,
             DomainEvent::ReindexRequested {
                 target_type: "blog".to_string(),

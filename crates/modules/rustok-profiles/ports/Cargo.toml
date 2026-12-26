@@ -12,6 +12,7 @@ readme = "README.md"
 default = []
 
 [dependencies]
+rustok-api.workspace = true
 async-graphql.workspace = true
 async-trait.workspace = true
 serde.workspace = true

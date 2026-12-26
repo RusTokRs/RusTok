@@ -76,6 +76,7 @@ url = { workspace = true, optional = true }
 uuid = { workspace = true, optional = true }
 
 [dev-dependencies]
+rustok-test-host.workspace = true
 rustok-content.workspace = true
 rustok-channel.workspace = true
 rustok-core = { workspace = true, features = ["server"] }

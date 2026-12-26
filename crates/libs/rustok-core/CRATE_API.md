@@ -11,6 +11,9 @@ and no transport-level port declarations (which are owned by `rustok-api`).
 
 ## Public surface
 
+The `server` feature exposes [bound_write::BoundWrite and WriteError](docs/README.md#bound-writes)
+for transactional edits of a locked aggregate through the selected event writer.
+
 ### 1. Module Lifecycle & Registry
 
 - `RusToKModule` — base trait defining module metadata, lifecycle hooks, migration sources, and event subscribers.

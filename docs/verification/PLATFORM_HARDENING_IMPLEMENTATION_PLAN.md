@@ -500,6 +500,13 @@ structurally rather than through a broad text allowlist.
   schedule, catalog, retention and authenticated operator management belong
   to a future required Core module, not this utility. The offline path remains
   usable if the application is unavailable.
+  Format 3 records the bounded installed PostgreSQL migration journal (names
+  and applied timestamps) before/after drained capture and checks it after
+  isolated restore. The optional target inventory preview reports missing
+  applied names and new declared names without granting DDL authority.
+  Source build label is optional. Targeted CI evidence is pending;
+  actual module versions, owner attribution and executable migration source
+  digests remain separate work.
   Remaining work, in order:
   1. Bind each recovery point to capture time, actual stable module/data-owner
      identity, version, applied migration identities/digests, shared platform
@@ -513,9 +520,14 @@ structurally rather than through a broad text allowlist.
      admitted target composition, not necessarily the original build. Compare
      actual owners and applied migrations with target owner migration chains;
      allow newer versions and added modules with a verified exact forward
-     plan. Reject missing owners, changed applied identities, unsupported
-     downgrade or failed migration before serving. Test a historical source
-     on a newer custom superset with clean initialization of added owners.
+     plan. Full restore rejects missing owners, changed applied identities,
+     unsupported downgrade or failed migration before serving. Test a
+     historical source on a newer custom superset with clean initialization
+     of added owners. Deliver [explicit partial restore](../../DECISIONS/2026-12-26-explicit-partial-backup-restore.md)
+     with a named operator-authorized missing optional owner set. Verify empty
+     and retained-data cases, preserve owner rows/objects/history and expose
+     partial outcome; Core, active dependency, integrity and security failures
+     still block serving.
      Retain target deployment settings (including Monolith-to-Headless
      restores) and verify database/object references. Preserve the incumbent,
      require separately authorized selection, verify post-point changes do not

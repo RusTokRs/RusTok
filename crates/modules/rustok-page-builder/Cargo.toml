@@ -29,6 +29,7 @@ server = [
 ]
 
 [dependencies]
+rustok-page-builder-ports.workspace = true
 fly = { path = "../../ui/fly" }
 html5ever = { version = "=0.40.1", optional = true }
 markup5ever_rcdom = { version = "=0.40.1", optional = true }

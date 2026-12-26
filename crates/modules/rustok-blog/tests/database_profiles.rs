@@ -66,7 +66,7 @@ async fn channel_publication_and_locale_contract(db: DatabaseConnection) {
     ] {
         let id = posts
             .create_post(
-                owner,
+                rustok_api::StorageScope::try_from(owner).unwrap(),
                 admin.clone(),
                 CreatePostInput {
                     command_id: uuid::Uuid::new_v4(),
@@ -97,7 +97,7 @@ async fn channel_publication_and_locale_contract(db: DatabaseConnection) {
     loop {
         let page = posts
             .list_public_visible_keyset(
-                tenant,
+                rustok_api::StorageScope::try_from(tenant).unwrap(),
                 PublicPostsPageQuery {
                     locale: Some("fr".into()),
                     per_page: Some(1),
@@ -138,18 +138,7 @@ async fn channel_publication_and_locale_contract(db: DatabaseConnection) {
 
 async fn insert_tenant(db: &DatabaseConnection) -> Uuid {
     let id = Uuid::new_v4();
-    let mut insert = Query::insert();
-    insert
-        .into_table(Alias::new("tenants"))
-        .columns([Alias::new("id"), Alias::new("name"), Alias::new("slug")])
-        .values_panic([
-            Expr::value(id),
-            Expr::value("Fixture"),
-            Expr::value(id.to_string()),
-        ]);
-    db.execute_raw(db.get_database_backend().build(&insert))
-        .await
-        .unwrap();
+    rustok_test_host::insert_project(db, id, "Fixture", &id.to_string(), "en", None).await.unwrap();
     id
 }
 
@@ -218,7 +207,11 @@ async fn postgres_channel_visibility_lock_conflict_retries_same_command() {
         input.channel_slugs = Some(vec!["web".into()]);
         let failure = tokio::time::timeout(
             Duration::from_secs(5),
-            posts.create_post(tenant, admin.clone(), input.clone()),
+            posts.create_post(
+                rustok_api::StorageScope::try_from(tenant).unwrap(),
+                admin.clone(),
+                input.clone(),
+            ),
         )
         .await
         .expect("Channel lock admission must not wait for the competing writer")
@@ -234,12 +227,21 @@ async fn postgres_channel_visibility_lock_conflict_retries_same_command() {
         locker.rollback().await.unwrap();
 
         let id = posts
-            .create_post(tenant, admin.clone(), input)
+            .create_post(
+                rustok_api::StorageScope::try_from(tenant).unwrap(),
+                admin.clone(),
+                input,
+            )
             .await
             .unwrap();
         assert_eq!(
             posts
-                .get_post(tenant, admin, id, "en")
+                .get_post(
+                    rustok_api::StorageScope::try_from(tenant).unwrap(),
+                    admin,
+                    id,
+                    "en"
+                )
                 .await
                 .unwrap()
                 .channel_slugs,
@@ -284,13 +286,13 @@ impl BlogCategoryDeleteCleanupPort for FixtureAttachedCleanup {
     async fn cleanup_in_tx(
         &self,
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        tenant_id: rustok_api::StorageScope,
         category_id: Uuid,
     ) -> Result<(), BlogError> {
         let removed = txn.execute_raw(Statement::from_sql_and_values(
             DbBackend::Postgres,
             "DELETE FROM blog_fixture_attached_cleanup WHERE tenant_id = $1 AND category_id = $2",
-            [tenant_id.into(), category_id.into()],
+            [tenant_id.for_adapter().into(), category_id.into()],
         )).await?;
         if removed.rows_affected() != 1 {
             return Err(BlogError::conflict(
@@ -334,7 +336,7 @@ async fn embedded_taxonomy_lifecycle(db: DatabaseConnection) {
 
     let category_id = categories
         .create(
-            tenant,
+            rustok_api::StorageScope::try_from(tenant).unwrap(),
             admin.clone(),
             CreateCategoryInput {
                 locale: "en".into(),
@@ -362,12 +364,16 @@ async fn embedded_taxonomy_lifecycle(db: DatabaseConnection) {
     draft.tags = vec!["Expedition".into()];
     draft.category_id = Some(category_id);
     let post_id = posts
-        .create_post(tenant, admin.clone(), draft)
+        .create_post(
+            rustok_api::StorageScope::try_from(tenant).unwrap(),
+            admin.clone(),
+            draft,
+        )
         .await
         .unwrap();
     let category = categories
         .update(
-            tenant,
+            rustok_api::StorageScope::try_from(tenant).unwrap(),
             category_id,
             admin.clone(),
             UpdateCategoryInput {
@@ -396,18 +402,27 @@ async fn embedded_taxonomy_lifecycle(db: DatabaseConnection) {
     assert!(old_route.alias_id.is_some());
 
     let (items, total) = tags
-        .list_tags(tenant, admin.clone(), ListTagsFilter::default())
+        .list_tags(
+            rustok_api::StorageScope::try_from(tenant).unwrap(),
+            admin.clone(),
+            ListTagsFilter::default(),
+        )
         .await
         .unwrap();
     assert_eq!(total, 1);
     let tag_id = items[0].id;
     assert!(matches!(
-        tags.get_tag(foreign_tenant, admin.clone(), tag_id, "en")
-            .await,
+        tags.get_tag(
+            rustok_api::StorageScope::try_from(foreign_tenant).unwrap(),
+            admin.clone(),
+            tag_id,
+            "en"
+        )
+        .await,
         Err(BlogError::TagNotFound(_))
     ));
     tags.update_tag(
-        tenant,
+        rustok_api::StorageScope::try_from(tenant).unwrap(),
         tag_id,
         admin.clone(),
         UpdateTagInput {
@@ -419,18 +434,28 @@ async fn embedded_taxonomy_lifecycle(db: DatabaseConnection) {
     .await
     .unwrap();
     let before = posts
-        .get_post(tenant, admin.clone(), post_id, "en")
+        .get_post(
+            rustok_api::StorageScope::try_from(tenant).unwrap(),
+            admin.clone(),
+            post_id,
+            "en",
+        )
         .await
         .unwrap();
     assert_eq!(before.category_name.as_deref(), Some("Dispatches"));
     assert_eq!(before.tags, ["Journey"]);
 
     assert!(matches!(
-        categories.delete(tenant, category_id, admin.clone()).await,
+        categories.delete(rustok_api::StorageScope::try_from(tenant).unwrap(), category_id, admin.clone()).await,
         Err(BlogError::Conflict(message)) if message == "fixture rejected attached cleanup"
     ));
     let rolled_back = posts
-        .get_post(tenant, admin.clone(), post_id, "en")
+        .get_post(
+            rustok_api::StorageScope::try_from(tenant).unwrap(),
+            admin.clone(),
+            post_id,
+            "en",
+        )
         .await
         .unwrap();
     assert_eq!(rolled_back.category_id, Some(category_id));
@@ -442,12 +467,23 @@ async fn embedded_taxonomy_lifecycle(db: DatabaseConnection) {
     let categories =
         categories.with_category_delete_cleanup(Arc::new(NoopBlogCategoryDeleteCleanupPort));
     assert!(matches!(
-        categories.delete(tenant, category_id, admin.clone()).await,
+        categories
+            .delete(
+                rustok_api::StorageScope::try_from(tenant).unwrap(),
+                category_id,
+                admin.clone()
+            )
+            .await,
         Err(BlogError::CategoryCleanupUnavailable)
     ));
     assert!(fixture_attachment_exists(&db, tenant, category_id).await);
     let still_attached = posts
-        .get_post(tenant, admin.clone(), post_id, "en")
+        .get_post(
+            rustok_api::StorageScope::try_from(tenant).unwrap(),
+            admin.clone(),
+            post_id,
+            "en",
+        )
         .await
         .unwrap();
     assert_eq!(still_attached.category_id, Some(category_id));
@@ -457,15 +493,31 @@ async fn embedded_taxonomy_lifecycle(db: DatabaseConnection) {
         fail_after_delete: false,
     }));
     categories
-        .delete(tenant, category_id, admin.clone())
+        .delete(
+            rustok_api::StorageScope::try_from(tenant).unwrap(),
+            category_id,
+            admin.clone(),
+        )
         .await
         .unwrap();
     assert!(!fixture_attachment_exists(&db, tenant, category_id).await);
     assert!(fixture_attachment_exists(&db, foreign_tenant, category_id).await);
-    tags.delete_tag(tenant, tag_id, admin.clone())
+    tags.delete_tag(
+        rustok_api::StorageScope::try_from(tenant).unwrap(),
+        tag_id,
+        admin.clone(),
+    )
+    .await
+    .unwrap();
+    let detached = posts
+        .get_post(
+            rustok_api::StorageScope::try_from(tenant).unwrap(),
+            admin,
+            post_id,
+            "en",
+        )
         .await
         .unwrap();
-    let detached = posts.get_post(tenant, admin, post_id, "en").await.unwrap();
     assert_eq!(detached.category_id, None);
     assert!(detached.tags.is_empty());
     assert_eq!(detached.version, before.version + 2);
@@ -508,7 +560,7 @@ async fn concurrent_tag_removals(db: DatabaseConnection, fixture: PostgresDataba
     .with_taxonomy_port(in_process_blog_taxonomy_port(db.clone()));
     let tag_id = tags
         .create_tag(
-            tenant,
+            rustok_api::StorageScope::try_from(tenant).unwrap(),
             admin.clone(),
             CreateTagInput {
                 locale: "en".into(),
@@ -525,7 +577,11 @@ async fn concurrent_tag_removals(db: DatabaseConnection, fixture: PostgresDataba
         draft.tags = vec!["Shared".into()];
         post_ids.push(
             posts
-                .create_post(tenant, admin.clone(), draft)
+                .create_post(
+                    rustok_api::StorageScope::try_from(tenant).unwrap(),
+                    admin.clone(),
+                    draft,
+                )
                 .await
                 .unwrap(),
         );
@@ -560,7 +616,7 @@ async fn concurrent_tag_removals(db: DatabaseConnection, fixture: PostgresDataba
         writers.spawn(async move {
             service
                 .update_post(
-                    tenant,
+                    rustok_api::StorageScope::try_from(tenant).unwrap(),
                     post,
                     actor,
                     uuid::Uuid::new_v4(),
@@ -602,7 +658,15 @@ async fn concurrent_tag_removals(db: DatabaseConnection, fixture: PostgresDataba
         writer.unwrap().unwrap();
     }
     wait.expect("both writers should reach contention while the usage row is held");
-    let tag = tags.get_tag(tenant, admin, tag_id, "en").await.unwrap();
+    let tag = tags
+        .get_tag(
+            rustok_api::StorageScope::try_from(tenant).unwrap(),
+            admin,
+            tag_id,
+            "en",
+        )
+        .await
+        .unwrap();
     assert_eq!(tag.use_count, 0);
 }
 
@@ -674,7 +738,11 @@ async fn newsletter_content_contract(db: DatabaseConnection) {
         input.channel_slugs = restricted.then(|| vec!["web".into()]);
         input.excerpt = Some("Public excerpt".into());
         let id = posts
-            .create_post(owner, admin.clone(), input)
+            .create_post(
+                rustok_api::StorageScope::try_from(owner).unwrap(),
+                admin.clone(),
+                input,
+            )
             .await
             .unwrap();
         if published {
@@ -693,11 +761,20 @@ async fn newsletter_content_contract(db: DatabaseConnection) {
         created.push(id);
     }
     posts
-        .pin_post(tenant, created[0], admin.clone())
+        .pin_post(
+            rustok_api::StorageScope::try_from(tenant).unwrap(),
+            created[0],
+            admin.clone(),
+        )
         .await
         .unwrap();
     posts
-        .archive_post(tenant, created[4], admin.clone(), None)
+        .archive_post(
+            rustok_api::StorageScope::try_from(tenant).unwrap(),
+            created[4],
+            admin.clone(),
+            None,
+        )
         .await
         .unwrap();
 
@@ -764,7 +841,11 @@ async fn newsletter_content_contract(db: DatabaseConnection) {
     );
 
     posts
-        .unpublish_post(tenant, created[1], admin)
+        .unpublish_post(
+            rustok_api::StorageScope::try_from(tenant).unwrap(),
+            created[1],
+            admin,
+        )
         .await
         .unwrap();
     let remaining = provider.fetch_content(request).await.unwrap();

@@ -86,7 +86,11 @@ async fn category_commands_use_taxonomy_after_legacy_storage_retirement() {
     let tenant_id = Uuid::new_v4();
 
     let category_id = service
-        .create(tenant_id, admin(), create_input("Support", "support"))
+        .create(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            admin(),
+            create_input("Support", "support"),
+        )
         .await
         .expect("Blog category create should write canonical Taxonomy state without donor tables");
 
@@ -120,7 +124,7 @@ async fn category_commands_use_taxonomy_after_legacy_storage_retirement() {
 
     let updated_response = service
         .update(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             category_id,
             admin(),
             UpdateCategoryInput {
@@ -164,7 +168,7 @@ async fn category_commands_use_taxonomy_after_legacy_storage_retirement() {
 
     let settings_only = service
         .update(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             category_id,
             admin(),
             UpdateCategoryInput {
@@ -238,7 +242,7 @@ async fn taxonomy_route_conflict_rolls_back_blog_create() {
 
     let before_categories = service
         .list(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             admin(),
             ListCategoriesFilter {
                 locale: Some("en".to_string()),
@@ -251,7 +255,11 @@ async fn taxonomy_route_conflict_rolls_back_blog_create() {
         .1;
 
     let error = service
-        .create(tenant_id, admin(), create_input("Reserved", "reserved"))
+        .create(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            admin(),
+            create_input("Reserved", "reserved"),
+        )
         .await
         .expect_err("Taxonomy historical route ownership must reject Blog create");
     assert!(matches!(error, BlogError::Conflict(_)));
@@ -259,7 +267,7 @@ async fn taxonomy_route_conflict_rolls_back_blog_create() {
     assert_eq!(
         service
             .list(
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).unwrap(),
                 admin(),
                 ListCategoriesFilter {
                     locale: Some("en".to_string()),

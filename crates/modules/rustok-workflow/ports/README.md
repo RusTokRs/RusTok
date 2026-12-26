@@ -5,6 +5,16 @@ scenario without linking to the Workflow implementation. The embedded binding
 is installed through `ModuleRuntimeExtensions`. This package exposes no table
 entities and no scheduler.
 
+## Scenario authoring
+
+With the `graphql` feature, call `ScenarioDraftWriter::from_graphql` after
+module admission. The adapter verifies the active binding and create
+permission, then binds the registered provider to the request. Submit a
+`ScenarioDraft` through `create_draft`. Use `generator_context` for generation.
+For journaled steps, `StepContext::effect_context` requires an execution
+binding and replay key. An execution without a human origin uses the
+Workflow service actor. Providers enforce their own permissions.
+
 ## Native process
 
 The [compiled example](src/process.rs) defines a typed plan. Implement

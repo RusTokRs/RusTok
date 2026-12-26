@@ -35,6 +35,7 @@ dioxus-ui = ["dep:dioxus", "dep:fly-dioxus"]
 dioxus-web = ["dioxus-ui", "fly-dioxus/web", "browser-js", "fly-web/wasm-client"]
 
 [dependencies]
+rustok-page-builder-ports.workspace = true
 fly = { path = "../../../ui/fly" }
 fly-ui = { path = "../../../ui/fly/ui" }
 fly-web = { path = "../../../ui/fly/web" }

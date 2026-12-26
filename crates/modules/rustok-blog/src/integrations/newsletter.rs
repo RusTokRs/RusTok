@@ -55,7 +55,9 @@ impl NewsletterContentProvider for BlogContentProvider {
         let posts = self
             .posts
             .latest_global_public_posts(
-                request.tenant_id,
+                rustok_api::StorageScope::try_from(request.tenant_id).map_err(|_| {
+                    NewsletterApiError::ContentFetchFailed("Invalid storage binding".into())
+                })?,
                 request.locale.as_deref(),
                 request.since,
                 request.limit,

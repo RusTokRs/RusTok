@@ -62,6 +62,11 @@ pub struct EventEnvelope {
 }
 
 impl EventEnvelope {
+    /// Restore the binding only after the transport has authenticated delivery.
+    pub fn storage_scope(&self) -> Result<rustok_api::StorageScope, rustok_api::PortError> {
+        rustok_api::StorageScope::try_from(self.tenant_id)
+    }
+
     pub fn new(tenant_id: Uuid, actor_id: Option<Uuid>, event: DomainEvent) -> Self {
         let id = Uuid::from_bytes(Ulid::generate().to_bytes());
         let event_type = event.event_type().to_string();

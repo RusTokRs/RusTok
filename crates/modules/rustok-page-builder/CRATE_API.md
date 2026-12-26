@@ -2,9 +2,9 @@
 
 ## Public surface
 
-- Modules: `adapters`, `browser_host`, `composition`, `document`, `domain`, `dto`, `health`, `interaction_providers`, `landing`, `landing_service`, `locale`, `module`, `preview_port`, `publish_runtime`, `publish_sanitization`, `render`, `rollout`, `runtime_context`, `runtime_context_compatibility`, `runtime_context_dependency`, `runtime_context_migration`, `runtime_scenario_release`, `runtime_scenario_render`, `runtime_scenario_snapshot`, `runtime_telemetry`, `service`, `static_landing`, `static_landing_materialization`, `static_publish_policy`, `transport`.
-- Core Types: `PageBuilderModule`, `PageBuilderService`, `FlyHtmlLandingRenderer`, `PageBuilderReviewedPublishRuntime`, `StaticLandingArtifact`.
-- Core DTOs: `PublishPageBuilderInput`, `PreviewPageBuilderInput`, `BuilderNodePropertiesInput`, `PageBuilderCapabilityRequest`, `PageBuilderCapabilityResponse`.
+- Modules: `adapters`, `browser_host`, `composition`, `document`, `domain`, `health`, `interaction_providers`, `landing`, `landing_service`, `locale`, `module`, `publish_sanitization`, `render`, `rollout`, `runtime_context`, `runtime_context_compatibility`, `runtime_context_dependency`, `runtime_context_migration`, `runtime_scenario_release`, `runtime_scenario_render`, `runtime_scenario_snapshot`, `runtime_telemetry`, `service`, `static_landing`, `static_landing_materialization`, `static_publish_policy`, `transport`.
+- Core Types: `PageBuilderModule`, `FlyAdapterBackedPageBuilderService`, `FlyHtmlLandingRenderer`, `StaticLandingPage`.
+- Contracts (from [`rustok-page-builder-ports`](ports/README.md), not runtime exports): `PublishPageBuilderInput`, `PreviewPageBuilderInput`, `BuilderNodePropertiesInput`, `PageBuilderCapabilityRequest`, `PageBuilderCapabilityResponse`, `PageBuilderCapabilityService`, `PageBuilderProjectStore`, `PageBuilderPreviewRenderingPort`, `PageBuilderReviewedPublishRuntime`.
 
 ## Platform Capability Bindings
 - `PageBuilderModule` implements `rustok_core::module::RusToKModule` and `MigrationSource`.
@@ -47,7 +47,7 @@
 - Emits bounded provider SLO observations and health telemetry.
 
 ### Errors / Failure Codes
-- `PageBuilderErrorKind::ValidationFailed`: schema or input validation error.
+- `PageBuilderErrorKind::Validation`: schema or input validation error.
 - `PageBuilderErrorKind::FeatureDisabled`: capability disabled by rollout profile (`FEATURE_DISABLED`).
-- `PageBuilderErrorKind::SanitizationFailed`: static policy or security rejection.
-- `PageBuilderErrorKind::RenderFailed`: error during Fly project rendering or materialization.
+- `PageBuilderErrorKind::Sanitize`: static policy or security rejection.
+- `PageBuilderErrorKind::Runtime`: error during Fly project rendering or materialization.

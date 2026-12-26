@@ -2123,8 +2123,10 @@ mod product_agent_workflow_persistence_tests {
         let database = Database::connect("sqlite::memory:")
             .await
             .expect("product agent workflow database");
+        rustok_test_host::create_project_schema(&database)
+            .await
+            .expect("workflow project schema");
         for statement in [
-            "CREATE TABLE tenants (id UUID PRIMARY KEY, default_locale TEXT NULL, settings JSON NOT NULL)",
             "CREATE TABLE ai_provider_profiles (\
                 id UUID PRIMARY KEY, tenant_id UUID NOT NULL, slug TEXT NOT NULL, \
                 display_name TEXT NOT NULL, provider_slug TEXT NOT NULL, \
@@ -2252,18 +2254,16 @@ mod product_agent_workflow_persistence_tests {
     async fn product_enrichment_workflow_persists_owner_bindings_and_approval_gates() {
         let database = database().await;
         let operator = operator();
-        database
-            .execute_raw(Statement::from_sql_and_values(
-                DbBackend::Sqlite,
-                "INSERT INTO tenants (id, default_locale, settings) VALUES (?, ?, ?)".to_string(),
-                vec![
-                    operator.tenant_id.into(),
-                    "en".into(),
-                    r#"{"enabled_locales":["en"]}"#.into(),
-                ],
-            ))
-            .await
-            .expect("product agent workflow tenant");
+        rustok_test_host::insert_project(
+            &database,
+            operator.tenant_id,
+            "AI workflow",
+            "ai-workflow",
+            "en",
+            None,
+        )
+        .await
+        .expect("product agent workflow project");
         let provider_id = Uuid::new_v4();
         let now = Utc::now();
         ai_provider_profiles::ActiveModel {
@@ -2495,6 +2495,7 @@ mod product_agent_workflow_persistence_tests {
             egress_policy,
             provider_targets,
         )
+        .with_language_policy(Some(rustok_test_host::language_policy(database.clone())))
         .with_test_inference_engine(Arc::new(WorkflowAttributesEngine));
         let run = AiManagementService::execute_agent_workflow_stage(
             &runtime,

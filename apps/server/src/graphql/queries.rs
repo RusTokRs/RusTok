@@ -1553,7 +1553,7 @@ impl RootQuery {
             let post_stats_started_at = Instant::now();
             let post_stats = rustok_blog::load_blog_post_stats_snapshot(
                 &snapshot,
-                tenant.id,
+                rustok_api::StorageScope::from_active(tenant).map_err(|err|graphql_internal_error("GraphQL query failed",err))?,
                 current_period_start,
                 previous_period_start,
             )

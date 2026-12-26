@@ -11,7 +11,7 @@ use chrono::{Duration as ChronoDuration, Utc};
 use rustok_channel::ChannelModule;
 use rustok_core::{MigrationSource, SecurityContext};
 use rustok_outbox::{OutboxTransport, SysEventsMigration, TransactionalEventBus};
-use rustok_page_builder::PageBuilderReviewedPublishRuntime;
+use rustok_page_builder_ports::PageBuilderReviewedPublishRuntime;
 use rustok_seo_targets::{
     SeoLoadedTargetRecord, SeoSitemapCandidateRecord, SeoTargetBulkPageRequest,
     SeoTargetLoadRequest, SeoTargetLoadScope, SeoTargetProvider, SeoTargetRuntimeContext,
@@ -228,7 +228,10 @@ async fn the_sitemap_lists_a_page_with_its_landing_image_and_omits_a_page_withou
 #[tokio::test]
 async fn public_seo_and_sitemap_only_link_bound_translations() -> TestResult<()> {
     let fixture = reviewed_published_page_in_locale(None, None, "fr").await?;
-    let pages = PageService::new(fixture.db.clone(), fixture.event_bus.clone());
+    let pages = PageService::new(fixture.db.clone(), fixture.event_bus.clone())
+        .with_module_settings(rustok_modules::DatabaseStaticModuleSettingsReader::new(
+            fixture.db.clone(),
+        ));
     let published = pages
         .get_with_locale_fallback(
             fixture.tenant_id,
@@ -507,7 +510,9 @@ async fn reviewed_published_page_in_locale(
     let tenant_id = Uuid::new_v4();
     let db = setup_db(tenant_id).await?;
     let event_bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
-    let service = PageService::new(db.clone(), event_bus.clone());
+    let service = PageService::new(db.clone(), event_bus.clone()).with_module_settings(
+        rustok_modules::DatabaseStaticModuleSettingsReader::new(db.clone()),
+    );
 
     let draft = service
         .create(
@@ -625,6 +630,11 @@ async fn setup_db(tenant_id: Uuid) -> TestResult<DatabaseConnection> {
         )"
         .to_string(),
     ))
+    .await?;
+
+    db.execute_unprepared(
+        "CREATE VIEW IF NOT EXISTS tenant_identity_keys AS SELECT id FROM tenants",
+    )
     .await?;
 
     // Channel's OAuth binding migrations inspect the Auth-owned tenant key.

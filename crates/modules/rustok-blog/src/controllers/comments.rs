@@ -4,7 +4,7 @@ use axum::{
     http::StatusCode,
 };
 use rustok_api::Permission;
-use rustok_api::{AuthContext, RequestContext, TenantContext, has_any_effective_permission};
+use rustok_api::{AuthContext, RequestContext, has_any_effective_permission};
 use rustok_web::{HttpError, HttpResult};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
@@ -44,7 +44,7 @@ pub struct DeleteCommentParams {
 )]
 pub async fn list_comments(
     State(runtime): State<BlogHttpRuntime>,
-    tenant: TenantContext,
+    binding: rustok_api::bound_table::RequestStorage,
     auth: AuthContext,
     request_context: RequestContext,
     Path(post_id): Path<Uuid>,
@@ -56,9 +56,9 @@ pub async fn list_comments(
             "Post ID must not be nil",
         ));
     }
-    ensure_blog_module_enabled(&runtime, tenant.id).await?;
+    ensure_blog_module_enabled(&runtime, binding.scope).await?;
     ensure_blog_permission(
-        &tenant,
+        &binding,
         &auth,
         &[Permission::COMMENTS_LIST],
         "Permission denied: comments:list required",
@@ -68,11 +68,11 @@ pub async fn list_comments(
     let (items, total) = runtime
         .comment_service()
         .list_for_post_with_locale_fallback(
-            tenant.id,
+            binding.scope,
             security_context(&auth),
             post_id,
             filter,
-            Some(tenant.default_locale.as_str()),
+            Some(binding.default_locale.as_str()),
             request_context.channel_slug.as_deref(),
         )
         .await
@@ -96,7 +96,7 @@ pub async fn list_comments(
 )]
 pub async fn create_comment(
     State(runtime): State<BlogHttpRuntime>,
-    tenant: TenantContext,
+    binding: rustok_api::bound_table::RequestStorage,
     auth: AuthContext,
     request_context: RequestContext,
     Path(post_id): Path<Uuid>,
@@ -108,9 +108,9 @@ pub async fn create_comment(
             "Post ID must not be nil",
         ));
     }
-    ensure_blog_module_enabled(&runtime, tenant.id).await?;
+    ensure_blog_module_enabled(&runtime, binding.scope).await?;
     ensure_blog_permission(
-        &tenant,
+        &binding,
         &auth,
         &[Permission::COMMENTS_CREATE],
         "Permission denied: comments:create required",
@@ -125,12 +125,12 @@ pub async fn create_comment(
     let comment =
         if has_any_effective_permission(&auth.permissions, &[Permission::COMMENTS_MODERATE]) {
             service
-                .create_comment(tenant.id, security, post_id, input)
+                .create_comment(binding.scope, security, post_id, input)
                 .await
         } else {
             service
                 .create_public_comment(
-                    tenant.id,
+                    binding.scope,
                     security,
                     post_id,
                     request_context.channel_slug.as_deref(),
@@ -159,7 +159,7 @@ pub async fn create_comment(
 )]
 pub async fn get_comment(
     State(runtime): State<BlogHttpRuntime>,
-    tenant: TenantContext,
+    binding: rustok_api::bound_table::RequestStorage,
     auth: AuthContext,
     request_context: RequestContext,
     Path(id): Path<Uuid>,
@@ -171,9 +171,9 @@ pub async fn get_comment(
             "Comment ID must not be nil",
         ));
     }
-    ensure_blog_module_enabled(&runtime, tenant.id).await?;
+    ensure_blog_module_enabled(&runtime, binding.scope).await?;
     ensure_blog_permission(
-        &tenant,
+        &binding,
         &auth,
         &[Permission::COMMENTS_READ],
         "Permission denied: comments:read required",
@@ -186,11 +186,11 @@ pub async fn get_comment(
     let comment = runtime
         .comment_service()
         .get_comment_with_locale_fallback_on_channel(
-            tenant.id,
+            binding.scope,
             security_context(&auth),
             id,
             locale,
-            Some(tenant.default_locale.as_str()),
+            Some(binding.default_locale.as_str()),
             request_context.channel_slug.as_deref(),
         )
         .await
@@ -215,7 +215,7 @@ pub async fn get_comment(
 )]
 pub async fn update_comment(
     State(runtime): State<BlogHttpRuntime>,
-    tenant: TenantContext,
+    binding: rustok_api::bound_table::RequestStorage,
     auth: AuthContext,
     Path(id): Path<Uuid>,
     Json(input): Json<UpdateCommentInput>,
@@ -226,9 +226,9 @@ pub async fn update_comment(
             "Comment ID must not be nil",
         ));
     }
-    ensure_blog_module_enabled(&runtime, tenant.id).await?;
+    ensure_blog_module_enabled(&runtime, binding.scope).await?;
     ensure_blog_permission(
-        &tenant,
+        &binding,
         &auth,
         &[Permission::COMMENTS_UPDATE],
         "Permission denied: comments:update required",
@@ -236,7 +236,7 @@ pub async fn update_comment(
 
     let comment = runtime
         .comment_service()
-        .update_comment(tenant.id, id, security_context(&auth), input)
+        .update_comment(binding.scope, id, security_context(&auth), input)
         .await
         .map_err(crate::error::public::to_http_error)?;
     Ok(Json(comment))
@@ -260,7 +260,7 @@ pub async fn update_comment(
 )]
 pub async fn delete_comment(
     State(runtime): State<BlogHttpRuntime>,
-    tenant: TenantContext,
+    binding: rustok_api::bound_table::RequestStorage,
     auth: AuthContext,
     Path(id): Path<Uuid>,
     Query(params): Query<DeleteCommentParams>,
@@ -271,9 +271,9 @@ pub async fn delete_comment(
             "Comment ID must not be nil",
         ));
     }
-    ensure_blog_module_enabled(&runtime, tenant.id).await?;
+    ensure_blog_module_enabled(&runtime, binding.scope).await?;
     ensure_blog_permission(
-        &tenant,
+        &binding,
         &auth,
         &[Permission::COMMENTS_DELETE],
         "Permission denied: comments:delete required",
@@ -282,7 +282,7 @@ pub async fn delete_comment(
     runtime
         .comment_service()
         .delete_comment(
-            tenant.id,
+            binding.scope,
             id,
             security_context(&auth),
             params.command_id,
@@ -311,14 +311,14 @@ pub async fn delete_comment(
 )]
 pub async fn moderate_comment(
     State(runtime): State<BlogHttpRuntime>,
-    tenant: TenantContext,
+    binding: rustok_api::bound_table::RequestStorage,
     auth: AuthContext,
     request_context: RequestContext,
     Path(id): Path<Uuid>,
     Json(mut input): Json<ModerateCommentInput>,
 ) -> HttpResult<Json<CommentResponse>> {
     tracing::debug!(
-        tenant_id = %tenant.id,
+        storage = ?binding.scope,
         comment_id = %id,
         "Handling moderate_comment HTTP request"
     );
@@ -334,9 +334,9 @@ pub async fn moderate_comment(
             "Command ID must not be nil",
         ));
     }
-    ensure_blog_module_enabled(&runtime, tenant.id).await?;
+    ensure_blog_module_enabled(&runtime, binding.scope).await?;
     ensure_blog_permission(
-        &tenant,
+        &binding,
         &auth,
         &[Permission::COMMENTS_MODERATE],
         "Permission denied: comments:moderate required",
@@ -354,7 +354,7 @@ pub async fn moderate_comment(
     let service = runtime.comment_service();
     let comment = service
         .moderate_comment(
-            tenant.id,
+            binding.scope,
             id,
             rustok_core::security_context_from_access_token(
                 auth.user_id,
@@ -362,7 +362,7 @@ pub async fn moderate_comment(
                 &auth.permissions,
             ),
             input,
-            Some(tenant.default_locale.as_str()),
+            Some(binding.default_locale.as_str()),
         )
         .await
         .map_err(crate::error::public::to_http_error)?;

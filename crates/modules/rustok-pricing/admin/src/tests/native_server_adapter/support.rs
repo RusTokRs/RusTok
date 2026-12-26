@@ -67,23 +67,17 @@ pub fn test_catalog(db: sea_orm::DatabaseConnection) -> CatalogService {
     )
 }
 
-pub async fn seed_tenant_context(db: &sea_orm::DatabaseConnection, tenant_id: Uuid) {
-    db.execute_raw(sea_orm::Statement::from_sql_and_values(
-            sea_orm::DatabaseBackend::Sqlite,
-            "INSERT INTO tenants (id, name, slug, domain, settings, default_locale, is_active, created_at, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
-            vec![
-                tenant_id.into(),
-                "Pricing Admin Test Tenant".into(),
-                format!("pricing-admin-test-{tenant_id}").into(),
-                sea_orm::Value::String(None),
-                json!({}).to_string().into(),
-                "en".into(),
-                true.into(),
-            ],
-        ))
-        .await
-        .expect("tenant should be inserted");
+pub async fn seed_tenant_context(db: &sea_orm::DatabaseConnection, id: Uuid) {
+    rustok_test_host::insert_project(
+        db,
+        id,
+        "Pricing Admin Test Tenant",
+        &format!("pricing-admin-test-{id}"),
+        "en",
+        None,
+    )
+    .await
+    .expect("insert pricing project");
 }
 
 pub async fn seed_channel_context(

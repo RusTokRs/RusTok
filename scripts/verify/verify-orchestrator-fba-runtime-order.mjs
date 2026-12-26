@@ -17,7 +17,7 @@ const sameSet = (actual, expected) =>
   actual.length === expected.length && expected.every((item) => actual.includes(item));
 
 function functionBody(source, name, startAt = 0) {
-  const signature = new RegExp(`(?:pub\\s+)?async\\s+fn\\s+${name}\\s*\\(`, 'g');
+  const signature = new RegExp(`(?:pub\\s+)?(?:async\\s+)?fn\\s+${name}\\s*\\(`, 'g');
   signature.lastIndex = startAt;
   const match = signature.exec(source);
   if (!match) return null;
@@ -80,6 +80,9 @@ function verifyPageBuilder({ read, json }) {
   if (!sameSet(smoke.capabilities.map((entry) => entry.capability), registry.provider.capabilities)) fail('page-builder capability set drift');
 
   const service = read('crates/modules/rustok-page-builder/src/service.rs');
+  const admission = functionBody(service, 'admit');
+  if (!admission) fail('page-builder shared admission body missing');
+  assertOrdered(admission, smoke.shared_admission_order, 'page-builder shared admission');
   const guardedStart = service.indexOf('impl<S> PageBuilderCapabilityService for CapabilityGuardedService<S>');
   const authorizedStart = service.indexOf('impl<S> AuthorizedPageBuilderHandlers<S>');
   for (const entry of smoke.capabilities) {

@@ -1,16 +1,15 @@
+use crate::FormSubmission;
 use axum::{
     Json,
     extract::{Path, State},
     http::{HeaderMap, StatusCode},
     response::IntoResponse,
 };
-use rustok_api::{
-    AuthContext, HostRuntimeContext, Permission, TenantContext, has_any_effective_permission,
-};
+use rustok_api::bound_table::{BoundTable, TableSource};
+use rustok_api::{AuthContext, HostRuntimeContext, Permission, has_any_effective_permission};
 use rustok_core::SecurityContext;
 use rustok_email_ports::EmailDeliveryPort;
 use rustok_web::{HttpError, HttpResult};
-use sea_orm::DatabaseConnection;
 use serde_json::{Map, Value};
 use std::sync::Arc;
 use uuid::Uuid;
@@ -24,7 +23,7 @@ use crate::services::{FormsNotification, FormsService, notification_from_shared}
 
 #[derive(Clone)]
 pub struct FormsHttpRuntime {
-    db: DatabaseConnection,
+    source: TableSource<FormSubmission>,
     notify: Option<FormsNotification>,
 }
 
@@ -32,13 +31,19 @@ impl FormsHttpRuntime {
     fn from_host(runtime: &HostRuntimeContext) -> Self {
         let sender = runtime.shared_get::<Arc<dyn EmailDeliveryPort>>();
         Self {
-            db: runtime.db_clone(),
+            source: TableSource::from_host(runtime),
             notify: notification_from_shared(sender),
         }
     }
 
-    fn service(&self) -> FormsService {
-        FormsService::new(self.db.clone(), self.notify.clone())
+    fn service(&self, submissions: BoundTable<FormSubmission>) -> FormsService {
+        FormsService::new(submissions, self.notify.clone())
+    }
+}
+
+impl axum::extract::FromRef<FormsHttpRuntime> for TableSource<FormSubmission> {
+    fn from_ref(runtime: &FormsHttpRuntime) -> Self {
+        runtime.source.clone()
     }
 }
 
@@ -129,12 +134,12 @@ fn invalid_request(message: impl Into<String>) -> FormsError {
 )]
 pub async fn submit_form_json(
     State(runtime): State<FormsHttpRuntime>,
-    tenant: TenantContext,
+    submissions: BoundTable<FormSubmission>,
     Path(form_id): Path<String>,
     headers: HeaderMap,
     Json(fields): Json<Map<String, Value>>,
 ) -> HttpResult<impl IntoResponse> {
-    submit_form_fields(runtime, tenant, form_id, headers, fields).await
+    submit_form_fields(runtime, submissions, form_id, headers, fields).await
 }
 
 /// Form-encoded intake for native HTML form posts.
@@ -153,34 +158,27 @@ pub async fn submit_form_json(
 )]
 pub async fn submit_form_urlencoded(
     State(runtime): State<FormsHttpRuntime>,
-    tenant: TenantContext,
+    submissions: BoundTable<FormSubmission>,
     Path(form_id): Path<String>,
     headers: HeaderMap,
     axum::extract::Form(fields): axum::extract::Form<Map<String, Value>>,
 ) -> HttpResult<impl IntoResponse> {
-    submit_form_fields(runtime, tenant, form_id, headers, fields).await
+    submit_form_fields(runtime, submissions, form_id, headers, fields).await
 }
 
 async fn submit_form_fields(
     runtime: FormsHttpRuntime,
-    tenant: TenantContext,
+    submissions: BoundTable<FormSubmission>,
     form_id: String,
     headers: HeaderMap,
     fields: Map<String, Value>,
 ) -> HttpResult<impl IntoResponse> {
-    if tenant.id.is_nil() {
-        return Err(HttpError::bad_request(
-            "invalid_tenant",
-            "tenant_id must not be nil",
-        ));
-    }
     let (page_id, locale, fields) = split_reserved_fields(fields).map_err(HttpError::from)?;
     let identity = request_identity(&headers);
     let user_agent = request_user_agent(&headers);
     let result = runtime
-        .service()
+        .service(submissions)
         .submit(
-            tenant.id,
             &form_id,
             page_id,
             locale.as_deref(),
@@ -219,20 +217,14 @@ async fn submit_form_fields(
 )]
 pub async fn list_form_submissions(
     State(runtime): State<FormsHttpRuntime>,
-    tenant: TenantContext,
+    submissions: BoundTable<FormSubmission>,
     auth: AuthContext,
     axum::extract::Query(filter): axum::extract::Query<ListFormSubmissionsFilter>,
 ) -> HttpResult<Json<Vec<FormSubmissionResponse>>> {
-    if tenant.id.is_nil() {
-        return Err(HttpError::bad_request(
-            "invalid_tenant",
-            "tenant_id must not be nil",
-        ));
-    }
     ensure_forms_permission(&auth, Permission::FORMS_READ)?;
     runtime
-        .service()
-        .list(tenant.id, security(&auth), filter)
+        .service(submissions)
+        .list(security(&auth), filter)
         .await
         .map(Json)
         .map_err(HttpError::from)
@@ -253,17 +245,11 @@ pub async fn list_form_submissions(
 )]
 pub async fn update_form_submission_state(
     State(runtime): State<FormsHttpRuntime>,
-    tenant: TenantContext,
+    submissions: BoundTable<FormSubmission>,
     auth: AuthContext,
     Path(id): Path<Uuid>,
     Json(input): Json<UpdateFormSubmissionStateInput>,
 ) -> HttpResult<Json<FormSubmissionResponse>> {
-    if tenant.id.is_nil() {
-        return Err(HttpError::bad_request(
-            "invalid_tenant",
-            "tenant_id must not be nil",
-        ));
-    }
     if id.is_nil() {
         return Err(HttpError::bad_request(
             "invalid_id",
@@ -272,8 +258,8 @@ pub async fn update_form_submission_state(
     }
     ensure_forms_permission(&auth, Permission::FORMS_MANAGE)?;
     runtime
-        .service()
-        .set_state(tenant.id, security(&auth), id, input.state)
+        .service(submissions)
+        .set_state(security(&auth), id, input.state)
         .await
         .map(Json)
         .map_err(HttpError::from)

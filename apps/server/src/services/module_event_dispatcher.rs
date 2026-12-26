@@ -2432,10 +2432,10 @@ mod tests {
             .with_taxonomy_runtime(provider.clone())
             .upsert_profile_with_event(
                 ProfileMutationContext {
-                    tenant_id: tenant,
+                    scope: rustok_api::StorageScope::try_from(tenant).unwrap(),
                     actor_id: user,
                     user_id: user,
-                    tenant_default_locale: Some("en"),
+                    default_locale: Some("en"),
                 },
                 UpsertProfileInput {
                     handle: "native-tags".into(),
@@ -2453,7 +2453,8 @@ mod tests {
         assert_eq!(profile.tags, vec!["Rust", "Systems"]);
         let read = ProfileService::new(db)
             .with_taxonomy_runtime(provider)
-            .get_profile(tenant, user, Some("fr"), Some("en"))
+            .bind(rustok_api::StorageScope::try_from(tenant).unwrap())
+            .get_profile(user, Some("fr"), Some("en"))
             .await
             .unwrap();
         assert_eq!(read.tags, profile.tags);
@@ -2564,10 +2565,10 @@ mod tests {
         ProfileMutationService::new(&db, &events)
             .upsert_profile_with_event(
                 ProfileMutationContext {
-                    tenant_id: tenant,
+                    scope: rustok_api::StorageScope::try_from(tenant).unwrap(),
                     actor_id: user,
                     user_id: user,
-                    tenant_default_locale: Some("en"),
+                    default_locale: Some("en"),
                 },
                 UpsertProfileInput {
                     handle: "mention-target".into(),
@@ -2602,14 +2603,24 @@ mod tests {
         let reader = host.shared_get::<SharedForumMentionReader>().unwrap();
         let handles = vec!["MENTION-TARGET".into(), "mention-target".into()];
         let before = reader
-            .find_mention_targets(tenant, &handles, Some("fr"), Some("en"))
+            .find_mention_targets(
+                rustok_api::StorageScope::try_from(tenant).unwrap(),
+                &handles,
+                Some("fr"),
+                Some("en"),
+            )
             .await
             .unwrap();
         assert_eq!(before.len(), 1);
         assert_eq!(before["mention-target"].user_id, user);
         assert!(
             reader
-                .find_mention_targets(uuid::Uuid::new_v4(), &handles, None, None)
+                .find_mention_targets(
+                    rustok_api::StorageScope::try_from(uuid::Uuid::new_v4()).unwrap(),
+                    &handles,
+                    None,
+                    None
+                )
                 .await
                 .unwrap()
                 .is_empty()
@@ -2627,10 +2638,10 @@ mod tests {
         ProfileMutationService::new(&db, &events)
             .update_profile_visibility_with_event(
                 ProfileMutationContext {
-                    tenant_id: tenant,
+                    scope: rustok_api::StorageScope::try_from(tenant).unwrap(),
                     actor_id: user,
                     user_id: user,
-                    tenant_default_locale: Some("en"),
+                    default_locale: Some("en"),
                 },
                 ProfileVisibility::Private,
             )
@@ -2648,7 +2659,12 @@ mod tests {
         txn.rollback().await.unwrap();
         assert!(
             reader
-                .find_mention_targets(tenant, &handles, None, None)
+                .find_mention_targets(
+                    rustok_api::StorageScope::try_from(tenant).unwrap(),
+                    &handles,
+                    None,
+                    None
+                )
                 .await
                 .unwrap()
                 .is_empty()

@@ -5,6 +5,10 @@
 Provide a durable execution service for platform modules and a single
 journal for plans supplied by the optional scenario author.
 
+Workflow fixtures use the platform test host for module grants. Disabling an
+author or activity provider targets only the current project, including
+withdrawal during cron execution, timer resumption and compensation.
+
 ## Responsibility Zone
 
 [Platform processes and tenant automation](../../../../DECISIONS/2026-12-22-workflow-and-automation.md)

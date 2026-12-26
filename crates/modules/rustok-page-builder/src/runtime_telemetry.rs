@@ -1,9 +1,9 @@
-use crate::dto::{PageBuilderErrorKind, PageBuilderModuleMetadata};
 use crate::health::{
     ProviderHealthOperation, ProviderHealthOutcome, record_provider_health_observation,
 };
-use crate::service::PageBuilderServiceError;
 use rustok_api::PortContext;
+use rustok_page_builder_ports::dto::{PageBuilderErrorKind, PageBuilderModuleMetadata};
+use rustok_page_builder_ports::service::PageBuilderServiceError;
 use rustok_telemetry::page_builder_provider_metrics::record_page_builder_provider_operation;
 use serde::Serialize;
 use std::collections::VecDeque;

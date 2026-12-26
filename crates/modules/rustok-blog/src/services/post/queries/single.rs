@@ -5,26 +5,26 @@ impl PostService {
     #[instrument(skip(self, security))]
     pub async fn get_post(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         security: SecurityContext,
         post_id: Uuid,
         locale: &str,
     ) -> BlogResult<PostResponse> {
-        self.get_post_with_locale_fallback(tenant_id, security, post_id, locale, None)
+        self.get_post_with_locale_fallback(storage, security, post_id, locale, None)
             .await
     }
 
     #[instrument(skip(self, security))]
     pub async fn get_post_with_locale_fallback(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         security: SecurityContext,
         post_id: Uuid,
         locale: &str,
         fallback_locale: Option<&str>,
     ) -> BlogResult<PostResponse> {
         self.get_post_with_locale_fallback_on_channel(
-            tenant_id,
+            storage,
             security,
             post_id,
             locale,
@@ -50,7 +50,7 @@ impl PostService {
     /// owner identity and scopes as the writer, plus the canonical draft read.
     pub async fn read_editable_editorial_draft(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         security: SecurityContext,
         post_id: Uuid,
         locale: &str,
@@ -59,7 +59,7 @@ impl PostService {
         enforce_scope(&security, Resource::BlogPosts, Action::Update)?;
         let post = self
             .get_post_with_locale_fallback(
-                tenant_id,
+                storage,
                 security.clone(),
                 post_id,
                 locale,
@@ -81,23 +81,20 @@ impl PostService {
     #[instrument(skip(self, security))]
     pub async fn get_post_with_locale_fallback_on_channel(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         security: SecurityContext,
         post_id: Uuid,
         locale: &str,
         fallback_locale: Option<&str>,
         channel_slug: Option<&str>,
     ) -> BlogResult<PostResponse> {
-        if tenant_id.is_nil() {
-            return Err(BlogError::validation("Tenant ID must not be nil"));
-        }
         if post_id.is_nil() {
             return Err(BlogError::validation("Post ID must not be nil"));
         }
         enforce_scope(&security, Resource::BlogPosts, Action::Read)?;
         let locale = normalize_locale(locale)?;
         let fallback_locale = fallback_locale.map(normalize_locale).transpose()?;
-        let post = self.find_post(tenant_id, post_id).await?;
+        let post = self.find_post(storage, post_id).await?;
         // Public detail reads follow the same corpus contract as the public
         // list and Search/SEO projections. A published row missing its stamp
         // is damaged state, visible only to an editor who can repair it.
@@ -119,11 +116,11 @@ impl PostService {
         {
             return Err(BlogError::forbidden("Permission denied"));
         }
-        let translations = self.load_translations(tenant_id, post_id).await?;
-        let channel_slugs = self.load_channel_slugs(tenant_id, post_id).await?;
+        let translations = self.load_translations(storage, post_id).await?;
+        let channel_slugs = self.load_channel_slugs(storage, post_id).await?;
         if !can_read_this_post
             && (!self
-                .channel_is_public_visible(tenant_id, channel_slug)
+                .channel_is_public_visible(storage, channel_slug)
                 .await?
                 || !is_post_visible_for_channel(&channel_slugs, channel_slug))
         {
@@ -131,6 +128,7 @@ impl PostService {
         }
         let response = self
             .build_post_response(
+                storage,
                 post,
                 translations,
                 channel_slugs,
@@ -140,7 +138,7 @@ impl PostService {
             .await?;
         if !can_read_this_post
             && !self
-                .public_response_is_current(&response, channel_slug)
+                .public_response_is_current(storage, &response, channel_slug)
                 .await?
         {
             return Err(BlogError::PostNotFound(post_id));
@@ -158,21 +156,18 @@ impl PostService {
     #[instrument(skip(self))]
     pub(crate) async fn get_draft_preview(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         post_id: Uuid,
         locale: &str,
         fallback_locale: Option<&str>,
     ) -> BlogResult<Option<PostResponse>> {
-        if tenant_id.is_nil() {
-            return Err(BlogError::validation("Tenant ID must not be nil"));
-        }
         if post_id.is_nil() {
             return Err(BlogError::validation("Post ID must not be nil"));
         }
         let locale = normalize_locale(locale)?;
         let fallback_locale = fallback_locale.map(normalize_locale).transpose()?;
         let Some(post) = blog_post::Entity::find_by_id(post_id)
-            .filter(blog_post::Column::TenantId.eq(tenant_id))
+            .filter(storage.predicate::<blog_post::Entity>())
             .one(&self.db)
             .await
             .map_err(BlogError::from)?
@@ -183,10 +178,11 @@ impl PostService {
             return Ok(None);
         }
 
-        let translations = self.load_translations(tenant_id, post_id).await?;
-        let channel_slugs = self.load_channel_slugs(tenant_id, post_id).await?;
+        let translations = self.load_translations(storage, post_id).await?;
+        let channel_slugs = self.load_channel_slugs(storage, post_id).await?;
         let response = self
             .build_post_response(
+                storage,
                 post,
                 translations,
                 channel_slugs,
@@ -201,12 +197,12 @@ impl PostService {
     #[instrument(skip(self, security))]
     pub async fn get_post_by_slug(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         security: SecurityContext,
         locale: &str,
         slug: &str,
     ) -> BlogResult<Option<PostResponse>> {
-        self.get_post_by_slug_on_channel(tenant_id, security, locale, slug, None, None)
+        self.get_post_by_slug_on_channel(storage, security, locale, slug, None, None)
             .await
     }
 
@@ -217,16 +213,13 @@ impl PostService {
     #[instrument(skip(self, security))]
     pub async fn get_post_by_slug_on_channel(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         security: SecurityContext,
         locale: &str,
         slug: &str,
         fallback_locale: Option<&str>,
         channel_slug: Option<&str>,
     ) -> BlogResult<Option<PostResponse>> {
-        if tenant_id.is_nil() {
-            return Err(BlogError::validation("Tenant ID must not be nil"));
-        }
         enforce_scope(&security, Resource::BlogPosts, Action::Read)?;
         let locale = normalize_locale(locale)?;
         let fallback_locale = fallback_locale.map(normalize_locale).transpose()?;
@@ -238,7 +231,7 @@ impl PostService {
         // change. The returned post always carries its current slug, so callers
         // can issue a permanent redirect when the requested slug was retired.
         let Some(post) = self
-            .find_post_by_current_or_canonical_route(tenant_id, &normalized_slug)
+            .find_post_by_current_or_canonical_route(storage, &normalized_slug)
             .await?
         else {
             return Ok(None);
@@ -262,11 +255,11 @@ impl PostService {
             return Ok(None);
         }
 
-        let channel_slugs = self.load_channel_slugs(tenant_id, post.id).await?;
+        let channel_slugs = self.load_channel_slugs(storage, post.id).await?;
         let channel_is_public_visible = if can_read_any_post {
             true
         } else {
-            self.channel_is_public_visible(tenant_id, channel_slug)
+            self.channel_is_public_visible(storage, channel_slug)
                 .await?
         };
         if !slug_read_is_allowed(
@@ -276,9 +269,10 @@ impl PostService {
         ) {
             return Ok(None);
         }
-        let translations = self.load_translations(tenant_id, post.id).await?;
+        let translations = self.load_translations(storage, post.id).await?;
         let response = self
             .build_post_response(
+                storage,
                 post,
                 translations,
                 channel_slugs,
@@ -288,7 +282,7 @@ impl PostService {
             .await?;
         if !can_read_this_post
             && !self
-                .public_response_is_current(&response, channel_slug)
+                .public_response_is_current(storage, &response, channel_slug)
                 .await?
         {
             return Ok(None);
@@ -298,11 +292,12 @@ impl PostService {
 
     async fn public_response_is_current(
         &self,
+        storage: rustok_api::StorageScope,
         response: &PostResponse,
         channel_slug: Option<&str>,
     ) -> BlogResult<bool> {
         let versions = self
-            .current_public_post_versions(response.tenant_id, &[response.id], channel_slug)
+            .current_public_post_versions(storage, &[response.id], channel_slug)
             .await?;
         Ok(versions.get(&response.id) == Some(&response.version))
     }

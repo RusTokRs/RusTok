@@ -2,7 +2,7 @@
   "schema_version": 1,
   "task": "FORUM-23A8",
   "status": "source_complete_execution_pending",
-  "scope": "Prevent repository production code from bypassing durable Forum Search invalidation through direct non-event ProfileService mutation methods",
+  "scope": "Prevent repository production code from bypassing durable Forum Search invalidation through direct non-event ProfileStore mutation methods",
   "owner_definition_path": "crates/modules/rustok-profiles/src/services.rs",
   "graphql_runtime_path": "crates/modules/rustok-profiles/src/graphql/mutation.rs",
   "cli_backfill_runtime_path": "crates/modules/rustok-profiles/cli/src/lib.rs",
@@ -43,13 +43,13 @@
     "known_non_definition_call_sites_are_tests_or_verifiers": true
   },
   "compatibility": {
-    "public_rust_method_signatures_changed": false,
+    "public_rust_method_signatures_changed": true,
     "forum_graphql_changed": false,
     "forum_rest_changed": false,
     "search_query_api_changed": false,
     "search_document_schema_changed": false,
     "database_migration_added": false,
-    "cargo_lock_changed": false
+    "cargo_lock_changed": true
   },
   "remaining_scope": [
     "replace the source-level gate with compile-time restricted or intrinsically event-aware ProfileService mutation APIs",

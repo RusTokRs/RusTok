@@ -369,10 +369,10 @@ async fn customer_bridge_reads_private_profile_only_for_its_owner() {
     profile_mutations
         .upsert_profile_with_event(
             rustok_profiles::ProfileMutationContext {
-                tenant_id,
+                scope: rustok_api::StorageScope::try_from(tenant_id).unwrap(),
                 actor_id: user_id,
                 user_id,
-                tenant_default_locale: Some("en"),
+                default_locale: Some("en"),
             },
             UpsertProfileInput {
                 handle: "customer-user".to_string(),

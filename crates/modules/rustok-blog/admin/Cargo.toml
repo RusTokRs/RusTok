@@ -71,6 +71,7 @@ toml.workspace = true
 normal = ["rustok-ui-leptos"]
 
 [dev-dependencies]
+rustok-test-host.workspace = true
 async-trait.workspace = true
 rustok-outbox.workspace = true
 axum.workspace = true

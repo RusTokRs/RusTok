@@ -20,6 +20,24 @@ Run [Doctor coverage](#doctor-coverage) for the current detection mode of every
 pattern ID in this file. The examples below apply whether the rule has an
 automatic diagnostic or requires evidence from the owner.
 
+### P-SCOPED-UPDATE — Preserve isolation on the write itself
+
+Storage isolation affects preconditions and concurrency. A scoped read
+followed by an ActiveModel update by primary key loses the partition
+predicate. Deleting tag links by user alone has the same defect. In
+[Profiles](../../crates/modules/rustok-profiles/src/services.rs), updates
+repeat the partition and primary key under lock. Association deletes match
+both the partition and parent. Prefer a bound operation in the command.
+
+```rust
+let write = write.update(changes).await?;
+let event = profile_updated(write.root());
+write.commit_with_event(event).await?;
+```
+
+Review remaining native writes with
+`rg -n '\.update\(&?tx|::delete_many\(' crates/modules/rustok-profiles/src`.
+
 ### P-CACHE-SNAPSHOT-LIFECYCLE — Bind decoded snapshots to the runtime service
 
 This cache-coherence pattern concerns state transitions and concurrency.
@@ -7740,3 +7758,39 @@ active authority. An upgrade regression must stop the migration list at its
 predecessor, not apply newer migrations out of order.
 
 Detection: `rg -n 'ModulesModule.migrations\(\)' crates/modules/rustok-modules`; inspect real host migration order and fixture setup.
+
+### P-OWNER-FIXTURE-DRIFT — consumer fixtures bypass platform settings
+
+Category — ownership and persistence. Dimensions — authorization and
+transaction consistency. Forum and SEO fixtures read settings with local
+queries that ignored the module grant. One reader also converted invalid
+JSON to defaults. Use the same Modules reader as the host and replace only
+the port whose failure or stale result the scenario exercises. Commerce
+fixtures also changed module enablement across projects with a broad update.
+Always address one project and slug and require exactly one affected row.
+
+```rust
+let project = rustok_test_host::setup_module_settings(&db).await?;
+rustok_test_host::enable_module(&db, project, "seo", settings).await?;
+let reader = rustok_test_host::settings_reader(db.clone());
+rustok_test_host::set_module_enabled(&db, project, "seo", false).await?;
+```
+
+Detect direct edges with `python3 scripts/architecture_dependency_guard.py`.
+Find copied queries with `rg -n '(FROM|INTO|CREATE TABLE) tenant_modules' crates/modules/rustok-{forum,seo}`.
+
+### P-BOUND-INSERT-LIMIT — concurrent intake exceeds the limit
+
+Category — persistence. Dimensions — concurrency and isolation.
+Forms counted recent submissions and inserted on separate autocommit
+operations. Two callers could observe the same remaining slot. Bind the
+table first, then serialize the count and insert for that business key.
+PostgreSQL uses a transaction advisory lock and a fresh read after waiting.
+SQLite starts an immediate write transaction. Notify only after commit.
+
+```rust
+let saved = submissions.insert(row, Some(limit)).await?.ok_or_else(rate_limited)?;
+```
+
+Find separate checks with `rg -n 'enforce_rate_limit|\.count\(' crates/modules/rustok-forms/src`.
+See [bound storage](../../crates/libs/rustok-api/src/bound_table.rs).

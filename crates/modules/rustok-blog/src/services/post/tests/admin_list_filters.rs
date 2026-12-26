@@ -67,16 +67,25 @@ async fn assert_displayed_title_filter_pages(db: DatabaseConnection) {
         ("second-match", "Apple two", "Other two"),
     ] {
         let id = service
-            .create_post(tenant_id, admin.clone(), filter_post_input("en", en, slug))
+            .create_post(
+                rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+                admin.clone(),
+                filter_post_input("en", en, slug),
+            )
             .await
             .unwrap();
         let post = service
-            .get_post(tenant_id, admin.clone(), id, "en")
+            .get_post(
+                rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+                admin.clone(),
+                id,
+                "en",
+            )
             .await
             .unwrap();
         service
             .update_post(
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).unwrap(),
                 id,
                 admin.clone(),
                 uuid::Uuid::new_v4(),
@@ -95,7 +104,12 @@ async fn assert_displayed_title_filter_pages(db: DatabaseConnection) {
         ..Default::default()
     };
     let first = service
-        .list_posts_with_locale_fallback(tenant_id, admin.clone(), query.clone(), Some("ru"))
+        .list_posts_with_locale_fallback(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            admin.clone(),
+            query.clone(),
+            Some("ru"),
+        )
         .await
         .unwrap();
     assert_eq!(first.items.len(), 1);
@@ -104,7 +118,7 @@ async fn assert_displayed_title_filter_pages(db: DatabaseConnection) {
     assert!(first.next_cursor.is_some());
     let second = service
         .list_posts_with_locale_fallback(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             admin.clone(),
             PostListQuery {
                 after: first.next_cursor,
@@ -120,7 +134,7 @@ async fn assert_displayed_title_filter_pages(db: DatabaseConnection) {
 
     let reversed = service
         .list_posts_with_locale_fallback(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             admin,
             PostListQuery {
                 locale: Some("ru".into()),
@@ -150,21 +164,26 @@ async fn assert_final_title_filter_locale(db: DatabaseConnection) {
     let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
     let id = service
         .create_post(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             admin.clone(),
             filter_post_input("ent", "Hidden fallback", "last-fallback"),
         )
         .await
         .unwrap();
     let post = service
-        .get_post(tenant_id, admin.clone(), id, "ent")
+        .get_post(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            admin.clone(),
+            id,
+            "ent",
+        )
         .await
         .unwrap();
     // Rust orders en-US before ent. The database's language collation must not
     // change which remaining translation the projection and filter choose.
     service
         .update_post(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             id,
             admin.clone(),
             uuid::Uuid::new_v4(),
@@ -175,7 +194,7 @@ async fn assert_final_title_filter_locale(db: DatabaseConnection) {
     for (needle, matches) in [("Displayed", true), ("Hidden", false)] {
         let result = service
             .list_posts_with_locale_fallback(
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).unwrap(),
                 admin.clone(),
                 PostListQuery {
                     locale: Some("it".into()),
@@ -223,7 +242,7 @@ async fn postgres_title_filter_and_locale_storage_contract() {
         assert!(locale.len() > 16);
         let id = service
             .create_post(
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).unwrap(),
                 admin.clone(),
                 filter_post_input(locale, "Long locale", "long-locale"),
             )
@@ -260,7 +279,12 @@ async fn postgres_title_filter_and_locale_storage_contract() {
             TransactionalEventBus::new(Arc::new(OutboxTransport::new(db))),
         );
         let post = service
-            .get_post(tenant_id, admin, id, locale)
+            .get_post(
+                rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+                admin,
+                id,
+                locale,
+            )
             .await
             .unwrap();
         assert_eq!(post.effective_locale, "sl-Latn-SI-biske-rozaj");
@@ -291,7 +315,7 @@ async fn admin_list_title_filter_matches_case_insensitively() {
     ] {
         post_service
             .create_post(
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).unwrap(),
                 admin.clone(),
                 CreatePostInput {
                     command_id: uuid::Uuid::new_v4(),
@@ -317,7 +341,7 @@ async fn admin_list_title_filter_matches_case_insensitively() {
 
     let matched = post_service
         .list_posts(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             admin.clone(),
             PostListQuery {
                 locale: Some("en".to_string()),
@@ -357,7 +381,7 @@ async fn admin_list_title_filter_escapes_like_wildcards() {
     ] {
         post_service
             .create_post(
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).unwrap(),
                 admin.clone(),
                 CreatePostInput {
                     command_id: uuid::Uuid::new_v4(),
@@ -389,7 +413,7 @@ async fn admin_list_title_filter_escapes_like_wildcards() {
     ] {
         let matched = post_service
             .list_posts(
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).unwrap(),
                 admin.clone(),
                 PostListQuery {
                     locale: Some("en".to_string()),
@@ -426,7 +450,7 @@ async fn admin_list_title_filter_resolves_the_fallback_locale_translation() {
     // tenant's `en` fallback, so the displayed (and matched) title is English.
     post_service
         .create_post(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             admin.clone(),
             CreatePostInput {
                 command_id: uuid::Uuid::new_v4(),
@@ -451,7 +475,7 @@ async fn admin_list_title_filter_resolves_the_fallback_locale_translation() {
 
     let matched = post_service
         .list_posts_with_locale_fallback(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             admin.clone(),
             PostListQuery {
                 locale: Some("ru".to_string()),
@@ -491,7 +515,7 @@ async fn admin_list_slug_filter_matches_substring_case_insensitively() {
     ] {
         post_service
             .create_post(
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).unwrap(),
                 admin.clone(),
                 CreatePostInput {
                     command_id: uuid::Uuid::new_v4(),
@@ -517,7 +541,7 @@ async fn admin_list_slug_filter_matches_substring_case_insensitively() {
 
     let matched = post_service
         .list_posts(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             admin.clone(),
             PostListQuery {
                 locale: Some("en".to_string()),
@@ -552,7 +576,7 @@ async fn admin_list_text_filters_normalize_blank_and_reject_oversized_needles() 
 
     post_service
         .create_post(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             admin.clone(),
             CreatePostInput {
                 command_id: uuid::Uuid::new_v4(),
@@ -578,7 +602,7 @@ async fn admin_list_text_filters_normalize_blank_and_reject_oversized_needles() 
     // A blank needle means "no filter": every post is returned.
     let blank = post_service
         .list_posts(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             admin.clone(),
             PostListQuery {
                 locale: Some("en".to_string()),
@@ -596,7 +620,7 @@ async fn admin_list_text_filters_normalize_blank_and_reject_oversized_needles() 
     let oversized = "x".repeat(256);
     let rejected = post_service
         .list_posts(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             admin.clone(),
             PostListQuery {
                 locale: Some("en".to_string()),

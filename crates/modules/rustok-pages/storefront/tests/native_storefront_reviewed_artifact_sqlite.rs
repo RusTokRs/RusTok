@@ -19,7 +19,7 @@ use rustok_api::{
 use rustok_channel::{ChannelModule, ChannelResponse, ChannelService, CreateChannelInput};
 use rustok_core::{MigrationSource, SecurityContext};
 use rustok_outbox::{OutboxTransport, SysEventsMigration, TransactionalEventBus};
-use rustok_page_builder::PageBuilderReviewedPublishRuntime;
+use rustok_pages::PageBuilderReviewedPublishRuntime;
 use rustok_pages::dto::{
     CreatePageInput, PageBodyInput, PageBodyRevisionInput, PageTranslationInput, PublishPageInput,
     ReviewedPagePublishRuntimeInput,

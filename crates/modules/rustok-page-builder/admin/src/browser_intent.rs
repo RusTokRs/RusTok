@@ -12,7 +12,7 @@ use fly_browser::{BrowserIntentEnvelope, BrowserIntentError};
 use fly_ui::{
     EditorShortcut, KeyStroke, StyleEntry, UiIntent, resolve_editor_shortcut, style_patch,
 };
-use rustok_page_builder::dto::{
+use rustok_page_builder_ports::dto::{
     PageBuilderCapabilityRequest, PageBuilderPreviewRuntime, PreviewPageBuilderInput,
 };
 use serde::{Deserialize, Serialize};

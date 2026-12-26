@@ -122,7 +122,9 @@ async fn blog_widget_preview_native(
         let current = leptos_axum::extract::<rustok_api::RequestContext>()
             .await
             .map_err(|_| super::public_internal_error())?;
-        if current.tenant_id != context.tenant.id || current.user_id != Some(context.auth.user_id) {
+        if current.tenant_id != context.storage.for_adapter()
+            || current.user_id != Some(context.auth.user_id)
+        {
             return Err(ServerFnError::new(
                 "Widget preview request context does not match the authenticated principal",
             ));
@@ -131,10 +133,10 @@ async fn blog_widget_preview_native(
             .with_taxonomy_port(context.taxonomy_port)
             .with_channel_availability(context.channel_runtime.availability())
             .preview(
-                context.tenant.id,
+                context.storage,
                 super::security_context(&context.auth),
                 &current.locale,
-                Some(&context.tenant.default_locale),
+                Some(&context.default_locale),
                 current.channel_slug.as_deref(),
                 rustok_blog::BlogWidgetInput {
                     widget_type: request.widget_type,

@@ -61,7 +61,7 @@ struct UnavailableProfiles;
 impl ProfileSummaryReader for UnavailableProfiles {
     async fn find_profile_summaries(
         &self,
-        _tenant: Uuid,
+        _scope: rustok_api::StorageScope,
         _users: &[Uuid],
         _requested_locale: Option<&str>,
         _tenant_default_locale: Option<&str>,

@@ -1,3 +1,4 @@
+use rustok_api::StorageScope;
 use std::time::Instant;
 
 use uuid::Uuid;
@@ -35,16 +36,16 @@ impl ProfileOperation {
 #[derive(Debug)]
 pub struct ProfileOperationTimer {
     operation: ProfileOperation,
-    tenant_id: Uuid,
+    scope: StorageScope,
     user_id: Uuid,
     started_at: Instant,
 }
 
 impl ProfileOperationTimer {
-    pub fn start(operation: ProfileOperation, tenant_id: Uuid, user_id: Uuid) -> Self {
+    pub fn start(operation: ProfileOperation, scope: StorageScope, user_id: Uuid) -> Self {
         Self {
             operation,
-            tenant_id,
+            scope,
             user_id,
             started_at: Instant::now(),
         }
@@ -61,7 +62,7 @@ impl ProfileOperationTimer {
         tracing::info!(
             target: PROFILE_OPERATION_TARGET,
             operation = self.operation.as_str(),
-            tenant_id = %self.tenant_id,
+            scope = ?self.scope,
             user_id = %self.user_id,
             outcome = "success",
             duration_ms = self.started_at.elapsed().as_millis() as u64,
@@ -73,7 +74,7 @@ impl ProfileOperationTimer {
         tracing::warn!(
             target: PROFILE_OPERATION_TARGET,
             operation = self.operation.as_str(),
-            tenant_id = %self.tenant_id,
+            scope = ?self.scope,
             user_id = %self.user_id,
             outcome = "failure",
             error_code,
@@ -86,16 +87,16 @@ impl ProfileOperationTimer {
 
 #[derive(Debug)]
 pub struct ProfileBackfillTimer {
-    tenant_id: Uuid,
+    scope: StorageScope,
     dry_run: bool,
     emit_events: bool,
     started_at: Instant,
 }
 
 impl ProfileBackfillTimer {
-    pub fn start(tenant_id: Uuid, dry_run: bool, emit_events: bool) -> Self {
+    pub fn start(scope: StorageScope, dry_run: bool, emit_events: bool) -> Self {
         Self {
-            tenant_id,
+            scope,
             dry_run,
             emit_events,
             started_at: Instant::now(),
@@ -113,7 +114,7 @@ impl ProfileBackfillTimer {
         tracing::info!(
             target: PROFILE_OPERATION_TARGET,
             operation = PROFILE_BACKFILL_OPERATION,
-            tenant_id = %self.tenant_id,
+            scope = ?self.scope,
             dry_run = self.dry_run,
             emit_events = self.emit_events,
             outcome = "success",
@@ -131,7 +132,7 @@ impl ProfileBackfillTimer {
         tracing::warn!(
             target: PROFILE_OPERATION_TARGET,
             operation = PROFILE_BACKFILL_OPERATION,
-            tenant_id = %self.tenant_id,
+            scope = ?self.scope,
             dry_run = self.dry_run,
             emit_events = self.emit_events,
             outcome = "failure",

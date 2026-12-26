@@ -17,7 +17,7 @@ for (const marker of ["impl rustok_api::WebhookRoutePort", "include_inactive: fa
 for (const marker of ["actual.is_some_and", "equality requires value", "inequality requires value", "conflicting false policies"]) check(condition, marker);
 for (const marker of ["redirect(reqwest::redirect::Policy::none())", ".no_proxy()", "builder.resolve(&target.host, target.address)", "is_public_ip(address.ip())", "timeout_secs must be 1 to 60", "http: request failed"]) check(http, marker);
 if (http.includes('format!("http: request failed: {error}")')) throw new Error("HTTP error may expose credential-bearing URL");
-check(manifest, "rustok-workflow-ports.workspace = true");
+check(manifest, 'rustok-workflow-ports = { workspace = true, features = ["graphql"] }');
 const ports = read("crates/modules/rustok-workflow/ports/src/lib.rs");
 const bound = read("crates/modules/rustok-workflow/src/scenario.rs");
 const engine = read("crates/modules/rustok-workflow/src/services/engine.rs");

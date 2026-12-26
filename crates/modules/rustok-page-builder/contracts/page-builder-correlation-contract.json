@@ -41,7 +41,8 @@
     {
       "path": "crates/modules/rustok-pages/src/services/page/reviewed_publish.rs",
       "markers": [
-        "ensure_builder_publish_enabled_in_tx",
+        "builder_settings(tenant_id, Some(&txn), \"builder.publish.enabled\")",
+        "if !builder_publish_enabled(settings.as_ref())",
         "compile_builder_sources_with_reviewed_runtime"
       ]
     },

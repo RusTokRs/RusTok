@@ -50,11 +50,13 @@ pub(crate) async fn demote_post_to_topic(
         return Err(ContentError::validation("actor_id must not be nil"));
     }
     let requested_locale = normalize_locale(&input.locale)?;
-    rustok_blog::ports::lock_tag_attachments_writer_in_tx(txn, tenant_id)
+    let storage = rustok_api::StorageScope::try_from(tenant_id)
+        .map_err(|_| ContentError::validation("Invalid Blog storage binding"))?;
+    rustok_blog::ports::lock_tag_attachments_writer_in_tx(txn, storage)
         .await
         .map_err(crate::errors::blog_error_to_content_error)?;
     ensure_forum_category_exists_in_tx(txn, tenant_id, input.forum_category_id).await?;
-    let post = load_post_for_demotion_in_tx(txn, tenant_id, input.post_id)
+    let post = load_post_for_demotion_in_tx(txn, storage, input.post_id)
         .await
         .map_err(crate::errors::blog_error_to_content_error)?;
     let translations = &post.translations;
@@ -62,7 +64,7 @@ pub(crate) async fn demote_post_to_topic(
     let tag_names = load_post_tag_names_in_tx(
         blog_taxonomy,
         txn,
-        tenant_id,
+        storage,
         post.id,
         &resolved.effective_locale,
     )
@@ -152,7 +154,7 @@ pub(crate) async fn demote_post_to_topic(
         &routes.events,
         blog_taxonomy,
         txn,
-        tenant_id,
+        storage,
         post.id,
         actor_id,
     )
@@ -171,7 +173,7 @@ pub(crate) async fn demote_post_to_topic(
         .blog
         .redirect_source_route_in_tx(
             txn,
-            tenant_id,
+            storage,
             actor_id,
             &rustok_blog::canonical_post_route(&post.slug),
             "forum_topic",

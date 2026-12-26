@@ -41,6 +41,37 @@ impl StepContext {
         }
     }
 
+    /// Bind outbound effects exclusively to journal metadata. Payload fields
+    /// cannot choose a principal or change an idempotency key during replay.
+    pub fn effect_context(&self) -> WorkflowResult<rustok_api::PortContext> {
+        let id = self.tenant_id.filter(|id| !id.is_nil()).ok_or_else(|| {
+            WorkflowError::InvalidTriggerConfig("Missing execution tenant".into())
+        })?;
+        let key = self
+            .effect_key
+            .as_deref()
+            .filter(|key| !key.is_empty())
+            .ok_or_else(|| {
+                WorkflowError::InvalidStepConfig("Missing execution effect key".into())
+            })?;
+        let actor = match self.actor_id {
+            Some(id) if id.is_nil() => {
+                return Err(WorkflowError::InvalidTriggerConfig(
+                    "Invalid execution actor".into(),
+                ));
+            }
+            Some(id) => rustok_api::PortActor::user(id.to_string()),
+            None => rustok_api::PortActor::service("workflow"),
+        };
+        Ok(rustok_api::PortContext::new(
+            id.to_string(),
+            actor,
+            rustok_api::PLATFORM_FALLBACK_LOCALE,
+            key,
+        )
+        .with_idempotency_key(key))
+    }
+
     pub fn get(&self, key: &str) -> Option<&Value> {
         self.data.get(key)
     }
@@ -185,6 +216,55 @@ pub struct ScenarioFactory(
         &ModuleRuntimeExtensions,
     ) -> Arc<dyn ScenarioPort>,
 );
+
+/// Native GraphQL adapter. The caller submits only the draft. Neither the
+/// storage handle nor the authenticated author can be replaced by the draft.
+#[cfg(feature = "graphql")]
+pub struct ScenarioDraftWriter<'a> {
+    port: Arc<dyn ScenarioPort>,
+    author: &'a rustok_api::AuthContext,
+    locale: String,
+}
+
+#[cfg(feature = "graphql")]
+impl<'a> ScenarioDraftWriter<'a> {
+    pub fn from_graphql(ctx: &'a async_graphql::Context<'_>) -> async_graphql::Result<Self> {
+        let author = rustok_api::graphql::require_bound_graphql_auth(
+            ctx,
+            &[rustok_api::Permission::WORKFLOWS_CREATE],
+            "workflows:create required",
+        )?;
+        let extensions = ctx.data::<Arc<ModuleRuntimeExtensions>>()?;
+        let factory = extensions
+            .get::<ScenarioFactory>()
+            .ok_or_else(|| async_graphql::Error::new("Workflow provider unavailable"))?;
+        let port = (factory.0)(
+            ctx.data::<DatabaseConnection>()?.clone(),
+            ctx.data_opt::<TransactionalEventBus>().cloned(),
+            extensions,
+        );
+        Ok(Self {
+            port,
+            author,
+            locale: rustok_api::graphql::resolve_graphql_locale(ctx, None),
+        })
+    }
+
+    pub fn generator_context(&self, correlation: &str) -> rustok_api::PortContext {
+        rustok_api::PortContext::new(
+            self.author.tenant_id.to_string(),
+            self.author.port_actor(),
+            self.locale.as_str(),
+            correlation,
+        )
+    }
+
+    pub async fn create_draft(&self, draft: ScenarioDraft) -> WorkflowResult<Uuid> {
+        self.port
+            .create_draft(self.author.tenant_id, self.author.human_user_id(), draft)
+            .await
+    }
+}
 
 /// The declaring module owns each contributed step. A contribution cannot
 /// shadow a control instruction or replace another owner's binding.

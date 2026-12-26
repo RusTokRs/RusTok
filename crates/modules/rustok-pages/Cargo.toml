@@ -31,6 +31,7 @@ server = [
     "dep:rustok-events",
     "dep:rustok-outbox-storage",
     "dep:rustok-page-builder",
+    "dep:rustok-page-builder-ports",
     "rustok-page-builder/forum-layout-analysis",
     "dep:rustok-seo-targets",
     "dep:rustok-translation-targets",
@@ -60,6 +61,7 @@ runtime = ["server", "rustok-api/runtime", "dep:rustok-runtime"]
 workspace = true
 
 [dependencies]
+rustok-page-builder-ports = { workspace = true, optional = true }
 async-graphql = { workspace = true, optional = true }
 async-trait = { workspace = true, optional = true }
 axum = { workspace = true, optional = true }

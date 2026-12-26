@@ -9,7 +9,7 @@ use chrono::{Duration as ChronoDuration, Utc};
 use rustok_core::{MigrationSource, SecurityContext};
 use rustok_events::{DomainEvent, EventEnvelope};
 use rustok_outbox::{OutboxModule, OutboxTransport, SysEvents, TransactionalEventBus};
-use rustok_page_builder::PageBuilderReviewedPublishRuntime;
+use rustok_page_builder_ports::PageBuilderReviewedPublishRuntime;
 use rustok_pages::dto::{
     CreatePageInput, PageBodyInput, PageBodyRevisionInput, PageTranslationInput, PublishPageInput,
     RebuildPageArtifactInput, ReplacePageArtifactBindingInput, ReviewedPagePublishRuntimeInput,

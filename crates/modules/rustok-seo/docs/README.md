@@ -78,10 +78,12 @@ The purpose of the module is to give the platform a unified typed SEO runtime: o
 
 ## Settings boundary
 
-`rustok-seo` owns typed `SeoModuleSettings` semantics and normalization. Current
-runtime loads and native admin writes still access `tenant_modules` directly, so this
-is an explicit owner-boundary migration gap rather than the target persistence
-contract.
+`rustok-seo` owns typed `SeoModuleSettings` semantics and normalization.
+Runtime reads use `SharedStaticModuleSettingsReader`. Native admin saves
+use `SharedSeoDefaultsAdminWriter`. The server authorizes the operation,
+applies the SEO form to the latest snapshot and submits a revision-checked
+Modules command. The [embedded test host](../../../utils/rustok-test-host/README.md)
+supplies the Modules reader for SQLite scenarios with stored settings.
 
 The manifest's nested `template_defaults` declaration uses canonical `properties`,
 while `template_overrides` uses `type = "object"`. The generic manifest parser

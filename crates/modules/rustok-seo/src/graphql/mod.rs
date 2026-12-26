@@ -528,10 +528,7 @@ mod tests {
     use super::SeoQuery;
     use async_graphql::{EmptyMutation, EmptySubscription, Request, Schema};
     use rustok_api::Permission;
-    use rustok_api::{
-        AuthContext, PortError, RequestContext, SharedStaticModuleSettingsReader,
-        StaticModuleSettingsReader, StaticModuleSettingsSnapshot, TenantContext,
-    };
+    use rustok_api::{AuthContext, RequestContext, TenantContext};
     use rustok_core::events::TransactionalEventBus;
     use rustok_core::{MemoryTransport, ModuleRuntimeExtensions};
     use rustok_forum::{CategoryService, CreateCategoryInput, CreateTopicInput, TopicService};
@@ -562,24 +559,6 @@ mod tests {
         Database::connect(opts)
             .await
             .expect("failed to connect seo graphql sqlite db")
-    }
-
-    async fn seed_tenant_modules_table(db: &DatabaseConnection) {
-        db.execute_raw(Statement::from_string(
-            DbBackend::Sqlite,
-            "CREATE TABLE tenant_modules (
-                allowed BOOLEAN NOT NULL DEFAULT TRUE, id TEXT PRIMARY KEY,
-                tenant_id TEXT NOT NULL,
-                module_slug TEXT NOT NULL,
-                enabled INTEGER NOT NULL,
-                settings TEXT NOT NULL,
-                created_at TEXT NOT NULL,
-                updated_at TEXT NOT NULL
-            )"
-            .to_string(),
-        ))
-        .await
-        .expect("create tenant_modules table");
     }
 
     async fn seed_seo_redirects_table(db: &DatabaseConnection) {
@@ -737,65 +716,12 @@ mod tests {
         TransactionalEventBus::new(Arc::new(MemoryTransport::new()))
     }
 
-    #[derive(Clone)]
-    struct TestStaticSettingsReader {
-        db: DatabaseConnection,
-    }
-
-    #[async_trait::async_trait]
-    impl StaticModuleSettingsReader for TestStaticSettingsReader {
-        async fn settings(
-            &self,
-            tenant_id: Uuid,
-            module_slug: &str,
-        ) -> Result<Option<StaticModuleSettingsSnapshot>, PortError> {
-            let row = self
-                .db
-                .query_one_raw(Statement::from_sql_and_values(
-                    DbBackend::Sqlite,
-                    "SELECT enabled, settings FROM tenant_modules                      WHERE tenant_id = ?1 AND module_slug = ?2 LIMIT 1",
-                    vec![tenant_id.into(), module_slug.into()],
-                ))
-                .await
-                .map_err(|_| {
-                    PortError::unavailable(
-                        "tests.static_settings_unavailable",
-                        "Static module settings test reader is unavailable",
-                    )
-                })?;
-            let Some(row) = row else {
-                return Ok(None);
-            };
-            let enabled: Option<bool> = row.try_get("", "enabled").map_err(|_| {
-                PortError::invariant_violation(
-                    "tests.static_settings_corrupt",
-                    "Static module settings test row is invalid",
-                )
-            })?;
-            let encoded: String = row.try_get("", "settings").map_err(|_| {
-                PortError::invariant_violation(
-                    "tests.static_settings_corrupt",
-                    "Static module settings test payload is invalid",
-                )
-            })?;
-            let settings = serde_json::from_str(&encoded).map_err(|_| {
-                PortError::invariant_violation(
-                    "tests.static_settings_corrupt",
-                    "Static module settings test JSON is invalid",
-                )
-            })?;
-            Ok(Some(StaticModuleSettingsSnapshot { enabled, settings }))
-        }
-    }
-
     fn test_runtime_extensions(db: DatabaseConnection) -> Arc<ModuleRuntimeExtensions> {
         let mut extensions = crate::services::test_owner_runtime_extensions();
         extensions.insert(rustok_content_ports::SharedCanonicalRouteResolver(
             Arc::new(rustok_content_orchestration::OwnerCanonicalRouteResolver::new(db.clone())),
         ));
-        extensions.insert(SharedStaticModuleSettingsReader(Arc::new(
-            TestStaticSettingsReader { db },
-        )));
+        extensions.insert(rustok_test_host::settings_reader(db));
         Arc::new(extensions)
     }
 
@@ -809,18 +735,18 @@ mod tests {
         extensions.insert(rustok_content_ports::SharedCanonicalRouteResolver(
             Arc::new(rustok_content_orchestration::OwnerCanonicalRouteResolver::new(db.clone())),
         ));
-        extensions.insert(SharedStaticModuleSettingsReader(Arc::new(
-            TestStaticSettingsReader { db },
-        )));
+        extensions.insert(rustok_test_host::settings_reader(db));
         Arc::new(extensions)
     }
 
     #[tokio::test]
     async fn graphql_seo_page_context_matches_redirect_service_contract() {
         let db = test_db().await;
-        seed_tenant_modules_table(&db).await;
+        let tenant_id = rustok_test_host::setup_module_settings(&db)
+            .await
+            .expect("prepare module settings");
         seed_seo_redirects_table(&db).await;
-        let tenant_id = Uuid::new_v4();
+
         insert_enabled_seo_module(&db, tenant_id, json!({})).await;
         insert_redirect(&db, tenant_id, "/legacy", "https://example.com/new", 308).await;
 
@@ -919,8 +845,10 @@ mod tests {
     #[tokio::test]
     async fn graphql_seo_sitemap_status_respects_disabled_settings_and_permissions() {
         let db = test_db().await;
-        seed_tenant_modules_table(&db).await;
-        let tenant_id = Uuid::new_v4();
+        let tenant_id = rustok_test_host::setup_module_settings(&db)
+            .await
+            .expect("prepare module settings");
+
         let disabled_settings = SeoModuleSettings {
             sitemap_enabled: false,
             ..SeoModuleSettings::default()
@@ -1011,8 +939,10 @@ mod tests {
     #[tokio::test]
     async fn graphql_seo_targets_exposes_registry_descriptors() {
         let db = test_db().await;
-        seed_tenant_modules_table(&db).await;
-        let tenant_id = Uuid::new_v4();
+        let tenant_id = rustok_test_host::setup_module_settings(&db)
+            .await
+            .expect("prepare module settings");
+
         insert_enabled_seo_module(&db, tenant_id, json!({})).await;
 
         let schema = Schema::build(SeoQuery, EmptyMutation, EmptySubscription)
@@ -1069,8 +999,10 @@ mod tests {
     #[tokio::test]
     async fn graphql_cross_link_suggestions_require_auth_and_return_list() {
         let db = test_db().await;
-        seed_tenant_modules_table(&db).await;
-        let tenant_id = Uuid::new_v4();
+        let tenant_id = rustok_test_host::setup_module_settings(&db)
+            .await
+            .expect("prepare module settings");
+
         insert_enabled_seo_module(&db, tenant_id, json!({})).await;
 
         let schema = Schema::build(SeoQuery, EmptyMutation, EmptySubscription)
@@ -1135,11 +1067,13 @@ mod tests {
     #[tokio::test]
     async fn graphql_seo_page_context_uses_request_channel_for_restricted_forum_topics() {
         let db = test_db().await;
-        seed_tenant_modules_table(&db).await;
+        let tenant_id = rustok_test_host::setup_module_settings(&db)
+            .await
+            .expect("prepare module settings");
         seed_meta_tables(&db).await;
         run_seo_migrations(&db).await;
         run_isolated_forum_migrations(&db).await;
-        let tenant_id = Uuid::new_v4();
+
         insert_enabled_seo_module(&db, tenant_id, json!({})).await;
         insert_enabled_module(&db, tenant_id, "forum", json!({})).await;
 

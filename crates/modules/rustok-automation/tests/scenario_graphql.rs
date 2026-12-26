@@ -1,13 +1,13 @@
 //! Exercise the selected provider and both GraphQL owners in one detached schema.
 use async_graphql::{EmptySubscription, MergedObject, Request, Schema};
-use rustok_api::{AuthContext, Permission, TenantContext};
+use rustok_api::Permission;
 use rustok_automation::{
     AutomationModule,
     graphql::{AutomationMutation, AutomationQuery},
 };
 use rustok_core::ModuleRegistry;
 use rustok_workflow::{WorkflowModule, WorkflowMutation, WorkflowQuery};
-use sea_orm::{ConnectionTrait, Database, Statement};
+use sea_orm::Database;
 use sea_orm_migration::SchemaManager;
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -18,32 +18,18 @@ struct Query(WorkflowQuery, AutomationQuery);
 #[derive(Default, MergedObject)]
 struct Mutation(WorkflowMutation, AutomationMutation);
 
-fn request(tenant: Uuid, doc: &str) -> Request {
-    Request::new(doc)
-        .data(TenantContext {
-            id: tenant,
-            name: "Scenario tenant".into(),
-            slug: "scenario".into(),
-            domain: None,
-            settings: json!({}),
-            default_locale: "en".into(),
-            is_active: true,
-        })
-        .data(AuthContext {
-            tenant_id: tenant,
-            user_id: Uuid::new_v4(),
-            session_id: Uuid::new_v4(),
-            grant_type: "direct".into(),
-            client_id: None,
-            scopes: Vec::new(),
-            permissions: vec![
-                Permission::WORKFLOWS_READ,
-                Permission::WORKFLOWS_CREATE,
-                Permission::WORKFLOWS_EXECUTE,
-                Permission::WORKFLOWS_UPDATE,
-                Permission::WORKFLOW_EXECUTIONS_READ,
-            ],
-        })
+fn request(project: Uuid, doc: &str) -> Request {
+    rustok_test_host::graphql_request(
+        project,
+        vec![
+            Permission::WORKFLOWS_READ,
+            Permission::WORKFLOWS_CREATE,
+            Permission::WORKFLOWS_EXECUTE,
+            Permission::WORKFLOWS_UPDATE,
+            Permission::WORKFLOW_EXECUTIONS_READ,
+        ],
+        doc,
+    )
 }
 
 #[tokio::test]
@@ -52,21 +38,17 @@ async fn template_uses_one_journal_and_withdrawal_is_tenant_local() {
     for migration in rustok_workflow::migrations::migrations() {
         migration.up(&SchemaManager::new(&db)).await.unwrap();
     }
-    db.execute_unprepared(
-        "CREATE TABLE tenant_modules(allowed BOOLEAN NOT NULL DEFAULT TRUE, tenant_id text, module_slug text, enabled integer)",
-    )
-    .await
-    .unwrap();
-    let tenant = Uuid::new_v4();
+    let tenant = rustok_test_host::setup_module_settings(&db).await.unwrap();
     let other = Uuid::new_v4();
-    for id in [tenant, other] {
-        db.execute_raw(Statement::from_sql_and_values(
-            db.get_database_backend(),
-            "INSERT INTO tenant_modules (tenant_id, module_slug, enabled) VALUES (?1, 'workflow', 1), (?1, 'automation', 1)",
-            [id.to_string().into()],
-        ))
+    rustok_test_host::insert_project(&db, other, "Second", "second", "en", None)
         .await
         .unwrap();
+    for id in [tenant, other] {
+        for slug in ["workflow", "automation"] {
+            rustok_test_host::enable_module(&db, id, slug, json!({}))
+                .await
+                .unwrap();
+        }
     }
     let registry = ModuleRegistry::new()
         .register(WorkflowModule)
@@ -138,13 +120,9 @@ async fn template_uses_one_journal_and_withdrawal_is_tenant_local() {
         run(inspect.clone()).await["run"],
         json!({"status":"COMPLETED","stepExecutions":[{"status":"COMPLETED"}]})
     );
-    db.execute_raw(Statement::from_sql_and_values(
-        db.get_database_backend(),
-        "UPDATE tenant_modules SET enabled=0 WHERE tenant_id=?1 AND module_slug='automation'",
-        [tenant.to_string().into()],
-    ))
-    .await
-    .unwrap();
+    rustok_test_host::set_module_enabled(&db, tenant, "automation", false)
+        .await
+        .unwrap();
     assert!(
         !schema
             .execute(request(tenant, &trigger))

@@ -347,7 +347,6 @@ async fn expired_signal_is_rejected_before_the_sweeper_arrives() {
 
 #[tokio::test]
 async fn author_withdrawal_backoff_cannot_extend_an_expired_signal_deadline() {
-    use sea_orm::ConnectionTrait;
     let (db, tenant, workflow) = fixture().await;
     crate::scenario::enable_test_author(&db, tenant).await;
     let extensions = crate::scenario::test_extensions();
@@ -360,7 +359,7 @@ async fn author_withdrawal_backoff_cannot_extend_an_expired_signal_deadline() {
         .unwrap();
     make_due(&db, run).await;
     let expired = engine.pending_wait(tenant, run).await.unwrap().unwrap()["wake_at"].clone();
-    db.execute_unprepared("UPDATE tenant_modules SET enabled=0 WHERE module_slug='test-author'")
+    rustok_test_host::set_module_enabled(&db, tenant, "test-author", false)
         .await
         .unwrap();
     assert_eq!(engine.recover_due(tenant, 10).await.unwrap(), 0);
@@ -370,7 +369,7 @@ async fn author_withdrawal_backoff_cannot_extend_an_expired_signal_deadline() {
         engine.pending_wait(tenant, run).await.unwrap().unwrap()["wake_at"],
         expired
     );
-    db.execute_unprepared("UPDATE tenant_modules SET enabled=1 WHERE module_slug='test-author'")
+    rustok_test_host::set_module_enabled(&db, tenant, "test-author", true)
         .await
         .unwrap();
     let restarted = WorkflowEngine::new(db.clone()).with_extensions(&extensions);
@@ -641,7 +640,6 @@ async fn overdue_tenant_pages_skip_earlier_unprocessed_tenants_without_duplicate
 
 #[tokio::test]
 async fn scheduler_resumes_overdue_work_and_preserves_a_revoked_author() {
-    use sea_orm::ConnectionTrait;
     let (db, tenant, workflow) = fixture().await;
     crate::scenario::enable_test_author(&db, tenant).await;
     let extensions = crate::scenario::test_extensions();
@@ -661,12 +659,12 @@ async fn scheduler_resumes_overdue_work_and_preserves_a_revoked_author() {
         .await
         .unwrap();
     make_due(&db, id).await;
-    db.execute_unprepared("UPDATE tenant_modules SET enabled=0 WHERE module_slug='test-author'")
+    rustok_test_host::set_module_enabled(&db, tenant, "test-author", false)
         .await
         .unwrap();
     assert_eq!(engine.recover_due(tenant, 10).await.unwrap(), 0);
     assert_eq!(execution(&db, id).await.status, ExecutionStatus::Running);
-    db.execute_unprepared("UPDATE tenant_modules SET enabled=1 WHERE module_slug='test-author'")
+    rustok_test_host::set_module_enabled(&db, tenant, "test-author", true)
         .await
         .unwrap();
     make_due(&db, id).await;

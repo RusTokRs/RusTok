@@ -1,6 +1,6 @@
 use super::*;
 use rustok_api::{PortError, PortErrorKind};
-use rustok_outbox_storage::idempotency::{self, Admission, OwnerOperationScope};
+use rustok_outbox_storage::idempotency::{self, Admission};
 
 mod transaction;
 
@@ -10,13 +10,10 @@ impl PostService {
     #[instrument(skip(self, security, input))]
     pub async fn create_post(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         security: SecurityContext,
         input: CreatePostInput,
     ) -> BlogResult<Uuid> {
-        if tenant_id.is_nil() {
-            return Err(BlogError::validation("Tenant ID must not be nil"));
-        }
         if input.command_id.is_nil() {
             return Err(BlogError::validation("Command ID must not be nil"));
         }
@@ -26,20 +23,14 @@ impl PostService {
         if input.publish || input.scheduled_at.is_some() {
             enforce_owned_scope(&security, Resource::BlogPosts, Action::Publish, author)?;
         }
-        let key = idempotency::scoped_caller_idempotency_key(
+        let lease = match idempotency::admit_bound(
+            &self.db,
+            storage,
             "blog",
-            tenant_id,
             author,
             "create_post",
             None,
             &input.command_id.to_string(),
-        );
-        let lease = match idempotency::admit(
-            &self.db,
-            OwnerOperationScope::Tenant(tenant_id),
-            "blog",
-            &key,
-            "create_post",
             &input,
         )
         .await
@@ -64,12 +55,12 @@ impl PostService {
                 return Err(BlogError::CreationRejected(Box::new(public)));
             }
         };
-        self.run_creation(tenant_id, security, input, lease).await
+        self.run_creation(storage, security, input, lease).await
     }
 
     async fn run_creation(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         security: SecurityContext,
         input: CreatePostInput,
         lease: idempotency::Lease,
@@ -78,10 +69,7 @@ impl PostService {
             Ok(txn) => txn,
             Err(error) => return Err(self.release_creation_failure(lease, error.into()).await),
         };
-        match self
-            .create_post_in_tx(&txn, tenant_id, security, input)
-            .await
-        {
+        match self.create_post_in_tx(&txn, storage, security, input).await {
             Ok(post_id) => {
                 if let Err(error) = idempotency::complete(&txn, lease, &post_id).await {
                     txn.rollback().await?;

@@ -24,6 +24,8 @@ pub async fn import_blog_categories(
     locale: &str,
     taxonomy_port: Arc<dyn BlogTaxonomyPort>,
 ) -> StarterResult<(HashMap<String, Uuid>, usize, usize)> {
+    let storage =
+        rustok_api::StorageScope::try_from(tenant_id).map_err(rustok_blog::BlogError::from)?;
     let cat_service =
         BlogCategoryService::new(db.clone(), event_bus.clone()).with_taxonomy_port(taxonomy_port);
     let mut slug_to_id = HashMap::new();
@@ -32,7 +34,7 @@ pub async fn import_blog_categories(
 
     let (existing_items, _) = cat_service
         .list(
-            tenant_id,
+            storage,
             security.clone(),
             ListCategoriesFilter {
                 locale: Some(locale.to_string()),
@@ -56,7 +58,7 @@ pub async fn import_blog_categories(
 
         let id = cat_service
             .create(
-                tenant_id,
+                storage,
                 security.clone(),
                 CreateCategoryInput {
                     locale: locale.to_string(),
@@ -89,6 +91,8 @@ pub async fn import_blog_posts(
     locale: &str,
     taxonomy_port: Arc<dyn BlogTaxonomyPort>,
 ) -> StarterResult<(usize, usize)> {
+    let storage =
+        rustok_api::StorageScope::try_from(tenant_id).map_err(rustok_blog::BlogError::from)?;
     let post_service =
         PostService::new(db.clone(), event_bus.clone()).with_taxonomy_port(taxonomy_port);
     let mut created = 0;
@@ -97,7 +101,7 @@ pub async fn import_blog_posts(
     for post in posts {
         // Idempotency: check by slug in tenant scope via canonical PostService
         let existing = post_service
-            .get_post_by_slug(tenant_id, security.clone(), locale, &post.slug)
+            .get_post_by_slug(storage, security.clone(), locale, &post.slug)
             .await?;
 
         let (post_id, mut current_version, available_locales) = if let Some(existing) = existing {
@@ -115,7 +119,7 @@ pub async fn import_blog_posts(
 
             let new_id = post_service
                 .create_post(
-                    tenant_id,
+                    storage,
                     security.clone(),
                     CreatePostInput {
                         command_id: Uuid::new_v4(),
@@ -175,7 +179,7 @@ pub async fn import_blog_posts(
 
             post_service
                 .update_post(
-                    tenant_id,
+                    storage,
                     post_id,
                     security.clone(),
                     uuid::Uuid::new_v4(),

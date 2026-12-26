@@ -273,17 +273,38 @@ impl SharedModuleEffectivePolicyReader {
         tenant_id: uuid::Uuid,
         module_slug: &str,
     ) -> Result<bool, ModuleEffectivePolicyReaderError> {
-        if tenant_id.is_nil() {
+        self.all_enabled(tenant_id, &[module_slug]).await
+    }
+
+    /// Evaluate the complete operation against one live observation. Never
+    /// combine two per-module reads from different policy revisions.
+    pub async fn all_enabled_for(
+        &self,
+        request: &crate::RequestContext,
+        modules: &[&str],
+    ) -> Result<bool, ModuleEffectivePolicyReaderError> {
+        self.all_enabled(request.tenant_id, modules).await
+    }
+
+    async fn all_enabled(
+        &self,
+        tenant_id: uuid::Uuid,
+        modules: &[&str],
+    ) -> Result<bool, ModuleEffectivePolicyReaderError> {
+        if tenant_id.is_nil() || modules.is_empty() {
             return Ok(false);
         }
         let policy =
             tokio::time::timeout(std::time::Duration::from_secs(2), self.0.resolve(tenant_id))
                 .await
                 .map_err(|_| ModuleEffectivePolicyReaderError::Unavailable)??;
-        Ok(policy
-            .decisions
-            .iter()
-            .any(|decision| decision.module_slug == module_slug && decision.enabled))
+        Ok(modules.iter().all(|slug| {
+            let mut matches = policy
+                .decisions
+                .iter()
+                .filter(|row| row.module_slug == *slug);
+            matches.next().is_some_and(|row| row.enabled) && matches.next().is_none()
+        }))
     }
 }
 

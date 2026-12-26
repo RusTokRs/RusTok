@@ -3,7 +3,7 @@ use super::*;
 impl PostService {
     pub async fn get_posts_by_tag(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         security: SecurityContext,
         tag: String,
         after: Option<String>,
@@ -15,12 +15,12 @@ impl PostService {
             per_page: Some(per_page),
             ..Default::default()
         };
-        self.list_posts(tenant_id, security, query).await
+        self.list_posts(storage, security, query).await
     }
 
     pub async fn get_posts_by_category(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         security: SecurityContext,
         category_id: Uuid,
         after: Option<String>,
@@ -32,12 +32,12 @@ impl PostService {
             per_page: Some(per_page),
             ..Default::default()
         };
-        self.list_posts(tenant_id, security, query).await
+        self.list_posts(storage, security, query).await
     }
 
     pub async fn get_posts_by_author(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         security: SecurityContext,
         author_id: Uuid,
         after: Option<String>,
@@ -49,6 +49,6 @@ impl PostService {
             per_page: Some(per_page),
             ..Default::default()
         };
-        self.list_posts(tenant_id, security, query).await
+        self.list_posts(storage, security, query).await
     }
 }

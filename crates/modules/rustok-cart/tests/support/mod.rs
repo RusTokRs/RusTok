@@ -4,10 +4,7 @@ use rustok_cart::entities::{
 };
 use rustok_core::MigrationSource;
 use rustok_fulfillment::entities::{shipping_option, shipping_option_translation};
-use rustok_tenant::entities::tenant;
-use sea_orm::{
-    ActiveModelTrait, ActiveValue::Set, ConnectionTrait, DatabaseConnection, DbBackend, Schema,
-};
+use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Schema};
 use sea_orm_migration::SchemaManager;
 use uuid::{Uuid, uuid};
 
@@ -76,27 +73,11 @@ pub async fn ensure_cart_schema(db: &DatabaseConnection) {
             .await
             .expect("apply Region owner migrations");
     }
-    create_entity_table(
-        db,
-        &builder,
-        schema.create_table_from_entity(tenant::Entity),
-    )
-    .await;
+    create_entity_table(db, &builder, rustok_test_host::project_table(&schema)).await;
 
-    tenant::ActiveModel {
-        id: Set(TEST_TENANT_ID),
-        name: Set("Test Tenant".to_string()),
-        slug: Set("test-tenant".to_string()),
-        domain: Set(None),
-        settings: Set(serde_json::json!({})),
-        default_locale: Set("en".to_string()),
-        is_active: Set(true),
-        created_at: Set(chrono::Utc::now().into()),
-        updated_at: Set(chrono::Utc::now().into()),
-    }
-    .insert(db)
-    .await
-    .expect("failed to seed tenant row for cart tests");
+    rustok_test_host::insert_project(db, TEST_TENANT_ID, "Test Tenant", "test-tenant", "en", None)
+        .await
+        .expect("failed to seed the cart project");
 }
 
 async fn create_entity_table(

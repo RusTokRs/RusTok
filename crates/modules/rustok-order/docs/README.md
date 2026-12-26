@@ -2,6 +2,10 @@
 
 `rustok-order` is the default order submodule of the `ecommerce` family.
 
+Saved language snapshots take precedence. For missing snapshots, Order
+uses the platform's display locale reader on the current connection or
+transaction. A failed storage read aborts the operation.
+
 ## Purpose
 
 - schema `orders`, `order_line_items`, `order_line_item_translations` and `order_adjustments` (localized line-item titles extracted from base rows);

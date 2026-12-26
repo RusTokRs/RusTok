@@ -33,7 +33,8 @@
 
 ## Domain Collaborations
 
-- **`rustok-page-builder`**: Core engine for parsing and compiling page builder documents.
+- **`rustok-page-builder-ports`**: Reviewed publication runtime identity and shared capability envelopes; the Pages admin supplies the contextual store and preview renderer.
+- **`rustok-page-builder`**: Native deterministic document parsing, sanitization, rendering and immutable artifact verification; not an independent serving binding.
 - **`rustok-content`**: Shares locale resolution and canonical route formatting.
 - **Events** publishes lifecycle changes from the page transaction. Shared SQL operation receipts remain a separate dependency.
 - **`rustok-seo-targets`**: Registers page entity metadata as an SEO target.

@@ -45,7 +45,7 @@ async fn create_post(
 ) -> Uuid {
     posts
         .create_post(
-            tenant,
+            rustok_api::StorageScope::try_from(tenant).unwrap(),
             SecurityContext::new(UserRole::Admin, Some(author)),
             CreatePostInput {
                 command_id: uuid::Uuid::new_v4(),
@@ -80,7 +80,7 @@ async fn owner_preview_contract((db, bus, tenant, auth): Fixture) {
     let category = CategoryService::new(db.clone(), bus.clone())
         .with_taxonomy_port(taxonomy_port.clone())
         .create(
-            tenant.id,
+            rustok_api::StorageScope::try_from(tenant.id).unwrap(),
             admin.clone(),
             CreateCategoryInput {
                 locale: "en".into(),
@@ -98,7 +98,12 @@ async fn owner_preview_contract((db, bus, tenant, auth): Fixture) {
     let first = create_post(&posts, tenant.id, auth.user_id, "First", Some(category)).await;
     create_post(&posts, tenant.id, auth.user_id, "Second", Some(category)).await;
     let before = posts
-        .get_post(tenant.id, admin.clone(), first, "en")
+        .get_post(
+            rustok_api::StorageScope::try_from(tenant.id).unwrap(),
+            admin.clone(),
+            first,
+            "en",
+        )
         .await
         .unwrap();
     let count = db
@@ -121,7 +126,7 @@ async fn owner_preview_contract((db, bus, tenant, auth): Fixture) {
     assert_eq!(service_security.user_id, None);
     let preview = service
         .preview(
-            tenant.id,
+            rustok_api::StorageScope::try_from(tenant.id).unwrap(),
             service_security,
             "fr",
             Some("en"),
@@ -137,7 +142,7 @@ async fn owner_preview_contract((db, bus, tenant, auth): Fixture) {
     assert_eq!(preview.title, "First");
     let denied = service
         .preview(
-            tenant.id,
+            rustok_api::StorageScope::try_from(tenant.id).unwrap(),
             SecurityContext::service(
                 UserRole::Customer,
                 [rustok_api::Permission::BLOG_POSTS_READ],
@@ -151,7 +156,7 @@ async fn owner_preview_contract((db, bus, tenant, auth): Fixture) {
     assert!(matches!(denied, Err(rustok_blog::BlogError::Forbidden(_))));
     let list = service
         .preview(
-            tenant.id,
+            rustok_api::StorageScope::try_from(tenant.id).unwrap(),
             admin.clone(),
             "fr",
             Some("en"),
@@ -170,7 +175,7 @@ async fn owner_preview_contract((db, bus, tenant, auth): Fixture) {
     assert_eq!(page.items[0].effective_locale, "en");
     let next = service
         .preview(
-            tenant.id,
+            rustok_api::StorageScope::try_from(tenant.id).unwrap(),
             admin.clone(),
             "fr",
             Some("en"),
@@ -190,7 +195,7 @@ async fn owner_preview_contract((db, bus, tenant, auth): Fixture) {
     assert!(next.next_cursor.is_none());
     let detail = service
         .preview(
-            tenant.id,
+            rustok_api::StorageScope::try_from(tenant.id).unwrap(),
             admin.clone(),
             "fr",
             Some("en"),
@@ -207,7 +212,7 @@ async fn owner_preview_contract((db, bus, tenant, auth): Fixture) {
     assert_eq!(detail.available_locales, ["en"]);
     let categories = service
         .preview(
-            tenant.id,
+            rustok_api::StorageScope::try_from(tenant.id).unwrap(),
             admin.clone(),
             "fr",
             Some("en"),
@@ -224,7 +229,7 @@ async fn owner_preview_contract((db, bus, tenant, auth): Fixture) {
     assert_eq!(items[0].effective_locale, "en");
     let foreign = service
         .preview(
-            Uuid::new_v4(),
+            rustok_api::StorageScope::try_from(Uuid::new_v4()).unwrap(),
             admin.clone(),
             "en",
             Some("en"),
@@ -236,7 +241,15 @@ async fn owner_preview_contract((db, bus, tenant, auth): Fixture) {
         foreign,
         Err(rustok_blog::BlogError::PostNotFound(_))
     ));
-    let after = posts.get_post(tenant.id, admin, first, "en").await.unwrap();
+    let after = posts
+        .get_post(
+            rustok_api::StorageScope::try_from(tenant.id).unwrap(),
+            admin,
+            first,
+            "en",
+        )
+        .await
+        .unwrap();
     assert_eq!(before.version, after.version);
     assert_eq!(before.updated_at, after.updated_at);
     assert_eq!(
@@ -287,7 +300,7 @@ async fn public_scope_preview_applies_channel_visibility_before_keyset_limits() 
     ] {
         let id = posts
             .create_post(
-                tenant.id,
+                rustok_api::StorageScope::try_from(tenant.id).unwrap(),
                 admin.clone(),
                 CreatePostInput {
                     command_id: uuid::Uuid::new_v4(),
@@ -335,7 +348,7 @@ async fn public_scope_preview_applies_channel_visibility_before_keyset_limits() 
         }
         let response = service
             .preview(
-                tenant.id,
+                rustok_api::StorageScope::try_from(tenant.id).unwrap(),
                 viewer.clone(),
                 "fr",
                 Some("en"),
@@ -360,7 +373,7 @@ async fn public_scope_preview_applies_channel_visibility_before_keyset_limits() 
     assert_eq!(actual, expected);
     let denied = service
         .preview(
-            tenant.id,
+            rustok_api::StorageScope::try_from(tenant.id).unwrap(),
             viewer,
             "en",
             Some("en"),
@@ -454,10 +467,7 @@ async fn graphql_executes_the_owner_contract_and_fails_closed_on_context_or_modu
             .errors
             .is_empty()
     );
-    db.execute_raw(Statement::from_string(
-        db.get_database_backend(),
-        "UPDATE tenant_modules SET enabled = false WHERE module_slug = 'blog'".to_string(),
-    ))
+    rustok_test_host::set_module_enabled(&db, tenant.id, "blog", false)
     .await
     .unwrap();
     let denied = schema.execute(request().data(auth)).await;
@@ -569,10 +579,7 @@ async fn real_rest_router_serves_catalog_validation_preview_and_explicit_denials
     .check()
     .text("text/plain")
     .unwrap();
-    db.execute_raw(Statement::from_string(
-        db.get_database_backend(),
-        "UPDATE tenant_modules SET enabled = false WHERE module_slug = 'blog'".to_string(),
-    ))
+    rustok_test_host::set_module_enabled(&db, tenant.id, "blog", false)
     .await
     .unwrap();
     http(

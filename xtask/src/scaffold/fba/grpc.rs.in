@@ -9,7 +9,9 @@ mod client;
 #[cfg(feature = "grpc-server")]
 mod server;
 #[cfg(feature = "grpc-client")]
-pub use client::GrpcRecords;
+pub use client::{GrpcRecords, private_ca_tls_config};
+#[cfg(feature = "grpc-client")]
+pub use tonic::transport::ClientTlsConfig as RecordClientTlsConfig;
 #[cfg(feature = "grpc-server")]
 pub use server::RecordsGrpcService;
 

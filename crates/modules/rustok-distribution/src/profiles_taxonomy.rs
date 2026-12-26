@@ -16,12 +16,12 @@ impl ProfileTagWritePort for TaxonomyProfileTagWriter {
     async fn ensure_profile_tags_in_tx(
         &self,
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        scope: rustok_api::StorageScope,
         locale: &str,
         labels: &[String],
     ) -> Result<Vec<Uuid>, PortError> {
         self.0
-            .ensure_module_tags_in_tx(txn, tenant_id, "profiles", locale, labels)
+            .ensure_module_tags_in_tx(txn, scope.for_adapter(), "profiles", locale, labels)
             .await
             .map_err(|error| match error {
                 TaxonomyError::Database(_) | TaxonomyError::Internal(_) => PortError::unavailable(

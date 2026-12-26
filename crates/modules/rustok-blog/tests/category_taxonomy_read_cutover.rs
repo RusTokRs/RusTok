@@ -56,7 +56,7 @@ async fn create_category(
 ) -> Uuid {
     service
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             admin(),
             CreateCategoryInput {
                 locale: "en".to_string(),
@@ -115,7 +115,12 @@ async fn public_get_and_list_use_taxonomy_copy_and_placement_after_storage_retir
     .await;
 
     let read = service
-        .get(tenant_id, admin(), child, "ar")
+        .get(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            admin(),
+            child,
+            "ar",
+        )
         .await
         .expect("Taxonomy-backed category get should succeed");
     assert_eq!(read.locale, "ar");
@@ -128,7 +133,7 @@ async fn public_get_and_list_use_taxonomy_copy_and_placement_after_storage_retir
 
     let (items, total) = service
         .list(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             admin(),
             ListCategoriesFilter {
                 locale: Some("ar".to_string()),
@@ -204,7 +209,11 @@ async fn public_directory_includes_all_tenant_categories_without_posts_or_settin
     .await;
 
     let directory = service
-        .public_directory(tenant_id, "ar", false)
+        .public_directory(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            "ar",
+            false,
+        )
         .await
         .unwrap();
     assert_eq!(
@@ -212,7 +221,11 @@ async fn public_directory_includes_all_tenant_categories_without_posts_or_settin
         expected
     );
     let roots = service
-        .public_directory(tenant_id, "ar", true)
+        .public_directory(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            "ar",
+            true,
+        )
         .await
         .unwrap();
     assert_eq!(

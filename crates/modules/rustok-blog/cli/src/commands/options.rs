@@ -1,6 +1,12 @@
 use rustok_cli_core::{CliCoreError, CliCoreResult};
 use uuid::Uuid;
 
+pub(crate) fn storage_scope(binding: Uuid) -> CliCoreResult<rustok_blog::StorageScope> {
+    rustok_blog::StorageScope::try_from(binding).map_err(|_| CliCoreError::InvalidInput {
+        message: "Invalid Blog storage binding".into(),
+    })
+}
+
 pub(crate) fn parse_optional_tenant_id(
     options: &serde_json::Map<String, serde_json::Value>,
 ) -> CliCoreResult<Option<Uuid>> {

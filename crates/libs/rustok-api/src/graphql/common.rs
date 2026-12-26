@@ -282,6 +282,20 @@ pub fn extract_graphql_context<'a>(
     Ok((db, tenant))
 }
 
+/// Snapshot-only permission preflight for a project operation. The owner
+/// remains responsible for live authorization at dispatch and commit.
+pub fn require_bound_graphql_auth<'a>(
+    ctx: &'a Context<'_>,
+    permissions: &[crate::Permission],
+    denied_message: &str,
+) -> Result<&'a crate::AuthContext> {
+    let auth = require_graphql_auth(ctx, permissions, denied_message)?;
+    if !ctx.data::<TenantContext>()?.matches_actor(auth) {
+        return Err(Error::new("The active tenant changed"));
+    }
+    Ok(auth)
+}
+
 /// Snapshot-only permission preflight. Resolvers starting new protected reads
 /// after root admission must also use the live read authority contract.
 pub fn require_graphql_auth<'a>(

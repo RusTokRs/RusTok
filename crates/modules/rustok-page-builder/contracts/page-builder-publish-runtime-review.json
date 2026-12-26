@@ -4,7 +4,7 @@
   "provider": {
     "dto": "PageBuilderReviewedPublishRuntime",
     "error": "PageBuilderPublishRuntimeReviewError",
-    "source": "crates/modules/rustok-page-builder/src/publish_runtime.rs",
+    "source": "crates/modules/rustok-page-builder/ports/src/publish_runtime.rs",
     "fields": ["format", "scenario_id", "context", "review_hash"],
     "scenario": {"required": true, "normalized": true, "max_bytes": 128},
     "context": {"shape": "json_object", "max_bytes": 262144, "persisted": false},
@@ -112,7 +112,8 @@
       "load_working_bodies_in_tx",
       "require_builder_sources",
       "parse_builder_project_values",
-      "ensure_builder_publish_enabled_in_tx",
+      "builder_settings(tenant_id, Some(&txn), \"builder.publish.enabled\")",
+      "if !builder_publish_enabled(settings.as_ref())",
       "load_scenario_baseline_in_tx",
       "reviewed_publish_fingerprint",
       "ensure_candidates_allowed(",

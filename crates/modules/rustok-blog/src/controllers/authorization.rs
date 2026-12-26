@@ -1,4 +1,4 @@
-use rustok_api::{AuthContext, Permission, TenantContext, has_any_effective_permission};
+use rustok_api::{AuthContext, Permission, has_any_effective_permission};
 use rustok_web::{HttpError, HttpResult};
 
 pub(super) fn security_context(auth: &AuthContext) -> rustok_core::SecurityContext {
@@ -10,18 +10,12 @@ pub(super) fn security_context(auth: &AuthContext) -> rustok_core::SecurityConte
 }
 
 pub(super) fn ensure_blog_permission(
-    tenant: &TenantContext,
+    binding: &rustok_api::bound_table::RequestStorage,
     auth: &AuthContext,
     permissions: &[Permission],
     message: &str,
 ) -> HttpResult<()> {
-    if tenant.id.is_nil() || auth.tenant_id.is_nil() {
-        return Err(HttpError::bad_request(
-            "invalid_tenant_id",
-            "Tenant ID must not be nil",
-        ));
-    }
-    if auth.tenant_id != tenant.id {
+    if !binding.scope.matches_actor(auth) {
         return Err(HttpError::forbidden(
             "blog_tenant_mismatch",
             "Authenticated principal is not bound to the current tenant",

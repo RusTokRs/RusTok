@@ -127,7 +127,7 @@ async fn invalid_configuration_and_permission_denial_do_not_reach_persistence() 
     let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
     let result = service
         .preview(
-            tenant,
+            rustok_api::StorageScope::try_from(tenant).unwrap(),
             admin,
             "en",
             Some("en"),
@@ -151,7 +151,7 @@ async fn invalid_configuration_and_permission_denial_do_not_reach_persistence() 
     ] {
         let result = service
             .preview(
-                tenant,
+                rustok_api::StorageScope::try_from(tenant).unwrap(),
                 security,
                 "en",
                 Some("en"),
@@ -171,7 +171,7 @@ async fn invalid_configuration_and_permission_denial_do_not_reach_persistence() 
     );
     let result = service
         .preview(
-            tenant,
+            rustok_api::StorageScope::try_from(tenant).unwrap(),
             posts_only,
             "en",
             Some("en"),

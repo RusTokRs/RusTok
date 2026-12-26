@@ -157,11 +157,8 @@ mod member_card {
             requested_locale: Option<&str>,
             tenant_default_locale: Option<&str>,
         ) -> ForumResult<Vec<ForumMemberCard>> {
-            if tenant_id.is_nil() {
-                return Err(ForumError::Validation(
-                    "Forum member-card tenant must not be nil".to_string(),
-                ));
-            }
+            let scope = rustok_api::StorageScope::try_from(tenant_id)
+                .map_err(|_| ForumError::Validation("Invalid member binding".into()))?;
             let requested_user_ids = Self::normalize_user_ids(user_ids)?;
             if requested_user_ids.is_empty() {
                 return Ok(Vec::new());
@@ -173,7 +170,7 @@ mod member_card {
             };
             let profiles = reader
                 .find_profile_summaries(
-                    tenant_id,
+                    scope,
                     &requested_user_ids,
                     requested_locale,
                     tenant_default_locale,
@@ -428,14 +425,14 @@ mod member_card {
             impl ProfileSummaryReader for Reader {
                 async fn find_profile_summaries(
                     &self,
-                    tenant_id: Uuid,
+                    scope: rustok_api::StorageScope,
                     user_ids: &[Uuid],
                     requested_locale: Option<&str>,
                     tenant_default_locale: Option<&str>,
                     audience: ProfileSummaryAudience,
                 ) -> Result<HashMap<Uuid, ProfileSummary>, ProfileSummaryReadError>
                 {
-                    assert_eq!(tenant_id, self.tenant_id);
+                    assert!(scope.matches(self.tenant_id));
                     assert_eq!(user_ids, [self.denied_id, self.visible_id]);
                     assert_eq!(requested_locale, Some("de"));
                     assert_eq!(tenant_default_locale, Some("en"));

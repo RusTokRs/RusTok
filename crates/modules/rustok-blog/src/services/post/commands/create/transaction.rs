@@ -5,13 +5,10 @@ impl PostService {
     pub(super) async fn create_post_in_tx(
         &self,
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         security: SecurityContext,
         input: CreatePostInput,
     ) -> BlogResult<Uuid> {
-        if tenant_id.is_nil() {
-            return Err(BlogError::validation("Tenant ID must not be nil"));
-        }
         let CreatePostInput {
             command_id: _,
             locale,
@@ -83,15 +80,15 @@ impl PostService {
         // back. External Search/cache/provider IO belongs after durable delivery,
         // never between an owner mutation and its outbox publication.
         if !tags.is_empty() {
-            lock_tag_attachments_writer_in_tx(txn, tenant_id).await?;
+            lock_tag_attachments_writer_in_tx(txn, storage).await?;
         }
-        self.ensure_slug_unique_in_tx(txn, tenant_id, &slug, None)
+        self.ensure_slug_unique_in_tx(txn, storage, &slug, None)
             .await?;
         if let Some(category_id) = category_id {
             CategoryCommandCore::ensure_exists_in_tx(
                 &*self.taxonomy_port,
                 txn,
-                tenant_id,
+                storage,
                 category_id,
             )
             .await?;
@@ -105,38 +102,40 @@ impl PostService {
         };
 
         let slug_for_error = slug.clone();
-        blog_post::ActiveModel {
-            id: Set(post_id),
-            tenant_id: Set(tenant_id),
-            author_id: Set(author_id),
-            category_id: Set(category_id),
-            status: Set(status_to_storage(status).to_string()),
-            slug: Set(slug),
-            metadata: Set(metadata),
-            featured_image_url: Set(featured_image_url),
-            published_at: Set(if publish { Some(now.into()) } else { None }),
-            created_at: Set(now.into()),
-            updated_at: Set(now.into()),
-            archived_at: Set(None),
-            scheduled_at: Set(scheduled_at_db),
-            is_pinned: Set(false),
-            pinned_at: Set(None),
-            comment_count: Set(0),
-            comment_projection_revision: Set(0),
-            version: Set(1),
-        }
-        .insert(txn)
-        .await
-        .map_err(|error| {
-            if PostService::is_unique_constraint(&error) {
-                BlogError::duplicate_slug(slug_for_error.clone())
-            } else {
-                BlogError::from(error)
-            }
-        })?;
+        storage
+            .insert_on::<blog_post::Entity>(
+                txn,
+                [blog_post::Model {
+                    id: post_id,
+                    author_id,
+                    category_id,
+                    status: status_to_storage(status).to_string(),
+                    slug,
+                    metadata,
+                    featured_image_url,
+                    published_at: if publish { Some(now.into()) } else { None },
+                    created_at: now.into(),
+                    updated_at: now.into(),
+                    archived_at: None,
+                    scheduled_at: scheduled_at_db,
+                    is_pinned: false,
+                    pinned_at: None,
+                    comment_count: 0,
+                    comment_projection_revision: 0,
+                    version: 1,
+                }],
+            )
+            .await
+            .map_err(|error| {
+                if PostService::is_unique_constraint(&error) {
+                    BlogError::duplicate_slug(slug_for_error.clone())
+                } else {
+                    BlogError::from(error)
+                }
+            })?;
         self.claim_post_route_in_tx(
             txn,
-            tenant_id,
+            storage,
             security.user_id,
             post_id,
             &slug_for_error,
@@ -160,12 +159,12 @@ impl PostService {
         .await
         .map_err(BlogError::from)?;
 
-        self.replace_channel_visibility_in_tx(txn, tenant_id, post_id, &channel_slugs)
+        self.replace_channel_visibility_in_tx(txn, storage, post_id, &channel_slugs)
             .await?;
         sync_post_tags_in_tx(
             &*self.taxonomy_port,
             txn,
-            tenant_id,
+            storage,
             post_id,
             &tags,
             &locale,
@@ -174,9 +173,9 @@ impl PostService {
         .await?;
 
         self.event_bus
-            .publish_in_tx(
+            .publish_bound_in_tx(
                 txn,
-                tenant_id,
+                storage,
                 security.user_id,
                 DomainEvent::BlogPostCreated {
                     post_id,
@@ -193,9 +192,9 @@ impl PostService {
         // would have emitted.
         if publish {
             self.event_bus
-                .publish_in_tx(
+                .publish_bound_in_tx(
                     txn,
-                    tenant_id,
+                    storage,
                     security.user_id,
                     DomainEvent::BlogPostPublished {
                         post_id,
@@ -208,9 +207,9 @@ impl PostService {
 
         if let Some(scheduled) = scheduled_at {
             self.event_bus
-                .publish_in_tx(
+                .publish_bound_in_tx(
                     txn,
-                    tenant_id,
+                    storage,
                     security.user_id,
                     DomainEvent::BlogPostScheduled {
                         post_id,

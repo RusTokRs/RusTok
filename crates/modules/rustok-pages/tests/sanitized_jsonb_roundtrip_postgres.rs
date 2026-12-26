@@ -1,10 +1,8 @@
 use std::env;
 use std::error::Error;
 
-use rustok_page_builder::{
-    PageBuilderReviewedPublishRuntime, compile_materialized_static_landing,
-    sanitize_static_landing_project,
-};
+use rustok_page_builder::{compile_materialized_static_landing, sanitize_static_landing_project};
+use rustok_page_builder_ports::PageBuilderReviewedPublishRuntime;
 use sea_orm::{ConnectOptions, ConnectionTrait, Database, DbBackend, Statement};
 use serde_json::{Value, json};
 

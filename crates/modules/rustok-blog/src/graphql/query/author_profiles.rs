@@ -7,10 +7,11 @@ use uuid::Uuid;
 use super::{BlogGraphqlRuntimeData, GqlPost, GqlPostListItem};
 
 pub(super) fn map_post(
+    scope: rustok_api::StorageScope,
     post: crate::PostResponse,
     author_profile: Option<GqlProfileSummary>,
 ) -> GqlPost {
-    let mut gql: GqlPost = post.into();
+    let mut gql: GqlPost = (scope, post).into();
     gql.author_profile = author_profile;
     gql
 }
@@ -26,7 +27,7 @@ pub(super) fn map_post_list_item(
 
 pub(super) async fn load_author_profiles_map<I>(
     ctx: &Context<'_>,
-    tenant_id: Uuid,
+    scope: rustok_api::StorageScope,
     author_ids: I,
     requested_locale: &str,
     tenant_default_locale: &str,
@@ -47,7 +48,7 @@ where
 
     let Some(runtime_data) = ctx.data_opt::<BlogGraphqlRuntimeData>() else {
         tracing::warn!(
-            tenant_id = %tenant_id,
+            storage = ?scope,
             author_count = user_ids.len(),
             "Blog author profile enrichment runtime data is unavailable; returning posts without profile presentation"
         );
@@ -55,7 +56,7 @@ where
     };
     let Some(reader) = runtime_data.profile_summary_reader() else {
         tracing::warn!(
-            tenant_id = %tenant_id,
+            storage = ?scope,
             author_count = user_ids.len(),
             "Blog author profile provider is unavailable; returning posts without profile presentation"
         );
@@ -69,7 +70,7 @@ where
 
     let profiles = match reader
         .find_profile_summaries(
-            tenant_id,
+            scope,
             &user_ids,
             Some(requested_locale),
             Some(tenant_default_locale),
@@ -80,7 +81,7 @@ where
         Ok(profiles) => profiles,
         Err(error) => {
             tracing::warn!(
-                tenant_id = %tenant_id,
+                storage = ?scope,
                 author_count = user_ids.len(),
                 error_code = error.code(),
                 "Blog author profile provider is unavailable; returning posts without profile presentation"

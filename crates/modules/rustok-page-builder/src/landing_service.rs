@@ -1,16 +1,16 @@
 use crate::LandingReadinessPolicy;
-use crate::dto::{
+use crate::landing::{LandingProjectInspection, LandingProjectResult};
+use async_trait::async_trait;
+use fly::{RegistrySet, RenderPolicy, ValidationLimits};
+use rustok_api::PortContext;
+use rustok_page_builder_ports::dto::{
     BuilderNodePropertiesInput, BuilderNodePropertiesResult, BuilderTreeInput, BuilderTreeResult,
     PreviewPageBuilderInput, PreviewPageBuilderResult, PublishPageBuilderInput,
     PublishPageBuilderResult,
 };
-use crate::landing::{LandingProjectInspection, LandingProjectResult};
-use crate::service::{
+use rustok_page_builder_ports::service::{
     PageBuilderCapabilityService, PageBuilderServiceError, PageBuilderServiceResult,
 };
-use async_trait::async_trait;
-use fly::{RegistrySet, RenderPolicy, ValidationLimits};
-use rustok_api::PortContext;
 use serde_json::Value;
 
 /// Service decorator for the active landing pipeline.

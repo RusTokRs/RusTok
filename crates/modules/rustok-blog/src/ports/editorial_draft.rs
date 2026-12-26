@@ -32,7 +32,7 @@ impl EmbeddedBlogDrafts {
         &self,
         context: &PortContext,
         update: bool,
-    ) -> Result<(Uuid, SecurityContext), PortError> {
+    ) -> Result<(rustok_api::StorageScope, SecurityContext), PortError> {
         let required = editorial_draft_permissions(update);
         let denied = || {
             PortError::forbidden(
@@ -40,12 +40,7 @@ impl EmbeddedBlogDrafts {
                 "Blog draft access is denied",
             )
         };
-        let tenant_id = Uuid::parse_str(&context.tenant_id)
-            .ok()
-            .filter(|id| !id.is_nil())
-            .ok_or_else(|| {
-                PortError::validation("blog.invalid_tenant", "A valid tenant is required")
-            })?;
+        let storage = rustok_api::StorageScope::from_port(context)?;
         let user_id = Uuid::parse_str(&context.actor.id)
             .ok()
             .filter(|id| !id.is_nil() && context.actor.kind == PortActorKind::User)
@@ -64,7 +59,7 @@ impl EmbeddedBlogDrafts {
         if !update {
             PostService::authorize_editorial_draft_creation(&security).map_err(blog_error)?;
         }
-        Ok((tenant_id, security))
+        Ok((storage, security))
     }
 }
 
@@ -76,19 +71,13 @@ impl BlogEditorialDraftPort for EmbeddedBlogDrafts {
         post_id: Option<Uuid>,
     ) -> Result<Option<EditorialDraft>, PortError> {
         context.require_policy(PortCallPolicy::read())?;
-        let (tenant_id, security) = self.admit(&context, post_id.is_some())?;
+        let (storage, security) = self.admit(&context, post_id.is_some())?;
         let Some(post_id) = post_id else {
             return Ok(None);
         };
         let post = self
             .owner
-            .read_editable_editorial_draft(
-                tenant_id,
-                security,
-                post_id,
-                &context.locale,
-                Some("en"),
-            )
+            .read_editable_editorial_draft(storage, security, post_id, &context.locale, Some("en"))
             .await
             .map_err(blog_error)?;
         snapshot(post).map(Some)
@@ -108,14 +97,14 @@ impl BlogEditorialDraftPort for EmbeddedBlogDrafts {
                 "Blog drafts require a matching command identity",
             ));
         }
-        let (tenant_id, security) = self.admit(&context, copy.target.is_some())?;
+        let (storage, security) = self.admit(&context, copy.target.is_some())?;
         let content = article_document_from_plain_text(&copy.body);
         let locale = context.locale;
         let (post_id, expected_revision) = if let Some(target) = copy.target {
             let revision = self
                 .owner
                 .update_editorial_draft(
-                    tenant_id,
+                    storage,
                     target.id,
                     security.clone(),
                     copy.command_id,
@@ -143,7 +132,7 @@ impl BlogEditorialDraftPort for EmbeddedBlogDrafts {
             let id = self
                 .owner
                 .create_post(
-                    tenant_id,
+                    storage,
                     security.clone(),
                     CreatePostInput {
                         command_id: copy.command_id,
@@ -169,7 +158,7 @@ impl BlogEditorialDraftPort for EmbeddedBlogDrafts {
         };
         let post = self
             .owner
-            .get_post_with_locale_fallback(tenant_id, security, post_id, &locale, Some("en"))
+            .get_post_with_locale_fallback(storage, security, post_id, &locale, Some("en"))
             .await
             .map_err(blog_error)?;
         // Receipt replay acknowledges the original revision. A later write

@@ -40,10 +40,10 @@ async fn create_profile(
     mutations
         .upsert_profile_with_event(
             ProfileMutationContext {
-                tenant_id,
+                scope: support::scope(tenant_id),
                 actor_id: user_id,
                 user_id,
-                tenant_default_locale: Some("en"),
+                default_locale: Some("en"),
             },
             profile_input(handle, display_name, visibility),
         )
@@ -52,8 +52,9 @@ async fn create_profile(
 }
 
 async fn hide_profile(db: &sea_orm::DatabaseConnection, tenant_id: Uuid, user_id: Uuid) {
-    let profile = entities::profile::Entity::find_by_id(user_id)
-        .filter(entities::profile::Column::TenantId.eq(tenant_id))
+    let profile = support::scope(tenant_id)
+        .rows::<entities::profile::Entity>()
+        .filter(entities::profile::Column::UserId.eq(user_id))
         .one(db)
         .await
         .expect("profile lookup should succeed")
@@ -134,7 +135,12 @@ async fn presentation_service_filters_summaries_for_every_audience_class() {
     ];
 
     let anonymous = ProfilePresentationService::new(db.clone())
-        .find_profile_summaries(tenant_id, &requested, Some("en"), Some("en"))
+        .find_profile_summaries(
+            support::scope(tenant_id),
+            &requested,
+            Some("en"),
+            Some("en"),
+        )
         .await
         .expect("anonymous presentation should resolve");
     assert_eq!(anonymous.len(), 1);
@@ -147,7 +153,12 @@ async fn presentation_service_filters_summaries_for_every_audience_class() {
             actor_id: unrelated_actor_id,
         },
     )
-    .find_profile_summaries(tenant_id, &requested, Some("en"), Some("en"))
+    .find_profile_summaries(
+        support::scope(tenant_id),
+        &requested,
+        Some("en"),
+        Some("en"),
+    )
     .await
     .expect("authenticated presentation should resolve");
     assert_eq!(authenticated.len(), 2);
@@ -161,7 +172,12 @@ async fn presentation_service_filters_summaries_for_every_audience_class() {
             actor_id: private_id,
         },
     )
-    .find_profile_summaries(tenant_id, &requested, Some("en"), Some("en"))
+    .find_profile_summaries(
+        support::scope(tenant_id),
+        &requested,
+        Some("en"),
+        Some("en"),
+    )
     .await
     .expect("owner presentation should resolve");
     assert_eq!(owner.len(), 3);
@@ -175,7 +191,12 @@ async fn presentation_service_filters_summaries_for_every_audience_class() {
         db,
         ProfileAccessAudience::TrustedService { actor_id: None },
     )
-    .find_profile_summaries(tenant_id, &requested, Some("en"), Some("en"))
+    .find_profile_summaries(
+        support::scope(tenant_id),
+        &requested,
+        Some("en"),
+        Some("en"),
+    )
     .await
     .expect("trusted service presentation should resolve");
     assert_eq!(trusted_service.len(), 2);
@@ -222,7 +243,12 @@ async fn presentation_handle_lookup_hides_private_and_hidden_profiles() {
     );
     assert!(matches!(
         unrelated
-            .get_profile_by_handle(tenant_id, "private-handle", Some("en"), Some("en"))
+            .get_profile_by_handle(
+                support::scope(tenant_id),
+                "private-handle",
+                Some("en"),
+                Some("en")
+            )
             .await,
         Err(ProfileError::ProfileByHandleNotFound(_))
     ));
@@ -234,13 +260,23 @@ async fn presentation_handle_lookup_hides_private_and_hidden_profiles() {
         },
     );
     let private_profile = owner
-        .get_profile_by_handle(tenant_id, "private-handle", Some("en"), Some("en"))
+        .get_profile_by_handle(
+            support::scope(tenant_id),
+            "private-handle",
+            Some("en"),
+            Some("en"),
+        )
         .await
         .expect("owner should see the private profile");
     assert_eq!(private_profile.user_id, private_id);
     assert!(matches!(
         owner
-            .get_profile_by_handle(tenant_id, "hidden-handle", Some("en"), Some("en"))
+            .get_profile_by_handle(
+                support::scope(tenant_id),
+                "hidden-handle",
+                Some("en"),
+                Some("en")
+            )
             .await,
         Err(ProfileError::ProfileByHandleNotFound(_))
     ));
@@ -269,7 +305,12 @@ async fn single_summary_uses_the_same_policy_as_the_batch_path() {
             actor_id: Uuid::new_v4(),
         },
     )
-    .find_profile_summary(tenant_id, private_id, Some("en"), Some("en"))
+    .find_profile_summary(
+        support::scope(tenant_id),
+        private_id,
+        Some("en"),
+        Some("en"),
+    )
     .await
     .expect("unrelated summary lookup should resolve");
     assert!(unrelated.is_none());
@@ -280,7 +321,12 @@ async fn single_summary_uses_the_same_policy_as_the_batch_path() {
             actor_id: private_id,
         },
     )
-    .find_profile_summary(tenant_id, private_id, Some("en"), Some("en"))
+    .find_profile_summary(
+        support::scope(tenant_id),
+        private_id,
+        Some("en"),
+        Some("en"),
+    )
     .await
     .expect("owner summary lookup should resolve")
     .expect("owner should receive the private summary");
@@ -341,13 +387,16 @@ async fn mention_port_returns_only_admitted_identities_in_the_requested_tenant()
     ]
     .map(str::to_string);
     let targets = reader
-        .find_mention_targets(tenant, &handles, Some("en"), Some("en"))
+        .find_mention_targets(support::scope(tenant), &handles, Some("en"), Some("en"))
         .await
         .expect("mention identities");
     assert_eq!(targets.len(), 2);
     for (handle, user_id) in [("public-user", public), ("members-only", authenticated)] {
         let target = &targets[handle];
-        assert_eq!((target.tenant_id, target.user_id), (tenant, user_id));
+        assert_eq!(
+            (target.scope, target.user_id),
+            (support::scope(tenant), user_id)
+        );
         assert_eq!(target.handle, handle);
     }
 }
@@ -382,19 +431,22 @@ async fn mention_lookup_does_not_depend_on_profile_presentation_storage() {
     let reader = ProfileService::new(db);
     let handles = [" PLAIN-PROFILE ", "plain-profile"].map(str::to_string);
     let targets = reader
-        .find_mention_targets(tenant, &handles, Some("fr"), Some("en"))
+        .find_mention_targets(support::scope(tenant), &handles, Some("fr"), Some("en"))
         .await
         .expect("identity should not load profile copy or tags");
     assert_eq!(targets.len(), 1);
     let target = &targets["plain-profile"];
-    assert_eq!((target.tenant_id, target.user_id), (tenant, user));
+    assert_eq!(
+        (target.scope, target.user_id),
+        (support::scope(tenant), user)
+    );
     assert_eq!(target.handle, "plain-profile");
 }
 
 #[tokio::test]
 async fn private_tagged_handle_is_hidden_without_taxonomy_provider() {
     let db = support::setup_profiles_test_db().await;
-    let tenant = Uuid::new_v4();
+    let tenant = rustok_test_host::setup_module_settings(&db).await.unwrap();
     let user = Uuid::new_v4();
     let event_bus = rustok_core::events::TransactionalEventBus::new(std::sync::Arc::new(
         rustok_outbox::OutboxTransport::new(db.clone()),
@@ -409,10 +461,10 @@ async fn private_tagged_handle_is_hidden_without_taxonomy_provider() {
         .with_taxonomy_runtime(support::taxonomy_runtime(&db))
         .upsert_profile_with_event(
             ProfileMutationContext {
-                tenant_id: tenant,
+                scope: support::scope(tenant),
                 actor_id: user,
                 user_id: user,
-                tenant_default_locale: Some("en"),
+                default_locale: Some("en"),
             },
             input,
         )
@@ -422,35 +474,22 @@ async fn private_tagged_handle_is_hidden_without_taxonomy_provider() {
     for handle in ["private-tagged", "missing-handle"] {
         assert!(matches!(
             anonymous
-                .get_profile_by_handle(tenant, handle, None, Some("en"))
+                .get_profile_by_handle(support::scope(tenant), handle, None, Some("en"))
                 .await,
             Err(ProfileError::ProfileByHandleNotFound(_))
         ));
     }
-    // Exercise the mounted GraphQL resolver itself, not just the facade. This
-    // detached schema uses explicit tenant intent and intentionally no Taxonomy.
-    use sea_orm::ConnectionTrait;
-    db.execute_unprepared("CREATE TABLE IF NOT EXISTS tenant_modules (allowed BOOLEAN NOT NULL DEFAULT TRUE, tenant_id TEXT, module_slug TEXT, enabled INTEGER)").await.unwrap();
-    db.execute_unprepared(&format!(
-        "INSERT INTO tenant_modules (tenant_id, module_slug, enabled) VALUES ('{tenant}', 'profiles', 1)"
-    ))
-    .await
-    .unwrap();
+    // Exercise the mounted resolver without a Taxonomy provider.
+    rustok_test_host::enable_module(&db, tenant, "profiles", serde_json::json!({}))
+        .await
+        .unwrap();
     let schema = async_graphql::Schema::build(
         rustok_profiles::graphql::ProfilesQuery::default(),
         async_graphql::EmptyMutation,
         async_graphql::EmptySubscription,
     )
     .data(db.clone())
-    .data(rustok_api::TenantContext {
-        id: tenant,
-        name: "Tenant".into(),
-        slug: "tenant".into(),
-        domain: None,
-        settings: serde_json::json!({}),
-        default_locale: "en".into(),
-        is_active: true,
-    })
+    .data(rustok_test_host::active_project(tenant))
     .finish();
     let response = schema.execute(r#"{ private: profileByHandle(handle: "private-tagged") { handle tags } missing: profileByHandle(handle: "missing-handle") { handle tags } }"#).await;
     assert!(response.errors.is_empty(), "{:?}", response.errors);
@@ -458,13 +497,20 @@ async fn private_tagged_handle_is_hidden_without_taxonomy_provider() {
         response.data.into_json().unwrap(),
         serde_json::json!({"private": null, "missing": null})
     );
+    let foreign = Uuid::new_v4();
+    let response = schema
+        .execute(format!(
+            r#"{{ profileByHandle(handle: "private-tagged", tenantId: "{foreign}") {{ userId }} }}"#
+        ))
+        .await;
+    assert_eq!(response.errors.len(), 1);
     let owner = ProfilePresentationService::for_audience(
         db,
         ProfileAccessAudience::Authenticated { actor_id: user },
     );
     assert!(matches!(
         owner
-            .get_profile_by_handle(tenant, "private-tagged", None, Some("en"))
+            .get_profile_by_handle(support::scope(tenant), "private-tagged", None, Some("en"))
             .await,
         Err(ProfileError::TaxonomyUnavailable(_))
     ));
@@ -492,7 +538,7 @@ async fn mention_revalidation_uses_uncommitted_state_on_the_caller_transaction()
     let handles = ["alice".to_string(), " ALICE ".to_string()];
     let txn = db.begin().await.expect("Forum owner's transaction");
     let eligible = reader
-        .find_mention_targets_in_tx(&txn, tenant, &handles)
+        .find_mention_targets_in_tx(&txn, support::scope(tenant), &handles)
         .await
         .expect("eligible mention");
     assert_eq!(eligible.len(), 1);
@@ -508,7 +554,7 @@ async fn mention_revalidation_uses_uncommitted_state_on_the_caller_transaction()
 
     let rejected = tokio::time::timeout(
         std::time::Duration::from_secs(3),
-        reader.find_mention_targets_in_tx(&txn, tenant, &handles),
+        reader.find_mention_targets_in_tx(&txn, support::scope(tenant), &handles),
     )
     .await
     .expect("recheck must not wait for a second connection")
@@ -519,7 +565,7 @@ async fn mention_revalidation_uses_uncommitted_state_on_the_caller_transaction()
     let txn = db.begin().await.expect("fresh transaction");
     assert_eq!(
         reader
-            .find_mention_targets_in_tx(&txn, tenant, &handles)
+            .find_mention_targets_in_tx(&txn, support::scope(tenant), &handles)
             .await
             .expect("rolled-back profile stays eligible")["alice"]
             .user_id,
@@ -539,7 +585,7 @@ async fn published_privacy_port_reads_selected_separate_owner_and_revocation() {
         SocialRelationKind,
     };
     use rustok_social_graph_ports::SocialGraphPrivacyRuntime;
-    use sea_orm::{ConnectionTrait, Database, DbBackend, Statement};
+    use sea_orm::Database;
     use sea_orm_migration::SchemaManager;
     use std::{sync::Arc, time::Duration};
 
@@ -547,7 +593,14 @@ async fn published_privacy_port_reads_selected_separate_owner_and_revocation() {
     // Separate authoritative store: a fallback to Profiles' local DB cannot
     // accidentally satisfy this test.
     let graph_db = Database::connect("sqlite::memory:").await.unwrap();
-    graph_db.execute_unprepared("PRAGMA foreign_keys = ON; CREATE TABLE tenants (id TEXT PRIMARY KEY NOT NULL); CREATE TABLE users (id TEXT PRIMARY KEY NOT NULL, tenant_id TEXT NOT NULL, FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE);").await.unwrap();
+    let tenant = Uuid::new_v4();
+    let actor = Uuid::new_v4();
+    let follower = Uuid::new_v4();
+    let private = Uuid::new_v4();
+    let foreign = Uuid::new_v4();
+    rustok_test_host::setup_project_users(&graph_db, tenant, &[actor, follower, private])
+        .await
+        .unwrap();
     let manager = SchemaManager::new(&graph_db);
     for migration in OutboxModule
         .migrations()
@@ -556,11 +609,6 @@ async fn published_privacy_port_reads_selected_separate_owner_and_revocation() {
     {
         migration.up(&manager).await.unwrap();
     }
-    let tenant = Uuid::new_v4();
-    let actor = Uuid::new_v4();
-    let follower = Uuid::new_v4();
-    let private = Uuid::new_v4();
-    let foreign = Uuid::new_v4();
     create_profile(
         &profiles_db,
         tenant,
@@ -588,24 +636,6 @@ async fn published_privacy_port_reads_selected_separate_owner_and_revocation() {
         ProfileVisibility::Public,
     )
     .await;
-    graph_db
-        .execute_raw(Statement::from_sql_and_values(
-            DbBackend::Sqlite,
-            "INSERT INTO tenants (id) VALUES (?)",
-            [tenant.into()],
-        ))
-        .await
-        .unwrap();
-    for id in [actor, follower, private] {
-        graph_db
-            .execute_raw(Statement::from_sql_and_values(
-                DbBackend::Sqlite,
-                "INSERT INTO users (id, tenant_id) VALUES (?, ?)",
-                [id.into(), tenant.into()],
-            ))
-            .await
-            .unwrap();
-    }
     let graph = SocialGraphService::with_event_bus(
         graph_db.clone(),
         TransactionalEventBus::new(Arc::new(OutboxTransport::new(graph_db))),
@@ -639,10 +669,10 @@ async fn published_privacy_port_reads_selected_separate_owner_and_revocation() {
     let loader = rustok_profiles::ProfileSummaryLoader::for_audience(profiles_db, audience)
         .with_social_graph_runtime(Some(graph_runtime));
     let keys = ids.map(|user_id| rustok_profiles::ProfileSummaryLoaderKey {
-        tenant_id: tenant,
+        scope: support::scope(tenant),
         user_id,
         requested_locale: Some("en".into()),
-        tenant_default_locale: Some("en".into()),
+        default_locale: Some("en".into()),
     });
     use async_graphql::dataloader::Loader;
     let loaded = loader.load(&keys).await.unwrap();
@@ -652,7 +682,7 @@ async fn published_privacy_port_reads_selected_separate_owner_and_revocation() {
     );
     let summary = ProfileSummaryReader::find_profile_summaries(
         &reader,
-        tenant,
+        support::scope(tenant),
         &ids,
         Some("en"),
         Some("en"),
@@ -674,7 +704,7 @@ async fn published_privacy_port_reads_selected_separate_owner_and_revocation() {
     .unwrap();
     let revoked = ProfileSummaryReader::find_profile_summaries(
         &reader,
-        tenant,
+        support::scope(tenant),
         &ids,
         Some("en"),
         Some("en"),

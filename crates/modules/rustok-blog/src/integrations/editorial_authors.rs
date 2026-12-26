@@ -11,7 +11,7 @@ use uuid::Uuid;
 /// authors of the already-admitted cards and don't personalize the result.
 pub async fn read_public_editorial_authors(
     reader: Option<&dyn ProfileSummaryReader>,
-    tenant_id: Uuid,
+    scope: rustok_api::StorageScope,
     author_ids: impl IntoIterator<Item = Uuid>,
     locale: &str,
     fallback_locale: &str,
@@ -30,7 +30,7 @@ pub async fn read_public_editorial_authors(
 
     match reader
         .find_profile_summaries(
-            tenant_id,
+            scope,
             &ids,
             Some(locale),
             Some(fallback_locale),
@@ -50,7 +50,7 @@ pub async fn read_public_editorial_authors(
         }
         Err(error) => {
             tracing::warn!(
-                tenant_id = %tenant_id,
+                storage = ?scope,
                 error_code = error.code(),
                 "Blog editorial authors unavailable; returning cards without bylines"
             );
@@ -84,7 +84,7 @@ mod tests {
     impl ProfileSummaryReader for Reader {
         async fn find_profile_summaries(
             &self,
-            tenant_id: Uuid,
+            scope: rustok_api::StorageScope,
             user_ids: &[Uuid],
             requested_locale: Option<&str>,
             tenant_default_locale: Option<&str>,
@@ -94,7 +94,7 @@ mod tests {
             let private = Uuid::from_u128(2);
             let misbound = Uuid::from_u128(3);
             let unrelated = Uuid::from_u128(4);
-            assert_eq!(tenant_id, Uuid::from_u128(10));
+            assert!(scope.matches(Uuid::from_u128(10)));
             assert_eq!(user_ids, &[public, private, misbound]);
             assert_eq!(requested_locale, Some("ru"));
             assert_eq!(tenant_default_locale, Some("en"));
@@ -128,7 +128,7 @@ mod tests {
         let tenant_id = Uuid::from_u128(10);
         let profiles = read_public_editorial_authors(
             Some(&Reader { fail: false }),
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             ids,
             "ru",
             "en",
@@ -139,14 +139,26 @@ mod tests {
             [Uuid::from_u128(1)]
         );
         assert!(
-            read_public_editorial_authors(Some(&Reader { fail: true }), tenant_id, ids, "ru", "en")
-                .await
-                .is_empty()
+            read_public_editorial_authors(
+                Some(&Reader { fail: true }),
+                rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+                ids,
+                "ru",
+                "en"
+            )
+            .await
+            .is_empty()
         );
         assert!(
-            read_public_editorial_authors(None, tenant_id, ids, "ru", "en")
-                .await
-                .is_empty()
+            read_public_editorial_authors(
+                None,
+                rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+                ids,
+                "ru",
+                "en"
+            )
+            .await
+            .is_empty()
         );
     }
 }

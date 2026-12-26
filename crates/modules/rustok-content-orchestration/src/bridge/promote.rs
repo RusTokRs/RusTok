@@ -47,7 +47,9 @@ pub(crate) async fn promote_topic_to_post(
         return Err(ContentError::validation("actor_id must not be nil"));
     }
     let requested_locale = normalize_locale(&input.locale)?;
-    rustok_blog::ports::lock_tag_attachments_writer_in_tx(txn, tenant_id)
+    let storage = rustok_api::StorageScope::try_from(tenant_id)
+        .map_err(|_| ContentError::validation("Invalid Blog storage binding"))?;
+    rustok_blog::ports::lock_tag_attachments_writer_in_tx(txn, storage)
         .await
         .map_err(crate::errors::blog_error_to_content_error)?;
     let topic = find_topic_in_tx(txn, tenant_id, input.topic_id).await?;
@@ -62,7 +64,7 @@ pub(crate) async fn promote_topic_to_post(
         .ok_or_else(|| ContentError::validation("Topic author is required for conversion"))?;
 
     if let Some(category_id) = input.blog_category_id {
-        ensure_blog_category_exists_in_tx(txn, tenant_id, category_id)
+        ensure_blog_category_exists_in_tx(txn, storage, category_id)
             .await
             .map_err(crate::errors::blog_error_to_content_error)?;
     }
@@ -77,7 +79,7 @@ pub(crate) async fn promote_topic_to_post(
             "Topic translation must resolve to a non-empty slug",
         ));
     }
-    ensure_blog_slug_unique_in_tx(txn, tenant_id, &slug)
+    ensure_blog_slug_unique_in_tx(txn, storage, &slug)
         .await
         .map_err(crate::errors::blog_error_to_content_error)?;
 
@@ -126,7 +128,7 @@ pub(crate) async fn promote_topic_to_post(
         txn,
         CreatePromotedPostInput {
             post_id,
-            tenant_id,
+            storage,
             author_id,
             actor_id,
             category_id: input.blog_category_id,
@@ -168,7 +170,7 @@ pub(crate) async fn promote_topic_to_post(
     sync_promoted_post_tags_in_tx(
         taxonomy,
         txn,
-        tenant_id,
+        storage,
         post_id,
         &tags,
         &resolved.effective_locale,
@@ -203,7 +205,7 @@ pub(crate) async fn promote_topic_to_post(
         .map_err(crate::errors::forum_error_to_content_error)?;
     routes
         .blog
-        .release_slug_route_in_tx(txn, tenant_id, actor_id, &slug)
+        .release_slug_route_in_tx(txn, storage, actor_id, &slug)
         .await
         .map_err(crate::errors::blog_error_to_content_error)?;
     let blog_canonical = rustok_blog::canonical_post_route(&slug);

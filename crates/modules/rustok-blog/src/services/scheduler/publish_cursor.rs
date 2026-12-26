@@ -18,7 +18,7 @@ const IDLE_PRUNE_BATCH: u64 = 200;
 
 pub(super) fn due_posts(now: DateTime<FixedOffset>) -> Select<blog_post::Entity> {
     blog_post::Entity::find()
-        .filter(blog_post::Column::TenantId.is_not_null())
+        .filter(rustok_api::bound_table::partition_key::<blog_post::Entity>().is_not_null())
         .filter(blog_post::Column::Status.eq(status_to_storage(BlogPostStatus::Draft)))
         .filter(blog_post::Column::ScheduledAt.is_not_null())
         .filter(blog_post::Column::ScheduledAt.lte(now))
@@ -138,7 +138,7 @@ impl PublishCursorStore {
         let no_due_work = || {
             let due_tenants = due_posts(now)
                 .select_only()
-                .column(blog_post::Column::TenantId)
+                .expr(rustok_api::bound_table::partition_key::<blog_post::Entity>())
                 .into_query();
             Expr::col((cursor::Entity, cursor::Column::ScopeId)).not_in_subquery(due_tenants)
         };

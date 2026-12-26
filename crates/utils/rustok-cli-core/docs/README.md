@@ -44,3 +44,8 @@ Related guide: [Backend Module Architecture](../../../../docs/backend/module-bac
 - [Implementation plan](./implementation-plan.md)
 - [Crate README](../README.md)
 - [CRATE_API](../CRATE_API.md)
+
+
+`CommandWorkspace::report` attaches the resolved workspace ID, slug and
+default language to an object using the existing flat JSON field names.
+The host values take precedence. Non-object payloads fail explicitly.

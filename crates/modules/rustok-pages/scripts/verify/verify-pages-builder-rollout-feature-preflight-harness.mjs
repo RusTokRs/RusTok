@@ -16,6 +16,7 @@ const files = {
   pageBuilderCargo: "crates/modules/rustok-page-builder/Cargo.toml",
   rollout: "crates/modules/rustok-page-builder/src/rollout.rs",
   service: "crates/modules/rustok-page-builder/src/service.rs",
+  portService: "crates/modules/rustok-page-builder/ports/src/service.rs",
 };
 const failures = [];
 const abs = (value) => path.join(repoRoot, value);
@@ -52,6 +53,7 @@ const pagesCargo = read(files.pagesCargo);
 const pageBuilderCargo = read(files.pageBuilderCargo);
 const rollout = read(files.rollout);
 const service = read(files.service);
+const portService = read(files.portService);
 
 if (
   contract.schema_version !== 1 ||
@@ -200,6 +202,8 @@ for (const marker of [
 for (const marker of [
   "Self::CapabilityDisabled(_) => PageBuilderErrorKind::FeatureDisabled",
   "Self::CapabilityDisabled(_) => Some(PAGE_BUILDER_FEATURE_DISABLED_ERROR_CODE)",
+]) need(portService, marker, "canonical Page Builder feature-disabled error contract");
+for (const marker of [
   "self.admit(context, BuilderCapabilityKind::Publish)",
   "ensure_capability(&self.flags, capability)?;",
 ]) need(service, marker, "canonical Page Builder feature-disabled service contract");

@@ -87,6 +87,7 @@ pub(super) fn select_remote(command: &mut Command) -> Result<()> {
             "SCAFFOLD_MATRIX_FBA_PROJECTION_API_GRPC_TOKEN",
             format!("fixture-record-{}", uuid::Uuid::new_v4().simple()),
         )
+        .env_remove("SCAFFOLD_MATRIX_FBA_PROJECTION_API_INDEX_CA_CERT_PATH")
         .env("RUSTOK_SELECTED_FBA_LOOPBACK", address.to_string());
     Ok(())
 }
