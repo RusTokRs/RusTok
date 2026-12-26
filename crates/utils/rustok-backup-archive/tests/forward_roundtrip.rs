@@ -1305,11 +1305,11 @@ async fn older_archive_forward_migrates_on_newer_composition() {
         assert_eq!(receipt.facts.archive_sha256, sha);
         assert_eq!(
             receipt.facts.archive_bytes,
-            i64::try_from(bytes.len()).unwrap()
+            <i64 as TryFrom<usize>>::try_from(bytes.len()).unwrap()
         );
         assert_eq!(
             receipt.facts.database_bytes,
-            i64::try_from(captured.database.bytes).unwrap()
+            <i64 as TryFrom<u64>>::try_from(captured.database.bytes).unwrap()
         );
         assert_eq!(
             receipt.facts.composition_sha256,
