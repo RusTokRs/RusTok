@@ -591,8 +591,16 @@ structurally rather than through a broad text allowlist.
      the currently admitted composition outside the replaceable database.
      Read-only preview distinguishes Standard scope changes from layout
      changes and refuses ambiguous/malformed bindings; canonical planner
-     refuses non-platform marker ownership. Targeted CI is pending; actual
-     isolated cross-scope execution and admission remain open. Verify empty
+     refuses non-platform marker ownership. [Run 51975747318](https://github.com/RusTokRs/RusTok/actions/runs/51975747318)
+     on `e8ef75ba` passed thirteen exact unit invocations, both physical
+     fixtures, scoped formatting and the stock composition-base CLI check.
+     Actual isolated cross-scope execution and admission remain open.
+     The default full reviewed path now requires all source modules,
+     binds exact archive/target/mode before database creation, and prepares
+     the same isolated migration request without exclusions; private
+     receipt state cannot substitute a different database or mode.
+     Complete reviewed import onto an interleaved synthetic target superset
+     and exact replay are pending CI. Verify empty
      and retained-data cases, preserve owner rows/objects/history and expose
      partial outcome; Core, active dependency, integrity and security failures
      still block serving.

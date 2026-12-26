@@ -453,8 +453,11 @@ refused. No production partial serving is mounted.
 
 The target executable exposes the explicit offline command
 `rustok-migrate restore-phase --schema standard|iggy --isolated-target --acknowledge SHA request.json`.
-The request is prepared from a verified archive and private partial import
-receipt by the backup CLI. The adapter requires its exact digest
+The request is prepared from a verified archive and private full or partial
+reviewed import receipt by the backup CLI. Both modes share the same request
+and runner; the full mode requires every captured owner and no exclusions.
+The request carries the general `import_acknowledgement_sha256` field;
+reprepare transient requests generated before this change. The adapter requires its exact digest
 acknowledgement and compares the SHA-256 of the actual linked inventory's
 canonical export bytes before connecting. It selects the explicit compiled
 schema instead of guessing from sparse history; full and phase `up`
@@ -485,8 +488,12 @@ Standard scope change, or unsupported layout change. Ambiguous, malformed
 or foreign-owner reserved markers fail closed. An unmarked declaration
 alone proves no layout. The separate admission design is recorded in the
 [restored journal ADR](../../../DECISIONS/2026-12-26-restored-journal-migration-phase.md#standard-composition-change-and-layout-admission).
-Targeted diagnostics and refusal evidence are pending CI; no ordinary
-host, installer or update behavior changes in this slice.
+[Run 51975747318](https://github.com/RusTokRs/RusTok/actions/runs/51975747318)
+on `e8ef75ba` passed thirteen exact unit invocations, both physical
+fixtures, formatting and stock composition-base CLI build; ambiguous
+and foreign-owner markers were refused. No ordinary host, installer or
+update behavior changes. The reviewed full import CLI handoff and interleaved
+superset fixture are pending CI.
 
 ### Verification evidence
 

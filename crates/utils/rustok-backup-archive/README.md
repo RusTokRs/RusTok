@@ -469,20 +469,50 @@ excluded-owner history. The separate typed restored-history phase and explicit C
 verified in isolated fixtures; stock cross-scope admission remains open. No force option bypasses current owner-aware
 admission or inactive owner access and serving gates.
 
+## Reviewed full database restore (default)
+
+For a complete recovery, use the exact same reviewed import mechanism as
+partial mode, but require **all** source modules in the target declaration.
+A target superset is allowed; no exclusions are inferred or permitted.
+`restore-db` without a target remains the lower-level isolated inspection
+primitive, not a reviewed installation restore.
+
+```sh
+cargo run -p rustok-backup-archive -- preview-full-restore ./platform-backup.tar ./target/modules.toml
+PGHOST=<isolated-postgres-host> PGDATABASE=postgres PGUSER=<restore-owner> \
+  cargo run -p rustok-backup-archive -- restore-db-full --isolated-target --trusted-archive \
+  --acknowledge <preview-acknowledgement-sha256> ./platform-backup.tar \
+  ./private-restore-parent ./target/modules.toml
+```
+
+The receipt outcome is `isolated_full_database_import` with no excluded
+owners. It binds to the exact archive, target declaration and mode and is
+stored with `full-restore-plan.json` and `full-import-receipt.json` in
+the same private staging directory as the verified payload. The receipt's
+database name must match the one derived from that directory; it is not
+a destination-selection input. Both modes import the complete dump,
+check the original journal, and keep migration and serving authorization
+false. Recheck current target and archive before preparing a migration
+request; a partial receipt cannot substitute for a complete receipt.
+The new full reviewed path and interleaved superset fixture are pending CI.
+
 ## Prepare and run an isolated restored migration phase
 
-After acknowledged partial database import, prepare a read-only handoff using
+After acknowledged full or partial database import, prepare a read-only handoff using
 its private staging directory and the proposed target's exact canonical
 `export-migration-plan` file and registry/source reports:
 
 ```sh
-cargo run -p rustok-backup-archive -- prepare-partial-migrations \
+# Use prepare-partial-migrations instead for an explicitly partial receipt.
+cargo run -p rustok-backup-archive -- prepare-full-migrations \
   ./platform-backup.tar ./private-restore-parent/rustok-restore-EXAMPLE \
   ./target/modules.toml ./target/migration-plan.json ./target > restored-phase.json
 ```
 
-The output request binds the exact archive, target declaration, isolated
-database and prior partial acknowledgement, captured rows/contributors,
+The output request includes `import_acknowledgement_sha256` for either mode;
+reprepare transient pre-release requests using the earlier partial-only field.
+It binds the exact archive, target declaration, isolated
+database and prior reviewed import acknowledgement, captured rows/contributors,
 excluded modules, and exact exported target inventory hash. The archived
 and target registry/source evidence must be present and consistent; active
 applied migration contributors and declared local source digests must match.
@@ -532,7 +562,11 @@ even if the source and target names match. The classifier does not
 authorize execution or serving; the separate
 [admission contract](../../../DECISIONS/2026-12-26-restored-journal-migration-phase.md#standard-composition-change-and-layout-admission)
 keeps original binding provenance and the currently admitted scope distinct.
-Targeted diagnostic evidence is pending CI.
+[Run 51975747318](https://github.com/RusTokRs/RusTok/actions/runs/51975747318)
+on `e8ef75ba` passed thirteen exact unit invocations, both physical
+fixtures, scoped formatting and stock composition-base CLI compilation.
+The canonical planner refused ambiguous and foreign-owner markers;
+[redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51975747318/artifacts/17922234112).
 
 ## Stage an archive for restore without touching the installation
 

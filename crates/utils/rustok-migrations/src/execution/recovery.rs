@@ -67,7 +67,7 @@ fn deserialize_owner<'de, D: serde::Deserializer<'de>>(
 pub struct RestoredPhaseRequest {
     pub archive_sha256: String,
     pub target_manifest_sha256: String,
-    pub partial_import_acknowledgement_sha256: String,
+    pub import_acknowledgement_sha256: String,
     /// SHA-256 of the exact canonical export-migration-plan JSON, including
     /// its trailing newline. The target CLI re-exports its own inventory.
     pub target_inventory_sha256: String,
@@ -96,7 +96,7 @@ impl RestoredPhasePreview {
         if ![
             &request.archive_sha256,
             &request.target_manifest_sha256,
-            &request.partial_import_acknowledgement_sha256,
+            &request.import_acknowledgement_sha256,
             &request.target_inventory_sha256,
         ]
         .iter()

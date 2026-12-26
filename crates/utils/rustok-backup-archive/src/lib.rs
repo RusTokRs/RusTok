@@ -5,10 +5,10 @@ mod composition;
 mod identity;
 mod journal;
 mod pack;
-mod partial;
 mod restore_db;
 mod restore_storage;
 mod restored_request;
+mod reviewed_import;
 
 pub use capture::capture_quiesced;
 pub use composition::{
@@ -24,14 +24,16 @@ pub use journal::{
     preview_migration_names,
 };
 pub use pack::pack;
-pub use partial::{
-    ExcludedOptionalModule, PartialRestorePlan, PartialRestorePreview, preview_partial_restore,
-};
 pub use restore_db::{
-    DatabaseRestore, PartialDatabaseRestore, restore_database, restore_database_partial,
+    DatabaseRestore, ReviewedDatabaseRestore, restore_database, restore_database_full,
+    restore_database_partial,
 };
 pub use restore_storage::restore_local_storage;
-pub use restored_request::prepare_partial_migration_request;
+pub use restored_request::{prepare_full_migration_request, prepare_partial_migration_request};
+pub use reviewed_import::{
+    ExcludedOptionalModule, ReviewedRestorePlan, ReviewedRestorePreview, preview_full_restore,
+    preview_partial_restore,
+};
 
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};

@@ -1,6 +1,6 @@
 use crate::{
-    CompositionPassport, Manifest, PartialRestorePreview,
-    partial::{ArchiveDigestReader, plan_partial},
+    CompositionPassport, Manifest, ReviewedRestorePreview,
+    reviewed_import::{ArchiveDigestReader, ImportMode, plan_import},
     stage_verified,
 };
 use anyhow::{Context, Result, ensure};
@@ -26,7 +26,7 @@ pub fn restore_database(reader: impl Read, private_parent: &Path) -> Result<Data
 
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct PartialDatabaseRestore {
+pub struct ReviewedDatabaseRestore {
     pub database: String,
     pub staging: PathBuf,
     pub outcome: String,
@@ -38,31 +38,64 @@ pub struct PartialDatabaseRestore {
     pub serving_authorized: bool,
 }
 
-/// Verify/stage and rederive the exact acknowledgement *before* contacting
-/// PostgreSQL, then import all data through the same isolated DB primitive.
+/// Verify/stage and rederive the exact acknowledgement before PostgreSQL.
+pub fn restore_database_full(
+    reader: impl Read,
+    private_parent: &Path,
+    target: &CompositionPassport,
+    acknowledgement: &str,
+) -> Result<ReviewedDatabaseRestore> {
+    restore_database_reviewed(
+        reader,
+        private_parent,
+        target,
+        ImportMode::Full,
+        &[],
+        acknowledgement,
+    )
+}
+
 pub fn restore_database_partial(
     reader: impl Read,
     private_parent: &Path,
     target: &CompositionPassport,
     excluded: &[String],
     acknowledgement: &str,
-) -> Result<PartialDatabaseRestore> {
+) -> Result<ReviewedDatabaseRestore> {
+    restore_database_reviewed(
+        reader,
+        private_parent,
+        target,
+        ImportMode::Partial,
+        excluded,
+        acknowledgement,
+    )
+}
+
+fn restore_database_reviewed(
+    reader: impl Read,
+    private_parent: &Path,
+    target: &CompositionPassport,
+    mode: ImportMode,
+    excluded: &[String],
+    acknowledgement: &str,
+) -> Result<ReviewedDatabaseRestore> {
     let mut reader = ArchiveDigestReader::new(reader);
     let (staged, manifest) = stage_verified(&mut reader, private_parent)?;
-    let preview = plan_partial(&manifest, reader.finish(), target, excluded)?;
+    let preview = plan_import(&manifest, reader.finish(), target, mode, excluded)?;
     ensure!(
         preview.acknowledgement_sha256 == acknowledgement,
-        "partial restore acknowledgement does not match verified archive, target and named exclusions"
+        "restore acknowledgement does not match verified archive, target and import policy"
     );
-    let (_, receipt) = import_staged(staged, manifest, Some(preview))?;
-    receipt.context("partial import did not record an isolated receipt")
+    let (_, receipt) = import_staged(staged, manifest, Some((mode, preview)))?;
+    receipt.context("reviewed import did not record an isolated receipt")
 }
 
 fn import_staged(
     staged: tempfile::TempDir,
     manifest: Manifest,
-    partial: Option<PartialRestorePreview>,
-) -> Result<(DatabaseRestore, Option<PartialDatabaseRestore>)> {
+    review: Option<(ImportMode, ReviewedRestorePreview)>,
+) -> Result<(DatabaseRestore, Option<ReviewedDatabaseRestore>)> {
     let host = std::env::var("PGHOST")
         .context("set PGHOST explicitly to the isolated PostgreSQL instance")?;
     ensure!(
@@ -76,14 +109,7 @@ fn import_staged(
         "PGDATABASE must be a plain maintenance database name"
     );
 
-    let database = staged
-        .path()
-        .file_name()
-        .and_then(|name| name.to_str())
-        .and_then(|name| name.strip_prefix("rustok-restore-"))
-        .map(|suffix| format!("rustok_restore_{}", suffix.to_ascii_lowercase()))
-        .filter(|name| plain_identifier(name))
-        .context("generate restore database name")?;
+    let database = staged_database_name(staged.path())?;
 
     let status = psql(&host, &maintenance)
         .args(["-At", "--command=SELECT current_setting('server_version_num'), (SELECT rolsuper FROM pg_roles WHERE rolname = session_user)"])
@@ -146,11 +172,11 @@ fn import_staged(
         restored_journal == manifest.migration_journal,
         "migration journal mismatch in isolated database {database}; inspect or remove it manually"
     );
-    let receipt = if let Some(preview) = partial {
-        let receipt = PartialDatabaseRestore {
+    let receipt = if let Some((mode, preview)) = review {
+        let receipt = ReviewedDatabaseRestore {
             database: database.clone(),
             staging: staged.path().to_owned(),
-            outcome: "isolated_partial_database_import".to_owned(),
+            outcome: mode.outcome().to_owned(),
             acknowledgement_sha256: preview.acknowledgement_sha256.clone(),
             excluded_modules: preview
                 .plan
@@ -164,18 +190,16 @@ fn import_staged(
             serving_authorized: false,
         };
         let save = || -> Result<()> {
-            let file =
-                crate::create_private_file(&staged.path().join("partial-restore-plan.json"))?;
+            let file = crate::create_private_file(&staged.path().join(mode.plan_file()))?;
             serde_json::to_writer_pretty(&file, &preview)?;
             file.sync_all()?;
-            let file =
-                crate::create_private_file(&staged.path().join("partial-import-receipt.json"))?;
+            let file = crate::create_private_file(&staged.path().join(mode.receipt_file()))?;
             serde_json::to_writer_pretty(&file, &receipt)?;
             file.sync_all()?;
             Ok(())
         };
         save().with_context(|| {
-            format!("record isolated partial import for {database}; inspect or remove it manually")
+            format!("record isolated reviewed import for {database}; inspect or remove it manually")
         })?;
         Some(receipt)
     } else {
@@ -186,6 +210,18 @@ fn import_staged(
         staging: staged.keep(),
     };
     Ok((result, receipt))
+}
+
+/// The exact staging basename and generated database identity travel together.
+pub(crate) fn staged_database_name(staged: &Path) -> Result<String> {
+    staged
+        .file_name()
+        .and_then(|name| name.to_str())
+        .and_then(|name| name.strip_prefix("rustok-restore-"))
+        .filter(|suffix| !suffix.is_empty())
+        .map(|suffix| format!("rustok_restore_{}", suffix.to_ascii_lowercase()))
+        .filter(|name| plain_identifier(name))
+        .context("generate restore database name")
 }
 
 fn postgres_tool(program: &str, host: &str) -> Command {

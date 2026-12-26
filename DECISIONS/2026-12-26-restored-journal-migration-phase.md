@@ -152,6 +152,20 @@ against that admitted active inventory plus preserved history, not a
 fabricated global prefix. The ordinary un-restored install/update path
 continues using its current strict marker and prefix checks.
 
+The default complete restore and explicit partial policy share one reviewed
+import and migration handoff: full mode refuses any missing source module,
+while partial requires the exact named exceptions. Both may select a
+compatible superset and preserve original history. Low-level inspection
+imports without target review are not eligible for this handoff.
+The existing signed fresh-bootstrap receipt carries a migration-plan digest
+and host composition identity; its owner verification is deliberately
+separate from the archive utility's digest acknowledgement. An opaque digest
+field or unverified JSON copy does not establish the actual linked plan,
+current target authorization or database identity. The Installer/Modules
+adapter must resolve and verify those facts before enabling cross-scope
+execution, without linking the host's policy or full runtime into the offline
+archive implementation.
+
 ## Alternatives considered
 
 Deleting excluded journal rows fabricates history. Applying arbitrarily

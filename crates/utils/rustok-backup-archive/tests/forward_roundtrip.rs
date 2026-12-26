@@ -713,6 +713,192 @@ async fn older_archive_forward_migrates_on_newer_composition() {
         .parse::<u32>()
         .unwrap()
     };
+    // The default complete recovery path has its own reviewed import bound
+    // to the exact target declaration. It can use the same sparse isolated
+    // runner for a target superset without invoking any partial exception.
+    assert!(
+        !invoke(
+            TARGET,
+            "forward_restore",
+            "postgres",
+            &[
+                "preview-full-restore",
+                path(&archive),
+                path(&partial_target)
+            ]
+        )
+        .status
+        .success()
+    );
+    let full_preview: Value = serde_json::from_str(&success(
+        invoke(
+            TARGET,
+            "forward_restore",
+            "postgres",
+            &["preview-full-restore", path(&archive), path(&gap_modules)],
+        ),
+        "complete recovery preview",
+    ))
+    .unwrap();
+    assert_eq!(
+        full_preview["plan"]["operation"],
+        "isolated_full_database_import"
+    );
+    assert_eq!(full_preview["plan"]["excluded_modules"], json!([]));
+    assert_eq!(full_preview["plan"]["serving_authorized"], false);
+    let full_ack = full_preview["acknowledgement_sha256"].as_str().unwrap();
+    let before_full = count();
+    let apply_full = |ack: &str, target: &Path| {
+        invoke(
+            TARGET,
+            "forward_restore",
+            "postgres",
+            &[
+                "restore-db-full",
+                "--isolated-target",
+                "--trusted-archive",
+                "--acknowledge",
+                ack,
+                path(&archive),
+                path(&parent),
+                path(target),
+            ],
+        )
+    };
+    assert!(!apply_full(&"0".repeat(64), &gap_modules).status.success());
+    assert!(!apply_full(full_ack, &partial_target).status.success());
+    assert_eq!(count(), before_full);
+    let full_receipt: Value = serde_json::from_str(&success(
+        apply_full(full_ack, &gap_modules),
+        "complete reviewed database import",
+    ))
+    .unwrap();
+    assert_eq!(count(), before_full + 1);
+    assert_eq!(full_receipt["outcome"], "isolated_full_database_import");
+    assert_eq!(full_receipt["excluded_modules"], json!([]));
+    assert_eq!(full_receipt["migration_authorized"], false);
+    assert_eq!(full_receipt["serving_authorized"], false);
+    let full_db = full_receipt["database"].as_str().unwrap();
+    let full_stage = PathBuf::from(full_receipt["staging"].as_str().unwrap());
+    assert_eq!(
+        serde_json::from_slice::<Value>(
+            &fs::read(full_stage.join("full-import-receipt.json")).unwrap()
+        )
+        .unwrap(),
+        full_receipt
+    );
+    assert_eq!(
+        serde_json::from_slice::<Value>(
+            &fs::read(full_stage.join("full-restore-plan.json")).unwrap()
+        )
+        .unwrap(),
+        full_preview
+    );
+    let prepare_full = |command: &str| {
+        invoke(
+            TARGET,
+            "forward_restore",
+            "postgres",
+            &[
+                command,
+                path(&archive),
+                path(&full_stage),
+                path(&gap_modules),
+                path(&gap_plan),
+                path(&interleaved),
+            ],
+        )
+    };
+    assert!(!prepare_full("prepare-partial-migrations").status.success());
+    let mut redirected = full_receipt.clone();
+    redirected["database"] = json!(&db);
+    let receipt_path = full_stage.join("full-import-receipt.json");
+    fs::write(&receipt_path, serde_json::to_vec(&redirected).unwrap()).unwrap();
+    assert!(!prepare_full("prepare-full-migrations").status.success());
+    fs::write(&receipt_path, serde_json::to_vec(&full_receipt).unwrap()).unwrap();
+    let full_request = RestoredPhasePreview::read(
+        success(
+            prepare_full("prepare-full-migrations"),
+            "complete migration request",
+        )
+        .as_bytes(),
+    )
+    .unwrap();
+    assert_eq!(full_request.request.phase.isolated_database, full_db);
+    assert!(full_request.request.phase.excluded_modules.is_empty());
+    assert_eq!(full_request.request.phase.steps, [EARLY_EXTRA, BACKFILL]);
+    assert_eq!(full_request.request.import_acknowledgement_sha256, full_ack);
+    let full_url = url(TARGET, "forward_restore", full_db);
+    let mut full_runner = StepRunner::connect_acknowledged_restored_phase(
+        &full_url,
+        inventory(true, false, true),
+        full_request.clone(),
+        &full_request.acknowledgement_sha256,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        full_runner.apply_next().await.unwrap().as_deref(),
+        Some(EARLY_EXTRA)
+    );
+    assert_eq!(
+        full_runner.apply_next().await.unwrap().as_deref(),
+        Some(BACKFILL)
+    );
+    assert!(full_runner.apply_next().await.unwrap().is_none());
+    full_runner.close().await.unwrap();
+    let mut full_replay = StepRunner::connect_acknowledged_restored_phase(
+        &full_url,
+        inventory(true, false, true),
+        full_request.clone(),
+        &full_request.acknowledgement_sha256,
+    )
+    .await
+    .unwrap();
+    assert!(full_replay.apply_next().await.unwrap().is_none());
+    full_replay.close().await.unwrap();
+    let full_history: rustok_backup_archive::MigrationJournal = serde_json::from_str(&success(
+        invoke(
+            TARGET,
+            "forward_restore",
+            full_db,
+            &["observe-migration-journal"],
+        ),
+        "complete restored journal",
+    ))
+    .unwrap();
+    assert_eq!(full_history.entries.len(), 4);
+    for row in &captured.migration_journal.entries {
+        assert!(full_history.entries.contains(row));
+    }
+    assert_eq!(
+        sql(
+            TARGET,
+            "forward_restore",
+            full_db,
+            "SELECT note FROM business_notes"
+        ),
+        "retain custom owner"
+    );
+    assert_eq!(
+        sql(
+            TARGET,
+            "forward_restore",
+            full_db,
+            "SELECT normalized_label FROM recovery_records"
+        ),
+        "historical"
+    );
+    assert_eq!(
+        sql(
+            TARGET,
+            "forward_restore",
+            full_db,
+            "SELECT count(*) FROM extra_preferences"
+        ),
+        "1"
+    );
+
     let initial_count = count();
     let preview = |archive: &Path| {
         let output = success(
@@ -1355,7 +1541,7 @@ async fn older_archive_forward_migrates_on_newer_composition() {
         "partial_receipt_and_objects_preserved":true,"partial_serving_not_authorized":true,"partial_public_connect_refused":true,
         "restored_phase_active_steps":2,"restored_phase_retained_excluded_history":1,"restored_phase_terminal_journal":4,
         "restored_phase_ordinary_runner_refused":true,"restored_phase_wrong_owner_target_steps_timestamp_refused":true,
-        "restored_phase_replay_noop":true,"restored_phase_original_data_and_timestamps_preserved":true,"restored_phase_failure_resume_exact":true,"restored_phase_unmet_prerequisite_refused":true,"restored_request_bound_to_import_and_compiled_inventory":true,"restored_request_changed_ack_or_inventory_refused":true,"changed_installation_scope_refused":true,"ambiguous_and_foreign_binding_refused":true
+        "restored_phase_replay_noop":true,"restored_phase_original_data_and_timestamps_preserved":true,"restored_phase_failure_resume_exact":true,"restored_phase_unmet_prerequisite_refused":true,"restored_request_bound_to_import_and_compiled_inventory":true,"restored_request_changed_ack_or_inventory_refused":true,"changed_installation_scope_refused":true,"ambiguous_and_foreign_binding_refused":true,"full_reviewed_import_and_interleaved_migration":true,"full_missing_or_stale_refused_before_database":true,"full_wrong_mode_and_redirected_receipt_refused":true,"full_history_and_replay_preserved":true
         })
     );
 }
