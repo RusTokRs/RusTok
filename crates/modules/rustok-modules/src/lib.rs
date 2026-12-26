@@ -68,6 +68,10 @@ mod migration_preflight;
 pub mod migrations;
 mod native_candidate_admission;
 mod native_candidate_lease;
+mod native_candidate_publication;
+mod native_server_inventory;
+#[cfg(feature = "oci-distribution")]
+mod native_server_registry;
 pub use native_candidate_admission::{
     NativeCandidateBuildAdmission, NativeCandidateBuildAdmissionAuthorizer,
     NativeCandidateBuildAdmissionCommand, NativeCandidateBuildAdmissionError,
@@ -77,6 +81,22 @@ pub use native_candidate_admission::{
 pub use native_candidate_lease::{
     NativeCandidateLease, NativeCandidateLeaseAuthorizer, NativeCandidateLeaseError,
     NativeCandidateLeaseRequest, NativeCandidateLeaseService, NativeCandidateWork,
+};
+pub use native_candidate_publication::{
+    NativeServerPublicationAuthority, NativeServerPublicationAuthorizer,
+    NativeServerPublicationCommand, NativeServerPublicationError, NativeServerPublicationReceipt,
+    NativeServerPublicationService, NativeServerPublicationVerification,
+    NativeServerPublicationVerifier,
+};
+pub use native_server_inventory::{
+    NATIVE_IGGY_LAYER_MEDIA_TYPE, NATIVE_SERVER_CONFIG_MEDIA_TYPE, NATIVE_SERVER_LAYER_MEDIA_TYPE,
+    NativeServerBuildIdentity, NativeServerFile, NativeServerInventory, NativeServerInventoryError,
+    verify_native_server_inventory,
+};
+#[cfg(feature = "oci-distribution")]
+pub use native_server_registry::{
+    NativeServerSignatureDecision, NativeServerSignatureVerifier,
+    OciNativeServerPublicationVerifier,
 };
 #[cfg(feature = "oci-distribution")]
 mod oci;

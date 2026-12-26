@@ -1374,6 +1374,48 @@ qualification steps; registry metadata and admission receipts cannot stand
 in for those outcomes.
 
 
+### Verified native server publication handoff
+
+Use `--generated-native-server-publication-tests-only --postgres` for the
+native candidate's next qualification gate. The worker signs a canonical OCI
+inventory with the full candidate source/overlay, request/base/target hashes,
+worker/lease, reviewed Cargo lock, toolchain, publisher policy, target, Admin
+asset digest and ordered executable layer digests. The Modules publication
+owner verifies the digest-pinned manifest/config against an independently
+configured signature verifier and authorized deployment policy; recheck the
+current candidate and live lease at the write boundary, then record one
+immutable receipt. Use the actual generated source and real owner transactions
+with a local cryptographic fixture signature on a local executable. Do not
+label this fixture as a production KMS/Cosign artifact or a commissioned
+Core build. Repeat verification, wrong signed binding, invalid signature,
+layer mismatch, revoked authority, conflicting receipt, and rollback with
+existing evidence must refuse. Signed complete role-bundle admission, SBOM,
+provenance, actual Core tests, deployment readiness and serving activation
+remain separate gates.
+
+
+**Executed native server publication evidence, 2026-12-26.** On disposable
+PostgreSQL 18.7, the exact named
+`postgres_generated_native_server_publication_contract` **PASS 1/1**
+(109.71s). The external harness was generated from the merged main
+`228b1314` and reused for the single isolated case. Production receipt,
+inventory, migration and fixture bytes match the proposed code. The selected
+graph excluded full server/admin/storefront and unrelated product/blog/forum/
+accounting owners. Source CAS
+`sha256:213fcda39b9886d666b1415be42b6c3e178d5f0d3f6ca4644b5a5a250bc1199a`;
+fixture OCI manifest
+`sha256:e4ae274b4caa0b3805e041288c38e8f12f9e872b50e30b9f44bac161ba2ca625`;
+local signature hash
+`sha256:09f9492d58b9ab5a6b160a08eeed065616bda0684ca386f192bbcb7578c6ac57`.
+One immutable verified publication, repeat cryptographic verification,
+rejected signed wrong source/lease/toolchain/layer/signer, stale lease,
+authority revoked during verification, duplicate-conflict and direct mutation
+refused. Empty migration rollback/reapply passed; rollback with the receipt
+refused. Two queued candidates and the original serving composition remained
+unchanged. This is a local signature fixture, not production KMS/Cosign
+evidence or activation. No general tests or old-format compatibility path.
+
+
 ## Module authoring sequence
 
 1. In parallel with isolation, close applicable [registration and consumer

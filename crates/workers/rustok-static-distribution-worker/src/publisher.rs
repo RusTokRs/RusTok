@@ -12,7 +12,9 @@ use rustok_build_publication::{
 use rustok_distribution::GeneratedStaticDistributionManifest;
 use rustok_modules::{
     ModuleStaticDistributionBuildEvidence, ModuleStaticDistributionRole,
-    ModuleStaticDistributionRoleArtifact, OciArtifactPublicationTarget,
+    ModuleStaticDistributionRoleArtifact, NATIVE_IGGY_LAYER_MEDIA_TYPE,
+    NATIVE_SERVER_CONFIG_MEDIA_TYPE, NATIVE_SERVER_LAYER_MEDIA_TYPE, NativeServerBuildIdentity,
+    NativeServerFile, NativeServerInventory, OciArtifactPublicationTarget,
     OciBuildPublicationArtifact, OciBuildPublicationBlob, OciDistributionArtifactPublisher,
 };
 use serde::{Deserialize, Serialize};
@@ -357,19 +359,6 @@ pub struct SignedNativeServerArtifact {
     pub signature: rustok_modules::OciArtifactReference,
 }
 
-const NATIVE_SERVER_CONFIG: &str = "application/vnd.rustok.native-server.config.v1+json";
-const NATIVE_SERVER_LAYER: &str = "application/vnd.rustok.native-server.executable.v1";
-const NATIVE_IGGY_LAYER: &str = "application/vnd.rustok.native-server.iggy-executable.v1";
-
-#[derive(Serialize)]
-struct NativeServerFile {
-    name: &'static str,
-    media_type: &'static str,
-    digest: String,
-    bytes: u64,
-    mode: u32,
-}
-
 /// Build the exact signed file inventory from the checked candidate outputs.
 /// Fixed names and mode avoid turning deployment metadata into a writable path.
 fn prepare_native_server(
@@ -382,8 +371,7 @@ fn prepare_native_server(
         candidate
             .iggy_broker()
             .map(|broker| (broker.binary(), broker.digest())),
-        candidate.target(),
-        &candidate.binding().manifest_sha256,
+        candidate.inventory_identity(),
         max_bytes,
     )
 }
@@ -391,15 +379,14 @@ fn prepare_native_server(
 fn prepare_native_server_files(
     server: (&Path, &str),
     iggy: Option<(&Path, &str)>,
-    target: &str,
-    manifest_digest: &str,
+    identity: NativeServerBuildIdentity,
     max_bytes: u64,
 ) -> Result<(OciBuildPublicationBlob, Vec<OciBuildPublicationBlob>), StaticDistributionPublisherError>
 {
     let mut remaining = max_bytes;
     let mut files = Vec::with_capacity(2);
     let mut layers = Vec::with_capacity(2);
-    let mut add = |name, media_type, (path, expected): (&Path, &str)| {
+    let mut add = |name: &str, media_type: &str, (path, expected): (&Path, &str)| {
         let bytes = read_bounded_regular(path, remaining)?;
         let size = bytes.len() as u64;
         let blob = publication_blob(media_type, bytes);
@@ -410,8 +397,8 @@ fn prepare_native_server_files(
         }
         remaining -= size;
         files.push(NativeServerFile {
-            name,
-            media_type,
+            name: name.to_string(),
+            media_type: media_type.to_string(),
             digest: blob.digest.clone(),
             bytes: size,
             mode: 0o755,
@@ -419,18 +406,17 @@ fn prepare_native_server_files(
         layers.push(blob);
         Ok(())
     };
-    add("rustok-server", NATIVE_SERVER_LAYER, server)?;
+    add("rustok-server", NATIVE_SERVER_LAYER_MEDIA_TYPE, server)?;
     if let Some(broker) = iggy {
-        add("iggy-server", NATIVE_IGGY_LAYER, broker)?;
+        add("iggy-server", NATIVE_IGGY_LAYER_MEDIA_TYPE, broker)?;
     }
-    let config = serde_json::to_vec(&serde_json::json!({
-        "contract": "rustok.native-server.files.v1",
-        "target": target,
-        "candidate_manifest_digest": manifest_digest,
-        "files": files,
-    }))
-    .map_err(|error| StaticDistributionPublisherError::Io(error.to_string()))?;
-    Ok((publication_blob(NATIVE_SERVER_CONFIG, config), layers))
+    let config = NativeServerInventory::new(identity, files)
+        .and_then(|inventory| inventory.encode())
+        .map_err(|error| StaticDistributionPublisherError::InvalidInput(error.to_string()))?;
+    Ok((
+        publication_blob(NATIVE_SERVER_CONFIG_MEDIA_TYPE, config),
+        layers,
+    ))
 }
 
 /// Publish and sign the server and optional broker under one immutable OCI
@@ -1178,13 +1164,32 @@ printf '%s' '{}'
         fs::write(&server, b"server").unwrap();
         let server_digest = digest_bytes(b"server");
         let broker_digest = digest_bytes(b"broker");
-        let manifest_digest = "a".repeat(64);
+        let identity = NativeServerBuildIdentity {
+            binding: rustok_build::NativeCandidateOverlayBinding {
+                build_id: uuid::Uuid::new_v4(),
+                candidate: rustok_build::BuildCandidateBinding {
+                    base_revision: 1,
+                    base_manifest_hash: "a".repeat(64),
+                    target_manifest_hash: "b".repeat(64),
+                },
+                request_hash: "c".repeat(64),
+                platform_source_digest: digest_bytes(b"source"),
+                manifest_sha256: "d".repeat(64),
+            },
+            overlay_digest: digest_bytes(b"overlay"),
+            lease_id: uuid::Uuid::new_v4(),
+            worker_id: uuid::Uuid::new_v4(),
+            source_lock_digest: digest_bytes(b"lock"),
+            toolchain_digest: digest_bytes(b"toolchain"),
+            publisher_config_digest: digest_bytes(b"publisher"),
+            target: "x86_64-unknown-linux-gnu".into(),
+            admin_assets_digest: None,
+        };
         let prepare = |with_iggy: bool, bytes| {
             prepare_native_server_files(
                 (&server, server_digest.as_str()),
                 with_iggy.then_some((broker.as_path(), broker_digest.as_str())),
-                "x86_64-unknown-linux-gnu",
-                &manifest_digest,
+                identity.clone(),
                 bytes,
             )
         };
@@ -1201,6 +1206,15 @@ printf '%s' '{}'
         assert_eq!(config["files"][1]["name"], "iggy-server");
         assert_eq!(config["files"][1]["digest"], broker_digest);
         assert_eq!(config["files"][1]["mode"], 0o755);
+        assert_eq!(
+            config["identity"]["lease_id"],
+            identity.lease_id.to_string()
+        );
+        let mut another = identity.clone();
+        another.binding.platform_source_digest = digest_bytes(b"another source");
+        let (different, _) =
+            prepare_native_server_files((&server, &server_digest), None, another, 12).unwrap();
+        assert_ne!(core_config.digest, different.digest);
         assert!(prepare(true, 11).is_err());
         fs::write(&broker, b"forged").unwrap();
         assert!(prepare(true, 12).is_err());

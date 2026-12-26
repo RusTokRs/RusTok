@@ -1,0 +1,328 @@
+// Cryptographic qualification of owner publication receipt semantics. The
+// test executable is a local fixture payload, not a compiled production Core.
+// No OCI network, production Cosign/KMS credential or release activation.
+use async_trait::async_trait;
+use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
+use rustok_build_source::CasArchiveStore;
+use rustok_modules::{
+    ModuleControlPlane, NATIVE_SERVER_CONFIG_MEDIA_TYPE, NATIVE_SERVER_LAYER_MEDIA_TYPE,
+    NativeCandidateLeaseRequest, NativeCandidateWork, NativeServerBuildIdentity, NativeServerFile,
+    NativeServerInventory, NativeServerPublicationAuthority, NativeServerPublicationAuthorizer,
+    NativeServerPublicationCommand, NativeServerPublicationError,
+    NativeServerPublicationVerification, NativeServerPublicationVerifier, OciArtifactReference,
+};
+use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction};
+use serde_json::json;
+use sha2::{Digest, Sha256};
+use std::{
+    collections::HashMap,
+    fs,
+    path::Path,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    },
+};
+use uuid::Uuid;
+
+fn digest(bytes: &[u8]) -> String {
+    format!("sha256:{}", hex::encode(Sha256::digest(bytes)))
+}
+fn reference(digest: String) -> OciArtifactReference {
+    OciArtifactReference {
+        registry: "registry.fixture.invalid".into(),
+        repository: "scaffold/native".into(),
+        digest,
+    }
+}
+
+#[derive(Clone)]
+struct Authority {
+    value: NativeServerPublicationAuthority,
+    live: Arc<AtomicBool>,
+}
+#[async_trait]
+impl NativeServerPublicationAuthorizer for Authority {
+    async fn authorize_publication(
+        &self,
+        _: &DatabaseTransaction,
+        _: &NativeServerPublicationCommand,
+    ) -> Result<NativeServerPublicationAuthority, NativeServerPublicationError> {
+        if self.live.load(Ordering::SeqCst) {
+            Ok(self.value.clone())
+        } else {
+            Err(NativeServerPublicationError::Unauthorized)
+        }
+    }
+}
+
+struct SignedPackage {
+    artifact: OciArtifactReference,
+    signature_ref: OciArtifactReference,
+    signature: Signature,
+    manifest: Vec<u8>,
+    config: Vec<u8>,
+}
+
+fn package(
+    key: &SigningKey,
+    inventory: &NativeServerInventory,
+    corrupt_layer: bool,
+) -> SignedPackage {
+    let config = inventory.encode().unwrap();
+    let mut layers = inventory
+        .files
+        .iter()
+        .map(|file| {
+            json!({
+                "mediaType":file.media_type,"digest":file.digest,"size":file.bytes,
+            })
+        })
+        .collect::<Vec<_>>();
+    if corrupt_layer {
+        layers[0]["digest"] = json!(digest(b"different layer"));
+    }
+    let manifest = serde_json::to_vec(&json!({
+        "schemaVersion":2,"mediaType":"application/vnd.oci.image.manifest.v1+json",
+        "artifactType":NATIVE_SERVER_LAYER_MEDIA_TYPE,
+        "config":{"mediaType":NATIVE_SERVER_CONFIG_MEDIA_TYPE,"digest":digest(&config),"size":config.len()},
+        "layers":layers,
+    })).unwrap();
+    let artifact = reference(digest(&manifest));
+    // A real Ed25519 fixture signature on the exact immutable OCI reference.
+    let signature = key.sign(artifact.canonical().as_bytes());
+    let signature_ref = reference(digest(&signature.to_bytes()));
+    SignedPackage {
+        artifact,
+        signature_ref,
+        signature,
+        manifest,
+        config,
+    }
+}
+
+struct Verifier {
+    key: VerifyingKey,
+    packages: HashMap<String, SignedPackage>,
+    calls: Arc<AtomicUsize>,
+    revoke: Arc<AtomicBool>,
+    live: Arc<AtomicBool>,
+}
+#[async_trait]
+impl NativeServerPublicationVerifier for Verifier {
+    async fn verify(
+        &self,
+        command: &NativeServerPublicationCommand,
+        authority: &NativeServerPublicationAuthority,
+    ) -> Result<NativeServerPublicationVerification, NativeServerPublicationError> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        let package = self
+            .packages
+            .get(&command.artifact.digest)
+            .ok_or(NativeServerPublicationError::VerificationUnavailable)?;
+        let signature_verified = command.signature == package.signature_ref
+            && package.signature_ref.digest == digest(&package.signature.to_bytes())
+            && package.artifact.digest == digest(&package.manifest)
+            && self
+                .key
+                .verify_strict(package.artifact.canonical().as_bytes(), &package.signature)
+                .is_ok();
+        if self.revoke.swap(false, Ordering::SeqCst) {
+            self.live.store(false, Ordering::SeqCst);
+        }
+        Ok(NativeServerPublicationVerification {
+            artifact: package.artifact.clone(),
+            signature: package.signature_ref.clone(),
+            policy_revision: authority.policy_revision.clone(),
+            signer_identity: digest(self.key.as_bytes()),
+            signature_verified,
+            manifest_bytes: package.manifest.clone(),
+            config_bytes: package.config.clone(),
+        })
+    }
+}
+
+pub(super) async fn check(
+    db: &DatabaseConnection,
+    plane: &ModuleControlPlane,
+    work: &NativeCandidateWork,
+    cas: &Path,
+    restored: &Path,
+) {
+    let key = SigningKey::from_bytes(&[42; 32]);
+    let wrong_key = SigningKey::from_bytes(&[43; 32]);
+    let lease = work.lease();
+    let source = work.source();
+    let executable = fs::read(std::env::current_exe().unwrap()).unwrap();
+    assert!(executable.starts_with(b"\x7fELF"));
+    let identity = NativeServerBuildIdentity {
+        binding: source.admission().binding.clone(),
+        overlay_digest: source.admission().overlay_digest.clone(),
+        lease_id: lease.lease_id,
+        worker_id: lease.worker_id,
+        source_lock_digest: digest(&fs::read(restored.join("Cargo.lock")).unwrap()),
+        toolchain_digest: digest(b"fixture toolchain policy"),
+        publisher_config_digest: digest(b"fixture publisher policy"),
+        target: "x86_64-unknown-linux-gnu".into(),
+        admin_assets_digest: None,
+    };
+    let files = vec![NativeServerFile {
+        name: "rustok-server".into(),
+        media_type: NATIVE_SERVER_LAYER_MEDIA_TYPE.into(),
+        digest: digest(&executable),
+        bytes: executable.len() as u64,
+        mode: 0o755,
+    }];
+    let inventory = NativeServerInventory::new(identity.clone(), files.clone()).unwrap();
+    let good = package(&key, &inventory, false);
+    let mut other = identity.clone();
+    other.binding.platform_source_digest = digest(b"unreviewed source");
+    let wrong_source = package(
+        &key,
+        &NativeServerInventory::new(other, files.clone()).unwrap(),
+        false,
+    );
+    let mut other = identity.clone();
+    other.lease_id = Uuid::new_v4();
+    let wrong_lease = package(
+        &key,
+        &NativeServerInventory::new(other, files.clone()).unwrap(),
+        false,
+    );
+    let mut other = identity.clone();
+    other.toolchain_digest = digest(b"wrong toolchain");
+    let wrong_toolchain = package(
+        &key,
+        &NativeServerInventory::new(other, files.clone()).unwrap(),
+        false,
+    );
+    let mut other = identity.clone();
+    other.publisher_config_digest = digest(b"wrong publisher");
+    let wrong_signer = package(
+        &wrong_key,
+        &NativeServerInventory::new(other, files).unwrap(),
+        false,
+    );
+    let wrong_layer = package(&key, &inventory, true);
+    let command = |p: &SignedPackage| NativeServerPublicationCommand {
+        publication_id: Uuid::new_v4(),
+        lease_request: NativeCandidateLeaseRequest {
+            build_id: lease.build_id,
+            request_id: lease.request_id,
+        },
+        lease_id: lease.lease_id,
+        artifact: p.artifact.clone(),
+        signature: p.signature_ref.clone(),
+        policy_revision: "fixture-reviewed-policy".into(),
+    };
+    let good_command = command(&good);
+    let commands = [
+        command(&wrong_source),
+        command(&wrong_lease),
+        command(&wrong_toolchain),
+        command(&wrong_signer),
+        command(&wrong_layer),
+    ];
+    let authority = Authority {
+        value: NativeServerPublicationAuthority {
+            worker_id: lease.worker_id,
+            policy_revision: good_command.policy_revision.clone(),
+            target: identity.target,
+            source_lock_digest: identity.source_lock_digest,
+            toolchain_digest: identity.toolchain_digest,
+            publisher_config_digest: identity.publisher_config_digest,
+            registry: good_command.artifact.registry.clone(),
+            repository: good_command.artifact.repository.clone(),
+            signer_identity: digest(key.verifying_key().as_bytes()),
+            include_iggy: false,
+        },
+        live: Arc::new(AtomicBool::new(true)),
+    };
+    let calls = Arc::new(AtomicUsize::new(0));
+    let revoke = Arc::new(AtomicBool::new(false));
+    let verifier = Verifier {
+        key: key.verifying_key(),
+        packages: [
+            good,
+            wrong_source,
+            wrong_lease,
+            wrong_toolchain,
+            wrong_signer,
+            wrong_layer,
+        ]
+        .into_iter()
+        .map(|p| (p.artifact.digest.clone(), p))
+        .collect(),
+        calls: calls.clone(),
+        revoke: revoke.clone(),
+        live: authority.live.clone(),
+    };
+    let service = plane.native_server_publication(
+        authority.clone(),
+        verifier,
+        CasArchiveStore::new(cas.to_path_buf()).unwrap(),
+    );
+    authority.live.store(false, Ordering::SeqCst);
+    assert!(matches!(
+        service.record_verified(good_command.clone()).await,
+        Err(NativeServerPublicationError::Unauthorized)
+    ));
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    authority.live.store(true, Ordering::SeqCst);
+    for command in commands {
+        assert!(matches!(
+            service.record_verified(command).await,
+            Err(NativeServerPublicationError::VerificationRejected)
+        ));
+    }
+    let mut stale = good_command.clone();
+    stale.lease_id = Uuid::new_v4();
+    assert!(service.record_verified(stale).await.is_err());
+    revoke.store(true, Ordering::SeqCst);
+    assert!(matches!(
+        service.record_verified(good_command.clone()).await,
+        Err(NativeServerPublicationError::Unauthorized)
+    ));
+    assert_eq!(
+        super::count(db, "module_native_server_publications").await,
+        0
+    );
+    authority.live.store(true, Ordering::SeqCst);
+    let receipt = service.record_verified(good_command.clone()).await.unwrap();
+    assert_eq!(receipt.inventory, inventory);
+    let before = calls.load(Ordering::SeqCst);
+    assert_eq!(
+        service.record_verified(good_command.clone()).await.unwrap(),
+        receipt
+    );
+    assert_eq!(calls.load(Ordering::SeqCst), before + 1);
+    let mut conflict = good_command.clone();
+    conflict.publication_id = Uuid::new_v4();
+    assert!(matches!(
+        service.record_verified(conflict).await,
+        Err(NativeServerPublicationError::Conflict)
+    ));
+    assert!(
+        db.execute_unprepared(
+            "UPDATE module_native_server_publications SET receipt_json=receipt_json"
+        )
+        .await
+        .is_err()
+    );
+    assert!(
+        db.execute_unprepared("DELETE FROM module_native_server_publications")
+            .await
+            .is_err()
+    );
+    assert!(
+        db.execute_unprepared("TRUNCATE module_native_server_publications")
+            .await
+            .is_err()
+    );
+    println!(
+        "NATIVE_CONTROL_EVIDENCE signed_fixture_manifest={} signature={} source={} reverified=true serving_activation=false",
+        good_command.artifact.digest,
+        good_command.signature.digest,
+        source.admission().binding.platform_source_digest
+    );
+}

@@ -2135,6 +2135,26 @@ obsolete queued and running remote attempts immediately and queues a successor
 only for the latest still-required stage in its canonical owner mode. Both the
 retirement and any successor are revisioned and audited together. Identical
 publication evidence replay does not mutate later stage state.
+Native candidate server publication is a distinct owner boundary after
+source intake and a worker claim. The canonical signed OCI inventory binds the
+candidate build/base/target/source/overlay, live worker lease, Cargo lock,
+toolchain, publisher configuration and target, optional Admin output and
+one or two fixed executable layers. The owner requires an independently
+selected policy and signature-verifier decision for the exact manifest and
+signature digests, verifies raw manifest/config inventory, and rechecks
+authority plus the live candidate/lease before storing an immutable receipt.
+Exact replay re-verifies; changed identity or policy, unauthorized worker,
+mismatched layer, stale lease and conflicting receipt fail closed. The
+`m20261226_000356_native_server_publications` migration gives the ledger
+transactional candidate/lease fences and immutable history. Empty rollback is
+supported; rollback with a receipt fails rather than discarding evidence.
+The strict OCI verifier adapter reads bounded raw metadata with the existing
+client-enforced registry policy and composes the independent exact-signature
+verifier; it never treats a registry response as a trust decision. This
+receipt does not confer release, installation, role readiness or serving
+activation authority. Production KMS/Cosign signature adapter wiring and
+deployment qualification remain separate.
+
 Publish-request identities retain the complete `rpr_` plus SHA-256
 command digest (68 characters). Migration
 `m20261226_000355_registry_request_id_width` expands the original seven

@@ -225,13 +225,21 @@ target, writes it alongside this attempt's server output without replacing
 any file, and reports its path and digest as a companion asset. Without this explicit input, a candidate does not emit a broker. No delivery-profile
 setting, broker data directory, or worker startup is changed.
 
-The native publication boundary now puts the server and optional broker in
-ordered OCI layers under one signed digest. Its config binds the reviewed
-candidate manifest, Linux target, fixed executable names, modes, lengths and
-digests. Publication rechecks each output's bytes and uses the publisher
+The native publication boundary puts the server and optional broker in
+ordered OCI layers under one signed digest. Its canonical config binds the exact
+candidate (build, serving base and target manifest hashes, request hash,
+platform source and overlay digests), native worker and lease, reviewed Cargo
+lock, toolchain and publisher policy digests, Linux target, optional embedded
+Admin asset digest, fixed executable names, modes, lengths and digests.
+The verified publication ledger accepts only this canonical contract. Publication rechecks each output's bytes and uses the publisher
 config digest already pinned to the build. Outbox-only publication has no
 broker layer. The native signer returns artifact and signature references,
-not release admission evidence or an installation receipt.
+not a complete release admission or installation receipt. The Modules owner
+now has a separate verified native-server publication receipt boundary.
+It requires a separately authorized worker, independent signature verifier
+and exact policy, rechecks the current candidate and lease at commit, and
+retains the exact signed inventory immutably. It does not manufacture
+SBOM, provenance, release-test evidence, or serving activation.
 
 The rollout controller must still verify this inventory and materialize the
 companion at the configured executable path. A successful native build or

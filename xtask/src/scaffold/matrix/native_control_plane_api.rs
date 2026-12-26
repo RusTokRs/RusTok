@@ -7,6 +7,7 @@ use anyhow::{Context, Result, ensure};
 use std::{fs, path::Path};
 use toml::{Table, Value};
 
+const PUBLICATION_CASE: &str = "postgres_generated_native_server_publication_contract";
 const CASE_PREFIX: &str = "postgres_generated_native_control_plane_";
 const CASES: &[&str] = &[
     "postgres_generated_native_control_plane_governance_contract",
@@ -15,15 +16,20 @@ const CASES: &[&str] = &[
 const SOURCE: &str = include_str!("native_control_plane_fixture.rs.in");
 const GOVERNANCE: &str = include_str!("native_control_plane_governance.rs.in");
 const CANDIDATE: &str = include_str!("native_control_plane_candidate.rs.in");
+const PUBLICATION: &str = include_str!("native_control_plane_publication.rs.in");
 
-fn test_args(manifest: &str) -> Vec<&str> {
+fn test_args(manifest: &str, publication: bool) -> Vec<&str> {
     vec![
         "--locked",
         "--manifest-path",
         manifest,
         "--test",
         "native_control_plane",
-        CASE_PREFIX,
+        if publication {
+            PUBLICATION_CASE
+        } else {
+            CASE_PREFIX
+        },
         "--",
         "--ignored",
         "--show-output",
@@ -31,8 +37,22 @@ fn test_args(manifest: &str) -> Vec<&str> {
     ]
 }
 
-pub(super) fn preview(offline: bool, postgres: bool) -> serde_json::Value {
+pub(super) fn preview(offline: bool, postgres: bool, publication: bool) -> serde_json::Value {
     let manifest = "<disposable>/native-control-plane/Cargo.toml";
+    if publication {
+        return serde_json::json!({
+            "profile": "generated-native-server-publication-tests-only",
+            "fixture": FIXTURE,
+            "requires_postgres": true,
+            "postgres_selected": postgres,
+            "external_services": [format!("explicit disposable PostgreSQL via {GENERATED_POSTGRES_URL}"), "private source CAS; local Ed25519 fixture key"],
+            "providers": ["production native admission, lease and verified server publication receipt", "actual digest-pinned OCI manifest/config inventory and local cryptographic signature"],
+            "negative": ["signed wrong code/lease/toolchain, wrong signer, mismatched layer, stale lease, revoked authority, receipt conflict and mutation"],
+            "boundary": "fixture signature over the OCI manifest digest; not production Cosign/KMS, compiled Core, full release or serving activation",
+            "graph": preview_cargo(offline, "tree", &port_api::external_graph(manifest)),
+            "positive": preview_cargo(offline, "test", &test_args(manifest, true)),
+        });
+    }
     serde_json::json!({
         "profile": "generated-native-control-plane-api-tests-only",
         "fixture": FIXTURE,
@@ -43,7 +63,7 @@ pub(super) fn preview(offline: bool, postgres: bool) -> serde_json::Value {
         "negative": ["wrong actor, mismatched attachment checksum, wrong version bundle, missing canonical publication evidence, unready candidate cannot publish or change serving composition", "unreviewed source, conflicting intake, unauthorized worker, competing lease"],
         "boundary": "native source/metadata and build-intake admission; no fake WASM/sidecar artifact, no signing, serving activation or external deployment",
         "graph": preview_cargo(offline, "tree", &port_api::external_graph(manifest)),
-        "positive": preview_cargo(offline, "test", &test_args(manifest)),
+        "positive": preview_cargo(offline, "test", &test_args(manifest, false)),
     })
 }
 
@@ -71,6 +91,7 @@ fn manifest(workspace: &Value) -> Result<String> {
         ("hex", &[][..]),
         ("tempfile", &[][..]),
         ("async-trait", &[][..]),
+        ("ed25519-dalek", &[][..]),
     ] {
         dependencies.insert(name.into(), shared::dependency(workspace, name, features)?);
     }
@@ -95,7 +116,11 @@ fn manifest(workspace: &Value) -> Result<String> {
 }
 
 impl Matrix {
-    pub(super) fn generated_native_control_plane_api_tests(&self, scratch: &Path) -> Result<()> {
+    pub(super) fn generated_native_control_plane_api_tests(
+        &self,
+        scratch: &Path,
+        publication: bool,
+    ) -> Result<()> {
         let base_manifest = fs::read(self.source.join("modules.toml"))?;
         self.generate_with_matching_previews(FIXTURE)?;
         let harness = scratch.join("native-control-plane");
@@ -105,6 +130,7 @@ impl Matrix {
         fs::write(harness.join("tests/native_control_plane.rs"), SOURCE)?;
         fs::write(harness.join("tests/support/governance.rs"), GOVERNANCE)?;
         fs::write(harness.join("tests/support/candidate.rs"), CANDIDATE)?;
+        fs::write(harness.join("tests/support/publication.rs"), PUBLICATION)?;
         fs::write(harness.join("base-modules.toml"), base_manifest)?;
         let workspace: Value =
             toml::from_str(&fs::read_to_string(self.source.join("Cargo.toml"))?)?;
@@ -157,7 +183,7 @@ impl Matrix {
         )?;
         let result = self
             .cargo_process("test")
-            .args(test_args(manifest))
+            .args(test_args(manifest, publication))
             .env(
                 "RUSTOK_SCAFFOLD_NATIVE_SOURCE",
                 fs::canonicalize(&self.source)?,
@@ -172,12 +198,20 @@ impl Matrix {
             String::from_utf8_lossy(&result.stdout),
             String::from_utf8_lossy(&result.stderr)
         );
+        let cases = if publication {
+            &[PUBLICATION_CASE][..]
+        } else {
+            CASES
+        };
         ensure!(
             result.status.success()
-                && CASES
+                && cases
                     .iter()
                     .all(|case| log.contains(&format!("test {case} ... ok")))
-                && log.contains("test result: ok. 2 passed; 0 failed"),
+                && log.contains(&format!(
+                    "test result: ok. {} passed; 0 failed",
+                    cases.len()
+                )),
             "Expected actual native control-plane case:\n{log}"
         );
         for line in log
@@ -186,7 +220,7 @@ impl Matrix {
         {
             println!("{line}");
         }
-        for case in CASES {
+        for case in cases {
             println!("Generated API contract {case}: 1 passed, 0 failed.");
         }
         Ok(())
@@ -207,11 +241,15 @@ mod tests {
                 .contains(&Value::String("composition-base".into()))
         );
         assert!(manifest["dependencies"].get("rustok-server").is_none());
-        let plan = preview(false, true);
+        let plan = preview(false, true, false);
         assert!(plan["positive"].to_string().contains(CASE_PREFIX));
         assert!(plan["boundary"].as_str().unwrap().contains("no fake"));
         syn::parse_file(SOURCE).unwrap();
         syn::parse_file(GOVERNANCE).unwrap();
         syn::parse_file(CANDIDATE).unwrap();
+        syn::parse_file(PUBLICATION).unwrap();
+        let signed = preview(false, true, true);
+        assert!(signed["positive"].to_string().contains(PUBLICATION_CASE));
+        assert!(!signed["positive"].to_string().contains(CASE_PREFIX));
     }
 }

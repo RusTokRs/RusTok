@@ -51,6 +51,8 @@ pub struct NativeCandidateServerArtifact {
     lock_digest: String,
     binding: NativeCandidateOverlayBinding,
     lease_id: uuid::Uuid,
+    worker_id: uuid::Uuid,
+    overlay_digest: String,
     toolchain_digest: String,
     publisher_config_digest: String,
     target: String,
@@ -77,6 +79,19 @@ impl NativeCandidateServerArtifact {
     }
     pub fn lease_id(&self) -> uuid::Uuid {
         self.lease_id
+    }
+    pub(crate) fn inventory_identity(&self) -> rustok_modules::NativeServerBuildIdentity {
+        rustok_modules::NativeServerBuildIdentity {
+            binding: self.binding.clone(),
+            overlay_digest: self.overlay_digest.clone(),
+            lease_id: self.lease_id,
+            worker_id: self.worker_id,
+            source_lock_digest: self.lock_digest.clone(),
+            toolchain_digest: self.toolchain_digest.clone(),
+            publisher_config_digest: self.publisher_config_digest.clone(),
+            target: self.target.clone(),
+            admin_assets_digest: self.admin_assets_digest.clone(),
+        }
     }
     pub fn toolchain_digest(&self) -> &str {
         &self.toolchain_digest
@@ -156,6 +171,8 @@ pub async fn compile_native_candidate_server(
         lock_digest: prepared.source_lock_digest.clone(),
         binding: prepared.binding.clone(),
         lease_id: work.lease().lease_id,
+        worker_id: work.lease().worker_id,
+        overlay_digest: source.admission().overlay_digest.clone(),
         toolchain_digest: config.toolchain_digest.clone(),
         publisher_config_digest: config.publisher_config_digest.clone(),
         target: config.build_target.clone(),
