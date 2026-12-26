@@ -84,8 +84,14 @@ of the installed owners, migration journal or effective tenant state.
 The ordinary restore target is a fresh admitted composition with all needed
 owners, possibly newer versions and extra modules. Verify the applied
 journal against the target's retained owner migration chains and execute
-the exact forward plan on an isolated copy. Missing modules require adding
-them; present disabled modules are enablement candidates. Initialize extra
+the exact forward plan on an isolated copy. Full restore requires missing
+modules to be added; present disabled modules are enablement candidates.
+The [explicit partial restore ADR](../../../DECISIONS/2026-12-26-explicit-partial-backup-restore.md)
+allows the operator to acknowledge named absent optional owners after
+preview. It preserves any retained owner data and history, reports affected
+capabilities and a partial result, and never bypasses Core, required
+cross-owner dependencies, archive integrity, security or serving gates.
+This exceptional operation remains target work, not a CLI capability today. Initialize extra
 owners through their normal migrations. Equal versions do not prove
 compatibility; newer versions should support old published migration history,
 but missing or divergent history, failed migration or unsupported downgrade
@@ -177,7 +183,9 @@ module declarations with the proposed target composition. It reports:
   source-default-disabled modules that may have retained data.
 - `target_default_disabled` and `enablement_candidates`: present modules
   disabled by the target defaults; candidates were enabled by source defaults.
-  A missing module requires a composition containing it. A present module
+  Full restore requires a composition containing each missing module; the
+  future explicit partial mode permits a named optional-owner exception.
+  A present module
   can be reviewed for enablement without rebuilding it.
 - `target_default_unknown`: no explicit target default list.
 - `additional_target_modules`, `declaration_changes`, and

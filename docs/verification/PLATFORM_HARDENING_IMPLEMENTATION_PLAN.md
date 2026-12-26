@@ -513,9 +513,14 @@ structurally rather than through a broad text allowlist.
      admitted target composition, not necessarily the original build. Compare
      actual owners and applied migrations with target owner migration chains;
      allow newer versions and added modules with a verified exact forward
-     plan. Reject missing owners, changed applied identities, unsupported
-     downgrade or failed migration before serving. Test a historical source
-     on a newer custom superset with clean initialization of added owners.
+     plan. Full restore rejects missing owners, changed applied identities,
+     unsupported downgrade or failed migration before serving. Test a
+     historical source on a newer custom superset with clean initialization
+     of added owners. Deliver [explicit partial restore](../../DECISIONS/2026-12-26-explicit-partial-backup-restore.md)
+     with a named operator-authorized missing optional owner set. Verify empty
+     and retained-data cases, preserve owner rows/objects/history and expose
+     partial outcome; Core, active dependency, integrity and security failures
+     still block serving.
      Retain target deployment settings (including Monolith-to-Headless
      restores) and verify database/object references. Preserve the incumbent,
      require separately authorized selection, verify post-point changes do not

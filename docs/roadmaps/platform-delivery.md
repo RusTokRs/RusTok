@@ -98,7 +98,10 @@ bind the data-only recovery point to actual module/data-owner identities,
 versions and applied migration history, not the source build. Verify
 coordinated capture and isolated restores of both current and earlier
 recovery points on admitted compositions, including forward restore onto a
-newer custom module superset with different build identity. Keep release
+newer custom module superset with different build identity. Verify the
+[explicit partial restore](../../DECISIONS/2026-12-26-explicit-partial-backup-restore.md)
+exception for named missing optional owners with and without retained data;
+require separate serving admission and preserve skipped owner data. Keep release
 rollback and independent artifact retention separate.
 Preserve the incumbent, require explicit cutover and reconcile later external
 effects. Follow the [Core Backup boundary](../../DECISIONS/2026-12-26-core-backup-and-offline-restore.md):
