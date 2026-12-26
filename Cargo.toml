@@ -407,6 +407,7 @@ rig-vertexai = "=0.46.0"
 
 # Internal crates
 rustok-core = { path = "crates/libs/rustok-core" }
+rustok-backup = { path = "crates/modules/rustok-backup" }
 rustok-modules = { path = "crates/modules/rustok-modules", default-features = false }
 rustok-events = { path = "crates/libs/rustok-events" }
 rustok-forms = { path = "crates/modules/rustok-forms" }

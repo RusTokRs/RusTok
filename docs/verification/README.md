@@ -211,8 +211,15 @@ verification. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/run
 The combined command now requires an independent current signed attestation
 binding the exact coverage bundle, execution/completion/schema evidence
 and separately configured verification key and policy revision. Targeted
-CI evidence is pending; issuer, revocation, full owner/tenant coverage,
-effects and serving admission remain open.
+CI evidence: [Run 52004750002](https://github.com/RusTokRs/RusTok/actions/runs/52004750002) on `4e5bb099` passed twenty
+targeted invocations, separate signature/key/policy/expiry/roster refusal
+and live schema recheck. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52004750002/artifacts/17934676794).
+The Backup owner's independent PostgreSQL operation journal now stores
+immutable Reviewed/Migrated/Verified checkpoints with exact retry and
+physical control database pin. The signed execution and combined verification
+CLI require this ledger before successful checkpoint completion. Third-cluster
+targeted evidence is pending; issuer, revocation, rollback protection,
+full tenant/owner coverage, effects and serving admission remain open.
 
 ## Main Documents
 

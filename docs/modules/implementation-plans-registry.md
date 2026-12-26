@@ -18,6 +18,7 @@ coordinates Tenant, Modules, Cache and xtask.
 
 | Module/Crate | Local plan | Status | Nearest priority |
 | --- | --- | --- | --- |
+| Backup (target Core) | [plan](../../crates/modules/rustok-backup/docs/implementation-plan.md) | `in_progress` | Verify independent operation ledger before complete control-plane admission and client registration. |
 | `rustok-settings` | [plan](../../crates/libs/rustok-settings/docs/implementation-plan.md) | `in_progress` | Prove adoption in a native owner after the ownership decision is accepted. |
 | `rustok-manifest` | [plan](../../crates/libs/rustok-manifest/docs/implementation-plan.md#profile-verification) | `in_progress` | Reconcile Marketplace membership and check server and client selection across shipped profiles. |
 | `xtask` | [plan](../../xtask/docs/implementation-plan.md) | `in_progress` | Resolve Accounting slug and UI inventory checks before extending isolated test profiles and generated registration checks. |

@@ -689,9 +689,18 @@ structurally rather than through a broad text allowlist.
      combined verifier: distinct trusted Ed25519 verification key,
      configured policy revision, bounded validity, exact signed execution,
      completion, schema and coverage packet digests. Targeted evidence is
-     pending. Production issuer, independently authenticated roster and
-     placement evidence, revocation, durable operation receipts, external
-     reconciliation and serving remain separate.
+     confirmed by [Run 52004750002](https://github.com/RusTokRs/RusTok/actions/runs/52004750002) on `4e5bb099`: twenty
+     targeted invocations, live recheck and independent signature, policy,
+     expiry and modified roster refusal.
+     Backup owner backend now hosts an append-only Reviewed/Migrated/Verified
+     recovery operation ledger on an explicitly initialized private
+     independent PostgreSQL cluster, with exact physical pin, immutable
+     binding, predecessor checks and exact retry. The signed changed-scope
+     CLI records review before DDL, completion and attested verification
+     before reporting success. Targeted third-cluster evidence is pending.
+     Production issuer and authenticated placement, complete roster,
+     revocation, control-store rollback protection, external reconciliation,
+     operation claims, full Core registration and serving remain separate.
      Modules' owner-specific artifact-data snapshots, references and
      protected copy verification stay with the existing Modules control
      plane; reuse its admitted evidence rather than inspecting its tables

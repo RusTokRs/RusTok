@@ -739,7 +739,22 @@ matched; it does not recreate owner/storage reads or itself verify the
 attesting issuer's evidence, revocation, exhaustive roster, external effects
 or serving authority. Production issuer and durable authenticated operation
 admission are separate. Targeted independent verification attestation
-evidence is pending CI.
+evidence: [Run 52004750002](https://github.com/RusTokRs/RusTok/actions/runs/52004750002) on `4e5bb099`
+passed all twenty targeted invocations, including independent signed
+coverage with live recheck, policy/expiry/key/smaller-roster refusal and
+stock CLI independent trust-key denial. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52004750002/artifacts/17934676794).
+
+The signed changed-Standard execution and combined verification CLI now
+require an existing independently pinned [Backup recovery control ledger](../../modules/rustok-backup/README.md).
+The DDL adapter records the exact reviewed request before starting any
+migration and the terminal receipt digest after it commits; the combined
+verification records the exact attested report digest before returning
+success. A failed checkpoint requires reconciliation of the isolated
+target, not a claim of completion. The separate diagnostic schema/journal
+commands remain usable without any control store. Signed execution/library
+primitives have no serving authority and do not themselves persist the
+CLI control ledger; authorized callers must compose that boundary.
+Targeted independent journal evidence is pending CI.
 
 ### Verification evidence
 

@@ -8,6 +8,7 @@ use std::{
     path::PathBuf,
 };
 
+use rustok_backup::{ControlDatabaseConfig, RecoveryLedger, RecoveryOperationBinding};
 use rustok_migrations::{
     InstallationSchema,
     execution::{
@@ -284,6 +285,21 @@ fn read_phase(reader: impl Read) -> Result<ExecutionPhase, Box<dyn Error + Send 
     Ok(serde_json::from_slice(&bytes)?)
 }
 
+fn recovery_binding(
+    preview: &RestoredPhasePreview,
+    permit: &StandardScopeExecutionAuthorization,
+) -> RecoveryOperationBinding {
+    RecoveryOperationBinding {
+        operation_id: permit.payload.operation_id,
+        actor_id: permit.payload.actor_id,
+        reviewed_request_sha256: preview.acknowledgement_sha256.clone(),
+        archive_sha256: preview.request.archive_sha256.clone(),
+        target_release_receipt_digest: permit.payload.target_release_receipt_digest.clone(),
+        target_database: preview.request.phase.isolated_database.clone(),
+        target_identity: preview.request.phase.database_identity.clone(),
+    }
+}
+
 async fn run() -> Result<(), Box<dyn Error + Send + Sync>> {
     let arguments = env::args().skip(1).collect::<Vec<_>>();
     let command = parse_command(&arguments)?;
@@ -365,6 +381,23 @@ async fn run() -> Result<(), Box<dyn Error + Send + Sync>> {
                 },
             )
             .await?;
+            let ledger = RecoveryLedger::connect(ControlDatabaseConfig::from_env()?).await?;
+            let binding = recovery_binding(&preview, &permit);
+            let report_digest = rustok_api::manifest_hash::hash_manifest(&report)?;
+            let recorded = ledger
+                .record_verified(&binding, &receipt.receipt_sha256, &report_digest)
+                .await;
+            let close = ledger.close().await;
+            match (recorded, close) {
+                (Ok(_), Ok(())) => {}
+                (Err(error), Ok(())) | (Ok(_), Err(error)) => return Err(error.into()),
+                (Err(error), Err(cleanup)) => {
+                    return Err(io::Error::other(format!(
+                        "{error}; Backup control cleanup: {cleanup}"
+                    ))
+                    .into());
+                }
+            }
             println!("{}", serde_json::to_string_pretty(&report)?);
         } else {
             verify_standard_scope_schema(
@@ -441,6 +474,8 @@ async fn run() -> Result<(), Box<dyn Error + Send + Sync>> {
         let preview = RestoredPhasePreview::read(File::open(path)?)?;
         let permit = StandardScopeExecutionAuthorization::read(File::open(authorization)?)?;
         let inventory = InstallationSchema::Standard.inventory()?;
+        let binding = recovery_binding(&preview, &permit);
+        let ledger = RecoveryLedger::connect(ControlDatabaseConfig::from_env()?).await?;
         let runner = StepRunner::connect_authorized_standard_scope(
             &database_url,
             inventory,
@@ -450,7 +485,7 @@ async fn run() -> Result<(), Box<dyn Error + Send + Sync>> {
             &trusted_key,
         )
         .await?;
-        return drive_scope_runner(runner, completion).await;
+        return drive_scope_runner(runner, completion, ledger, binding).await;
     }
     // The explicitly selected target's executable inventory is compared to
     // the acknowledged export before connecting to the restored database.
@@ -537,27 +572,44 @@ async fn run_up(
 async fn drive_scope_runner(
     mut runner: StepRunner,
     completion: &std::path::Path,
+    ledger: RecoveryLedger,
+    binding: RecoveryOperationBinding,
 ) -> Result<(), Box<dyn Error + Send + Sync>> {
     let result: Result<(), Box<dyn Error + Send + Sync>> = async {
+        ledger.begin(&binding).await?;
         while let Some(name) = runner.apply_next().await? {
             println!("{APPLIED_STEP_PREFIX}{name}");
         }
         let receipt = runner.observe_standard_scope_completion().await?;
         receipt.write_new(completion)?;
+        ledger
+            .record_migrated(&binding, &receipt.receipt_sha256)
+            .await?;
         Ok(())
     }
     .await;
     let close = runner.close().await;
-    match (result, close) {
+    let ledger_close = ledger.close().await;
+    let execution: Result<(), Box<dyn Error + Send + Sync>> = match (result, close) {
         (Err(error), Err(cleanup)) => {
-            return Err(io::Error::other(format!("{error}; session cleanup: {cleanup}")).into());
+            Err(io::Error::other(format!("{error}; migration cleanup: {cleanup}")).into())
         }
-        (Err(error), _) => return Err(error),
-        (_, Err(error)) => return Err(error.into()),
+        (Err(error), Ok(())) => Err(error),
+        (Ok(()), Err(error)) => Err(error.into()),
+        (Ok(()), Ok(())) => Ok(()),
+    };
+    match (execution, ledger_close) {
         (Ok(()), Ok(())) => {}
+        (Err(error), Ok(())) => return Err(error),
+        (Ok(()), Err(error)) => return Err(error.into()),
+        (Err(error), Err(cleanup)) => {
+            return Err(
+                io::Error::other(format!("{error}; Backup control cleanup: {cleanup}")).into(),
+            );
+        }
     }
     println!(
-        "isolated Standard scope data migrations complete; receipt saved; serving not authorized"
+        "isolated Standard scope data migrations complete; receipt and independent journal saved; serving not authorized"
     );
     Ok(())
 }

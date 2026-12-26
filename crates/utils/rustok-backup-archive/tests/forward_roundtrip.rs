@@ -1266,6 +1266,25 @@ async fn older_archive_forward_migrates_on_newer_composition() {
         expires_at: now + Duration::minutes(10),
     };
     let permit = sign(payload.clone());
+    use rustok_backup::{
+        ControlDatabaseConfig, RecoveryLedger, RecoveryOperationBinding, RecoveryPhase,
+    };
+    let control = RecoveryLedger::connect(ControlDatabaseConfig::from_env().unwrap())
+        .await
+        .unwrap();
+    let binding = RecoveryOperationBinding {
+        operation_id: permit.payload.operation_id,
+        actor_id: permit.payload.actor_id,
+        reviewed_request_sha256: scope_candidate.acknowledgement_sha256.clone(),
+        archive_sha256: scope_candidate.request.archive_sha256.clone(),
+        target_release_receipt_digest: permit.payload.target_release_receipt_digest.clone(),
+        target_database: scope_candidate.request.phase.isolated_database.clone(),
+        target_identity: scope_candidate.request.phase.database_identity.clone(),
+    };
+    let started = control.begin(&binding).await.unwrap();
+    assert_eq!(started.phase, RecoveryPhase::Reviewed);
+    assert_eq!(control.begin(&binding).await.unwrap(), started);
+
     let mut tampered = permit.clone();
     tampered.payload.policy_revision = "changed".into();
     let mut expired = payload.clone();
@@ -1419,6 +1438,19 @@ async fn older_archive_forward_migrates_on_newer_composition() {
     );
     let receipt_file = scope_dir.join("scope-completion.json");
     completion.write_new(&receipt_file).unwrap();
+    let migrated = control
+        .record_migrated(&binding, &completion.receipt_sha256)
+        .await
+        .unwrap();
+    assert_eq!(migrated.phase, RecoveryPhase::Migrated);
+    assert_eq!(
+        control
+            .record_migrated(&binding, &completion.receipt_sha256)
+            .await
+            .unwrap(),
+        migrated
+    );
+
     let initial_receipt_bytes = fs::read(&receipt_file).unwrap();
     assert!(completion.write_new(&receipt_file).is_err());
     assert_eq!(fs::read(&receipt_file).unwrap(), initial_receipt_bytes);
@@ -1691,6 +1723,38 @@ async fn older_archive_forward_migrates_on_newer_composition() {
     let verified =
         verify_attested!(&scope_url, &attestation, &verification_key, current_policy).unwrap();
     assert_eq!(verified.operation_id, permit.payload.operation_id);
+    let report_digest = rustok_api::manifest_hash::hash_manifest(&verified).unwrap();
+    let recorded = control
+        .record_verified(&binding, &completion.receipt_sha256, &report_digest)
+        .await
+        .unwrap();
+    assert_eq!(recorded.phase, RecoveryPhase::Verified);
+    assert_eq!(
+        control
+            .record_verified(&binding, &completion.receipt_sha256, &report_digest)
+            .await
+            .unwrap(),
+        recorded
+    );
+    assert!(
+        control
+            .record_verified(&binding, &"f".repeat(64), &report_digest)
+            .await
+            .is_err()
+    );
+    control.close().await.unwrap();
+    let reopened = RecoveryLedger::connect(ControlDatabaseConfig::from_env().unwrap())
+        .await
+        .unwrap();
+    let operation = reopened
+        .status(binding.operation_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(operation.events, vec![started, migrated, recorded]);
+    assert!(!operation.serving_authorized);
+    reopened.close().await.unwrap();
+
     assert!(verified.journal_and_schema_match && verified.owner_observations_attested);
     assert!(
         !verified.issuer_revocation_verified
@@ -2709,6 +2773,7 @@ async fn older_archive_forward_migrates_on_newer_composition() {
         "owner_coverage_matches_exact_database_journal_and_root",
         "storage_library_async_restore_and_verify_inside_existing_runtime",
         "independent_verification_attestation_and_live_recheck",
+        "independent_backup_control_ledger_persisted_actual_recovery_checkpoints",
         "independent_verification_attestation_refuses_scope_policy_key_and_expiry_drift",
         "owner_coverage_refuses_missing_duplicate_foreign_and_failed",
     ] {
