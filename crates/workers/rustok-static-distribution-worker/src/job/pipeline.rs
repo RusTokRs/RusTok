@@ -262,7 +262,9 @@ fn fixed_cargo_command(
     #[cfg(unix)]
     command.env("PATH", "/usr/bin:/bin");
     if let Some(path) = native_manifest {
-        command.env("RUSTOK_MODULES_MANIFEST", path);
+        command
+            .env("RUSTOK_MODULES_MANIFEST", path)
+            .env("SQLX_OFFLINE", "true");
     }
     Ok(command)
 }

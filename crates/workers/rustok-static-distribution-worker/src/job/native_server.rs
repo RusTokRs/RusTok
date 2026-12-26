@@ -387,7 +387,7 @@ fn verify_source_lock(workspace: &Path, expected: &str) -> Result<(), StaticDist
     Ok(())
 }
 
-fn validate_release_plan(
+pub(super) fn validate_release_plan(
     files: &NativeCandidateFiles,
     plan: &BuildExecutionPlan,
     manifest: &[u8],
@@ -403,7 +403,7 @@ fn validate_release_plan(
     verify_source_lock(&files.workspace, lock_digest)
 }
 
-fn verify_admin_assets(
+pub(super) fn verify_admin_assets(
     workspace: &Path,
     plan: &BuildExecutionPlan,
     expected: Option<&str>,
@@ -728,6 +728,7 @@ ai = {{ crate = "rustok-ai", source = "path", path = "fixtures/ai" }}
     }
 
     mod evidence;
+    mod release;
 
     #[tokio::test]
     async fn native_stage_refuses_modified_lock_and_missing_embedded_admin_before_cargo() {

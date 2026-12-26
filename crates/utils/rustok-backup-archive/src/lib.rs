@@ -4,6 +4,8 @@
 mod catalog;
 #[cfg(feature = "catalog-control")]
 pub use catalog::verified_catalog_facts;
+#[cfg(all(feature = "catalog-control", unix))]
+pub mod vault;
 
 mod capture;
 mod composition;

@@ -22,3 +22,8 @@ checkpoints, not cutover or serving permission.
   projection, immutable by exact digest with stable replay; does not own
   archive bytes, prove capture coordination, or authorize retention.
 - `archive` / `archives`: exact lookup and bounded digest-keyset listing.
+
+- `initialize_vaults`, `register_vault`, `require_vault`: explicit additive
+  physical vault pin; refuse rebinding/aliases.
+- `record_copy`, `archive_copy`: immutable exact archive/vault publication
+  receipt after trusted durable readback; not a current availability authority.

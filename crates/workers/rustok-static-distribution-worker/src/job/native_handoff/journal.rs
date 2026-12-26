@@ -1,7 +1,8 @@
 use super::{NativeServerHandoffError, NativeServerHandoffRequest};
 use crate::job::{read_bounded_regular, validate_directory, write_attempt_marker};
 use rustok_modules::{
-    NativeCandidateLease, NativeServerBuildEvidenceReference, NativeServerPublicationCommand,
+    NativeCandidateLease, NativeReleaseTestEvidenceReference, NativeServerBuildEvidenceReference,
+    NativeServerPublicationCommand,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -34,6 +35,7 @@ struct AttemptMarker {
 pub(super) struct SignedCommand {
     pub(super) command: NativeServerPublicationCommand,
     pub(super) build_evidence: NativeServerBuildEvidenceReference,
+    pub(super) release_tests: NativeReleaseTestEvidenceReference,
 }
 
 pub(super) enum JournalState {
@@ -113,8 +115,12 @@ impl Journal {
     fn check_command(&self, signed: &SignedCommand) -> Result<(), NativeServerHandoffError> {
         let command = &signed.command;
         if signed
-            .build_evidence
-            .validate_for(&command.artifact, &command.signature)
+            .release_tests
+            .validate_for(
+                &command.artifact,
+                &command.signature,
+                &signed.build_evidence,
+            )
             .is_err()
         {
             return Err(NativeServerHandoffError::InvalidAttempt);

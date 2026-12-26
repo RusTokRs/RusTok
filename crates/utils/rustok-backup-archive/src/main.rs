@@ -43,6 +43,97 @@ fn storage_executor() -> Result<tokio::runtime::Runtime> {
 fn main() -> Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let (manifest, outcome) = match args.as_slice() {
+        #[cfg(all(feature = "catalog-control", unix))]
+        [command, confirm] if command == "vault-enroll" && confirm == "--confirm" => {
+            use rustok_backup_archive::vault::LocalVault;
+            let vault = LocalVault::from_env()?;
+            ensure!(
+                vault.is_empty()?,
+                "enrollment requires an empty private vault root"
+            );
+            storage_executor()?.block_on(async {
+                let ledger = rustok_backup::RecoveryLedger::connect(
+                    rustok_backup::ControlDatabaseConfig::from_env()?,
+                )
+                .await?;
+                ledger.register_vault(vault.pin()).await?;
+                ledger.close().await
+            })?;
+            writeln!(
+                io::stdout().lock(),
+                "{}",
+                serde_json::to_string_pretty(vault.pin())?
+            )?;
+            return Ok(());
+        }
+        #[cfg(all(feature = "catalog-control", unix))]
+        [command, flag, expected, path]
+            if command == "catalog-store" && flag == "--archive-sha256" =>
+        {
+            use rustok_backup_archive::vault::LocalVault;
+            let expected = expected.to_str().context("archive SHA-256 must be UTF-8")?;
+            let vault = LocalVault::from_env()?;
+            let record = storage_executor()?.block_on(async {
+                let ledger = rustok_backup::RecoveryLedger::connect(
+                    rustok_backup::ControlDatabaseConfig::from_env()?,
+                )
+                .await?;
+                ledger.require_vault(vault.pin()).await?;
+                let facts = ledger
+                    .archive(expected)
+                    .await?
+                    .context("archive not registered")?
+                    .facts;
+                let record = if let Some(copy) = ledger.archive_copy(expected, vault.pin()).await? {
+                    // A missing recorded copy is not implicitly recreated.
+                    vault.verify(&facts)?;
+                    copy
+                } else {
+                    vault.store(open_archive(Path::new(path))?, &facts)?;
+                    ledger.record_copy(expected, vault.pin()).await?
+                };
+                ledger.close().await?;
+                Ok::<_, anyhow::Error>(record)
+            })?;
+            writeln!(
+                io::stdout().lock(),
+                "{}",
+                serde_json::to_string_pretty(&record)?
+            )?;
+            return Ok(());
+        }
+        #[cfg(all(feature = "catalog-control", unix))]
+        [command, flag, expected]
+            if command == "catalog-verify-copy" && flag == "--archive-sha256" =>
+        {
+            use rustok_backup_archive::vault::LocalVault;
+            let expected = expected.to_str().context("archive SHA-256 must be UTF-8")?;
+            let vault = LocalVault::from_env()?;
+            let record = storage_executor()?.block_on(async {
+                let ledger = rustok_backup::RecoveryLedger::connect(
+                    rustok_backup::ControlDatabaseConfig::from_env()?,
+                )
+                .await?;
+                let record = ledger
+                    .archive_copy(expected, vault.pin())
+                    .await?
+                    .context("archive copy not registered")?;
+                let facts = ledger
+                    .archive(expected)
+                    .await?
+                    .context("archive not registered")?
+                    .facts;
+                vault.verify(&facts)?;
+                ledger.close().await?;
+                Ok::<_, anyhow::Error>(record)
+            })?;
+            writeln!(
+                io::stdout().lock(),
+                "{}",
+                serde_json::to_string_pretty(&record)?
+            )?;
+            return Ok(());
+        }
         #[cfg(feature = "catalog-control")]
         [command, flag, expected, path]
             if command == "catalog-register" && flag == "--archive-sha256" =>
@@ -349,7 +440,7 @@ fn main() -> Result<()> {
             )
         }
         _ => bail!(
-            "usage: rustok-backup-archive observe-migration-journal | verify <archive.tar> | preview-restore <archive.tar> <target-modules.toml> [target-migration-plan.json [target-evidence-dir]] | prepare-standard-scope-review --full|--partial <archive.tar> <receipt-staging-dir> <target-modules.toml> <target-migration-plan.json> <target-evidence-dir> | preview-full-restore <archive.tar> <target-modules.toml> | restore-db-full --isolated-target --trusted-archive --acknowledge <sha256> <archive.tar> <private-parent> <target-modules.toml> | prepare-full-migrations <archive.tar> <receipt-staging-dir> <target-modules.toml> <target-migration-plan.json> <target-evidence-dir> | preview-partial-restore <archive.tar> <target-modules.toml> <missing-module>... | prepare-partial-migrations <archive.tar> <receipt-staging-dir> <target-modules.toml> <target-migration-plan.json> <target-evidence-dir> | restore-db-partial --isolated-target --trusted-archive --acknowledge <sha256> <archive.tar> <private-parent> <target-modules.toml> <missing-module>... | stage-restore <archive.tar> <private-parent> | restore-db --isolated-target --trusted-archive <archive.tar> <private-parent> | restore-local-storage <archive.tar> <private-parent> | verify-local-storage --writers-drained --archive-sha256 <sha256> <archive.tar> <existing-private-root> | pack <staging-dir> <archive.tar> | capture --writers-drained <storage-staging-dir> <archive.tar> | catalog-register --archive-sha256 <sha256> <archive.tar> (requires catalog-control feature)"
+            "usage: rustok-backup-archive observe-migration-journal | verify <archive.tar> | preview-restore <archive.tar> <target-modules.toml> [target-migration-plan.json [target-evidence-dir]] | prepare-standard-scope-review --full|--partial <archive.tar> <receipt-staging-dir> <target-modules.toml> <target-migration-plan.json> <target-evidence-dir> | preview-full-restore <archive.tar> <target-modules.toml> | restore-db-full --isolated-target --trusted-archive --acknowledge <sha256> <archive.tar> <private-parent> <target-modules.toml> | prepare-full-migrations <archive.tar> <receipt-staging-dir> <target-modules.toml> <target-migration-plan.json> <target-evidence-dir> | preview-partial-restore <archive.tar> <target-modules.toml> <missing-module>... | prepare-partial-migrations <archive.tar> <receipt-staging-dir> <target-modules.toml> <target-migration-plan.json> <target-evidence-dir> | restore-db-partial --isolated-target --trusted-archive --acknowledge <sha256> <archive.tar> <private-parent> <target-modules.toml> <missing-module>... | stage-restore <archive.tar> <private-parent> | restore-db --isolated-target --trusted-archive <archive.tar> <private-parent> | restore-local-storage <archive.tar> <private-parent> | verify-local-storage --writers-drained --archive-sha256 <sha256> <archive.tar> <existing-private-root> | pack <staging-dir> <archive.tar> | capture --writers-drained <storage-staging-dir> <archive.tar> | catalog-register --archive-sha256 <sha256> <archive.tar> (requires catalog-control feature) | vault-enroll --confirm | catalog-store --archive-sha256 <sha256> <archive.tar> | catalog-verify-copy --archive-sha256 <sha256> (Unix, catalog-control feature)"
         ),
     };
     writeln!(

@@ -702,8 +702,17 @@ structurally rather than through a broad text allowlist.
      persistence, conflict and replay refusal/verification.
      The additive immutable archive catalog now indexes verified exact bytes
      through the optional typed offline archive adapter, with bounded listing
-     and stable replay. Catalog CI pending; availability, coordinated capture,
-     holds and retention remain open.
+     and stable replay. [Run 52013775613](https://github.com/RusTokRs/RusTok/actions/runs/52013775613) on `c6999da2` passed 21
+     targeted invocations and formatting, including actual verified bytes,
+     wrong-digest/truncation refusal, exact replay, pagination, reconnect and
+     immutable records. Availability, coordinated capture,
+     holds and retention remain open. Local Unix vault enrollment, private
+     content-addressed create-only publication, full readback and independent
+     immutable copy records are implemented; actual vault replay and refusal
+     evidence passed [Run 52018734407](https://github.com/RusTokRs/RusTok/actions/runs/52018734407) on `6099701a` (21 targeted invocations and scoped formatting).
+     An actual private copy was verified; exact orphan replay, linked/conflicting
+     destination and missing/corrupt recorded copy refusal passed. Remote replication and current mount admission
+     remain separate.
      Production issuer and authenticated placement, complete roster,
      revocation, control-store rollback protection, external reconciliation,
      operation claims, full Core registration and serving remain separate.

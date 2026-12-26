@@ -6,10 +6,10 @@ use std::{future::Future, path::Path, sync::Arc, time::Duration};
 
 use rustok_modules::{
     NativeCandidateLease, NativeCandidateLeaseAuthorizer, NativeCandidateLeaseError,
-    NativeCandidateLeaseRequest, NativeCandidateLeaseService, NativeServerBuildEvidenceReference,
-    NativeServerPublicationAuthorizer, NativeServerPublicationCommand,
-    NativeServerPublicationError, NativeServerPublicationReceipt, NativeServerPublicationService,
-    NativeServerPublicationVerifier,
+    NativeCandidateLeaseRequest, NativeCandidateLeaseService, NativeReleaseTestEvidenceReference,
+    NativeServerBuildEvidenceReference, NativeServerPublicationAuthorizer,
+    NativeServerPublicationCommand, NativeServerPublicationError, NativeServerPublicationReceipt,
+    NativeServerPublicationService, NativeServerPublicationVerifier,
 };
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -18,6 +18,7 @@ use uuid::Uuid;
 use super::{
     NativeAdminToolchain, StaticDistributionJobConfig, StaticDistributionJobError,
     compile_native_candidate_server, materialize_native_candidate_workspace,
+    qualify_native_release_tests,
 };
 use crate::{StaticDistributionPublisherError, publish_signed_native_server};
 
@@ -46,6 +47,7 @@ pub struct NativeServerHandoffRequest {
 pub struct NativeServerHandoffReceipt {
     pub publication: NativeServerPublicationReceipt,
     pub build_evidence: NativeServerBuildEvidenceReference,
+    pub release_tests: NativeReleaseTestEvidenceReference,
 }
 
 #[derive(Debug, Error)]
@@ -152,18 +154,26 @@ impl NativeServerHandoff<'_> {
                     .await?)
                 })
                 .await?;
-                // A completed build is not signing authority. Check current
+                renew_once(&mut lease, &renew).await?;
+                let release_tests = with_heartbeat(&mut lease, &renew, HEARTBEAT, async {
+                    Ok(
+                        qualify_native_release_tests(&prepared, &work, &candidate, self.config)
+                            .await?,
+                    )
+                })
+                .await?;
+                // A completed build and successful tests are not signing authority. Check current
                 // lease ownership again before starting any registry/KMS work.
                 renew_once(&mut lease, &renew).await?;
-                let published =
-                    with_heartbeat(&mut lease, &renew, HEARTBEAT, async {
-                        Ok(publish_signed_native_server(
-                            &candidate,
-                            &self.config.publisher_config_path,
-                        )
-                        .await?)
-                    })
-                    .await?;
+                let published = with_heartbeat(&mut lease, &renew, HEARTBEAT, async {
+                    Ok(publish_signed_native_server(
+                        &candidate,
+                        &release_tests,
+                        &self.config.publisher_config_path,
+                    )
+                    .await?)
+                })
+                .await?;
                 let command = NativeServerPublicationCommand {
                     publication_id: journal.request.publication_id,
                     lease_request: journal.request.lease_request.clone(),
@@ -175,6 +185,7 @@ impl NativeServerHandoff<'_> {
                 let signed = SignedCommand {
                     command,
                     build_evidence: published.build_evidence,
+                    release_tests: published.release_tests,
                 };
                 blocking({
                     let journal = journal.clone();
@@ -193,6 +204,7 @@ impl NativeServerHandoff<'_> {
         Ok(NativeServerHandoffReceipt {
             publication,
             build_evidence: signed.build_evidence,
+            release_tests: signed.release_tests,
         })
     }
 }

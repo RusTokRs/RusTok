@@ -26,6 +26,8 @@ pub use native_handoff::{
     NativeServerHandoffRequest,
 };
 mod native_plan;
+mod native_release_test;
+pub use native_release_test::{NativeReleaseTestObservation, qualify_native_release_tests};
 mod native_server;
 pub use native_admin::NativeAdminToolchain;
 pub use native_server::{

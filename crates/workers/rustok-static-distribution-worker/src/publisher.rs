@@ -359,6 +359,7 @@ pub struct SignedNativeServerArtifact {
     pub artifact: rustok_modules::OciArtifactReference,
     pub signature: rustok_modules::OciArtifactReference,
     pub build_evidence: rustok_modules::NativeServerBuildEvidenceReference,
+    pub release_tests: rustok_modules::NativeReleaseTestEvidenceReference,
 }
 
 /// Build the exact signed file inventory from the checked candidate outputs.
@@ -441,8 +442,14 @@ fn prepare_native_server_files(
 /// admission before handing the artifact to the installer.
 pub async fn publish_signed_native_server(
     candidate: &NativeCandidateServerArtifact,
+    release_tests: &crate::NativeReleaseTestObservation,
     publisher_config_path: &Path,
 ) -> Result<SignedNativeServerArtifact, StaticDistributionPublisherError> {
+    if !release_tests.matches_candidate(candidate) {
+        return Err(StaticDistributionPublisherError::InvalidInput(
+            "native release test observation differs from the candidate".into(),
+        ));
+    }
     let config_path = publisher_config_path.to_owned();
     let config_digest = candidate.publisher_config_digest().to_owned();
     let config = tokio::task::spawn_blocking(move || {
@@ -561,10 +568,68 @@ pub async fn publish_signed_native_server(
             .validate_for(&artifact, &signature)
             .map_err(|error| StaticDistributionPublisherError::InvalidInput(error.to_string()))?;
         authority.ensure()?;
+        let test_inventory: NativeServerInventory = serde_json::from_slice(&artifact_config.bytes)
+            .map_err(|_| {
+                StaticDistributionPublisherError::InvalidInput(
+                    "invalid signed native inventory".into(),
+                )
+            })?;
+        let tests = release_tests
+            .evidence(
+                test_inventory,
+                artifact.clone(),
+                signature.clone(),
+                build_evidence.clone(),
+            )
+            .map_err(|error| StaticDistributionPublisherError::InvalidInput(error.to_string()))?
+            .encode()
+            .map_err(|error| StaticDistributionPublisherError::InvalidInput(error.to_string()))?;
+        authority.ensure()?;
+        let test_artifact = publisher
+            .publish_build_referrer(
+                &target,
+                &artifact,
+                publication_blob(
+                    rustok_modules::NATIVE_RELEASE_TEST_EVIDENCE_MEDIA_TYPE,
+                    tests,
+                ),
+                config.max_evidence_bytes,
+            )
+            .await
+            .map_err(|error| StaticDistributionPublisherError::Publication(error.to_string()))?;
+        authority.ensure()?;
+        let test_bundle = signer
+            .sign_native_server_bundle_until(&test_artifact, &credentials, deadline)
+            .await
+            .map_err(|error| StaticDistributionPublisherError::Publication(error.to_string()))?;
+        authority.ensure()?;
+        let test_signature = publisher
+            .publish_build_referrer(
+                &target,
+                &test_artifact,
+                publication_blob(
+                    rustok_modules::NATIVE_SERVER_SIGNATURE_MEDIA_TYPE,
+                    test_bundle,
+                ),
+                config
+                    .max_evidence_bytes
+                    .min(rustok_modules::MAX_NATIVE_SERVER_SIGNATURE_BUNDLE_BYTES),
+            )
+            .await
+            .map_err(|error| StaticDistributionPublisherError::Publication(error.to_string()))?;
+        let release_tests = rustok_modules::NativeReleaseTestEvidenceReference {
+            artifact: test_artifact,
+            signature: test_signature,
+        };
+        release_tests
+            .validate_for(&artifact, &signature, &build_evidence)
+            .map_err(|error| StaticDistributionPublisherError::InvalidInput(error.to_string()))?;
+        authority.ensure()?;
         Ok(SignedNativeServerArtifact {
             artifact,
             signature,
             build_evidence,
+            release_tests,
         })
     };
     let result = timeout_at(deadline, publish).await.map_err(|_| {

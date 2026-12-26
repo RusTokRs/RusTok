@@ -1566,6 +1566,49 @@ synthetic OCI fixture (not a deployed registry), not actual production KMS
 or actual Core/Storefront release admission. Doctor 0 new findings.
 
 
+### Native selected release-test evidence and code-contract role coverage
+
+Before the native publisher may acquire KMS/registry authority, the live
+candidate worker runs the exact compiled server's bounded, nonce-challenged
+offline startup probe, then the fixed selected Cargo library cases under
+the same reviewed manifest, feature roots, target, release profile and lock.
+Use Cargo's exact case filters (one libtest invocation, no general workspace
+suite). Require precisely every expected success line and one complete
+successful summary: zero matches, ignored, extra/duplicate cases, malformed
+stdout, timeout, command failure or changed executable/lock/embedded Admin
+assets fail closed. The native worker records the actual nonce/probe response,
+tested code-contract roles with the executable digest and canonical role-set
+digest, exact argv/cases, and bounded successful transcript/digest. Included
+Core role cases exercise application/worker/registry host routing and readiness
+contracts; embedded Admin and Storefront add actual compiled router surface
+checks only if the reviewed feature selection contains them. This is scoped
+code-contract coverage and offline process start, not listener readiness,
+browser hydration, a production database rehearsal or a deployment topology.
+
+Publish one separate signed test-evidence OCI referrer of the exact native
+server, referencing its signature and the already signed build-evidence
+coordinates. The journal requires all three artifact/signature pairs and
+rejects aliasing; exact replay cannot recreate evidence or sign again.
+The independent verifier under current policy checks both evidence
+referrers and signatures, rechecks the owner-approved plan and exact server
+receipt/role digests, replays the strict transcript grammar, and refuses
+missing or substituted evidence. No activation, dependency-policy decision or
+complete installable release is implied. The release owner still must record
+a separately authorized full role selection and complete independent admission
+before installer rollout. The evidence verifier can derive exact digests for an independently selected, canonical covered-role subset; an absent, duplicate or unordered role is refused. This is not an admitted install binding. No old journal compatibility and no general tests.
+
+Executed scoped worker evidence on the selected source against main
+`6099701a`: `cargo test --locked -p rustok-static-distribution-worker --lib
+native_release_test -- --nocapture` (4 passed, 39 filtered). The disposable
+minimal Cargo fixture executed the real release-mode library test process
+and compiled-binary nonce probe; omitted, extra, ignored, duplicated and
+forged test results and torn journal/replayed evidence were rejected.
+Transcript log SHA-256
+`84269a54f6b59ddd8a5918af9a51130ce6d55c7f4b5f2dcd619fe9ee79b22ff7`.
+This verifies the worker gate, not a qualified production server release or
+the real Core/Storefront role bundle. Actual selected platform surface
+tests and independent release admission remain separate evidence gates.
+
 ## Module authoring sequence
 
 1. In parallel with isolation, close applicable [registration and consumer

@@ -261,14 +261,14 @@ The handoff claims the exact native candidate, renews before expensive work
 and signing and every 60 seconds during long stages, and bounds a renewal
 to 30 seconds. Renewal refusal stops progression; a lease renewal cannot
 pause an owner settlement holding the very fence it needs. The worker saves
-the original publication UUID, immutable artifact/signature references and both build-evidence coordinates to
+the original publication UUID, immutable artifact/signature references and both build-evidence and release-test-evidence coordinate pairs to
 a create-new, fsynced journal before submitting them to the owner. Retry the
 same request in the same directory under the same live lease: it re-verifies
 with the owner without rebuilding, republishing or resigning. A torn or
 unsettled attempt before the signed record is durable must be reconciled,
 not silently replaced. This is **server publication only**. The external
 native worker transport/launcher, any required Storefront output, Core
-release tests, dependency-policy qualification, signed complete role bundle, release admission
+dependency-policy qualification, authorized complete role bundle, release admission
 and installer rollout remain separate tasks.
 
 ## Native selected build evidence
@@ -297,9 +297,37 @@ publisher evidence coordinates, never a release receipt. Replaying a journal
 does not sign new evidence. The Modules adapter checks the precise evidence
 signature, full referrer bytes, subject, reviewed server identity and approved
 Cargo plan against a caller-supplied current policy and owner-read receipt.
-This is evidence integrity/binding; actual Core/Storefront release tests,
-independent dependency policy, complete required role-set admission and
+This is build evidence integrity/binding; independent dependency policy,
+complete required role-set admission and
 deployment remain separate and must not be inferred from compilation.
+
+## Native scoped release checks
+
+The worker must run the compiled executable's existing offline
+native-startup-probe with an exact non-nil challenge and no inherited
+credentials, plus the fixed selected Core/UI libtest cases before signing the
+candidate. The reviewed target, release profile, feature roots and Cargo.lock
+are preserved; tests execute with unique exact filters and no workspace-wide
+suite. The host must support executing the selected Linux target; neither
+cross execution nor missing test artifacts receives a pass. Actual library
+test output is bounded and must enumerate every expected passed case and one
+exact successful summary. No zero-case, ignored, extra or duplicate results.
+The actual executable, lock, manifest and embedded Admin assets are rechecked
+around qualification. The evidence distinguishes tested code-contract role
+coverage from authorized deployment topology and process-only startup from
+serving readiness.
+
+The publisher attaches a third native signed referrer with the selected
+cases, command, successful bounded transcript/digest, the challenge response
+and exact role digest set, bound to the published inventory and signed build
+evidence. The worker journals the release-test referrer and its signature
+with the other coordinates; a torn/no-evidence journal cannot silently
+resign. The independent Modules adapter checks both evidence subjects,
+signatures, current authority and exact plan/receipt. The checked evidence derives exact file digests only for an ordered, distinct, independently policy-selected subset of covered roles. Missing roles fail closed. The role bundle is not
+admitted or deployed merely because these code-level checks pass; a separate
+release owner, dependency policy and installer/runtime readiness remain
+mandatory. Embedded UI tests cover exact router boundaries, not all UI
+behavior or browser deployment.
 
 ## Verification
 

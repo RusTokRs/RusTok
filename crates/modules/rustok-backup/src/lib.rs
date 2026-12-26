@@ -3,7 +3,9 @@
 #![doc = include_str!("../CRATE_API.md")]
 
 mod catalog;
+mod vault;
 pub use catalog::{ArchiveFacts, ArchivePage, ArchiveRecord};
+pub use vault::{ArchiveCopy, VaultPin};
 
 use rustok_core::migrations::{
     RESTORED_DATABASE_OBSERVATION_SQL, RestoredDatabaseIdentity, valid_isolated_database,

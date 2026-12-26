@@ -53,12 +53,16 @@ fn fixture() -> (tempfile::TempDir, Journal, SignedCommand) {
             artifact: reference('c'),
             signature: reference('d'),
         },
+        release_tests: rustok_modules::NativeReleaseTestEvidenceReference {
+            artifact: reference('e'),
+            signature: reference('f'),
+        },
     };
     (dir, journal, signed)
 }
 
 #[test]
-fn native_build_evidence_handoff_journal_preserves_exact_signed_command() {
+fn native_release_test_handoff_journal_preserves_exact_signed_command() {
     let (_dir, mut journal, command) = fixture();
     assert!(matches!(
         journal.open_or_reserve().unwrap(),
@@ -75,6 +79,9 @@ fn native_build_evidence_handoff_journal_preserves_exact_signed_command() {
     let mut alias = command.clone();
     alias.build_evidence.artifact = command.command.artifact.clone();
     assert!(journal.store_signed(&alias).is_err());
+    let mut alias_test = command.clone();
+    alias_test.release_tests.artifact = command.build_evidence.artifact.clone();
+    assert!(journal.store_signed(&alias_test).is_err());
     journal.store_signed(&command).unwrap();
     // A renewed lease changes its deadline only, not journal identity.
     journal.lease.expires_at_ms += 30_000;
@@ -94,7 +101,7 @@ fn native_build_evidence_handoff_journal_preserves_exact_signed_command() {
 }
 
 #[test]
-fn native_build_evidence_handoff_journal_refuses_torn_or_foreign_attempt() {
+fn native_release_test_handoff_journal_refuses_torn_or_foreign_attempt() {
     let (dir, journal, _) = fixture();
     fs::write(dir.path().join("foreign-workspace"), b"foreign").unwrap();
     assert!(journal.open_or_reserve().is_err());

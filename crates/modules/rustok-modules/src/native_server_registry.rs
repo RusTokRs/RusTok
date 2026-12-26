@@ -82,43 +82,13 @@ impl<S: NativeServerSignatureVerifier> OciNativeServerPublicationVerifier<S> {
             return Err(NativeServerPublicationError::Unauthorized);
         }
         let operation = async {
-            // The existing native signature port verifies an exact OCI
-            // subject; no server publication command is settled for evidence.
-            let mut subject = receipt.command.clone();
-            subject.artifact = evidence.artifact.clone();
-            subject.signature = evidence.signature.clone();
-            let decision = self.signer.verify_signature(&subject, authority).await?;
-            if !decision.verified
-                || decision.artifact != subject.artifact
-                || decision.signature != subject.signature
-                || decision.policy_revision != authority.policy_revision
-                || decision.signer_identity != authority.signer_identity
-            {
-                return Err(NativeServerPublicationError::VerificationRejected);
-            }
-            let reader = OciNativeServerSignatureBundleReader {
-                client: self.client.clone(),
-                auth: self.auth.clone(),
-            };
-            let (_, server_manifest) = reader.manifest(&receipt.command.artifact).await?;
-            let (reference, evidence_manifest) = reader.manifest(&evidence.artifact).await?;
-            let descriptor = crate::native_server_build_evidence_descriptor(
-                &receipt.command.artifact,
-                &evidence.artifact,
-                &server_manifest,
-                &evidence_manifest,
-            )?;
-            let empty = reader
-                .blob(&reference, &crate::trust::sha256_digest(b"{}"), 2, 2)
-                .await?;
-            if empty != b"{}" {
-                return Err(NativeServerPublicationError::VerificationRejected);
-            }
-            let bytes = reader
-                .blob(
-                    &reference,
-                    &descriptor.digest,
-                    descriptor.bytes,
+            let bytes = self
+                .read_signed_server_referrer(
+                    receipt,
+                    authority,
+                    &evidence.artifact,
+                    &evidence.signature,
+                    crate::NATIVE_SERVER_BUILD_EVIDENCE_MEDIA_TYPE,
                     crate::MAX_NATIVE_SERVER_BUILD_EVIDENCE_BYTES,
                 )
                 .await?;
@@ -128,6 +98,99 @@ impl<S: NativeServerSignatureVerifier> OciNativeServerPublicationVerifier<S> {
         tokio::time::timeout(VERIFICATION_TIMEOUT, operation)
             .await
             .map_err(|_| NativeServerPublicationError::VerificationUnavailable)?
+    }
+
+    /// Independently verify both server-attached evidence subjects under the
+    /// current owner authority and one bounded verification budget. This
+    /// checks the exact successful code-contract coverage, not deployment
+    /// topology, dependency policy or the release ledger.
+    pub async fn verify_release_test_evidence(
+        &self,
+        receipt: &crate::NativeServerPublicationReceipt,
+        authority: &NativeServerPublicationAuthority,
+        plan: &rustok_build::BuildExecutionPlan,
+        build: &crate::NativeServerBuildEvidenceReference,
+        tests: &crate::NativeReleaseTestEvidenceReference,
+    ) -> Result<crate::NativeReleaseTestEvidence, NativeServerPublicationError> {
+        tests.validate_for(&receipt.command.artifact, &receipt.command.signature, build)?;
+        if authority != &receipt.authority {
+            return Err(NativeServerPublicationError::Unauthorized);
+        }
+        let operation = async {
+            let build_bytes = self
+                .read_signed_server_referrer(
+                    receipt,
+                    authority,
+                    &build.artifact,
+                    &build.signature,
+                    crate::NATIVE_SERVER_BUILD_EVIDENCE_MEDIA_TYPE,
+                    crate::MAX_NATIVE_SERVER_BUILD_EVIDENCE_BYTES,
+                )
+                .await?;
+            crate::validate_native_server_build_evidence(receipt, plan, &build_bytes)?;
+            let test_bytes = self
+                .read_signed_server_referrer(
+                    receipt,
+                    authority,
+                    &tests.artifact,
+                    &tests.signature,
+                    crate::NATIVE_RELEASE_TEST_EVIDENCE_MEDIA_TYPE,
+                    crate::MAX_NATIVE_RELEASE_TEST_EVIDENCE_BYTES,
+                )
+                .await?;
+            crate::NativeReleaseTestEvidence::verify_for(&test_bytes, receipt, build, plan)
+        };
+        tokio::time::timeout(VERIFICATION_TIMEOUT, operation)
+            .await
+            .map_err(|_| NativeServerPublicationError::VerificationUnavailable)?
+    }
+
+    async fn read_signed_server_referrer(
+        &self,
+        receipt: &crate::NativeServerPublicationReceipt,
+        authority: &NativeServerPublicationAuthority,
+        artifact: &OciArtifactReference,
+        signature: &OciArtifactReference,
+        media_type: &str,
+        max_bytes: u64,
+    ) -> Result<Vec<u8>, NativeServerPublicationError> {
+        // The existing port verifies a precise OCI signature subject, not
+        // another server publication or admission command.
+        let mut subject = receipt.command.clone();
+        subject.artifact = artifact.clone();
+        subject.signature = signature.clone();
+        let decision = self.signer.verify_signature(&subject, authority).await?;
+        if !decision.verified
+            || decision.artifact != subject.artifact
+            || decision.signature != subject.signature
+            || decision.policy_revision != authority.policy_revision
+            || decision.signer_identity != authority.signer_identity
+        {
+            return Err(NativeServerPublicationError::VerificationRejected);
+        }
+        let reader = OciNativeServerSignatureBundleReader {
+            client: self.client.clone(),
+            auth: self.auth.clone(),
+        };
+        let (_, server_manifest) = reader.manifest(&receipt.command.artifact).await?;
+        let (reference, evidence_manifest) = reader.manifest(artifact).await?;
+        let descriptor = crate::native_server_signature::native_server_referrer_descriptor(
+            &receipt.command.artifact,
+            artifact,
+            &server_manifest,
+            &evidence_manifest,
+            media_type,
+            max_bytes,
+        )?;
+        let empty = reader
+            .blob(&reference, &crate::trust::sha256_digest(b"{}"), 2, 2)
+            .await?;
+        if empty != b"{}" {
+            return Err(NativeServerPublicationError::VerificationRejected);
+        }
+        reader
+            .blob(&reference, &descriptor.digest, descriptor.bytes, max_bytes)
+            .await
     }
 
     async fn read_verified_artifact(

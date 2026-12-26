@@ -218,8 +218,12 @@ The Backup owner's independent PostgreSQL operation journal now stores
 immutable Reviewed/Migrated/Verified checkpoints with exact retry and
 physical control database pin. The signed execution and combined verification
 CLI require this ledger before successful checkpoint completion. [Run 52008424888](https://github.com/RusTokRs/RusTok/actions/runs/52008424888) passed 21 targeted invocations and scoped formatting, including the actual third-cluster recovery and concurrent conflict/replay checks. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52008424888/artifacts/17934694816).
-The additive Backup catalog indexes only integrity-verified exact archive bytes; registration, pagination, exact replay and conflict refusal are pending targeted CI. Issuer, revocation, rollback protection,
+The additive Backup catalog indexes only integrity-verified exact archive bytes. [Run 52013775613](https://github.com/RusTokRs/RusTok/actions/runs/52013775613) on `c6999da2` passed 21 targeted invocations and formatting, including actual archive registration, invalid input refusal, exact replay, distinct valid byte streams, pagination, immutable records and stock CLI lookup/list. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52013775613/artifacts/17937003583). Issuer, revocation, rollback protection,
 full tenant/owner coverage, effects and serving admission remain open.
+The optional local Backup vault adapter adds explicitly enrolled private
+root binding, create-only archive copies and live readback before durable
+copy registration. Actual copy, orphan reconciliation and conflict/missing
+refusal passed [Run 52018734407](https://github.com/RusTokRs/RusTok/actions/runs/52018734407) on `6099701a` (21 targeted invocations and scoped formatting). [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52018734407/artifacts/17939564202). Remote storage and retention remain open.
 
 ## Main Documents
 

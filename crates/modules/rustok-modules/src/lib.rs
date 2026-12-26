@@ -70,6 +70,7 @@ mod native_build_evidence;
 mod native_candidate_admission;
 mod native_candidate_lease;
 mod native_candidate_publication;
+mod native_release_test_evidence;
 mod native_server_inventory;
 #[cfg(feature = "oci-distribution")]
 mod native_server_registry;
@@ -94,6 +95,13 @@ pub use native_candidate_publication::{
     NativeServerPublicationCommand, NativeServerPublicationError, NativeServerPublicationReceipt,
     NativeServerPublicationService, NativeServerPublicationVerification,
     NativeServerPublicationVerifier,
+};
+pub use native_release_test_evidence::{
+    MAX_NATIVE_RELEASE_TEST_EVIDENCE_BYTES, MAX_NATIVE_RELEASE_TEST_TRANSCRIPT_BYTES,
+    NATIVE_RELEASE_TEST_EVIDENCE_MEDIA_TYPE, NativeReleaseRoleSelection, NativeReleaseTestEvidence,
+    NativeReleaseTestEvidenceReference, native_release_test_cargo_args, native_release_test_cases,
+    native_release_test_evidence_descriptor, native_release_test_roles,
+    validate_native_release_test_transcript,
 };
 pub use native_server_inventory::{
     NATIVE_IGGY_LAYER_MEDIA_TYPE, NATIVE_SERVER_CONFIG_MEDIA_TYPE, NATIVE_SERVER_LAYER_MEDIA_TYPE,

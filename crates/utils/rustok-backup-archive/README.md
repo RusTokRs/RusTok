@@ -17,7 +17,15 @@ manifest-derived facts through the typed [Backup owner API](../../modules/rustok
 The caller supplies trusted independent control database configuration.
 Catalog registration is an inventory observation, not a coordinated capture,
 provenance or availability receipt, and never grants restoration or serving.
-Targeted catalog CI is pending.
+[Run 52013775613](https://github.com/RusTokRs/RusTok/actions/runs/52013775613) on `c6999da2` passed 21 targeted invocations and formatting, including real archive registration, wrong-digest and truncated-stream refusal, exact replay and the distinct valid padded stream. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52013775613/artifacts/17937003583).
+
+The optional Unix local vault adapter also provides `vault-enroll --confirm`,
+`catalog-store --archive-sha256 <sha256> <archive.tar>` and
+`catalog-verify-copy --archive-sha256 <sha256>` with an explicitly enrolled,
+private dedicated root. It uses the existing archive format verifier and
+same-filesystem create-only publication, independent of application Storage.
+See the [vault owner contract](../../modules/rustok-backup/README.md#managed-local-vault).
+Actual copy roundtrip [Run 52018734407](https://github.com/RusTokRs/RusTok/actions/runs/52018734407) on `6099701a` passed 21 targeted invocations and scoped formatting. Verified create-only publication and readback, exact retry, orphan reconciliation and linked/conflicting/missing/corrupt copy refusal. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52018734407/artifacts/17939564202).
 
 ## Verification boundary
 
