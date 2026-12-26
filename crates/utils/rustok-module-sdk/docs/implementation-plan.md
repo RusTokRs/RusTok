@@ -21,6 +21,8 @@ or host infrastructure.
 - [x] Prove the resulting component satisfies the canonical worker root
   interface without ambient imports in prepublication CI.
 - [x] Execute the exact generated guest in the real Wasmtime authoring sandbox.
+- [x] Verify actual extracted WIT against the canonical SDK signatures for both
+  rendered authoring fixtures in prepublication CI.
 - [x] Publish SDK/template identity into the canonical module init/build CLI
   flow. `rustok module init` invokes the template renderer, returns exact SDK
   and template versions in its owner-local outcome, and produces the pinned
@@ -41,9 +43,9 @@ canonical SDK WIT contract; the retained evidence binds source-file digests,
 fixture lockfile, source revision and component digest.
 
 This is **prepublication** evidence, not a published SDK lock, actual
-`module init` success through crates.io, full worker WIT decoding,
-remote build admission or deployment. Local Wasmtime execution evidence is
-recorded separately below.
+`module init` success through crates.io, complete isolated worker build
+admission or deployment. Local WIT extraction and Wasmtime execution evidence
+is recorded separately below.
 [Run 51891598797](https://github.com/RusTokRs/RusTok/actions/runs/51891598797)
 on `d1155b6` passed the real ten-file renderer, exact generated host
 contract test, source guards and native WASI P2 build, preserving the
@@ -112,16 +114,32 @@ on `8dbb62c` showed that the previous explicit-dash invocation exited
 unsuccessfully on both real components. The checksum-verified release's
 input decoder treats the dash as a filename despite its CLI help; the
 worker now omits the positional input, still sending digest-verified bytes
-over stdin, without relaxing extraction failure classification. Repeat CI
-is pending. The concrete-component decoder's verified source assigns an
+over stdin, without relaxing extraction failure classification.
+[Run 51905888829](https://github.com/RusTokRs/RusTok/actions/runs/51905888829)
+on `fe27bdf` successfully extracted WIT from both actual binaries; the former
+comparator rejected the derived root label with `wit_contract_mismatch`.
+The concrete-component decoder's verified source assigns an
 unversioned `root:component/root` label because the original source world
 label is not encoded in a concrete binary. The worker now binds the request
 to the exact SDK identity and compares the entire decoded shape, including
 the versioned broker, each function and its ordered parameters/result,
 against this canonical WIT. It recognizes only that decoder label or the
 exact canonical identity, rejects arbitrary substitutions, and requires
-the real fixture comparator to pass. Signature and extraction evidence are
-pending; the registry policy blocker and publication remain open.
+the real fixture comparator to pass.
+[Run 51907985233](https://github.com/RusTokRs/RusTok/actions/runs/51907985233)
+on `f7d4a160d865e22670788b83e5bcb0e343398d92` passed 12 template and 16
+Alloy exact test invocations plus scoped formatting. Both unchanged components
+produced 290 bytes of WIT with SHA-256
+`354f1cd66902875f2bfcd2af0ce38df9a8d621c2dc236da24ad9990b7e71f3a6`,
+against canonical WIT SHA-256
+`ccbf131a80302368355a92525463a1d6ed5f98b4a04bb7bf7192a3bcd3b89438`.
+Each decoded `root:component/root` with only import
+`rustok:module/host@1.0.0` and export `run`; the production signature comparator
+accepted both. All four identity, signature and root-drift tests passed in
+each job, and the pinned stdin and nonzero-exit tests, real Wasmtime successes
+and capability refusals repeated successfully. The 38-archive diagnostics
+again proved 12 build-script denials and complete cache-stage refusal for each
+fixture. The registry policy blocker and publication remain open.
 
 The SDK and template package manifests declare their own unchanged
 `0.1.0` release identities in accordance with the

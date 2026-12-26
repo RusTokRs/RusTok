@@ -38,4 +38,12 @@ project separately; the SDK remains the sole WIT/bindings owner.
 - `export!(ComponentType)` and `guest_runtime!()`
 - `SDK_VERSION`, `WIT_PACKAGE`, `WIT_WORLD`, and `WIT_SOURCE`
 
+## Known Limitations / Pending Implementation
+
+Both exact rendered checkout-SDK fixtures pass component root, extracted WIT
+signature and Wasmtime verification. SDK/template publication and canonical
+registry-backed CLI lockfile evidence remain pending; the strict worker
+cache gate currently refuses 12 build-script dependencies in each real
+fixture. See the [implementation evidence](./docs/implementation-plan.md#capability-only-guest-runtime).
+
 See the [local documentation](./docs/README.md).

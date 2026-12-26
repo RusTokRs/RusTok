@@ -332,7 +332,9 @@ showed that `WitOpts::decode_input` reads every present positional path
 using `std::fs::read`, including an explicit dash; it reads stdin only
 when the argument is absent. The worker now omits that argument entirely,
 with an exact two-argument/stdin regression and unchanged failure
-classification. Actual extraction CI evidence is pending.
+classification. [Run 51905888829](https://github.com/RusTokRs/RusTok/actions/runs/51905888829)
+on `fe27bdf` passed real extraction for both unchanged binaries; the former
+comparator still returned `wit_contract_mismatch` on the decoder's root label.
 
 The pinned `wasm-tools component wit` executable receives the exact
 digest-verified bytes via stdin, not a mutable payload path. The immutable
@@ -348,7 +350,27 @@ to the sole SDK WIT source. The versioned host identity, complete function
 set, function kind, ordered parameter names/types and result types must
 match; unsupported shapes, extra resources/types or extra roots are refused.
 The focused CI covers identity, signature and root-drift refusals and
-requires acceptance of both actual extracted guests. Its result is pending.
+requires acceptance of both actual extracted guests.
+[Run 51907985233](https://github.com/RusTokRs/RusTok/actions/runs/51907985233)
+on `f7d4a160d865e22670788b83e5bcb0e343398d92` passed all 28 exact test
+invocations (12 template, 16 Alloy), including the four WIT regressions in
+each job and actual acceptance after bounded extraction. Both components
+exposed the same 290-byte extracted WIT SHA-256
+`354f1cd66902875f2bfcd2af0ce38df9a8d621c2dc236da24ad9990b7e71f3a6`,
+canonical WIT SHA-256
+`ccbf131a80302368355a92525463a1d6ed5f98b4a04bb7bf7192a3bcd3b89438`,
+and pinned executable SHA-256
+`694cb37dcda84a5d557334c1db882b986e43061abdb0af976b41b1614ee4530b`.
+The template component SHA-256 was
+`9227412e7f8d73be69bebdf4bc35ebcd18656ae6d055e3d501c47cddb7b2d290`;
+Alloy's was `e942487430c338e99bd734c3b2b8dbaf0ae099c1a22d40b65667610444c65043`.
+Both decoded `root:component/root`, imported only
+`rustok:module/host@1.0.0`, exported only `run`, and returned
+`accepted_by_current_wit_comparator`. The Wasmtime execution, exact denial
+controls and scoped formatting also passed. The same diagnostic again
+recorded 12 build-script denials across 38 registry archives per fixture;
+full cache-stage admission remains refused, so this is not production
+worker admission.
 This rejects undeclared capability imports; the runner cannot supply WIT text
 or choose the inspection executable. The JSON result is therefore evidence
 about a fixed output, not an unverified substitute for the payload. Publication

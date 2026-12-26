@@ -385,9 +385,20 @@ concrete-component decoder source also confirms the synthetic unversioned
 `root:component/root` label; the worker now compares complete function
 signatures and actual root names to the exact canonical owner WIT contract.
 The fixture CI adds four identity/signature/root regression targets and
-requires actual extracted-WIT acceptance. Repeat CI is pending. Neither
-expected dependency refusal nor local WIT acceptance is production build
-admission or deployment.
+requires actual extracted-WIT acceptance.
+[Run 51905888829](https://github.com/RusTokRs/RusTok/actions/runs/51905888829)
+on `fe27bdf` extracted both unchanged components but the former comparator
+returned `wit_contract_mismatch`. [Run 51907985233](https://github.com/RusTokRs/RusTok/actions/runs/51907985233)
+on `f7d4a16` passed 28 exact invocations (12 template, 16 Alloy), scoped
+formatting and real canonical WIT acceptance for both components. The four
+identity/signature/root regressions and two subprocess regressions passed in
+each job. Both extracted WITs have the same 290-byte SHA-256
+`354f1cd66902875f2bfcd2af0ce38df9a8d621c2dc236da24ad9990b7e71f3a6`;
+component, canonical WIT and executable digests are retained in the
+[worker evidence](../../crates/workers/rustok-module-build-worker/docs/README.md).
+Actual Wasmtime successes/refusals repeated; both complete cache stages again
+refused the 12 build-script violations. Neither expected dependency refusal
+nor local WIT acceptance is production build admission or deployment.
 
 Dependency-specific checks on manifest/lockfile changes, release workflows,
 and required repository approval evaluators retain their own triggers.
