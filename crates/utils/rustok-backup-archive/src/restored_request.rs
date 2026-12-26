@@ -15,7 +15,7 @@ use rustok_migrations::{
     MigrationOwner,
     execution::{
         CapturedMigration, InstallationBindingTransition, RestoredExecutionPhase,
-        RestoredPhasePreview, RestoredPhaseRequest,
+        RestoredPhasePreview, RestoredPhaseRequest, installation_binding,
     },
 };
 use sha2::{Digest, Sha256};
@@ -57,6 +57,7 @@ pub fn prepare_full_migration_request(
         target_plan,
         target_evidence_dir,
         ImportMode::Full,
+        false,
     )
 }
 
@@ -74,6 +75,33 @@ pub fn prepare_partial_migration_request(
         target_plan,
         target_evidence_dir,
         ImportMode::Partial,
+        false,
+    )
+}
+
+/// Prepare a digest-bound, non-executable candidate for the linked
+/// migration owner's separate read-only Standard scope review.
+pub fn prepare_standard_scope_review(
+    reader: impl Read,
+    staged: &Path,
+    target: &CompositionPassport,
+    target_plan: &Path,
+    target_evidence_dir: &Path,
+    partial: bool,
+) -> Result<RestoredPhasePreview> {
+    let mode = if partial {
+        ImportMode::Partial
+    } else {
+        ImportMode::Full
+    };
+    prepare_migration_request(
+        reader,
+        staged,
+        target,
+        target_plan,
+        target_evidence_dir,
+        mode,
+        true,
     )
 }
 
@@ -84,6 +112,7 @@ fn prepare_migration_request(
     target_plan: &Path,
     target_evidence_dir: &Path,
     mode: ImportMode,
+    review_scope_change: bool,
 ) -> Result<RestoredPhasePreview> {
     ensure!(
         fs::symlink_metadata(staged)?.is_dir(),
@@ -122,7 +151,11 @@ fn prepare_migration_request(
 
     let names = preview_migration_names(&manifest.migration_journal, target_plan)?;
     match names.installation_binding_review.transition {
-        InstallationBindingTransition::SameDeclaration => {}
+        InstallationBindingTransition::SameDeclaration if !review_scope_change => {}
+        InstallationBindingTransition::SameDeclaration => {
+            anyhow::bail!("Standard scope review requires a changed Standard binding")
+        }
+        InstallationBindingTransition::StandardScopeChange if review_scope_change => {}
         InstallationBindingTransition::StandardScopeChange => anyhow::bail!(
             "installation schema/composition binding differs; explicit rebinding is required"
         ),
@@ -192,6 +225,16 @@ fn prepare_migration_request(
         .context("target inventory declarations missing")?;
     for entry in entries {
         let owner = &entry["owner"];
+        if review_scope_change
+            && entry["migration"]
+                .as_str()
+                .is_some_and(installation_binding)
+        {
+            ensure!(
+                owner["kind"] == "platform",
+                "target Standard binding must be a platform contributor"
+            );
+        }
         ensure!(
             match owner["kind"].as_str() {
                 Some("platform") => true,
@@ -233,7 +276,15 @@ fn prepare_migration_request(
             crate::MigrationOwner::Platform => MigrationOwner::Platform,
             crate::MigrationOwner::Module { slug } => MigrationOwner::Module { slug: slug.clone() },
         };
-        if absent.contains(row.version.as_str()) {
+        if absent.contains(row.version.as_str())
+            && review_scope_change
+            && installation_binding(&row.version)
+        {
+            ensure!(
+                owner == MigrationOwner::Platform,
+                "historical Standard binding requires platform contributor evidence"
+            );
+        } else if absent.contains(row.version.as_str()) {
             ensure!(
                 matches!(&owner, MigrationOwner::Module { slug } if omitted.contains(slug.as_str())),
                 "missing applied migration is not attributable to an acknowledged excluded module"
@@ -268,7 +319,11 @@ fn prepare_migration_request(
             database_identity: receipt.database_identity,
             captured,
             excluded_modules: receipt.excluded_modules,
-            steps: names.target_not_applied,
+            steps: names
+                .target_not_applied
+                .into_iter()
+                .filter(|name| !review_scope_change || !installation_binding(name))
+                .collect(),
         },
     })
     .context("construct reviewed restored migration request")

@@ -69,6 +69,10 @@ pub struct RestoredExecutionPhase {
 pub struct RestoredMigrationPlan {
     pub selected_applied: Vec<String>,
     pub retained_excluded: Vec<CapturedMigration>,
+    /// Scope marker preserved as captured history, never marked as an omitted owner.
+    pub retained_source_binding: Option<CapturedMigration>,
+    /// Fresh-only target marker deliberately not part of data DDL.
+    pub deferred_target_binding: Option<String>,
     pub pending: Vec<String>,
 }
 
@@ -184,6 +188,68 @@ pub fn plan_restored_migrations(
     captured: &[CapturedMigration],
     excluded_modules: &[String],
 ) -> Result<RestoredMigrationPlan> {
+    plan_restored_migrations_inner(inventory, captured, excluded_modules, false)
+}
+
+/// Read-only plan for the *different Standard scope* case. This is never
+/// accepted by the ordinary restored-phase executor and authorizes no DDL.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct RestoredStandardScopeReview {
+    pub binding: RestoredInstallationBindingReview,
+    pub migration_plan: RestoredMigrationPlan,
+    pub execution_authorized: bool,
+    pub serving_authorized: bool,
+}
+
+pub fn review_standard_scope_migrations(
+    inventory: &MigrationInventory,
+    captured: &[CapturedMigration],
+    excluded_modules: &[String],
+) -> Result<RestoredStandardScopeReview> {
+    let migration_plan =
+        plan_restored_migrations_inner(inventory, captured, excluded_modules, true)?;
+    let binding = assess_restored_installation_binding(
+        captured.iter().map(|row| row.version.as_str()),
+        inventory.migrations().iter().map(String::as_str),
+    )?;
+    Ok(RestoredStandardScopeReview {
+        binding,
+        migration_plan,
+        execution_authorized: false,
+        serving_authorized: false,
+    })
+}
+
+/// Re-derive the candidate against the actual linked inventory. The ordinary
+/// isolated write command rejects changed binding even with this digest.
+pub fn review_standard_scope_request(
+    inventory: &MigrationInventory,
+    preview: &RestoredPhasePreview,
+    acknowledgement: &str,
+) -> Result<RestoredStandardScopeReview> {
+    preview.validate_acknowledgement(acknowledgement)?;
+    if restored_inventory_sha256(inventory)? != preview.request.target_inventory_sha256 {
+        return Err(invalid(
+            "compiled target migration inventory differs from reviewed export",
+        ));
+    }
+    let phase = &preview.request.phase;
+    let review =
+        review_standard_scope_migrations(inventory, &phase.captured, &phase.excluded_modules)?;
+    if review.migration_plan.pending != phase.steps {
+        return Err(invalid(
+            "restored steps differ from exact Standard scope plan",
+        ));
+    }
+    Ok(review)
+}
+
+fn plan_restored_migrations_inner(
+    inventory: &MigrationInventory,
+    captured: &[CapturedMigration],
+    excluded_modules: &[String],
+    review_scope_change: bool,
+) -> Result<RestoredMigrationPlan> {
     if captured.is_empty()
         || captured.len() > MAX_HISTORY
         || inventory.entries().is_empty()
@@ -229,7 +295,13 @@ pub fn plan_restored_migrations(
         ));
     }
     match binding.transition {
-        InstallationBindingTransition::SameDeclaration => {}
+        InstallationBindingTransition::SameDeclaration if !review_scope_change => {}
+        InstallationBindingTransition::SameDeclaration => {
+            return Err(invalid(
+                "Standard scope review requires a changed Standard binding",
+            ));
+        }
+        InstallationBindingTransition::StandardScopeChange if review_scope_change => {}
         InstallationBindingTransition::StandardScopeChange => {
             return Err(invalid(
                 "installation schema/composition binding differs; explicit rebinding is required",
@@ -241,6 +313,29 @@ pub fn plan_restored_migrations(
             ));
         }
     }
+    let mut retained_source_binding = None;
+    let mut deferred_target_binding = None;
+    if review_scope_change {
+        if let DeclaredInstallationBinding::StandardScoped { marker } = &binding.target {
+            let entry = target
+                .get(marker.as_str())
+                .ok_or_else(|| invalid("target scope marker missing"))?;
+            // Omitting a fresh-only marker must not bypass *any* declared
+            // prerequisite or hide unsupported transaction semantics.
+            if entry.use_transaction != Some(true)
+                || !entry.after.is_empty()
+                || inventory
+                    .entries()
+                    .iter()
+                    .any(|step| step.after.contains(marker))
+            {
+                return Err(invalid(
+                    "target scope marker participates in migration prerequisites or unsupported execution",
+                ));
+            }
+            deferred_target_binding = Some(marker.clone());
+        }
+    }
     let mut retained_excluded = Vec::new();
     let mut selected = BTreeSet::new();
     for row in captured {
@@ -249,6 +344,9 @@ pub fn plan_restored_migrations(
                 selected.insert(row.version.as_str());
             }
             Some(_) => return Err(invalid("applied migration contributor changed")),
+            None if installation_binding(&row.version) && review_scope_change => {
+                retained_source_binding = Some(row.clone());
+            }
             None if installation_binding(&row.version) => {
                 return Err(invalid(
                     "installation schema/composition binding differs; explicit rebinding is required",
@@ -266,6 +364,9 @@ pub fn plan_restored_migrations(
     let mut selected_applied = Vec::new();
     let mut pending = Vec::new();
     for entry in inventory.entries() {
+        if deferred_target_binding.as_deref() == Some(entry.migration.as_str()) {
+            continue;
+        }
         if selected.contains(entry.migration.as_str()) {
             if entry
                 .after
@@ -295,6 +396,8 @@ pub fn plan_restored_migrations(
     Ok(RestoredMigrationPlan {
         selected_applied,
         retained_excluded,
+        retained_source_binding,
+        deferred_target_binding,
         pending,
     })
 }

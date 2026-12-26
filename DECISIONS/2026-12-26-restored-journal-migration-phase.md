@@ -140,6 +140,16 @@ JSON file. Until that owner boundary is implemented, a changed binding
 remains a blocker to execution and serving. The read-only classifier
 reports the exact two declarations and distinguishes a Standard scope
 change from an unsupported layout change without authorizing either.
+A separate read-only changed-Standard review may derive the exact
+candidate data steps from the actual target inventory and captured
+contributors. Preserve the original platform marker as a distinct
+historical row; defer the target fresh-only marker, never treat it as
+applied. Refuse any declared prerequisite involving that deferred marker
+or unsupported execution semantics. Recompute the candidate against the
+linked target's exact inventory digest and the operator-reviewed archive
+handoff. A candidate is not a plan accepted by the ordinary executor;
+only a subsequent independently admitted owner operation may authorize
+isolated data DDL.
 
 The subsequent isolated execution contract must independently verify source
 layout and platform marker provenance, target layout and current signed

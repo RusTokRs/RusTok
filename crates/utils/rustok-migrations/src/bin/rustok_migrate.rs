@@ -10,14 +10,14 @@ use std::{
 
 use rustok_migrations::{
     InstallationSchema,
-    execution::{ExecutionPhase, RestoredPhasePreview, StepRunner},
+    execution::{ExecutionPhase, RestoredPhasePreview, StepRunner, review_standard_scope_request},
     installation_inventory, pending_installation_migrations,
     verification::APPLIED_STEP_PREFIX,
 };
 use sea_orm_migration::sea_orm::Database;
 
 const PHASE_LIMIT: u64 = 1024 * 1024;
-const USAGE: &str = "usage: rustok-migrate <up [--phase <json-file> | --schema iggy]|status|restore-phase --schema standard|iggy --isolated-target --acknowledge <sha256> <request.json>>";
+const USAGE: &str = "usage: rustok-migrate <up [--phase <json-file> | --schema iggy]|status|review-standard-scope --acknowledge <sha256> <request.json>|restore-phase --schema standard|iggy --isolated-target --acknowledge <sha256> <request.json>>";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Command {
@@ -26,6 +26,10 @@ enum Command {
     },
     InitializeIggy,
     Status,
+    ReviewStandardScope {
+        acknowledgement: String,
+        path: PathBuf,
+    },
     RestorePhase {
         schema: InstallationSchema,
         acknowledgement: String,
@@ -76,10 +80,21 @@ fn parse_command(arguments: &[String]) -> Result<Command, Box<dyn Error + Send +
                 path: path.into(),
             })
         }
+        [command, flag, acknowledgement, path]
+            if command == "review-standard-scope"
+                && flag == "--acknowledge"
+                && !acknowledgement.trim().is_empty()
+                && !path.trim().is_empty() =>
+        {
+            Ok(Command::ReviewStandardScope {
+                acknowledgement: acknowledgement.clone(),
+                path: path.into(),
+            })
+        }
         [command] if command == "status" => Ok(Command::Status),
         [] => Err(invalid_input(format!("missing command; {USAGE}"))),
         [command] => Err(invalid_input(format!(
-            "unsupported command {command:?}; only up, status and restore-phase are allowed",
+            "unsupported command {command:?}; only up, status, review-standard-scope and restore-phase are allowed",
         ))),
         _ => Err(invalid_input(format!("invalid arguments; {USAGE}"))),
     }
@@ -97,6 +112,17 @@ fn read_phase(reader: impl Read) -> Result<ExecutionPhase, Box<dyn Error + Send 
 async fn run() -> Result<(), Box<dyn Error + Send + Sync>> {
     let arguments = env::args().skip(1).collect::<Vec<_>>();
     let command = parse_command(&arguments)?;
+    if let Command::ReviewStandardScope {
+        acknowledgement,
+        path,
+    } = &command
+    {
+        let preview = RestoredPhasePreview::read(File::open(path)?)?;
+        let inventory = InstallationSchema::Standard.inventory()?;
+        let review = review_standard_scope_request(&inventory, &preview, acknowledgement)?;
+        println!("{}", serde_json::to_string_pretty(&review)?);
+        return Ok(());
+    }
     let database_url = env::var("DATABASE_URL")
         .map_err(|_| invalid_input("DATABASE_URL must be set for rustok-migrate"))?;
     if database_url.trim().is_empty() {
@@ -144,7 +170,7 @@ async fn run() -> Result<(), Box<dyn Error + Send + Sync>> {
     match command {
         Command::Up { phase } => run_up(&database_url, phase, inventory).await,
         Command::InitializeIggy => run_up(&database_url, None, inventory).await,
-        Command::Status | Command::RestorePhase { .. } => {
+        Command::Status | Command::RestorePhase { .. } | Command::ReviewStandardScope { .. } => {
             unreachable!("command returned before selecting the ordinary write plan")
         }
     }

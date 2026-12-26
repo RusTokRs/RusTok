@@ -615,8 +615,16 @@ structurally rather than through a broad text allowlist.
      Reviewed import now records PostgreSQL cluster system identifier and
      database OID, and migration execution rechecks both under its lock.
      Missing catalog privilege, wrong incarnation and same-name foreign
-     cluster are pending targeted CI. Actual database endpoint authorization,
-     data-owner contracts, and cross-scope execution remain separate.
+     cluster refused in [run 51985886227](https://github.com/RusTokRs/RusTok/actions/runs/51985886227)
+     on `d92e15fd`: fifteen exact unit invocations, both physical fixtures,
+     scoped formatting and stock CLI compilation passed.
+     Changed Standard scope now has a distinct read-only archive handoff
+     and linked inventory planner preserving source marker provenance,
+     deferring the target marker and refusing any dependency on that
+     deferred marker. Ordinary execution remains closed. Targeted synthetic
+     handoff and actual stock CLI review evidence are pending; actual
+     database endpoint authorization, data-owner contracts, and cross-scope
+     execution remain separate.
      Verify empty
      and retained-data cases, preserve owner rows/objects/history and expose
      partial outcome; Core, active dependency, integrity and security failures

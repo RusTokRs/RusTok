@@ -7,6 +7,7 @@ use rustok_migrations::{
     execution::{
         CapturedMigration, ExecutionError, ExecutionPhase, RestoredDatabaseIdentity,
         RestoredExecutionPhase, RestoredPhasePreview, StepRunner, plan_restored_migrations,
+        review_standard_scope_migrations, review_standard_scope_request,
     },
 };
 use sea_orm_migration::prelude::*;
@@ -27,6 +28,8 @@ const BUSINESS: &str = "m_fixture_02_business";
 const BACKFILL: &str = "m_fixture_03_backfill";
 const EXTRA: &str = "m_fixture_04_extra";
 const EARLY_EXTRA: &str = "m_fixture_01_extra";
+const SCOPE_TARGET: &str = "m20250101_000000_bind_standard_scope_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const SCOPE_SOURCE: &str = "m20250101_000000_bind_standard_scope_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 
 fn body(name: &str, fail: bool) -> &'static str {
     match name {
@@ -45,6 +48,7 @@ fn body(name: &str, fail: bool) -> &'static str {
         EXTRA | EARLY_EXTRA => {
             "CREATE TABLE extra_preferences (id integer PRIMARY KEY, value text NOT NULL); INSERT INTO extra_preferences VALUES (1,'default')"
         }
+        SCOPE_TARGET | SCOPE_SOURCE => "SELECT 1/0", // fresh-only sentinel must not run
         _ => panic!("unknown fixture migration"),
     }
 }
@@ -136,6 +140,16 @@ fn target_inventory(
     interleaved: bool,
     exclude_business: bool,
 ) -> MigrationInventory {
+    target_inventory_with_platform(newer, fail, interleaved, exclude_business, vec![])
+}
+
+fn target_inventory_with_platform(
+    newer: bool,
+    fail: bool,
+    interleaved: bool,
+    exclude_business: bool,
+    platform: Vec<Box<dyn MigrationTrait>>,
+) -> MigrationInventory {
     let base = FixtureOwner {
         names: if newer {
             vec![BASE, BACKFILL]
@@ -162,7 +176,7 @@ fn target_inventory(
     if newer {
         modules.push(ModuleMigrationSource::from_source("fixture_extra", &extra));
     }
-    MigrationInventory::compose(vec![], &modules).unwrap()
+    MigrationInventory::compose(platform, &modules).unwrap()
 }
 
 fn command(program: &str, port: u16, user: &str, database: &str) -> Command {
@@ -240,6 +254,16 @@ fn stage_identity(dir: &Path, newer: bool, interleaved: bool) -> PathBuf {
 }
 
 fn stage_identity_for(dir: &Path, newer: bool, interleaved: bool, omit_business: bool) -> PathBuf {
+    let executable = target_inventory(newer, false, interleaved, omit_business);
+    stage_identity_inventory(dir, newer, omit_business, executable)
+}
+
+fn stage_identity_inventory(
+    dir: &Path,
+    newer: bool,
+    omit_business: bool,
+    executable: MigrationInventory,
+) -> PathBuf {
     fs::create_dir_all(dir).unwrap();
     let mut modules = vec![
         json!({"moduleSlug":"business_plus","version":"0.1.0","kind":"optional"}),
@@ -257,7 +281,6 @@ fn stage_identity_for(dir: &Path, newer: bool, interleaved: bool, omit_business:
         serde_json::to_vec(&pages).unwrap(),
     )
     .unwrap();
-    let executable = target_inventory(newer, false, interleaved, omit_business);
     let plan = format!("{}\n", serde_json::to_string_pretty(&executable).unwrap()).into_bytes();
     let plan_path = dir.join("migration-plan.json");
     fs::write(&plan_path, &plan).unwrap();
@@ -966,6 +989,178 @@ async fn older_archive_forward_migrates_on_newer_composition() {
             "2"
         );
     }
+
+    // Same reviewed full import, but a different Standard scope marker in the
+    // target's actual linked synthetic inventory. Prepare a review candidate
+    // from the real archive and prior import receipt; ordinary execution
+    // must refuse it, and neither marker is an executable data migration.
+    let scoped_inventory = || {
+        target_inventory_with_platform(
+            true,
+            false,
+            true,
+            false,
+            vec![Box::new(FixtureStep {
+                name: SCOPE_TARGET,
+                fail: false,
+            })],
+        )
+    };
+    let scoped_evidence = root.path().join("scope-target");
+    let scoped_plan = stage_identity_inventory(&scoped_evidence, true, false, scoped_inventory());
+    let candidate = RestoredPhasePreview::read(
+        success(
+            invoke(
+                TARGET,
+                "forward_restore",
+                "postgres",
+                &[
+                    "prepare-standard-scope-review",
+                    "--full",
+                    path(&archive),
+                    path(&full_stage),
+                    path(&gap_modules),
+                    path(&scoped_plan),
+                    path(&scoped_evidence),
+                ],
+            ),
+            "changed Standard scope review handoff",
+        )
+        .as_bytes(),
+    )
+    .unwrap();
+    let scope_review = review_standard_scope_request(
+        &scoped_inventory(),
+        &candidate,
+        &candidate.acknowledgement_sha256,
+    )
+    .unwrap();
+    assert_eq!(scope_review.migration_plan.pending, [EARLY_EXTRA, BACKFILL]);
+    assert_eq!(
+        scope_review
+            .migration_plan
+            .deferred_target_binding
+            .as_deref(),
+        Some(SCOPE_TARGET)
+    );
+    assert!(
+        scope_review
+            .migration_plan
+            .retained_source_binding
+            .is_none()
+    );
+    assert!(!scope_review.execution_authorized && !scope_review.serving_authorized);
+    assert!(
+        StepRunner::connect_acknowledged_restored_phase(
+            &full_url,
+            scoped_inventory(),
+            candidate.clone(),
+            &candidate.acknowledgement_sha256
+        )
+        .await
+        .is_err()
+    );
+    assert!(
+        review_standard_scope_request(
+            &inventory(true, false, true),
+            &candidate,
+            &candidate.acknowledgement_sha256
+        )
+        .is_err()
+    );
+    assert!(
+        review_standard_scope_request(&scoped_inventory(), &candidate, &"0".repeat(64)).is_err()
+    );
+    let mut wrong_scope_steps = candidate.request.clone();
+    wrong_scope_steps
+        .phase
+        .steps
+        .insert(0, SCOPE_TARGET.to_owned());
+    let wrong_scope_steps = RestoredPhasePreview::new(wrong_scope_steps).unwrap();
+    assert!(
+        review_standard_scope_request(
+            &scoped_inventory(),
+            &wrong_scope_steps,
+            &wrong_scope_steps.acknowledgement_sha256
+        )
+        .is_err()
+    );
+    let old_marker = CapturedMigration {
+        version: SCOPE_SOURCE.to_owned(),
+        applied_at: 123,
+        owner: MigrationOwner::Platform,
+    };
+    let mut old_scoped_history = candidate.request.phase.captured.clone();
+    old_scoped_history.push(old_marker.clone());
+    old_scoped_history.sort_by(|a, b| a.version.cmp(&b.version));
+    let from_scoped =
+        review_standard_scope_migrations(&scoped_inventory(), &old_scoped_history, &[]).unwrap();
+    assert_eq!(
+        from_scoped.migration_plan.retained_source_binding,
+        Some(old_marker.clone())
+    );
+    assert_eq!(
+        from_scoped
+            .migration_plan
+            .deferred_target_binding
+            .as_deref(),
+        Some(SCOPE_TARGET)
+    );
+    let to_unmarked =
+        review_standard_scope_migrations(&inventory(true, false, true), &old_scoped_history, &[])
+            .unwrap();
+    assert_eq!(
+        to_unmarked.migration_plan.retained_source_binding,
+        Some(old_marker)
+    );
+    assert!(to_unmarked.migration_plan.deferred_target_binding.is_none());
+    assert_eq!(to_unmarked.migration_plan.pending, [EARLY_EXTRA, BACKFILL]);
+    // A platform marker explicitly referenced by a domain migration cannot
+    // be deferred: that would bypass a prerequisite.
+    struct RequiresScopeMarker;
+    impl MigrationSource for RequiresScopeMarker {
+        fn migrations(&self) -> Vec<Box<dyn MigrationTrait>> {
+            FixtureOwner {
+                names: vec![BASE, BACKFILL],
+                fail: false,
+            }
+            .migrations()
+        }
+        fn migration_dependencies(&self) -> Vec<MigrationDependencyDescriptor> {
+            vec![MigrationDependencyDescriptor::new(
+                BACKFILL,
+                vec![SCOPE_TARGET],
+            )]
+        }
+    }
+    let requires = RequiresScopeMarker;
+    let business = FixtureOwner {
+        names: vec![BUSINESS],
+        fail: false,
+    };
+    let dependent_inventory = MigrationInventory::compose(
+        vec![Box::new(FixtureStep {
+            name: SCOPE_TARGET,
+            fail: false,
+        })],
+        &[
+            ModuleMigrationSource::from_source("fixture_base", &requires),
+            ModuleMigrationSource::from_source("business_plus", &business),
+        ],
+    )
+    .unwrap();
+    assert!(
+        review_standard_scope_migrations(&dependent_inventory, &old_scoped_history, &[]).is_err()
+    );
+    assert_eq!(
+        sql(
+            TARGET,
+            "forward_restore",
+            full_db,
+            "SELECT count(*) FROM public.seaql_migrations"
+        ),
+        "2"
+    );
 
     let mut full_runner = StepRunner::connect_acknowledged_restored_phase(
         &full_url,
@@ -1712,6 +1907,8 @@ async fn older_archive_forward_migrates_on_newer_composition() {
         "full_history_and_replay_preserved",
         "reviewed_catalog_permission_required_before_creation",
         "wrong_cluster_and_database_oid_refused_before_migration",
+        "standard_scope_candidate_preserves_history_without_executing_marker",
+        "standard_scope_candidate_refuses_deferred_prerequisite_and_wrong_request",
     ] {
         evidence[key] = json!(true);
     }

@@ -138,8 +138,14 @@ deliberately unusable database URL, and formatting.
 also passed sixteen targeted invocations and stock migrator compilation.
 Reviewed import now requires current PostgreSQL primary/catalog observation,
 binds the cluster system identifier and database OID, and the locked
-migration session rechecks both. Exact-target and privilege refusal
-evidence is pending CI. Authenticated owner-aware execution
+migration session rechecks both. [Run 51985886227](https://github.com/RusTokRs/RusTok/actions/runs/51985886227)
+on `d92e15fd` passed fifteen exact unit invocations, both physical fixtures,
+formatting and stock CLI compilation.
+[Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51985886227/artifacts/17926916364).
+Changed Standard scope now has a read-only reviewed archive handoff and
+linked inventory planner that retains original binding, defers target
+marker and refuses dependencies on it; no database is connected. Targeted
+synthetic and stock CLI planning evidence is pending. Authenticated owner-aware execution
 admission and partial serving are open.
 
 ## Main Documents

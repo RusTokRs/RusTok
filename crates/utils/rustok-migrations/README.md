@@ -513,8 +513,22 @@ or a different incarnation cannot satisfy the binding. The restore operator
 must already have read access to `pg_control_system()`; the runner does
 not grant permissions. This is a physical identity observation, not an
 authenticated endpoint, archive, current operator or serving receipt.
-Old transient requests require a newly reviewed import. Targeted evidence
-is pending CI.
+Old transient requests require a newly reviewed import.
+[Run 51985886227](https://github.com/RusTokRs/RusTok/actions/runs/51985886227)
+on `d92e15fd` passed fifteen exact unit invocations, both physical
+fixtures, formatting and stock CLI compilation; denied catalog permission,
+wrong OID and same-name foreign cluster were refused.
+
+For a changed Standard composition, `review-standard-scope` is a
+separate read-only command consuming the reviewed archive's candidate
+request. It reuses the canonical restored planner and exact linked
+inventory digest. Only a changed Standard declaration is eligible;
+the prior platform marker is retained as history, the target marker is
+deferred, and no domain migration may depend on the deferred marker.
+The result exposes pending data steps and explicit false execution/serving
+authorization. Neither marker is applied by the command. The ordinary
+restored-phase runner continues to reject this candidate. Targeted synthetic
+handoff and stock Core CLI planning evidence is pending.
 
 ### Verification evidence
 
