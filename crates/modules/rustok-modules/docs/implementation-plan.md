@@ -3151,6 +3151,41 @@ were intentionally not run.
   exit, two-artifact version migration, actual backup/restore and Recovery
   cutover, production registry credentials and release signing remain open.
 
+  Compatible two-artifact Core rehearsal (2026-12-26 UTC): independently
+  built predecessor `3ce867fb48ed471cc633c4b98ac87b164121cdec` and successor
+  `5041c7c8359f02ce1aa083731b3187aa75fecdb0` as local debug executables.
+  The canonical 13-owner Core browser-smoke membership was retained with
+  the fixture's Linux target and release manifest profile, without embedded
+  clients. The real CLI and both server composition probes agreed on
+  `169589906118369553dcd3aa877913d29cf2e943a2a697601ca3e64ca66f5865`;
+  predecessor and successor executable SHA-256 values were
+  `8ba2b2c1567b049f1889c015380a307d61e87352a0fcdb2890bfafe601c378a2`
+  and `53c86aac29451c87215965be67df68b59418d253196d357e3f5152baa6751405`.
+  On disposable PostgreSQL 17.12, distinct mTLS peers, real `pg_dump` and
+  `pg_restore`, the compatible update rehearsed a backup on an isolated
+  database, proved actual predecessor exit, and activated the successor
+  with the same live data. The managed Recovery then rehearsed a fresh
+  post-update backup on another isolated database, stopped the precise
+  active PID, and recorded its authenticated exit. Separate signed
+  Recovery launch, paused retained PID, one-use worker grant, real loopback
+  TLS SMTP readiness, temporary traffic and ingress, and independent
+  signed cutover preflight succeeded with the actual controller and agent
+  executable. Wrong-artifact, cross-channel and stale/degraded decisions
+  were refused. The retained process read real persisted accounts; the
+  normal compatible restart also performed a new write with the original
+  database journal and owner heads unchanged. The second full run severed
+  the controller relay: ingress withdrew before expiry, the retained PID
+  exited, and the local launch fence remained. The initial controller-loss
+  fixture incorrectly expected that fence to disappear before its planned
+  normal restart; corrected expectations now require retention and forbid
+  bypassing it. Both full scenarios passed on the corrected test, including
+  the real drain and paused-successor subprocess checks in each run. No
+  runtime safety fence changed. This supersedes the earlier fixture-only
+  predecessor/backup evidence for compatible Core. Different migration
+  inventories, a permanent owner-authorized Recovery serving/activation
+  transition, real multi-node placement, production signing and registry
+  credentials remain separate open acceptance boundaries.
+
   Tenant lifecycle and removal now share the exact lock graph reverse
   dependency check. Deactivation checks the prospective active selection
   transactionally, and uninstall retains the active rollback-predecessor

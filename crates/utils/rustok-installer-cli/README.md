@@ -381,6 +381,10 @@ Update launch config), using the independent key in
 `rustok.core_recovery_launch`, not `rustok.core_update_launch`. This records
 the paused-launch decision only. It cannot dispatch, start workers, or open
 traffic; the Update launch transport does not consume it.
+Set `RUSTOK_NATIVE_STOCK_RECOVERY_LAUNCH_CLI=1` with the complete Recovery
+execution fixture to exercise this separate signed launch decision and its
+exact replay. Without this flag, the physical test ends the managed Recovery
+path after the durable exit and only checks the test-only compatible restart.
 
 The separately opted-in node mode `native_recovery_boot` reads a bounded
 absolute JSON file named by `RUSTOK_ARTIFACT_NODE_AGENT_RECOVERY_BOOT_CONFIG`.
@@ -395,6 +399,10 @@ its own image and confirms its PID against the owner before initializing any
 workers or binding a listener. Older executables without that server mode
 cannot take part in managed Recovery. Do not use a normal serving entry point
 to bypass the check.
+For the stock fixture, build the real agent executable with
+`cargo build --locked -p rustok-artifact-node-agent --bin rustok-artifact-node-agent`
+and set `RUSTOK_NATIVE_STOCK_RECOVERY_BOOT_AGENT` to its absolute path. The
+earlier subprocess test executable is not a replacement for this binary.
 
 While that process is paused, `install recovery-worker-plan` uses the same
 read-only config and explicit rollout ID to obtain the confirmed boot
@@ -471,7 +479,9 @@ atomically to the fresh handoff path. The listener is loopback-only and
 cannot renew or change release state. Use `RUSTOK_NATIVE_STOCK_RECOVERY_INGRESS=1` together with the local
 Recovery traffic fixture. Enable `RUSTOK_NATIVE_STOCK_RECOVERY_BRIDGE=1`
 for a real agent bridge; add `RUSTOK_NATIVE_STOCK_RECOVERY_BRIDGE_DROP_CONTROLLER=1`
-to verify withdrawal before expiry on connection loss.
+to verify withdrawal before expiry on connection loss. That branch expects
+the Recovery agent to stop without clearing its local launch fence; it must
+not start the test-only normal-serving restart around that retained fence.
 
 Use `install recovery-cutover-plan` on a fresh observation from that
 bridge. Independently sign a `rustok.core_recovery_cutover` intent over
@@ -483,6 +493,9 @@ with `controller_endpoint`, `placement`, `target`, `tools`, `node_id`,
 `receipt_file` and `cutover_file`. Neither command switches traffic or
 creates a serving lease. The proof can expire before the temporary
 ingress itself.
+Set `RUSTOK_NATIVE_STOCK_RECOVERY_CUTOVER=1` with the live Recovery bridge
+fixture to run the signed preflight and check refusal after expiry. This is
+not a permanent Recovery activation or release transition.
 
 Set `RUSTOK_NATIVE_STOCK_RECOVERY_TRAFFIC=1` alongside the healthy SMTP
 worker fixture to exercise this stage. On the 826-entry Content journal,
