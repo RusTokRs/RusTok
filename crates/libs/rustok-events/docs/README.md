@@ -15,6 +15,10 @@ Resolver aliases, resolver keys, and values remain private. The atomic
 repository-owned replacement is recorded in the
 [owner-boundary decision](../../../../DECISIONS/2026-07-01-port-contract-ownership-and-runtime-feature-boundary.md).
 
+Native consumers can recover the validated storage binding with
+`EventEnvelope::storage_scope` after authenticating the event source. The
+envelope format is unchanged. A missing binding fails conversion.
+
 ## Purpose
 
 - publish a unified event-contract layer for the platform;

@@ -2,11 +2,13 @@ use crate::editor::AdminEditorRuntime;
 use crate::i18n::t;
 use fly::{PageSelection, RenderPolicy};
 use leptos::prelude::*;
-use rustok_page_builder::runtime_scenario_release::PageBuilderScenarioBaselineChange;
-use rustok_page_builder::{
+use rustok_page_builder::capture_runtime_scenario_baseline;
+use rustok_page_builder::evaluate_runtime_scenario_release;
+use rustok_page_builder_ports::scenario::PageBuilderScenarioBaselineChange;
+use rustok_page_builder_ports::scenario::{
     FLY_RUNTIME_SCENARIO_RELEASE_BASELINE, RuntimeScenarioReleaseBaseline,
     RuntimeScenarioReleasePolicy, RuntimeScenarioReleaseStatus, RuntimeScenarioRenderChange,
-    RuntimeScenarioRenderChangeImpact, evaluate_runtime_scenario_release,
+    RuntimeScenarioRenderChangeImpact,
 };
 use rustok_ui_core::UiRouteContext;
 use std::sync::Arc;
@@ -90,7 +92,7 @@ pub fn RuntimeScenarioRegressionPanel(
                                     controller.page_id(),
                                     controller.editor().revision().project_hash.hex(),
                                 );
-                                RuntimeScenarioReleaseBaseline::capture(
+                                capture_runtime_scenario_baseline(
                                     baseline_id,
                                     controller.editor().document(),
                                     &PageSelection::Index(controller.active_page_index()),

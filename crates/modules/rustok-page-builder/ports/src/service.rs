@@ -102,3 +102,16 @@ pub trait PageBuilderProjectStore: Send + Sync {
         project_data: serde_json::Value,
     ) -> PageBuilderServiceResult<PageBuilderProjectSaveResult>;
 }
+
+impl From<crate::rollout::BuilderRolloutError> for PageBuilderServiceError {
+    fn from(value: crate::rollout::BuilderRolloutError) -> Self {
+        match value {
+            crate::rollout::BuilderRolloutError::CapabilityDisabled(capability) => {
+                Self::CapabilityDisabled(capability.to_string())
+            }
+            crate::rollout::BuilderRolloutError::InvalidFlagCombination(message) => {
+                Self::Validation(message)
+            }
+        }
+    }
+}

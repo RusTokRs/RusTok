@@ -1,5 +1,9 @@
 # rustok-outbox-storage
 
+`idempotency::admit_bound` accepts the owner's admitted storage scope. It
+uses the existing caller key and admission path so persisted receipts remain
+addressable with the same actor, operation, subject and command identity.
+
 Migration `m20261203_000003_add_outbox_consumer_routes` adds an optional route
 scope to `sys_event_consumers`. A scoped registration requires a matching
 event type and exact route in `outbox_delivery_checkpoints` for acknowledgements,

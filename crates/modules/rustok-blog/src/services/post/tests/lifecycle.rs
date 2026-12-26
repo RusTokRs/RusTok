@@ -61,6 +61,7 @@ async fn create_and_update_post_store_channel_visibility_in_typed_relation() {
         PostService::new(db.clone(), event_bus).with_channel_runtime(native_channel_runtime(&db));
 
     let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(tenant_id).unwrap();
     seed_tenant(&db, tenant_id).await;
     seed_channel(&db, tenant_id, "web").await;
     seed_channel(&db, tenant_id, "mobile").await;
@@ -69,7 +70,7 @@ async fn create_and_update_post_store_channel_visibility_in_typed_relation() {
 
     let post_id = post_service
         .create_post(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            storage,
             admin.clone(),
             CreatePostInput {
                 command_id: uuid::Uuid::new_v4(),
@@ -93,12 +94,7 @@ async fn create_and_update_post_store_channel_visibility_in_typed_relation() {
         .expect("post should be created");
 
     let created = post_service
-        .get_post(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            admin.clone(),
-            post_id,
-            "en",
-        )
+        .get_post(storage, admin.clone(), post_id, "en")
         .await
         .expect("post should load");
     assert_eq!(
@@ -109,7 +105,7 @@ async fn create_and_update_post_store_channel_visibility_in_typed_relation() {
 
     post_service
         .update_post(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            storage,
             post_id,
             admin.clone(),
             uuid::Uuid::new_v4(),
@@ -134,12 +130,7 @@ async fn create_and_update_post_store_channel_visibility_in_typed_relation() {
         .expect("post should update");
 
     let updated = post_service
-        .get_post(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            admin,
-            post_id,
-            "en",
-        )
+        .get_post(storage, admin, post_id, "en")
         .await
         .expect("updated post should load");
     assert_eq!(updated.channel_slugs, vec!["storefront".to_string()]);
@@ -152,11 +143,11 @@ async fn empty_post_patch_confirms_the_current_revision_without_side_effects() {
     ensure_blog_schema(&db).await;
     let event_bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
     let service = PostService::new(db.clone(), event_bus);
-    let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(Uuid::new_v4()).unwrap();
     let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
     let post_id = service
         .create_post(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            storage,
             admin.clone(),
             CreatePostInput {
                 command_id: Uuid::new_v4(),
@@ -182,7 +173,7 @@ async fn empty_post_patch_confirms_the_current_revision_without_side_effects() {
 
     service
         .update_post(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            storage,
             post_id,
             admin,
             uuid::Uuid::new_v4(),
@@ -204,10 +195,11 @@ async fn post_snapshot_confirmation_rejects_a_concurrent_lifecycle_change() {
     let event_bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
     let service = PostService::new(db.clone(), event_bus);
     let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(tenant_id).unwrap();
     let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
     let post_id = service
         .create_post(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            storage,
             admin,
             CreatePostInput {
                 command_id: Uuid::new_v4(),
@@ -229,13 +221,7 @@ async fn post_snapshot_confirmation_rejects_a_concurrent_lifecycle_change() {
         )
         .await
         .unwrap();
-    let stale = service
-        .find_post(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            post_id,
-        )
-        .await
-        .unwrap();
+    let stale = service.find_post(storage, post_id).await.unwrap();
 
     db.execute_raw(Statement::from_sql_and_values(
         db.get_database_backend(),
@@ -250,12 +236,7 @@ async fn post_snapshot_confirmation_rejects_a_concurrent_lifecycle_change() {
     .unwrap();
 
     let txn = db.begin().await.unwrap();
-    let result = PostService::confirm_post_snapshot_in_tx(
-        &txn,
-        rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-        &stale,
-    )
-    .await;
+    let result = PostService::confirm_post_snapshot_in_tx(&txn, storage, &stale).await;
     assert!(matches!(result, Err(BlogError::Conflict(_))));
     txn.rollback().await.unwrap();
 }
@@ -267,10 +248,11 @@ async fn pin_snapshot_confirmation_rejects_a_concurrent_pin_change() {
     let event_bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
     let service = PostService::new(db.clone(), event_bus);
     let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(tenant_id).unwrap();
     let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
     let post_id = service
         .create_post(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            storage,
             admin.clone(),
             CreatePostInput {
                 command_id: Uuid::new_v4(),
@@ -292,21 +274,8 @@ async fn pin_snapshot_confirmation_rejects_a_concurrent_pin_change() {
         )
         .await
         .unwrap();
-    service
-        .pin_post(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            post_id,
-            admin,
-        )
-        .await
-        .unwrap();
-    let stale = service
-        .find_post(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            post_id,
-        )
-        .await
-        .unwrap();
+    service.pin_post(storage, post_id, admin).await.unwrap();
+    let stale = service.find_post(storage, post_id).await.unwrap();
     assert!(stale.is_pinned);
     assert!(stale.pinned_at.is_some());
 
@@ -319,12 +288,7 @@ async fn pin_snapshot_confirmation_rejects_a_concurrent_pin_change() {
     .unwrap();
 
     let txn = db.begin().await.unwrap();
-    let result = super::super::pin::confirm_pin_state_in_tx(
-        &txn,
-        rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-        &stale,
-    )
-    .await;
+    let result = super::super::pin::confirm_pin_state_in_tx(&txn, storage, &stale).await;
     assert!(matches!(result, Err(BlogError::Conflict(_))));
     txn.rollback().await.unwrap();
 }
@@ -338,10 +302,11 @@ async fn lifecycle_transition_write_enforces_the_source_state_and_transition_gra
         TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone()))),
     );
     let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(tenant_id).unwrap();
     let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
     let post_id = service
         .create_post(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            storage,
             admin,
             CreatePostInput {
                 command_id: Uuid::new_v4(),
@@ -364,17 +329,14 @@ async fn lifecycle_transition_write_enforces_the_source_state_and_transition_gra
         .await
         .expect("draft should be created");
     let post = service
-        .find_post(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            post_id,
-        )
+        .find_post(storage, post_id)
         .await
         .expect("post should load");
 
     let txn = db.begin().await.expect("transaction should begin");
     let invalid_edge = apply_status_transition_in_tx(
         &txn,
-        rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+        storage,
         post_id,
         post.author_id,
         post.version,
@@ -410,7 +372,7 @@ async fn lifecycle_transition_write_enforces_the_source_state_and_transition_gra
     let txn = db.begin().await.expect("transaction should begin");
     let stale_edge = apply_status_transition_in_tx(
         &txn,
-        rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+        storage,
         post_id,
         post.author_id,
         post.version,
@@ -430,10 +392,7 @@ async fn lifecycle_transition_write_enforces_the_source_state_and_transition_gra
         .expect("stale transition transaction should roll back");
 
     let after = service
-        .find_post(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            post_id,
-        )
+        .find_post(storage, post_id)
         .await
         .expect("post should remain readable");
     assert_eq!(after.status, "archived");
@@ -448,11 +407,11 @@ async fn scheduled_transition_rejects_changed_intent_even_at_the_same_revision()
         db.clone(),
         TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone()))),
     );
-    let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(Uuid::new_v4()).unwrap();
     let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
     let post_id = service
         .create_post(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            storage,
             admin.clone(),
             CreatePostInput {
                 command_id: Uuid::new_v4(),
@@ -485,20 +444,14 @@ async fn scheduled_transition_rejects_changed_intent_even_at_the_same_revision()
         .exec(&db)
         .await
         .unwrap();
-    let snapshot = service
-        .find_post(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            post_id,
-        )
-        .await
-        .unwrap();
+    let snapshot = service.find_post(storage, post_id).await.unwrap();
     let observed_schedule = snapshot.scheduled_at.unwrap();
 
     // A canonical cancellation advances the owner revision, which must fence
     // a previously scanned candidate.
     service
         .update_post(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            storage,
             post_id,
             admin,
             uuid::Uuid::new_v4(),
@@ -509,13 +462,7 @@ async fn scheduled_transition_rejects_changed_intent_even_at_the_same_revision()
         )
         .await
         .unwrap();
-    let cancelled = service
-        .find_post(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            post_id,
-        )
-        .await
-        .unwrap();
+    let cancelled = service.find_post(storage, post_id).await.unwrap();
     assert!(cancelled.scheduled_at.is_none());
     assert!(cancelled.version > snapshot.version);
 
@@ -525,7 +472,7 @@ async fn scheduled_transition_rejects_changed_intent_even_at_the_same_revision()
         let txn = db.begin().await.unwrap();
         let result = apply_status_transition_in_tx(
             &txn,
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            storage,
             post_id,
             snapshot.author_id,
             expected_version,
@@ -540,19 +487,10 @@ async fn scheduled_transition_rejects_changed_intent_even_at_the_same_revision()
         txn.rollback().await.unwrap();
     }
 
-    let report = service
-        .publish_scheduled_posts(rustok_api::StorageScope::try_from(tenant_id).unwrap(), 1)
-        .await
-        .unwrap();
+    let report = service.publish_scheduled_posts(storage, 1).await.unwrap();
     assert!(report.published_ids.is_empty());
     assert!(!report.needs_retry());
-    let after = service
-        .find_post(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            post_id,
-        )
-        .await
-        .unwrap();
+    let after = service.find_post(storage, post_id).await.unwrap();
     assert_eq!(after.status, status_to_storage(BlogPostStatus::Draft));
     assert_eq!(after.version, cancelled.version);
     assert!(after.scheduled_at.is_none());
@@ -568,7 +506,7 @@ async fn schedule_changes_require_publication_authority_and_equal_intents_are_no
         db.clone(),
         TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone()))),
     );
-    let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(Uuid::new_v4()).unwrap();
     let author_id = Uuid::new_v4();
     let editor = SecurityContext::from_permissions(
         UserRole::Admin,
@@ -593,37 +531,23 @@ async fn schedule_changes_require_publication_authority_and_equal_intents_are_no
 
     assert!(matches!(
         service
-            .create_post(
-                rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-                editor.clone(),
-                input.clone()
-            )
+            .create_post(storage, editor.clone(), input.clone())
             .await,
         Err(BlogError::Forbidden(_))
     ));
     let scheduled_id = service
-        .create_post(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            publisher.clone(),
-            input.clone(),
-        )
+        .create_post(storage, publisher.clone(), input.clone())
         .await
         .unwrap();
     // A previously admitted receipt must not bypass the current permission.
     assert!(matches!(
-        service
-            .create_post(
-                rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-                editor.clone(),
-                input
-            )
-            .await,
+        service.create_post(storage, editor.clone(), input).await,
         Err(BlogError::Forbidden(_))
     ));
 
     let post_id = service
         .create_post(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            storage,
             editor.clone(),
             crate::tests::hardening::post_input("schedule-editor-draft"),
         )
@@ -635,7 +559,7 @@ async fn schedule_changes_require_publication_authority_and_equal_intents_are_no
         ..post_edit_input(version)
     };
     assert!(matches!(
-        service.update_post(rustok_api::StorageScope::try_from(tenant_id).unwrap(), post_id, editor.clone(), uuid::Uuid::new_v4(), edit(before.0.version, Patch::Set(schedule))).await,
+        service.update_post(storage, post_id, editor.clone(), uuid::Uuid::new_v4(), edit(before.0.version, Patch::Set(schedule))).await,
         Err(BlogError::EditRejected(ref public)) if public.status == 403
     ));
     assert_eq!(post_edit_persisted_state(&db, post_id).await, before);
@@ -643,7 +567,7 @@ async fn schedule_changes_require_publication_authority_and_equal_intents_are_no
     // The editor can still save an ordinary unscheduled draft.
     service
         .update_post(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            storage,
             post_id,
             editor.clone(),
             uuid::Uuid::new_v4(),
@@ -655,12 +579,12 @@ async fn schedule_changes_require_publication_authority_and_equal_intents_are_no
 
     let scheduled = post_edit_persisted_state(&db, scheduled_id).await;
     assert!(matches!(
-        service.update_post(rustok_api::StorageScope::try_from(tenant_id).unwrap(), scheduled_id, editor, uuid::Uuid::new_v4(), edit(scheduled.0.version, Patch::Clear)).await,
+        service.update_post(storage, scheduled_id, editor, uuid::Uuid::new_v4(), edit(scheduled.0.version, Patch::Clear)).await,
         Err(BlogError::EditRejected(ref public)) if public.status == 403
     ));
     service
         .update_post(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            storage,
             scheduled_id,
             publisher.clone(),
             uuid::Uuid::new_v4(),
@@ -674,7 +598,7 @@ async fn schedule_changes_require_publication_authority_and_equal_intents_are_no
     );
     service
         .update_post(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            storage,
             scheduled_id,
             publisher.clone(),
             uuid::Uuid::new_v4(),
@@ -688,7 +612,7 @@ async fn schedule_changes_require_publication_authority_and_equal_intents_are_no
     assert_eq!(cancelled.2.len(), scheduled.2.len() + 1);
     service
         .update_post(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            storage,
             scheduled_id,
             publisher,
             uuid::Uuid::new_v4(),
@@ -707,6 +631,7 @@ async fn missing_channel_provider_rejects_scoped_operations_without_losing_comma
     let db = setup_test_db().await;
     ensure_blog_schema(&db).await;
     let tenant = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(tenant).unwrap();
     seed_tenant(&db, tenant).await;
     seed_channel(&db, tenant, "web").await;
     let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
@@ -718,11 +643,7 @@ async fn missing_channel_provider_rejects_scoped_operations_without_losing_comma
     input.publish = true;
     input.channel_slugs = Some(vec!["web".into()]);
     let failure = unattached
-        .create_post(
-            rustok_api::StorageScope::try_from(tenant).unwrap(),
-            admin.clone(),
-            input.clone(),
-        )
+        .create_post(storage, admin.clone(), input.clone())
         .await
         .unwrap_err();
     assert!(matches!(failure, BlogError::Rich(_)));
@@ -741,16 +662,12 @@ async fn missing_channel_provider_rejects_scoped_operations_without_losing_comma
 
     // Restore the selected Channel provider, retry the same command ID.
     let post = attached
-        .create_post(
-            rustok_api::StorageScope::try_from(tenant).unwrap(),
-            admin.clone(),
-            input,
-        )
+        .create_post(storage, admin.clone(), input)
         .await
         .unwrap();
     let failure = unattached
         .get_post_by_slug_on_channel(
-            rustok_api::StorageScope::try_from(tenant).unwrap(),
+            storage,
             SecurityContext::public_read(),
             "en",
             "channel-retry",
@@ -766,29 +683,18 @@ async fn missing_channel_provider_rejects_scoped_operations_without_losing_comma
 
     // A tenant-wide write has no Channel dependency even when clearing visibility.
     let stored = attached
-        .get_post(
-            rustok_api::StorageScope::try_from(tenant).unwrap(),
-            admin.clone(),
-            post,
-            "en",
-        )
+        .get_post(storage, admin.clone(), post, "en")
         .await
         .unwrap();
     let mut edit = post_edit_input(stored.version);
     edit.channel_slugs = Some(vec![]);
     unattached
-        .update_post(
-            rustok_api::StorageScope::try_from(tenant).unwrap(),
-            post,
-            admin.clone(),
-            Uuid::new_v4(),
-            edit,
-        )
+        .update_post(storage, post, admin.clone(), Uuid::new_v4(), edit)
         .await
         .unwrap();
     let global = unattached
         .get_post_by_slug_on_channel(
-            rustok_api::StorageScope::try_from(tenant).unwrap(),
+            storage,
             SecurityContext::public_read(),
             "en",
             "channel-retry",
@@ -806,6 +712,7 @@ async fn foreign_channel_replacement_rolls_back_post_revision_visibility_and_eve
     let db = setup_test_db().await;
     ensure_blog_schema(&db).await;
     let tenant = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(tenant).unwrap();
     let foreign = Uuid::new_v4();
     seed_tenant(&db, tenant).await;
     seed_tenant(&db, foreign).await;
@@ -820,11 +727,7 @@ async fn foreign_channel_replacement_rolls_back_post_revision_visibility_and_eve
     let mut input = crate::tests::hardening::post_input("visibility-rollback");
     input.channel_slugs = Some(vec!["web".into()]);
     let id = service
-        .create_post(
-            rustok_api::StorageScope::try_from(tenant).unwrap(),
-            admin.clone(),
-            input,
-        )
+        .create_post(storage, admin.clone(), input)
         .await
         .unwrap();
     let before = post_edit_persisted_state(&db, id).await;
@@ -833,26 +736,12 @@ async fn foreign_channel_replacement_rolls_back_post_revision_visibility_and_eve
     edit.title = Some("Must roll back".into());
     edit.channel_slugs = Some(vec!["web".into(), "zzz-foreign".into()]);
     let err = service
-        .update_post(
-            rustok_api::StorageScope::try_from(tenant).unwrap(),
-            id,
-            admin.clone(),
-            Uuid::new_v4(),
-            edit,
-        )
+        .update_post(storage, id, admin.clone(), Uuid::new_v4(), edit)
         .await
         .unwrap_err();
     assert_eq!(crate::BlogPublicError::from(err).status, 400);
     assert_eq!(post_edit_persisted_state(&db, id).await, before);
-    let post = service
-        .get_post(
-            rustok_api::StorageScope::try_from(tenant).unwrap(),
-            admin,
-            id,
-            "en",
-        )
-        .await
-        .unwrap();
+    let post = service.get_post(storage, admin, id, "en").await.unwrap();
     assert_eq!(post.channel_slugs, ["web"]);
 }
 
@@ -912,6 +801,7 @@ async fn channel_lock_conflict_retries_the_same_durable_creation_command() {
     let db = setup_test_db().await;
     ensure_blog_schema(&db).await;
     let tenant = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(tenant).unwrap();
     seed_tenant(&db, tenant).await;
     seed_channel(&db, tenant, "web").await;
     let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
@@ -930,11 +820,7 @@ async fn channel_lock_conflict_retries_the_same_durable_creation_command() {
     let mut input = crate::tests::hardening::post_input("visibility-conflict");
     input.channel_slugs = Some(vec!["web".into()]);
     let error = service
-        .create_post(
-            rustok_api::StorageScope::try_from(tenant).unwrap(),
-            admin.clone(),
-            input.clone(),
-        )
+        .create_post(storage, admin.clone(), input.clone())
         .await
         .unwrap_err();
     assert!(
@@ -953,21 +839,12 @@ async fn channel_lock_conflict_retries_the_same_durable_creation_command() {
             .is_empty()
     );
     let id = service
-        .create_post(
-            rustok_api::StorageScope::try_from(tenant).unwrap(),
-            admin.clone(),
-            input,
-        )
+        .create_post(storage, admin.clone(), input)
         .await
         .unwrap();
     assert_eq!(
         service
-            .get_post(
-                rustok_api::StorageScope::try_from(tenant).unwrap(),
-                admin,
-                id,
-                "en"
-            )
+            .get_post(storage, admin, id, "en")
             .await
             .unwrap()
             .channel_slugs,

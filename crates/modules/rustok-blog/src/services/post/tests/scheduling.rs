@@ -67,7 +67,10 @@ async fn due_scheduled_tenants_are_distinct_and_sorted() {
         service
             .scheduled_post_scopes()
             .await
-            .unwrap().into_iter().map(rustok_api::StorageScope::for_adapter).collect::<Vec<_>>(),
+            .unwrap()
+            .into_iter()
+            .map(rustok_api::StorageScope::for_adapter)
+            .collect::<Vec<_>>(),
         expected
     );
 }
@@ -83,12 +86,12 @@ async fn published_posts_reject_a_schedule_patch() {
     let event_bus = TransactionalEventBus::new(Arc::new(transport));
     let post_service = PostService::new(db.clone(), event_bus);
 
-    let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(Uuid::new_v4()).unwrap();
     let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
 
     let post_id = post_service
         .create_post(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            storage,
             admin.clone(),
             CreatePostInput {
                 command_id: uuid::Uuid::new_v4(),
@@ -112,18 +115,13 @@ async fn published_posts_reject_a_schedule_patch() {
         .expect("draft should be created");
 
     let draft = post_service
-        .get_post(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            admin.clone(),
-            post_id,
-            "en",
-        )
+        .get_post(storage, admin.clone(), post_id, "en")
         .await
         .expect("draft should load");
 
     post_service
         .update_post(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            storage,
             post_id,
             admin.clone(),
             uuid::Uuid::new_v4(),
@@ -148,12 +146,7 @@ async fn published_posts_reject_a_schedule_patch() {
         .expect("a draft may be scheduled");
 
     let scheduled = post_service
-        .get_post(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            admin.clone(),
-            post_id,
-            "en",
-        )
+        .get_post(storage, admin.clone(), post_id, "en")
         .await
         .expect("scheduled draft should load");
     assert_eq!(scheduled.status, BlogPostStatus::Draft);
@@ -163,21 +156,12 @@ async fn published_posts_reject_a_schedule_patch() {
     );
 
     post_service
-        .publish_post(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            post_id,
-            admin.clone(),
-        )
+        .publish_post(storage, post_id, admin.clone())
         .await
         .expect("draft should publish");
 
     let published = post_service
-        .get_post(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            admin.clone(),
-            post_id,
-            "en",
-        )
+        .get_post(storage, admin.clone(), post_id, "en")
         .await
         .expect("published post should load");
     assert_eq!(published.status, BlogPostStatus::Published);
@@ -188,7 +172,7 @@ async fn published_posts_reject_a_schedule_patch() {
 
     let refused = post_service
         .update_post(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            storage,
             post_id,
             admin.clone(),
             uuid::Uuid::new_v4(),

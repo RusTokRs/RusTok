@@ -1,7 +1,6 @@
 use crate::{
-    LandingReadinessPolicy, LandingReadinessReport, RuntimeContextScenario,
-    RuntimeContextScenarioSuiteResult, evaluate_landing_readiness_with_context,
-    preflight_runtime_context_scenarios,
+    LandingReadinessPolicy, LandingReadinessReport, RuntimeContextScenarioSuiteResult,
+    evaluate_landing_readiness_with_context, preflight_runtime_context_scenarios,
 };
 use fly::ProjectDocument;
 use fly::{
@@ -9,6 +8,7 @@ use fly::{
     ValidationSeverity, extract_runtime_context_contract, preflight_runtime_context,
     validate_runtime_extensions,
 };
+use rustok_page_builder_ports::scenario::RuntimeContextScenario;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -260,8 +260,8 @@ fn gate_diagnostic(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::RuntimeContextScenario;
     use fly::GrapesJsCodec;
+    use rustok_page_builder_ports::scenario::RuntimeContextScenario;
     use serde_json::json;
 
     fn document() -> ProjectDocument {

@@ -55,21 +55,18 @@ pub(crate) async fn execute(
                     message: format!("failed to count expired tokens: {error}"),
                 })?,
             None => {
-                let tenants =
-                    service
-                        .expired_token_scopes()
-                        .await
-                        .map_err(|error| CliCoreError::CommandFailed {
-                            message: format!("failed to list tenants with expired tokens: {error}"),
-                        })?;
+                let tenants = service.expired_token_scopes().await.map_err(|error| {
+                    CliCoreError::CommandFailed {
+                        message: format!("failed to list tenants with expired tokens: {error}"),
+                    }
+                })?;
                 let mut total = 0u64;
                 for storage in tenants {
-                    total += service
-                        .count_expired(storage)
-                        .await
-                        .map_err(|error| CliCoreError::CommandFailed {
+                    total += service.count_expired(storage).await.map_err(|error| {
+                        CliCoreError::CommandFailed {
                             message: format!("failed to count expired tokens: {error}"),
-                        })?;
+                        }
+                    })?;
                 }
                 total
             }
@@ -99,7 +96,13 @@ pub(crate) async fn execute(
         Some(tenant_id) => vec![tenant_id],
         None => service
             .expired_token_scopes()
-            .await.map(|scopes| scopes.into_iter().map(rustok_blog::StorageScope::for_adapter).collect())
+            .await
+            .map(|scopes| {
+                scopes
+                    .into_iter()
+                    .map(rustok_blog::StorageScope::for_adapter)
+                    .collect()
+            })
             .map_err(|error| CliCoreError::CommandFailed {
                 message: format!("failed to list tenants with expired tokens: {error}"),
             })?,

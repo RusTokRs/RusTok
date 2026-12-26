@@ -1,5 +1,5 @@
 use rustok_graphql::{GraphqlHttpError, GraphqlRequest, execute as execute_graphql, graphql_url};
-use rustok_page_builder::{
+use rustok_page_builder_ports::{
     health::{ProviderHealthSnapshot, ProviderSloObservations},
     rollout::BuilderCapabilityFlags,
 };

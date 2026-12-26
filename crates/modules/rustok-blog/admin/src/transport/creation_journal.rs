@@ -4,7 +4,7 @@ use crate::model::BlogPostDraft;
 fn storage_key(scope: CreationScope) -> String {
     format!(
         "rustok:blog:create:leptos:{}:{}",
-        scope.tenant_id, scope.actor_id
+        scope.binding, scope.actor_id
     )
 }
 
@@ -77,7 +77,7 @@ fn write(_key: &str, _value: Option<&str>) -> Result<(), JournalError> {
 fn edit_key(scope: CreationScope, post_id: uuid::Uuid) -> String {
     format!(
         "rustok:blog:edit:leptos:{}:{}:{}",
-        scope.tenant_id, scope.actor_id, post_id
+        scope.binding, scope.actor_id, post_id
     )
 }
 
@@ -129,7 +129,7 @@ pub(crate) fn clear_edit(
 fn moderation_key(scope: CreationScope, post_id: &str) -> String {
     format!(
         "rustok:blog:moderation:leptos:{}:{}:{}",
-        scope.tenant_id, scope.actor_id, post_id
+        scope.binding, scope.actor_id, post_id
     )
 }
 

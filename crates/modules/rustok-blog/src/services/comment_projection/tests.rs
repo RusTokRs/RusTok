@@ -502,6 +502,7 @@ async fn comment_count_reconciliation_is_bounded_tenant_scoped_and_idempotent() 
 
     let (db, bus) = setup_hardening_schema().await;
     let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(tenant_id).unwrap();
     let other_tenant = Uuid::new_v4();
     let first_created = create_draft_post(&db, &bus, tenant_id, "reconcile-first").await;
     let second_created = create_draft_post(&db, &bus, tenant_id, "reconcile-second").await;
@@ -543,12 +544,7 @@ async fn comment_count_reconciliation_is_bounded_tenant_scoped_and_idempotent() 
     let handler = BlogCommentProjectionHandler::new(db.clone(), bus, Some(comments_port));
 
     let dry_run = handler
-        .reconcile_comment_counts(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            None,
-            1,
-            true,
-        )
+        .reconcile_comment_counts(storage, None, 1, true)
         .await
         .expect("dry run should read authoritative count");
     assert_eq!(dry_run.scanned, 1);
@@ -579,12 +575,7 @@ async fn comment_count_reconciliation_is_bounded_tenant_scoped_and_idempotent() 
     );
 
     let first_page = handler
-        .reconcile_comment_counts(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            None,
-            1,
-            false,
-        )
+        .reconcile_comment_counts(storage, None, 1, false)
         .await
         .expect("first reconciliation page should commit");
     assert_eq!(first_page.updated, 1);
@@ -607,12 +598,7 @@ async fn comment_count_reconciliation_is_bounded_tenant_scoped_and_idempotent() 
     assert_eq!(after_first.updated_at, before_first.updated_at);
 
     let second_page = handler
-        .reconcile_comment_counts(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            Some(first),
-            1,
-            false,
-        )
+        .reconcile_comment_counts(storage, Some(first), 1, false)
         .await
         .expect("second reconciliation page should commit");
     assert_eq!(second_page.updated, 1);
@@ -646,12 +632,7 @@ async fn comment_count_reconciliation_is_bounded_tenant_scoped_and_idempotent() 
     );
 
     let replay = handler
-        .reconcile_comment_counts(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            None,
-            100,
-            false,
-        )
+        .reconcile_comment_counts(storage, None, 100, false)
         .await
         .expect("a repeated reconciliation is safe");
     assert_eq!(replay.scanned, 2);
@@ -664,11 +645,7 @@ async fn comment_count_reconciliation_is_bounded_tenant_scoped_and_idempotent() 
     );
     assert!(
         blog_comment_projection_delivery::Entity::find()
-            .filter(
-                rustok_api::StorageScope::try_from(tenant_id)
-                    .unwrap()
-                    .predicate::<blog_comment_projection_delivery::Entity>()
-            )
+            .filter(storage.predicate::<blog_comment_projection_delivery::Entity>())
             .all(&db)
             .await
             .expect("delivery ledger read")
@@ -683,18 +660,14 @@ async fn stale_reconciliation_retries_after_newer_unchanged_reconciliation() {
 
     let (db, bus) = setup_hardening_schema().await;
     let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(tenant_id).unwrap();
     let post_id = create_draft_post(&db, &bus, tenant_id, "reconcile-noop-fence").await;
     let (current_port, current_state) = test_comments_port();
     current_state.set_count(tenant_id, post_id, 2);
     let current_handler =
         BlogCommentProjectionHandler::new(db.clone(), bus.clone(), Some(current_port));
     current_handler
-        .reconcile_comment_counts(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            None,
-            1,
-            false,
-        )
+        .reconcile_comment_counts(storage, None, 1, false)
         .await
         .expect("seed count");
 
@@ -710,23 +683,13 @@ async fn stale_reconciliation_retries_after_newer_unchanged_reconciliation() {
     );
     let stale_task = tokio::spawn(async move {
         stale_handler
-            .reconcile_comment_counts(
-                rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-                None,
-                1,
-                false,
-            )
+            .reconcile_comment_counts(storage, None, 1, false)
             .await
     });
 
     delayed.entered.notified().await;
     let newer = current_handler
-        .reconcile_comment_counts(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            None,
-            1,
-            false,
-        )
+        .reconcile_comment_counts(storage, None, 1, false)
         .await
         .expect("newer unchanged owner read");
     assert_eq!(newer.updated, 0);

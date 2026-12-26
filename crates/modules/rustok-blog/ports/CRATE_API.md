@@ -5,7 +5,7 @@
 - `BlogPublishedPost` carries the owner-admitted public detail and required
   publication timestamp.
 - `published_post_read_scope` verifies the service claim, tenant UUID, slug
-  bound and deadline. The adapter must authenticate the service and bind tenant
+  bound and deadline and returns the storage scope and deadline. The adapter must authenticate the service and bind tenant
   and channel authority before supplying the `PortContext`.
 
 The embedded Blog owner enforces visibility and returns typed `PortError`

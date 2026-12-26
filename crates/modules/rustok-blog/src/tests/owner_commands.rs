@@ -56,7 +56,7 @@ async fn creation_refuses_nil_command_identity_without_writing_a_receipt() {
 async fn creation_outbox_failure_rolls_back_and_retries_the_same_identity() {
     let (db, events) = setup_hardening_schema().await;
     let service = post_service(&db, &events);
-    let tenant = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(Uuid::new_v4()).unwrap();
     let actor = admin();
     let input = post_input("creation-outbox-retry");
     db.execute_unprepared(
@@ -66,11 +66,7 @@ async fn creation_outbox_failure_rolls_back_and_retries_the_same_identity() {
     .await
     .unwrap();
     let error = service
-        .create_post(
-            rustok_api::StorageScope::try_from(tenant).unwrap(),
-            actor.clone(),
-            input.clone(),
-        )
+        .create_post(storage, actor.clone(), input.clone())
         .await
         .unwrap_err();
     assert!(!matches!(error, BlogError::CreationRejected(_)));
@@ -80,22 +76,11 @@ async fn creation_outbox_failure_rolls_back_and_retries_the_same_identity() {
         .await
         .unwrap();
     let id = service
-        .create_post(
-            rustok_api::StorageScope::try_from(tenant).unwrap(),
-            actor.clone(),
-            input.clone(),
-        )
+        .create_post(storage, actor.clone(), input.clone())
         .await
         .unwrap();
     assert_eq!(
-        service
-            .create_post(
-                rustok_api::StorageScope::try_from(tenant).unwrap(),
-                actor,
-                input
-            )
-            .await
-            .unwrap(),
+        service.create_post(storage, actor, input).await.unwrap(),
         id
     );
     assert_eq!(blog_post::Entity::find().count(&db).await.unwrap(), 1);
@@ -105,16 +90,12 @@ async fn creation_outbox_failure_rolls_back_and_retries_the_same_identity() {
 #[tokio::test]
 async fn creation_replay_returns_original_identity_without_new_rows_or_events() {
     let (db, events) = setup_hardening_schema().await;
-    let tenant = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(Uuid::new_v4()).unwrap();
     let actor = admin();
     let service = post_service(&db, &events);
     let input = post_input("replayed-creation");
     let id = service
-        .create_post(
-            rustok_api::StorageScope::try_from(tenant).unwrap(),
-            actor.clone(),
-            input.clone(),
-        )
+        .create_post(storage, actor.clone(), input.clone())
         .await
         .unwrap();
     let event_count = outbox_event_count(&db, "blog.post.created").await;
@@ -125,11 +106,7 @@ async fn creation_replay_returns_original_identity_without_new_rows_or_events() 
     );
     assert_eq!(
         service
-            .create_post(
-                rustok_api::StorageScope::try_from(tenant).unwrap(),
-                create_only.clone(),
-                input.clone()
-            )
+            .create_post(storage, create_only.clone(), input.clone())
             .await
             .unwrap(),
         id
@@ -142,30 +119,18 @@ async fn creation_replay_returns_original_identity_without_new_rows_or_events() 
     let mut changed = input.clone();
     changed.title = "Different command payload".into();
     let error = service
-        .create_post(
-            rustok_api::StorageScope::try_from(tenant).unwrap(),
-            actor.clone(),
-            changed,
-        )
+        .create_post(storage, actor.clone(), changed)
         .await
         .unwrap_err();
     assert_eq!(crate::BlogPublicError::from(error).status, 409);
     service
-        .delete_post(
-            rustok_api::StorageScope::try_from(tenant).unwrap(),
-            id,
-            actor.clone(),
-        )
+        .delete_post(storage, id, actor.clone())
         .await
         .unwrap();
     let after_delete = outbox_event_count(&db, "blog.post.created").await;
     assert_eq!(
         service
-            .create_post(
-                rustok_api::StorageScope::try_from(tenant).unwrap(),
-                create_only,
-                input.clone()
-            )
+            .create_post(storage, create_only, input.clone())
             .await
             .unwrap(),
         id
@@ -181,13 +146,7 @@ async fn creation_replay_returns_original_identity_without_new_rows_or_events() 
         Vec::<rustok_api::Permission>::new(),
     );
     assert!(matches!(
-        service
-            .create_post(
-                rustok_api::StorageScope::try_from(tenant).unwrap(),
-                denied,
-                input
-            )
-            .await,
+        service.create_post(storage, denied, input).await,
         Err(BlogError::Forbidden(_))
     ));
 }
@@ -195,26 +154,18 @@ async fn creation_replay_returns_original_identity_without_new_rows_or_events() 
 #[tokio::test]
 async fn creation_rejection_is_durable_and_a_corrected_command_needs_new_identity() {
     let (db, events) = setup_hardening_schema().await;
-    let tenant = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(Uuid::new_v4()).unwrap();
     let actor = admin();
     let service = post_service(&db, &events);
     let mut input = post_input("rejected-creation");
     input.title.clear();
     let first = service
-        .create_post(
-            rustok_api::StorageScope::try_from(tenant).unwrap(),
-            actor.clone(),
-            input.clone(),
-        )
+        .create_post(storage, actor.clone(), input.clone())
         .await
         .unwrap_err();
     assert!(matches!(&first, BlogError::CreationRejected(_)));
     let again = service
-        .create_post(
-            rustok_api::StorageScope::try_from(tenant).unwrap(),
-            actor.clone(),
-            input.clone(),
-        )
+        .create_post(storage, actor.clone(), input.clone())
         .await
         .unwrap_err();
     assert_eq!(
@@ -227,11 +178,7 @@ async fn creation_rejection_is_durable_and_a_corrected_command_needs_new_identit
     assert_eq!(
         crate::BlogPublicError::from(
             service
-                .create_post(
-                    rustok_api::StorageScope::try_from(tenant).unwrap(),
-                    actor.clone(),
-                    input.clone()
-                )
+                .create_post(storage, actor.clone(), input.clone())
                 .await
                 .unwrap_err()
         )
@@ -239,14 +186,7 @@ async fn creation_rejection_is_durable_and_a_corrected_command_needs_new_identit
         409
     );
     input.command_id = Uuid::new_v4();
-    service
-        .create_post(
-            rustok_api::StorageScope::try_from(tenant).unwrap(),
-            actor,
-            input,
-        )
-        .await
-        .unwrap();
+    service.create_post(storage, actor, input).await.unwrap();
     assert_eq!(blog_post::Entity::find().count(&db).await.unwrap(), 1);
 }
 
@@ -255,14 +195,11 @@ async fn creation_identity_is_isolated_by_tenant_and_current_author() {
     let (db, events) = setup_hardening_schema().await;
     let service = post_service(&db, &events);
     let tenant = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(tenant).unwrap();
     let actor = admin();
     let input = post_input("tenant-creation");
     let first = service
-        .create_post(
-            rustok_api::StorageScope::try_from(tenant).unwrap(),
-            actor.clone(),
-            input.clone(),
-        )
+        .create_post(storage, actor.clone(), input.clone())
         .await
         .unwrap();
     let second = service
@@ -277,11 +214,7 @@ async fn creation_identity_is_isolated_by_tenant_and_current_author() {
     let mut other_input = input;
     other_input.slug = Some("different-author".into());
     let other = service
-        .create_post(
-            rustok_api::StorageScope::try_from(tenant).unwrap(),
-            admin(),
-            other_input,
-        )
+        .create_post(storage, admin(), other_input)
         .await
         .unwrap();
     assert_ne!(first, other);
@@ -335,6 +268,7 @@ async fn scheduled_publish_reports_scan_failure_without_claiming_completion() {
 async fn scheduled_publish_outbox_failure_preserves_draft_and_retries() {
     let (db, events) = setup_hardening_schema().await;
     let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(tenant_id).unwrap();
     let service = post_service(&db, &events);
     let post_id = create_draft_post(&db, &events, tenant_id, "due-outbox-failure").await;
     make_post_due(&db, post_id, 1).await;
@@ -345,10 +279,7 @@ async fn scheduled_publish_outbox_failure_preserves_draft_and_retries() {
     .await
     .unwrap();
 
-    let report = service
-        .publish_scheduled_posts(rustok_api::StorageScope::try_from(tenant_id).unwrap(), 10)
-        .await
-        .unwrap();
+    let report = service.publish_scheduled_posts(storage, 10).await.unwrap();
     assert!(report.published_ids.is_empty());
     assert_eq!(report.unconfirmed_attempts, 1);
     assert!(report.interruption.is_none());
@@ -363,10 +294,7 @@ async fn scheduled_publish_outbox_failure_preserves_draft_and_retries() {
     db.execute_unprepared("DROP TRIGGER reject_scheduled_event")
         .await
         .unwrap();
-    let report = service
-        .publish_scheduled_posts(rustok_api::StorageScope::try_from(tenant_id).unwrap(), 10)
-        .await
-        .unwrap();
+    let report = service.publish_scheduled_posts(storage, 10).await.unwrap();
     assert!(!report.needs_retry());
     assert_eq!(report.published_ids, vec![post_id]);
     assert_eq!(outbox_event_count(&db, "blog.post.published").await, 1);
@@ -376,6 +304,7 @@ async fn scheduled_publish_outbox_failure_preserves_draft_and_retries() {
 async fn scheduled_publish_claims_only_due_drafts_of_the_tenant() {
     let (db, events) = setup_hardening_schema().await;
     let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(tenant_id).unwrap();
     let other_tenant = Uuid::new_v4();
     let service = post_service(&db, &events);
 
@@ -388,10 +317,7 @@ async fn scheduled_publish_claims_only_due_drafts_of_the_tenant() {
     make_post_due(&db, foreign_due, 1).await;
 
     let published = service
-        .publish_scheduled_posts(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            MAX_SCHEDULED_PUBLISH_BATCH,
-        )
+        .publish_scheduled_posts(storage, MAX_SCHEDULED_PUBLISH_BATCH)
         .await
         .expect("the scheduled scan should run");
 
@@ -441,10 +367,7 @@ async fn scheduled_publish_claims_only_due_drafts_of_the_tenant() {
 
     // The due set is drained: a repeated scheduler iteration finds nothing to publish.
     let second = service
-        .publish_scheduled_posts(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            MAX_SCHEDULED_PUBLISH_BATCH,
-        )
+        .publish_scheduled_posts(storage, MAX_SCHEDULED_PUBLISH_BATCH)
         .await
         .expect("the second scan should run");
     assert!(
@@ -463,6 +386,7 @@ async fn scheduled_publish_claims_only_due_drafts_of_the_tenant() {
 async fn scheduled_publish_drains_oldest_due_first_and_clamps_its_limit() {
     let (db, events) = setup_hardening_schema().await;
     let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(tenant_id).unwrap();
     let service = post_service(&db, &events);
 
     let oldest = create_draft_post(&db, &events, tenant_id, "oldest").await;
@@ -475,7 +399,7 @@ async fn scheduled_publish_drains_oldest_due_first_and_clamps_its_limit() {
     // A zero limit is clamped to one post, so housekeeping cannot publish a whole backlog
     // in one call.
     let first = service
-        .publish_scheduled_posts(rustok_api::StorageScope::try_from(tenant_id).unwrap(), 0)
+        .publish_scheduled_posts(storage, 0)
         .await
         .expect("the scheduled scan should run");
     assert_eq!(
@@ -485,10 +409,7 @@ async fn scheduled_publish_drains_oldest_due_first_and_clamps_its_limit() {
     );
 
     let rest = service
-        .publish_scheduled_posts(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            MAX_SCHEDULED_PUBLISH_BATCH,
-        )
+        .publish_scheduled_posts(storage, MAX_SCHEDULED_PUBLISH_BATCH)
         .await
         .expect("the second scan should run");
     assert_eq!(
@@ -516,23 +437,16 @@ async fn scheduled_publish_drains_oldest_due_first_and_clamps_its_limit() {
 async fn unpin_releases_pin_state_of_an_archived_post() {
     let (db, events) = setup_hardening_schema().await;
     let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(tenant_id).unwrap();
     let service = post_service(&db, &events);
     let post_id = create_draft_post(&db, &events, tenant_id, "pin-release").await;
 
     service
-        .publish_post(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            post_id,
-            admin(),
-        )
+        .publish_post(storage, post_id, admin())
         .await
         .expect("the draft should publish");
     service
-        .pin_post(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            post_id,
-            admin(),
-        )
+        .pin_post(storage, post_id, admin())
         .await
         .expect("a published post should be pinnable");
     let pinned = post_row(&db, post_id).await;
@@ -546,12 +460,7 @@ async fn unpin_releases_pin_state_of_an_archived_post() {
     );
 
     service
-        .archive_post(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            post_id,
-            admin(),
-            None,
-        )
+        .archive_post(storage, post_id, admin(), None)
         .await
         .expect("the post should archive");
     let archived = post_row(&db, post_id).await;
@@ -561,11 +470,7 @@ async fn unpin_releases_pin_state_of_an_archived_post() {
     );
 
     service
-        .unpin_post(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            post_id,
-            admin(),
-        )
+        .unpin_post(storage, post_id, admin())
         .await
         .expect("an archived post must stay releasable from the pinned block");
     let released = post_row(&db, post_id).await;
@@ -643,24 +548,17 @@ async fn pin_state_is_written_only_for_the_owning_tenant() {
 async fn pin_writes_leave_lifecycle_columns_and_version_untouched() {
     let (db, events) = setup_hardening_schema().await;
     let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(tenant_id).unwrap();
     let service = post_service(&db, &events);
     let post_id = create_draft_post(&db, &events, tenant_id, "pin-columns").await;
     service
-        .publish_post(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            post_id,
-            admin(),
-        )
+        .publish_post(storage, post_id, admin())
         .await
         .expect("the draft should publish");
     let published = post_row(&db, post_id).await;
 
     service
-        .pin_post(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            post_id,
-            admin(),
-        )
+        .pin_post(storage, post_id, admin())
         .await
         .expect("a published post should be pinnable");
     let pinned = post_row(&db, post_id).await;
@@ -668,11 +566,7 @@ async fn pin_writes_leave_lifecycle_columns_and_version_untouched() {
     let pinned_at = pinned.pinned_at;
     let pinned_updated_at = pinned.updated_at;
     service
-        .pin_post(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            post_id,
-            admin(),
-        )
+        .pin_post(storage, post_id, admin())
         .await
         .expect("repeating a pin must be an idempotent no-op");
     let repeated_pin = post_row(&db, post_id).await;
@@ -700,22 +594,14 @@ async fn pin_writes_leave_lifecycle_columns_and_version_untouched() {
     );
 
     service
-        .unpin_post(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            post_id,
-            admin(),
-        )
+        .unpin_post(storage, post_id, admin())
         .await
         .expect("a published post should be releasable");
     let released = post_row(&db, post_id).await;
     assert!(!released.is_pinned, "unpin clears the flag");
     let released_updated_at = released.updated_at;
     service
-        .unpin_post(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            post_id,
-            admin(),
-        )
+        .unpin_post(storage, post_id, admin())
         .await
         .expect("repeating an unpin must be an idempotent no-op");
     let repeated_unpin = post_row(&db, post_id).await;
@@ -741,25 +627,18 @@ async fn pin_writes_leave_lifecycle_columns_and_version_untouched() {
 async fn lifecycle_commands_are_source_scoped_and_idempotent() {
     let (db, events) = setup_hardening_schema().await;
     let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(tenant_id).unwrap();
     let service = post_service(&db, &events);
     let post_id = create_draft_post(&db, &events, tenant_id, "lifecycle").await;
 
     // Already in the target state: no-op success, no event or revision churn.
     let draft_before_noops = post_row(&db, post_id).await;
     service
-        .restore_post(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            post_id,
-            admin(),
-        )
+        .restore_post(storage, post_id, admin())
         .await
         .expect("restore on a draft is an idempotent no-op");
     service
-        .unpublish_post(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            post_id,
-            admin(),
-        )
+        .unpublish_post(storage, post_id, admin())
         .await
         .expect("unpublish on a draft is an idempotent no-op");
     let draft_after_noops = post_row(&db, post_id).await;
@@ -768,20 +647,12 @@ async fn lifecycle_commands_are_source_scoped_and_idempotent() {
     assert_eq!(outbox_event_count(&db, "blog.post.unpublished").await, 0);
 
     service
-        .publish_post(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            post_id,
-            admin(),
-        )
+        .publish_post(storage, post_id, admin())
         .await
         .expect("a draft should publish");
     let published_before_noop = post_row(&db, post_id).await;
     service
-        .publish_post(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            post_id,
-            admin(),
-        )
+        .publish_post(storage, post_id, admin())
         .await
         .expect("publishing a published post is an idempotent no-op");
     let published_after_noop = post_row(&db, post_id).await;
@@ -797,11 +668,7 @@ async fn lifecycle_commands_are_source_scoped_and_idempotent() {
     );
 
     let error = service
-        .restore_post(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            post_id,
-            admin(),
-        )
+        .restore_post(storage, post_id, admin())
         .await
         .expect_err("restore must not withdraw a published post");
     assert!(matches!(error, crate::BlogError::CannotRestorePublished));
@@ -814,22 +681,12 @@ async fn lifecycle_commands_are_source_scoped_and_idempotent() {
     .await;
 
     service
-        .archive_post(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            post_id,
-            admin(),
-            None,
-        )
+        .archive_post(storage, post_id, admin(), None)
         .await
         .expect("a published post should archive");
     let archived_before_noop = post_row(&db, post_id).await;
     service
-        .archive_post(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            post_id,
-            admin(),
-            None,
-        )
+        .archive_post(storage, post_id, admin(), None)
         .await
         .expect("archiving an archived post is an idempotent no-op");
     let archived_after_noop = post_row(&db, post_id).await;
@@ -841,11 +698,7 @@ async fn lifecycle_commands_are_source_scoped_and_idempotent() {
     assert_eq!(outbox_event_count(&db, "blog.post.archived").await, 1);
 
     let error = service
-        .unpublish_post(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            post_id,
-            admin(),
-        )
+        .unpublish_post(storage, post_id, admin())
         .await
         .expect_err("unpublish must not resurrect an archived post");
     assert!(matches!(error, crate::BlogError::CannotUnpublishArchived));
@@ -858,20 +711,12 @@ async fn lifecycle_commands_are_source_scoped_and_idempotent() {
     .await;
 
     service
-        .restore_post(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            post_id,
-            admin(),
-        )
+        .restore_post(storage, post_id, admin())
         .await
         .expect("an archived post restores to draft");
     let restored_before_noop = post_row(&db, post_id).await;
     service
-        .restore_post(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            post_id,
-            admin(),
-        )
+        .restore_post(storage, post_id, admin())
         .await
         .expect("restoring a draft is an idempotent no-op");
     let restored_after_noop = post_row(&db, post_id).await;
@@ -893,17 +738,13 @@ async fn lifecycle_commands_are_source_scoped_and_idempotent() {
 #[tokio::test]
 async fn creating_a_published_post_announces_the_publication() {
     let (db, events) = setup_hardening_schema().await;
-    let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(Uuid::new_v4()).unwrap();
     let service = post_service(&db, &events);
 
     let mut input = post_input("published-at-create");
     input.publish = true;
     service
-        .create_post(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            admin(),
-            input,
-        )
+        .create_post(storage, admin(), input)
         .await
         .expect("a published post should be created");
 
@@ -927,28 +768,20 @@ async fn creating_a_published_post_announces_the_publication() {
 #[tokio::test]
 async fn seo_scan_skips_a_published_row_without_a_publication_timestamp() {
     let (db, events) = setup_hardening_schema().await;
-    let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(Uuid::new_v4()).unwrap();
     let posts = post_service(&db, &events);
 
     let mut healthy = post_input("seo-healthy");
     healthy.publish = true;
     let healthy_id = posts
-        .create_post(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            admin(),
-            healthy,
-        )
+        .create_post(storage, admin(), healthy)
         .await
         .expect("a published post should be created");
 
     let mut damaged = post_input("seo-damaged");
     damaged.publish = true;
     let damaged_id = posts
-        .create_post(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            admin(),
-            damaged,
-        )
+        .create_post(storage, admin(), damaged)
         .await
         .expect("a published post should be created");
 
@@ -972,13 +805,7 @@ async fn seo_scan_skips_a_published_row_without_a_publication_timestamp() {
     let mut after = None;
     for _ in 0..4 {
         let page = posts
-            .scan_published_posts(
-                rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-                "en",
-                Some("en"),
-                after,
-                1,
-            )
+            .scan_published_posts(storage, "en", Some("en"), after, 1)
             .await
             .expect("the scan should not fail on one damaged row");
         projected.extend(page.items.iter().map(|item| item.id));
@@ -995,13 +822,7 @@ async fn seo_scan_skips_a_published_row_without_a_publication_timestamp() {
          healthy row is still reached"
     );
     let page = posts
-        .scan_published_posts(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            "en",
-            Some("en"),
-            None,
-            50,
-        )
+        .scan_published_posts(storage, "en", Some("en"), None, 50)
         .await
         .expect("the scan should not fail on one damaged row");
     let item = page.items.first().expect("the healthy post is projected");

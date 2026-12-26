@@ -4,7 +4,7 @@ use rustok_api::{
     graphql::{GraphQLError, require_module_enabled},
     has_any_effective_permission,
 };
-use rustok_page_builder::runtime_scenario_release::{
+use rustok_page_builder_ports::scenario::{
     RuntimeScenarioReleaseBaseline, RuntimeScenarioReleaseEvaluation, RuntimeScenarioReleaseStatus,
     RuntimeScenarioRenderChangeImpact,
 };

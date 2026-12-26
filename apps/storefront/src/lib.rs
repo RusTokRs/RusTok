@@ -1743,38 +1743,53 @@ async fn product_detail_handler(headers: axum::http::HeaderMap) -> axum::respons
 }
 
 #[cfg(all(feature = "ssr", feature = "ui-blog"))]
+type BlogFeedContext = Result<
+    (
+        rustok_api::bound_table::RequestStorage,
+        rustok_api::RequestContext,
+    ),
+    Response,
+>;
+
+#[cfg(all(feature = "ssr", feature = "ui-blog"))]
 fn with_blog_feed_routes(router: Router, runtime: &rustok_api::HostRuntimeContext) -> Router {
     let rss_runtime = runtime.clone();
     let localized_rss_runtime = runtime.clone();
     router
         .route(
             "/blog/feed.xml",
-            get(move |admission: Option<Extension<rustok_api::SiteLocaleAdmission>>| {
-                let runtime = rss_runtime.clone();
-                async move {
-                    let locale = resolve_storefront_locale(
-                        None,
-                        &std::collections::HashMap::new(),
-                        admission.as_ref().map(|Extension(policy)| policy),
-                    );
-                    render_blog_feed_response(runtime, locale).await
-                }
-            }),
+            get(
+                move |admission: Option<Extension<rustok_api::SiteLocaleAdmission>>,
+                      context: BlogFeedContext| {
+                    let runtime = rss_runtime.clone();
+                    async move {
+                        let locale = resolve_storefront_locale(
+                            None,
+                            &std::collections::HashMap::new(),
+                            admission.as_ref().map(|Extension(policy)| policy),
+                        );
+                        render_blog_feed_response(runtime, locale, context).await
+                    }
+                },
+            ),
         )
         .route(
             "/{locale}/blog/feed.xml",
-            get(move |Path(locale_prefix): Path<String>,
-                      admission: Option<Extension<rustok_api::SiteLocaleAdmission>>| {
-                let runtime = localized_rss_runtime.clone();
-                async move {
-                    let locale = resolve_storefront_locale(
-                        Some(locale_prefix.as_str()),
-                        &std::collections::HashMap::new(),
-                        admission.as_ref().map(|Extension(policy)| policy),
-                    );
-                    render_blog_feed_response(runtime, locale).await
-                }
-            }),
+            get(
+                move |Path(locale_prefix): Path<String>,
+                      admission: Option<Extension<rustok_api::SiteLocaleAdmission>>,
+                      context: BlogFeedContext| {
+                    let runtime = localized_rss_runtime.clone();
+                    async move {
+                        let locale = resolve_storefront_locale(
+                            Some(locale_prefix.as_str()),
+                            &std::collections::HashMap::new(),
+                            admission.as_ref().map(|Extension(policy)| policy),
+                        );
+                        render_blog_feed_response(runtime, locale, context).await
+                    }
+                },
+            ),
         )
 }
 
@@ -1782,23 +1797,15 @@ fn with_blog_feed_routes(router: Router, runtime: &rustok_api::HostRuntimeContex
 async fn render_blog_feed_response(
     runtime: rustok_api::HostRuntimeContext,
     locale: String,
+    context: BlogFeedContext,
 ) -> Response {
-    let tenant = leptos_axum::extract::<rustok_api::TenantContext>()
-        .await
-        .ok();
-    let request = leptos_axum::extract::<rustok_api::RequestContext>()
-        .await
-        .ok();
-    let auth = leptos_axum::extract::<rustok_api::AuthContext>().await.ok();
-    match rustok_blog_storefront::render_rss_feed(
-        &runtime,
-        &locale,
-        tenant.as_ref(),
-        request.as_ref(),
-        auth.as_ref(),
-    )
-    .await
-    {
+    let feed = match context {
+        Ok((binding, request)) => {
+            rustok_blog_storefront::render_rss_feed(&runtime, &locale, &binding, &request).await
+        }
+        Err(_) => Err("Blog request context is unavailable"),
+    };
+    match feed {
         Ok(xml) => (
             [
                 (

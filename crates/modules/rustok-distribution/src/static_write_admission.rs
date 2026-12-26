@@ -81,7 +81,11 @@ where
         + Send
         + Sync,
 {
-    async fn admit(&self, transaction: &DatabaseTransaction, storage: rustok_api::StorageScope) -> BlogResult<()> {
+    async fn admit(
+        &self,
+        transaction: &DatabaseTransaction,
+        storage: rustok_api::StorageScope,
+    ) -> BlogResult<()> {
         let tenant_id = storage.for_adapter();
         if !rustok_auth::lock_active_auth_tenant(transaction, tenant_id).await? {
             return Err(BlogError::Forbidden("Blog tenant is unavailable".into()));
@@ -282,6 +286,7 @@ mod tests {
         }
 
         let tenant = Uuid::new_v4();
+        let storage = rustok_api::StorageScope::try_from(tenant).unwrap();
         for sql in [
             "INSERT INTO tenants VALUES (?, 1, CURRENT_TIMESTAMP)",
             "INSERT INTO tenant_identity_keys VALUES (?)",
@@ -331,7 +336,7 @@ mod tests {
         let actor = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
         let post = service
             .create_post(
-                tenant,
+                storage,
                 actor.clone(),
                 CreatePostInput {
                     command_id: Uuid::new_v4(),
@@ -363,7 +368,7 @@ mod tests {
         .unwrap();
         let events_before = event_count(&db).await;
 
-        let missing = service.publish_scheduled_posts(tenant, 1).await.unwrap();
+        let missing = service.publish_scheduled_posts(storage, 1).await.unwrap();
         assert!(matches!(
             missing.interruption,
             Some(BlogError::Invariant(_))
@@ -375,10 +380,10 @@ mod tests {
             .ensure_active_snapshot(&manifest, "blog-contract-test")
             .await
             .unwrap();
-        let stale = service.publish_scheduled_posts(tenant, 1).await.unwrap();
+        let stale = service.publish_scheduled_posts(storage, 1).await.unwrap();
         assert!(matches!(stale.interruption, Some(BlogError::Invariant(_))));
         assert!(stale.published_ids.is_empty());
-        assert_eq!(service.count_due_scheduled_posts(tenant).await.unwrap(), 1);
+        assert_eq!(service.count_due_scheduled_posts(storage).await.unwrap(), 1);
         assert_eq!(event_count(&db).await, events_before);
 
         db.execute_unprepared("DELETE FROM platform_state")
@@ -397,11 +402,11 @@ mod tests {
         )
         .await
         .unwrap();
-        let failed = service.publish_scheduled_posts(tenant, 1).await.unwrap();
+        let failed = service.publish_scheduled_posts(storage, 1).await.unwrap();
         assert!(failed.interruption.is_none(), "{:?}", failed.interruption);
         assert_eq!(failed.unconfirmed_attempts, 1);
         assert!(failed.published_ids.is_empty());
-        assert_eq!(service.count_due_scheduled_posts(tenant).await.unwrap(), 1);
+        assert_eq!(service.count_due_scheduled_posts(storage).await.unwrap(), 1);
         assert_eq!(event_count(&db).await, events_before);
         assert!(
             owner
@@ -415,12 +420,12 @@ mod tests {
         db.execute_unprepared("DROP TRIGGER reject_scheduled_outbox")
             .await
             .unwrap();
-        let retry = service.publish_scheduled_posts(tenant, 1).await.unwrap();
+        let retry = service.publish_scheduled_posts(storage, 1).await.unwrap();
         assert!(!retry.needs_retry(), "{retry:?}");
         assert_eq!(retry.published_ids, vec![post]);
         assert_eq!(
             service
-                .get_post(tenant, actor, post, "en")
+                .get_post(storage, actor, post, "en")
                 .await
                 .unwrap()
                 .status,
@@ -437,7 +442,7 @@ mod tests {
         );
         assert!(
             service
-                .publish_scheduled_posts(tenant, 1)
+                .publish_scheduled_posts(storage, 1)
                 .await
                 .unwrap()
                 .published_ids

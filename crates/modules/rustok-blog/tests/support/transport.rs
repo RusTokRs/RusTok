@@ -8,10 +8,7 @@ use rustok_api::{AuthContext, RequestContext, TenantContext};
 use rustok_core::UserRole;
 use rustok_outbox::{OutboxTransport, TransactionalEventBus};
 use rustok_test_utils::response::axum::{CollectedResponse, collect};
-use sea_orm::{
-    DatabaseConnection,
-};
-use sea_orm_migration::SchemaManager;
+use sea_orm::DatabaseConnection;
 use serde_json::{Value, json};
 use std::sync::Arc;
 use tower::ServiceExt;
@@ -30,11 +27,7 @@ pub async fn fixture() -> Fixture {
 
 pub async fn fixture_on(db: DatabaseConnection) -> Fixture {
     apply_blog_schema(&db).await.unwrap();
-    rustok_modules::migrations::migrations()
-        .into_iter()
-        .find(|migration| migration.name() == "m20250101_000060_create_tenant_modules")
-        .unwrap()
-        .up(&SchemaManager::new(&db))
+    rustok_test_host::apply_module_access_schema(&db)
         .await
         .unwrap();
     let (tenant, auth) = seed_transport_actor(&db).await;
@@ -53,8 +46,19 @@ pub async fn seed_transport_actor(db: &DatabaseConnection) -> (TenantContext, Au
         default_locale: "en".into(),
         is_active: true,
     };
-    rustok_test_host::insert_project(db, tenant.id, &tenant.name, &tenant.slug, &tenant.default_locale, None).await.unwrap();
-    rustok_test_host::enable_module(db, tenant.id, "blog", serde_json::json!({})).await.unwrap();
+    rustok_test_host::insert_project(
+        db,
+        tenant.id,
+        &tenant.name,
+        &tenant.slug,
+        &tenant.default_locale,
+        None,
+    )
+    .await
+    .unwrap();
+    rustok_test_host::enable_module(db, tenant.id, "blog", serde_json::json!({}))
+        .await
+        .unwrap();
     let auth = AuthContext {
         user_id: Uuid::new_v4(),
         session_id: Uuid::new_v4(),

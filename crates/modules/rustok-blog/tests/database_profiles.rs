@@ -138,7 +138,9 @@ async fn channel_publication_and_locale_contract(db: DatabaseConnection) {
 
 async fn insert_tenant(db: &DatabaseConnection) -> Uuid {
     let id = Uuid::new_v4();
-    rustok_test_host::insert_project(db, id, "Fixture", &id.to_string(), "en", None).await.unwrap();
+    rustok_test_host::insert_project(db, id, "Fixture", &id.to_string(), "en", None)
+        .await
+        .unwrap();
     id
 }
 

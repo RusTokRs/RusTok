@@ -11,7 +11,7 @@ fn pending_creation_retains_original_command_until_a_durable_outcome() {
     original.version = None;
     let scope = CreationScope {
         actor_id: uuid::Uuid::new_v4(),
-        tenant_id: uuid::Uuid::new_v4(),
+        binding: uuid::Uuid::new_v4(),
     };
     let encoded = encode(scope, &original).unwrap();
     let restored = decode(scope, &encoded).unwrap();
@@ -19,7 +19,7 @@ fn pending_creation_retains_original_command_until_a_durable_outcome() {
     assert_eq!(
         decode(
             CreationScope {
-                tenant_id: uuid::Uuid::new_v4(),
+                binding: uuid::Uuid::new_v4(),
                 ..scope
             },
             &encoded
@@ -372,7 +372,7 @@ fn retained_edit_binds_exact_patch_to_tenant_actor_and_post() {
     };
     let scope = CreationScope {
         actor_id: uuid::Uuid::new_v4(),
-        tenant_id: uuid::Uuid::new_v4(),
+        binding: uuid::Uuid::new_v4(),
     };
     let raw = encode_edit(scope, &edit).unwrap();
     assert_eq!(decode_edit(scope, edit.post_id, &raw).unwrap(), edit);

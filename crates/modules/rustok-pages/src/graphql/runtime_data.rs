@@ -1,5 +1,5 @@
 use rustok_api::graphql::GraphqlRuntimeInputs;
-use rustok_page_builder::health::ProviderHealthSnapshot;
+use rustok_page_builder_ports::health::ProviderHealthSnapshot;
 
 use crate::{PagesCacheReadRuntime, SharedPagesProviderHealthAuthority};
 

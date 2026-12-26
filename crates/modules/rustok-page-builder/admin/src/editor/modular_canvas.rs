@@ -21,10 +21,9 @@ use fly_ui::{
     UiIntent,
 };
 use leptos::prelude::*;
-use rustok_page_builder::runtime_scenario_release::PageBuilderScenarioBaselineChange;
-use rustok_page_builder::{
-    RuntimeContextScenario, RuntimePublishGatePolicy, RuntimeScenarioReleaseBaseline,
-};
+use rustok_page_builder::RuntimePublishGatePolicy;
+use rustok_page_builder_ports::scenario::PageBuilderScenarioBaselineChange;
+use rustok_page_builder_ports::scenario::{RuntimeContextScenario, RuntimeScenarioReleaseBaseline};
 use rustok_ui_core::{UiCspNonce, UiRouteContext};
 use serde_json::Value;
 use std::sync::Arc;

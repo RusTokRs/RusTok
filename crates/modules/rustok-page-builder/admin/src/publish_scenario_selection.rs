@@ -1,4 +1,4 @@
-use rustok_page_builder::{RuntimeContextScenario, RuntimeScenarioReleaseBaseline};
+use rustok_page_builder_ports::scenario::{RuntimeContextScenario, RuntimeScenarioReleaseBaseline};
 use thiserror::Error;
 
 pub const PAGE_BUILDER_PUBLISH_SCENARIO_SELECTION_FORMAT: &str =
@@ -141,11 +141,12 @@ fn browser_storage_error(value: wasm_bindgen::JsValue) -> PublishScenarioSelecti
 mod tests {
     use super::*;
     use fly::{PageSelection, ProjectDocument, RenderPolicy};
-    use rustok_page_builder::RuntimeContextScenario;
+    use rustok_page_builder::capture_runtime_scenario_baseline;
+    use rustok_page_builder_ports::scenario::RuntimeContextScenario;
     use serde_json::json;
 
     fn baseline(scenarios: Vec<RuntimeContextScenario>) -> RuntimeScenarioReleaseBaseline {
-        RuntimeScenarioReleaseBaseline::capture(
+        capture_runtime_scenario_baseline(
             "baseline",
             &ProjectDocument::new(fly::GrapesProject::default()),
             &PageSelection::Index(0),

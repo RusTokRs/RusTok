@@ -1,14 +1,13 @@
 use crate::adapters::FlyAdapterBackedPageBuilderService;
-use crate::rollout::{BuilderCapabilityFlags, BuilderRolloutError};
-use crate::runtime_scenario_release::{
-    NoopPageBuilderScenarioBaselineStore, PageBuilderScenarioBaselineStore,
-};
+use crate::runtime_scenario_release::NoopPageBuilderScenarioBaselineStore;
 use crate::runtime_telemetry::{PageBuilderRuntimeTelemetry, ProviderHealthRuntimeTelemetry};
 use crate::service::{
     AuthorizedPageBuilderHandlers, CapabilityGuardedService, PageBuilderCapabilityAuthorizer,
     PageBuilderCapabilityPortPolicies,
 };
 use rustok_page_builder_ports::preview_port::PageBuilderPreviewRenderingPort;
+use rustok_page_builder_ports::rollout::{BuilderCapabilityFlags, BuilderRolloutError};
+use rustok_page_builder_ports::scenario::PageBuilderScenarioBaselineStore;
 use rustok_page_builder_ports::service::PageBuilderProjectStore;
 
 pub type FlyPageBuilderGuardedService<

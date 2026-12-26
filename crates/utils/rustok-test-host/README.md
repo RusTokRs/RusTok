@@ -9,7 +9,10 @@ Bind two handles to distinct projects on the same connection to exercise
 data separation. The optional `graphql` feature
 provides `graphql_request` for detached schemas with a fresh direct user.
 SEO and Forum enable `module-settings` to use the Modules reader through the
-application ports. Other consumers avoid linking the Modules runtime.
+application ports. Blog uses the same feature for
+`apply_module_access_schema` on migration-backed SQLite and PostgreSQL fixtures.
+It installs the module rows, intent generations and grant triggers together.
+Other consumers avoid linking the Modules runtime.
 
 On an empty SQLite database, call `setup_module_settings` to create the
 schema and a project. Use `create_module_settings_schema` and `insert_project`

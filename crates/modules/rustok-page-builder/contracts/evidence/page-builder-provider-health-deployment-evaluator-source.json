@@ -132,7 +132,7 @@
     "workflow_or_ci_run": false
   },
   "required_source_files": [
-    "crates/modules/rustok-page-builder/src/health.rs",
+    "crates/modules/rustok-page-builder/ports/src/health.rs",
     "crates/libs/rustok-telemetry/src/page_builder_provider_metrics.rs",
     "crates/modules/rustok-page-builder/contracts/evidence/page-builder-provider-health-deployment-evaluator-source.json",
     "scripts/evidence/evaluate-page-builder-provider-health-deployment.mjs",

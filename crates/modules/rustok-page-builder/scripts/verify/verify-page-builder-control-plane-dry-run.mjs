@@ -36,7 +36,7 @@ const wave0 = readJson(
 const wave1 = readJson(
   "crates/modules/rustok-page-builder/contracts/evidence/pages-wave1-readiness-draft.json",
 );
-const rolloutSource = readText("crates/modules/rustok-page-builder/src/rollout.rs");
+const rolloutSource = readText("crates/modules/rustok-page-builder/ports/src/rollout.rs");
 const plan = readText("crates/modules/rustok-page-builder/docs/implementation-plan.md");
 
 const expectedProfiles = ["all_on", "publish_off", "preview_off", "builder_off"];

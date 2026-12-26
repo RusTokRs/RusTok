@@ -5,6 +5,31 @@ state, tags, and comment integration. The module owns its persistence where the
 Blog domain is authoritative and uses shared platform owners through explicit
 contracts.
 
+## Storage binding
+
+The host resolves the active project and actor. Native requests receive
+[RequestStorage](../../../libs/rustok-api/docs/README.md#storage-scope).
+GraphQL checks any supplied `tenantId` against the active binding. A hint
+cannot select another store. RSS uses the same native request and channel
+context on both routes and fails closed if either extraction fails.
+
+Blog services receive `StorageScope`. The platform binds physical keys on
+inserts, joins and conflict targets. An update or deletion must repeat the
+binding, including when releasing a previously read redirect. Translations
+inherit ownership through their parent. Physical keys and foreign keys
+remain in migrations. No data rewrite is required.
+
+Public preview resolves the token digest and binding together and checks
+expiry and current module availability. A routed preview restricts that
+lookup to its existing binding. Scheduled work discovers candidate stores
+only. Distribution checks current authorization in the publication
+transaction. Search, SEO, Newsletter, Reactions, event and cache adapters
+retain the identifiers required by their current wire formats.
+
+Use `rustok-test-host` for project and module state. The application storage
+guard rejects direct access to private platform tables in Blog and its
+fixtures.
+
 ## Planning cursor
 
 [The implementation plan](./implementation-plan.md) owns Blog task status and

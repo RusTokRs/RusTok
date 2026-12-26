@@ -76,12 +76,11 @@ url = { workspace = true, optional = true }
 uuid = { workspace = true, optional = true }
 
 [dev-dependencies]
-rustok-test-host.workspace = true
+rustok-test-host = { workspace = true, features = ["module-settings"] }
 rustok-content.workspace = true
 rustok-channel.workspace = true
 rustok-core = { workspace = true, features = ["server"] }
 rustok-outbox.workspace = true
-rustok-modules = { workspace = true, default-features = false }
 tower = { workspace = true, features = ["util"] }
 proptest.workspace = true
 rustok-auth.workspace = true

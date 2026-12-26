@@ -144,7 +144,7 @@ source. A future Dioxus renderer can use the same source without copying browser
   `src/runtime_context_compatibility.rs` and `src/runtime_context_migration.rs` — consumer
   runtime context contract, dependency, compatibility and migration inspectors;
 - `src/landing.rs` and `src/landing_service.rs` — static landing validation and publish boundary;
-- `src/health.rs` and `src/rollout.rs` — health/SLO and capability rollout policy.
+- `ports/src/health.rs` and `ports/src/rollout.rs` — portable health/SLO and capability rollout policy; `src/health.rs` is the process-local observation window.
 
 ## Permissions
 

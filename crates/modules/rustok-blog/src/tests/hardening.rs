@@ -72,10 +72,23 @@ pub(crate) async fn set_blog_module_enabled(
     enabled: bool,
 ) {
     if enabled {
-        rustok_test_host::insert_project(db, tenant_id, "Fixture", &tenant_id.to_string(), "en", None).await.unwrap();
-        rustok_test_host::enable_module(db, tenant_id, "blog", serde_json::json!({})).await.unwrap();
+        rustok_test_host::insert_project(
+            db,
+            tenant_id,
+            "Fixture",
+            &tenant_id.to_string(),
+            "en",
+            None,
+        )
+        .await
+        .unwrap();
+        rustok_test_host::enable_module(db, tenant_id, "blog", serde_json::json!({}))
+            .await
+            .unwrap();
     } else {
-        rustok_test_host::set_module_enabled(db, tenant_id, "blog", false).await.unwrap();
+        rustok_test_host::set_module_enabled(db, tenant_id, "blog", false)
+            .await
+            .unwrap();
     }
 }
 
@@ -174,6 +187,38 @@ pub(crate) async fn insert_route(
     source_route
 }
 
+#[tokio::test]
+async fn releasing_a_retired_slug_preserves_the_same_route_in_another_store() {
+    let (db, events) = setup_hardening_schema().await;
+    let first = Uuid::new_v4();
+    let second = Uuid::new_v4();
+    let target = Uuid::new_v4();
+    let slug = "shared-retired-slug";
+    // Even the target can be identical after importing a copy of a project.
+    let route = insert_route(&db, first, slug, BLOG_POST_TARGET_TYPE, target).await;
+    insert_route(&db, second, slug, BLOG_POST_TARGET_TYPE, target).await;
+    let first = rustok_api::StorageScope::try_from(first).unwrap();
+    let second = rustok_api::StorageScope::try_from(second).unwrap();
+    let tx = sea_orm::TransactionTrait::begin(&db).await.unwrap();
+    BlogPostRouteOwner::new(events)
+        .release_slug_route_in_tx(&tx, first, None, slug)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert!(
+        BlogPostRouteOwner::find_redirect(&db, first, &route)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let kept = BlogPostRouteOwner::find_redirect(&db, second, &route)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(kept.target_id, target);
+    assert_eq!(kept.target_kind, BLOG_POST_TARGET_TYPE);
+}
+
 /// Deliberately bypass the SQLite test-only integrity update trigger when
 /// simulating corrupted *legacy* publication state. Production writes must
 /// never do this; the normal Blog migration rightly rejects new corruption.
@@ -252,6 +297,7 @@ pub(crate) async fn outbox_event_count(db: &DatabaseConnection, event_type: &str
 async fn dangling_blog_route_does_not_resolve_to_a_redirect() {
     let (db, event_bus) = setup_hardening_schema().await;
     let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(tenant_id).unwrap();
     let deleted_target = create_draft_post(&db, &event_bus, tenant_id, "live-target").await;
     let source_route = insert_route(
         &db,
@@ -286,12 +332,7 @@ async fn dangling_blog_route_does_not_resolve_to_a_redirect() {
     );
 
     let resolved = post_service(&db, &event_bus)
-        .get_post_by_slug(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            admin(),
-            "en",
-            "ghost-post",
-        )
+        .get_post_by_slug(storage, admin(), "en", "ghost-post")
         .await
         .expect("slug lookup should not fail on a dangling route");
     assert!(
@@ -299,13 +340,9 @@ async fn dangling_blog_route_does_not_resolve_to_a_redirect() {
         "a route whose target post is gone must not resolve"
     );
 
-    let kept = BlogPostRouteOwner::find_redirect(
-        &db,
-        rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-        &source_route,
-    )
-    .await
-    .expect("route read should not fail");
+    let kept = BlogPostRouteOwner::find_redirect(&db, storage, &source_route)
+        .await
+        .expect("route read should not fail");
     assert!(
         kept.is_some(),
         "the dangling row stays for the reconciliation worker to report"
@@ -605,6 +642,7 @@ async fn bounded_route_cleanup_reports_only_removed_bindings() {
 
     let (db, event_bus) = setup_hardening_schema().await;
     let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(tenant_id).unwrap();
     let target_id = create_draft_post(&db, &event_bus, tenant_id, "live-target").await;
     let first = insert_route(
         &db,
@@ -632,49 +670,29 @@ async fn bounded_route_cleanup_reports_only_removed_bindings() {
         let txn = db.begin().await.unwrap();
         assert_eq!(
             owner
-                .remove_target_routes_up_to_in_tx(
-                    &txn,
-                    rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-                    None,
-                    target_id,
-                    1
-                )
+                .remove_target_routes_up_to_in_tx(&txn, storage, None, target_id, 1)
                 .await
                 .unwrap(),
             1
         );
         txn.commit().await.unwrap();
         assert!(
-            BlogPostRouteOwner::find_redirect(
-                &db,
-                rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-                removed_route
-            )
-            .await
-            .unwrap()
-            .is_none()
+            BlogPostRouteOwner::find_redirect(&db, storage, removed_route)
+                .await
+                .unwrap()
+                .is_none()
         );
         assert!(
-            BlogPostRouteOwner::find_redirect(
-                &db,
-                rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-                remaining_route
-            )
-            .await
-            .unwrap()
-            .is_some()
+            BlogPostRouteOwner::find_redirect(&db, storage, remaining_route)
+                .await
+                .unwrap()
+                .is_some()
         );
     }
     let txn = db.begin().await.unwrap();
     assert_eq!(
         owner
-            .remove_target_routes_up_to_in_tx(
-                &txn,
-                rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-                None,
-                target_id,
-                1
-            )
+            .remove_target_routes_up_to_in_tx(&txn, storage, None, target_id, 1)
             .await
             .unwrap(),
         0

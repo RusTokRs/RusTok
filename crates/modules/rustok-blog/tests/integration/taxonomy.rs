@@ -37,12 +37,12 @@ async fn test_category_crud() -> TestResult<()> {
         ))
         .with_category_delete_cleanup(Arc::new(NoopCategoryDeleteCleanup));
 
-    let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(Uuid::new_v4()).unwrap();
     let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
 
     let category_id = category_service
         .create(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            storage,
             admin.clone(),
             CreateCategoryInput {
                 locale: "en".to_string(),
@@ -57,12 +57,7 @@ async fn test_category_crud() -> TestResult<()> {
         .await?;
 
     let category = category_service
-        .get(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            admin.clone(),
-            category_id,
-            "en",
-        )
+        .get(storage, admin.clone(), category_id, "en")
         .await?;
     assert_eq!(category.name, "Technology");
     assert_eq!(category.slug, "technology");
@@ -70,7 +65,7 @@ async fn test_category_crud() -> TestResult<()> {
 
     let (list, total) = category_service
         .list(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            storage,
             admin.clone(),
             ListCategoriesFilter {
                 locale: Some("en".to_string()),
@@ -83,20 +78,11 @@ async fn test_category_crud() -> TestResult<()> {
     assert_eq!(list[0].name, "Technology");
 
     category_service
-        .delete(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            category_id,
-            admin.clone(),
-        )
+        .delete(storage, category_id, admin.clone())
         .await?;
 
     let not_found = category_service
-        .get(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            admin.clone(),
-            category_id,
-            "en",
-        )
+        .get(storage, admin.clone(), category_id, "en")
         .await
         .expect_err("deleted category should not be found");
     assert!(matches!(not_found, BlogError::CategoryNotFound(_)));
@@ -117,12 +103,12 @@ async fn test_tag_crud_and_slug_normalization() -> TestResult<()> {
         db.clone(),
     ));
 
-    let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(Uuid::new_v4()).unwrap();
     let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
 
     let tag_id = tag_service
         .create_tag(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            storage,
             admin.clone(),
             CreateTagInput {
                 locale: "en".to_string(),
@@ -133,19 +119,14 @@ async fn test_tag_crud_and_slug_normalization() -> TestResult<()> {
         .await?;
 
     let tag = tag_service
-        .get_tag(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            admin.clone(),
-            tag_id,
-            "en",
-        )
+        .get_tag(storage, admin.clone(), tag_id, "en")
         .await?;
     assert_eq!(tag.name, "Rust Language");
     assert_eq!(tag.slug, "rust-language");
 
     let tag_id2 = tag_service
         .create_tag(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            storage,
             admin.clone(),
             CreateTagInput {
                 locale: "en".to_string(),
@@ -157,7 +138,7 @@ async fn test_tag_crud_and_slug_normalization() -> TestResult<()> {
 
     let (list, total) = tag_service
         .list_tags(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            storage,
             admin.clone(),
             ListTagsFilter {
                 locale: Some("en".to_string()),
@@ -169,16 +150,12 @@ async fn test_tag_crud_and_slug_normalization() -> TestResult<()> {
     assert_eq!(total, 2);
 
     tag_service
-        .delete_tag(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            tag_id2,
-            admin.clone(),
-        )
+        .delete_tag(storage, tag_id2, admin.clone())
         .await?;
 
     let (list_after, total_after) = tag_service
         .list_tags(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            storage,
             admin.clone(),
             ListTagsFilter {
                 locale: Some("en".to_string()),
@@ -212,13 +189,13 @@ async fn test_taxonomy_services_enforce_rbac() -> TestResult<()> {
     )
     .with_taxonomy_port(taxonomy_port);
 
-    let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(Uuid::new_v4()).unwrap();
     let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
     let customer = SecurityContext::new(UserRole::Customer, Some(Uuid::new_v4()));
 
     let denied_category = category_service
         .create(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            storage,
             customer.clone(),
             CreateCategoryInput {
                 locale: "en".to_string(),
@@ -236,7 +213,7 @@ async fn test_taxonomy_services_enforce_rbac() -> TestResult<()> {
 
     let denied_tag = tag_service
         .create_tag(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            storage,
             customer,
             CreateTagInput {
                 locale: "en".to_string(),
@@ -250,7 +227,7 @@ async fn test_taxonomy_services_enforce_rbac() -> TestResult<()> {
 
     let category_id = category_service
         .create(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            storage,
             admin.clone(),
             CreateCategoryInput {
                 locale: "en".to_string(),
@@ -265,7 +242,7 @@ async fn test_taxonomy_services_enforce_rbac() -> TestResult<()> {
         .await?;
     let tag_id = tag_service
         .create_tag(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            storage,
             admin.clone(),
             CreateTagInput {
                 locale: "en".to_string(),
@@ -276,21 +253,9 @@ async fn test_taxonomy_services_enforce_rbac() -> TestResult<()> {
         .await?;
 
     let category = category_service
-        .get(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            admin.clone(),
-            category_id,
-            "en",
-        )
+        .get(storage, admin.clone(), category_id, "en")
         .await?;
-    let tag = tag_service
-        .get_tag(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            admin,
-            tag_id,
-            "en",
-        )
-        .await?;
+    let tag = tag_service.get_tag(storage, admin, tag_id, "en").await?;
     assert_eq!(category.name, "Allowed");
     assert_eq!(tag.name, "Allowed");
 
@@ -306,6 +271,7 @@ async fn tag_usage_projection_is_recomputed_from_relations() -> TestResult<()> {
     let db = setup_blog_test_db().await;
     ensure_blog_schema(&db).await;
     let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(tenant_id).unwrap();
     let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
     let event_bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
     let taxonomy_port = rustok_content_orchestration::in_process_blog_taxonomy_port(db.clone());
@@ -315,7 +281,7 @@ async fn tag_usage_projection_is_recomputed_from_relations() -> TestResult<()> {
 
     let post_id = posts
         .create_post(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            storage,
             admin.clone(),
             rustok_blog::dto::CreatePostInput {
                 command_id: uuid::Uuid::new_v4(),
@@ -339,7 +305,7 @@ async fn tag_usage_projection_is_recomputed_from_relations() -> TestResult<()> {
 
     let (visible_tags, total) = tags
         .list_tags(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            storage,
             admin,
             ListTagsFilter {
                 locale: Some("en".to_string()),
@@ -364,13 +330,7 @@ async fn tag_usage_projection_is_recomputed_from_relations() -> TestResult<()> {
     .await?;
 
     let txn = db.begin().await?;
-    rustok_blog::replace_post_tag_links_in_tx(
-        &txn,
-        rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-        post_id,
-        &tag_ids,
-    )
-    .await?;
+    rustok_blog::replace_post_tag_links_in_tx(&txn, storage, post_id, &tag_ids).await?;
     txn.commit().await?;
 
     let summary = db
@@ -400,6 +360,7 @@ async fn updating_a_tag_rederives_its_usage_projection_row() -> TestResult<()> {
     let db = setup_blog_test_db().await;
     ensure_blog_schema(&db).await;
     let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(tenant_id).unwrap();
     let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
     let events = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
     let taxonomy_port = rustok_content_orchestration::in_process_blog_taxonomy_port(db.clone());
@@ -409,7 +370,7 @@ async fn updating_a_tag_rederives_its_usage_projection_row() -> TestResult<()> {
 
     let tag_id = tags
         .create_tag(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            storage,
             admin.clone(),
             CreateTagInput {
                 locale: "en".to_string(),
@@ -420,7 +381,7 @@ async fn updating_a_tag_rederives_its_usage_projection_row() -> TestResult<()> {
         .await?;
     posts
         .create_post(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            storage,
             admin.clone(),
             rustok_blog::dto::CreatePostInput {
                 command_id: uuid::Uuid::new_v4(),
@@ -474,7 +435,7 @@ async fn updating_a_tag_rederives_its_usage_projection_row() -> TestResult<()> {
 
     let updated = tags
         .update_tag(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            storage,
             tag_id,
             admin,
             rustok_blog::dto::UpdateTagInput {

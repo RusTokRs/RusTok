@@ -43,7 +43,7 @@ const [
   read('crates/modules/rustok-page-builder/src/domain.rs'),
   read('crates/ui/fly/src/runtime_pipeline.rs'),
   read('crates/modules/rustok-page-builder/src/domain/runtime_scenario_render.rs'),
-  read('crates/modules/rustok-page-builder/src/domain/runtime_scenario_snapshot.rs'),
+  read('crates/modules/rustok-page-builder/ports/src/scenario/snapshot.rs'),
   read('crates/modules/rustok-page-builder/src/lib.rs'),
   read('crates/modules/rustok-page-builder/src/runtime_context.rs'),
   read('crates/modules/rustok-page-builder/src/runtime_context_compatibility.rs'),
@@ -92,7 +92,7 @@ const required = [
   [modularCanvas, '<RuntimeScenarioRegressionPanel', 'scenario regression panel is not mounted'],
   [contextPanel, 'EditorCommand::Context', 'context authoring does not use editor transactions'],
   [scenarioMatrixPanel, 'render_runtime_scenario_matrix', 'admin scenario matrix does not use Fly renderer'],
-  [scenarioRegressionPanel, 'RuntimeScenarioReleaseBaseline::capture', 'admin regression panel does not capture canonical release baselines'],
+  [scenarioRegressionPanel, 'capture_runtime_scenario_baseline', 'admin regression panel does not capture canonical release baselines'],
 ];
 
 const failures = required

@@ -389,11 +389,11 @@ async fn tree_and_properties_reject_deep_project_returned_by_store() {
 
 #[tokio::test]
 async fn denied_requests_discard_deep_payloads_without_invoking_provider() {
-    use rustok_page_builder::rollout::BuilderToggleProfile;
     use rustok_page_builder::service::{
         AuthorizedPageBuilderHandlers, CapabilityGuardedService, PageBuilderRequestAuth,
     };
     use rustok_page_builder_ports::dto::{PageBuilderCapabilityRequest, PublishPageBuilderInput};
+    use rustok_page_builder_ports::rollout::BuilderToggleProfile;
     use rustok_page_builder_ports::service::PageBuilderServiceError;
 
     let renderer = RecordingRenderer::default();

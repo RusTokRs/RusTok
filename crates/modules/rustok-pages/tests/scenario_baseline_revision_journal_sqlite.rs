@@ -7,12 +7,13 @@
 //! mutation appends none — including the removed payload, so a cleared baseline stays
 //! reconstructible.
 
+use rustok_page_builder::capture_runtime_scenario_baseline;
 use std::error::Error;
 
 use chrono::Utc;
 use fly::{GrapesJsCodec, PageSelection, RenderPolicy};
 use rustok_core::{MigrationSource, SecurityContext, UserRole};
-use rustok_page_builder::RuntimeContextScenario;
+use rustok_page_builder_ports::scenario::RuntimeContextScenario;
 use rustok_pages::entities::{
     page, page_builder_scenario_baseline, page_builder_scenario_baseline_revision,
 };
@@ -27,7 +28,7 @@ use sea_orm_migration::SchemaManager;
 use serde_json::json;
 use uuid::Uuid;
 
-use rustok_page_builder::runtime_scenario_release::RuntimeScenarioReleaseBaseline;
+use rustok_page_builder_ports::scenario::RuntimeScenarioReleaseBaseline;
 
 const SCENARIO_BASELINE_CONFLICT: &str = "SCENARIO_BASELINE_CONFLICT";
 const SCENARIO_BASELINE_PROMOTION_NOTE_REQUIRED: &str = "SCENARIO_BASELINE_PROMOTION_NOTE_REQUIRED";
@@ -133,7 +134,12 @@ async fn baseline_mutations_append_one_revision_row_each() -> TestResult<()> {
     assert_eq!(deleted.baseline_id, second.baseline_id);
     assert_eq!(deleted.baseline_hash, second.baseline_hash);
     assert_eq!(deleted.source_project_hash, second.source_project_hash);
-    assert_eq!(deleted.previous_baseline_hash, None);
+    // Clearing preserves the predecessor of the removed row, not a synthetic new baseline.
+    assert_eq!(
+        deleted.previous_baseline_hash.as_deref(),
+        Some(first.baseline_hash.as_str())
+    );
+    assert_eq!(deleted.note, None);
     assert_eq!(deleted.actor_id, Some(actor_id));
     assert_eq!(deleted.baseline, serde_json::to_value(&second)?);
     assert!(
@@ -269,7 +275,7 @@ fn baseline(baseline_id: &str) -> TestResult<RuntimeScenarioReleaseBaseline> {
             "name": "content"
         }]
     }))?;
-    Ok(RuntimeScenarioReleaseBaseline::capture(
+    Ok(capture_runtime_scenario_baseline(
         baseline_id,
         &document,
         &PageSelection::First,

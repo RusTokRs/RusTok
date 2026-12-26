@@ -7,7 +7,7 @@
     "pages_builder_provider_health_consumer_binding_source_v1"
   ],
   "shared_runtime_policy": {
-    "owner": "rustok_page_builder::rollout::effective_provider_runtime_flags",
+    "owner": "rustok_page_builder_ports::rollout::effective_provider_runtime_flags",
     "configured_rollout_flags_remain_authoritative": true,
     "provider_health_may_only_narrow": true,
     "invalid_or_builder_disabled_rollout_fails_closed_to_builder_off": true,
@@ -72,7 +72,7 @@
     "workflow_or_ci_run": false
   },
   "production_sources": [
-    "crates/modules/rustok-page-builder/src/rollout.rs",
+    "crates/modules/rustok-page-builder/ports/src/rollout.rs",
     "crates/modules/rustok-page-builder/admin/src/provider_status.rs",
     "crates/modules/rustok-pages/src/graphql/builder_rollout.rs",
     "crates/modules/rustok-pages/admin/src/builder.rs"

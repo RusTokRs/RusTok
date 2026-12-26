@@ -16,7 +16,7 @@
     "unavailable_disables_builder": true,
     "invalid_rollout_disables_builder": true,
     "runtime_flags_method": "effective_runtime_flags",
-    "runtime_flags_shared_policy": "rustok_page_builder::rollout::effective_provider_runtime_flags"
+    "runtime_flags_shared_policy": "rustok_page_builder_ports::rollout::effective_provider_runtime_flags"
   },
   "workspace_binding": {
     "fetches_server_owned_rollout_snapshot": true,
@@ -75,7 +75,7 @@
     "workflow_or_ci_run": false
   },
   "production_sources": [
-    "crates/modules/rustok-page-builder/src/rollout.rs",
+    "crates/modules/rustok-page-builder/ports/src/rollout.rs",
     "crates/modules/rustok-page-builder/admin/src/provider_status.rs",
     "crates/modules/rustok-pages/src/graphql/builder_rollout.rs",
     "crates/modules/rustok-pages/admin/src/builder_rollout_settings.rs",

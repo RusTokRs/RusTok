@@ -9,9 +9,7 @@ use async_graphql::parser::types::{ExecutableDocument, OperationType, Selection,
 use async_graphql::{ErrorExtensions, FieldError, Pos, Request, Response, ServerResult};
 use async_trait::async_trait;
 use axum::http::{HeaderMap, header};
-use rustok_api::{
-    Action, AuthContext, Permission, Resource, has_any_effective_permission,
-};
+use rustok_api::{Action, AuthContext, Permission, Resource, has_any_effective_permission};
 use rustok_telemetry::metrics;
 
 const TRUSTED_CLIENT_IP_HEADER: &str = "x-rustok-trusted-client-ip";
@@ -461,8 +459,7 @@ impl Extension for BlogGraphqlRateLimitPolicyExtension {
         let Some(surfaces) = policy.surfaces_for(operation_name) else {
             return next.run(ctx, operation_name).await;
         };
-        let Some(storage) = rustok_api::StorageScope::graphql_extension(ctx)
-        else {
+        let Some(storage) = rustok_api::StorageScope::graphql_extension(ctx) else {
             return error_response(
                 FieldError::new("Blog rate limit tenant context is unavailable")
                     .extend_with(|_, ext| ext.set("code", "INTERNAL_SERVER_ERROR")),

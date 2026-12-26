@@ -10,7 +10,7 @@ description = "Embedded platform fixtures for module integration tests"
 [features]
 server = ["rustok-api/server"]
 graphql = ["dep:async-graphql", "server"]
-module-settings = ["dep:rustok-modules", "rustok-api/runtime"]
+module-settings = ["dep:rustok-modules", "dep:sea-orm-migration", "rustok-api/runtime"]
 
 [dependencies]
 async-graphql = { workspace = true, optional = true }
@@ -19,6 +19,7 @@ rustok-api.workspace = true
 rustok-core.workspace = true
 rustok-tenant.workspace = true
 sea-orm.workspace = true
+sea-orm-migration = { workspace = true, optional = true }
 chrono.workspace = true
 serde_json.workspace = true
 uuid.workspace = true

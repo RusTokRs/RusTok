@@ -8,6 +8,7 @@ const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."
 const failures = [];
 const files = {
   health: "crates/modules/rustok-page-builder/src/health.rs",
+  healthPolicy: "crates/modules/rustok-page-builder/ports/src/health.rs",
   telemetry: "crates/modules/rustok-page-builder/src/runtime_telemetry.rs",
   composition: "crates/modules/rustok-page-builder/src/composition.rs",
   flyService: "crates/modules/rustok-page-builder/src/adapters/fly_service.rs",
@@ -90,7 +91,6 @@ for (const [key, expected] of Object.entries({
 
 for (const marker of [
   "pub const PROVIDER_HEALTH_WINDOW_CAPACITY: usize = 256;",
-  "pub const PROVIDER_HEALTH_MINIMUM_SAMPLES_PER_OPERATION: usize = 20;",
   "pub enum ProviderHealthOperation",
   "Preview,",
   "Publish,",
@@ -102,6 +102,7 @@ for (const marker of [
   "ProviderHealthSnapshot::evaluate(ProviderSloObservations",
   "process-local provider-health snapshot",
 ]) need(sources.health, marker, "health runtime window");
+need(sources.healthPolicy, "pub const PROVIDER_HEALTH_MINIMUM_SAMPLES_PER_OPERATION: usize = 20;", "shared observation sample floor");
 
 for (const marker of [
   "const PROVIDER_HEALTH_PENDING_CALL_CAPACITY: usize = 1024;",

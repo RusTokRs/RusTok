@@ -1,48 +1,12 @@
+use crate::capture_runtime_scenario_snapshot_with_providers;
 use crate::interaction_providers::HostFormProviderEndpoints;
-use crate::{
-    RuntimeContextScenario, RuntimeScenarioRenderDiff, RuntimeScenarioRenderSnapshot,
-    diff_runtime_scenario_render_snapshots,
+use fly::{FlyResult, GrapesJsCodec};
+use rustok_page_builder_ports::scenario::diff_runtime_scenario_render_snapshots;
+use rustok_page_builder_ports::scenario::{
+    PageBuilderRuntimeScenarioDiffRequest, PageBuilderRuntimeScenarioDiffResponse,
+    PageBuilderRuntimeScenarioProjectDiffRequest, PageBuilderRuntimeScenarioSnapshotRequest,
+    PageBuilderRuntimeScenarioSnapshotResponse,
 };
-use fly::{FlyResult, GrapesJsCodec, PageSelection, RenderPolicy};
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct PageBuilderRuntimeScenarioSnapshotRequest {
-    pub project_data: Value,
-    pub selection: PageSelection,
-    #[serde(default)]
-    pub policy: RenderPolicy,
-    #[serde(default)]
-    pub scenarios: Vec<RuntimeContextScenario>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct PageBuilderRuntimeScenarioSnapshotResponse {
-    pub snapshot: RuntimeScenarioRenderSnapshot,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct PageBuilderRuntimeScenarioDiffRequest {
-    pub previous: RuntimeScenarioRenderSnapshot,
-    pub next: RuntimeScenarioRenderSnapshot,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct PageBuilderRuntimeScenarioProjectDiffRequest {
-    pub previous: RuntimeScenarioRenderSnapshot,
-    pub project_data: Value,
-    pub selection: PageSelection,
-    #[serde(default)]
-    pub policy: RenderPolicy,
-    #[serde(default)]
-    pub scenarios: Vec<RuntimeContextScenario>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct PageBuilderRuntimeScenarioDiffResponse {
-    pub diff: RuntimeScenarioRenderDiff,
-}
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct PageBuilderRuntimeScenarioRegressionInspector;
@@ -54,7 +18,7 @@ impl PageBuilderRuntimeScenarioRegressionInspector {
     ) -> FlyResult<PageBuilderRuntimeScenarioSnapshotResponse> {
         let document = GrapesJsCodec::decode_value(request.project_data)?;
         Ok(PageBuilderRuntimeScenarioSnapshotResponse {
-            snapshot: RuntimeScenarioRenderSnapshot::capture_with_providers(
+            snapshot: capture_runtime_scenario_snapshot_with_providers(
                 &document,
                 &request.selection,
                 &request.policy,
@@ -78,7 +42,7 @@ impl PageBuilderRuntimeScenarioRegressionInspector {
         request: PageBuilderRuntimeScenarioProjectDiffRequest,
     ) -> FlyResult<PageBuilderRuntimeScenarioDiffResponse> {
         let document = GrapesJsCodec::decode_value(request.project_data)?;
-        let next = RuntimeScenarioRenderSnapshot::capture_with_providers(
+        let next = capture_runtime_scenario_snapshot_with_providers(
             &document,
             &request.selection,
             &request.policy,
@@ -112,8 +76,11 @@ pub fn diff_page_builder_runtime_scenario_project(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::RuntimeScenarioRegressionStatus;
-    use serde_json::json;
+    use fly::{PageSelection, RenderPolicy};
+    use rustok_page_builder_ports::scenario::{
+        RuntimeContextScenario, RuntimeScenarioRegressionStatus,
+    };
+    use serde_json::{Value, json};
 
     fn project_data() -> Value {
         json!({

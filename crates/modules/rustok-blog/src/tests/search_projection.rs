@@ -190,21 +190,17 @@ async fn multilingual_search_pages_bound_documents_and_resume_within_post() {
 
     let (db, event_bus) = setup_hardening_schema().await;
     let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(tenant_id).unwrap();
     let post_id = publish(&db, &event_bus, tenant_id, "multilingual").await;
     let service = post_service(&db, &event_bus);
     let version = service
-        .get_post(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            admin(),
-            post_id,
-            "en",
-        )
+        .get_post(storage, admin(), post_id, "en")
         .await
         .unwrap()
         .version;
     service
         .update_post(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            storage,
             post_id,
             admin(),
             Uuid::new_v4(),

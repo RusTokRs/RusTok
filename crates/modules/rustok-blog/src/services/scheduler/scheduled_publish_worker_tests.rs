@@ -144,6 +144,7 @@ async fn scheduled_claim_rotates_tenants_when_the_oldest_stays_due() {
 async fn failed_due_draft_does_not_starve_a_later_healthy_draft() {
     let (db, events) = setup_hardening_schema().await;
     let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(tenant_id).unwrap();
     let invalid = create_draft_post(&db, &events, tenant_id, "poison-due").await;
     let healthy = create_draft_post(&db, &events, tenant_id, "healthy-due").await;
     make_post_due(&db, invalid, 3).await;
@@ -161,11 +162,7 @@ async fn failed_due_draft_does_not_starve_a_later_healthy_draft() {
     let service = PostService::new(db.clone(), events.clone())
         .with_scheduled_publish_admission(scheduled_publish_fixture());
     let (first, cursor) = service
-        .publish_scheduled_posts_after(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            1,
-            None,
-        )
+        .publish_scheduled_posts_after(storage, 1, None)
         .await
         .expect("a failed row must not abort the batch");
     assert!(first.published_ids.is_empty());
@@ -179,32 +176,20 @@ async fn failed_due_draft_does_not_starve_a_later_healthy_draft() {
     );
 
     let (published, cursor) = service
-        .publish_scheduled_posts_after(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            1,
-            cursor,
-        )
+        .publish_scheduled_posts_after(storage, 1, cursor)
         .await
         .expect("later healthy draft must be attempted on the next pass");
     assert_eq!(published.published_ids, vec![healthy]);
     assert_eq!(published.unconfirmed_attempts, 0);
     assert!(!published.needs_retry());
     let (exhausted, cursor) = service
-        .publish_scheduled_posts_after(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            1,
-            cursor,
-        )
+        .publish_scheduled_posts_after(storage, 1, cursor)
         .await
         .unwrap();
     assert!(exhausted.published_ids.is_empty());
     assert!(cursor.is_none());
     let (retry, _) = service
-        .publish_scheduled_posts_after(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            1,
-            cursor,
-        )
+        .publish_scheduled_posts_after(storage, 1, cursor)
         .await
         .unwrap();
     assert_eq!(retry.unconfirmed_attempts, 1);

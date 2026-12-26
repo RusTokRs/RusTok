@@ -19,17 +19,18 @@ use leptos::task::spawn_local;
 use leptos_ui_routing::read_route_query_value;
 use leptos_ui_routing::{use_route_query_value, use_route_query_writer};
 use rustok_auth_ui::ui::leptos::hooks::{use_current_user, use_tenant, use_token};
+use rustok_page_builder::RuntimeContextExamplePolicy;
 use rustok_page_builder::runtime_context::{
     PageBuilderRuntimeExampleRequest, generate_page_builder_runtime_example,
 };
-use rustok_page_builder::runtime_scenario_release::{
-    PageBuilderScenarioBaselineChange, RuntimeScenarioReleaseBaseline,
-};
-use rustok_page_builder::{RuntimeContextExamplePolicy, RuntimeContextScenario};
 use rustok_page_builder_admin::{
     DraftSessionOwner, PageBuilderAdmin, PageBuilderAdminFacade, PageBuilderAdminHostContext,
     PageBuilderAdminProviderStatus, SsrDraftRenderBinding, SsrDraftSessionError,
     SsrDraftSessionSnapshot, SsrDraftSessionStore,
+};
+use rustok_page_builder_ports::scenario::RuntimeContextScenario;
+use rustok_page_builder_ports::scenario::{
+    PageBuilderScenarioBaselineChange, RuntimeScenarioReleaseBaseline,
 };
 use rustok_ui_core::{AdminQueryKey, UiCspNonce, UiRouteContext};
 use rustok_ui_leptos::{Button, ButtonVariant, Size};
@@ -48,8 +49,8 @@ struct PagesWorkspaceData {
     page: PageDetail,
     baseline: Option<RuntimeScenarioReleaseBaseline>,
     release_status: PageBuilderScenarioReleaseStatus,
-    provider_flags: rustok_page_builder::rollout::BuilderCapabilityFlags,
-    provider_health: Option<rustok_page_builder::health::ProviderHealthSnapshot>,
+    provider_flags: rustok_page_builder_ports::rollout::BuilderCapabilityFlags,
+    provider_health: Option<rustok_page_builder_ports::health::ProviderHealthSnapshot>,
 }
 
 impl PagesWorkspaceData {
@@ -2549,9 +2550,9 @@ mod tests {
     #[test]
     fn workspace_resource_payload_round_trips_without_inventing_provider_health() {
         use crate::model::PageBody;
-        use rustok_page_builder::health::{ProviderHealthSnapshot, ProviderSloObservations};
-        use rustok_page_builder::rollout::BuilderCapabilityFlags;
         use rustok_page_builder_admin::PageBuilderAdminProviderState;
+        use rustok_page_builder_ports::health::{ProviderHealthSnapshot, ProviderSloObservations};
+        use rustok_page_builder_ports::rollout::BuilderCapabilityFlags;
 
         let mut data = PagesWorkspaceData {
             page: PageDetail {

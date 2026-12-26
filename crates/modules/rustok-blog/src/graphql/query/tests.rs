@@ -38,8 +38,8 @@ async fn setup_channel_db() -> DatabaseConnection {
 
 async fn seed_tenant(db: &DatabaseConnection, tenant_id: Uuid, slug: &str) {
     rustok_test_host::insert_project(db, tenant_id, &format!("{slug} tenant"), slug, "en", None)
-    .await
-    .expect("tenant should be inserted");
+        .await
+        .expect("tenant should be inserted");
 }
 
 fn request_context(tenant_id: Uuid, channel_id: Uuid, channel_slug: &str) -> RequestContext {
@@ -266,26 +266,17 @@ async fn inactive_channel_error_is_redacted() {
 #[tokio::test]
 async fn resolved_channel_requires_a_provider_instead_of_falling_back() {
     let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(tenant_id).unwrap();
     let availability = crate::BlogChannelAvailability::default();
     assert!(
-        ensure_public_blog_channel_enabled(
-            &availability,
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            None,
-            false
-        )
-        .await
-        .is_ok()
+        ensure_public_blog_channel_enabled(&availability, storage, None, false)
+            .await
+            .is_ok()
     );
     let request = request_context(tenant_id, Uuid::new_v4(), "web");
-    let error = ensure_public_blog_channel_enabled(
-        &availability,
-        rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-        Some(&request),
-        false,
-    )
-    .await
-    .unwrap_err();
+    let error = ensure_public_blog_channel_enabled(&availability, storage, Some(&request), false)
+        .await
+        .unwrap_err();
     assert_eq!(error.message, "Unable to verify Blog channel availability");
 }
 

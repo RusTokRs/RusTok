@@ -35,12 +35,14 @@ const dtoPath = path.join(
 const healthPath = path.join(
   repoRoot,
   "crates", "modules", "rustok-page-builder",
+  "ports",
   "src",
   "health.rs",
 );
 const rolloutPath = path.join(
   repoRoot,
   "crates", "modules", "rustok-page-builder",
+  "ports",
   "src",
   "rollout.rs",
 );

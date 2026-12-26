@@ -123,11 +123,11 @@ async fn invalid_configuration_and_permission_denial_do_not_reach_persistence() 
         DatabaseConnection::default(),
         TransactionalEventBus::new(Arc::new(MemoryTransport::new())),
     );
-    let tenant = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(Uuid::new_v4()).unwrap();
     let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
     let result = service
         .preview(
-            rustok_api::StorageScope::try_from(tenant).unwrap(),
+            storage,
             admin,
             "en",
             Some("en"),
@@ -151,7 +151,7 @@ async fn invalid_configuration_and_permission_denial_do_not_reach_persistence() 
     ] {
         let result = service
             .preview(
-                rustok_api::StorageScope::try_from(tenant).unwrap(),
+                storage,
                 security,
                 "en",
                 Some("en"),
@@ -171,7 +171,7 @@ async fn invalid_configuration_and_permission_denial_do_not_reach_persistence() 
     );
     let result = service
         .preview(
-            rustok_api::StorageScope::try_from(tenant).unwrap(),
+            storage,
             posts_only,
             "en",
             Some("en"),

@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "..", "..");
 const files = {
   runtime: "crates/libs/rustok-api/src/runtime.rs",
-  rollout: "crates/modules/rustok-page-builder/src/rollout.rs",
+  rollout: "crates/modules/rustok-page-builder/ports/src/rollout.rs",
   owner: "crates/modules/rustok-pages/src/graphql/builder_rollout.rs",
   adapter: "crates/modules/rustok-pages/admin/src/builder_rollout_settings.rs",
   builder: "crates/modules/rustok-pages/admin/src/builder.rs",

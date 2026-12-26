@@ -1,4 +1,3 @@
-use crate::rollout::{BuilderCapabilityFlags, BuilderRolloutError, ensure_capability};
 use async_trait::async_trait;
 use rustok_api::{Action, Permission, Resource, has_effective_permission};
 use rustok_api::{PortCallPolicy, PortContext};
@@ -8,6 +7,7 @@ use rustok_page_builder_ports::dto::{
     PageBuilderCapabilityResponse, PreviewPageBuilderInput, PreviewPageBuilderResult,
     PublishPageBuilderInput, PublishPageBuilderResult,
 };
+use rustok_page_builder_ports::rollout::{BuilderCapabilityFlags, ensure_capability};
 use rustok_page_builder_ports::service::{
     PageBuilderCapabilityService, PageBuilderServiceError, PageBuilderServiceResult,
 };
@@ -187,17 +187,6 @@ impl PageBuilderCapabilityAuthorizer {
 impl Default for PageBuilderCapabilityAuthorizer {
     fn default() -> Self {
         Self::new(PageBuilderCapabilityPermissions::default())
-    }
-}
-
-impl From<BuilderRolloutError> for PageBuilderServiceError {
-    fn from(value: BuilderRolloutError) -> Self {
-        match value {
-            BuilderRolloutError::CapabilityDisabled(capability) => {
-                Self::CapabilityDisabled(capability.to_string())
-            }
-            BuilderRolloutError::InvalidFlagCombination(message) => Self::Validation(message),
-        }
     }
 }
 
@@ -409,11 +398,11 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::rollout::BuilderToggleProfile;
     use rustok_api::PortActor;
     use rustok_page_builder_ports::dto::{
         PAGE_BUILDER_FEATURE_DISABLED_ERROR_CODE, PageBuilderErrorKind,
     };
+    use rustok_page_builder_ports::rollout::{BuilderRolloutError, BuilderToggleProfile};
 
     struct StubService;
 

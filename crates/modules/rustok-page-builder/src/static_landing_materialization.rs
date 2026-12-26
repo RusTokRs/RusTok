@@ -1,12 +1,14 @@
+use crate::StaticLandingArtifact;
+use crate::capture_runtime_scenario_snapshot_with_providers;
 use crate::interaction_providers::HostFormProviderEndpoints;
 use crate::landing::LandingProjectError;
 use crate::static_landing::StaticLandingCompiler;
-use crate::{RuntimeContextScenario, RuntimeScenarioRenderSnapshot, StaticLandingArtifact};
 use fly::{
     PageSelection, ProjectHash, ValidationSeverity,
     materialize_project_with_runtime_context_with_providers,
 };
 use rustok_page_builder_ports::dto::PageBuilderPreviewRuntime;
+use rustok_page_builder_ports::scenario::{RuntimeContextScenario, RuntimeScenarioRenderSnapshot};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -163,7 +165,7 @@ pub fn compile_materialized_static_landing(
     );
     let runtime_snapshots = (0..document.project().pages.len())
         .map(|page_index| {
-            RuntimeScenarioRenderSnapshot::capture_with_providers(
+            capture_runtime_scenario_snapshot_with_providers(
                 &document,
                 &PageSelection::Index(page_index),
                 compiler.render_policy(),

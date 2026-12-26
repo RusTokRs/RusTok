@@ -2,13 +2,12 @@ use crate::model::{AdminCanvasController, AdminCanvasEffect, SaveAttempt};
 use fly::{ProjectHash, TraitSchemaRegistry, ValidationSeverity};
 use fly_ui::{EditorCapability, EditorCapabilityEvaluation, UiIntent};
 use rustok_page_builder::evaluate_host_runtime_publish_gate;
-use rustok_page_builder::{
-    RuntimeContextScenario, RuntimePublishGateEvaluation, RuntimePublishGatePolicy,
-};
+use rustok_page_builder::{RuntimePublishGateEvaluation, RuntimePublishGatePolicy};
 use rustok_page_builder_ports::dto::{
     PageBuilderCapabilityRequest, PageBuilderPreviewRuntime, PreviewPageBuilderInput,
     PreviewPageBuilderResult,
 };
+use rustok_page_builder_ports::scenario::RuntimeContextScenario;
 use serde_json::{Map, Value};
 use std::sync::Arc;
 
@@ -773,7 +772,7 @@ pub fn gate_error_message(evaluation: &RuntimePublishGateEvaluation) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rustok_page_builder::RuntimeContextScenario;
+    use rustok_page_builder_ports::scenario::RuntimeContextScenario;
     use serde_json::json;
 
     fn sample_controller() -> AdminCanvasController {

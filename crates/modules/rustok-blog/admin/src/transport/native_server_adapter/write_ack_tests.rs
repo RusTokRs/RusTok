@@ -165,7 +165,7 @@ async fn native_writes_acknowledge_write_only_actors_without_detail_read() {
     let update = super::BlogAdminUpdatePostNative {
         scope: super::CreationScope {
             actor_id: writer.user_id,
-            tenant_id: fixture.tenant.id,
+            binding: fixture.tenant.id,
         },
         id: id.to_string(),
         update: serde_json::from_value(json!({

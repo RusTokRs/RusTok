@@ -7,12 +7,14 @@ use crate::model::BlogPostDraft;
 #[serde(deny_unknown_fields)]
 pub(crate) struct CreationScope {
     pub actor_id: Uuid,
-    pub tenant_id: Uuid,
+    // Preserve existing browser journals and native command receipts.
+    #[serde(rename = "tenant_id")]
+    pub binding: Uuid,
 }
 
 impl CreationScope {
     pub fn matches_actor(self, actor: Option<&str>) -> bool {
-        !self.tenant_id.is_nil()
+        !self.binding.is_nil()
             && !self.actor_id.is_nil()
             && actor.and_then(|value| Uuid::parse_str(value).ok()) == Some(self.actor_id)
     }

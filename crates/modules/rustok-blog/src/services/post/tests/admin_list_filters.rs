@@ -306,6 +306,7 @@ async fn admin_list_title_filter_matches_case_insensitively() {
     let post_service = PostService::new(db.clone(), event_bus);
 
     let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(tenant_id).unwrap();
     seed_tenant(&db, tenant_id).await;
     let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
 
@@ -315,7 +316,7 @@ async fn admin_list_title_filter_matches_case_insensitively() {
     ] {
         post_service
             .create_post(
-                rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+                storage,
                 admin.clone(),
                 CreatePostInput {
                     command_id: uuid::Uuid::new_v4(),
@@ -341,7 +342,7 @@ async fn admin_list_title_filter_matches_case_insensitively() {
 
     let matched = post_service
         .list_posts(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            storage,
             admin.clone(),
             PostListQuery {
                 locale: Some("en".to_string()),
@@ -371,6 +372,7 @@ async fn admin_list_title_filter_escapes_like_wildcards() {
     let post_service = PostService::new(db.clone(), event_bus);
 
     let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(tenant_id).unwrap();
     seed_tenant(&db, tenant_id).await;
     let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
 
@@ -381,7 +383,7 @@ async fn admin_list_title_filter_escapes_like_wildcards() {
     ] {
         post_service
             .create_post(
-                rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+                storage,
                 admin.clone(),
                 CreatePostInput {
                     command_id: uuid::Uuid::new_v4(),
@@ -413,7 +415,7 @@ async fn admin_list_title_filter_escapes_like_wildcards() {
     ] {
         let matched = post_service
             .list_posts(
-                rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+                storage,
                 admin.clone(),
                 PostListQuery {
                     locale: Some("en".to_string()),
@@ -443,6 +445,7 @@ async fn admin_list_title_filter_resolves_the_fallback_locale_translation() {
     let post_service = PostService::new(db.clone(), event_bus);
 
     let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(tenant_id).unwrap();
     seed_tenant(&db, tenant_id).await;
     let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
 
@@ -450,7 +453,7 @@ async fn admin_list_title_filter_resolves_the_fallback_locale_translation() {
     // tenant's `en` fallback, so the displayed (and matched) title is English.
     post_service
         .create_post(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            storage,
             admin.clone(),
             CreatePostInput {
                 command_id: uuid::Uuid::new_v4(),
@@ -475,7 +478,7 @@ async fn admin_list_title_filter_resolves_the_fallback_locale_translation() {
 
     let matched = post_service
         .list_posts_with_locale_fallback(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            storage,
             admin.clone(),
             PostListQuery {
                 locale: Some("ru".to_string()),
@@ -506,6 +509,7 @@ async fn admin_list_slug_filter_matches_substring_case_insensitively() {
     let post_service = PostService::new(db.clone(), event_bus);
 
     let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(tenant_id).unwrap();
     seed_tenant(&db, tenant_id).await;
     let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
 
@@ -515,7 +519,7 @@ async fn admin_list_slug_filter_matches_substring_case_insensitively() {
     ] {
         post_service
             .create_post(
-                rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+                storage,
                 admin.clone(),
                 CreatePostInput {
                     command_id: uuid::Uuid::new_v4(),
@@ -541,7 +545,7 @@ async fn admin_list_slug_filter_matches_substring_case_insensitively() {
 
     let matched = post_service
         .list_posts(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            storage,
             admin.clone(),
             PostListQuery {
                 locale: Some("en".to_string()),
@@ -571,12 +575,13 @@ async fn admin_list_text_filters_normalize_blank_and_reject_oversized_needles() 
     let post_service = PostService::new(db.clone(), event_bus);
 
     let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(tenant_id).unwrap();
     seed_tenant(&db, tenant_id).await;
     let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
 
     post_service
         .create_post(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            storage,
             admin.clone(),
             CreatePostInput {
                 command_id: uuid::Uuid::new_v4(),
@@ -602,7 +607,7 @@ async fn admin_list_text_filters_normalize_blank_and_reject_oversized_needles() 
     // A blank needle means "no filter": every post is returned.
     let blank = post_service
         .list_posts(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            storage,
             admin.clone(),
             PostListQuery {
                 locale: Some("en".to_string()),
@@ -620,7 +625,7 @@ async fn admin_list_text_filters_normalize_blank_and_reject_oversized_needles() 
     let oversized = "x".repeat(256);
     let rejected = post_service
         .list_posts(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            storage,
             admin.clone(),
             PostListQuery {
                 locale: Some("en".to_string()),

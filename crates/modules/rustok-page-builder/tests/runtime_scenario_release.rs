@@ -1,19 +1,21 @@
 #![cfg(feature = "server")]
 
+use rustok_page_builder::capture_runtime_scenario_baseline;
+
 use async_trait::async_trait;
 use fly::{GrapesJsCodec, PageSelection, RenderPolicy};
 use rustok_api::{PortActor, PortContext};
 use rustok_page_builder::adapters::FlyAdapterBackedPageBuilderService;
-use rustok_page_builder::runtime_scenario_release::{
-    PAGE_BUILDER_SCENARIO_REGRESSION_BLOCKED_ERROR_CODE, PageBuilderScenarioBaselineStore,
-};
-use rustok_page_builder::{
-    RuntimeContextScenario, RuntimeScenarioReleaseBaseline, RuntimeScenarioReleasePolicy,
-};
 use rustok_page_builder_ports::dto::{
     PreviewPageBuilderInput, PublishPageBuilderInput, PublishPageBuilderResult,
 };
 use rustok_page_builder_ports::preview_port::PageBuilderPreviewRenderingPort;
+use rustok_page_builder_ports::scenario::{
+    PAGE_BUILDER_SCENARIO_REGRESSION_BLOCKED_ERROR_CODE, PageBuilderScenarioBaselineStore,
+};
+use rustok_page_builder_ports::scenario::{
+    RuntimeContextScenario, RuntimeScenarioReleaseBaseline, RuntimeScenarioReleasePolicy,
+};
 use rustok_page_builder_ports::service::{
     PageBuilderCapabilityService, PageBuilderProjectSaveResult, PageBuilderProjectStore,
     PageBuilderServiceResult,
@@ -120,7 +122,7 @@ fn project(page_id: &str) -> Value {
 
 fn baseline() -> RuntimeScenarioReleaseBaseline {
     let document = GrapesJsCodec::decode_value(project("home")).expect("baseline document");
-    RuntimeScenarioReleaseBaseline::capture(
+    capture_runtime_scenario_baseline(
         "baseline-1",
         &document,
         &PageSelection::Id("home".to_string()),

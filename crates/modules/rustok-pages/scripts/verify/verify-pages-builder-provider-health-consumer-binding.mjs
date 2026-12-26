@@ -8,7 +8,7 @@ const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."
 const failures = [];
 const files = {
   contract: "crates/modules/rustok-pages/contracts/evidence/pages-builder-provider-health-consumer-binding-source.json",
-  coreRollout: "crates/modules/rustok-page-builder/src/rollout.rs",
+  coreRollout: "crates/modules/rustok-page-builder/ports/src/rollout.rs",
   providerStatus: "crates/modules/rustok-page-builder/admin/src/provider_status.rs",
   owner: "crates/modules/rustok-pages/src/graphql/builder_rollout.rs",
   rollout: "crates/modules/rustok-pages/admin/src/builder_rollout_settings.rs",
@@ -57,7 +57,7 @@ for (const [object, key, expected] of [
   [contract.canonical_provider_status, "unobserved_preserves_configured_rollout", true],
   [contract.canonical_provider_status, "degraded_disables_publish", true],
   [contract.canonical_provider_status, "unavailable_disables_builder", true],
-  [contract.canonical_provider_status, "runtime_flags_shared_policy", "rustok_page_builder::rollout::effective_provider_runtime_flags"],
+  [contract.canonical_provider_status, "runtime_flags_shared_policy", "rustok_page_builder_ports::rollout::effective_provider_runtime_flags"],
   [contract.workspace_binding, "uses_validated_provider_status", true],
   [contract.workspace_binding, "facade_receives_provider_status", true],
   [contract.authoritative_ssr_binding, "rereads_server_owned_snapshot_per_capability_request", true],

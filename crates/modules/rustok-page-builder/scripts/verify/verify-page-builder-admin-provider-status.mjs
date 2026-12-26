@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "..", "..");
 const failures = [];
 const files = {
-  coreRollout: "crates/modules/rustok-page-builder/src/rollout.rs",
+  coreRollout: "crates/modules/rustok-page-builder/ports/src/rollout.rs",
   status: "crates/modules/rustok-page-builder/admin/src/provider_status.rs",
   facade: "crates/modules/rustok-page-builder/admin/src/transport/mod.rs",
   canvas: "crates/modules/rustok-page-builder/admin/src/editor/modular_canvas.rs",
@@ -86,7 +86,7 @@ for (const key of [
 }
 if (
   evidence.source_contract?.shared_runtime_policy !==
-  "rustok_page_builder::rollout::effective_provider_runtime_flags"
+  "rustok_page_builder_ports::rollout::effective_provider_runtime_flags"
 ) failures.push("shared Page Builder runtime policy identity drifted");
 for (const key of ["tests_run", "static_verifier_run", "cargo_run", "formatting_run", "browser_run", "workflows_or_ci_run"]) {
   if (evidence.source_contract?.[key] !== false) failures.push(`source_contract.${key} must remain false`);

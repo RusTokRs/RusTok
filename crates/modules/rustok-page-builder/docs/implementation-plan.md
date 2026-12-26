@@ -512,3 +512,41 @@ failures. The Pages admin hydrate profile (including Builder admin) also passed
 `cargo check --locked --offline -p rustok-pages-admin --no-default-features
 --features hydrate --target wasm32-unknown-unknown`. No PostgreSQL restart,
 remote-provider deployment or mounted browser acceptance is claimed.
+
+
+### Portable rollout and scenario evidence cut
+
+The same nested ports package now owns provider SLO evaluation, configured rollout
+normalization, narrowing policy and errors, and the common observation sample floor.
+The runtime-owned bounded window/telemetry remains process-local; Pages still
+verifies the exact deployment binding and never substitutes that window for
+maintainer-accepted evidence. No provider-selection or admission behavior changes.
+
+Scenario context and matrix/snapshot projections, baseline envelope and hash
+validation, comparison and release policy, API DTOs, and contextual baseline
+storage trait are portable. Actual candidate capture, document decoding and host
+form-provider rendering stay in the native module; the shared pure release
+evaluation does not capture for disabled/missing/invalid baselines. The native
+owner supplies its renderer, not a caller's approval result. Snapshot fingerprints,
+baseline SHA-256/retired FNV acceptance and upgrade, JSON keys, marker-only baseline
+capture versus host-resolved artifact snapshots, Pages CAS/journal, publication
+locks and retained-artifact serving remain unchanged. No remote binding is claimed.
+
+The next remaining root dependency work is to separate deterministic native engine
+composition from portable artifact-envelope verification, classifying each caller
+by operation before changing declarations.
+
+
+Locked local verification on `8b1b4b49fd`: the backend/SSR packet passed
+424 distinct cases after updating the pre-existing journal fixture to assert
+the retained predecessor on delete (the production behavior was already
+established by `90865e73a57`). This includes 192 Builder unit, 14 Builder
+preview/release integration, 10 portable unit/independent consumer, 157 Pages
+unit, 28 Pages SQLite integration and 23 Storefront SSR unit/integration.
+Both admin packages passed 523 unit tests (340 + 183), bringing the distinct
+total to 947; the 10 portable cases also passed in the isolated default
+contract-only profile. Pages admin WASM hydrate typecheck passed, with Builder
+admin transitively compiled. FBA layout, architecture dependency guard, locked
+table, remediation gate and affected source checks passed. CodeGraph resolves
+the moved contracts to the nested package. PostgreSQL restart, deployed provider
+health, remote execution and mounted browser acceptance remain separate.

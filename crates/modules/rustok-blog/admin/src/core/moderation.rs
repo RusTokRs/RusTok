@@ -107,7 +107,7 @@ pub(crate) fn encode_moderation(
     request: &ModerationRequest,
 ) -> Result<String, JournalError> {
     if scope.actor_id.is_nil()
-        || scope.tenant_id.is_nil()
+        || scope.binding.is_nil()
         || request.id.is_nil()
         || request.post_id.is_none()
         || !request

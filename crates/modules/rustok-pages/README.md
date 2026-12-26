@@ -227,6 +227,12 @@ compatibility or drop migration is retained.
 Recorded by earlier page-subsystem audits.
 These are gaps in what the runtime actually does, not accepted design:
 
+- **Page Builder engine boundary.** Health/rollout and scenario evidence now use the
+  portable Page Builder contracts; candidate capture, deterministic materialization
+  and stored artifact-envelope verification still have a native dependency.
+  Published immutable reads and rollback do not require a live builder provider.
+  Independent remote authoring execution remains unverified.
+
 - **Full visual layout editing.** The layout catalog arranges references to
   shared header/footer sections around the page body. The native SSR editor
   manages this arrangement and edits plain section text; rich text, structure

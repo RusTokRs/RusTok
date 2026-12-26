@@ -46,12 +46,12 @@ const [
   read('crates/modules/rustok-pages/admin/src/transport/scenario_release_adapter.rs'),
   read('crates/modules/rustok-pages/admin/src/transport/mod.rs'),
   read('crates/modules/rustok-pages/admin/src/composition.rs'),
-  read('crates/modules/rustok-page-builder/src/domain/runtime_scenario_release.rs'),
-  read('crates/modules/rustok-page-builder/src/runtime_scenario_release.rs'),
+  read('crates/modules/rustok-page-builder/ports/src/scenario/release.rs'),
+  read('crates/modules/rustok-page-builder/ports/src/scenario/api.rs'),
 ]);
 
 const required = [
-  [cargo, 'rustok-page-builder = { path = "../rustok-page-builder", default-features = false }', 'Pages must depend on the Page Builder release contract'],
+  [cargo, 'rustok-page-builder-ports = { workspace = true, optional = true }', 'Pages must depend on the portable Page Builder release contract'],
   [entityMod, 'pub mod page_builder_scenario_baseline;', 'scenario baseline entity is not registered'],
   [entity, 'table_name = "page_builder_scenario_baselines"', 'scenario baseline table mapping is missing'],
   [entity, 'pub tenant_id: Uuid', 'scenario baseline entity is not tenant scoped'],

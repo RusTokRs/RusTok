@@ -65,10 +65,10 @@ async fn response_projection_failure_rolls_back_category_copy_revision_and_outbo
     .with_taxonomy_port(rustok_content_orchestration::in_process_blog_taxonomy_port(
         db.clone(),
     ));
-    let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(Uuid::new_v4()).unwrap();
     let category_id = service
         .create(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            storage,
             admin(),
             CreateCategoryInput {
                 locale: "en".into(),
@@ -94,7 +94,7 @@ async fn response_projection_failure_rolls_back_category_copy_revision_and_outbo
 
     let result = service
         .update(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            storage,
             category_id,
             update_only(),
             UpdateCategoryInput {
@@ -109,12 +109,7 @@ async fn response_projection_failure_rolls_back_category_copy_revision_and_outbo
     assert!(matches!(result, Err(rustok_blog::BlogError::Invariant(_))));
     assert_eq!(category_transaction_state(&db, category_id).await, before);
     let persisted = service
-        .get(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            admin(),
-            category_id,
-            "en",
-        )
+        .get(storage, admin(), category_id, "en")
         .await
         .unwrap();
     assert_eq!(persisted.name, "Original");

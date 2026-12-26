@@ -139,7 +139,12 @@ async fn demotion_rejects_posts_with_comments_and_preserves_the_source() {
             if message.contains("until Forum uses the canonical richtext contract")
     ));
     PostService::new(db.clone(), events)
-        .get_post(rustok_api::StorageScope::try_from(tenant_id).unwrap(), security.clone(), post_id, "en")
+        .get_post(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            security.clone(),
+            post_id,
+            "en",
+        )
         .await
         .unwrap();
     let (_, count) = CommentsService::new(db)
@@ -254,23 +259,36 @@ async fn demotion_purges_blog_aliases_and_redirects_canonical_route_to_forum() {
 
     let retired_route = canonical_post_route("retired-legacy-post");
     assert!(
-        BlogPostRouteOwner::find_redirect(&db, rustok_api::StorageScope::try_from(tenant_id).unwrap(), &retired_route)
-            .await
-            .unwrap()
-            .is_none(),
+        BlogPostRouteOwner::find_redirect(
+            &db,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            &retired_route
+        )
+        .await
+        .unwrap()
+        .is_none(),
         "a retired alias must not keep pointing at the deleted Blog post"
     );
 
     let canonical_route = canonical_post_route("legacy-post");
-    let redirect = BlogPostRouteOwner::find_redirect(&db, rustok_api::StorageScope::try_from(tenant_id).unwrap(), &canonical_route)
-        .await
-        .unwrap()
-        .expect("the canonical Blog route must redirect to the new Forum topic");
+    let redirect = BlogPostRouteOwner::find_redirect(
+        &db,
+        rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+        &canonical_route,
+    )
+    .await
+    .unwrap()
+    .expect("the canonical Blog route must redirect to the new Forum topic");
     assert_eq!(redirect.target_kind, "forum_topic");
     assert_eq!(redirect.target_id, result.target_id);
 
     let source_post = PostService::new(db.clone(), events)
-        .get_post(rustok_api::StorageScope::try_from(tenant_id).unwrap(), security, post_id, "en")
+        .get_post(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            security,
+            post_id,
+            "en",
+        )
         .await;
     assert!(
         source_post.is_err(),

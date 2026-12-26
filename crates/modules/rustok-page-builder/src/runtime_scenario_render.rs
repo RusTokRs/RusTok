@@ -1,26 +1,9 @@
 use crate::interaction_providers::HostFormProviderEndpoints;
-use crate::{
-    RuntimeContextScenario, RuntimeScenarioRenderMatrix,
-    render_runtime_scenario_matrix_with_providers,
+use crate::render_runtime_scenario_matrix_with_providers;
+use fly::{FlyResult, GrapesJsCodec};
+use rustok_page_builder_ports::scenario::{
+    PageBuilderRuntimeScenarioRenderRequest, PageBuilderRuntimeScenarioRenderResponse,
 };
-use fly::{FlyResult, GrapesJsCodec, PageSelection, RenderPolicy};
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct PageBuilderRuntimeScenarioRenderRequest {
-    pub project_data: Value,
-    pub selection: PageSelection,
-    #[serde(default)]
-    pub policy: RenderPolicy,
-    #[serde(default)]
-    pub scenarios: Vec<RuntimeContextScenario>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct PageBuilderRuntimeScenarioRenderResponse {
-    pub matrix: RuntimeScenarioRenderMatrix,
-}
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct PageBuilderRuntimeScenarioRenderer;
@@ -52,6 +35,8 @@ pub fn render_page_builder_runtime_scenarios(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fly::{PageSelection, RenderPolicy};
+    use rustok_page_builder_ports::scenario::RuntimeContextScenario;
     use serde_json::json;
 
     #[test]

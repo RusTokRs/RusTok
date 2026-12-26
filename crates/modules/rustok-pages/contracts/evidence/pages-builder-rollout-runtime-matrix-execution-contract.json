@@ -141,7 +141,7 @@
     "apps/next-admin/tests/pages-builder-rollout-matrix/runtime-matrix.spec.ts",
     "crates/modules/rustok-pages/scripts/verify/verify-pages-builder-rollout-runtime-matrix-harness.mjs",
     "crates/modules/rustok-pages/rustok-module.toml",
-    "crates/modules/rustok-page-builder/src/rollout.rs",
+    "crates/modules/rustok-page-builder/ports/src/rollout.rs",
     "crates/modules/rustok-page-builder/admin/src/provider_status.rs",
     "crates/modules/rustok-pages/src/graphql/builder_rollout.rs",
     "crates/modules/rustok-pages/admin/src/builder.rs",

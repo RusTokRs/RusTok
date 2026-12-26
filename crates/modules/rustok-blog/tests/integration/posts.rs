@@ -24,12 +24,12 @@ async fn test_post_lifecycle() -> TestResult<()> {
         rustok_content_orchestration::in_process_blog_taxonomy_port(db.clone()),
     );
 
-    let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(Uuid::new_v4()).unwrap();
     let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
 
     let post_id = post_service
         .create_post(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            storage,
             admin.clone(),
             CreatePostInput {
                 command_id: uuid::Uuid::new_v4(),
@@ -52,50 +52,31 @@ async fn test_post_lifecycle() -> TestResult<()> {
         .await?;
 
     let post = post_service
-        .get_post(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            admin.clone(),
-            post_id,
-            "en",
-        )
+        .get_post(storage, admin.clone(), post_id, "en")
         .await?;
     assert_eq!(post.title, "Test Post");
     assert_eq!(post.status, BlogPostStatus::Draft);
     assert_eq!(post.tags, vec!["rust"]);
 
     post_service
-        .publish_post(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            post_id,
-            admin.clone(),
-        )
+        .publish_post(storage, post_id, admin.clone())
         .await?;
     let published = post_service
-        .get_post(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            admin.clone(),
-            post_id,
-            "en",
-        )
+        .get_post(storage, admin.clone(), post_id, "en")
         .await?;
     assert_eq!(published.status, BlogPostStatus::Published);
     assert!(published.published_at.is_some());
 
     post_service
         .archive_post(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            storage,
             post_id,
             admin.clone(),
             Some("outdated".to_string()),
         )
         .await?;
     let archived = post_service
-        .get_post(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            admin.clone(),
-            post_id,
-            "en",
-        )
+        .get_post(storage, admin.clone(), post_id, "en")
         .await?;
     assert_eq!(archived.status, BlogPostStatus::Archived);
 
@@ -119,12 +100,12 @@ async fn test_create_and_publish_post() -> TestResult<()> {
         rustok_content_orchestration::in_process_blog_taxonomy_port(db.clone()),
     );
 
-    let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(Uuid::new_v4()).unwrap();
     let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
 
     let post_id = post_service
         .create_post(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            storage,
             admin.clone(),
             CreatePostInput {
                 command_id: uuid::Uuid::new_v4(),
@@ -147,31 +128,17 @@ async fn test_create_and_publish_post() -> TestResult<()> {
         .await?;
 
     let draft = post_service
-        .get_post(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            admin.clone(),
-            post_id,
-            "en",
-        )
+        .get_post(storage, admin.clone(), post_id, "en")
         .await?;
     assert_eq!(draft.status, BlogPostStatus::Draft);
     assert!(draft.published_at.is_none());
 
     post_service
-        .publish_post(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            post_id,
-            admin.clone(),
-        )
+        .publish_post(storage, post_id, admin.clone())
         .await?;
 
     let published = post_service
-        .get_post(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            admin.clone(),
-            post_id,
-            "en",
-        )
+        .get_post(storage, admin.clone(), post_id, "en")
         .await?;
     assert_eq!(published.status, BlogPostStatus::Published);
     assert!(published.published_at.is_some());
@@ -192,12 +159,12 @@ async fn test_post_read_paths_normalize_requested_and_fallback_locale() -> TestR
         rustok_content_orchestration::in_process_blog_taxonomy_port(db.clone()),
     );
 
-    let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(Uuid::new_v4()).unwrap();
     let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
 
     let post_id = post_service
         .create_post(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            storage,
             admin.clone(),
             CreatePostInput {
                 command_id: uuid::Uuid::new_v4(),
@@ -220,25 +187,14 @@ async fn test_post_read_paths_normalize_requested_and_fallback_locale() -> TestR
         .await?;
 
     let direct = post_service
-        .get_post(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            admin.clone(),
-            post_id,
-            "EN_us",
-        )
+        .get_post(storage, admin.clone(), post_id, "EN_us")
         .await?;
     assert_eq!(direct.requested_locale, "en-US");
     assert_eq!(direct.locale, "en-US");
     assert_eq!(direct.effective_locale, "en-US");
 
     let by_fallback = post_service
-        .get_post_with_locale_fallback(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            admin.clone(),
-            post_id,
-            "FR_fr",
-            Some("EN_us"),
-        )
+        .get_post_with_locale_fallback(storage, admin.clone(), post_id, "FR_fr", Some("EN_us"))
         .await?;
     assert_eq!(by_fallback.requested_locale, "fr-FR");
     assert_eq!(by_fallback.locale, "fr-FR");
@@ -247,7 +203,7 @@ async fn test_post_read_paths_normalize_requested_and_fallback_locale() -> TestR
 
     let listed = post_service
         .list_posts(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            storage,
             SecurityContext::system(),
             PostListQuery {
                 locale: Some("EN_us".to_string()),
@@ -282,7 +238,7 @@ async fn test_post_read_paths_normalize_requested_and_fallback_locale() -> TestR
     ] {
         let error = post_service
             .update_post(
-                rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+                storage,
                 post_id,
                 admin.clone(),
                 uuid::Uuid::new_v4(),
@@ -295,13 +251,7 @@ async fn test_post_read_paths_normalize_requested_and_fallback_locale() -> TestR
             "{reason} must be required for a new locale: {error:?}"
         );
         let unchanged = post_service
-            .get_post_with_locale_fallback(
-                rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-                admin.clone(),
-                post_id,
-                "fr-FR",
-                Some("en-US"),
-            )
+            .get_post_with_locale_fallback(storage, admin.clone(), post_id, "fr-FR", Some("en-US"))
             .await?;
         assert_eq!(unchanged.version, by_fallback.version);
         assert_eq!(unchanged.effective_locale, "en-US");
@@ -312,7 +262,7 @@ async fn test_post_read_paths_normalize_requested_and_fallback_locale() -> TestR
 
     post_service
         .update_post(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            storage,
             post_id,
             admin.clone(),
             uuid::Uuid::new_v4(),
@@ -323,13 +273,7 @@ async fn test_post_read_paths_normalize_requested_and_fallback_locale() -> TestR
         )
         .await?;
     let french = post_service
-        .get_post_with_locale_fallback(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            admin.clone(),
-            post_id,
-            "fr-FR",
-            Some("en-US"),
-        )
+        .get_post_with_locale_fallback(storage, admin.clone(), post_id, "fr-FR", Some("en-US"))
         .await?;
     assert_eq!(french.requested_locale, "fr-FR");
     assert_eq!(french.effective_locale, "fr-FR");
@@ -338,12 +282,7 @@ async fn test_post_read_paths_normalize_requested_and_fallback_locale() -> TestR
     assert_eq!(french.title, "Article français");
     assert_eq!(french.content_plain_text, "Texte français");
     let english = post_service
-        .get_post(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            admin,
-            post_id,
-            "en-US",
-        )
+        .get_post(storage, admin, post_id, "en-US")
         .await?;
     assert_eq!(english.title, direct.title);
     assert_eq!(english.content_plain_text, direct.content_plain_text);
@@ -363,13 +302,13 @@ async fn test_list_posts_with_pagination() -> TestResult<()> {
         rustok_content_orchestration::in_process_blog_taxonomy_port(db.clone()),
     );
 
-    let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(Uuid::new_v4()).unwrap();
     let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
 
     for i in 0..5 {
         post_service
             .create_post(
-                rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+                storage,
                 admin.clone(),
                 CreatePostInput {
                     command_id: uuid::Uuid::new_v4(),
@@ -395,7 +334,7 @@ async fn test_list_posts_with_pagination() -> TestResult<()> {
     // Default sort is created_at DESC. Walk the cursor: 2 + 2 + 1 items, then no cursor.
     let page1 = post_service
         .list_posts(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            storage,
             admin.clone(),
             PostListQuery {
                 per_page: Some(2),
@@ -411,7 +350,7 @@ async fn test_list_posts_with_pagination() -> TestResult<()> {
 
     let page2 = post_service
         .list_posts(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            storage,
             admin.clone(),
             PostListQuery {
                 after: Some(cursor1),
@@ -428,7 +367,7 @@ async fn test_list_posts_with_pagination() -> TestResult<()> {
 
     let page3 = post_service
         .list_posts(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            storage,
             admin.clone(),
             PostListQuery {
                 after: Some(cursor2),
@@ -464,12 +403,12 @@ async fn test_filter_posts_by_tag() -> TestResult<()> {
         rustok_content_orchestration::in_process_blog_taxonomy_port(db.clone()),
     );
 
-    let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(Uuid::new_v4()).unwrap();
     let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
 
     post_service
         .create_post(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            storage,
             admin.clone(),
             CreatePostInput {
                 command_id: uuid::Uuid::new_v4(),
@@ -493,7 +432,7 @@ async fn test_filter_posts_by_tag() -> TestResult<()> {
 
     post_service
         .create_post(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            storage,
             admin.clone(),
             CreatePostInput {
                 command_id: uuid::Uuid::new_v4(),
@@ -516,13 +455,7 @@ async fn test_filter_posts_by_tag() -> TestResult<()> {
         .await?;
 
     let rust_posts = post_service
-        .get_posts_by_tag(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            admin.clone(),
-            "rust".to_string(),
-            None,
-            10,
-        )
+        .get_posts_by_tag(storage, admin.clone(), "rust".to_string(), None, 10)
         .await?;
 
     assert_eq!(rust_posts.items.len(), 1);
@@ -544,12 +477,12 @@ async fn test_cannot_delete_published_post() -> TestResult<()> {
         rustok_content_orchestration::in_process_blog_taxonomy_port(db.clone()),
     );
 
-    let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(Uuid::new_v4()).unwrap();
     let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
 
     let post_id = post_service
         .create_post(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            storage,
             admin.clone(),
             CreatePostInput {
                 command_id: uuid::Uuid::new_v4(),
@@ -572,11 +505,7 @@ async fn test_cannot_delete_published_post() -> TestResult<()> {
         .await?;
 
     let err = post_service
-        .delete_post(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            post_id,
-            admin.clone(),
-        )
+        .delete_post(storage, post_id, admin.clone())
         .await
         .expect_err("deleting a published post must fail");
 
@@ -599,12 +528,12 @@ async fn post_lifecycle_uses_blog_owned_tables() -> TestResult<()> {
         rustok_content_orchestration::in_process_blog_taxonomy_port(db.clone()),
     );
 
-    let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(Uuid::new_v4()).unwrap();
     let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
 
     let post_id = post_service
         .create_post(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            storage,
             admin.clone(),
             CreatePostInput {
                 command_id: uuid::Uuid::new_v4(),
@@ -627,31 +556,17 @@ async fn post_lifecycle_uses_blog_owned_tables() -> TestResult<()> {
         .await?;
 
     let draft = post_service
-        .get_post(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            admin.clone(),
-            post_id,
-            "en",
-        )
+        .get_post(storage, admin.clone(), post_id, "en")
         .await?;
     assert_eq!(draft.status, BlogPostStatus::Draft);
     assert_eq!(draft.tags, vec!["rust"]);
 
     post_service
-        .publish_post(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            post_id,
-            admin.clone(),
-        )
+        .publish_post(storage, post_id, admin.clone())
         .await?;
 
     let published = post_service
-        .get_post(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            admin.clone(),
-            post_id,
-            "en",
-        )
+        .get_post(storage, admin.clone(), post_id, "en")
         .await?;
     assert_eq!(published.status, BlogPostStatus::Published);
     assert_eq!(published.slug, "draft-post");

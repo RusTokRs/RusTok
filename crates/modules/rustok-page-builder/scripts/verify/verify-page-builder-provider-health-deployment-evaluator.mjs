@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "..", "..");
 const failures = [];
 const paths = {
-  health: "crates/modules/rustok-page-builder/src/health.rs",
+  health: "crates/modules/rustok-page-builder/ports/src/health.rs",
   telemetry: "crates/libs/rustok-telemetry/src/page_builder_provider_metrics.rs",
   identity: "crates/modules/rustok-page-builder/contracts/evidence/page-builder-provider-health-deployment-identity-source.json",
   contract: "crates/modules/rustok-page-builder/contracts/evidence/page-builder-provider-health-deployment-evaluator-source.json",

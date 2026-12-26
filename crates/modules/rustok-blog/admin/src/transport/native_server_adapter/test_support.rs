@@ -9,10 +9,7 @@ use leptos::prelude::provide_context;
 use rustok_api::{AuthContext, HostRuntimeContext, TenantContext};
 use rustok_core::{MigrationSource, UserRole};
 use rustok_outbox::{OutboxTransport, TransactionalEventBus};
-use sea_orm::{
-    DatabaseConnection,
-};
-use sea_orm_migration::SchemaManager;
+use sea_orm::DatabaseConnection;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -74,11 +71,7 @@ pub(super) async fn fixture() -> Fixture {
     schema::apply_blog_schema(&db, rustok_blog::BlogModule.migrations())
         .await
         .unwrap();
-    rustok_modules::migrations::migrations()
-        .into_iter()
-        .find(|migration| migration.name() == "m20250101_000060_create_tenant_modules")
-        .unwrap()
-        .up(&SchemaManager::new(&db))
+    rustok_test_host::apply_module_access_schema(&db)
         .await
         .unwrap();
     let tenant = TenantContext {
@@ -90,8 +83,19 @@ pub(super) async fn fixture() -> Fixture {
         default_locale: "en".into(),
         is_active: true,
     };
-    rustok_test_host::insert_project(&db, tenant.id, &tenant.name, &tenant.slug, &tenant.default_locale, None).await.unwrap();
-    rustok_test_host::enable_module(&db, tenant.id, "blog", serde_json::json!({})).await.unwrap();
+    rustok_test_host::insert_project(
+        &db,
+        tenant.id,
+        &tenant.name,
+        &tenant.slug,
+        &tenant.default_locale,
+        None,
+    )
+    .await
+    .unwrap();
+    rustok_test_host::enable_module(&db, tenant.id, "blog", serde_json::json!({}))
+        .await
+        .unwrap();
     let auth = AuthContext {
         user_id: Uuid::new_v4(),
         session_id: Uuid::new_v4(),

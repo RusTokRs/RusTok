@@ -770,12 +770,17 @@ and artifact-envelope verification: draft layout and starter recovery have
 their own Pages admission, and published reads and rollback must not require
 a live Builder provider. The direct owner-root declaration therefore remains
 in the inventory (50 literal root references in 24 Pages backend source files).
-The next cut must separate health/rollout and scenario-baseline projections from
-the process-local health sampler and release evaluation, then classify the pure
-embedded engine and stored artifact verification independently. Neither admin
-composition nor public read paths acquire a remote provider requirement. No
-publish, rebuild, receipt or transaction-lock semantics,
-GraphQL schema or Next wire shape are changed by this cutover.
+The subsequent cut moves health/rollout policy and scenario-baseline, snapshot,
+comparison and contextual store contracts to `rustok-page-builder-ports`. Pages
+GraphQL, service and both Leptos admin consumers import the portable contracts
+directly. The Pages owner still chooses and validates deployed provider-health
+evidence; the native Builder captures the candidate, and Pages owns baseline
+CAS/journal and publication/rebuild transaction locks. The backend now has 43
+literal root references in 20 source files. The remaining root dependency is
+deterministic native engine and stored artifact verification, to be classified
+independently; neither admin composition nor immutable reads acquire a live
+provider requirement. No GraphQL schema, Next wire shape or retained hash format
+changes.
 
 Local locked verification: 419 combined portable/native Pages and Builder,
 reviewed-publish/rebuild/public-read SQLite and SSR Storefront cases passed;
@@ -785,3 +790,18 @@ six stale editor test fixtures to execute inside the Leptos reactive Owner
 scope. The locked Pages admin WASM hydrate check, including the Builder admin
 package, passed. The wire format and Next transport were unchanged; source-level
 GraphQL/Next parity gates passed, not an executed browser deployment.
+
+
+Health/rollout and scenario evidence follow-up on `8b1b4b49fd`: 424
+backend/SSR unit and scoped integration tests, including the actual baseline
+revision journal, reviewed publish, explicit rebuild and immutable artifact paths;
+the final journal retry passed all three cases after correcting the stale
+expected predecessor hash on delete. Both Leptos admin packages passed 523
+unit tests, and all ten portable tests passed independently without the owner
+root. Total: 947 distinct tests, zero final failures, plus ten repeated
+isolated tests. The locked Pages admin WASM hydrate check passed. Source-level
+health, rollout, scenario and parity checks, architecture guard, FBA layout and
+the locked summary-table check passed. The public/root declaration counts do not
+change because the existing ports package is reused and native deterministic
+rendering still has consumers. No browser deployment or PostgreSQL acceptance
+was executed.
