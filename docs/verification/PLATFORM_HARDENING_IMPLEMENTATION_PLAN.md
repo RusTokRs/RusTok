@@ -511,8 +511,13 @@ structurally rather than through a broad text allowlist.
   both. Missing journal prevented publication, and mismatched journal
   evidence prevented a successful restore receipt after isolated import.
   Newer declared migration names were previewed without DDL authority.
-  Actual module versions, owner attribution and executable migration source
-  digests remain separate work.
+  Optional operator-staged static registry pages and the canonical
+  bind-inventory report now project observed module versions and local
+  migration source/contributor identity into the archive and diagnose drift
+  against a target report. Missing reports remain unknown; producer-shaped
+  fixture evidence is pending. Authenticated runtime capture, stable
+  data-owner attribution and complete executable/applied-code digests remain
+  separate work; the comparison alone cannot admit migration or restore.
   Remaining work, in order:
   1. Bind each recovery point to capture time, actual stable module/data-owner
      identity, version, applied migration identities/digests, shared platform

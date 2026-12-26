@@ -11,6 +11,9 @@ struct PreviewReport {
     composition: rustok_backup_archive::RestoreCompositionPreview,
     source_migration_journal: rustok_backup_archive::MigrationJournal,
     migration_name_preview: Option<rustok_backup_archive::MigrationNamePreview>,
+    identity_preview: rustok_backup_archive::IdentityPreview,
+    source_identity_evidence: Option<rustok_backup_archive::IdentityEvidence>,
+    target_identity_evidence: Option<rustok_backup_archive::IdentityEvidence>,
 }
 
 fn open_archive(path: &Path) -> Result<BufReader<File>> {
@@ -35,7 +38,9 @@ fn main() -> Result<()> {
             )?;
             return Ok(());
         }
-        [command, path, target] | [command, path, target, _] if command == "preview-restore" => {
+        [command, path, target] | [command, path, target, _] | [command, path, target, _, _]
+            if command == "preview-restore" =>
+        {
             let manifest = rustok_backup_archive::verify(open_archive(Path::new(path))?)?;
             let target = rustok_backup_archive::CompositionPassport::read(Path::new(target))?;
             let report =
@@ -49,6 +54,24 @@ fn main() -> Result<()> {
                     )
                 })
                 .transpose()?;
+            let target_evidence = args
+                .get(4)
+                .map(|dir| {
+                    rustok_backup_archive::IdentityEvidence::read(
+                        Path::new(dir),
+                        args.get(3).map(Path::new),
+                        &manifest.migration_journal,
+                    )
+                })
+                .transpose()?
+                .flatten();
+            let identity_preview = rustok_backup_archive::preview_identity(
+                &manifest.composition,
+                &target,
+                &manifest.migration_journal,
+                manifest.identity_evidence.as_ref(),
+                target_evidence.as_ref(),
+            )?;
             writeln!(
                 io::stdout().lock(),
                 "{}",
@@ -56,6 +79,9 @@ fn main() -> Result<()> {
                     composition: report,
                     source_migration_journal: manifest.migration_journal,
                     migration_name_preview,
+                    identity_preview,
+                    source_identity_evidence: manifest.identity_evidence,
+                    target_identity_evidence: target_evidence,
                 })?
             )?;
             return Ok(());
@@ -109,7 +135,7 @@ fn main() -> Result<()> {
             )
         }
         _ => bail!(
-            "usage: rustok-backup-archive observe-migration-journal | verify <archive.tar> | preview-restore <archive.tar> <target-modules.toml> [target-migration-plan.json] | stage-restore <archive.tar> <private-parent> | restore-db --isolated-target --trusted-archive <archive.tar> <private-parent> | restore-local-storage <archive.tar> <private-parent> | pack <staging-dir> <archive.tar> | capture --writers-drained <storage-staging-dir> <archive.tar>"
+            "usage: rustok-backup-archive observe-migration-journal | verify <archive.tar> | preview-restore <archive.tar> <target-modules.toml> [target-migration-plan.json [target-evidence-dir]] | stage-restore <archive.tar> <private-parent> | restore-db --isolated-target --trusted-archive <archive.tar> <private-parent> | restore-local-storage <archive.tar> <private-parent> | pack <staging-dir> <archive.tar> | capture --writers-drained <storage-staging-dir> <archive.tar>"
         ),
     };
     writeln!(

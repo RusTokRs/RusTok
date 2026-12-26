@@ -108,6 +108,7 @@ pub(crate) fn pack_from_dump(
     capture: Capture,
     migration_journal: MigrationJournal,
 ) -> Result<Manifest> {
+    let identity_evidence = crate::IdentityEvidence::read(staging, None, &migration_journal)?;
     let parent = destination_parent(destination);
     let mut temp = tempfile::Builder::new()
         .prefix(".rustok-backup-")
@@ -134,6 +135,7 @@ pub(crate) fn pack_from_dump(
             postgres_major: capture.postgres_major,
             composition: capture.composition,
             migration_journal,
+            identity_evidence,
             database,
             objects,
         };

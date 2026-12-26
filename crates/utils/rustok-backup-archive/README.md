@@ -85,6 +85,14 @@ proof of installed owner versions, migration code digests, compatibility
 or forward migration execution.
 [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51961617331/artifacts/17917029234).
 
+Format 3 additionally accepts optional operator-staged registry and bound
+migration source evidence. The focused workflow checks complete registry
+pagination, report-to-inventory binding, local source metadata digests and
+the physical fixture's module-version, migration-contributor and local-source
+drift preview. The fixture uses producer-shaped synthetic reports, not
+authenticated runtime registry or executable provenance. Evidence is pending
+CI; a matching projection does not authorize restore.
+
 ## Target recovery contract
 
 The [Core Backup and offline restore ADR](../../../DECISIONS/2026-12-26-core-backup-and-offline-restore.md)
@@ -138,6 +146,43 @@ Cutover and eventual deletion of the predecessor remain separate confirmed
 owner operations. The current archive primitives do not yet implement this
 complete contract.
 
+## Optional module version and migration source evidence
+
+To improve the preview without relying on a build identifier, retain these
+data-free source observations before capture. The same inputs can describe
+a proposed target composition.
+
+- `module-registry.json`: an array of complete canonical static registry
+  page objects from the authorized module registry read. For GraphQL
+  `moduleRegistry`, collect the `data.moduleRegistry` objects in order,
+  with `rows { moduleSlug version kind }`, `snapshot` and `totalCount`;
+  pass the same returned snapshot on every continuation. The reader exposes
+  versions from the compiled registry. The archive tool checks same snapshot,
+  count, bounded page size and unique ordered membership; only slug, version
+  and kind are retained, not the tenant, settings, enablement or UI labels.
+- `migration-plan.json`: exact exported migration-owner inventory from
+  `export-migration-plan`.
+- `migration-source-report.json`: the matching canonical report from
+  [`xtask migrations bind-inventory`](../../../xtask/README.md#migration-consolidation-commands),
+  including the exported inventory hash, per-step declaration and local
+  source input digest. Both files are required when the source report is
+  supplied. The archive tool checks exact inventory and declaration binding,
+  local file metadata digest and checked local links. It retains only
+  recorded applied migration names, contributing module/platform identity,
+  local source digest and whether local links were checked; paths, file bytes,
+  build metadata and source locations are not included.
+
+These files can be retained independently of the source executable. Supply
+them only from a trusted operator-controlled source for the actual installed
+composition. They are optional for raw capture when the runtime or source
+evidence is unavailable. A supplied invalid or mismatched report fails
+capture/packing; a missing report or uncovered migration remains unknown,
+never a successful compatibility check. Registry versions are staged
+observations, not runtime attestation; the local migration digest does not
+cover all transitive compiled inputs or verify that the recorded database
+migration executed that code. The archive tool cannot infer stable data-owner
+identity from the contributor slug or manufacture an applied-code digest.
+
 ## Pack an already captured recovery point
 
 Prepare a **private and immutable** staging directory. The operator or capture
@@ -158,6 +203,7 @@ The packer does not connect to PostgreSQL or freeze a running installation.
   URLs, integration defaults or deployment settings.
 - `objects/00000000`, `objects/00000001`, etc.: exactly the files listed in
   inventory order; omit this directory when the inventory is empty.
+- Optionally the registry and migration source evidence files described above.
 
 ```json
 {
@@ -211,6 +257,8 @@ its own, or capture state of an external Events broker.
 cargo run -p rustok-backup-archive -- preview-restore ./platform-backup.tar ./target/modules.toml
 # Optionally supply the canonical target export-migration-plan JSON:
 cargo run -p rustok-backup-archive -- preview-restore ./platform-backup.tar ./target/modules.toml ./target/migration-plan.json
+# Include target identity evidence directory (module-registry.json and/or migration-source-report.json):
+cargo run -p rustok-backup-archive -- preview-restore ./platform-backup.tar ./target/modules.toml ./target/migration-plan.json ./target
 ```
 
 This read-only command verifies the full archive and compares its source
@@ -236,6 +284,13 @@ and declared target names not yet applied in their exported order. It never
 authorizes migrations (`migration_authorized: false`), and does not infer
 owner attribution, code identity, schema compatibility or the next safe
 execution plan from names. Without an inventory this comparison is null.
+
+With source and target evidence, `identity_preview` reports module version
+differences, missing registry observations, extra observed modules, applied
+migration contributor changes, local source digest changes and unresolved
+comparisons. A newer module version is diagnostic, not itself a refusal.
+The staged evidence projection and comparison are read-only. They never
+authorize DDL, partial restore or serving.
 
 A target superset may satisfy membership; this is not compatibility or an
 authorization to restore. Compare actual admitted owner package and migration identities, the
@@ -362,7 +417,10 @@ The module list is ordered by slug and validated against the canonical
 composition graph. The journal contains 1 to 4,096 entries ordered by
 bytewise migration name with no duplicates, and a SHA-256 of its canonical
 ordered JSON entries. This is a row digest, not a migration source digest.
-The previously verified pre-release formats 1 and 2 lack required current
+The optional `identity_evidence` field contains data-free registry and applied
+migration contributor/source projections when supplied (omitted when absent).
+Archives already created as format 3 without this field remain readable;
+missing evidence cannot imply compatibility. The previously verified pre-release formats 1 and 2 lack required current
 identity evidence and are rejected by format 3; inspect them with their
 original utility instead of inventing missing metadata. This does not
 define a published archive compatibility policy.

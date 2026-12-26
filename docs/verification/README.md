@@ -63,7 +63,10 @@ published without a source journal, and mismatched journal claims failed
 after isolated import without a success receipt. The newer declared
 inventory preview authorized neither DDL nor restore. See the
 [redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51961617331/artifacts/17917029234).
-Actual module/data-owner and migration source identity, verified forward
+Optional source/target registry and bound migration source reports add
+read-only drift diagnostics and coverage of report binding; the targeted
+fixture is pending CI. Authenticated installed module/data-owner identity,
+full applied-code identity and verified forward
 migration compatibility on independently admitted target compositions and
 effective tenant-state verification remain separate required gates. The
 [explicit partial restore contract](../../DECISIONS/2026-12-26-explicit-partial-backup-restore.md)
