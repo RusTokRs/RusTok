@@ -17,7 +17,7 @@
 //! when the identifiers or the route template drift apart.
 
 use crate::{
-    RuntimeContextScenario, RuntimePublishGateEvaluation, RuntimePublishGatePolicy,
+    RuntimePublishGateEvaluation, RuntimePublishGatePolicy,
     evaluate_runtime_publish_gate_with_capabilities,
 };
 use fly::{
@@ -25,6 +25,7 @@ use fly::{
     InteractionCapabilityKind, InteractionCapabilityPolicy, InteractionCapabilityRegistry,
     InteractionRuntimeTarget, MissingInteractionCapabilityPolicy, ProjectDocument,
 };
+use rustok_page_builder_ports::scenario::RuntimeContextScenario;
 use serde_json::Value;
 
 /// Provider id rendered into `data-fly-form-provider` for forms served by `rustok-forms`.

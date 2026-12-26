@@ -78,7 +78,8 @@ pub async fn work_partitions<E: EntityTrait>(
     query: sea_orm::Select<E>,
 ) -> Result<Vec<StorageScope>, DbErr> {
     let key = partition_key::<E>();
-    query.select_only()
+    query
+        .select_only()
         .expr(key.clone())
         .distinct()
         .order_by_asc(key)
@@ -86,7 +87,9 @@ pub async fn work_partitions<E: EntityTrait>(
         .all(db)
         .await?
         .into_iter()
-        .map(|id| StorageScope::try_from(id).map_err(|_| DbErr::Custom("Invalid work binding".into())))
+        .map(|id| {
+            StorageScope::try_from(id).map_err(|_| DbErr::Custom("Invalid work binding".into()))
+        })
         .collect()
 }
 
@@ -204,7 +207,9 @@ impl StorageScope {
 
     /// Read the active binding before GraphQL field resolution, e.g. for
     /// rate limiting. Field resolvers must still check caller admission.
-    pub fn graphql_extension(ctx: &async_graphql::extensions::ExtensionContext<'_>) -> Option<Self> {
+    pub fn graphql_extension(
+        ctx: &async_graphql::extensions::ExtensionContext<'_>,
+    ) -> Option<Self> {
         Self::from_active(ctx.data_opt::<TenantContext>()?).ok()
     }
 

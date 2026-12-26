@@ -1,5 +1,9 @@
 # rustok-blog
 
+Blog uses the [platform storage binding](docs/README.md#storage-binding)
+for posts, categories, tags, redirects, preview tokens and projections. The
+host selects the store. Blog owns publication rules and channel visibility.
+
 ## Storefront section homepage
 
 Set the Blog module's optional `storefront_home_page_id` to the UUID of a
@@ -261,8 +265,8 @@ copy must use the canonical Taxonomy owner contract.
   those relation writes through its database writer.
 - Depends on `rustok-core` for module contracts, permissions, and
   `SecurityContext`.
-- Depends on `rustok-api` for shared auth/tenant/request GraphQL+HTTP adapter
-  contracts.
+- Depends on `rustok-api` for storage binding, authentication and shared
+  GraphQL and HTTP request contracts.
 - Used by `apps/server` through generated GraphQL composition and a
   manifest-declared Axum router mount.
 - Used by `apps/admin` and `apps/storefront` through manifest-driven Leptos
@@ -392,7 +396,7 @@ policy is substituted.
   claim the same tenant. The authoritative owner command scans
   due drafts and uses post-version CAS plus an exact scheduled timestamp
   predicate to reject concurrent edits, cancellations, and rescheduling.
-- `PostService::publish_scheduled_posts(tenant_id, limit)` attempts at most
+- `PostService::publish_scheduled_posts(storage, limit)` attempts at most
   `limit.clamp(1, MAX_SCHEDULED_PUBLISH_BATCH)` = 200 due drafts per call,
   including failed attempts. The runtime worker resumes by `(scheduled_at, id)`
   on the next tenant pass and wraps when the remaining page is exhausted.
@@ -475,7 +479,7 @@ policy is substituted.
 - `get_post_by_token` resolves only an unexpired token whose tenant still has Blog enabled, and
   loads the post through the draft-only preview accessor. REST keeps its
   deliberately unscoped bearer-token contract. GraphQL uses
-  `get_post_by_token_for_tenant`, which additionally restricts the lookup to the
+  `get_post_by_token_in_scope`, which additionally restricts the lookup to the
   current authenticated/request tenant, so a foreign tenant's token cannot
   leak its draft through a different tenant's GraphQL endpoint. A revoked,
   expired, foreign (in GraphQL), or module-disabled token reads as "not found".
@@ -501,7 +505,7 @@ policy is substituted.
 - Retention is tenant-scoped and oldest-expiry-first, with token ID as a
   deterministic tie-breaker. Cleanup selects only IDs and rechecks tenant and
   expiry at deletion; expired-tenant discovery groups IDs in SQL.
-  `cleanup_expired(tenant_id, limit)` (limit clamped to
+  `cleanup_expired(storage, limit)` (limit clamped to
   `MAX_PREVIEW_TOKEN_CLEANUP_BATCH` = 500) is drained by the `blog_preview_token_cleanup`
   module-work registration of `src/services/scheduler.rs`, and deleting a post removes its tokens through
   the `fk_blog_preview_tokens_post` cascade. Like every Blog worker it runs only in host modes

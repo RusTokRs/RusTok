@@ -35,7 +35,7 @@ const staticMaterialization = read(
   "src",
   "static_landing_materialization.rs",
 );
-const health = read("crates", "modules", "rustok-page-builder", "src", "health.rs");
+const health = read("crates", "modules", "rustok-page-builder", "ports", "src", "health.rs");
 const pagesBuilder = read("crates", "modules", "rustok-pages", "admin", "src", "builder.rs");
 const pagesArtifact = read(
   "crates", "modules", "rustok-pages",
@@ -207,7 +207,7 @@ requireMarker(
 );
 for (const marker of [
   "runtime.validate()",
-  "RuntimeScenarioRenderSnapshot::capture",
+  "capture_runtime_scenario_snapshot_with_providers",
   "materialize_project_with_runtime_context",
   "stable_hash(&runtime.context)",
   "stable_hash(&runtime_snapshots)",

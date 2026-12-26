@@ -29,6 +29,14 @@ count and split large batches within the caller's transaction. The caller
 must roll back on any failure. Native query builders are for trusted adapters
 only. Application commands should receive a bound store with domain operations.
 
+For multi-table writes, `predicate` and `same_partition` qualify the bound
+rows and joins. `upsert_on` includes the physical binding in the conflict
+target. `lookup_credential` returns the matched row and scope together.
+The caller still checks expiry and current access. Use `work_partitions` for
+an ordered operator sweep and `next_work_partition` for a rotating worker.
+`ModuleWorkItem::for_partition` and `partition_scope` bind discovery to the
+worker's existing payload contract. Recheck authority before committing.
+
 ## Bound tables
 
 The server feature exposes [BoundTable](../src/bound_table.rs) for a single

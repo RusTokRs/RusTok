@@ -18,7 +18,7 @@ mod runtime_scenario_snapshot;
 pub(crate) use landing_contract::build_materialized_static_landing_artifact_with_renderer;
 
 pub use context_scenario::{
-    RuntimeContextScenario, RuntimeContextScenarioResult, RuntimeContextScenarioSuiteResult,
+    RuntimeContextScenarioResult, RuntimeContextScenarioSuiteResult,
     preflight_runtime_context_scenarios, validate_runtime_context_scenarios,
 };
 
@@ -53,19 +53,13 @@ pub use runtime_gate::{
 };
 
 pub use runtime_scenario_release::{
-    FLY_RUNTIME_SCENARIO_RELEASE_BASELINE, RuntimeScenarioReleaseBaseline,
-    RuntimeScenarioReleaseEvaluation, RuntimeScenarioReleaseMode, RuntimeScenarioReleasePolicy,
-    RuntimeScenarioReleaseStatus, evaluate_runtime_scenario_release,
+    capture_runtime_scenario_baseline, evaluate_runtime_scenario_release,
 };
 
 pub use runtime_scenario_render::{
-    RuntimeScenarioRenderCase, RuntimeScenarioRenderMatrix, render_runtime_scenario_matrix,
-    render_runtime_scenario_matrix_with_providers,
+    render_runtime_scenario_matrix, render_runtime_scenario_matrix_with_providers,
 };
 
 pub use runtime_scenario_snapshot::{
-    FLY_RUNTIME_SCENARIO_RENDER_SNAPSHOT, RuntimeScenarioRegressionStatus,
-    RuntimeScenarioRenderChange, RuntimeScenarioRenderChangeImpact, RuntimeScenarioRenderDiff,
-    RuntimeScenarioRenderSnapshot, RuntimeScenarioRenderSnapshotCase,
-    diff_runtime_scenario_render_snapshots,
+    capture_runtime_scenario_snapshot, capture_runtime_scenario_snapshot_with_providers,
 };

@@ -122,7 +122,7 @@ async fn blog_widget_preview_native(
         let current = leptos_axum::extract::<rustok_api::RequestContext>()
             .await
             .map_err(|_| super::public_internal_error())?;
-        if current.tenant_id != context.storage.for_adapter()
+        if !current.matches_binding(context.storage.for_adapter())
             || current.user_id != Some(context.auth.user_id)
         {
             return Err(ServerFnError::new(

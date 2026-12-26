@@ -112,7 +112,8 @@
   },
   "required_source_files": [
     "crates/modules/rustok-page-builder/src/health.rs",
-    "crates/modules/rustok-page-builder/src/rollout.rs",
+    "crates/modules/rustok-page-builder/ports/src/health.rs",
+    "crates/modules/rustok-page-builder/ports/src/rollout.rs",
     "crates/modules/rustok-page-builder/admin/src/provider_status.rs",
     "crates/modules/rustok-page-builder/admin/src/capability_access.rs",
     "crates/modules/rustok-pages/src/provider_health_binding.rs",

@@ -31,7 +31,14 @@ async fn ensure_blog_schema(db: &DatabaseConnection) {
 }
 
 async fn seed_tenant(db: &DatabaseConnection, tenant_id: Uuid) {
-    rustok_test_host::insert_project(db, tenant_id, &format!("Tenant {tenant_id}"), &format!("tenant-{tenant_id}"), "en", None)
+    rustok_test_host::insert_project(
+        db,
+        tenant_id,
+        &format!("Tenant {tenant_id}"),
+        &format!("tenant-{tenant_id}"),
+        "en",
+        None,
+    )
     .await
     .expect("tenant should be seeded");
 }

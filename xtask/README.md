@@ -558,6 +558,17 @@ fail at its exact assertion. External PostgreSQL, selected gRPC service
 and explicit fixture policy/key material are visible in the dry run; this
 does not certify a separate broker deployment or production host middleware.
 
+Use `cargo xtask module verify-scaffold --generated-selected-fba-public-tls-projection-api-tests-only --postgres`
+to exercise the same selected public GraphQL/HTTP and acknowledged relay
+contract through a real TLS owner with an ephemeral private CA. OpenSSL
+is required; the dry run lists the named test and external prerequisites.
+A host composed with the wrong CA must refuse a live owner and leave the
+relay fact pending without materializing either projection. Correct trust
+allows the scheduled retry to settle; after certificate rotation, existing
+channels fail closed until explicitly recomposed. The case checks stale
+projection/withdrawal, redelivery and both public transports, not a separate
+broker, ingress, or production PKI deployment.
+
 Use `cargo xtask module verify-scaffold --generated-selected-next-storefront-api-tests-only --postgres`
 for the actual generated Next Storefront TypeScript route/model and transport,
 existing Apollo executor and Web-binding helpers, on the selected remote

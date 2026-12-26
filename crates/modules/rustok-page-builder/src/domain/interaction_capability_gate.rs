@@ -1,11 +1,11 @@
 use crate::{
-    RuntimeContextScenario, RuntimePublishGateEvaluation, RuntimePublishGatePolicy,
-    evaluate_runtime_publish_gate,
+    RuntimePublishGateEvaluation, RuntimePublishGatePolicy, evaluate_runtime_publish_gate,
 };
 use fly::{
     InteractionCapabilityPolicy, InteractionCapabilityRegistry, ProjectDocument,
     ValidationDiagnostic, ValidationSeverity, validate_interaction_capabilities,
 };
+use rustok_page_builder_ports::scenario::RuntimeContextScenario;
 use serde_json::Value;
 use std::collections::BTreeSet;
 

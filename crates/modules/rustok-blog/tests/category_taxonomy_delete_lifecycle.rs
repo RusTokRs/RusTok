@@ -117,14 +117,11 @@ async fn delete_category_detaches_posts_without_dangling_reference() {
         }),
     );
     let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(tenant_id).unwrap();
     let author_id = Uuid::new_v4();
     let post_id = Uuid::new_v4();
     let category_id = service
-        .create(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            admin(),
-            create_input("Posts", 0),
-        )
+        .create(storage, admin(), create_input("Posts", 0))
         .await
         .expect("Blog Category should be created");
 
@@ -152,11 +149,7 @@ async fn delete_category_detaches_posts_without_dangling_reference() {
     .expect("post should reference the Blog Category");
 
     service
-        .delete(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            category_id,
-            admin(),
-        )
+        .delete(storage, category_id, admin())
         .await
         .expect("Blog Category delete should detach assigned posts safely");
 
@@ -192,42 +185,26 @@ async fn delete_removes_blog_binding_and_taxonomy_owner_and_replays_sibling_posi
         }),
     );
     let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(tenant_id).unwrap();
 
     let first = service
-        .create(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            admin(),
-            create_input("First", 0),
-        )
+        .create(storage, admin(), create_input("First", 0))
         .await
         .expect("first Blog Category should be created");
     let second = service
-        .create(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            admin(),
-            create_input("Second", 1),
-        )
+        .create(storage, admin(), create_input("Second", 1))
         .await
         .expect("second Blog Category should be created");
 
     service
-        .delete(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            first,
-            admin(),
-        )
+        .delete(storage, first, admin())
         .await
         .expect("Blog delete should use Taxonomy owner lifecycle");
 
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     assert!(matches!(
         service
-            .get(
-                rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-                admin(),
-                first,
-                "en"
-            )
+            .get(storage, admin(), first, "en")
             .await
             .expect_err("deleted Blog Category must disappear from owner reads"),
         BlogError::CategoryNotFound(_)
@@ -241,12 +218,7 @@ async fn delete_removes_blog_binding_and_taxonomy_owner_and_replays_sibling_posi
     );
 
     service
-        .get(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            admin(),
-            second,
-            "en",
-        )
+        .get(storage, admin(), second, "en")
         .await
         .expect("remaining Blog Category should exist through owner reads");
     let second_taxonomy = taxonomy_category_hierarchy::Entity::find_by_id((tenant_id, second))
@@ -268,34 +240,21 @@ async fn host_cleanup_failure_rolls_back_blog_and_taxonomy_deletion() {
             fail: true,
         }),
     );
-    let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(Uuid::new_v4()).unwrap();
     let category_id = service
-        .create(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            admin(),
-            create_input("Rollback", 0),
-        )
+        .create(storage, admin(), create_input("Rollback", 0))
         .await
         .expect("Blog Category should be created");
 
     let error = service
-        .delete(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            category_id,
-            admin(),
-        )
+        .delete(storage, category_id, admin())
         .await
         .expect_err("host cleanup failure must abort the owner transaction");
     assert!(error.to_string().contains("forced cleanup failure"));
     assert_eq!(calls.load(Ordering::SeqCst), 1);
 
     service
-        .get(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            admin(),
-            category_id,
-            "en",
-        )
+        .get(storage, admin(), category_id, "en")
         .await
         .expect("rolled-back Blog Category must remain visible through owner reads");
     assert!(
@@ -319,26 +278,19 @@ async fn delete_nested_category_replays_only_its_sibling_positions() {
         }),
     );
     let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(tenant_id).unwrap();
 
     let root = service
-        .create(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            admin(),
-            create_input("Root", 0),
-        )
+        .create(storage, admin(), create_input("Root", 0))
         .await
         .expect("root Blog Category should be created");
     let first_child = service
-        .create(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            admin(),
-            create_child_input("First Child", root, 0),
-        )
+        .create(storage, admin(), create_child_input("First Child", root, 0))
         .await
         .expect("first child Blog Category should be created");
     let second_child = service
         .create(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            storage,
             admin(),
             create_child_input("Second Child", root, 1),
         )
@@ -346,11 +298,7 @@ async fn delete_nested_category_replays_only_its_sibling_positions() {
         .expect("second child Blog Category should be created");
 
     service
-        .delete(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            first_child,
-            admin(),
-        )
+        .delete(storage, first_child, admin())
         .await
         .expect("nested Blog Category delete should compact only destination siblings");
 
@@ -378,13 +326,10 @@ async fn create_rejects_preexisting_hierarchy_coverage_drift() {
         }),
     );
     let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(tenant_id).unwrap();
 
     let root = service
-        .create(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            admin(),
-            create_input("Existing", 0),
-        )
+        .create(storage, admin(), create_input("Existing", 0))
         .await
         .expect("existing Blog Category should be created");
 
@@ -394,11 +339,7 @@ async fn create_rejects_preexisting_hierarchy_coverage_drift() {
         .expect("hierarchy corruption fixture should be created");
 
     let result = service
-        .create(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            admin(),
-            create_input("New", 0),
-        )
+        .create(storage, admin(), create_input("New", 0))
         .await;
 
     assert!(
@@ -417,33 +358,20 @@ async fn delete_category_fails_closed_when_cleanup_port_is_missing() {
     .with_taxonomy_port(rustok_content_orchestration::in_process_blog_taxonomy_port(
         db.clone(),
     ));
-    let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(Uuid::new_v4()).unwrap();
     let category_id = service
-        .create(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            admin(),
-            create_input("Cleanup required", 0),
-        )
+        .create(storage, admin(), create_input("Cleanup required", 0))
         .await
         .expect("Category creation should use the attached Taxonomy owner");
 
     let error = service
-        .delete(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            category_id,
-            admin(),
-        )
+        .delete(storage, category_id, admin())
         .await
         .expect_err("Category deletion must fail without its cleanup capability");
     assert!(matches!(error, BlogError::CategoryCleanupUnavailable));
 
     service
-        .get(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            admin(),
-            category_id,
-            "en",
-        )
+        .get(storage, admin(), category_id, "en")
         .await
         .expect("the Category remains intact after a rejected delete");
 }
@@ -452,23 +380,19 @@ async fn delete_category_fails_closed_when_cleanup_port_is_missing() {
 async fn category_fallback_without_taxonomy_is_empty_and_mutations_fail_closed() {
     let db = setup().await;
     let events = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
-    let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(Uuid::new_v4()).unwrap();
     let owner = CategoryService::new(db.clone(), events.clone()).with_taxonomy_port(
         rustok_content_orchestration::in_process_blog_taxonomy_port(db.clone()),
     );
     let category_id = owner
-        .create(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            admin(),
-            create_input("Canonical", 0),
-        )
+        .create(storage, admin(), create_input("Canonical", 0))
         .await
         .expect("the attached owner creates a canonical Category");
 
     let fallback = CategoryService::new(db.clone(), events);
     let (items, total) = fallback
         .list(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            storage,
             admin(),
             ListCategoriesFilter {
                 locale: Some("en".to_string()),
@@ -482,22 +406,13 @@ async fn category_fallback_without_taxonomy_is_empty_and_mutations_fail_closed()
     assert_eq!(total, 0);
 
     let create_error = fallback
-        .create(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            admin(),
-            create_input("Unsupported", 1),
-        )
+        .create(storage, admin(), create_input("Unsupported", 1))
         .await
         .expect_err("Category creation must require the Taxonomy owner");
     assert!(matches!(create_error, BlogError::TaxonomyUnavailable));
 
     let read_error = fallback
-        .get(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            admin(),
-            category_id,
-            "en",
-        )
+        .get(storage, admin(), category_id, "en")
         .await
         .expect_err("a fallback cannot claim canonical Category identity");
     assert!(matches!(read_error, BlogError::CategoryNotFound(_)));

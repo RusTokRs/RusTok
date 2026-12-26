@@ -1,5 +1,19 @@
 # rustok-blog / CRATE_API
 
+## Native storage contract
+
+Pass the admitted `StorageScope` to owner services. Native callers of
+`get_post_by_token_in_scope` must supply the same scope as the request.
+CLI discovery returns ordered scopes from `scheduled_post_scopes` and
+`expired_token_scopes`. `ScheduledPublishAdmission::admit` receives a scope
+and the open transaction.
+
+This changes Rust signatures and removes `tenant_id` from Blog post, category
+and tag responses (including serialized REST responses) and the published
+article projection. Consumers must retain the request binding independently.
+GraphQL keeps existing `tenantId` input names for consistency checks. Native
+admin command receipts and saved browser journals retain their serialized keys.
+
 ## Role
 
 `rustok-blog` is the canonical native-module reference owner for Blog posts,

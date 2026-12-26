@@ -210,6 +210,7 @@ async fn taxonomy_route_conflict_rolls_back_blog_create() {
     let db = setup().await;
     let service = service(&db);
     let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(tenant_id).unwrap();
     let taxonomy_owner_id = Uuid::new_v4();
 
     let txn = db
@@ -242,7 +243,7 @@ async fn taxonomy_route_conflict_rolls_back_blog_create() {
 
     let before_categories = service
         .list(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            storage,
             admin(),
             ListCategoriesFilter {
                 locale: Some("en".to_string()),
@@ -255,11 +256,7 @@ async fn taxonomy_route_conflict_rolls_back_blog_create() {
         .1;
 
     let error = service
-        .create(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            admin(),
-            create_input("Reserved", "reserved"),
-        )
+        .create(storage, admin(), create_input("Reserved", "reserved"))
         .await
         .expect_err("Taxonomy historical route ownership must reject Blog create");
     assert!(matches!(error, BlogError::Conflict(_)));
@@ -267,7 +264,7 @@ async fn taxonomy_route_conflict_rolls_back_blog_create() {
     assert_eq!(
         service
             .list(
-                rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+                storage,
                 admin(),
                 ListCategoriesFilter {
                     locale: Some("en".to_string()),

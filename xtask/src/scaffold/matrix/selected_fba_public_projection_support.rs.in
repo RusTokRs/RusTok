@@ -44,7 +44,8 @@ use rustok_scaffold_matrix_fba_projection_api::{
     graphql::{ScaffoldMatrixFbaProjectionApiQuery, attach_schema_data},
 };
 use rustok_scaffold_matrix_fba_projection_api_ports::{
-    RecordOperation, RecordPort, RecordView, SaveTitle, grpc::GrpcRecords,
+    RecordOperation, RecordPort, RecordView, SaveTitle,
+    grpc::{GrpcRecords, RecordClientTlsConfig, private_ca_tls_config},
 };
 use rustok_scaffold_matrix_fba_projection_api_storefront as _;
 use rustok_search::{SearchAudienceClass, SearchAudienceRegistry, SearchModule};
@@ -59,7 +60,12 @@ use sea_orm::{
 use sea_orm_migration::{MigrationTrait, SchemaManager};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{collections::BTreeMap, sync::Arc, time::Duration};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
 use tokio::process::Command;
 use uuid::Uuid;
 
@@ -126,11 +132,18 @@ async fn migrate_host(db: &DatabaseConnection) {
     );
 }
 
+struct RemoteTls {
+    cert: PathBuf,
+    key: PathBuf,
+    trust: RecordClientTlsConfig,
+}
+
 struct Remote {
     actor: Uuid,
     address: String,
     record_token: String,
     index_token: String,
+    tls: Option<RemoteTls>,
 }
 
 impl Remote {
@@ -143,7 +156,17 @@ impl Remote {
             address: std::env::var("RUSTOK_SELECTED_FBA_LOOPBACK").unwrap(),
             record_token: std::env::var("SCAFFOLD_MATRIX_FBA_PROJECTION_API_GRPC_TOKEN").unwrap(),
             index_token: std::env::var("SCAFFOLD_MATRIX_FBA_PROJECTION_API_INDEX_TOKEN").unwrap(),
+            tls: None,
         }
+    }
+    // The same support is used by the existing plaintext Next fixture.
+    #[allow(dead_code)]
+    fn configure_tls(&mut self, cert: &Path, key: &Path, ca: &Path) {
+        self.tls = Some(RemoteTls {
+            cert: cert.to_owned(),
+            key: key.to_owned(),
+            trust: private_ca_tls_config(ca).unwrap(),
+        });
     }
     fn start(&self, owner: &PostgresDatabase, tenants: [Uuid; 2]) -> PostgresChild {
         let mut command = Command::new(env!("CARGO_BIN_EXE_generated-fba-owner-service"));
@@ -172,24 +195,36 @@ impl Remote {
                 "SCAFFOLD_MATRIX_FBA_PROJECTION_API_INDEX_TOKEN",
                 &self.index_token,
             )
-            .env(
-                "SCAFFOLD_MATRIX_FBA_PROJECTION_API_ALLOW_INSECURE_LOOPBACK",
-                "true",
-            )
-            .env_remove("SCAFFOLD_MATRIX_FBA_PROJECTION_API_TLS_CERT")
-            .env_remove("SCAFFOLD_MATRIX_FBA_PROJECTION_API_TLS_KEY")
             .env_remove("SCAFFOLD_MATRIX_FBA_PROJECTION_API_ADMIN_TOKEN");
+        if let Some(tls) = &self.tls {
+            command
+                .env_remove("SCAFFOLD_MATRIX_FBA_PROJECTION_API_ALLOW_INSECURE_LOOPBACK")
+                .env("SCAFFOLD_MATRIX_FBA_PROJECTION_API_TLS_CERT", &tls.cert)
+                .env("SCAFFOLD_MATRIX_FBA_PROJECTION_API_TLS_KEY", &tls.key);
+        } else {
+            command
+                .env(
+                    "SCAFFOLD_MATRIX_FBA_PROJECTION_API_ALLOW_INSECURE_LOOPBACK",
+                    "true",
+                )
+                .env_remove("SCAFFOLD_MATRIX_FBA_PROJECTION_API_TLS_CERT")
+                .env_remove("SCAFFOLD_MATRIX_FBA_PROJECTION_API_TLS_KEY");
+        }
         owner
             .spawn_child(&mut command)
             .expect("supervised actual generated FBA service")
     }
     fn writer(&self) -> GrpcRecords {
         GrpcRecords::connect_lazy(
-            format!("http://{}", self.address),
+            format!(
+                "{}://{}",
+                if self.tls.is_some() { "https" } else { "http" },
+                self.address
+            ),
             &self.record_token,
             self.actor,
-            None,
-            true,
+            self.tls.as_ref().map(|tls| tls.trust.clone()),
+            self.tls.is_none(),
         )
         .unwrap()
     }

@@ -635,12 +635,13 @@ pub(crate) fn comments_public_read_port_context(
     post_id: Uuid,
     timeout: std::time::Duration,
 ) -> PortContext {
-    storage.port_context(
-        PortActor::service(PUBLIC_COMMENTS_PORT_ACTOR),
-        locale,
-        format!("blog-comment:public-list:{post_id}"),
-    )
-    .with_deadline(timeout)
+    storage
+        .port_context(
+            PortActor::service(PUBLIC_COMMENTS_PORT_ACTOR),
+            locale,
+            format!("blog-comment:public-list:{post_id}"),
+        )
+        .with_deadline(timeout)
 }
 
 fn comments_port_context(
@@ -677,12 +678,9 @@ fn comments_port_context(
     };
 
     let correlation_id = format!("blog-comment:{operation}:{resource_id}");
-    let mut context = storage.port_context(
-        actor,
-        locale,
-        correlation_id.clone(),
-    )
-    .with_deadline(timeout);
+    let mut context = storage
+        .port_context(actor, locale, correlation_id.clone())
+        .with_deadline(timeout);
     if let Some(command_id) = command_id {
         context = context.with_idempotency_key(format!("{correlation_id}:command:{command_id}"));
     }

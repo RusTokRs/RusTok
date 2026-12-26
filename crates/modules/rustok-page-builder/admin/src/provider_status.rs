@@ -1,6 +1,8 @@
 use fly_ui::{CapabilityState, EditorProviderState};
-use rustok_page_builder::health::{ProviderHealthSnapshot, ProviderHealthState};
-use rustok_page_builder::rollout::{BuilderCapabilityFlags, effective_provider_runtime_flags};
+use rustok_page_builder_ports::health::{ProviderHealthSnapshot, ProviderHealthState};
+use rustok_page_builder_ports::rollout::{
+    BuilderCapabilityFlags, effective_provider_runtime_flags,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PageBuilderAdminProviderState {
@@ -125,8 +127,8 @@ impl PageBuilderAdminProviderStatus {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rustok_page_builder::health::ProviderSloObservations;
-    use rustok_page_builder::rollout::BuilderToggleProfile;
+    use rustok_page_builder_ports::health::ProviderSloObservations;
+    use rustok_page_builder_ports::rollout::BuilderToggleProfile;
 
     #[test]
     fn unobserved_all_on_status_does_not_claim_healthy_or_reduce_capabilities() {

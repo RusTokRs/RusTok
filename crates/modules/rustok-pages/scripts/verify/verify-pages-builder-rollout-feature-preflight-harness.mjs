@@ -14,7 +14,7 @@ const files = {
   graphqlMod: "crates/modules/rustok-pages/src/graphql/mod.rs",
   pagesCargo: "crates/modules/rustok-pages/Cargo.toml",
   pageBuilderCargo: "crates/modules/rustok-page-builder/Cargo.toml",
-  rollout: "crates/modules/rustok-page-builder/src/rollout.rs",
+  rollout: "crates/modules/rustok-page-builder/ports/src/rollout.rs",
   service: "crates/modules/rustok-page-builder/src/service.rs",
   portService: "crates/modules/rustok-page-builder/ports/src/service.rs",
 };
@@ -84,8 +84,8 @@ if (
   contract.capability_preflight?.permission_mapping_reference !== "rustok_page_builder::service::PageBuilderCapabilityPermissions" ||
   contract.capability_preflight?.permission_mapping_reference_is_source_locked !== true ||
   contract.capability_preflight?.server_feature_dependency_required_in_pages !== false ||
-  contract.capability_preflight?.rollout_guard_owner !== "rustok_page_builder::rollout::ensure_capability" ||
-  contract.capability_preflight?.provider_runtime_policy_owner !== "rustok_page_builder::rollout::effective_provider_runtime_flags" ||
+  contract.capability_preflight?.rollout_guard_owner !== "rustok_page_builder_ports::rollout::ensure_capability" ||
+  contract.capability_preflight?.provider_runtime_policy_owner !== "rustok_page_builder_ports::rollout::effective_provider_runtime_flags" ||
   contract.capability_preflight?.feature_disabled_kind !== "feature-disabled" ||
   contract.capability_preflight?.feature_disabled_code !== "FEATURE_DISABLED"
 ) failures.push("canonical feature preflight contract drifted");

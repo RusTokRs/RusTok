@@ -34,6 +34,7 @@
   },
   "production_sources": [
     "crates/modules/rustok-page-builder/src/health.rs",
+    "crates/modules/rustok-page-builder/ports/src/health.rs",
     "crates/modules/rustok-page-builder/src/runtime_telemetry.rs",
     "crates/modules/rustok-page-builder/src/composition.rs",
     "crates/modules/rustok-page-builder/src/adapters/fly_service.rs"

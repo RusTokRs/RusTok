@@ -4,7 +4,7 @@ use crate::load_publish_scenario_selection;
 use crate::{resolve_publish_scenario, save_publish_scenario_selection};
 use leptos::ev::Event;
 use leptos::prelude::*;
-use rustok_page_builder::RuntimeScenarioReleaseBaseline;
+use rustok_page_builder_ports::scenario::RuntimeScenarioReleaseBaseline;
 
 #[component]
 pub fn PublishScenarioSelectorPanel(

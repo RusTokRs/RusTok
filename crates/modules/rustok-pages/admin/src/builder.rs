@@ -4,7 +4,6 @@ use crate::transport;
 #[cfg(feature = "ssr")]
 use crate::transport::TransportError;
 use leptos::prelude::*;
-use rustok_page_builder::rollout::BuilderCapabilityFlags;
 use rustok_page_builder_admin::{
     AdminCanvasController, DraftSessionOwner, PageBuilderAdminFacade, PageBuilderAdminFacadeError,
     PageBuilderAdminFacadeFuture, PageBuilderAdminProviderStatus,
@@ -13,6 +12,7 @@ use rustok_page_builder_ports::dto::{
     PageBuilderCapabilityRequest, PageBuilderCapabilityResponse, PreviewPageBuilderInput,
     PublishPageBuilderInput,
 };
+use rustok_page_builder_ports::rollout::BuilderCapabilityFlags;
 use serde_json::{Value, json};
 #[cfg(feature = "ssr")]
 use sha2::{Digest, Sha256};

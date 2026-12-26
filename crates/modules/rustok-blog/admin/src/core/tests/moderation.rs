@@ -83,7 +83,7 @@ fn moderation_result_is_scoped_to_the_post_that_started_it() {
 fn moderation_journal_retains_decision_and_rejects_scope_substitution() {
     let scope = CreationScope {
         actor_id: Uuid::new_v4(),
-        tenant_id: Uuid::new_v4(),
+        binding: Uuid::new_v4(),
     };
     let post = Uuid::new_v4().to_string();
     let request = ModerationRequest::new(

@@ -27,7 +27,6 @@ pub mod publish_sanitization;
 #[cfg(feature = "forum-layout-analysis")]
 pub mod published_slot;
 pub mod render;
-pub mod rollout;
 pub mod runtime_context;
 pub mod runtime_context_compatibility;
 pub mod runtime_context_dependency;
@@ -51,7 +50,6 @@ pub use document::{
 pub use domain::{
     ComponentRegistryContract, ComponentRegistryManifest, CurrentContextGateMode,
     FLY_HTML_RENDERER_ID, FLY_LANDING_PROPERTY_FIELD, FLY_LANDING_SECTION_FIELD,
-    FLY_RUNTIME_SCENARIO_RELEASE_BASELINE, FLY_RUNTIME_SCENARIO_RENDER_SNAPSHOT,
     FlyHtmlLandingRenderer, LandingPropertyEditError, LandingPropertyIssue,
     LandingPropertyIssueKind, LandingPropertySchema, LandingPropertySnapshot,
     LandingPropertyTargetSnapshot, LandingPropertyValidationReport, LandingReadinessCategory,
@@ -60,18 +58,15 @@ pub use domain::{
     LandingSectionIssue, LandingSectionIssueKind, LandingSectionKind, LandingSectionPageManifest,
     LandingSectionPropertySnapshot, LandingSectionSnapshot, LandingSectionValidationReport,
     RegistryCompatibilityIssue, RegistryCompatibilityIssueKind, RegistryCompatibilityReport,
-    RuntimeContextScenario, RuntimeContextScenarioResult, RuntimeContextScenarioSuiteResult,
-    RuntimePublishGateEvaluation, RuntimePublishGatePolicy, RuntimeScenarioRegressionStatus,
-    RuntimeScenarioReleaseBaseline, RuntimeScenarioReleaseEvaluation, RuntimeScenarioReleaseMode,
-    RuntimeScenarioReleasePolicy, RuntimeScenarioReleaseStatus, RuntimeScenarioRenderCase,
-    RuntimeScenarioRenderChange, RuntimeScenarioRenderChangeImpact, RuntimeScenarioRenderDiff,
-    RuntimeScenarioRenderMatrix, RuntimeScenarioRenderSnapshot, RuntimeScenarioRenderSnapshotCase,
-    ScenarioGateMode, StaticLandingArtifact, StaticLandingBuildIdentity, StaticLandingBuildResult,
-    StaticLandingPage, build_static_landing_artifact, build_static_landing_artifact_with_renderer,
-    diff_runtime_scenario_render_snapshots, evaluate_landing_readiness,
-    evaluate_landing_readiness_with_context, evaluate_runtime_publish_gate,
-    evaluate_runtime_publish_gate_with_capabilities, evaluate_runtime_scenario_release,
-    landing_property_schemas, preflight_runtime_context_scenarios, render_runtime_scenario_matrix,
+    RuntimeContextScenarioResult, RuntimeContextScenarioSuiteResult, RuntimePublishGateEvaluation,
+    RuntimePublishGatePolicy, ScenarioGateMode, StaticLandingArtifact, StaticLandingBuildIdentity,
+    StaticLandingBuildResult, StaticLandingPage, build_static_landing_artifact,
+    build_static_landing_artifact_with_renderer, capture_runtime_scenario_baseline,
+    capture_runtime_scenario_snapshot, capture_runtime_scenario_snapshot_with_providers,
+    evaluate_landing_readiness, evaluate_landing_readiness_with_context,
+    evaluate_runtime_publish_gate, evaluate_runtime_publish_gate_with_capabilities,
+    evaluate_runtime_scenario_release, landing_property_schemas,
+    preflight_runtime_context_scenarios, render_runtime_scenario_matrix,
     render_runtime_scenario_matrix_with_providers, validate_runtime_context_scenarios,
 };
 pub use fly::{PageHead, RuntimeContextExamplePolicy};
@@ -105,19 +100,19 @@ mod contract_tests;
 #[cfg(feature = "server")]
 #[cfg(test)]
 mod tests {
-    use crate::health::{
-        ProviderDegradationReason, ProviderHealthEvidence, ProviderHealthSnapshot,
-        ProviderHealthState, ProviderSloObservations, ProviderSloStatus,
-    };
-    use crate::rollout::{
-        BuilderRolloutError, BuilderToggleProfile, ensure_capability, fallback_matrix,
-    };
     use rustok_page_builder_ports::dto::{
         BuilderCapabilityKind, BuilderNodePropertiesInput, PAGE_BUILDER_ERROR_CATALOG,
         PAGE_BUILDER_FEATURE_DISABLED_ERROR_CODE, PageBuilderCapabilityRequest,
         PageBuilderCapabilityResponse, PageBuilderErrorKind, PageBuilderModuleMetadata,
         PageBuilderPreviewRuntime, PreviewPageBuilderInput, PreviewPageBuilderResult,
         PublishPageBuilderInput, PublishPageBuilderResult,
+    };
+    use rustok_page_builder_ports::health::{
+        ProviderDegradationReason, ProviderHealthEvidence, ProviderHealthSnapshot,
+        ProviderHealthState, ProviderSloObservations, ProviderSloStatus,
+    };
+    use rustok_page_builder_ports::rollout::{
+        BuilderRolloutError, BuilderToggleProfile, ensure_capability, fallback_matrix,
     };
 
     #[test]

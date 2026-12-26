@@ -1,5 +1,16 @@
 # rustok-blog implementation plan
 
+## Storage isolation
+
+- [x] Bind Blog reads, writes, background work and projections to the
+  [platform scope](README.md#storage-binding). Adapt the CLI, embedded
+  consumers, Leptos and host integrations. Preserve stored command receipts,
+  browser journals, route keys and outbox identities.
+- [ ] Run the deferred SQLite and PostgreSQL scenarios for a shared retired
+  slug, cross-store preview denial, module withdrawal, command replay and
+  concurrent scheduled publication. Verify both RSS routes and both admin
+  transports against the mounted host.
+
 ## API test reference
 
 - [x] Replace the [transport fixture](../tests/support/transport.rs)

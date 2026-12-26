@@ -8,7 +8,7 @@ const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."
 const failures = [];
 const files = {
   contract: "crates/modules/rustok-pages/contracts/evidence/pages-builder-provider-health-capability-preflight-source.json",
-  coreRollout: "crates/modules/rustok-page-builder/src/rollout.rs",
+  coreRollout: "crates/modules/rustok-page-builder/ports/src/rollout.rs",
   providerStatus: "crates/modules/rustok-page-builder/admin/src/provider_status.rs",
   owner: "crates/modules/rustok-pages/src/graphql/builder_rollout.rs",
   runtimeData: "crates/modules/rustok-pages/src/graphql/runtime_data.rs",
@@ -49,7 +49,7 @@ const gate = JSON.parse(sources.gate);
 
 if (contract.format !== "pages_builder_provider_health_capability_preflight_source_v1" || contract.status !== "source_ready_runtime_execution_pending") failures.push("provider-health capability-preflight source identity drifted");
 for (const [object, key, expected] of [
-  [contract.shared_runtime_policy, "owner", "rustok_page_builder::rollout::effective_provider_runtime_flags"],
+  [contract.shared_runtime_policy, "owner", "rustok_page_builder_ports::rollout::effective_provider_runtime_flags"],
   [contract.shared_runtime_policy, "configured_rollout_flags_remain_authoritative", true],
   [contract.shared_runtime_policy, "provider_health_may_only_narrow", true],
   [contract.graphql_preflight, "operation", "pageBuilderCapabilityPreflight"],

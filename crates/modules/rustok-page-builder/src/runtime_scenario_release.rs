@@ -1,51 +1,8 @@
 use crate::evaluate_runtime_scenario_release;
-pub use crate::{
-    RuntimeScenarioReleaseBaseline, RuntimeScenarioReleaseEvaluation, RuntimeScenarioReleaseMode,
-    RuntimeScenarioReleasePolicy, RuntimeScenarioReleaseStatus, RuntimeScenarioRenderChange,
-    RuntimeScenarioRenderChangeImpact,
-};
 use fly::{FlyResult, GrapesJsCodec};
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
-
-pub const PAGE_BUILDER_SCENARIO_REGRESSION_BLOCKED_ERROR_CODE: &str = "SCENARIO_REGRESSION_BLOCKED";
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct PageBuilderScenarioBaselineChange {
-    pub baseline: Option<RuntimeScenarioReleaseBaseline>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub promotion_note: Option<String>,
-}
-
-impl PageBuilderScenarioBaselineChange {
-    pub fn save(baseline: RuntimeScenarioReleaseBaseline, promotion_note: Option<String>) -> Self {
-        Self {
-            baseline: Some(baseline),
-            promotion_note,
-        }
-    }
-
-    pub fn clear(promotion_note: Option<String>) -> Self {
-        Self {
-            baseline: None,
-            promotion_note,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct PageBuilderRuntimeScenarioReleaseRequest {
-    pub project_data: Value,
-    #[serde(default)]
-    pub baseline: Option<RuntimeScenarioReleaseBaseline>,
-    #[serde(default)]
-    pub policy: RuntimeScenarioReleasePolicy,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct PageBuilderRuntimeScenarioReleaseResponse {
-    pub evaluation: RuntimeScenarioReleaseEvaluation,
-}
+use rustok_page_builder_ports::scenario::{
+    PageBuilderRuntimeScenarioReleaseRequest, PageBuilderRuntimeScenarioReleaseResponse,
+};
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct PageBuilderRuntimeScenarioReleaseInspector;
@@ -74,26 +31,13 @@ pub fn evaluate_page_builder_runtime_scenario_release(
 
 #[cfg(feature = "server")]
 mod server {
-    use super::*;
     use async_trait::async_trait;
     use rustok_api::PortContext;
+    use rustok_page_builder_ports::scenario::{
+        PAGE_BUILDER_SCENARIO_REGRESSION_BLOCKED_ERROR_CODE, PageBuilderScenarioBaselineStore,
+        RuntimeScenarioReleaseBaseline, RuntimeScenarioReleaseEvaluation,
+    };
     use rustok_page_builder_ports::service::{PageBuilderServiceError, PageBuilderServiceResult};
-
-    #[async_trait]
-    pub trait PageBuilderScenarioBaselineStore: Send + Sync {
-        async fn load_scenario_baseline(
-            &self,
-            context: &PortContext,
-            page_id: &str,
-        ) -> PageBuilderServiceResult<Option<RuntimeScenarioReleaseBaseline>>;
-
-        async fn save_scenario_baseline(
-            &self,
-            context: &PortContext,
-            page_id: &str,
-            baseline: RuntimeScenarioReleaseBaseline,
-        ) -> PageBuilderServiceResult<()>;
-    }
 
     #[derive(Debug, Clone, Copy, Default)]
     pub struct NoopPageBuilderScenarioBaselineStore;
@@ -149,8 +93,12 @@ pub use server::*;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::RuntimeContextScenario;
+    use crate::capture_runtime_scenario_baseline;
     use fly::{PageSelection, RenderPolicy};
+    use rustok_page_builder_ports::scenario::{
+        PageBuilderScenarioBaselineChange, RuntimeContextScenario, RuntimeScenarioReleasePolicy,
+    };
+    use serde_json::Value;
     use serde_json::json;
 
     fn project() -> Value {
@@ -177,7 +125,7 @@ mod tests {
     fn consumer_can_evaluate_persisted_release_baseline() {
         let project_data = project();
         let document = GrapesJsCodec::decode_value(project_data.clone()).expect("document");
-        let baseline = RuntimeScenarioReleaseBaseline::capture(
+        let baseline = capture_runtime_scenario_baseline(
             "baseline-1",
             &document,
             &PageSelection::First,
@@ -202,7 +150,7 @@ mod tests {
     #[test]
     fn baseline_change_carries_review_note_separately() {
         let document = GrapesJsCodec::decode_value(project()).expect("document");
-        let baseline = RuntimeScenarioReleaseBaseline::capture(
+        let baseline = capture_runtime_scenario_baseline(
             "baseline-1",
             &document,
             &PageSelection::First,

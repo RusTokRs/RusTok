@@ -2,9 +2,9 @@
 
 ## Public surface
 
-- Modules: `adapters`, `browser_host`, `composition`, `document`, `domain`, `health`, `interaction_providers`, `landing`, `landing_service`, `locale`, `module`, `publish_sanitization`, `render`, `rollout`, `runtime_context`, `runtime_context_compatibility`, `runtime_context_dependency`, `runtime_context_migration`, `runtime_scenario_release`, `runtime_scenario_render`, `runtime_scenario_snapshot`, `runtime_telemetry`, `service`, `static_landing`, `static_landing_materialization`, `static_publish_policy`, `transport`.
+- Modules: `adapters`, `browser_host`, `composition`, `document`, `domain`, `health`, `interaction_providers`, `landing`, `landing_service`, `locale`, `module`, `publish_sanitization`, `render`, `runtime_context`, `runtime_context_compatibility`, `runtime_context_dependency`, `runtime_context_migration`, `runtime_scenario_release`, `runtime_scenario_render`, `runtime_scenario_snapshot`, `runtime_telemetry`, `service`, `static_landing`, `static_landing_materialization`, `static_publish_policy`, `transport`.
 - Core Types: `PageBuilderModule`, `FlyAdapterBackedPageBuilderService`, `FlyHtmlLandingRenderer`, `StaticLandingPage`.
-- Contracts (from [`rustok-page-builder-ports`](ports/README.md), not runtime exports): `PublishPageBuilderInput`, `PreviewPageBuilderInput`, `BuilderNodePropertiesInput`, `PageBuilderCapabilityRequest`, `PageBuilderCapabilityResponse`, `PageBuilderCapabilityService`, `PageBuilderProjectStore`, `PageBuilderPreviewRenderingPort`, `PageBuilderReviewedPublishRuntime`.
+- Contracts (from [`rustok-page-builder-ports`](ports/README.md), not runtime exports): `PublishPageBuilderInput`, `PreviewPageBuilderInput`, `BuilderNodePropertiesInput`, `PageBuilderCapabilityRequest`, `PageBuilderCapabilityResponse`, `PageBuilderCapabilityService`, `PageBuilderProjectStore`, `PageBuilderPreviewRenderingPort`, `PageBuilderReviewedPublishRuntime`, `ProviderHealthSnapshot`, `BuilderCapabilityFlags`, `RuntimeScenarioReleaseBaseline`, `RuntimeScenarioRenderSnapshot`, `RuntimeScenarioReleasePolicy`, and `PageBuilderScenarioBaselineStore`. Native capture and evaluation remain in the root; pure scenario comparison and retained evidence verification live in ports.
 
 ## Platform Capability Bindings
 - `PageBuilderModule` implements `rustok_core::module::RusToKModule` and `MigrationSource`.

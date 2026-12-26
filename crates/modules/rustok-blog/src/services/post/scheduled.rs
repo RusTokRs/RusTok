@@ -15,7 +15,11 @@ use super::*;
 /// pre-transaction decision may authorize the mutation.
 #[async_trait::async_trait]
 pub trait ScheduledPublishAdmission: Send + Sync {
-    async fn admit(&self, transaction: &DatabaseTransaction, storage: rustok_api::StorageScope) -> BlogResult<()>;
+    async fn admit(
+        &self,
+        transaction: &DatabaseTransaction,
+        storage: rustok_api::StorageScope,
+    ) -> BlogResult<()>;
 }
 
 #[derive(Clone)]
@@ -252,9 +256,14 @@ impl PostService {
 
     /// Ordered discovery for the operator CLI. Each write still checks its binding.
     pub async fn scheduled_post_scopes(&self) -> BlogResult<Vec<rustok_api::StorageScope>> {
-        rustok_api::bound_table::work_partitions(&self.db, blog_post::Entity::find()
-            .filter(blog_post::Column::Status.eq(status_to_storage(BlogPostStatus::Draft)))
-            .filter(blog_post::Column::ScheduledAt.is_not_null())
-            .filter(blog_post::Column::ScheduledAt.lte(chrono::Utc::now()))).await.map_err(BlogError::from)
+        rustok_api::bound_table::work_partitions(
+            &self.db,
+            blog_post::Entity::find()
+                .filter(blog_post::Column::Status.eq(status_to_storage(BlogPostStatus::Draft)))
+                .filter(blog_post::Column::ScheduledAt.is_not_null())
+                .filter(blog_post::Column::ScheduledAt.lte(chrono::Utc::now())),
+        )
+        .await
+        .map_err(BlogError::from)
     }
 }

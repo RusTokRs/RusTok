@@ -5,6 +5,7 @@ mod composition;
 mod identity;
 mod journal;
 mod pack;
+mod partial;
 mod restore_db;
 mod restore_storage;
 
@@ -22,7 +23,12 @@ pub use journal::{
     preview_migration_names,
 };
 pub use pack::pack;
-pub use restore_db::{DatabaseRestore, restore_database};
+pub use partial::{
+    ExcludedOptionalModule, PartialRestorePlan, PartialRestorePreview, preview_partial_restore,
+};
+pub use restore_db::{
+    DatabaseRestore, PartialDatabaseRestore, restore_database, restore_database_partial,
+};
 pub use restore_storage::restore_local_storage;
 
 use anyhow::{Context, Result, ensure};

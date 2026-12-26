@@ -220,6 +220,49 @@ def check_application_storage(errors: list[str], root: Path = ROOT) -> None:
         r"|db_clone|execute_raw|execute_unprepared|query_one_raw|query_all_raw)\b"
         r"|::(?:find_by_id|find|update_many|insert_many|delete_many)\s*\("
     )
+    blog = modules / "rustok-blog"
+    # External wire adapters still implement contracts owned by their providers.
+    # Every source, including those adapters and fixtures, must avoid private tables.
+    blog_wire_adapters = {
+        "src/integrations/newsletter.rs",
+        "src/integrations/reaction_subject.rs",
+        "src/integrations/seo_targets.rs",
+        "src/integrations/public_comments_snapshot.rs",
+    }
+    for directory in ("src", "ports/src", "admin/src", "storefront/src", "cli/src", "tests"):
+        for path in sorted((blog / directory).rglob("*.rs")):
+            relative = path.relative_to(blog)
+            if "migrations" in relative.parts:
+                continue
+            source = path.read_text(encoding="utf-8")
+            match = access.search(source)
+            if match:
+                line = source.count("\n", 0, match.start()) + 1
+                errors.append(f"{path.relative_to(root)}:{line}: use host storage or rustok-test-host.")
+            if (
+                "tests" in relative.parts
+                or path.name.endswith("_tests.rs")
+                or path.name in {"tests.rs", "test_support.rs"}
+                or directory == "cli/src"
+                or relative.as_posix() in blog_wire_adapters
+            ):
+                continue
+            production = re.sub(
+                r"(?ms)^(?:#\[cfg\(test\)\]\s*mod \w+|#\[(?:tokio::)?test\]\s*(?:async )?fn \w+\([^)]*\))\s*\{.*?^\}",
+                lambda block: "\n" * block.group().count("\n"),
+                source,
+            )
+            for line, code in enumerate(production.splitlines(), 1):
+                if not explicit_binding.search(code):
+                    continue
+                # Search document wire key and persisted browser journal key.
+                if (relative.as_posix(), code.strip()) in {
+                    ("src/services/search_projection.rs", "tenant_id: storage.for_adapter(),"),
+                    ("admin/src/core/creation.rs", '#[serde(rename = "tenant_id")]'),
+                }:
+                    continue
+                errors.append(f"{path.relative_to(root)}:{line}: use the bound Blog storage context.")
+
     profiles = modules / "rustok-profiles"
     commands = {f"{name}_write.rs" for name in ("content", "handle", "locale", "media", "visibility")}
     unbound = re.compile(

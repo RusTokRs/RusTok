@@ -17,7 +17,7 @@ function fail(message) {
 const sourceChecks = [
   {
     label: "runtime rollout fallback matrix",
-    file: "crates/modules/rustok-page-builder/src/rollout.rs",
+    file: "crates/modules/rustok-page-builder/ports/src/rollout.rs",
     tokens: [
       "fallback_matrix",
       "all_on",

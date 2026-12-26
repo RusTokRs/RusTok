@@ -30,7 +30,7 @@ const [
   read('crates/modules/rustok-pages/src/entities/page_builder_scenario_baseline.rs'),
   read('crates/modules/rustok-pages/src/services/scenario_baseline.rs'),
   read('crates/modules/rustok-pages/src/graphql/scenario_baseline.rs'),
-  read('crates/modules/rustok-page-builder/src/runtime_scenario_release.rs'),
+  read('crates/modules/rustok-page-builder/ports/src/scenario/api.rs'),
   read('crates/modules/rustok-page-builder/admin/src/editor/runtime_scenario_regression.rs'),
   read('crates/modules/rustok-page-builder/admin/src/ui/leptos.rs'),
   read('crates/modules/rustok-page-builder/admin/src/editor/modular_canvas.rs'),

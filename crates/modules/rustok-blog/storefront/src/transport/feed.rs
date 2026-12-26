@@ -1,6 +1,6 @@
 //! Public RSS 2.0 transport owned by Blog. The storefront host only mounts
 //! the HTTP route and maps failures to an HTTP status.
-use rustok_api::{AuthContext, HostRuntimeContext, RequestContext, TenantContext};
+use rustok_api::{HostRuntimeContext, RequestContext, bound_table::RequestStorage};
 use rustok_blog::{BlogChannelAvailability, PostService};
 use rustok_core::events::TransactionalEventBus;
 
@@ -9,19 +9,14 @@ use rustok_core::events::TransactionalEventBus;
 pub async fn render_rss_feed(
     runtime: &HostRuntimeContext,
     locale: &str,
-    tenant_context: Option<&TenantContext>,
-    request_context: Option<&RequestContext>,
-    auth_context: Option<&AuthContext>,
+    binding: &RequestStorage,
+    request_context: &RequestContext,
 ) -> Result<String, &'static str> {
-    let tenant = tenant_context
-        .filter(|tenant| tenant.is_active && !tenant.id.is_nil())
-        .ok_or("Blog tenant context is unavailable")?;
-    let storage = rustok_api::StorageScope::admitted(tenant, auth_context, None)
-        .map_err(|_| "Blog storage admission changed")?;
-    let fallback_locale = &tenant.default_locale;
+    let storage = binding.scope;
+    let fallback_locale = &binding.default_locale;
 
-    if request_context.is_some_and(|context| !context.matches_binding(storage.for_adapter())) {
-        return Err("Blog tenant context mismatch");
+    if !request_context.matches_binding(storage.for_adapter()) {
+        return Err("Blog request binding changed");
     }
 
     match rustok_blog::blog_module_available_from_host(runtime, storage).await {
@@ -31,7 +26,7 @@ pub async fn render_rss_feed(
     }
 
     let enabled = BlogChannelAvailability::from_runtime(runtime)
-        .for_request(storage, request_context)
+        .for_request(storage, Some(request_context))
         .await
         .map_err(|_| "Blog channel state is unavailable")?;
     if enabled == Some(false) {
@@ -80,7 +75,7 @@ pub async fn render_rss_feed(
     let event_bus = runtime
         .shared_get::<TransactionalEventBus>()
         .ok_or("Blog event runtime is unavailable")?;
-    let channel_slug = request_context.and_then(|context| context.channel_slug.as_deref());
+    let channel_slug = request_context.channel_slug.as_deref();
     let posts = PostService::new(runtime.db_clone(), event_bus)
         .with_taxonomy_port(rustok_blog::blog_taxonomy_from_runtime(runtime))
         .with_channel_availability(BlogChannelAvailability::from_runtime(runtime))

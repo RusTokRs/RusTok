@@ -119,24 +119,7 @@ pub(super) fn configure(command: &mut Command) -> Result<()> {
 
 fn configure_tls(command: &mut Command, harness: &Path) -> Result<()> {
     configure(command)?;
-    let address = command
-        .get_envs()
-        .find(|(name, _)| *name == "RUSTOK_SELECTED_FBA_LOOPBACK")
-        .and_then(|(_, value)| value)
-        .and_then(std::ffi::OsStr::to_str)
-        .context("Missing TLS loopback address")?
-        .to_owned();
-    command
-        .env(
-            "SCAFFOLD_MATRIX_FBA_PROJECTION_API_INDEX_ENDPOINT",
-            format!("https://{address}"),
-        )
-        .env_remove("SCAFFOLD_MATRIX_FBA_PROJECTION_API_INDEX_ALLOW_INSECURE_LOOPBACK")
-        .env(
-            "SCAFFOLD_MATRIX_FBA_PROJECTION_API_INDEX_CA_CERT_PATH",
-            harness.join("fixture-trust.pem"),
-        );
-    Ok(())
+    super::selected_fba_public_projection_api::configure_tls_transport(command, harness)
 }
 
 fn tls_manifest(workspace: &Value) -> Result<String> {

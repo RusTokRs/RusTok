@@ -85,6 +85,7 @@ async fn public_get_and_list_use_taxonomy_copy_and_placement_after_storage_retir
 
     let service = service(&db);
     let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(tenant_id).unwrap();
 
     let root = create_category(
         &service,
@@ -115,12 +116,7 @@ async fn public_get_and_list_use_taxonomy_copy_and_placement_after_storage_retir
     .await;
 
     let read = service
-        .get(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            admin(),
-            child,
-            "ar",
-        )
+        .get(storage, admin(), child, "ar")
         .await
         .expect("Taxonomy-backed category get should succeed");
     assert_eq!(read.locale, "ar");
@@ -133,7 +129,7 @@ async fn public_get_and_list_use_taxonomy_copy_and_placement_after_storage_retir
 
     let (items, total) = service
         .list(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            storage,
             admin(),
             ListCategoriesFilter {
                 locale: Some("ar".to_string()),
@@ -164,6 +160,7 @@ async fn public_directory_includes_all_tenant_categories_without_posts_or_settin
     let db = setup().await;
     let service = service(&db);
     let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(tenant_id).unwrap();
 
     let root = create_category(
         &service,
@@ -209,25 +206,14 @@ async fn public_directory_includes_all_tenant_categories_without_posts_or_settin
     .await;
 
     let directory = service
-        .public_directory(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            "ar",
-            false,
-        )
+        .public_directory(storage, "ar", false)
         .await
         .unwrap();
     assert_eq!(
         directory.iter().map(|entry| entry.id).collect::<Vec<_>>(),
         expected
     );
-    let roots = service
-        .public_directory(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            "ar",
-            true,
-        )
-        .await
-        .unwrap();
+    let roots = service.public_directory(storage, "ar", true).await.unwrap();
     assert_eq!(
         roots.iter().map(|entry| entry.id).collect::<Vec<_>>(),
         expected

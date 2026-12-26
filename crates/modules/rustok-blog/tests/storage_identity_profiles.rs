@@ -13,14 +13,14 @@ use rustok_test_utils::{
     postgres_fixture::{PostgresDatabase, with_postgres_database as supervised_postgres_database},
     unique_postgres_database_name,
 };
-use sea_orm::{
-    ConnectionTrait, DatabaseConnection, DbBackend, Statement, TransactionTrait,
-};
+use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement, TransactionTrait};
 use uuid::Uuid;
 
 async fn insert_tenant(db: &DatabaseConnection) -> Uuid {
     let id = Uuid::new_v4();
-    rustok_test_host::insert_project(db, id, "Fixture", &id.to_string(), "en", None).await.unwrap();
+    rustok_test_host::insert_project(db, id, "Fixture", &id.to_string(), "en", None)
+        .await
+        .unwrap();
     id
 }
 
@@ -611,26 +611,18 @@ async fn sqlite_blog_identity_upgrade_rejects_existing_tenant_mismatch() {
     Migration.down(&manager).await.unwrap();
 
     let tenant = insert_tenant(&db).await;
+    let storage = rustok_api::StorageScope::try_from(tenant).unwrap();
     let foreign_tenant = insert_tenant(&db).await;
     let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
     let bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
     let posts = PostService::new(db.clone(), bus.clone());
     let post = posts
-        .create_post(
-            rustok_api::StorageScope::try_from(tenant).unwrap(),
-            admin.clone(),
-            draft_post("Upgrade source"),
-        )
+        .create_post(storage, admin.clone(), draft_post("Upgrade source"))
         .await
         .unwrap();
     let tokens = rustok_blog::PreviewTokenService::new(db.clone(), bus);
     let token = tokens
-        .create_token(
-            rustok_api::StorageScope::try_from(tenant).unwrap(),
-            post,
-            admin.clone(),
-            None,
-        )
+        .create_token(storage, post, admin.clone(), None)
         .await
         .unwrap();
     let move_post = |destination: Uuid| {
@@ -672,11 +664,7 @@ async fn sqlite_blog_identity_upgrade_rejects_existing_tenant_mismatch() {
     assert!(error.to_string().contains("Blog identity is immutable"));
     assert_eq!(
         tokens
-            .list_tokens(
-                rustok_api::StorageScope::try_from(tenant).unwrap(),
-                post,
-                admin
-            )
+            .list_tokens(storage, post, admin)
             .await
             .unwrap()
             .len(),

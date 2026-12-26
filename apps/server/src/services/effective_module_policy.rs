@@ -927,6 +927,7 @@ mod tests {
             .register(rustok_content::ContentModule)
             .register(rustok_taxonomy::TaxonomyModule)
             .register(rustok_blog::BlogModule);
+        let storage = rustok_api::StorageScope::try_from(tenant.id).unwrap();
         let admission = blog_scheduled_publish_admission(db.clone(), registry);
         let mut manifest: crate::modules::ModulesManifest =
             toml::from_str(include_str!("../../../../modules.toml")).unwrap();
@@ -938,7 +939,7 @@ mod tests {
 
         let txn = db.begin().await.unwrap();
         assert!(matches!(
-            admission.0.admit(&txn, tenant.id).await,
+            admission.0.admit(&txn, storage).await,
             Err(BlogError::Invariant(_))
         ));
         txn.rollback().await.unwrap();
@@ -953,7 +954,7 @@ mod tests {
             .unwrap();
 
         let txn = db.begin().await.unwrap();
-        admission.0.admit(&txn, tenant.id).await.unwrap();
+        admission.0.admit(&txn, storage).await.unwrap();
         txn.rollback().await.unwrap();
         assert!(
             ModuleControlPlane::new(db.clone())
@@ -975,7 +976,7 @@ mod tests {
         )).await.unwrap();
         let txn = db.begin().await.unwrap();
         assert!(matches!(
-            admission.0.admit(&txn, tenant.id).await,
+            admission.0.admit(&txn, storage).await,
             Err(BlogError::Invariant(_))
         ));
         txn.rollback().await.unwrap();
@@ -1008,7 +1009,7 @@ mod tests {
         )).await.unwrap();
         let txn = db.begin().await.unwrap();
         assert!(matches!(
-            admission.0.admit(&txn, tenant.id).await,
+            admission.0.admit(&txn, storage).await,
             Err(BlogError::Forbidden(_))
         ));
         txn.rollback().await.unwrap();
@@ -1020,7 +1021,7 @@ mod tests {
         .unwrap();
         let txn = db.begin().await.unwrap();
         assert!(matches!(
-            admission.0.admit(&txn, tenant.id).await,
+            admission.0.admit(&txn, storage).await,
             Err(BlogError::Invariant(_))
         ));
         txn.rollback().await.unwrap();

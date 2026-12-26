@@ -7,7 +7,7 @@ use std::{
 };
 
 use chrono::{DateTime, Duration, SecondsFormat, Utc};
-use rustok_page_builder::health::{ProviderHealthSnapshot, ProviderSloEvaluation};
+use rustok_page_builder_ports::health::{ProviderHealthSnapshot, ProviderSloEvaluation};
 use serde::Deserialize;
 use thiserror::Error;
 
@@ -518,7 +518,7 @@ struct BindingAuthority {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rustok_page_builder::health::ProviderSloObservations;
+    use rustok_page_builder_ports::health::ProviderSloObservations;
 
     #[test]
     fn binding_environment_names_are_pages_owned_and_source_identity_is_shared() {

@@ -2,10 +2,10 @@ use chrono::Utc;
 use rustok_api::{Action, Resource};
 use rustok_core::SecurityContext;
 use rustok_page_builder::PAGE_BUILDER_DOCUMENT_FORMAT;
-use rustok_page_builder::runtime_scenario_release::{
+use rustok_page_builder::runtime_scenario_release::evaluate_page_builder_runtime_scenario_release;
+use rustok_page_builder_ports::scenario::{
     PAGE_BUILDER_SCENARIO_REGRESSION_BLOCKED_ERROR_CODE, PageBuilderRuntimeScenarioReleaseRequest,
     RuntimeScenarioReleaseBaseline, RuntimeScenarioReleaseEvaluation, RuntimeScenarioReleasePolicy,
-    evaluate_page_builder_runtime_scenario_release,
 };
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, DatabaseConnection, DatabaseTransaction,

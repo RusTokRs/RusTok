@@ -64,11 +64,11 @@ async fn test_blog_comment_surface_policy_preserves_comment_data() -> TestResult
         Some(blog_settings_reader("open")),
     );
 
-    let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(Uuid::new_v4()).unwrap();
     let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
     let post_id = post_service
         .create_post(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            storage,
             admin.clone(),
             CreatePostInput {
                 command_id: uuid::Uuid::new_v4(),
@@ -91,7 +91,7 @@ async fn test_blog_comment_surface_policy_preserves_comment_data() -> TestResult
         .await?;
     let comment = open_comments
         .create_public_comment(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            storage,
             admin.clone(),
             post_id,
             None,
@@ -105,7 +105,7 @@ async fn test_blog_comment_surface_policy_preserves_comment_data() -> TestResult
         .await?;
     open_comments
         .moderate_comment(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            storage,
             comment.id,
             admin.clone(),
             ModerateCommentInput {
@@ -127,15 +127,7 @@ async fn test_blog_comment_surface_policy_preserves_comment_data() -> TestResult
         Some(blog_settings_reader("read_only")),
     );
     let read_only_public = rustok_blog::list_public_comments_with_snapshot(
-        &read_only,
-        None,
-        rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-        post_id,
-        "en",
-        None,
-        None,
-        1,
-        20,
+        &read_only, None, storage, post_id, "en", None, None, 1, 20,
     )
     .await?;
     assert_eq!(
@@ -146,7 +138,7 @@ async fn test_blog_comment_surface_policy_preserves_comment_data() -> TestResult
     assert!(matches!(
         read_only
             .create_public_comment(
-                rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+                storage,
                 admin.clone(),
                 post_id,
                 None,
@@ -170,15 +162,7 @@ async fn test_blog_comment_surface_policy_preserves_comment_data() -> TestResult
         Some(blog_settings_reader("disabled")),
     );
     let disabled_public = rustok_blog::list_public_comments_with_snapshot(
-        &disabled,
-        None,
-        rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-        post_id,
-        "en",
-        None,
-        None,
-        1,
-        20,
+        &disabled, None, storage, post_id, "en", None, None, 1, 20,
     )
     .await?;
     assert_eq!(
@@ -189,7 +173,7 @@ async fn test_blog_comment_surface_policy_preserves_comment_data() -> TestResult
     assert!(matches!(
         disabled
             .create_public_comment(
-                rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+                storage,
                 admin.clone(),
                 post_id,
                 None,
@@ -206,7 +190,7 @@ async fn test_blog_comment_surface_policy_preserves_comment_data() -> TestResult
 
     let (retained, total) = open_comments
         .list_for_post(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            storage,
             SecurityContext::system(),
             post_id,
             ListCommentsFilter {
@@ -239,13 +223,13 @@ async fn test_create_comment_succeeds_with_required_translation() -> TestResult<
         Some(blog_settings_reader("open")),
     );
 
-    let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(Uuid::new_v4()).unwrap();
     let actor_id = Uuid::new_v4();
     let security = SecurityContext::new(UserRole::Admin, Some(actor_id));
 
     let post = post_service
         .create_post(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            storage,
             security.clone(),
             CreatePostInput {
                 command_id: uuid::Uuid::new_v4(),
@@ -270,7 +254,7 @@ async fn test_create_comment_succeeds_with_required_translation() -> TestResult<
 
     let result = comment_service
         .create_public_comment(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            storage,
             security,
             post,
             None,
@@ -333,6 +317,7 @@ async fn test_public_comment_create_rejects_draft_and_hidden_channel() -> TestRe
         rustok_channel::ports::in_process_active_selection_port(db.clone()),
     ));
     let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(tenant_id).unwrap();
     seed_tenant(&db, tenant_id).await;
     seed_channel(&db, tenant_id, "web").await;
     seed_channel(&db, tenant_id, "mobile").await;
@@ -340,7 +325,7 @@ async fn test_public_comment_create_rejects_draft_and_hidden_channel() -> TestRe
 
     let post_id = post_service
         .create_post(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            storage,
             author.clone(),
             CreatePostInput {
                 command_id: uuid::Uuid::new_v4(),
@@ -369,44 +354,22 @@ async fn test_public_comment_create_rejects_draft_and_hidden_channel() -> TestRe
     };
 
     let draft_error = comment_service
-        .create_public_comment(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            author.clone(),
-            post_id,
-            Some("web"),
-            input(),
-        )
+        .create_public_comment(storage, author.clone(), post_id, Some("web"), input())
         .await
         .expect_err("draft posts must not accept public comments");
     assert!(matches!(draft_error, BlogError::PostNotFound(id) if id == post_id));
 
     post_service
-        .publish_post(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            post_id,
-            author.clone(),
-        )
+        .publish_post(storage, post_id, author.clone())
         .await?;
     let channel_error = comment_service
-        .create_public_comment(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            author.clone(),
-            post_id,
-            Some("mobile"),
-            input(),
-        )
+        .create_public_comment(storage, author.clone(), post_id, Some("mobile"), input())
         .await
         .expect_err("a hidden channel must not accept public comments");
     assert!(matches!(channel_error, BlogError::PostNotFound(id) if id == post_id));
 
     let comment = comment_service
-        .create_public_comment(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            author,
-            post_id,
-            Some("web"),
-            input(),
-        )
+        .create_public_comment(storage, author, post_id, Some("web"), input())
         .await?;
     assert_eq!(comment.post_id, post_id);
     assert_eq!(comment.status, "pending");
@@ -434,12 +397,13 @@ async fn test_comment_threaded_locale_fallback_update_delete_and_list() -> TestR
     );
 
     let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(tenant_id).unwrap();
     let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
     let outsider = SecurityContext::new(UserRole::Customer, Some(Uuid::new_v4()));
 
     let post_id = post_service
         .create_post(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            storage,
             admin.clone(),
             CreatePostInput {
                 command_id: uuid::Uuid::new_v4(),
@@ -463,7 +427,7 @@ async fn test_comment_threaded_locale_fallback_update_delete_and_list() -> TestR
 
     let parent = comment_service
         .create_public_comment(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            storage,
             admin.clone(),
             post_id,
             None,
@@ -478,7 +442,7 @@ async fn test_comment_threaded_locale_fallback_update_delete_and_list() -> TestR
 
     let child = comment_service
         .create_public_comment(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            storage,
             admin.clone(),
             post_id,
             None,
@@ -493,30 +457,20 @@ async fn test_comment_threaded_locale_fallback_update_delete_and_list() -> TestR
     assert_eq!(child.parent_comment_id, Some(parent.id));
 
     let fallback_en = comment_service
-        .get_comment(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            admin.clone(),
-            child.id,
-            "en",
-        )
+        .get_comment(storage, admin.clone(), child.id, "en")
         .await?;
     assert_eq!(fallback_en.content_text, "Réponse imbriquée");
     assert_eq!(fallback_en.effective_locale, "fr");
 
     let fallback_first = comment_service
-        .get_comment(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            admin.clone(),
-            child.id,
-            "de",
-        )
+        .get_comment(storage, admin.clone(), child.id, "de")
         .await?;
     assert_eq!(fallback_first.content_text, "Réponse imbriquée");
     assert_eq!(fallback_first.effective_locale, "fr");
 
     let updated = comment_service
         .update_comment(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            storage,
             parent.id,
             admin.clone(),
             UpdateCommentInput {
@@ -533,7 +487,7 @@ async fn test_comment_threaded_locale_fallback_update_delete_and_list() -> TestR
     for content in [Some(richtext("Stale body")), None] {
         let rejected = comment_service
             .update_comment(
-                rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+                storage,
                 parent.id,
                 admin.clone(),
                 UpdateCommentInput {
@@ -551,13 +505,7 @@ async fn test_comment_threaded_locale_fallback_update_delete_and_list() -> TestR
         );
     }
     let stale_delete = comment_service
-        .delete_comment(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            parent.id,
-            admin.clone(),
-            Uuid::new_v4(),
-            1,
-        )
+        .delete_comment(storage, parent.id, admin.clone(), Uuid::new_v4(), 1)
         .await
         .expect_err("stale delete must not mutate");
     assert_eq!(
@@ -565,19 +513,14 @@ async fn test_comment_threaded_locale_fallback_update_delete_and_list() -> TestR
         409
     );
     let current = comment_service
-        .get_comment(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            admin.clone(),
-            parent.id,
-            "en",
-        )
+        .get_comment(storage, admin.clone(), parent.id, "en")
         .await?;
     assert_eq!(current.content_text, "Parent updated");
     assert_eq!(current.revision.as_deref(), Some("2"));
 
     let forbidden = comment_service
         .update_comment(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            storage,
             parent.id,
             outsider.clone(),
             UpdateCommentInput {
@@ -596,7 +539,7 @@ async fn test_comment_threaded_locale_fallback_update_delete_and_list() -> TestR
 
     let not_found_update = comment_service
         .update_comment(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            storage,
             Uuid::new_v4(),
             admin.clone(),
             UpdateCommentInput {
@@ -616,7 +559,7 @@ async fn test_comment_threaded_locale_fallback_update_delete_and_list() -> TestR
     let child_edit = Uuid::new_v4();
     let edited_child = comment_service
         .update_comment(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            storage,
             child.id,
             admin.clone(),
             UpdateCommentInput {
@@ -630,7 +573,7 @@ async fn test_comment_threaded_locale_fallback_update_delete_and_list() -> TestR
     let child_moderation = Uuid::new_v4();
     let moderated_child = comment_service
         .moderate_comment(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            storage,
             child.id,
             admin.clone(),
             ModerateCommentInput {
@@ -644,41 +587,23 @@ async fn test_comment_threaded_locale_fallback_update_delete_and_list() -> TestR
         .await?;
     let delete_command = Uuid::new_v4();
     comment_service
-        .delete_comment(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            child.id,
-            admin.clone(),
-            delete_command,
-            3,
-        )
+        .delete_comment(storage, child.id, admin.clone(), delete_command, 3)
         .await?;
     // The live read now fails, but the owner receipt can acknowledge this
     // exact deletion without a new mutation or counter change.
     comment_service
-        .delete_comment(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            child.id,
-            admin.clone(),
-            delete_command,
-            3,
-        )
+        .delete_comment(storage, child.id, admin.clone(), delete_command, 3)
         .await?;
     assert!(
         comment_service
-            .delete_comment(
-                rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-                child.id,
-                admin.clone(),
-                Uuid::new_v4(),
-                3
-            )
+            .delete_comment(storage, child.id, admin.clone(), Uuid::new_v4(), 3)
             .await
             .is_err()
     );
 
     let replayed_edit = comment_service
         .update_comment(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            storage,
             child.id,
             admin.clone(),
             UpdateCommentInput {
@@ -695,7 +620,7 @@ async fn test_comment_threaded_locale_fallback_update_delete_and_list() -> TestR
     assert!(
         comment_service
             .update_comment(
-                rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+                storage,
                 child.id,
                 admin.clone(),
                 UpdateCommentInput {
@@ -710,19 +635,13 @@ async fn test_comment_threaded_locale_fallback_update_delete_and_list() -> TestR
     );
     assert!(
         comment_service
-            .delete_comment(
-                rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-                child.id,
-                admin.clone(),
-                delete_command,
-                4,
-            )
+            .delete_comment(storage, child.id, admin.clone(), delete_command, 4,)
             .await
             .is_err()
     );
     let replayed_moderation = comment_service
         .moderate_comment(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            storage,
             child.id,
             admin.clone(),
             ModerateCommentInput {
@@ -738,7 +657,7 @@ async fn test_comment_threaded_locale_fallback_update_delete_and_list() -> TestR
     assert!(
         comment_service
             .moderate_comment(
-                rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+                storage,
                 child.id,
                 admin.clone(),
                 ModerateCommentInput {
@@ -755,13 +674,7 @@ async fn test_comment_threaded_locale_fallback_update_delete_and_list() -> TestR
     let other_admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
     assert!(
         comment_service
-            .delete_comment(
-                rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-                child.id,
-                other_admin,
-                delete_command,
-                3
-            )
+            .delete_comment(storage, child.id, other_admin, delete_command, 3)
             .await
             .is_err()
     );
@@ -793,13 +706,7 @@ async fn test_comment_threaded_locale_fallback_update_delete_and_list() -> TestR
     assert_eq!(wrong_target.code, "comments.comment_not_found");
 
     let not_found_delete = comment_service
-        .delete_comment(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            Uuid::new_v4(),
-            admin,
-            Uuid::new_v4(),
-            1,
-        )
+        .delete_comment(storage, Uuid::new_v4(), admin, Uuid::new_v4(), 1)
         .await
         .expect_err("must return not found on delete");
     assert!(matches!(
@@ -809,7 +716,7 @@ async fn test_comment_threaded_locale_fallback_update_delete_and_list() -> TestR
 
     let (page_one, total) = comment_service
         .list_for_post(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            storage,
             SecurityContext::system(),
             post_id,
             ListCommentsFilter {
@@ -824,7 +731,7 @@ async fn test_comment_threaded_locale_fallback_update_delete_and_list() -> TestR
 
     let (page_two, _) = comment_service
         .list_for_post(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            storage,
             SecurityContext::system(),
             post_id,
             ListCommentsFilter {
@@ -873,12 +780,12 @@ async fn test_moderate_comment_requires_comments_moderate_permission() -> TestRe
         Some(blog_settings_reader("open")),
     );
 
-    let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(Uuid::new_v4()).unwrap();
     let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
 
     let post_id = post_service
         .create_post(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            storage,
             admin.clone(),
             CreatePostInput {
                 command_id: uuid::Uuid::new_v4(),
@@ -902,7 +809,7 @@ async fn test_moderate_comment_requires_comments_moderate_permission() -> TestRe
 
     let comment = comment_service
         .create_public_comment(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            storage,
             admin,
             post_id,
             None,
@@ -924,7 +831,7 @@ async fn test_moderate_comment_requires_comments_moderate_permission() -> TestRe
     );
     let forbidden = comment_service
         .moderate_comment(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            storage,
             comment.id,
             blog_manager,
             ModerateCommentInput {
@@ -947,7 +854,7 @@ async fn test_moderate_comment_requires_comments_moderate_permission() -> TestRe
     let command_id = Uuid::new_v4();
     let moderated = comment_service
         .moderate_comment(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            storage,
             comment.id,
             comment_moderator.clone(),
             ModerateCommentInput {
@@ -972,7 +879,7 @@ async fn test_moderate_comment_requires_comments_moderate_permission() -> TestRe
         for _ in 0..2 {
             let result = comment_service
                 .moderate_comment(
-                    rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+                    storage,
                     comment.id,
                     competing_moderator.clone(),
                     ModerateCommentInput {
@@ -991,7 +898,7 @@ async fn test_moderate_comment_requires_comments_moderate_permission() -> TestRe
     // Exact replay by the original authenticated moderator succeeds.
     let replay = comment_service
         .moderate_comment(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            storage,
             comment.id,
             comment_moderator,
             ModerateCommentInput {
@@ -1014,7 +921,7 @@ async fn test_moderate_comment_requires_comments_moderate_permission() -> TestRe
     assert!(
         comment_service
             .moderate_comment(
-                rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+                storage,
                 comment.id,
                 other_moderator,
                 ModerateCommentInput {
@@ -1036,7 +943,7 @@ async fn test_moderate_comment_requires_comments_moderate_permission() -> TestRe
     );
     let forbidden = comment_service
         .moderate_comment(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            storage,
             comment.id,
             without_grant,
             ModerateCommentInput {

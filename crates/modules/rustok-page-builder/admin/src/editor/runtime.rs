@@ -13,13 +13,12 @@ use fly_ui::{EditorCapability, EditorCapabilityEvaluation, UiIntent};
 use fly_web::{BrowserPeerWriteChannel, BrowserPeerWriteConflict};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use rustok_page_builder::{
-    RuntimeContextScenario, RuntimePublishGateEvaluation, RuntimePublishGatePolicy,
-};
+use rustok_page_builder::{RuntimePublishGateEvaluation, RuntimePublishGatePolicy};
 use rustok_page_builder_ports::dto::{
     BuilderCapabilityKind, PageBuilderCapabilityRequest, PageBuilderCapabilityResponse,
     PageBuilderPreviewRuntime, PreviewPageBuilderInput,
 };
+use rustok_page_builder_ports::scenario::RuntimeContextScenario;
 use serde_json::{Map, Value};
 use std::sync::Arc;
 

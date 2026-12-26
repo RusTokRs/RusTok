@@ -3,15 +3,15 @@ use rustok_api::{
     Action, AuthContext, Permission, Resource, TenantContext, graphql::require_module_enabled,
     has_effective_permission, tenant_module_settings,
 };
-use rustok_page_builder::{
+use rustok_page_builder_ports::dto::{
+    BuilderCapabilityKind, PAGE_BUILDER_FEATURE_DISABLED_ERROR_CODE, PageBuilderErrorKind,
+};
+use rustok_page_builder_ports::{
     health::ProviderHealthSnapshot,
     rollout::{
         BuilderCapabilityFlags, BuilderRolloutError, effective_provider_runtime_flags,
         ensure_capability,
     },
-};
-use rustok_page_builder_ports::dto::{
-    BuilderCapabilityKind, PAGE_BUILDER_FEATURE_DISABLED_ERROR_CODE, PageBuilderErrorKind,
 };
 use sea_orm::DatabaseConnection;
 
@@ -264,8 +264,8 @@ fn ensure_pages_read_authority(auth: &AuthContext, tenant: &TenantContext) -> Re
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rustok_page_builder::health::{ProviderHealthState, ProviderSloObservations};
-    use rustok_page_builder::rollout::BuilderToggleProfile;
+    use rustok_page_builder_ports::health::{ProviderHealthState, ProviderSloObservations};
+    use rustok_page_builder_ports::rollout::BuilderToggleProfile;
     use uuid::Uuid;
 
     fn tenant(id: Uuid) -> TenantContext {

@@ -57,6 +57,12 @@ covers production sources, ports, native storefront and CLI. Shared host
 fixtures supply module and account state. The GraphQL receipt, CLI report
 and physical constraints remain compatible.
 
+[Blog](../../rustok-blog/docs/README.md#storage-binding) now binds owner
+queries, writes, projections, scheduled work and preview tokens through
+the platform. Host fixtures supply module state. External provider contracts
+and existing storage keys retain their wire identities. Runtime verification
+of cross-project reads, command replay and revocation remains pending.
+
 This removes direct package edges. Explicit request context and shared-table
 predicates remain until the platform can enforce equivalent data isolation.
 Runtime verification of these changes is pending.

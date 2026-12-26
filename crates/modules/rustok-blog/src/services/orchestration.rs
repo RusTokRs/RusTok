@@ -480,20 +480,13 @@ pub async fn delete_demoted_post_in_tx(
         .await
         .map_err(BlogError::from)?;
 
-    // Delete post translations
-    blog_post_translation::Entity::delete_many()
-        .filter(blog_post_translation::Column::PostId.eq(post_id))
-        .exec(txn)
-        .await
-        .map_err(BlogError::from)?;
-
     // Retire Blog-owned aliases in this owner transaction before the row disappears.
     // The database delete guard enforces this order for every writer.
     BlogPostRouteOwner::new((*events).clone())
         .remove_post_routes_in_tx(txn, storage, actor_id, post_id, &post.slug)
         .await?;
 
-    // Delete post with optimistic concurrency verification
+    // The bound parent delete cascades to translations through fk_blog_post_translations_post.
     let deleted = blog_post::Entity::delete_many()
         .filter(storage.predicate::<blog_post::Entity>())
         .filter(blog_post::Column::Id.eq(post_id))

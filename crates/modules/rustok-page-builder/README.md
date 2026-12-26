@@ -12,7 +12,7 @@
 
 ## Entry points
 - `src/lib.rs` — module runtime metadata (`PageBuilderModule`) and permission surface;
-- [`ports/`](ports/README.md) — public capability envelopes, contextual storage/rendering ports and reviewed runtime identity;
+- [`ports/`](ports/README.md) — public capability envelopes, contextual storage/rendering ports, reviewed runtime identity, health/rollout policy and scenario baseline/snapshot evidence;
 - `src/service.rs` — rollout guard and authorized handler composition over those contracts;
 - `src/adapters.rs` — canonical transport adapters and Fly project inspection;
 - `admin/src/lib.rs` — no-prop generated host entrypoint plus explicit consumer-owned controller entrypoint;
@@ -86,7 +86,7 @@ rebuild still checks retained hashes and fails closed if a corrected materializa
   `HostFormProviderEndpoints` binds `POST /api/forms/{form_id}/submit/form`
   into the storefront, admin preview, static-artifact and scenario-matrix
   renders. Release-baseline captures
-  (`RuntimeScenarioReleaseBaseline::capture`) stay marker-only, so their case
+  (`capture_runtime_scenario_baseline`) stay marker-only, so their case
   HTML hashes are not comparable with artifact snapshot hashes for pages that
   contain provider forms. Registering another provider means extending the
   catalog and the resolver here; the provider id, operation and route template

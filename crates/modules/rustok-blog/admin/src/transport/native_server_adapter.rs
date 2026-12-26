@@ -180,17 +180,16 @@ async fn native_context() -> Result<NativeContext, ServerFnError> {
     let auth = leptos_axum::extract::<rustok_api::AuthContext>()
         .await
         .map_err(|_| ServerFnError::new("Authentication required"))?;
-    let tenant = leptos_axum::extract::<rustok_api::TenantContext>()
+    let binding = leptos_axum::extract::<rustok_api::bound_table::RequestStorage>()
         .await
         .map_err(|_| public_internal_error())?;
-    if !tenant.matches_actor(&auth) {
+    if !binding.scope.matches_actor(&auth) {
         return Err(ServerFnError::new(
             "Authenticated actor is not bound to the current tenant",
         ));
     }
 
-    let storage =
-        rustok_api::StorageScope::from_active(&tenant).map_err(|_| public_internal_error())?;
+    let storage = binding.scope;
     match rustok_blog::blog_module_available_from_host(&runtime, storage).await {
         Ok(true) => {}
         Ok(false) => return Err(ServerFnError::new("Blog module is not enabled")),
@@ -215,7 +214,7 @@ async fn native_context() -> Result<NativeContext, ServerFnError> {
         category_delete_cleanup,
         auth,
         storage,
-        default_locale: tenant.default_locale,
+        default_locale: binding.default_locale,
     })
 }
 
@@ -522,7 +521,7 @@ async fn blog_admin_creation_scope_native() -> Result<CreationScope, ServerFnErr
         let context = native_context().await?;
         Ok(CreationScope {
             actor_id: context.auth.user_id,
-            tenant_id: context.storage.for_adapter(),
+            binding: context.storage.for_adapter(),
         })
     }
     #[cfg(not(feature = "ssr"))]
@@ -541,9 +540,7 @@ async fn blog_admin_create_post_native(
         use rustok_blog::CreatePostInput;
 
         let context = native_context().await?;
-        if scope.actor_id != context.auth.user_id
-            || scope.tenant_id != context.storage.for_adapter()
-        {
+        if scope.actor_id != context.auth.user_id || !context.storage.matches(scope.binding) {
             return Err(ServerFnError::new("Blog creation scope changed"));
         }
         require_blog_posts_create_permission(&context.auth)?;
@@ -604,9 +601,7 @@ async fn blog_admin_update_post_native(
         use rustok_api::Patch;
         use rustok_blog::UpdatePostInput;
         let context = native_context().await?;
-        if scope.actor_id != context.auth.user_id
-            || scope.tenant_id != context.storage.for_adapter()
-        {
+        if scope.actor_id != context.auth.user_id || !context.storage.matches(scope.binding) {
             return Err(ServerFnError::new("Blog edit scope changed"));
         }
         require_blog_posts_update_permission(&context.auth)?;
@@ -931,9 +926,7 @@ async fn blog_admin_moderate_comment_native(
         use rustok_blog::{ModerateCommentInput, ModerateCommentStatus};
 
         let context = native_context().await?;
-        if scope.actor_id != context.auth.user_id
-            || scope.tenant_id != context.storage.for_adapter()
-        {
+        if scope.actor_id != context.auth.user_id || !context.storage.matches(scope.binding) {
             return Err(ServerFnError::new("Blog moderation scope changed"));
         }
         require_moderation_permission(&context.auth)?;

@@ -201,6 +201,7 @@ async fn move_reparents_subtree_and_failed_moves_leave_tree_unchanged() {
     let db = setup().await;
     let (category_service, command_service) = services(&db);
     let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(tenant_id).unwrap();
 
     let root_a = create_category(&category_service, tenant_id, "Root A", None, 0).await;
     let root_b = create_category(&category_service, tenant_id, "Root B", None, 1).await;
@@ -215,7 +216,7 @@ async fn move_reparents_subtree_and_failed_moves_leave_tree_unchanged() {
 
     category_service
         .update(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            storage,
             child,
             admin(),
             UpdateCategoryInput {
@@ -234,7 +235,7 @@ async fn move_reparents_subtree_and_failed_moves_leave_tree_unchanged() {
 
     let moved = command_service
         .move_category(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            storage,
             child,
             admin(),
             MoveCategoryInput {
@@ -263,7 +264,7 @@ async fn move_reparents_subtree_and_failed_moves_leave_tree_unchanged() {
 
     let moved_to_root = command_service
         .move_category(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            storage,
             child,
             admin(),
             MoveCategoryInput {
@@ -285,7 +286,7 @@ async fn move_reparents_subtree_and_failed_moves_leave_tree_unchanged() {
 
     let self_parent = command_service
         .move_category(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            storage,
             child,
             admin(),
             MoveCategoryInput {
@@ -299,7 +300,7 @@ async fn move_reparents_subtree_and_failed_moves_leave_tree_unchanged() {
 
     let descendant_parent = command_service
         .move_category(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            storage,
             child,
             admin(),
             MoveCategoryInput {
@@ -316,7 +317,7 @@ async fn move_reparents_subtree_and_failed_moves_leave_tree_unchanged() {
         create_category(&category_service, other_tenant, "Foreign Root", None, 0).await;
     let foreign_parent_error = command_service
         .move_category(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            storage,
             child,
             admin(),
             MoveCategoryInput {
@@ -346,6 +347,7 @@ async fn delete_rejects_non_leaf_and_compacts_remaining_siblings() {
         ))
         .with_category_delete_cleanup(Arc::new(NoopCategoryDeleteCleanup));
     let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(tenant_id).unwrap();
 
     let parent = create_category(&category_service, tenant_id, "Parent", None, 0).await;
     let child_a = create_category(&category_service, tenant_id, "Child A", Some(parent), 0).await;
@@ -353,11 +355,7 @@ async fn delete_rejects_non_leaf_and_compacts_remaining_siblings() {
     let child_c = create_category(&category_service, tenant_id, "Child C", Some(parent), 2).await;
 
     let non_leaf_delete = category_service
-        .delete(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            parent,
-            admin(),
-        )
+        .delete(storage, parent, admin())
         .await
         .expect_err("a category with children must not be deleted");
     assert!(matches!(non_leaf_delete, BlogError::Validation(_)));
@@ -367,21 +365,12 @@ async fn delete_rejects_non_leaf_and_compacts_remaining_siblings() {
     assert_eq!(load_category(&db, tenant_id, child_c).await.position, 2);
 
     category_service
-        .delete(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            child_b,
-            admin(),
-        )
+        .delete(storage, child_b, admin())
         .await
         .expect("leaf deletion should succeed");
     assert!(matches!(
         category_service
-            .get(
-                rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-                admin(),
-                child_b,
-                "en"
-            )
+            .get(storage, admin(), child_b, "en")
             .await
             .expect_err("deleted category must disappear from the owner API"),
         BlogError::CategoryNotFound(_)
@@ -390,27 +379,15 @@ async fn delete_rejects_non_leaf_and_compacts_remaining_siblings() {
     assert_eq!(load_category(&db, tenant_id, child_c).await.position, 1);
 
     category_service
-        .delete(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            child_c,
-            admin(),
-        )
+        .delete(storage, child_c, admin())
         .await
         .expect("second leaf deletion should succeed");
     category_service
-        .delete(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            child_a,
-            admin(),
-        )
+        .delete(storage, child_a, admin())
         .await
         .expect("last child deletion should succeed");
     category_service
-        .delete(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            parent,
-            admin(),
-        )
+        .delete(storage, parent, admin())
         .await
         .expect("parent should become deletable after all children are removed");
 }

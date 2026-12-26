@@ -119,7 +119,7 @@ struct PostVariables {
 #[derive(Debug, Serialize)]
 struct CreatePostVariables {
     #[serde(rename = "tenantId")]
-    tenant_id: uuid::Uuid,
+    binding: uuid::Uuid,
     input: CreatePostInput,
 }
 
@@ -127,7 +127,7 @@ struct CreatePostVariables {
 struct UpdatePostVariables {
     id: String,
     #[serde(rename = "tenantId")]
-    tenant_id: uuid::Uuid,
+    binding: uuid::Uuid,
     input: BlogPostUpdate,
 }
 
@@ -370,7 +370,7 @@ pub(super) async fn fetch_creation_scope(
     .await?;
     Ok(CreationScope {
         actor_id: response.me.id,
-        tenant_id: response.current_tenant.id,
+        binding: response.current_tenant.id,
     })
 }
 
@@ -390,7 +390,7 @@ pub(super) async fn create_post(
     let request = GraphqlRequest::new(
         CREATE_POST_MUTATION,
         Some(CreatePostVariables {
-            tenant_id: scope.tenant_id,
+            binding: scope.binding,
             input: CreatePostInput {
                 command_id: draft.command_id,
                 locale: draft.locale.clone(),
@@ -454,7 +454,7 @@ pub(super) async fn update_post(
         UPDATE_POST_MUTATION,
         Some(UpdatePostVariables {
             id: id.clone(),
-            tenant_id: scope.tenant_id,
+            binding: scope.binding,
             input: update,
         }),
     );

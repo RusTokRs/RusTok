@@ -75,18 +75,14 @@ async fn token_rows(db: &DatabaseConnection, tenant_id: Uuid) -> u64 {
 async fn preview_token_ttl_bounds_reject_zero_and_values_above_the_maximum() {
     let (db, event_bus) = setup_hardening_schema().await;
     let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(tenant_id).unwrap();
     set_blog_module_enabled(&db, tenant_id, true).await;
     let post_id = create_draft_post(&db, &event_bus, tenant_id, "ttl-bounds").await;
     let service = token_service(&db, &event_bus);
 
     for requested in [0_i64, -1, MAX_TTL_HOURS + 1] {
         let error = service
-            .create_token(
-                rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-                post_id,
-                admin(),
-                Some(requested),
-            )
+            .create_token(storage, post_id, admin(), Some(requested))
             .await
             .expect_err("an out-of-range TTL must be refused");
         assert!(
@@ -98,21 +94,11 @@ async fn preview_token_ttl_bounds_reject_zero_and_values_above_the_maximum() {
     // The bounds themselves are accepted, so the refusal above is the range and not
     // an accidental off-by-one.
     service
-        .create_token(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            post_id,
-            admin(),
-            Some(1),
-        )
+        .create_token(storage, post_id, admin(), Some(1))
         .await
         .expect("the minimum TTL must be accepted");
     service
-        .create_token(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            post_id,
-            admin(),
-            Some(MAX_TTL_HOURS),
-        )
+        .create_token(storage, post_id, admin(), Some(MAX_TTL_HOURS))
         .await
         .expect("the maximum TTL must be accepted");
 }
@@ -121,56 +107,33 @@ async fn preview_token_ttl_bounds_reject_zero_and_values_above_the_maximum() {
 async fn preview_token_minting_is_draft_only() {
     let (db, event_bus) = setup_hardening_schema().await;
     let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(tenant_id).unwrap();
     set_blog_module_enabled(&db, tenant_id, true).await;
     let post_id = create_draft_post(&db, &event_bus, tenant_id, "draft-only").await;
     let service = token_service(&db, &event_bus);
     let posts = post_service(&db, &event_bus);
 
     service
-        .create_token(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            post_id,
-            admin(),
-            None,
-        )
+        .create_token(storage, post_id, admin(), None)
         .await
         .expect("a draft may be previewed");
 
     posts
-        .publish_post(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            post_id,
-            admin(),
-        )
+        .publish_post(storage, post_id, admin())
         .await
         .expect("the draft should publish");
     let published = service
-        .create_token(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            post_id,
-            admin(),
-            None,
-        )
+        .create_token(storage, post_id, admin(), None)
         .await
         .expect_err("a published post must not mint a preview token");
     assert!(matches!(published, BlogError::Validation(_)));
 
     posts
-        .archive_post(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            post_id,
-            admin(),
-            None,
-        )
+        .archive_post(storage, post_id, admin(), None)
         .await
         .expect("the post should archive");
     let archived = service
-        .create_token(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            post_id,
-            admin(),
-            None,
-        )
+        .create_token(storage, post_id, admin(), None)
         .await
         .expect_err("an archived post must not mint a preview token");
     assert!(matches!(archived, BlogError::Validation(_)));
@@ -180,6 +143,7 @@ async fn preview_token_minting_is_draft_only() {
 async fn preview_token_reads_stop_after_revocation_and_expiry() {
     let (db, event_bus) = setup_hardening_schema().await;
     let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(tenant_id).unwrap();
     let foreign_tenant = Uuid::new_v4();
     set_blog_module_enabled(&db, tenant_id, true).await;
     set_blog_module_enabled(&db, foreign_tenant, true).await;
@@ -187,12 +151,7 @@ async fn preview_token_reads_stop_after_revocation_and_expiry() {
     let service = token_service(&db, &event_bus);
 
     let token = service
-        .create_token(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            post_id,
-            admin(),
-            None,
-        )
+        .create_token(storage, post_id, admin(), None)
         .await
         .expect("a draft may be previewed");
     let preview = service
@@ -210,11 +169,7 @@ async fn preview_token_reads_stop_after_revocation_and_expiry() {
     assert_eq!(preview.id, post_id);
 
     service
-        .revoke_token(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            token.id,
-            admin(),
-        )
+        .revoke_token(storage, token.id, admin())
         .await
         .expect("revocation should succeed");
     assert!(
@@ -251,12 +206,7 @@ async fn preview_token_reads_stop_after_revocation_and_expiry() {
     // A fabricated plaintext in the digest column would fail lookup even
     // without the expiry check, making this regression vacuous.
     let expired = service
-        .create_token(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            post_id,
-            admin(),
-            None,
-        )
+        .create_token(storage, post_id, admin(), None)
         .await
         .expect("mint a second token");
     let plaintext = expired.token.as_deref().expect("one-time plaintext");
@@ -343,6 +293,7 @@ async fn preview_token_read_fails_closed_when_blog_is_disabled_for_the_tenant() 
 async fn preview_token_cleanup_is_tenant_scoped_and_bounded() {
     let (db, event_bus) = setup_hardening_schema().await;
     let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(tenant_id).unwrap();
     let other_tenant = Uuid::new_v4();
     set_blog_module_enabled(&db, tenant_id, true).await;
     set_blog_module_enabled(&db, other_tenant, true).await;
@@ -351,12 +302,7 @@ async fn preview_token_cleanup_is_tenant_scoped_and_bounded() {
     let service = token_service(&db, &event_bus);
 
     let live = service
-        .create_token(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            post_id,
-            admin(),
-            Some(1),
-        )
+        .create_token(storage, post_id, admin(), Some(1))
         .await
         .expect("a draft may be previewed");
     let newer = insert_expired_token(&db, tenant_id, post_id, 3).await;
@@ -369,7 +315,10 @@ async fn preview_token_cleanup_is_tenant_scoped_and_bounded() {
         service
             .expired_token_scopes()
             .await
-            .expect("tenant discovery").into_iter().map(rustok_api::StorageScope::for_adapter).collect::<Vec<_>>(),
+            .expect("tenant discovery")
+            .into_iter()
+            .map(rustok_api::StorageScope::for_adapter)
+            .collect::<Vec<_>>(),
         expected_tenants
     );
 
@@ -377,7 +326,7 @@ async fn preview_token_cleanup_is_tenant_scoped_and_bounded() {
     // deleting the whole backlog in one call.
     assert_eq!(
         service
-            .cleanup_expired(rustok_api::StorageScope::try_from(tenant_id).unwrap(), 0)
+            .cleanup_expired(storage, 0)
             .await
             .expect("cleanup should run"),
         1
@@ -398,20 +347,14 @@ async fn preview_token_cleanup_is_tenant_scoped_and_bounded() {
     );
     assert_eq!(
         service
-            .cleanup_expired(
-                rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-                MAX_PREVIEW_TOKEN_CLEANUP_BATCH
-            )
+            .cleanup_expired(storage, MAX_PREVIEW_TOKEN_CLEANUP_BATCH)
             .await
             .expect("cleanup should run"),
         1
     );
     assert_eq!(
         service
-            .cleanup_expired(
-                rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-                MAX_PREVIEW_TOKEN_CLEANUP_BATCH
-            )
+            .cleanup_expired(storage, MAX_PREVIEW_TOKEN_CLEANUP_BATCH)
             .await
             .expect("cleanup should run"),
         0,
@@ -456,6 +399,7 @@ async fn preview_token_cleanup_is_tenant_scoped_and_bounded() {
 async fn leaving_draft_revokes_the_post_preview_tokens() {
     let (db, event_bus) = setup_hardening_schema().await;
     let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(tenant_id).unwrap();
     let other_tenant = Uuid::new_v4();
     set_blog_module_enabled(&db, tenant_id, true).await;
     set_blog_module_enabled(&db, other_tenant, true).await;
@@ -465,12 +409,7 @@ async fn leaving_draft_revokes_the_post_preview_tokens() {
     let other_post_id = create_draft_post(&db, &event_bus, other_tenant, "leave-draft-other").await;
 
     let token = service
-        .create_token(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            post_id,
-            admin(),
-            None,
-        )
+        .create_token(storage, post_id, admin(), None)
         .await
         .expect("a draft may be previewed");
     let _other_token = service
@@ -499,11 +438,7 @@ async fn leaving_draft_revokes_the_post_preview_tokens() {
     );
 
     posts
-        .publish_post(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            post_id,
-            admin(),
-        )
+        .publish_post(storage, post_id, admin())
         .await
         .expect("the draft should publish");
     assert_eq!(
@@ -535,11 +470,7 @@ async fn leaving_draft_revokes_the_post_preview_tokens() {
     // The post returns to draft, but the authorization revoked by leaving the draft state
     // must not be resurrected by `unpublish`.
     posts
-        .unpublish_post(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            post_id,
-            admin(),
-        )
+        .unpublish_post(storage, post_id, admin())
         .await
         .expect("the post should unpublish");
     assert!(
@@ -561,21 +492,12 @@ async fn leaving_draft_revokes_the_post_preview_tokens() {
     // The same rule holds for the archive transition: a token minted for a fresh draft is
     // revoked when the post is published and again when it is archived.
     let archived_token = service
-        .create_token(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            post_id,
-            admin(),
-            None,
-        )
+        .create_token(storage, post_id, admin(), None)
         .await
         .expect("a draft may be previewed");
     assert_eq!(token_rows(&db, tenant_id).await, 1);
     posts
-        .publish_post(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            post_id,
-            admin(),
-        )
+        .publish_post(storage, post_id, admin())
         .await
         .expect("the post should publish again");
     assert_eq!(
@@ -584,12 +506,7 @@ async fn leaving_draft_revokes_the_post_preview_tokens() {
         "the second publication revokes the new token as well"
     );
     posts
-        .archive_post(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            post_id,
-            admin(),
-            None,
-        )
+        .archive_post(storage, post_id, admin(), None)
         .await
         .expect("the post should archive");
     assert_eq!(
@@ -693,6 +610,7 @@ async fn preview_tokens_are_stored_as_digests_and_never_listed() {
 async fn preview_token_minting_is_capped_per_post() {
     let (db, event_bus) = setup_hardening_schema().await;
     let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(tenant_id).unwrap();
     set_blog_module_enabled(&db, tenant_id, true).await;
     let post_id = create_draft_post(&db, &event_bus, tenant_id, "active-cap").await;
     let service = token_service(&db, &event_bus);
@@ -700,12 +618,7 @@ async fn preview_token_minting_is_capped_per_post() {
     let mut minted = Vec::new();
     for _ in 0..MAX_ACTIVE_PREVIEW_TOKENS_PER_POST {
         let token = service
-            .create_token(
-                rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-                post_id,
-                admin(),
-                None,
-            )
+            .create_token(storage, post_id, admin(), None)
             .await
             .expect("a draft may be previewed");
         minted.push(token);
@@ -717,12 +630,7 @@ async fn preview_token_minting_is_capped_per_post() {
     );
 
     let newest = service
-        .create_token(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            post_id,
-            admin(),
-            None,
-        )
+        .create_token(storage, post_id, admin(), None)
         .await
         .expect("the cap evicts instead of refusing the mint");
 
@@ -773,11 +681,7 @@ async fn preview_token_minting_is_capped_per_post() {
     );
 
     let listed = service
-        .list_tokens(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            post_id,
-            admin(),
-        )
+        .list_tokens(storage, post_id, admin())
         .await
         .expect("the author may list token metadata");
     assert!(

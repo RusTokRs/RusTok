@@ -5,7 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Transport-neutral Page Builder capability and reviewed runtime contracts"
+description = "Transport-neutral Page Builder capability, rollout and scenario evidence contracts"
 readme = "README.md"
 
 [dependencies]

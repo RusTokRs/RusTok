@@ -1126,6 +1126,52 @@ dependency graph. This is selected owner/Index/Admin transport acceptance
 with explicit fixture delegation: real external ingress, production PKI,
 and the full Index/Search/Outbox relay over TLS are separate gates.
 
+### Selected public Index/Search and acknowledged relay TLS acceptance
+
+Use `--generated-selected-fba-public-tls-projection-api-tests-only --postgres`
+to exercise the complete selected remote FBA public projection contract through
+the configured private CA, with actual PostgreSQL Index/Search and the generated
+owner service. The fixture composes an untrusted host against a live TLS owner:
+its GraphQL/mounted reads fail closed, its Outbox relay leaves exactly one
+scheduled retry pending, and neither projection is materialized. Correct trust
+and owner restart allow the actual scheduled relay to settle both handlers.
+Verify encrypted continuation scope, ranked pages, stale revision refusal,
+withdrawal, duplicate envelope delivery and allowance revocation. After
+replacing the owner CA/leaf, existing host channels must refuse the live
+owner despite persistent projections; explicit recomposition recovers the
+same current publication view without any additional owner fact or changed
+projection rows. The relay is acknowledged in-process delivery with TLS
+exact-owner reads, not a TLS broker or production ingress. Record execution
+evidence separately.
+
+**Selected public projection TLS evidence, 2026-12-26.** The exact
+`cargo xtask module verify-scaffold --generated-selected-fba-public-tls-projection-api-tests-only --postgres`
+run exited 0 on disposable source snapshot
+`4d73b2561d26e6bbce73fcdfcc11840ac9e6e7ee5a6796d6abb88579861b38b7`
+from main `43183b26`. Both scaffold aliases, architecture lint, publish
+metadata and selected dependency/feature guards passed; actual Index/Search,
+the generated owner/Storefront/ports and acknowledged Outbox were selected
+without default host or unrelated owners. The named
+`postgres_generated_selected_fba_public_tls_projection_contract` case
+**PASS 1/1** with PostgreSQL 18.7, pg_trgm and OpenSSL 3.5.10. Wrong private
+CA denied actual live owner reads and persisted one pending relay retry with
+zero Index/Search rows. After restarting under valid trust, scheduled retry
+settled all four original and two later edit/withdrawal facts; exactly six
+facts dispatched, one retry, no stale or duplicate copies on redelivery.
+GraphQL and mounted HTTP enforced cursor scope, ranking, owner revision,
+withdrawal, tenant/channel boundaries and control-plane grant revocation.
+After owner CA/leaf rotation, retired channels refused detail and public
+projection reads despite retained rows; only explicit recomposition recovered
+current authority with unchanged rows and facts. Scoped preview/manifest
+tests passed 3/3; no broad tests. The final main sync `26bf1484` contains
+only formatting of selected runtime code, unbuilt tests/docs, and code or
+lock/manifest changes in packages absent from the exact resolved graph
+(including Blog, Content Orchestration, Test Host, Page Builder and Backup
+Archive). The run proves TLS exact owner reads during acknowledged relay
+and public API use, not a separately deployed broker, external ingress,
+mTLS or production release-host qualification. Total: 32 named executable
+runtime contracts.
+
 ## Module authoring sequence
 
 1. In parallel with isolation, close applicable [registration and consumer

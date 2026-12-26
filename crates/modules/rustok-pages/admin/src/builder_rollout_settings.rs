@@ -1,7 +1,7 @@
 use fly_ui::CapabilityState;
-use rustok_page_builder::health::ProviderHealthSnapshot;
-use rustok_page_builder::rollout::BuilderCapabilityFlags;
 use rustok_page_builder_admin::PageBuilderAdminProviderStatus;
+use rustok_page_builder_ports::health::ProviderHealthSnapshot;
+use rustok_page_builder_ports::rollout::BuilderCapabilityFlags;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct PagesBuilderRolloutSnapshot {
@@ -83,8 +83,8 @@ pub fn pages_editor_capabilities_for_snapshot(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rustok_page_builder::health::ProviderSloObservations;
-    use rustok_page_builder::rollout::BuilderToggleProfile;
+    use rustok_page_builder_ports::health::ProviderSloObservations;
+    use rustok_page_builder_ports::rollout::BuilderToggleProfile;
 
     #[test]
     fn rollout_profiles_only_narrow_browser_capabilities() {

@@ -16,7 +16,15 @@ async fn editorial_categories_and_tag_feeds_follow_the_public_archive_corpus() {
     let db = rustok_test_utils::setup_test_db().await;
     support::apply_blog_schema(&db).await.unwrap();
     let tenant_id = Uuid::new_v4();
-    rustok_test_host::insert_project(&db, tenant_id, "Editorial tenant", "editorial-tenant", "en", None)
+    let storage = rustok_api::StorageScope::try_from(tenant_id).unwrap();
+    rustok_test_host::insert_project(
+        &db,
+        tenant_id,
+        "Editorial tenant",
+        "editorial-tenant",
+        "en",
+        None,
+    )
     .await
     .unwrap();
 
@@ -43,7 +51,7 @@ async fn editorial_categories_and_tag_feeds_follow_the_public_archive_corpus() {
     let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
     let create_category = |slug: &'static str, parent_id, position| {
         categories.create(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            storage,
             admin.clone(),
             CreateCategoryInput {
                 locale: "en".into(),
@@ -85,7 +93,7 @@ async fn editorial_categories_and_tag_feeds_follow_the_public_archive_corpus() {
     for (slug, category_id, channel, published, tagged) in stories {
         posts
             .create_post(
-                rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+                storage,
                 admin.clone(),
                 CreatePostInput {
                     command_id: Uuid::new_v4(),
@@ -114,11 +122,7 @@ async fn editorial_categories_and_tag_feeds_follow_the_public_archive_corpus() {
     }
 
     let directory = categories
-        .public_directory(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            "en",
-            false,
-        )
+        .public_directory(storage, "en", false)
         .await
         .unwrap();
     assert_eq!(
@@ -127,11 +131,7 @@ async fn editorial_categories_and_tag_feeds_follow_the_public_archive_corpus() {
         "the default directory still keeps empty categories"
     );
     let populated = posts
-        .filter_public_directory_by_articles(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            Some("web"),
-            directory.clone(),
-        )
+        .filter_public_directory_by_articles(storage, Some("web"), directory.clone())
         .await
         .unwrap();
     assert_eq!(
@@ -143,11 +143,7 @@ async fn editorial_categories_and_tag_feeds_follow_the_public_archive_corpus() {
         "taxonomy order survives; drafts, mobile-only posts and empty parents do not count"
     );
     let mobile = posts
-        .filter_public_directory_by_articles(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            Some("mobile"),
-            directory,
-        )
+        .filter_public_directory_by_articles(storage, Some("mobile"), directory)
         .await
         .unwrap();
     assert_eq!(
@@ -155,19 +151,11 @@ async fn editorial_categories_and_tag_feeds_follow_the_public_archive_corpus() {
         [mobile_only, global]
     );
     let roots = categories
-        .public_directory(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            "en",
-            true,
-        )
+        .public_directory(storage, "en", true)
         .await
         .unwrap();
     let populated_roots = posts
-        .filter_public_directory_by_articles(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
-            Some("web"),
-            roots,
-        )
+        .filter_public_directory_by_articles(storage, Some("web"), roots)
         .await
         .unwrap();
     assert_eq!(
@@ -180,7 +168,7 @@ async fn editorial_categories_and_tag_feeds_follow_the_public_archive_corpus() {
 
     let latest_for_tag = posts
         .public_editorial_feed(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            storage,
             "en",
             Some("en"),
             Some("web"),
@@ -199,7 +187,7 @@ async fn editorial_categories_and_tag_feeds_follow_the_public_archive_corpus() {
 
     let combined = posts
         .public_editorial_feed(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            storage,
             "en",
             Some("en"),
             Some("web"),
@@ -224,7 +212,7 @@ async fn editorial_categories_and_tag_feeds_follow_the_public_archive_corpus() {
 
     let unknown = posts
         .public_editorial_feed(
-            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            storage,
             "en",
             Some("en"),
             Some("web"),

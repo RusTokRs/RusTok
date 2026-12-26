@@ -154,6 +154,26 @@ pub async fn enable_module(
     Ok(())
 }
 
+/// Install the real Modules access schema on a migrated host fixture.
+/// Include the generation table used by both enablement and grant triggers.
+#[cfg(feature = "module-settings")]
+pub async fn apply_module_access_schema(db: &DatabaseConnection) -> Result<(), DbErr> {
+    let manager = sea_orm_migration::SchemaManager::new(db);
+    let migrations = rustok_modules::migrations::migrations();
+    for name in [
+        "m20250101_000060_create_tenant_modules",
+        "m20261127_000105_static_intent_authority_generation",
+        "m20261225_000354_native_module_grants",
+    ] {
+        let migration = migrations
+            .iter()
+            .find(|migration| migration.name() == name)
+            .ok_or_else(|| DbErr::Migration(format!("Missing Modules migration {name}")))?;
+        migration.up(&manager).await?;
+    }
+    Ok(())
+}
+
 /// Prepare a fresh SQLite database for the Modules settings readers.
 pub async fn create_module_settings_schema(db: &DatabaseConnection) -> Result<(), DbErr> {
     let backend = db.get_database_backend();

@@ -71,7 +71,7 @@ toml.workspace = true
 normal = ["rustok-ui-leptos"]
 
 [dev-dependencies]
-rustok-test-host.workspace = true
+rustok-test-host = { workspace = true, features = ["module-settings"] }
 async-trait.workspace = true
 rustok-outbox.workspace = true
 axum.workspace = true
@@ -79,7 +79,6 @@ rustok-auth.workspace = true
 rustok-channel.workspace = true
 rustok-content.workspace = true
 rustok-migrations = { workspace = true, default-features = false }
-rustok-modules = { workspace = true, default-features = false }
 rustok-taxonomy.workspace = true
 rustok-test-utils.workspace = true
 sea-orm-migration.workspace = true

@@ -29,9 +29,9 @@ use crate::model::{
     CreatePageDraft, PageBuilderScenarioReleaseStatus, PageDetail, PageList, PageMetadataPatch,
     PageMutationResult, PagePublicationResult, PagePublishSchedule,
 };
-use rustok_page_builder::health::ProviderHealthSnapshot;
-use rustok_page_builder::rollout::BuilderCapabilityFlags;
-use rustok_page_builder::runtime_scenario_release::RuntimeScenarioReleaseBaseline;
+use rustok_page_builder_ports::health::ProviderHealthSnapshot;
+use rustok_page_builder_ports::rollout::BuilderCapabilityFlags;
+use rustok_page_builder_ports::scenario::RuntimeScenarioReleaseBaseline;
 use serde_json::Value;
 
 pub type TransportError = graphql_adapter::ApiError;

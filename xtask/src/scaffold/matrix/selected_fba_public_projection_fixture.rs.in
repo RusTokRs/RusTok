@@ -1,9 +1,50 @@
 // Actual FBA Remote composition: two separate DBs and generated service.
 include!("support/projection.rs");
+#[path = "support/tls_identity.rs"]
+mod tls_identity;
+
+const CA_SETTING: &str = "SCAFFOLD_MATRIX_FBA_PROJECTION_API_INDEX_CA_CERT_PATH";
+
+struct FixtureTls {
+    first: tls_identity::TlsIdentity,
+    replacement: tls_identity::TlsIdentity,
+    ca_path: PathBuf,
+}
+
+impl FixtureTls {
+    fn create() -> Self {
+        let ca_path =
+            PathBuf::from(std::env::var_os(CA_SETTING).expect("isolated CA fixture path"));
+        assert!(!ca_path.exists(), "never overwrite an operator trust file");
+        let first = tls_identity::issue();
+        let replacement = tls_identity::issue();
+        assert_ne!(first.ca, replacement.ca);
+        std::fs::write(&ca_path, &first.ca).unwrap();
+        Self {
+            first,
+            replacement,
+            ca_path,
+        }
+    }
+    fn select(&self, remote: &mut Remote, identity: &tls_identity::TlsIdentity) {
+        std::fs::write(&self.ca_path, &identity.ca).unwrap();
+        remote.configure_tls(&identity.cert, &identity.key, &self.ca_path);
+    }
+}
 
 #[tokio::test]
 #[ignore = "explicit disposable PostgreSQL and a loopback generated owner process"]
 async fn postgres_generated_selected_fba_public_projection_contract() {
+    run_contract(None).await;
+}
+
+#[tokio::test]
+#[ignore = "explicit disposable PostgreSQL, OpenSSL and a TLS owner process"]
+async fn postgres_generated_selected_fba_public_tls_projection_contract() {
+    run_contract(Some(FixtureTls::create())).await;
+}
+
+async fn run_contract(tls: Option<FixtureTls>) {
     let url = std::env::var("RUSTOK_SCAFFOLD_TEST_POSTGRES_URL").unwrap();
     let owner_name = unique_postgres_database_name("scaffold_fba_owner");
     let host_name = unique_postgres_database_name("scaffold_fba_host");
@@ -11,7 +52,7 @@ async fn postgres_generated_selected_fba_public_projection_contract() {
         &url,
         [&owner_name, &host_name],
         |[owner, host]| async move {
-            assert_contract(owner, host).await;
+            assert_contract(owner, host, tls).await;
             Ok::<_, sea_orm::DbErr>(())
         },
     )
@@ -19,7 +60,11 @@ async fn postgres_generated_selected_fba_public_projection_contract() {
     .unwrap();
 }
 
-async fn assert_contract(owner: PostgresDatabase, host_db: PostgresDatabase) {
+async fn assert_contract(
+    owner: PostgresDatabase,
+    host_db: PostgresDatabase,
+    tls: Option<FixtureTls>,
+) {
     let _ = any_spawner::Executor::init_tokio();
     let owner_db = owner.connection();
     let db = host_db.connection();
@@ -39,9 +84,22 @@ async fn assert_contract(owner: PostgresDatabase, host_db: PostgresDatabase) {
     let channel = seed_scope(&db, tenant).await;
     let other_channel = seed_channel(&db, tenant).await;
     let foreign_channel = seed_scope(&db, foreign).await;
-    let remote = Remote::selected();
+    let mut remote = Remote::selected();
+    if let Some(tls) = &tls {
+        tls.select(&mut remote, &tls.first);
+    }
     let child = remote.start(&owner, [tenant, foreign]);
     let writer = remote.ready(&child, tenant).await;
+    // Compose a deliberately untrusted host while the owner is alive.
+    // Restoring the trust file cannot repair these existing channels.
+    let wrong = if let Some(tls) = &tls {
+        std::fs::write(&tls.ca_path, &tls.replacement.ca).unwrap();
+        let wrong = compose(&db).await;
+        std::fs::write(&tls.ca_path, &tls.first.ca).unwrap();
+        Some(wrong)
+    } else {
+        None
+    };
     let (host, index, search) = compose(&db).await;
     let public = schema(host.clone(), None);
     let quota = schema(
@@ -103,8 +161,20 @@ async fn assert_contract(owner: PostgresDatabase, host_db: PostgresDatabase) {
         }
     }
     // Failure of the actual remote reader must not acknowledge even one fact.
-    child.terminate().await.unwrap();
-    let retry = delivery.fail_one(&owner_db, &db).await;
+    // TLS specifically fails with a live owner and the wrong trust root.
+    let retry = if let Some((wrong_host, wrong_index, wrong_search)) = wrong {
+        assert!(child.try_wait().await.unwrap().is_none());
+        let wrong_public = schema(wrong_host.clone(), None);
+        assert_unavailable(&wrong_public, &wrong_host, tenant, channel, a.id).await;
+        let wrong_delivery = Delivery::new(&owner_db, &wrong_index, &wrong_search);
+        let retry = wrong_delivery.fail_one(&owner_db, &db).await;
+        wrong_delivery.dispatcher.stop().await.unwrap();
+        child.terminate().await.unwrap();
+        retry
+    } else {
+        child.terminate().await.unwrap();
+        delivery.fail_one(&owner_db, &db).await
+    };
     let child = remote.start(&owner, [tenant, foreign]);
     let writer = remote.ready(&child, tenant).await;
     await_reader(&public, tenant, channel, a.id).await;
@@ -311,34 +381,19 @@ async fn assert_contract(owner: PostgresDatabase, host_db: PostgresDatabase) {
     // The host owner table does not exist. Stop the service: a stale
     // projection cannot become a substitute for live publication authority.
     child.terminate().await.unwrap();
-    let detail = public.execute(detail_request(tenant, channel, a.id)).await;
-    if detail.errors.is_empty() {
-        null_detail(detail);
+    assert_unavailable(&public, &host, tenant, channel, a.id).await;
+    if let Some(tls) = &tls {
+        tls.select(&mut remote, &tls.replacement);
     }
-    for response in [
-        public.execute(browse(25, None)).await,
-        public.execute(ranked(25, 1)).await,
-    ] {
-        if response.errors.is_empty() {
-            empty(success(response, RECORDS));
-        }
-    }
-    let failure = http(
-        host.clone(),
-        tenant,
-        Some(channel),
-        json!({"Detail":a.id}),
-        StatusCode::INTERNAL_SERVER_ERROR,
-    )
-    .await;
-    failure
-        .header(
-            axum::http::HeaderName::from_static("serverfnerror"),
-            ENDPOINT,
-        )
-        .unwrap();
     let restarted = remote.start(&owner, [tenant, foreign]);
     remote.ready(&restarted, tenant).await;
+    if tls.is_some() {
+        // The owner is ready under its new certificate. An existing host
+        // cannot silently switch roots or use stale projected records.
+        assert_unavailable(&public, &host, tenant, channel, a.id).await;
+        assert_eq!(projection_rows(&db).await, settled_projection);
+        delivery.assert_settled(&owner_db, 6, retry).await;
+    }
     // Recreate the selected client composition after process restart, without
     // rebuilding either projection. Persistent projection + current owner
     // evidence must provide the same public result.
@@ -386,4 +441,45 @@ async fn assert_contract(owner: PostgresDatabase, host_db: PostgresDatabase) {
     empty(success(public.execute(browse(25, None)).await, RECORDS));
     restarted.terminate().await.unwrap();
     delivery.dispatcher.stop().await.unwrap();
+}
+
+// Both contracts fail closed: an unavailable exact owner read never makes
+// an Index or Search projection authoritative. Mounted detail surfaces the
+// actual transport failure instead of rendering a stale row.
+async fn assert_unavailable(
+    public: &PublicSchema,
+    host: &HostRuntimeContext,
+    tenant: Uuid,
+    channel: Uuid,
+    id: Uuid,
+) {
+    let detail = public.execute(detail_request(tenant, channel, id)).await;
+    if detail.errors.is_empty() {
+        null_detail(detail);
+    }
+    for variables in [
+        json!({"first":25,"locale":"fr"}),
+        json!({"first":25,"search":"Magnolia","page":1,"locale":"fr"}),
+    ] {
+        let response = public
+            .execute(list_request(tenant, Some(channel), variables))
+            .await;
+        if response.errors.is_empty() {
+            empty(success(response, RECORDS));
+        }
+    }
+    let failure = http(
+        host.clone(),
+        tenant,
+        Some(channel),
+        json!({"Detail":id}),
+        StatusCode::INTERNAL_SERVER_ERROR,
+    )
+    .await;
+    failure
+        .header(
+            axum::http::HeaderName::from_static("serverfnerror"),
+            ENDPOINT,
+        )
+        .unwrap();
 }

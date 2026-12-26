@@ -111,7 +111,7 @@ catalog; this module is the host that fills it in `src/interaction_providers.rs`
   the storefront renderer, `PageBuilderRenderer`'s preview, static-artifact materialization and its
   scenario snapshots, and the scenario-matrix renderer/panel. Fly lowers the `action` at
   materialization time, so the authored document is never rewritten;
-- release-baseline captures (`RuntimeScenarioReleaseBaseline::capture`) stay marker-only: baseline
+- release-baseline captures (`capture_runtime_scenario_baseline`) stay marker-only: baseline
   and candidate are compared inside the same renderer.
 
 Provider id, operation and route template are mirrored from `rustok-forms` rather than imported

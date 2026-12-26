@@ -73,11 +73,11 @@ requireText(
   "pub native_actions: usize",
 );
 requireText(
-  "crates/modules/rustok-page-builder/src/domain/runtime_scenario_render.rs",
+  "crates/modules/rustok-page-builder/ports/src/scenario/render.rs",
   "pub materialized_forms: usize",
 );
 requireText(
-  "crates/modules/rustok-page-builder/src/domain/runtime_scenario_render.rs",
+  "crates/modules/rustok-page-builder/ports/src/scenario/render.rs",
   "pub unresolved_actions: usize",
 );
 requireText(

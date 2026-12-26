@@ -139,8 +139,8 @@ async fn native_dispatch_executes_schema_validation_preview_and_denials() {
         StatusCode::OK
     );
     rustok_test_host::set_module_enabled(&db, tenant.id, "blog", false)
-    .await
-    .unwrap();
+        .await
+        .unwrap();
     assert_ne!(
         execute(
             &host,

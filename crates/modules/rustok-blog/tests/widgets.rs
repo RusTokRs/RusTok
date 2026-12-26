@@ -468,8 +468,8 @@ async fn graphql_executes_the_owner_contract_and_fails_closed_on_context_or_modu
             .is_empty()
     );
     rustok_test_host::set_module_enabled(&db, tenant.id, "blog", false)
-    .await
-    .unwrap();
+        .await
+        .unwrap();
     let denied = schema.execute(request().data(auth)).await;
     assert!(!denied.errors.is_empty());
 }
@@ -580,8 +580,8 @@ async fn real_rest_router_serves_catalog_validation_preview_and_explicit_denials
     .text("text/plain")
     .unwrap();
     rustok_test_host::set_module_enabled(&db, tenant.id, "blog", false)
-    .await
-    .unwrap();
+        .await
+        .unwrap();
     http(
         router(db, bus, tenant, Some(auth)),
         "GET",

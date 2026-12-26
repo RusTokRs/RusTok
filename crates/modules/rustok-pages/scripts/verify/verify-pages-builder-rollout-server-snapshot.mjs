@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "..", "..");
 const failures = [];
 const files = {
-  rollout: "crates/modules/rustok-page-builder/src/rollout.rs",
+  rollout: "crates/modules/rustok-page-builder/ports/src/rollout.rs",
   owner: "crates/modules/rustok-pages/src/graphql/builder_rollout.rs",
   adapter: "crates/modules/rustok-pages/admin/src/builder_rollout_settings.rs",
   transport: "crates/modules/rustok-pages/admin/src/transport/builder_rollout_adapter.rs",

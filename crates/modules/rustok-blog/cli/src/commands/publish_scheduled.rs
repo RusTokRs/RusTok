@@ -105,12 +105,11 @@ pub(crate) async fn execute(
                     message: format!("failed to count due scheduled posts: {error}"),
                 })?,
             None => {
-                let tenants = service
-                    .scheduled_post_scopes()
-                    .await
-                    .map_err(|error| CliCoreError::CommandFailed {
+                let tenants = service.scheduled_post_scopes().await.map_err(|error| {
+                    CliCoreError::CommandFailed {
                         message: format!("failed to discover tenants with due posts: {error}"),
-                    })?;
+                    }
+                })?;
                 let mut total = 0u64;
                 for storage in tenants {
                     total += service
@@ -159,7 +158,13 @@ pub(crate) async fn execute(
         Some(tenant_id) => vec![tenant_id],
         None => service
             .scheduled_post_scopes()
-            .await.map(|scopes| scopes.into_iter().map(rustok_blog::StorageScope::for_adapter).collect())
+            .await
+            .map(|scopes| {
+                scopes
+                    .into_iter()
+                    .map(rustok_blog::StorageScope::for_adapter)
+                    .collect()
+            })
             .map_err(|error| CliCoreError::CommandFailed {
                 message: format!("failed to discover tenants with due posts: {error}"),
             })?,

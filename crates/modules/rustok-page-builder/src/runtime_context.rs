@@ -1,13 +1,14 @@
 use crate::interaction_providers::{
     evaluate_host_runtime_publish_gate, evaluate_host_runtime_publish_gate_with_policy,
 };
-use crate::{RuntimeContextScenario, RuntimePublishGateEvaluation, RuntimePublishGatePolicy};
+use crate::{RuntimePublishGateEvaluation, RuntimePublishGatePolicy};
 use fly::{
     FlyResult, GrapesJsCodec, InteractionCapabilityPolicy, RuntimeContextContract,
     RuntimeContextExample, RuntimeContextExamplePolicy, RuntimeContextJsonSchema,
     RuntimeContextPreflight, RuntimeContextPreflightPolicy, export_runtime_context_json_schema,
     extract_runtime_context_contract, generate_runtime_context_example, preflight_runtime_context,
 };
+use rustok_page_builder_ports::scenario::RuntimeContextScenario;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
