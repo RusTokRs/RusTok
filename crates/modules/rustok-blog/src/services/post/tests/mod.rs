@@ -1,6 +1,5 @@
 use super::*;
-#[path = "../../../../tests/support/schema.rs"]
-mod schema;
+use crate::test_schema as schema;
 use crate::dto::PublishedPostCursor;
 use std::sync::Arc;
 
