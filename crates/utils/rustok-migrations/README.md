@@ -422,6 +422,55 @@ Production updates still require owner admission, observed-schema/source/build
 binding, fences and durable operation receipts. SQL side effects remain owned
 by each migration. The installer's sparse bootstrap entrypoints remain separate.
 
+### Isolated restored-history execution
+
+The [restored journal migration phase ADR](../../../DECISIONS/2026-12-26-restored-journal-migration-phase.md)
+adds a **distinct** typed recovery boundary, not a relaxed ordinary prefix
+or CLI command. `plan_restored_migrations` takes the actual target
+MigrationInventory, original applied name/timestamp/contributor rows and
+explicit excluded owner set, retains absent excluded history, checks active
+contributor/prerequisite and transactional eligibility and derives the exact
+pending steps in canonical target order. An independent earlier migration
+may be pending without rewriting a historical applied row.
+
+`StepRunner::connect_restored_phase` rederives the exact list and uses its
+same non-reconnecting session, advisory lock and migration commit path.
+It checks the explicitly named isolated database, its non-superuser owner,
+PUBLIC CONNECT denial and original journal rows/timestamps plus exact
+committed new prefix. It never creates or edits a journal to satisfy a
+restore plan. Recovering from a failed phase requires a fresh connection
+and reconciliation of the same reviewed plan. A phase is not an admission
+receipt: owner-authenticated code/schema, archive and target trust, source
+data ownership, external effects, tenant/RBAC and serving authorization
+remain separate. [Platform Backup Roundtrip run 51969143925](https://github.com/RusTokRs/RusTok/actions/runs/51969143925)
+on `b037b4f8` passed the physical fixture using the actual target composer
+and isolated restored-phase runner: one excluded historical row was kept,
+two active pending steps committed, and the original captured timestamps
+remained exact. Failure/restart preserved a committed pending prefix and
+replay did not execute again; conflicting contributors, unmet prerequisite,
+wrong target/order, changed timestamp and ordinary-prefix execution were
+refused. No production partial serving is mounted.
+
+The target executable exposes the explicit offline command
+`rustok-migrate restore-phase --schema standard|iggy --isolated-target --acknowledge SHA request.json`.
+The request is prepared from a verified archive and private partial import
+receipt by the backup CLI. The adapter requires its exact digest
+acknowledgement and compares the SHA-256 of the actual linked inventory's
+canonical export bytes before connecting. It selects the explicit compiled
+schema instead of guessing from sparse history; full and phase `up`
+continue to use ordinary admission. The same restored-phase runner
+rechecks the target and executes only the verified pending boundary.
+This operation is restricted to an isolated operator-controlled database,
+not a production authorization or serving receipt.
+
+The Standard scope-binding marker is a separate installer admission fact
+currently represented in the journal, not a domain migration. A different
+scope marker or Iggy marker fails this path explicitly. Moving scope
+binding into separately admitted installation composition state, or
+another owner-proven non-destructive rebinding contract, is required before
+arbitrary differently scoped stock builds can serve restored data; no marker
+is deleted, forged or re-executed on a populated database.
+
 ### Verification evidence
 
 The seeded Modules phase test compares one uninterrupted run with a fresh

@@ -91,8 +91,27 @@ also requires named optional-owner exception, preserved data/history,
 separate partial outcome and refusal of unsafe serving. The isolated
 partial import CLI and fixture cover exact archive/target/exclusion
 acknowledgement, retained and empty custom-owner data, preserved journal
-and no serving authority; targeted evidence is pending. Owner-aware
-migration and partial serving remain unimplemented.
+and no serving authority. [Run 51966820802](https://github.com/RusTokRs/RusTok/actions/runs/51966820802)
+on `26bf1484` passed twelve exact unit invocations, both physical fixtures
+and formatting; partial imports preserved one and zero custom rows, both
+journals and staged objects, refused stale acknowledgement before database
+creation and denied unauthorized CONNECT. The [restored journal phase](../../DECISIONS/2026-12-26-restored-journal-migration-phase.md)
+adds a distinct typed isolated execution boundary. The physical backup
+fixture now tests canonical planning and execution on the excluded-owner
+journal with interleaved active steps, exact replay and unchanged captured
+timestamps. [Run 51969143925](https://github.com/RusTokRs/RusTok/actions/runs/51969143925)
+on `b037b4f8` passed twelve exact unit invocations, both physical fixtures
+and scoped formatting. One excluded journal row was retained, two active
+steps committed, the terminal journal had four rows, original timestamps
+and owner data survived, failure/restart resumed an exact boundary and replay
+was a no-op. Wrong owner/target/steps/timestamp and unmet prerequisite were
+refused; ordinary prefix rejection remains.
+[Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51969143925/artifacts/17919698733).
+The isolated CLI handoff adds exact request/acknowledgement and compiled
+inventory checks; targeted fixture and CLI compilation evidence are pending.
+Changed installation composition/layout markers are explicitly refused
+pending a separate rebinding contract. Authenticated owner-aware execution
+admission and partial serving are open.
 
 ## Main Documents
 

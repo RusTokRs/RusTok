@@ -553,13 +553,34 @@ structurally rather than through a broad text allowlist.
      target with two new bounded steps; preserved history, data and object
      references; rolled back a failed step and repeated a successful phase
      without writes. Interleaved non-prefix history was refused.
-     Non-prefix/retained optional-owner history still needs
-     an owner-approved execution contract. Deliver [explicit partial restore](../../DECISIONS/2026-12-26-explicit-partial-backup-restore.md)
+     The [restored journal phase ADR](../../DECISIONS/2026-12-26-restored-journal-migration-phase.md)
+     extends the canonical runner with a separate isolated typed recovery
+     boundary for non-prefix and explicitly excluded owner history.
+     [Run 51969143925](https://github.com/RusTokRs/RusTok/actions/runs/51969143925)
+     on `b037b4f8` passed twelve exact unit invocations, both physical
+     fixtures and scoped formatting. The restored phase retained one
+     excluded journal row and applied two active steps; failure/restart,
+     exact replay, preserved original timestamps, wrong-owner/target/order
+     rejection and unmet prerequisite refusal were observed. Authenticated
+     execution admission, source-code/schema evidence and serving remain separate. Deliver [explicit partial restore](../../DECISIONS/2026-12-26-explicit-partial-backup-restore.md)
      with a named operator-authorized missing optional owner set. The
      standalone CLI implements preview and digest-acknowledged isolated
      database import, preserving all rows, journal history and staged
-     objects; targeted retained/empty custom-owner fixture CI is pending.
-     This does not admit serving or sparse migration execution. Verify empty
+     objects. [Run 51966820802](https://github.com/RusTokRs/RusTok/actions/runs/51966820802)
+     on `26bf1484` passed twelve exact unit invocations, both physical
+     fixtures and scoped formatting. Two separately imported partial
+     targets excluded Business Plus while retaining one custom-owner row
+     and zero rows respectively, both journals and staged objects. Stale
+     archive/target acknowledgement prevented database creation, and
+     unauthorized CONNECT was denied.
+     The standalone partial import does not admit serving. The read-only
+     request handoff binds the exact imported archive/receipt to the target
+     exported migration inventory, and the explicitly acknowledged target
+     CLI re-exports the linked inventory before isolated execution. Scoped
+     handoff/CLI build evidence is pending. Standard scope-specific journal
+     binding and Iggy layout markers cannot be treated as ordinary module
+     steps or rewritten; cross-scope restore needs a separate owner-approved
+     rebinding and active-schema validation contract. Verify empty
      and retained-data cases, preserve owner rows/objects/history and expose
      partial outcome; Core, active dependency, integrity and security failures
      still block serving.

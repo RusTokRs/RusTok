@@ -24,11 +24,12 @@ pub fn restore_database(reader: impl Read, private_parent: &Path) -> Result<Data
     import_staged(staged, manifest, None).map(|(database, _)| database)
 }
 
-#[derive(serde::Serialize)]
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PartialDatabaseRestore {
     pub database: String,
     pub staging: PathBuf,
-    pub outcome: &'static str,
+    pub outcome: String,
     pub acknowledgement_sha256: String,
     pub excluded_modules: Vec<String>,
     pub archive_migration_journal_sha256: String,
@@ -149,7 +150,7 @@ fn import_staged(
         let receipt = PartialDatabaseRestore {
             database: database.clone(),
             staging: staged.path().to_owned(),
-            outcome: "isolated_partial_database_import",
+            outcome: "isolated_partial_database_import".to_owned(),
             acknowledgement_sha256: preview.acknowledgement_sha256.clone(),
             excluded_modules: preview
                 .plan

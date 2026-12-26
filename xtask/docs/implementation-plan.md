@@ -1172,6 +1172,39 @@ and public API use, not a separately deployed broker, external ingress,
 mTLS or production release-host qualification. Total: 32 named executable
 runtime contracts.
 
+### Separate broker delivery acceptance
+
+The opt-in `--generated-selected-fba-broker-api-tests-only --postgres`
+profile moves the selected remote owner's sealed publication facts through
+the real broker-only Outbox relay and a separately running Iggy process to
+the actual registered Index/Search module listeners. Admit the route and
+persistent consumer group before owner writes. Keep the owner DB (including
+source and handler/cursor completion receipts) separate from the host
+projection DB. The broker producer checkpoint is not module completion:
+stop the actual TLS owner before consumption, require the persistent cursor
+and both obligations to remain outstanding without projecting any row or
+allowing source retention, then reopen the group after owner recovery.
+Exercise a later edit and withdrawal, preserve the tombstone and reject
+stale GraphQL/mounted browse and ranked search. After the three durable
+completions permit source retention, redeliver the genuine sealed original
+envelope through the broker; the cursor advances without resurrecting the
+record or duplicating completion evidence. This is isolated external-process
+broker acceptance, not production deployment or broker TLS/PKI qualification.
+Use explicit disposable PostgreSQL, Iggy socket/credentials and OpenSSL.
+`--compile-only` checks the exact harness and graph with no services and
+must never report a runtime pass. A dedicated path-scoped PR workflow runs this profile with the same
+pinned Iggy and PostgreSQL images as existing RusToK evidence workflows,
+without changing kernel or sandbox privileges. Existing workflows remain
+unchanged.
+**Restricted local runner, 2026-12-26.** The pinned Iggy 0.10.0 release
+binary was extracted and digest-verified from the existing CI image.
+Its local startup returned exit 101 because io_uring is prohibited
+(`Operation not permitted`). Neither sandbox privileges nor the broker
+implementation were changed. The selected manifest/preview assertion
+passed 1/1; the actual broker case remains pending on the dedicated
+isolated PR runner. Do not count it as a runtime contract until the named case
+passes with the real broker. Record actual execution evidence separately.
+
 ## Module authoring sequence
 
 1. In parallel with isolation, close applicable [registration and consumer

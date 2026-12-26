@@ -569,6 +569,20 @@ channels fail closed until explicitly recomposed. The case checks stale
 projection/withdrawal, redelivery and both public transports, not a separate
 broker, ingress, or production PKI deployment.
 
+Use `cargo xtask module verify-scaffold --generated-selected-fba-broker-api-tests-only --postgres`
+for the separate Iggy broker route. Supply a disposable PostgreSQL URL,
+a separately running loopback Iggy socket through
+`RUSTOK_SCAFFOLD_TEST_IGGY_ADDRESS`, and explicit fixture username/password
+through `RUSTOK_SCAFFOLD_TEST_IGGY_USERNAME` and
+`RUSTOK_SCAFFOLD_TEST_IGGY_PASSWORD`. The actual generated TLS owner,
+broker-only relay, registered persistent group and real Index/Search check
+independent broker acceptance, handler/cursor obligations, retention holds,
+redelivery after owner recovery and replay after source retention. A
+restricted computer may use `--compile-only` to compile the named harness
+without services; that result is not runtime evidence. The dedicated Generated FBA broker evidence workflow executes only this
+profile on a pinned Iggy release and disposable PostgreSQL, not the general
+platform suite.
+
 Use `cargo xtask module verify-scaffold --generated-selected-next-storefront-api-tests-only --postgres`
 for the actual generated Next Storefront TypeScript route/model and transport,
 existing Apollo executor and Web-binding helpers, on the selected remote

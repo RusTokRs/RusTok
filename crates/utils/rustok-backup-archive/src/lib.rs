@@ -8,6 +8,7 @@ mod pack;
 mod partial;
 mod restore_db;
 mod restore_storage;
+mod restored_request;
 
 pub use capture::capture_quiesced;
 pub use composition::{
@@ -30,6 +31,7 @@ pub use restore_db::{
     DatabaseRestore, PartialDatabaseRestore, restore_database, restore_database_partial,
 };
 pub use restore_storage::restore_local_storage;
+pub use restored_request::prepare_partial_migration_request;
 
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};

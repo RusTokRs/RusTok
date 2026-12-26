@@ -1,10 +1,13 @@
 //! Disposable CI proof of archive -> isolated restore -> canonical bounded
 //! migration execution. Synthetic owner schemas, real PostgreSQL and runner.
 
-use rustok_core::MigrationSource;
+use rustok_core::{MigrationDependencyDescriptor, MigrationSource};
 use rustok_migrations::{
-    MigrationInventory, ModuleMigrationSource,
-    execution::{ExecutionError, ExecutionPhase, StepRunner},
+    MigrationInventory, MigrationOwner, ModuleMigrationSource,
+    execution::{
+        CapturedMigration, ExecutionError, ExecutionPhase, RestoredExecutionPhase,
+        RestoredPhasePreview, StepRunner, plan_restored_migrations,
+    },
 };
 use sea_orm_migration::prelude::*;
 use serde_json::{Value, json};
@@ -91,7 +94,48 @@ impl MigrationSource for FixtureOwner {
     }
 }
 
+struct BaseWithNewPrerequisite;
+
+impl MigrationSource for BaseWithNewPrerequisite {
+    fn migrations(&self) -> Vec<Box<dyn MigrationTrait>> {
+        FixtureOwner {
+            names: vec![BASE, BACKFILL],
+            fail: false,
+        }
+        .migrations()
+    }
+
+    fn migration_dependencies(&self) -> Vec<MigrationDependencyDescriptor> {
+        vec![MigrationDependencyDescriptor::new(BASE, vec![EARLY_EXTRA])]
+    }
+}
+
+fn inventory_with_new_prerequisite() -> MigrationInventory {
+    let base = BaseWithNewPrerequisite;
+    let extra = FixtureOwner {
+        names: vec![EARLY_EXTRA],
+        fail: false,
+    };
+    MigrationInventory::compose(
+        vec![],
+        &[
+            ModuleMigrationSource::from_source("fixture_base", &base),
+            ModuleMigrationSource::from_source("fixture_extra", &extra),
+        ],
+    )
+    .unwrap()
+}
+
 fn inventory(newer: bool, fail: bool, interleaved: bool) -> MigrationInventory {
+    target_inventory(newer, fail, interleaved, false)
+}
+
+fn target_inventory(
+    newer: bool,
+    fail: bool,
+    interleaved: bool,
+    exclude_business: bool,
+) -> MigrationInventory {
     let base = FixtureOwner {
         names: if newer {
             vec![BASE, BACKFILL]
@@ -108,10 +152,13 @@ fn inventory(newer: bool, fail: bool, interleaved: bool) -> MigrationInventory {
         names: vec![if interleaved { EARLY_EXTRA } else { EXTRA }],
         fail: false,
     };
-    let mut modules = vec![
-        ModuleMigrationSource::from_source("fixture_base", &base),
-        ModuleMigrationSource::from_source("business_plus", &business),
-    ];
+    let mut modules = vec![ModuleMigrationSource::from_source("fixture_base", &base)];
+    if !exclude_business {
+        modules.push(ModuleMigrationSource::from_source(
+            "business_plus",
+            &business,
+        ));
+    }
     if newer {
         modules.push(ModuleMigrationSource::from_source("fixture_extra", &extra));
     }
@@ -189,11 +236,18 @@ struct FixtureSourceFile {
 // local source fingerprints and registry labels are fixture observations,
 // not trusted runtime or production executable attestation.
 fn stage_identity(dir: &Path, newer: bool, interleaved: bool) -> PathBuf {
+    stage_identity_for(dir, newer, interleaved, false)
+}
+
+fn stage_identity_for(dir: &Path, newer: bool, interleaved: bool, omit_business: bool) -> PathBuf {
     fs::create_dir_all(dir).unwrap();
     let mut modules = vec![
         json!({"moduleSlug":"business_plus","version":"0.1.0","kind":"optional"}),
         json!({"moduleSlug":"fixture_base","version":if newer {"0.2.0"} else {"0.1.0"},"kind":"core"}),
     ];
+    if omit_business {
+        modules.retain(|row| row["moduleSlug"] != "business_plus");
+    }
     if newer {
         modules.push(json!({"moduleSlug":"fixture_extra","version":"0.1.0","kind":"optional"}));
     }
@@ -203,8 +257,8 @@ fn stage_identity(dir: &Path, newer: bool, interleaved: bool) -> PathBuf {
         serde_json::to_vec(&pages).unwrap(),
     )
     .unwrap();
-    let executable = inventory(newer, false, interleaved);
-    let plan = serde_json::to_vec(&executable).unwrap();
+    let executable = target_inventory(newer, false, interleaved, omit_business);
+    let plan = format!("{}\n", serde_json::to_string_pretty(&executable).unwrap()).into_bytes();
     let plan_path = dir.join("migration-plan.json");
     fs::write(&plan_path, &plan).unwrap();
     let plan: Value = serde_json::from_slice(&plan).unwrap();
@@ -895,6 +949,342 @@ async fn older_archive_forward_migrates_on_newer_composition() {
     );
     assert_eq!(empty["serving_authorized"], false);
 
+    // Use the exact recorded journal + contributing-owner evidence from the
+    // captured archive against the actual newer compiled fixture inventory.
+    // The ordinary prefix-only path must still refuse the excluded history.
+    let archived_owners = captured
+        .identity_evidence
+        .as_ref()
+        .unwrap()
+        .applied_migrations
+        .as_ref()
+        .unwrap();
+    let captured_history = captured
+        .migration_journal
+        .entries
+        .iter()
+        .map(|row| {
+            let evidence = archived_owners
+                .entries
+                .iter()
+                .find(|entry| entry.migration == row.version)
+                .unwrap();
+            let owner = match &evidence.owner {
+                rustok_backup_archive::MigrationOwner::Platform => MigrationOwner::Platform,
+                rustok_backup_archive::MigrationOwner::Module { slug } => {
+                    MigrationOwner::Module { slug: slug.clone() }
+                }
+            };
+            CapturedMigration {
+                version: row.version.clone(),
+                applied_at: row.applied_at,
+                owner,
+            }
+        })
+        .collect::<Vec<_>>();
+    let exclusions = vec!["business_plus".to_owned()];
+    let partial_url = url(TARGET, "forward_restore", partial_db);
+    assert!(matches!(
+        StepRunner::connect(
+            &partial_url,
+            target_inventory(true, false, true, true).into_migrations()
+        )
+        .await,
+        Err(ExecutionError::InvalidJournal)
+    ));
+    let plan = plan_restored_migrations(
+        &target_inventory(true, false, true, true),
+        &captured_history,
+        &exclusions,
+    )
+    .unwrap();
+    assert_eq!(plan.selected_applied, [BASE]);
+    assert_eq!(plan.retained_excluded.len(), 1);
+    assert_eq!(plan.retained_excluded[0].version, BUSINESS);
+    assert_eq!(plan.pending, [EARLY_EXTRA, BACKFILL]);
+    assert!(
+        plan_restored_migrations(
+            &target_inventory(true, false, true, true),
+            &captured_history,
+            &[]
+        )
+        .is_err()
+    );
+    assert!(
+        plan_restored_migrations(
+            &target_inventory(true, false, true, false),
+            &captured_history,
+            &exclusions
+        )
+        .is_err()
+    );
+    let mut bad_history = captured_history.clone();
+    bad_history[0].owner = MigrationOwner::Platform;
+    assert!(
+        plan_restored_migrations(
+            &target_inventory(true, false, true, true),
+            &bad_history,
+            &exclusions
+        )
+        .is_err()
+    );
+
+    assert!(
+        plan_restored_migrations(
+            &inventory_with_new_prerequisite(),
+            &captured_history,
+            &exclusions
+        )
+        .is_err()
+    );
+    let phase = RestoredExecutionPhase {
+        isolated_database: partial_db.to_owned(),
+        captured: captured_history.clone(),
+        excluded_modules: exclusions.clone(),
+        steps: plan.pending.clone(),
+    };
+    let mut wrong_target = phase.clone();
+    wrong_target.isolated_database = empty_db.to_owned();
+    assert!(
+        StepRunner::connect_restored_phase(
+            &partial_url,
+            target_inventory(true, false, true, true),
+            wrong_target
+        )
+        .await
+        .is_err()
+    );
+    let mut wrong_steps = phase.clone();
+    wrong_steps.steps.reverse();
+    assert!(
+        StepRunner::connect_restored_phase(
+            &partial_url,
+            target_inventory(true, false, true, true),
+            wrong_steps
+        )
+        .await
+        .is_err()
+    );
+    let mut wrong_timestamp = phase.clone();
+    wrong_timestamp.captured[0].applied_at += 1;
+    assert!(
+        StepRunner::connect_restored_phase(
+            &partial_url,
+            target_inventory(true, false, true, true),
+            wrong_timestamp
+        )
+        .await
+        .is_err()
+    );
+    assert_eq!(
+        sql(
+            TARGET,
+            "forward_restore",
+            partial_db,
+            "SELECT count(*) FROM public.seaql_migrations"
+        ),
+        "2"
+    );
+
+    // The actual utility CLI produces a request tied to the private import
+    // receipt and canonical export of the partial target. The same target
+    // CLI adapter checks acknowledgment and re-exports its linked inventory.
+    let partial_evidence = root.path().join("partial-target-evidence");
+    let partial_plan = stage_identity_for(&partial_evidence, true, true, true);
+    let handoff = success(
+        invoke(
+            TARGET,
+            "forward_restore",
+            "postgres",
+            &[
+                "prepare-partial-migrations",
+                path(&archive),
+                path(&staged),
+                path(&partial_target),
+                path(&partial_plan),
+                path(&partial_evidence),
+            ],
+        ),
+        "prepare exact partial migration handoff",
+    );
+    let handoff = RestoredPhasePreview::read(handoff.as_bytes()).unwrap();
+    assert_eq!(handoff.request.phase, phase);
+    handoff
+        .validate_acknowledgement(&handoff.acknowledgement_sha256)
+        .unwrap();
+    assert!(
+        StepRunner::connect_acknowledged_restored_phase(
+            &partial_url,
+            target_inventory(true, false, true, true),
+            handoff.clone(),
+            &"0".repeat(64)
+        )
+        .await
+        .is_err()
+    );
+    assert!(
+        StepRunner::connect_acknowledged_restored_phase(
+            &partial_url,
+            target_inventory(true, false, false, true),
+            handoff.clone(),
+            &handoff.acknowledgement_sha256
+        )
+        .await
+        .is_err()
+    );
+    let mut tampered = handoff.clone();
+    tampered.request.phase.steps.reverse();
+    assert!(
+        tampered
+            .validate_acknowledgement(&handoff.acknowledgement_sha256)
+            .is_err()
+    );
+    let changed_plan = partial_evidence.join("changed-scope.json");
+    let mut changed: Value = serde_json::from_slice(&fs::read(&partial_plan).unwrap()).unwrap();
+    let binding = format!("m20250101_000000_bind_standard_scope_{}", "a".repeat(64));
+    changed["migrations"]
+        .as_array_mut()
+        .unwrap()
+        .insert(0, json!(binding));
+    changed["entries"].as_array_mut().unwrap().insert(0,json!({"migration":binding,"owner":{"kind":"platform"},"after":[],"safety":null,"use_transaction":true}));
+    fs::write(&changed_plan, serde_json::to_vec(&changed).unwrap()).unwrap();
+    let denied = invoke(
+        TARGET,
+        "forward_restore",
+        "postgres",
+        &[
+            "prepare-partial-migrations",
+            path(&archive),
+            path(&staged),
+            path(&partial_target),
+            path(&changed_plan),
+            path(&partial_evidence),
+        ],
+    );
+    assert!(!denied.status.success());
+    assert!(String::from_utf8_lossy(&denied.stderr).contains("explicit rebinding is required"));
+
+    // The first newly interleaved step commits; a deliberately failing second
+    // step cannot alter the captured history or run additional work. A fresh
+    // session resumes exactly the committed pending prefix.
+    let mut failed_sparse = StepRunner::connect_acknowledged_restored_phase(
+        &partial_url,
+        target_inventory(true, true, true, true),
+        handoff.clone(),
+        &handoff.acknowledgement_sha256,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        failed_sparse.apply_next().await.unwrap().as_deref(),
+        Some(EARLY_EXTRA)
+    );
+    assert!(matches!(
+        failed_sparse.apply_next().await,
+        Err(ExecutionError::Migration { .. })
+    ));
+    assert!(matches!(
+        failed_sparse.apply_next().await,
+        Err(ExecutionError::Interrupted)
+    ));
+    failed_sparse.close().await.unwrap();
+    assert_eq!(
+        sql(
+            TARGET,
+            "forward_restore",
+            partial_db,
+            "SELECT count(*) FROM public.seaql_migrations"
+        ),
+        "3"
+    );
+    assert_eq!(
+        sql(
+            TARGET,
+            "forward_restore",
+            partial_db,
+            "SELECT count(*) FROM information_schema.columns WHERE table_name='recovery_records' AND column_name='normalized_label'"
+        ),
+        "0"
+    );
+    let mut runner = StepRunner::connect_acknowledged_restored_phase(
+        &partial_url,
+        target_inventory(true, false, true, true),
+        handoff.clone(),
+        &handoff.acknowledgement_sha256,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        runner.pending_migrations().unwrap().collect::<Vec<_>>(),
+        [BACKFILL]
+    );
+    assert_eq!(
+        runner.apply_next().await.unwrap().as_deref(),
+        Some(BACKFILL)
+    );
+    assert!(runner.apply_next().await.unwrap().is_none());
+    runner.close().await.unwrap();
+    let mut replay = StepRunner::connect_acknowledged_restored_phase(
+        &partial_url,
+        target_inventory(true, false, true, true),
+        handoff.clone(),
+        &handoff.acknowledgement_sha256,
+    )
+    .await
+    .unwrap();
+    assert!(replay.apply_next().await.unwrap().is_none());
+    replay.close().await.unwrap();
+    let actual: rustok_backup_archive::MigrationJournal = serde_json::from_str(&success(
+        invoke(
+            TARGET,
+            "forward_restore",
+            partial_db,
+            &["observe-migration-journal"],
+        ),
+        "observe restored sparse phase",
+    ))
+    .unwrap();
+    assert_eq!(actual.entries.len(), 4);
+    for row in &captured.migration_journal.entries {
+        assert!(actual.entries.contains(row));
+    }
+    assert_eq!(
+        sql(
+            TARGET,
+            "forward_restore",
+            partial_db,
+            "SELECT note FROM business_notes"
+        ),
+        "retain custom owner"
+    );
+    assert_eq!(
+        sql(
+            TARGET,
+            "forward_restore",
+            partial_db,
+            "SELECT normalized_label FROM recovery_records"
+        ),
+        "historical"
+    );
+    assert_eq!(
+        sql(
+            TARGET,
+            "forward_restore",
+            partial_db,
+            "SELECT count(*) FROM extra_preferences"
+        ),
+        "1"
+    );
+    assert_eq!(
+        sql(
+            TARGET,
+            "forward_restore",
+            empty_db,
+            "SELECT count(*) FROM public.seaql_migrations"
+        ),
+        "2"
+    );
+
     println!(
         "backup-forward: {}",
         json!({
@@ -906,7 +1296,10 @@ async fn older_archive_forward_migrates_on_newer_composition() {
             "object_hash_preserved":true,"preview_did_not_authorize_execution":true,
         "partial_isolated_restores":2,"partial_retained_custom_rows":1,"partial_empty_custom_rows":0,
         "partial_journal_preserved":true,"partial_stale_acknowledgement_refused_before_db_creation":true,
-        "partial_receipt_and_objects_preserved":true,"partial_serving_not_authorized":true,"partial_public_connect_refused":true
+        "partial_receipt_and_objects_preserved":true,"partial_serving_not_authorized":true,"partial_public_connect_refused":true,
+        "restored_phase_active_steps":2,"restored_phase_retained_excluded_history":1,"restored_phase_terminal_journal":4,
+        "restored_phase_ordinary_runner_refused":true,"restored_phase_wrong_owner_target_steps_timestamp_refused":true,
+        "restored_phase_replay_noop":true,"restored_phase_original_data_and_timestamps_preserved":true,"restored_phase_failure_resume_exact":true,"restored_phase_unmet_prerequisite_refused":true,"restored_request_bound_to_import_and_compiled_inventory":true,"restored_request_changed_ack_or_inventory_refused":true,"changed_installation_scope_refused":true
         })
     );
 }

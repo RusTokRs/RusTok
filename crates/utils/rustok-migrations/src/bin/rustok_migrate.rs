@@ -10,20 +10,27 @@ use std::{
 
 use rustok_migrations::{
     InstallationSchema,
-    execution::{ExecutionPhase, StepRunner},
+    execution::{ExecutionPhase, RestoredPhasePreview, StepRunner},
     installation_inventory, pending_installation_migrations,
     verification::APPLIED_STEP_PREFIX,
 };
 use sea_orm_migration::sea_orm::Database;
 
 const PHASE_LIMIT: u64 = 1024 * 1024;
-const USAGE: &str = "usage: rustok-migrate <up [--phase <json-file> | --schema iggy]|status>";
+const USAGE: &str = "usage: rustok-migrate <up [--phase <json-file> | --schema iggy]|status|restore-phase --schema standard|iggy --isolated-target --acknowledge <sha256> <request.json>>";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Command {
-    Up { phase: Option<PathBuf> },
+    Up {
+        phase: Option<PathBuf>,
+    },
     InitializeIggy,
     Status,
+    RestorePhase {
+        schema: InstallationSchema,
+        acknowledgement: String,
+        path: PathBuf,
+    },
 }
 
 fn invalid_input(message: impl Into<String>) -> Box<dyn Error + Send + Sync> {
@@ -43,10 +50,36 @@ fn parse_command(arguments: &[String]) -> Result<Command, Box<dyn Error + Send +
         [command, flag, value] if command == "up" && flag == "--schema" && value == "iggy" => {
             Ok(Command::InitializeIggy)
         }
+        [
+            command,
+            schema_flag,
+            schema,
+            isolated,
+            ack_flag,
+            acknowledgement,
+            path,
+        ] if command == "restore-phase"
+            && schema_flag == "--schema"
+            && isolated == "--isolated-target"
+            && ack_flag == "--acknowledge"
+            && !acknowledgement.trim().is_empty()
+            && !path.trim().is_empty() =>
+        {
+            let schema = match schema.as_str() {
+                "standard" => InstallationSchema::Standard,
+                "iggy" => InstallationSchema::Iggy,
+                _ => return Err(invalid_input("unknown restored target schema")),
+            };
+            Ok(Command::RestorePhase {
+                schema,
+                acknowledgement: acknowledgement.clone(),
+                path: path.into(),
+            })
+        }
         [command] if command == "status" => Ok(Command::Status),
         [] => Err(invalid_input(format!("missing command; {USAGE}"))),
         [command] => Err(invalid_input(format!(
-            "unsupported command {command:?}; only up and status are allowed",
+            "unsupported command {command:?}; only up, status and restore-phase are allowed",
         ))),
         _ => Err(invalid_input(format!("invalid arguments; {USAGE}"))),
     }
@@ -69,6 +102,29 @@ async fn run() -> Result<(), Box<dyn Error + Send + Sync>> {
     if database_url.trim().is_empty() {
         return Err(invalid_input("DATABASE_URL must not be empty"));
     }
+    // The explicitly selected target's executable inventory is compared to
+    // the acknowledged export before connecting to the restored database.
+    if let Command::RestorePhase {
+        schema,
+        acknowledgement,
+        path,
+    } = &command
+    {
+        let preview = RestoredPhasePreview::read(File::open(path)?)?;
+        let inventory = schema.inventory()?;
+        let runner = StepRunner::connect_acknowledged_restored_phase(
+            &database_url,
+            inventory,
+            preview,
+            acknowledgement,
+        )
+        .await?;
+        return drive_runner(
+            runner,
+            "isolated restored migration phase complete; serving not authorized",
+        )
+        .await;
+    }
     let database = Database::connect(&database_url).await?;
     if command == Command::Status {
         let pending = pending_installation_migrations(&database).await?;
@@ -88,7 +144,9 @@ async fn run() -> Result<(), Box<dyn Error + Send + Sync>> {
     match command {
         Command::Up { phase } => run_up(&database_url, phase, inventory).await,
         Command::InitializeIggy => run_up(&database_url, None, inventory).await,
-        Command::Status => unreachable!("status returned before selecting a write plan"),
+        Command::Status | Command::RestorePhase { .. } => {
+            unreachable!("command returned before selecting the ordinary write plan")
+        }
     }
 }
 
@@ -98,7 +156,7 @@ async fn run_up(
     inventory: rustok_migrations::MigrationInventory,
 ) -> Result<(), Box<dyn Error + Send + Sync>> {
     let bounded = phase.is_some();
-    let mut runner = match phase {
+    let runner = match phase {
         Some(path) => {
             StepRunner::connect_phase(
                 database_url,
@@ -109,6 +167,21 @@ async fn run_up(
         }
         None => StepRunner::connect(database_url, inventory.into_migrations()).await?,
     };
+    drive_runner(
+        runner,
+        if bounded {
+            "requested migration phase is complete"
+        } else {
+            "all migrations are applied"
+        },
+    )
+    .await
+}
+
+async fn drive_runner(
+    mut runner: StepRunner,
+    completion: &str,
+) -> Result<(), Box<dyn Error + Send + Sync>> {
     let result = async {
         while let Some(name) = runner.apply_next().await? {
             println!("{APPLIED_STEP_PREFIX}{name}");
@@ -124,11 +197,7 @@ async fn run_up(
         (Err(error), _) | (_, Err(error)) => return Err(error.into()),
         (Ok(()), Ok(())) => {}
     }
-    if bounded {
-        println!("requested migration phase is complete");
-    } else {
-        println!("all migrations are applied");
-    }
+    println!("{completion}");
     Ok(())
 }
 
@@ -198,6 +267,48 @@ mod tests {
         ] {
             assert!(parse_command(&args(&values)).is_err());
         }
+    }
+
+    #[test]
+    fn restore_phase_requires_explicit_schema_isolation_and_acknowledgement() {
+        let parse =
+            |args: &[&str]| parse_command(&args.iter().map(|s| (*s).into()).collect::<Vec<_>>());
+        assert!(matches!(
+            parse(&[
+                "restore-phase",
+                "--schema",
+                "standard",
+                "--isolated-target",
+                "--acknowledge",
+                "sha",
+                "request.json"
+            ]),
+            Ok(Command::RestorePhase { .. })
+        ));
+        assert!(
+            parse(&[
+                "restore-phase",
+                "--schema",
+                "standard",
+                "--acknowledge",
+                "sha",
+                "request.json"
+            ])
+            .is_err()
+        );
+        assert!(
+            parse(&[
+                "restore-phase",
+                "--schema",
+                "unknown",
+                "--isolated-target",
+                "--acknowledge",
+                "sha",
+                "request.json"
+            ])
+            .is_err()
+        );
+        assert!(parse(&["restore-phase", "request.json"]).is_err());
     }
 
     #[test]
