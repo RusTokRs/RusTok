@@ -26,7 +26,7 @@ thiserror.workspace = true
 tempfile.workspace = true
 tokio.workspace = true
 tonic = { workspace = true, features = ["tls-ring"] }
-rustok-modules.workspace = true
+rustok-modules = { workspace = true, features = ["oci-distribution"] }
 rustok-runtime.workspace = true
 rustok-verification-transport = { path = "../rustok-verification-transport" }
 rustok-worker-transport.workspace = true

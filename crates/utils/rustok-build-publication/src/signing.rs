@@ -7,6 +7,7 @@ use std::{
 use rustok_modules::{COSIGN_OCI_TAGGED_EVIDENCE_FLAG, OciArtifactReference};
 use thiserror::Error;
 use tokio::{
+    io::AsyncReadExt,
     sync::Mutex,
     time::{Instant, timeout_at},
 };
@@ -180,6 +181,76 @@ impl CosignArtifactSigner {
             Ok(())
         })
         .await
+    }
+
+    /// Sign the canonical native-server subject using the deployed KMS key.
+    /// The bundle itself is returned for immutable OCI referrer publication;
+    /// no mutable Cosign signature tag is involved in this path.
+    pub async fn sign_native_server_bundle_until(
+        &self,
+        artifact: &OciArtifactReference,
+        credentials: &RegistryCredentialLease,
+        deadline: Instant,
+    ) -> Result<Vec<u8>, CosignSigningError> {
+        let payload = rustok_modules::native_server_signature_payload(artifact)
+            .map_err(|_| CosignSigningError::Rejected)?;
+        ensure_signing_authority(credentials, deadline)?;
+        let (files, payload_path) = timeout_at(
+            deadline,
+            tokio::task::spawn_blocking(move || {
+                let files = CosignWorkDirectory::create().map_err(|_| {
+                    CosignSigningError::Unavailable("could not stage native signature".into())
+                })?;
+                let payload_path = files.write_file("subject", &payload).map_err(|_| {
+                    CosignSigningError::Unavailable("could not stage native subject".into())
+                })?;
+                Ok::<_, CosignSigningError>((files, payload_path))
+            }),
+        )
+        .await
+        .map_err(|_| CosignSigningError::TimedOut)?
+        .map_err(|_| CosignSigningError::Unavailable("native staging task failed".into()))??;
+        let bundle_path = files.path().join("signature.json");
+        self.run_command(artifact, credentials, deadline, |command, _| {
+            command
+                .args([
+                    "sign-blob",
+                    "--yes",
+                    "--oidc-disable-ambient-providers=true",
+                    "--key",
+                    &self.key_reference,
+                ])
+                .arg("--bundle")
+                .arg(&bundle_path)
+                .arg("--")
+                .arg(&payload_path);
+            Ok(())
+        })
+        .await?;
+        let limit = rustok_modules::MAX_NATIVE_SERVER_SIGNATURE_BUNDLE_BYTES;
+        let bytes = timeout_at(deadline, async {
+            let metadata = tokio::fs::symlink_metadata(&bundle_path)
+                .await
+                .map_err(|_| CosignSigningError::Rejected)?;
+            if !metadata.is_file() || metadata.file_type().is_symlink() || metadata.len() > limit {
+                return Err(CosignSigningError::Rejected);
+            }
+            let mut bytes = Vec::new();
+            tokio::fs::File::open(&bundle_path)
+                .await
+                .map_err(|_| CosignSigningError::Rejected)?
+                .take(limit + 1)
+                .read_to_end(&mut bytes)
+                .await
+                .map_err(|_| CosignSigningError::Rejected)?;
+            Ok(bytes)
+        })
+        .await
+        .map_err(|_| CosignSigningError::TimedOut)??;
+        rustok_modules::validate_native_server_signature_bundle(artifact, &bytes)
+            .map_err(|_| CosignSigningError::Rejected)?;
+        ensure_signing_authority(credentials, deadline)?;
+        Ok(bytes)
     }
 
     /// Creates one signed in-toto attestation for the exact artifact subject.

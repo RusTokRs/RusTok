@@ -15,7 +15,7 @@ pub async fn observe_postgres_migration_journal(
     }
     let rows = connection.query_all_raw(Statement::from_sql_and_values(
         DbBackend::Postgres,
-        "SELECT version, applied_at FROM public.seaql_migrations ORDER BY version COLLATE \"C\" LIMIT $1",
+        "SELECT CASE WHEN octet_length(version) <= 1024 THEN version ELSE NULL END AS version, applied_at FROM public.seaql_migrations ORDER BY version COLLATE \"C\" LIMIT $1",
         [((MAX_JOURNAL_ROWS as i64) + 1).into()],
     )).await?;
     if rows.is_empty() || rows.len() > MAX_JOURNAL_ROWS {
@@ -26,6 +26,206 @@ pub async fn observe_postgres_migration_journal(
     rows.into_iter()
         .map(|row| Ok((row.try_get("", "version")?, row.try_get("", "applied_at")?)))
         .collect()
+}
+
+/// Portable recovery observation of one physical PostgreSQL database
+/// incarnation. The name is separately bound by the phase. This is not a
+/// network endpoint, credential or proof of current operator authorization.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RestoredDatabaseIdentity {
+    pub system_identifier: String,
+    pub database_oid: u32,
+}
+
+impl RestoredDatabaseIdentity {
+    pub fn validate(&self) -> Result<(), sea_orm::DbErr> {
+        if self.database_oid == 0
+            || self
+                .system_identifier
+                .parse::<u64>()
+                .ok()
+                .filter(|id| *id != 0)
+                .map(|id| id.to_string())
+                .as_deref()
+                != Some(self.system_identifier.as_str())
+        {
+            return Err(sea_orm::DbErr::Migration(
+                "invalid restored PostgreSQL identity".into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+pub fn valid_isolated_database(database: &str) -> bool {
+    database.len() <= 63
+        && database
+            .strip_prefix("rustok_restore_")
+            .is_some_and(|suffix| !suffix.is_empty())
+        && database
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_')
+}
+
+/// The common catalog observation used by the libpq importer and the exact
+/// locked SeaORM migration session. The latter validates the same identity
+/// and isolation facts before and after each step.
+pub const RESTORED_DATABASE_OBSERVATION_SQL: &str = r#"
+SELECT d.datname::text AS database,
+       c.system_identifier::text AS system_identifier,
+       d.oid::bigint AS database_oid,
+       (SELECT NOT rolsuper FROM pg_catalog.pg_roles WHERE rolname=session_user) AS non_superuser,
+       d.datdba = (SELECT oid FROM pg_catalog.pg_roles WHERE rolname=session_user) AS owned,
+       NOT EXISTS (
+           SELECT 1 FROM pg_catalog.aclexplode(COALESCE(d.datacl, pg_catalog.acldefault('d', d.datdba))) AS acl
+           WHERE acl.grantee=0 AND acl.privilege_type='CONNECT'
+       ) AS public_denied
+FROM pg_catalog.pg_control_system() c
+JOIN pg_catalog.pg_database d ON d.datname=pg_catalog.current_database()
+WHERE NOT pg_catalog.pg_is_in_recovery()
+"#;
+
+pub async fn observe_isolated_database(
+    database: &impl ConnectionTrait,
+) -> Result<(String, RestoredDatabaseIdentity), sea_orm::DbErr> {
+    if database.get_database_backend() != DbBackend::Postgres {
+        return Err(sea_orm::DbErr::Migration(
+            "restore observation requires PostgreSQL".into(),
+        ));
+    }
+    let row = database
+        .query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            RESTORED_DATABASE_OBSERVATION_SQL,
+        ))
+        .await?
+        .ok_or_else(|| {
+            sea_orm::DbErr::Migration("isolated target observation unavailable".into())
+        })?;
+    let observed = RestoredDatabaseIdentity {
+        system_identifier: row.try_get("", "system_identifier")?,
+        database_oid: u32::try_from(row.try_get::<i64>("", "database_oid")?).map_err(|_| {
+            sea_orm::DbErr::Migration("invalid observed PostgreSQL database OID".into())
+        })?,
+    };
+    let name: String = row.try_get("", "database")?;
+    observed.validate()?;
+    if !valid_isolated_database(&name)
+        || !row.try_get::<bool>("", "non_superuser")?
+        || !row.try_get::<bool>("", "owned")?
+        || !row.try_get::<bool>("", "public_denied")?
+    {
+        return Err(sea_orm::DbErr::Migration("target must be a named isolated non-public database owned by the non-superuser operator".into()));
+    }
+    Ok((name, observed))
+}
+
+/// The same writer key used by the installer and the stepwise migrator.
+pub const MIGRATION_LOCK_KEY: &str = "pg_catalog.hashtext('rustok-migrate'), 1";
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RestoredDatabaseObservation {
+    pub database: String,
+    pub database_identity: RestoredDatabaseIdentity,
+    pub terminal_journal_sha256: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RestoredJournalRow {
+    pub version: String,
+    pub applied_at: i64,
+}
+
+/// The same ordered field serialization used in backup archives and
+/// terminal migration receipts, not a digest of migration source code.
+pub fn restored_journal_sha256(rows: &[RestoredJournalRow]) -> Result<String, serde_json::Error> {
+    let bytes = serde_json::to_vec(rows)?;
+    Ok(hex::encode(rustok_api::digest::sha256_digest(&[&bytes])))
+}
+
+/// Obtain a transaction-scoped migration fence and exact physical/journal
+/// evidence from the same owner read-only snapshot. Caller independently
+/// drains all writers before opening the transaction; this is not admission.
+pub async fn observe_restored_database(
+    tx: &sea_orm::DatabaseTransaction,
+) -> Result<RestoredDatabaseObservation, sea_orm::DbErr> {
+    if tx.get_database_backend() != DbBackend::Postgres {
+        return Err(sea_orm::DbErr::Migration(
+            "restore observation requires PostgreSQL".into(),
+        ));
+    }
+    let lock = tx
+        .query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            format!(
+                "SELECT pg_catalog.pg_try_advisory_xact_lock({MIGRATION_LOCK_KEY}) AS acquired"
+            ),
+        ))
+        .await?
+        .ok_or_else(|| sea_orm::DbErr::Migration("missing migration fence result".into()))?;
+    if !lock.try_get::<bool>("", "acquired")? {
+        return Err(sea_orm::DbErr::Migration(
+            "another migration writer holds the database lock".into(),
+        ));
+    }
+    let (database, database_identity) = observe_isolated_database(tx).await?;
+    let rows = observe_postgres_migration_journal(tx)
+        .await?
+        .into_iter()
+        .map(|(version, applied_at)| RestoredJournalRow {
+            version,
+            applied_at,
+        })
+        .collect::<Vec<_>>();
+    if rows
+        .iter()
+        .any(|row| row.version.is_empty() || row.version.len() > 1024 || row.applied_at < 0)
+        || rows
+            .windows(2)
+            .any(|pair| pair[0].version >= pair[1].version)
+    {
+        return Err(sea_orm::DbErr::Migration(
+            "invalid restored journal observation".into(),
+        ));
+    }
+    let terminal_journal_sha256 = restored_journal_sha256(&rows)
+        .map_err(|_| sea_orm::DbErr::Migration("unable to hash restored journal".into()))?;
+    Ok(RestoredDatabaseObservation {
+        database,
+        database_identity,
+        terminal_journal_sha256,
+    })
+}
+
+/// Transport-neutral diagnostic emitted by each actual owner only after
+/// its own observation. None of these unsigned fields grants authority.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RestoredOwnerReferenceObservation {
+    pub owner: String,
+    pub tenant_id: uuid::Uuid,
+    pub database: RestoredDatabaseObservation,
+    pub root_device: u64,
+    pub root_inode: u64,
+    pub verified: bool,
+}
+
+/// Exact Local Storage observation produced by the archive verifier. Physical
+/// placement is host-local, not an authenticated shared mount identity.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LocalStorageVerification {
+    pub archive_sha256: String,
+    pub root_device: u64,
+    pub root_inode: u64,
+    pub object_count: usize,
+    pub object_bytes: u64,
+    pub archive_objects_match: bool,
+    pub owner_references_verified: bool,
+    pub serving_authorized: bool,
 }
 
 /// Migration facts shared by schema tooling and release preflight.

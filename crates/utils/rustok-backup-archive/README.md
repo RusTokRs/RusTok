@@ -734,6 +734,15 @@ Provider-versioned objects are rejected: this command cannot reproduce a
 provider version or know whether restored database records require it.
 S3-compatible and multi-root restore are not implemented by this command.
 
+The reusable `restore_local_storage` and `verify_local_storage` library
+entry points are async and use the caller's Tokio runtime. Archive reads,
+staging and physical directory inspection run on the blocking executor;
+only the standalone CLI constructs a runtime. Callers in the future Backup
+control plane await these typed operations rather than starting a nested
+executor. The disposable forward-restore fixture exercises both directly
+within its existing async runtime as well as the existing standalone CLI.
+
+
 Do not route traffic to this directory until the database, module
 compatibility and target deployment settings have been verified together.
 
@@ -763,6 +772,20 @@ stock CLI checks and formatting. The fixture independently checked three
 objects (8,388,645 bytes, including empty and multipart), exact replay and
 refusal of different bytes, missing/extra/hidden entries, links, wrong
 archive digest and missing root without repair. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51994478194/artifacts/17930296160).
+
+Archive-perfect bytes do not prove owner references. The separately selected
+owners supply database-first diagnostics: [Media Ready and Active references](../../modules/rustok-media/docs/README.md#restored-ready-reference-verification)
+and [Translation interchange references](../../modules/rustok-translation/docs/README.md#restored-interchange-reference-verification).
+Modules' artifact namespaces and retained copies remain under the
+[existing Modules owner boundary](../../modules/rustok-modules/docs/README.md).
+Backup must compose these independently admitted observations for all actual
+data owners, including custom owners and retained exclusions; no generic
+cross-owner SQL or inference from a module slug.
+The [combined recovery coverage verifier](../rustok-migrations/README.md#review-an-exact-restored-owner-coverage-bundle)
+compares the exact terminal DB/journal, verified archive and host-local
+Storage placement from nominated owner/tenant observations and rechecks
+the live journal and schema. It never turns unsigned diagnostic evidence
+or an operator-supplied roster into serving authority.
 
 ## Format 3
 

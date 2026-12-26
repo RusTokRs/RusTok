@@ -175,6 +175,12 @@ after 60 seconds and a rendition after five minutes. Retryable storage/DB
 failures release only the matching upload claim; validation failures remain
 terminal. A replaced attempt cannot publish or settle its successor. Renditions refresh the exact claim and recheck the active source and immutable metadata after encoding, before PUT and again at publication; ambiguous commit recovery reads the current source under the owner fence. Invalid ready result metadata fails closed without replacing the existing object. Staged finalization rechecks its exact live claim after reading staging and again after image validation before starting the immutable PUT; publication retains the transactional fence.
 
+For backup recovery, `media verify-references --tenant-id <uuid> --writers-drained`
+is a separate read-only database-first diagnostic. It verifies every Ready
+blob and active asset link for the explicit tenant, including absent files,
+and reports unresolved PUTs. It neither repairs metadata nor grants serving
+authority. Verified by [Run 51997846761](https://github.com/RusTokRs/RusTok/actions/runs/51997846761) on PostgreSQL 16. See [owner verification details](docs/README.md#restored-ready-reference-verification).
+
 The owner CLI `media inventory --tenant-id <uuid> --limit <sample-count>` is
 read-only. It lists tenant object/staging prefixes, classifies exact metadata
 matches and untracked candidates, and reports unconfirmed PUT observations.

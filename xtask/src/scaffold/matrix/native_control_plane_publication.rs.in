@@ -90,7 +90,7 @@ fn package(
     })).unwrap();
     let artifact = reference(digest(&manifest));
     // A real Ed25519 fixture signature on the exact immutable OCI reference.
-    let signature = key.sign(artifact.canonical().as_bytes());
+    let signature = key.sign(&rustok_modules::native_server_signature_payload(&artifact).unwrap());
     let signature_ref = reference(digest(&signature.to_bytes()));
     SignedPackage {
         artifact,
@@ -125,7 +125,10 @@ impl NativeServerPublicationVerifier for Verifier {
             && package.artifact.digest == digest(&package.manifest)
             && self
                 .key
-                .verify_strict(package.artifact.canonical().as_bytes(), &package.signature)
+                .verify_strict(
+                    &rustok_modules::native_server_signature_payload(&package.artifact).unwrap(),
+                    &package.signature,
+                )
                 .is_ok();
         if self.revoke.swap(false, Ordering::SeqCst) {
             self.live.store(false, Ordering::SeqCst);

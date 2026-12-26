@@ -1503,6 +1503,130 @@ async fn older_archive_forward_migrates_on_newer_composition() {
         };
     }
     verify_schema!(&scope_url, &schema_evidence).unwrap();
+    // Review a deliberately nominated fixture roster against the actual
+    // terminal database observation and independently read archive/root.
+    // These synthetic reports exercise composition, not a claim of native
+    // Media/Translation coverage; their actual owner tests run separately.
+    use rustok_migrations::execution::{
+        RestoredOwnerCoverageBundle, RestoredOwnerReferenceObservation, RestoredOwnerScope,
+        review_owner_reference_coverage,
+    };
+    use sea_orm_migration::sea_orm::{AccessMode, Database, IsolationLevel, TransactionTrait};
+    let observer = Database::connect(scope_url.as_str()).await.unwrap();
+    let tx = observer
+        .begin_with_config(
+            Some(IsolationLevel::RepeatableRead),
+            Some(AccessMode::ReadOnly),
+        )
+        .await
+        .unwrap();
+    let db_observation = rustok_core::migrations::observe_restored_database(&tx)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    observer.close().await.unwrap();
+    assert_eq!(
+        db_observation.terminal_journal_sha256,
+        completion.payload.terminal_journal_sha256
+    );
+    assert_eq!(
+        db_observation.database_identity,
+        completion.payload.database_identity
+    );
+    let storage_observation = rustok_backup_archive::verify_local_storage(
+        fs::File::open(&archive).unwrap(),
+        Path::new(local.trim()),
+        &scope_candidate.request.archive_sha256,
+    )
+    .await
+    .unwrap();
+    // Direct async library entry points also run inside this Tokio test.
+    // The CLI paths are covered independently by the existing roundtrip.
+    let second_root =
+        rustok_backup_archive::restore_local_storage(fs::File::open(&archive).unwrap(), &parent)
+            .await
+            .unwrap();
+    let second_observation = rustok_backup_archive::verify_local_storage(
+        fs::File::open(&archive).unwrap(),
+        &second_root,
+        &scope_candidate.request.archive_sha256,
+    )
+    .await
+    .unwrap();
+    assert_ne!(
+        second_observation.root_inode,
+        storage_observation.root_inode
+    );
+    assert_eq!(
+        second_observation.archive_sha256,
+        storage_observation.archive_sha256
+    );
+    assert_eq!(
+        second_observation.object_bytes,
+        storage_observation.object_bytes
+    );
+    let scope_a = RestoredOwnerScope {
+        owner: "fixture_base".into(),
+        tenant_id: "00000000-0000-0000-0000-000000000011".parse().unwrap(),
+    };
+    let scope_b = RestoredOwnerScope {
+        owner: "business_plus".into(),
+        tenant_id: "00000000-0000-0000-0000-000000000022".parse().unwrap(),
+    };
+    let root_device = storage_observation.root_device;
+    let root_inode = storage_observation.root_inode;
+    let mint = |scope: &RestoredOwnerScope| RestoredOwnerReferenceObservation {
+        owner: scope.owner.clone(),
+        tenant_id: scope.tenant_id,
+        database: db_observation.clone(),
+        root_device,
+        root_inode,
+        verified: true,
+    };
+    let mut bundle = RestoredOwnerCoverageBundle {
+        reviewed_request_sha256: scope_candidate.acknowledgement_sha256.clone(),
+        root_device: storage_observation.root_device,
+        root_inode: storage_observation.root_inode,
+        required: vec![scope_a.clone(), scope_b.clone()],
+        observations: vec![mint(&scope_a), mint(&scope_b)],
+        storage: storage_observation,
+    };
+    let review = review_owner_reference_coverage(&completion, &bundle).unwrap();
+    assert_eq!(review.covered_scopes, 2);
+    assert!(
+        review.reported_scope_matches && !review.all_owners_verified && !review.serving_authorized
+    );
+    let missing = bundle.observations.pop().unwrap();
+    assert!(review_owner_reference_coverage(&completion, &bundle).is_err());
+    bundle.observations.push(bundle.observations[0].clone());
+    assert!(review_owner_reference_coverage(&completion, &bundle).is_err());
+    bundle.observations[1] = missing;
+    let mut wrong = bundle.observations[1].clone();
+    wrong.database.terminal_journal_sha256 = "f".repeat(64);
+    bundle.observations[1] = wrong;
+    assert!(review_owner_reference_coverage(&completion, &bundle).is_err());
+    bundle.observations[1] = mint(&scope_b);
+    bundle.observations[1]
+        .database
+        .database_identity
+        .database_oid += 1;
+    assert!(review_owner_reference_coverage(&completion, &bundle).is_err());
+    bundle.observations[1] = mint(&scope_b);
+    bundle.observations[1].root_inode += 1;
+    assert!(review_owner_reference_coverage(&completion, &bundle).is_err());
+    bundle.observations[1] = mint(&scope_b);
+    bundle.observations[1].verified = false;
+    assert!(review_owner_reference_coverage(&completion, &bundle).is_err());
+    bundle.observations[1] = mint(&scope_b);
+    bundle.observations[1].tenant_id = scope_a.tenant_id;
+    assert!(review_owner_reference_coverage(&completion, &bundle).is_err());
+    bundle.observations[1] = mint(&scope_b);
+    let original_digest = bundle.storage.archive_sha256.clone();
+    bundle.storage.archive_sha256 = "d".repeat(64);
+    assert!(review_owner_reference_coverage(&completion, &bundle).is_err());
+    bundle.storage.archive_sha256 = original_digest;
+    assert!(review_owner_reference_coverage(&completion, &bundle).is_ok());
+
     let mut false_reference = schema_evidence.clone();
     false_reference.schema_definition_sha256 = "c".repeat(64);
     assert!(matches!(
@@ -2453,6 +2577,9 @@ async fn older_archive_forward_migrates_on_newer_composition() {
         "independent_scope_completion_refuses_lock_forgery_and_live_drift",
         "independent_scope_schema_reference_matches_actual_definitions",
         "independent_scope_schema_drift_refused_without_journal_change",
+        "owner_coverage_matches_exact_database_journal_and_root",
+        "storage_library_async_restore_and_verify_inside_existing_runtime",
+        "owner_coverage_refuses_missing_duplicate_foreign_and_failed",
     ] {
         evidence[key] = json!(true);
     }

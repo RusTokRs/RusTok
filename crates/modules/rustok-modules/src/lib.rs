@@ -72,6 +72,7 @@ mod native_candidate_publication;
 mod native_server_inventory;
 #[cfg(feature = "oci-distribution")]
 mod native_server_registry;
+mod native_server_signature;
 pub use native_candidate_admission::{
     NativeCandidateBuildAdmission, NativeCandidateBuildAdmissionAuthorizer,
     NativeCandidateBuildAdmissionCommand, NativeCandidateBuildAdmissionError,
@@ -95,8 +96,14 @@ pub use native_server_inventory::{
 };
 #[cfg(feature = "oci-distribution")]
 pub use native_server_registry::{
-    NativeServerSignatureDecision, NativeServerSignatureVerifier,
-    OciNativeServerPublicationVerifier,
+    NativeServerSignatureBundleReader, NativeServerSignatureDecision,
+    NativeServerSignatureVerifier, OciNativeServerPublicationVerifier,
+    OciNativeServerSignatureBundleReader,
+};
+pub use native_server_signature::{
+    MAX_NATIVE_SERVER_SIGNATURE_BUNDLE_BYTES, NATIVE_SERVER_SIGNATURE_MEDIA_TYPE,
+    NativeServerSignatureDescriptor, native_server_signature_descriptor,
+    native_server_signature_payload, validate_native_server_signature_bundle,
 };
 #[cfg(feature = "oci-distribution")]
 mod oci;

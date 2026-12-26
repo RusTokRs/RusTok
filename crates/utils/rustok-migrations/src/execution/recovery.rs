@@ -6,7 +6,7 @@ use super::{ExecutionError, Result, Step};
 use crate::{MigrationInventory, MigrationOwner};
 use sea_orm_migration::{
     prelude::MigrationName,
-    sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement},
+    sea_orm::{ConnectionTrait, DatabaseConnection},
 };
 use sha2::{Digest, Sha256};
 use std::{
@@ -14,6 +14,8 @@ use std::{
     io::Read,
 };
 
+pub use rustok_core::migrations::{RESTORED_DATABASE_OBSERVATION_SQL, RestoredDatabaseIdentity};
+pub(super) use rustok_core::migrations::{observe_isolated_database, valid_isolated_database};
 const MAX_HISTORY: usize = 4096;
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -23,34 +25,6 @@ pub struct CapturedMigration {
     pub applied_at: i64,
     #[serde(deserialize_with = "deserialize_owner")]
     pub owner: MigrationOwner,
-}
-
-/// Portable recovery observation of one physical PostgreSQL database
-/// incarnation. The name is separately bound by the phase. This is not a
-/// network endpoint, credential or proof of current operator authorization.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct RestoredDatabaseIdentity {
-    pub system_identifier: String,
-    pub database_oid: u32,
-}
-
-impl RestoredDatabaseIdentity {
-    pub fn validate(&self) -> Result<()> {
-        if self.database_oid == 0
-            || self
-                .system_identifier
-                .parse::<u64>()
-                .ok()
-                .filter(|id| *id != 0)
-                .map(|id| id.to_string())
-                .as_deref()
-                != Some(self.system_identifier.as_str())
-        {
-            return Err(invalid("invalid restored PostgreSQL identity"));
-        }
-        Ok(())
-    }
 }
 
 /// Untrusted operational restriction. The recovery owner must independently
@@ -495,34 +469,6 @@ pub fn installation_binding(name: &str) -> bool {
             .is_some_and(valid_digest)
 }
 
-pub(super) fn valid_isolated_database(database: &str) -> bool {
-    database.len() <= 63
-        && database
-            .strip_prefix("rustok_restore_")
-            .is_some_and(|suffix| !suffix.is_empty())
-        && database
-            .bytes()
-            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_')
-}
-
-/// The common catalog observation used by the libpq importer and the exact
-/// locked SeaORM migration session. The latter validates the same identity
-/// and isolation facts before and after each step.
-pub const RESTORED_DATABASE_OBSERVATION_SQL: &str = r#"
-SELECT d.datname::text AS database,
-       c.system_identifier::text AS system_identifier,
-       d.oid::bigint AS database_oid,
-       (SELECT NOT rolsuper FROM pg_catalog.pg_roles WHERE rolname=session_user) AS non_superuser,
-       d.datdba = (SELECT oid FROM pg_catalog.pg_roles WHERE rolname=session_user) AS owned,
-       NOT EXISTS (
-           SELECT 1 FROM pg_catalog.aclexplode(COALESCE(d.datacl, pg_catalog.acldefault('d', d.datdba))) AS acl
-           WHERE acl.grantee=0 AND acl.privilege_type='CONNECT'
-       ) AS public_denied
-FROM pg_catalog.pg_control_system() c
-JOIN pg_catalog.pg_database d ON d.datname=pg_catalog.current_database()
-WHERE NOT pg_catalog.pg_is_in_recovery()
-"#;
-
 /// Structural defense in depth, not proof of network isolation, trust or
 /// serving admission. Recheck on the exact locked PostgreSQL connection.
 pub(super) async fn check_database(
@@ -538,35 +484,6 @@ pub(super) async fn check_database(
         ));
     }
     Ok(())
-}
-
-pub(super) async fn observe_isolated_database(
-    database: &impl ConnectionTrait,
-) -> Result<(String, RestoredDatabaseIdentity)> {
-    let row = database
-        .query_one_raw(Statement::from_string(
-            DbBackend::Postgres,
-            RESTORED_DATABASE_OBSERVATION_SQL,
-        ))
-        .await?
-        .ok_or_else(|| invalid("isolated target observation unavailable"))?;
-    let observed = RestoredDatabaseIdentity {
-        system_identifier: row.try_get("", "system_identifier")?,
-        database_oid: u32::try_from(row.try_get::<i64>("", "database_oid")?)
-            .map_err(|_| invalid("invalid observed PostgreSQL database OID"))?,
-    };
-    let name: String = row.try_get("", "database")?;
-    observed.validate()?;
-    if !valid_isolated_database(&name)
-        || !row.try_get::<bool>("", "non_superuser")?
-        || !row.try_get::<bool>("", "owned")?
-        || !row.try_get::<bool>("", "public_denied")?
-    {
-        return Err(invalid(
-            "target must match the reviewed PostgreSQL cluster and database OID and be the named isolated non-public database owned by the non-superuser operator",
-        ));
-    }
-    Ok((name, observed))
 }
 
 /// Compare the whole observed journal against the exact captured rows and

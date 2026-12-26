@@ -25,3 +25,8 @@ See the [Media documentation](../docs/README.md) and the [module documentation m
   including unconfirmed PUT observations. Findings are not deletion authority.
 
 - Add `--verify-checksums` to inventory to stream SHA-256 of listed, canonical, size-matched Ready blobs. This is opt-in, sequential, read-only and may incur provider read/egress costs. The ordinary inventory remains metadata-only.
+
+- `media verify-references --tenant-id <uuid> --writers-drained`: independent
+  database-first read-only Ready blob and active asset reference validation on
+  the selected existing Local Storage root. Exit 1 on mismatch or unresolved
+  PUT. No repair, deletion or serving authorization.

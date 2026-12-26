@@ -1,16 +1,23 @@
-use std::{collections::BTreeSet, sync::Arc, time::Duration};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+    time::Duration,
+};
 
 use bytes::Bytes;
 use chrono::{DateTime, Duration as ChronoDuration, FixedOffset, Utc};
 use rustok_api::{Action, PortCallPolicy, PortContext, Resource, manifest_hash::hash_manifest};
-use rustok_core::{PermissionScope, SecurityContext, generate_id};
+use rustok_core::{
+    PermissionScope, SecurityContext, generate_id,
+    migrations::{RestoredOwnerReferenceObservation, observe_restored_database},
+};
 use rustok_storage::{
     ObjectKey, ObjectScope, ObjectZone, StorageRuntime,
     object_store::{self, ObjectStore, ObjectStoreExt, PutMode, path::Path},
 };
 use sea_orm::{
-    ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Set,
-    TransactionTrait,
+    AccessMode, ColumnTrait, ConnectionTrait, DatabaseConnection, DbBackend, EntityTrait,
+    IsolationLevel, QueryFilter, QueryOrder, QuerySelect, Set, TransactionTrait,
     sea_query::{Condition, Expr, OnConflict},
 };
 use serde::{Deserialize, Serialize};
@@ -930,24 +937,15 @@ impl TranslationExchangeService {
         &self,
         model: &exchange_job::Model,
     ) -> TranslationResult<TranslationInterchangeDocument> {
-        let expected = usize::try_from(model.content_length)
-            .ok()
-            .filter(|length| (1..=MAX_INTERCHANGE_ARTIFACT_BYTES).contains(length))
-            .ok_or_else(artifact_integrity_error)?;
+        artifact_length(model)?;
         let path = artifact_path(model)?;
-        // Check the metadata and range on the GET that supplies the body.
-        // A separate HEAD can describe a different version of the key.
         let result = self
             .storage
             .objects
             .get(&path)
             .await
             .map_err(storage_error)?;
-        let bytes = read_artifact_bytes(result, expected).await?;
-        if hex::encode(Sha256::digest(&bytes)) != model.checksum_sha256 {
-            return Err(artifact_integrity_error());
-        }
-        serde_json::from_slice(&bytes).map_err(TranslationError::from)
+        verified_artifact_document(model, &path, result).await
     }
 
     async fn mark_import_failed(
@@ -1187,6 +1185,270 @@ async fn due_interchange_artifacts(
         .limit(limit)
         .all(database)
         .await?)
+}
+
+fn artifact_length(model: &exchange_job::Model) -> TranslationResult<usize> {
+    usize::try_from(model.content_length)
+        .ok()
+        .filter(|length| (1..=MAX_INTERCHANGE_ARTIFACT_BYTES).contains(length))
+        .ok_or_else(artifact_integrity_error)
+}
+
+// Check metadata on the GET supplying the body, not an earlier HEAD.
+async fn verified_artifact_document(
+    model: &exchange_job::Model,
+    path: &Path,
+    result: object_store::GetResult,
+) -> TranslationResult<TranslationInterchangeDocument> {
+    let expected = artifact_length(model)?;
+    if result.meta.location != *path {
+        return Err(artifact_integrity_error());
+    }
+    let bytes = read_artifact_bytes(result, expected).await?;
+    if hex::encode(Sha256::digest(&bytes)) != model.checksum_sha256 {
+        return Err(artifact_integrity_error());
+    }
+    serde_json::from_slice(&bytes).map_err(TranslationError::from)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InterchangeReferenceFinding {
+    PublishedVerified,
+    ClearedVerified,
+    Missing,
+    InvalidMetadata,
+    PayloadMismatch,
+    ProbeUnavailable,
+    PublicationUnresolved,
+    ProcessingUnresolved,
+    CleanupUnresolved,
+}
+
+/// Redacted, read-only evidence for a single tenant's interchange artifacts.
+/// It does not certify tenant enumeration, job execution or serving admission.
+#[derive(Debug, Serialize)]
+pub struct TranslationInterchangeReferenceVerification {
+    pub tenant_id: Uuid,
+    pub root_device: Option<u64>,
+    pub root_inode: Option<u64>,
+    pub recovery_observation: Option<RestoredOwnerReferenceObservation>,
+    pub inspected: u64,
+    pub findings: BTreeMap<InterchangeReferenceFinding, u64>,
+    pub references_match: bool,
+    pub serving_authorized: bool,
+}
+
+async fn inspect_interchange_reference(
+    storage: &StorageRuntime,
+    row: &exchange_job::Model,
+    owner: Option<&job::Model>,
+) -> InterchangeReferenceFinding {
+    use InterchangeReferenceFinding as Finding;
+    use TranslationInterchangeArtifactStatus as Status;
+    let Some(owner) = owner else {
+        return Finding::InvalidMetadata;
+    };
+    let Ok(status) = Status::parse(&row.status) else {
+        return Finding::InvalidMetadata;
+    };
+    if owner.tenant_id != row.tenant_id
+        || owner.id != row.job_id
+        || TranslationInterchangeDirection::parse(&row.direction).is_err()
+    {
+        return Finding::InvalidMetadata;
+    }
+    let Ok(path) = artifact_path(row) else {
+        return Finding::InvalidMetadata;
+    };
+    #[cfg(unix)]
+    if storage
+        .inspect_local_cleanup_paths(std::slice::from_ref(&path))
+        .await
+        .is_err()
+    {
+        return Finding::InvalidMetadata;
+    }
+    if status == Status::Expired && row.storage_deleted_at.is_none() {
+        return Finding::CleanupUnresolved;
+    }
+    if (status != Status::Expired && row.storage_deleted_at.is_some())
+        || row.storage_deleted_at.is_some_and(|at| at < row.expires_at)
+    {
+        return Finding::InvalidMetadata;
+    }
+    if status != Status::Expired && !has_published_document(row, status) {
+        return Finding::PublicationUnresolved;
+    }
+    if status != Status::Expired && artifact_length(row).is_err() {
+        return Finding::InvalidMetadata;
+    }
+    let observation = tokio::time::timeout(ARTIFACT_PUT_TIMEOUT, async {
+        let result = match storage.objects.get(&path).await {
+            Ok(result) => result,
+            Err(object_store::Error::NotFound { .. })
+                if status == Status::Expired && !is_fenced_artifact_key(&row.object_key) =>
+            {
+                return Finding::ClearedVerified;
+            }
+            Err(object_store::Error::NotFound { .. }) => return Finding::Missing,
+            Err(_) => return Finding::ProbeUnavailable,
+        };
+        if status == Status::Expired {
+            // Fenced cleanup retains exactly one zero-byte object. Legacy
+            // cleanup must leave no object at all. Never restore old bytes.
+            if !is_fenced_artifact_key(&row.object_key)
+                || result.meta.location != path
+                || result.meta.size != 0
+                || result.range != (0..0)
+            {
+                return Finding::PayloadMismatch;
+            }
+            let mut stream = result.into_stream();
+            while let Some(chunk) = std::future::poll_fn(|cx| stream.as_mut().poll_next(cx)).await {
+                match chunk {
+                    Ok(bytes) if bytes.is_empty() => {}
+                    Ok(_) => return Finding::PayloadMismatch,
+                    Err(_) => return Finding::ProbeUnavailable,
+                }
+            }
+            return Finding::ClearedVerified;
+        }
+        let document = match verified_artifact_document(row, &path, result).await {
+            Ok(document) => document,
+            Err(TranslationError::Provider {
+                retryable: true, ..
+            }) => return Finding::ProbeUnavailable,
+            Err(_) => return Finding::PayloadMismatch,
+        };
+        if document.schema_version != INTERCHANGE_SCHEMA_VERSION
+            || document.job_id != owner.id
+            || document.source_locale.as_str() != owner.source_locale
+            || document.target_locale.as_str() != owner.target_locale
+        {
+            return Finding::InvalidMetadata;
+        }
+        if status == Status::Processing {
+            Finding::ProcessingUnresolved
+        } else {
+            Finding::PublishedVerified
+        }
+    })
+    .await;
+    observation.unwrap_or(Finding::ProbeUnavailable)
+}
+
+/// Enumerate all persisted interchange rows of the explicit tenant in bounded
+/// keyset pages; missing Storage objects cannot vanish from a LIST. The caller
+/// fences writers and mounts for the observation. No expiry or import runs.
+pub async fn verify_interchange_storage_references(
+    database: &DatabaseConnection,
+    storage: &StorageRuntime,
+    tenant_id: Uuid,
+) -> TranslationResult<TranslationInterchangeReferenceVerification> {
+    if tenant_id.is_nil() {
+        return Err(TranslationError::InvalidTenantId);
+    }
+    storage.verify_original_backend().map_err(storage_error)?;
+    #[cfg(unix)]
+    let placement = storage.local_storage_placement().map_err(storage_error)?;
+    #[cfg(unix)]
+    let (root_device, root_inode) = (Some(placement.device), Some(placement.inode));
+    #[cfg(not(unix))]
+    let (root_device, root_inode) = (None, None);
+    let tx = if database.get_database_backend() == DbBackend::Postgres {
+        database
+            .begin_with_config(
+                Some(IsolationLevel::RepeatableRead),
+                Some(AccessMode::ReadOnly),
+            )
+            .await?
+    } else {
+        database.begin().await?
+    };
+    let result: TranslationResult<TranslationInterchangeReferenceVerification> = async {
+        let observed_database = if database.get_database_backend() == DbBackend::Postgres {
+            Some(observe_restored_database(&tx).await?)
+        } else {
+            None
+        };
+        let mut report = TranslationInterchangeReferenceVerification {
+            tenant_id,
+            root_device,
+            root_inode,
+            recovery_observation: None,
+            inspected: 0,
+            findings: BTreeMap::new(),
+            references_match: false,
+            serving_authorized: false,
+        };
+        let mut cursor = None;
+        loop {
+            let mut query = exchange_job::Entity::find()
+                .filter(exchange_job::Column::TenantId.eq(tenant_id))
+                .order_by_asc(exchange_job::Column::Id)
+                .limit(100);
+            if let Some(id) = cursor {
+                query = query.filter(exchange_job::Column::Id.gt(id));
+            }
+            let rows = query.all(&tx).await?;
+            if rows.is_empty() {
+                break;
+            }
+            let owners = job::Entity::find()
+                .filter(job::Column::TenantId.eq(tenant_id))
+                .filter(job::Column::Id.is_in(rows.iter().map(|row| row.job_id)))
+                .all(&tx)
+                .await?
+                .into_iter()
+                .map(|owner| (owner.id, owner))
+                .collect::<BTreeMap<_, _>>();
+            for row in &rows {
+                let finding =
+                    inspect_interchange_reference(storage, row, owners.get(&row.job_id)).await;
+                report.inspected = report.inspected.checked_add(1).ok_or_else(|| {
+                    TranslationError::InvalidRequest("interchange reference count exceeded".into())
+                })?;
+                *report.findings.entry(finding).or_default() += 1;
+            }
+            cursor = rows.last().map(|row| row.id);
+        }
+        #[cfg(unix)]
+        if storage.local_storage_placement().map_err(storage_error)? != placement {
+            return Err(storage_unavailable());
+        }
+        report.references_match = report.findings.iter().all(|(finding, _)| {
+            matches!(
+                finding,
+                InterchangeReferenceFinding::PublishedVerified
+                    | InterchangeReferenceFinding::ClearedVerified
+            )
+        });
+        if let (Some(database), Some(root_device), Some(root_inode)) =
+            (observed_database, root_device, root_inode)
+        {
+            report.recovery_observation = Some(RestoredOwnerReferenceObservation {
+                owner: "translation".to_owned(),
+                tenant_id,
+                database,
+                root_device,
+                root_inode,
+                verified: report.references_match,
+            });
+        }
+        Ok(report)
+    }
+    .await;
+    match result {
+        Ok(report) => {
+            tx.commit().await?;
+            Ok(report)
+        }
+        Err(error) => {
+            tx.rollback().await?;
+            Err(error)
+        }
+    }
 }
 
 /// Collect only the registered body length, rejecting an overlong chunk

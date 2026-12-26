@@ -32,6 +32,8 @@ mod scope_authorization;
 #[cfg(feature = "scope-execution")]
 mod scope_completion;
 #[cfg(feature = "scope-execution")]
+mod scope_coverage;
+#[cfg(feature = "scope-execution")]
 mod scope_schema;
 pub use recovery::{
     CapturedMigration, DeclaredInstallationBinding, InstallationBindingTransition,
@@ -53,9 +55,17 @@ pub use scope_completion::{
 };
 
 #[cfg(feature = "scope-execution")]
+pub use scope_coverage::{
+    RestoredOwnerCoverageBundle, RestoredOwnerCoverageReview, RestoredOwnerScope,
+    review_owner_reference_coverage,
+};
+#[cfg(feature = "scope-execution")]
 pub use scope_schema::{StandardScopeSchemaEvidence, observe_standard_scope_schema_reference};
 
-const MIGRATION_LOCK_KEY: &str = "pg_catalog.hashtext('rustok-migrate'), 1";
+use rustok_core::migrations::MIGRATION_LOCK_KEY;
+pub use rustok_core::migrations::{
+    LocalStorageVerification, RestoredDatabaseObservation, RestoredOwnerReferenceObservation,
+};
 
 /// The installer uses the same PostgreSQL writer lock as the session-bound
 /// runner, released with the transaction that commits the selected schema step.

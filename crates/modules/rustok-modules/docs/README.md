@@ -2150,10 +2150,16 @@ transactional candidate/lease fences and immutable history. Empty rollback is
 supported; rollback with a receipt fails rather than discarding evidence.
 The strict OCI verifier adapter reads bounded raw metadata with the existing
 client-enforced registry policy and composes the independent exact-signature
-verifier; it never treats a registry response as a trust decision. This
-receipt does not confer release, installation, role readiness or serving
-activation authority. Production KMS/Cosign signature adapter wiring and
-deployment qualification remain separate.
+verifier; it never treats a registry response as a trust decision. The native
+signature is the canonical keyed Sigstore bundle referrer: exact immutable
+manifest, exact subject reference/digest and size, canonical empty config,
+single digest-checked bundle layer, and domain-separated signed subject bytes.
+The isolated Cosign adapter revalidates the exact bundle under the
+deployment's pinned KMS public key, trusted root and transparency policy.
+It cannot select an alternative signature by tag. This receipt does not
+confer release, installation, role readiness or serving activation authority.
+Deployment-owned KMS credentials, full role-bundle admission and production
+rollout qualification remain separate.
 
 Publish-request identities retain the complete `rpr_` plus SHA-256
 command digest (68 characters). Migration

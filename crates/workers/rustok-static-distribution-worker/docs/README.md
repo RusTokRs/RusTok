@@ -233,7 +233,11 @@ lock, toolchain and publisher policy digests, Linux target, optional embedded
 Admin asset digest, fixed executable names, modes, lengths and digests.
 The verified publication ledger accepts only this canonical contract. Publication rechecks each output's bytes and uses the publisher
 config digest already pinned to the build. Outbox-only publication has no
-broker layer. The native signer returns artifact and signature references,
+broker layer. The native signer uses KMS-backed Cosign blob signing over the
+canonical, domain-separated OCI reference (registry, repository and digest).
+It publishes the resulting Sigstore bundle as a single digest-pinned OCI
+referrer of that artifact, not a signature discovered through a mutable tag.
+The native signer returns artifact and exact signature referrer references,
 not a complete release admission or installation receipt. The Modules owner
 now has a separate verified native-server publication receipt boundary.
 It requires a separately authorized worker, independent signature verifier

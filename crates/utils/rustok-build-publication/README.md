@@ -49,5 +49,5 @@ or registry integration is established by the process regression tests.
 
 - `CommandRegistryCredentialBroker` acquires one repository-scoped lease.
 - `RegistryCredentialLease` supplies scoped OCI/Cosign authentication.
-- `CosignArtifactSigner` signs one exact digest-pinned OCI subject.
+- `CosignArtifactSigner` signs one exact digest-pinned OCI subject. The native-specific bundle method signs the canonical native subject through KMS and returns the checked bundle for immutable OCI referrer publication; trust verification is independent.
 - See [local documentation](docs/README.md).

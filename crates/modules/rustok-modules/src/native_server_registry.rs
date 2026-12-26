@@ -143,3 +143,122 @@ impl<S: NativeServerSignatureVerifier> NativeServerPublicationVerifier
             .map_err(|_| NativeServerPublicationError::VerificationUnavailable)?
     }
 }
+
+/// Reads the exact OCI signature bundle selected by the publication command.
+/// Production implementation never discovers signatures via a mutable tag.
+#[async_trait]
+pub trait NativeServerSignatureBundleReader: Send + Sync {
+    async fn read_bundle(
+        &self,
+        artifact: &OciArtifactReference,
+        signature: &OciArtifactReference,
+    ) -> Result<Vec<u8>, NativeServerPublicationError>;
+}
+
+pub struct OciNativeServerSignatureBundleReader {
+    client: OciRegistryTransport,
+    auth: RegistryAuth,
+}
+
+impl OciNativeServerSignatureBundleReader {
+    pub fn strict(auth: RegistryAuth) -> Result<Self, NativeServerPublicationError> {
+        Ok(Self {
+            client: OciRegistryTransport::with_policy(OciRegistryTransportPolicy::strict())
+                .map_err(|_| NativeServerPublicationError::VerificationUnavailable)?,
+            auth,
+        })
+    }
+
+    pub fn strict_anonymous() -> Result<Self, NativeServerPublicationError> {
+        Self::strict(RegistryAuth::Anonymous)
+    }
+
+    async fn manifest(
+        &self,
+        reference: &OciArtifactReference,
+    ) -> Result<(RegistryReference, Vec<u8>), NativeServerPublicationError> {
+        reference
+            .validate()
+            .map_err(|_| NativeServerPublicationError::VerificationRejected)?;
+        let target = RegistryReference::new(
+            reference.registry.clone(),
+            reference.repository.clone(),
+            reference.digest.clone(),
+        )
+        .map_err(|_| NativeServerPublicationError::VerificationRejected)?;
+        let (bytes, digest) = self
+            .client
+            .pull_manifest(&target, &self.auth)
+            .await
+            .map_err(|_| NativeServerPublicationError::VerificationUnavailable)?;
+        if bytes.len() as u64 > MAX_METADATA || digest != reference.digest {
+            return Err(NativeServerPublicationError::VerificationRejected);
+        }
+        Ok((target, bytes))
+    }
+
+    async fn blob(
+        &self,
+        reference: &RegistryReference,
+        digest: &str,
+        size: u64,
+    ) -> Result<Vec<u8>, NativeServerPublicationError> {
+        if !(1..=crate::MAX_NATIVE_SERVER_SIGNATURE_BUNDLE_BYTES).contains(&size) {
+            return Err(NativeServerPublicationError::VerificationRejected);
+        }
+        let mut stream = self
+            .client
+            .pull_blob_stream(reference, digest, &self.auth)
+            .await
+            .map_err(|_| NativeServerPublicationError::VerificationUnavailable)?;
+        let mut bytes = Vec::with_capacity(size as usize);
+        while let Some(chunk) = stream.next().await {
+            let chunk = chunk.map_err(|_| NativeServerPublicationError::VerificationUnavailable)?;
+            if bytes.len().saturating_add(chunk.len()) > size as usize {
+                return Err(NativeServerPublicationError::VerificationRejected);
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        if bytes.len() as u64 != size || crate::trust::sha256_digest(&bytes) != digest {
+            return Err(NativeServerPublicationError::VerificationRejected);
+        }
+        Ok(bytes)
+    }
+}
+
+#[async_trait]
+impl NativeServerSignatureBundleReader for OciNativeServerSignatureBundleReader {
+    async fn read_bundle(
+        &self,
+        artifact: &OciArtifactReference,
+        signature: &OciArtifactReference,
+    ) -> Result<Vec<u8>, NativeServerPublicationError> {
+        if artifact.registry != signature.registry || artifact.repository != signature.repository {
+            return Err(NativeServerPublicationError::VerificationRejected);
+        }
+        let operation = async {
+            let (_, artifact_manifest) = self.manifest(artifact).await?;
+            let (reference, signature_manifest) = self.manifest(signature).await?;
+            let descriptor = crate::native_server_signature_descriptor(
+                artifact,
+                signature,
+                &artifact_manifest,
+                &signature_manifest,
+            )?;
+            let empty = self
+                .blob(&reference, &crate::trust::sha256_digest(b"{}"), 2)
+                .await?;
+            if empty != b"{}" {
+                return Err(NativeServerPublicationError::VerificationRejected);
+            }
+            let bundle = self
+                .blob(&reference, &descriptor.digest, descriptor.bytes)
+                .await?;
+            descriptor.verify_bundle(artifact, &bundle)?;
+            Ok(bundle)
+        };
+        tokio::time::timeout(VERIFICATION_TIMEOUT, operation)
+            .await
+            .map_err(|_| NativeServerPublicationError::VerificationUnavailable)?
+    }
+}

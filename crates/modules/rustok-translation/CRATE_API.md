@@ -72,3 +72,10 @@
 - `TranslationError::QualityGateFailed`: QA checks or glossary invariant violation rejected proposal.
 - `TranslationError::Database`: Database storage failure.
 - `TranslationPublicError`: Client-facing error projection with redacted internal details.
+
+### Offline recovery reference diagnostic
+
+- `verify_interchange_storage_references`: bounded owner-local read-only
+  observation of an explicit tenant's published interchange bodies,
+  confirmed cleanup and unresolved state on the selected Local Storage.
+  Never runs apply, expiry, or grants serving authority.

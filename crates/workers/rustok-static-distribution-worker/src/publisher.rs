@@ -451,8 +451,22 @@ pub async fn publish_signed_native_server(
             )
             .await
             .map_err(|error| StaticDistributionPublisherError::Publication(error.to_string()))?;
-        let signature =
-            sign_and_resolve_signature(&publisher, &signer, &target, &artifact, &authority).await?;
+        let bundle = signer
+            .sign_native_server_bundle_until(&artifact, &credentials, deadline)
+            .await
+            .map_err(|error| StaticDistributionPublisherError::Publication(error.to_string()))?;
+        authority.ensure()?;
+        let signature = publisher
+            .publish_build_referrer(
+                &target,
+                &artifact,
+                publication_blob(rustok_modules::NATIVE_SERVER_SIGNATURE_MEDIA_TYPE, bundle),
+                config
+                    .max_evidence_bytes
+                    .min(rustok_modules::MAX_NATIVE_SERVER_SIGNATURE_BUNDLE_BYTES),
+            )
+            .await
+            .map_err(|error| StaticDistributionPublisherError::Publication(error.to_string()))?;
         authority.ensure()?;
         Ok(SignedNativeServerArtifact {
             artifact,
@@ -1155,7 +1169,7 @@ printf '%s' '{}'
     }
 
     #[test]
-    fn native_role_covers_only_verified_server_and_explicit_broker_bytes() {
+    fn native_server_signature_inventory_covers_only_verified_server_and_explicit_broker_bytes() {
         let root =
             std::env::temp_dir().join(format!("rustok-native-role-{}", uuid::Uuid::new_v4()));
         fs::create_dir(&root).unwrap();

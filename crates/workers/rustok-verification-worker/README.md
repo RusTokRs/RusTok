@@ -51,3 +51,42 @@ and stronger OS containment remain outstanding.
 ## Documentation
 
 See [local documentation](./docs/README.md).
+
+
+### Native server signature adapter
+
+Use `CosignNativeServerSignatureVerifier` with the deployment-owned
+`NativeServerSignaturePolicy`, a strict
+`OciNativeServerSignatureBundleReader`, and the Modules native publication
+owner. The KMS signer publishes an exact keyed Sigstore bundle referrer over
+the canonical native subject. Verification uses a mounted, digest-pinned
+public key and trusted root, explicit transparency/timestamp requirements,
+and checks the policy's registry, repository, signer and revision against
+the owner's independently authorized input. No native signature is selected
+by mutable tag; no old-format fallback. The native signature verifier returns
+a narrowly scoped decision, not an activated full distribution release.
+
+For native worker composition, construct the strict signature reader with
+deployment registry authentication, then the signature verifier and the
+manifest/inventory verifier with that reader (the `auth` and all policy
+material are selected by the host, not the publication request):
+
+```rust,ignore
+let reader = OciNativeServerSignatureBundleReader::strict(auth.clone())?;
+let signer = CosignNativeServerSignatureVerifier::new(
+    native_policy, reader, cosign_path, cosign_digest, timeout, environment,
+)?;
+let verifier = OciNativeServerPublicationVerifier::strict(auth, signer)?;
+let publication = plane.native_server_publication(authorizer, verifier, source_cas);
+```
+
+This is the native publication owner's production adapter composition. It
+does not expose the signature-only gate as a generic module admission API.
+
+The targeted integration
+`cargo test -p rustok-verification-worker --lib native_signature::tests::native_server_signature_actual_cosign_bundle -- --exact --ignored --nocapture`
+requires `RUSTOK_NATIVE_COSIGN_TEST_BIN` (absolute executable) and
+`RUSTOK_NATIVE_COSIGN_TEST_SHA256` (sha256-prefixed digest). It creates local
+test keys and private trust materials, signs and verifies with the real
+Cosign executable and rejects wrong key/signature/referrer, altered subject
+policy and stricter transparency policy. It never contacts production KMS.

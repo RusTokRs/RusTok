@@ -21,6 +21,13 @@ for transactional edits of a locked aggregate through the selected event writer.
 - `ModuleContext`, `ModuleEventListenerRegistry`, `ModuleKind` — execution context and event listener registration.
 - `ModuleMigration`, `MigrationSafetyMetadata` — phased database migration descriptors and invariants.
 
+The migration foundation owns the exact restored PostgreSQL identity,
+catalog observation, canonical migration lock key and ordered journal hash.
+`observe_restored_database` reads those facts under the transaction migration
+fence in a caller-provided read-only snapshot; owner diagnostics use
+`RestoredOwnerReferenceObservation` and `LocalStorageVerification` solely as
+cross-owner recovery evidence. None of these facts grants serving authority.
+
 The migration foundation also exports `MigrationSafetyAssessment`:
 `AdditiveSafe`, `MaintenanceRequired { reasons, locks_table, is_destructive }`,
 and `Unknown { reasons }`. `is_additive_safe()` examines the variant;

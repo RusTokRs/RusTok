@@ -14,7 +14,6 @@ use sea_orm_migration::{
     sea_orm::{AccessMode, IsolationLevel, TransactionTrait},
 };
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeSet,
     io::{Read, Write},
@@ -25,12 +24,7 @@ use uuid::Uuid;
 const COMPLETION_CONTRACT: &str = "rustok.backup.standard_scope_completion.v1";
 const MAX_RECEIPT_BYTES: u64 = 8 * 1024 * 1024;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct RestoredJournalRow {
-    pub version: String,
-    pub applied_at: i64,
-}
+pub use rustok_core::migrations::RestoredJournalRow;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -85,7 +79,7 @@ pub(super) fn valid_digest(digest: &str) -> bool {
 
 fn journal_digest(rows: &[RestoredJournalRow]) -> Result<String> {
     // Same ordered row serialization as the archived MigrationJournal.
-    Ok(hex::encode(Sha256::digest(serde_json::to_vec(rows)?)))
+    Ok(rustok_core::migrations::restored_journal_sha256(rows)?)
 }
 
 impl StandardScopeCompletionReceipt {

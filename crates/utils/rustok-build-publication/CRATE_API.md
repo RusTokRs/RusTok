@@ -8,6 +8,7 @@ Key responsibilities:
 - Acquires short-lived, scoped OCI registry credentials via external broker binaries (`CommandRegistryCredentialBroker`, `RegistryCredentialBroker`).
 - Manages in-memory ephemeral credential leases (`RegistryCredentialLease`) with bounded TTL and safe Docker config generation.
 - Executes cryptographic container signing with Cosign (`CosignArtifactSigner`) strictly backed by Cloud KMS key references (AWS KMS, GCP KMS, Azure Key Vault, HashiCorp Vault).
+- `sign_native_server_bundle_until` signs the canonical registry/repository/digest subject, stages it in a private directory, and returns the bounded keyed Sigstore bundle matching that payload. The native publisher writes the bundle as an immutable OCI referrer; no native signature-tag lookup or alternate format.
 - Normalizes and attaches signed in-toto attestations (`CosignAttestationPredicate`) for SLSA Provenance v1 and CycloneDX SBOMs.
 - Orchestrates the hermetic, digest-pinned OCI publication pipeline (`publish_signed_oci_artifact`).
 

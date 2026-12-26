@@ -22,69 +22,67 @@ use tokio::io::AsyncReadExt;
 const PART_BYTES: usize = 8 * 1024 * 1024;
 
 /// Rebuild one local Storage root without changing any configured serving root.
-pub fn restore_local_storage(reader: impl Read, private_parent: &Path) -> Result<PathBuf> {
-    let (staged, manifest) = stage_verified(reader, private_parent)?;
-    let paths = local_keys(&manifest.objects)?;
-    let destination = private_tempdir(private_parent, "rustok-storage-restore-")
-        .context("create isolated Local Storage root")?;
+pub async fn restore_local_storage(
+    reader: impl Read + Send + 'static,
+    private_parent: &Path,
+) -> Result<PathBuf> {
+    let private_parent = private_parent.to_path_buf();
+    let (staged, manifest, paths, destination) = tokio::task::spawn_blocking(move || {
+        let (staged, manifest) = stage_verified(reader, &private_parent)?;
+        let paths = local_keys(&manifest.objects)?;
+        let destination = private_tempdir(&private_parent, "rustok-storage-restore-")
+            .context("create isolated Local Storage root")?;
+        Ok::<_, anyhow::Error>((staged, manifest, paths, destination))
+    })
+    .await
+    .context("join isolated Storage staging")??;
     let root = destination
         .path()
         .to_str()
         .context("Local Storage root must be UTF-8")?;
-    let runtime = StorageRuntime::local(&LocalStorageConfig {
+    let runtime = StorageRuntime::local_async(&LocalStorageConfig {
         base_dir: root.to_owned(),
         base_url: String::new(),
         fsync: true,
     })
+    .await
     .context("open isolated Local Storage root")?;
-    // Isolated operator CLI. No network backend is created and the private
-    // destination is kept only after every object passes final readback.
-    let executor = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()?;
-    executor.block_on(async {
-        for (index, (key, object)) in paths.iter().zip(&manifest.objects).enumerate() {
-            let input = staged.path().join(object_entry_name(index));
-            write_object(runtime.objects.as_ref(), key, &input, object.payload.bytes)
-                .await
-                .with_context(|| format!("write Storage object {index}"))?;
-        }
-        verify_objects(runtime.objects.as_ref(), &paths, &manifest.objects).await?;
-        Ok::<(), anyhow::Error>(())
-    })?;
+    // The caller owns the async runtime. No network backend is created, and
+    // the private destination is retained only after every object passes.
+    for (index, (key, object)) in paths.iter().zip(&manifest.objects).enumerate() {
+        let input = staged.path().join(object_entry_name(index));
+        write_object(runtime.objects.as_ref(), key, &input, object.payload.bytes)
+            .await
+            .with_context(|| format!("write Storage object {index}"))?;
+    }
+    verify_objects(runtime.objects.as_ref(), &paths, &manifest.objects).await?;
     Ok(destination.keep())
 }
 
-/// A read-only diagnostic of an exact archived object set at one isolated
-/// private Local Storage root. It does not verify database owner references.
-#[derive(Debug, serde::Serialize)]
-pub struct LocalStorageVerification {
-    pub archive_sha256: String,
-    pub root_device: u64,
-    pub root_inode: u64,
-    pub object_count: usize,
-    pub object_bytes: u64,
-    pub archive_objects_match: bool,
-    pub owner_references_verified: bool,
-    pub serving_authorized: bool,
-}
+pub use rustok_migrations::execution::LocalStorageVerification;
 
 /// Verify the archive's exact digest before opening the existing root.
 /// The operator must keep all writers and mount changes fenced for the
 /// entire observation. This is not proof of quiescence or storage authority.
-pub fn verify_local_storage(
-    reader: impl Read,
+pub async fn verify_local_storage(
+    reader: impl Read + Send + 'static,
     root: &Path,
     expected_archive_sha256: &str,
 ) -> Result<LocalStorageVerification> {
-    let mut reader = ArchiveDigestReader::new(reader);
-    let manifest = verify(&mut reader)?;
-    let archive_sha256 = reader.finish();
-    ensure!(
-        archive_sha256 == expected_archive_sha256,
-        "archive differs from reviewed recovery point"
-    );
-    let paths = local_keys(&manifest.objects)?;
+    let expected_archive_sha256 = expected_archive_sha256.to_owned();
+    let (manifest, archive_sha256, paths) = tokio::task::spawn_blocking(move || {
+        let mut reader = ArchiveDigestReader::new(reader);
+        let manifest = verify(&mut reader)?;
+        let archive_sha256 = reader.finish();
+        ensure!(
+            archive_sha256 == expected_archive_sha256,
+            "archive differs from reviewed recovery point"
+        );
+        let paths = local_keys(&manifest.objects)?;
+        Ok::<_, anyhow::Error>((manifest, archive_sha256, paths))
+    })
+    .await
+    .context("join archive verification")??;
     #[cfg(unix)]
     {
         use std::{
@@ -92,36 +90,44 @@ pub fn verify_local_storage(
             os::unix::fs::{MetadataExt, PermissionsExt},
         };
         let root = root.components().collect::<PathBuf>();
-        let meta = fs::symlink_metadata(&root)?;
-        ensure!(
-            meta.is_dir() && meta.permissions().mode() & 0o077 == 0,
-            "verification requires an existing private real Local Storage root"
-        );
-        let canonical = fs::canonicalize(&root)?;
-        ensure!(
-            canonical.parent().is_some(),
-            "filesystem root is not a restore target"
-        );
-        let identity = (meta.dev(), meta.ino());
-        inspect_tree(&canonical, identity, &paths)?;
-        // The native LocalFileSystem read adapter opens an existing prefix;
-        // unlike runtime initialization it does not provision a root.
-        let store = object_store::local::LocalFileSystem::new_with_prefix(&canonical)?;
-        let executor = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()?;
-        let object_bytes = executor.block_on(verify_objects(&store, &paths, &manifest.objects))?;
-        inspect_tree(&canonical, identity, &paths)?;
-        let observed = fs::symlink_metadata(&root)?;
-        ensure!(
-            observed.is_dir() && (observed.dev(), observed.ino()) == identity,
-            "Local Storage root changed during observation"
-        );
+        let (root, canonical, identity, paths, store) = tokio::task::spawn_blocking(move || {
+            let meta = fs::symlink_metadata(&root)?;
+            ensure!(
+                meta.is_dir() && meta.permissions().mode() & 0o077 == 0,
+                "verification requires an existing private real Local Storage root"
+            );
+            let canonical = fs::canonicalize(&root)?;
+            ensure!(
+                canonical.parent().is_some(),
+                "filesystem root is not a restore target"
+            );
+            let identity = (meta.dev(), meta.ino());
+            inspect_tree(&canonical, identity, &paths)?;
+            // The native read adapter opens an existing prefix, rather
+            // than provisioning a configured runtime root.
+            let store = object_store::local::LocalFileSystem::new_with_prefix(&canonical)?;
+            Ok::<_, anyhow::Error>((root, canonical, identity, paths, store))
+        })
+        .await
+        .context("join Local Storage tree inspection")??;
+        let object_bytes = verify_objects(&store, &paths, &manifest.objects).await?;
+        let object_count = paths.len();
+        tokio::task::spawn_blocking(move || {
+            inspect_tree(&canonical, identity, &paths)?;
+            let observed = fs::symlink_metadata(&root)?;
+            ensure!(
+                observed.is_dir() && (observed.dev(), observed.ino()) == identity,
+                "Local Storage root changed during observation"
+            );
+            Ok::<_, anyhow::Error>(())
+        })
+        .await
+        .context("join final Local Storage tree inspection")??;
         Ok(LocalStorageVerification {
             archive_sha256,
             root_device: identity.0,
             root_inode: identity.1,
-            object_count: paths.len(),
+            object_count,
             object_bytes,
             archive_objects_match: true,
             owner_references_verified: false,
@@ -130,7 +136,7 @@ pub fn verify_local_storage(
     }
     #[cfg(not(unix))]
     {
-        let _ = (root, paths);
+        let _ = (root, paths, manifest, archive_sha256);
         bail!("exact Local Storage placement verification requires Unix")
     }
 }

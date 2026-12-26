@@ -34,6 +34,12 @@ fn excluded_modules(args: &[OsString]) -> Result<Vec<String>> {
         .collect()
 }
 
+fn storage_executor() -> Result<tokio::runtime::Runtime> {
+    Ok(tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?)
+}
+
 fn main() -> Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let (manifest, outcome) = match args.as_slice() {
@@ -280,11 +286,12 @@ fn main() -> Result<()> {
                 && drained == "--writers-drained"
                 && ack_flag == "--archive-sha256" =>
         {
-            let report = rustok_backup_archive::verify_local_storage(
-                open_archive(Path::new(archive))?,
-                Path::new(root),
-                ack.to_str().context("archive SHA-256 must be UTF-8")?,
-            )?;
+            let report =
+                storage_executor()?.block_on(rustok_backup_archive::verify_local_storage(
+                    open_archive(Path::new(archive))?,
+                    Path::new(root),
+                    ack.to_str().context("archive SHA-256 must be UTF-8")?,
+                ))?;
             writeln!(
                 io::stdout().lock(),
                 "{}",
@@ -293,10 +300,11 @@ fn main() -> Result<()> {
             return Ok(());
         }
         [command, path, parent] if command == "restore-local-storage" => {
-            let storage = rustok_backup_archive::restore_local_storage(
-                open_archive(Path::new(path))?,
-                Path::new(parent),
-            )?;
+            let storage =
+                storage_executor()?.block_on(rustok_backup_archive::restore_local_storage(
+                    open_archive(Path::new(path))?,
+                    Path::new(parent),
+                ))?;
             writeln!(io::stdout().lock(), "{}", storage.display())?;
             return Ok(());
         }

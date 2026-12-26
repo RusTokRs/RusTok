@@ -1416,6 +1416,50 @@ unchanged. This is a local signature fixture, not production KMS/Cosign
 evidence or activation. No general tests or old-format compatibility path.
 
 
+### Native signature verification of an exact OCI referrer
+
+The native worker signs the canonical domain-separated OCI reference with
+Cosign's KMS blob-signing command, publishes its keyed Sigstore bundle as an
+immutable OCI referrer, and passes that digest to the publication owner.
+The current native format has no version variant or mutable-tag fallback.
+The registry reader checks both raw manifest digests, exact subject, canonical
+empty config, and a single bounded signature layer. The independently
+configured native signature verifier checks the bundle against the policy's
+digest-pinned KMS public key and trusted root, exact authority, and explicitly
+selected transparency/timestamp policy using actual Cosign. Ordinary module
+attestations retain their separate trust boundary. Qualify with the named
+`native_signature::tests::native_server_signature_actual_cosign_bundle`
+integration under a disposable key and actual digest-pinned Cosign executable;
+no production credentials, no broad test run. Complete release admission,
+Core role-bundle evidence and activation remain downstream.
+
+
+**Executed exact-signature evidence, 2026-12-26.** The two selected worker
+tests passed: `native_server_signature_actual_cosign_bundle` and
+`native_server_signature_inventory_covers_only_verified_server_and_explicit_broker_bytes`.
+Both tests were rerun after bounded asynchronous filesystem staging and
+policy re-read changes against main `a4358b92`; final sync `0830b083`
+contains only unrelated backup/restore workflow, implementation and docs.
+Log SHA-256
+`96a72b9324a32abfc36e973c1a4fb931c00430aed0e84e27531492229d9df2e4`.
+The actual Cosign binary (official release digest
+`sha256:51c91de4d1a42872db0067b48518175e8cb08f6c1d53c21bdc8cb1c552f53afe`)
+signed and verified the canonical payload under a pinned disposable local
+public key and trust root. Fixture artifact
+`sha256:94f3028b14725dbd76774f9611dd2be761bd63de2fb3a64210170a8da6031d71`,
+signature manifest
+`sha256:d612ecf8fe359b1e279e388abdd5d7135a178739ed6daabd01278a217782e87b`
+and bundle
+`sha256:57baa7eb459cdcb933771af1fafe4a8dbfc1c9e852d4b18831eeecbfa5bb4b3a`.
+Exact replay verified; wrong key, forged signature, changed referrer,
+different repository/policy, changed pinned public key and stricter log
+requirement rejected. Real worker code including the KMS-only signing
+boundary compiled; no live KMS credential or registry contacted. The
+migration 000356 is an empty receipt ledger, not a data backfill; its
+missing mode-none registration (previous CI failure) was corrected and
+the targeted backfill-contract validator passed. No general platform tests.
+
+
 ## Module authoring sequence
 
 1. In parallel with isolation, close applicable [registration and consumer

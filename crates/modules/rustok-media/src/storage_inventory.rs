@@ -5,10 +5,12 @@ use std::{collections::BTreeMap, time::Duration};
 
 use chrono::{DateTime, Utc};
 use object_store::{ObjectMeta, ObjectStoreExt, path::Path};
+use rustok_core::migrations::{RestoredOwnerReferenceObservation, observe_restored_database};
 use rustok_storage::{ObjectZone, StorageRuntime};
 use sea_orm::{
-    ColumnTrait, Condition, DatabaseConnection, EntityTrait, PaginatorTrait, QueryFilter,
-    QueryOrder, QuerySelect,
+    AccessMode, ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, DbBackend,
+    EntityTrait, IsolationLevel, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect,
+    TransactionTrait,
 };
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -19,7 +21,7 @@ use crate::{
     dto::DEFAULT_MAX_SIZE,
     entities::{asset, blob, object_write_intent as intent, upload_session as session},
     error::{MediaError, Result},
-    lifecycle::BlobState,
+    lifecycle::{AssetState, BlobState},
     service::{owned_blob_path, owned_staging_path, parse_media_key},
 };
 
@@ -47,6 +49,7 @@ async fn inventory_io_before<T>(
 #[serde(rename_all = "snake_case")]
 pub enum InventoryFinding {
     BlobTracked,
+    ReadyBlobMissing,
     BlobSizeMismatch,
     BlobChecksumVerified,
     BlobChecksumMismatch,
@@ -427,6 +430,231 @@ pub(crate) async fn inventory(
     }
     report.finished_at = Utc::now();
     Ok(report)
+}
+
+/// Database-first verification of persisted Ready blobs and active asset links.
+/// Distinct from LIST-based inventory: absent objects cannot disappear from
+/// this observation. The caller fences all database and Storage writers.
+#[derive(Debug, Serialize)]
+pub struct MediaReadyReferenceVerification {
+    pub tenant_id: Uuid,
+    pub root_device: Option<u64>,
+    pub root_inode: Option<u64>,
+    pub recovery_observation: Option<RestoredOwnerReferenceObservation>,
+    pub ready_blobs: u64,
+    pub blob_findings: BTreeMap<InventoryFinding, u64>,
+    pub active_assets: u64,
+    pub invalid_active_asset_links: u64,
+    pub unconfirmed_put_count: u64,
+    pub ready_references_match: bool,
+    pub serving_authorized: bool,
+}
+
+pub(crate) async fn verify_ready_references(
+    db: &DatabaseConnection,
+    storage: &StorageRuntime,
+    tenant_id: Uuid,
+) -> Result<MediaReadyReferenceVerification> {
+    if tenant_id.is_nil() {
+        return Err(MediaError::NilTenantId);
+    }
+    storage.verify_original_backend()?;
+    #[cfg(unix)]
+    let placement = storage.local_storage_placement()?;
+    #[cfg(unix)]
+    let (root_device, root_inode) = (Some(placement.device), Some(placement.inode));
+    #[cfg(not(unix))]
+    let (root_device, root_inode) = (None, None);
+    let tx = if db.get_database_backend() == DbBackend::Postgres {
+        db.begin_with_config(
+            Some(IsolationLevel::RepeatableRead),
+            Some(AccessMode::ReadOnly),
+        )
+        .await?
+    } else {
+        // The owner supports SQLite fixtures; no mutations are issued.
+        db.begin().await?
+    };
+    let result = async {
+        let observed_database = if db.get_database_backend() == DbBackend::Postgres {
+            Some(observe_restored_database(&tx).await?)
+        } else {
+            None
+        };
+        let mut report = MediaReadyReferenceVerification {
+            tenant_id,
+            root_device,
+            root_inode,
+            recovery_observation: None,
+            ready_blobs: 0,
+            blob_findings: BTreeMap::new(),
+            active_assets: 0,
+            invalid_active_asset_links: 0,
+            unconfirmed_put_count: 0,
+            ready_references_match: false,
+            serving_authorized: false,
+        };
+        let mut cursor = None;
+        loop {
+            let mut query = blob::Entity::find()
+                .filter(blob::Column::TenantId.eq(tenant_id))
+                .filter(blob::Column::State.eq(BlobState::Ready.as_str()))
+                .order_by_asc(blob::Column::Id)
+                .limit(BATCH_SIZE as u64);
+            if let Some(id) = cursor {
+                query = query.filter(blob::Column::Id.gt(id));
+            }
+            let rows = query.all(&tx).await?;
+            if rows.is_empty() {
+                break;
+            }
+            let owners = asset::Entity::find()
+                .filter(asset::Column::TenantId.eq(tenant_id))
+                .filter(asset::Column::Id.is_in(rows.iter().map(|row| row.asset_id)))
+                .all(&tx)
+                .await?
+                .into_iter()
+                .map(|owner| (owner.id, owner))
+                .collect::<BTreeMap<_, _>>();
+            for row in &rows {
+                let finding = match owners
+                    .get(&row.asset_id)
+                    .and_then(|owner| owned_blob_path(row, owner).ok())
+                {
+                    None => InventoryFinding::MetadataConflict,
+                    Some(path) => {
+                        #[cfg(unix)]
+                        let safe_path = storage
+                            .inspect_local_cleanup_paths(std::slice::from_ref(&path))
+                            .await
+                            .is_ok();
+                        #[cfg(not(unix))]
+                        let safe_path = true;
+                        if !safe_path {
+                            InventoryFinding::MetadataConflict
+                        } else {
+                            match inventory_io_before(
+                                INVENTORY_IO_TIMEOUT,
+                                storage.objects.head(&path),
+                            )
+                            .await
+                            {
+                                Err(object_store::Error::NotFound { .. }) => {
+                                    InventoryFinding::ReadyBlobMissing
+                                }
+                                Err(_) => InventoryFinding::BlobChecksumProbeError,
+                                Ok(meta) if meta.location != path => {
+                                    InventoryFinding::MetadataConflict
+                                }
+                                Ok(meta) if u64::try_from(row.size).ok() != Some(meta.size) => {
+                                    InventoryFinding::BlobSizeMismatch
+                                }
+                                Ok(meta) => verify_blob_checksum(storage, &meta, row).await,
+                            }
+                        }
+                    }
+                };
+                report.ready_blobs = report.ready_blobs.checked_add(1).ok_or_else(|| {
+                    MediaError::Db(sea_orm::DbErr::Custom(
+                        "Media ready reference count exceeded".into(),
+                    ))
+                })?;
+                *report.blob_findings.entry(finding).or_default() += 1;
+            }
+            cursor = rows.last().map(|row| row.id);
+        }
+        let mut cursor = None;
+        loop {
+            let mut query = asset::Entity::find()
+                .filter(asset::Column::TenantId.eq(tenant_id))
+                .filter(asset::Column::LifecycleState.eq(AssetState::Active.as_str()))
+                .order_by_asc(asset::Column::Id)
+                .limit(BATCH_SIZE as u64);
+            if let Some(id) = cursor {
+                query = query.filter(asset::Column::Id.gt(id));
+            }
+            let rows = query.all(&tx).await?;
+            if rows.is_empty() {
+                break;
+            }
+            let ids = rows
+                .iter()
+                .filter_map(|row| row.active_blob_id)
+                .collect::<Vec<_>>();
+            let blobs = if ids.is_empty() {
+                BTreeMap::new()
+            } else {
+                blob::Entity::find()
+                    .filter(blob::Column::TenantId.eq(tenant_id))
+                    .filter(blob::Column::Id.is_in(ids))
+                    .all(&tx)
+                    .await?
+                    .into_iter()
+                    .map(|row| (row.id, row))
+                    .collect::<BTreeMap<_, _>>()
+            };
+            for owner in &rows {
+                report.active_assets = report.active_assets.checked_add(1).ok_or_else(|| {
+                    MediaError::Db(sea_orm::DbErr::Custom(
+                        "Media active reference count exceeded".into(),
+                    ))
+                })?;
+                if !owner
+                    .active_blob_id
+                    .and_then(|id| blobs.get(&id))
+                    .is_some_and(|row| {
+                        row.state == BlobState::Ready.as_str()
+                            && owned_blob_path(row, owner).is_ok()
+                    })
+                {
+                    report.invalid_active_asset_links += 1;
+                }
+            }
+            cursor = rows.last().map(|row| row.id);
+        }
+        report.unconfirmed_put_count = intent::Entity::find()
+            .filter(intent::Column::TenantId.eq(tenant_id))
+            .filter(intent::Column::State.eq("writing"))
+            .count(&tx)
+            .await?;
+        #[cfg(unix)]
+        if storage.local_storage_placement()? != placement {
+            return Err(MediaError::Db(sea_orm::DbErr::Custom(
+                "Media Local Storage root changed during reference observation".into(),
+            )));
+        }
+        report.ready_references_match = report
+            .blob_findings
+            .get(&InventoryFinding::BlobChecksumVerified)
+            .copied()
+            .unwrap_or_default()
+            == report.ready_blobs
+            && report.invalid_active_asset_links == 0;
+        if let (Some(database), Some(root_device), Some(root_inode)) =
+            (observed_database, root_device, root_inode)
+        {
+            report.recovery_observation = Some(RestoredOwnerReferenceObservation {
+                owner: "media".to_owned(),
+                tenant_id,
+                database,
+                root_device,
+                root_inode,
+                verified: report.ready_references_match && report.unconfirmed_put_count == 0,
+            });
+        }
+        Ok::<_, MediaError>(report)
+    }
+    .await;
+    match result {
+        Ok(report) => {
+            tx.commit().await?;
+            Ok(report)
+        }
+        Err(error) => {
+            tx.rollback().await?;
+            Err(error)
+        }
+    }
 }
 
 #[cfg(test)]

@@ -659,9 +659,44 @@ structurally rather than through a broad text allowlist.
      The separate schema definition verifier now compares actual normalized
      PostgreSQL 16 schema-only dump and trigger/index state in the locked
      journal snapshot with independently observed, signed-reference evidence
-     for the exact linked inventory. Targeted evidence is pending. This
-     does not authenticate reference provenance or verify owner data,
-     extension internals, Storage references, policy or serving.
+     for the exact linked inventory. [Run 51995770883](https://github.com/RusTokRs/RusTok/actions/runs/51995770883)
+     on `99c1311d` passed fifteen exact unit invocations, both physical
+     fixtures, stock CLI and formatting; real schema drift with unchanged
+     journal was refused. This does not authenticate reference provenance or
+     verify full owner data, extension internals, policy or serving.
+     Media now has a database-first owner-local Ready blob and active asset
+     reference diagnostic, verifying all requested-tenant Ready object
+     bodies and reporting missing objects, metadata conflicts and
+     unconfirmed PUTs without mutation. [Run 51997846761](https://github.com/RusTokRs/RusTok/actions/runs/51997846761)
+     on `85aad2ec` passed the exact Media PostgreSQL 16 owner test (two
+     tenants, missing/corrupt object, invalid active link, unchanged rows
+     and second tenant) and CLI option check.
+     Translation is another direct native Storage data owner: its private
+     interchange objects require owner-authored job/key/length/hash and
+     acknowledged expiry marker verification. The new offline database-first
+     diagnostic covers these states and refuses unresolved publication,
+     processing and cleanup without replay. [Run 51999524233](https://github.com/RusTokRs/RusTok/actions/runs/51999524233)
+     on `63b97123` passed the actual PostgreSQL 16 Translation owner and
+     standalone CLI check, plus nineteen preceding targeted tests.
+     A combined read-only verifier now joins nominated owner/tenant
+     observations (exact physical DB/journal under the canonical writer
+     fence and local root placement) to the archive and migration receipt
+     and rechecks live schema and journal. Targeted coverage evidence is
+     pending; the supplied roster and unsigned observations cannot declare
+     complete owner coverage or grant serving authority. The first aggregate
+     CI run exposed nested Tokio runtime construction in the synchronous
+     Local Storage library path. Both restore and verification now await
+     the caller runtime and isolate blocking archive and tree I/O; the CLI
+     alone owns its executor. The direct async library regression is included
+     in the targeted rerun.
+     Modules' owner-specific artifact-data snapshots, references and
+     protected copy verification stay with the existing Modules control
+     plane; reuse its admitted evidence rather than inspecting its tables
+     from Backup. Forum's direct Storage usage is test infrastructure;
+     its attachment ownership is through Media. This source inventory is
+     not exhaustive admission for independent/custom owners. All tenant and
+     owner coverage, database/root admission, Media rendition/lifecycle,
+     external references and effects remain separate.
      Verify empty
      and retained-data cases, preserve owner rows/objects/history and expose
      partial outcome; Core, active dependency, integrity and security failures

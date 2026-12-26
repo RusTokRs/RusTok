@@ -9,7 +9,7 @@ use rustok_cli_core::{
     CliCoreError, CliCoreResult, CommandDescriptor, CommandOutcome, CommandProvider, CommandRequest,
 };
 use rustok_runtime::{RuntimeComposition, db_clone};
-use rustok_storage::{StorageConfig, StorageRuntime};
+use rustok_storage::{StorageConfig, StorageDriver, StorageRuntime};
 use uuid::Uuid;
 
 const RECONCILIATION_DEFAULT_LIMIT: u64 = 1_000;
@@ -79,6 +79,65 @@ impl MediaCommandProvider {
         .with_data(data))
     }
 
+    async fn verify_references(&self, request: CommandRequest) -> CliCoreResult<CommandOutcome> {
+        let tenant_id = parse_ready_reference_options(&request)?;
+        let host = self
+            .runtime
+            .require_host()
+            .map_err(|_| CliCoreError::CommandFailed {
+                message: "Media reference verification requires the selected database runtime"
+                    .into(),
+            })?;
+        let mut config = self.storage_config()?;
+        if config.driver != StorageDriver::Local {
+            return Err(CliCoreError::InvalidInput {
+                message: "Offline reference verification requires Local Storage".into(),
+            });
+        }
+        // Do not provision an absent root or accept a root symlink. The
+        // operator must fence all writers and mount changes before invocation.
+        let root = std::path::Path::new(&config.local.base_dir)
+            .components()
+            .collect::<std::path::PathBuf>();
+        let metadata =
+            std::fs::symlink_metadata(&root).map_err(|_| CliCoreError::InvalidInput {
+                message: "Media reference verification requires an existing Local Storage root"
+                    .into(),
+            })?;
+        if !metadata.is_dir() || metadata.file_type().is_symlink() {
+            return Err(CliCoreError::InvalidInput {
+                message: "Media reference verification requires a real Local Storage directory"
+                    .into(),
+            });
+        }
+        config.local.fsync = false;
+        let storage = StorageRuntime::local_async(&config.local)
+            .await
+            .map_err(|_| CliCoreError::CommandFailed {
+                message: "failed to open existing Media storage".into(),
+            })?;
+        let service = rustok_media::MediaService::new(db_clone(host), storage);
+        let report = service
+            .verify_ready_storage_references(tenant_id)
+            .await
+            .map_err(|_| CliCoreError::CommandFailed {
+                message: "Media ready reference verification could not complete".into(),
+            })?;
+        let matches = report.ready_references_match && report.unconfirmed_put_count == 0;
+        let data = serde_json::to_value(report).map_err(|_| CliCoreError::CommandFailed {
+            message: "failed to encode Media reference observation".into(),
+        })?;
+        Ok(CommandOutcome::new(
+            if matches { 0 } else { 1 },
+            if matches {
+                "Media Ready blob and active asset references match; serving not authorized"
+            } else {
+                "Media reference mismatch or unconfirmed writes; serving not authorized"
+            },
+            data,
+        ))
+    }
+
     async fn reconcile(&self, request: CommandRequest) -> CliCoreResult<CommandOutcome> {
         let options = parse_reconcile_options(&request)?;
         let host = self
@@ -137,6 +196,12 @@ impl CommandProvider for MediaCommandProvider {
                 "Read-only inventory of tenant Media objects and unconfirmed PUTs",
             )
             .with_dry_run(),
+            CommandDescriptor::new(
+                "media",
+                "verify-references",
+                "Read-only database-first Ready blob and active asset reference verification",
+            )
+            .with_dry_run(),
         ]
     }
 
@@ -144,6 +209,7 @@ impl CommandProvider for MediaCommandProvider {
         match (request.namespace.as_str(), request.name.as_str()) {
             ("media", "reconcile") => self.reconcile(request).await,
             ("media", "inventory") => self.inventory(request).await,
+            ("media", "verify-references") => self.verify_references(request).await,
             _ => Err(CliCoreError::UnknownCommand {
                 namespace: request.namespace,
                 name: request.name,
@@ -208,6 +274,41 @@ fn parse_inventory_options(request: &CommandRequest) -> CliCoreResult<(Uuid, u64
         }
     };
     Ok((tenant, parse_reconcile_limit(options)?, verify_checksums))
+}
+
+fn parse_ready_reference_options(request: &CommandRequest) -> CliCoreResult<Uuid> {
+    let options = request
+        .args
+        .get("options")
+        .and_then(serde_json::Value::as_object)
+        .ok_or_else(|| CliCoreError::InvalidInput {
+            message: "media verify-references expects normalized command options".into(),
+        })?;
+    if options.keys().any(|key| {
+        !matches!(
+            key.as_str(),
+            "tenant-id" | "tenant_id" | "writers-drained" | "writers_drained"
+        )
+    }) || (options.contains_key("tenant-id") && options.contains_key("tenant_id"))
+        || (options.contains_key("writers-drained") && options.contains_key("writers_drained"))
+    {
+        return Err(CliCoreError::InvalidInput {
+            message: "invalid or duplicate Media reference options".into(),
+        });
+    }
+    let drained = options
+        .get("writers-drained")
+        .or_else(|| options.get("writers_drained"));
+    if !matches!(drained, Some(serde_json::Value::Bool(true)))
+        && !matches!(drained, Some(serde_json::Value::String(value)) if value == "true")
+    {
+        return Err(CliCoreError::InvalidInput {
+            message: "media verify-references requires --writers-drained".into(),
+        });
+    }
+    parse_optional_tenant_id(options)?.ok_or_else(|| CliCoreError::InvalidInput {
+        message: "media verify-references requires --tenant-id".into(),
+    })
 }
 
 fn parse_optional_tenant_id(
@@ -298,13 +399,50 @@ mod tests {
         let provider = command_provider(&runtime);
         let commands = provider.commands();
 
-        assert_eq!(commands.len(), 2);
+        assert_eq!(commands.len(), 3);
+        assert_eq!(commands[2].name, "verify-references");
         assert_eq!(commands[0].namespace, "media");
         assert_eq!(commands[0].name, "reconcile");
         assert!(!commands[0].supports_dry_run);
         assert_eq!(commands[1].namespace, "media");
         assert_eq!(commands[1].name, "inventory");
         assert!(commands[1].supports_dry_run);
+    }
+
+    #[test]
+    fn verify_references_requires_drained_writers_and_exact_tenant() {
+        let request = |options| {
+            CommandRequest::new(
+                "media",
+                "verify-references",
+                serde_json::json!({"options":options}),
+                false,
+            )
+        };
+        let tenant = Uuid::new_v4();
+        assert!(
+            parse_ready_reference_options(&request(
+                serde_json::json!({"tenant-id":tenant.to_string()})
+            ))
+            .is_err()
+        );
+        assert!(
+            parse_ready_reference_options(&request(serde_json::json!({"writers-drained":true})))
+                .is_err()
+        );
+        assert!(
+            parse_ready_reference_options(&request(
+                serde_json::json!({"writers-drained":true,"tenant-id":tenant.to_string(),"limit":1})
+            ))
+            .is_err()
+        );
+        assert_eq!(
+            parse_ready_reference_options(&request(
+                serde_json::json!({"writers-drained":true,"tenant-id":tenant.to_string()})
+            ))
+            .unwrap(),
+            tenant
+        );
     }
 
     #[test]

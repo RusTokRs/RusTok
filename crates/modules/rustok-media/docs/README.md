@@ -150,6 +150,46 @@ privacy-preserving 404/internal-error status and static message policy. No statu
 new retry loop, alternate image lookup or exposure of owner diagnostics is introduced.
 This is a metadata-only source change, not new mounted/remote execution evidence.
 
+## Restored Ready reference verification
+
+Use the owner CLI against the separately selected restored database and
+verified existing Local Storage root. Fence all database/Storage writers,
+provider requests and mount changes before running:
+
+```sh
+rustok-cli media verify-references --tenant-id <uuid> --writers-drained
+```
+
+The Media owner scans Ready blob and active asset rows in bounded keyset
+batches in its own read-only PostgreSQL snapshot, never from Storage LIST.
+For each Ready blob it validates the independently stored asset/tenant and
+canonical object key, checks the exact size, and streams the body checksum.
+An absent object, wrong metadata, changed bytes or failed read is not a
+successful reference. For each active asset its active blob must be Ready
+and belong to the same asset and tenant. Unix Local Storage placement and
+paths are checked before observation and root identity is rechecked after.
+The redacted report includes counts, tenant and root device/inode but no
+object keys/content; compare placement to the backup tool's verified root.
+CLI returns failure for mismatches or unresolved PUTs and does not mutate
+rows, repair files, run reconciliation or claim serving admission. An empty
+scope is not proof that a tenant exists or that all tenants were covered.
+Pending/deleted blob lifecycle, renditions, external references,
+other owner domains, authenticated database/root admission and the
+platform recovery operation ledger require separate checks.
+[Run 51997846761](https://github.com/RusTokRs/RusTok/actions/runs/51997846761)
+on `85aad2ec` passed the exact Media owner lifecycle test on a disposable
+PostgreSQL 16 database owned by a non-superuser role, plus the exact CLI
+option test and previous seventeen archive/migration checks. Missing object,
+same-length corruption and invalid active link were refused without changing
+rows/bytes; the second tenant remained healthy.
+On the isolated PostgreSQL recovery path, `recovery_observation` now
+binds verified Ready/active references and absence of unresolved PUTs to the
+exact physical database, terminal migration journal digest, tenant and
+Local Storage root under the canonical transaction writer fence. SQLite
+fixtures do not emit recovery evidence. This unsigned observation must be
+joined to independently admitted recovery context; it grants no serving
+authority.
+
 ## Unconfirmed object-write recovery
 
 The journal's `writing` rows mean that the storage write may still be in flight,

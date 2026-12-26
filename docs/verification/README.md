@@ -181,9 +181,32 @@ The read-only `observe-standard-scope-schema` and
 `verify-standard-scope-schema` commands bind independent schema evidence
 to the signed permit and exact linked inventory, then compare actual
 schema-only definitions and trigger/index state together with the live
-journal under the migration fence. Targeted CI evidence is pending;
-reference provenance, full owner/schema admission, database owner
-references, external effects and serving remain separate.
+journal under the migration fence. [Run 51995770883](https://github.com/RusTokRs/RusTok/actions/runs/51995770883)
+on `99c1311d` passed fifteen exact unit invocations, both physical fixtures,
+stock CLI and formatting; NOT NULL drift with unchanged journal was denied.
+[Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51995770883/artifacts/17930212719).
+Media's owner-local `media verify-references` diagnostic enumerates
+requested-tenant Ready blobs and active asset links from the database
+instead of Storage LIST, reads bodies and compares size/hash, reports
+missing references and unconfirmed PUTs, and never repairs data.
+[Run 51997846761](https://github.com/RusTokRs/RusTok/actions/runs/51997846761) on `85aad2ec`
+passed the exact PostgreSQL 16 Media lifecycle test (two tenants, missing/
+corrupt object, invalid active link and no repair), exact CLI option test
+and seventeen preceding archive/migration checks.
+Translation's owner-local offline reference diagnostic now checks published
+interchange documents, acknowledged fenced zero markers or legacy absence,
+and refuses unresolved lifecycle states from the actual database rows.
+[Run 51999524233](https://github.com/RusTokRs/RusTok/actions/runs/51999524233) on `63b97123`
+passed the exact PostgreSQL 16 Translation owner test and real offline CLI
+including missing/corrupt published document, unresolved publication and
+missing acknowledged zero marker, plus nineteen preceding targeted tests.
+[Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51999524233/artifacts/17932541913).
+The combined `verify-standard-scope-recovery` command checks the supplied
+owner/tenant roster against exact physical target, terminal journal and
+archive/root evidence, then re-observes the live journal and signed-reference
+schema. It refuses missing/duplicate/foreign/failed reports. Targeted CI
+evidence is pending. The reports are unsigned diagnostics, not complete
+authenticated coverage, current policy or serving admission.
 
 ## Main Documents
 

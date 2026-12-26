@@ -445,3 +445,42 @@ wired into this suite is not evidence that it passed or that a pilot is ready.
 - [Central translation plan](../../../../docs/modules/translation-implementation-plan.md)
 - [Translation surface registry](../../../../docs/modules/translation-surfaces.json)
 - [Module authoring guide](../../../../docs/modules/module-authoring.md)
+
+
+## Restored interchange reference verification
+
+For an isolated restore, run the owner diagnostic on the explicitly selected
+tenant with all database/Storage writes and mount changes fenced:
+
+```sh
+DATABASE_URL=<isolated-target-url> rustok-translation-verify-references \
+  --writers-drained --tenant-id <uuid> --storage-root <verified-existing-local-root>
+```
+
+This owner executable uses the same typed
+`verify_interchange_storage_references` implementation as an offline caller.
+It reads the Translation owner's rows in bounded keyset pages inside a
+read-only PostgreSQL snapshot, checks each job/tenant, exact canonical
+object identity and the persisted length, checksum, schema and job locale
+pair of the published document. This is not a Storage LIST: missing
+referenced objects are detected. A confirmed expired fenced object must be
+the original zero-byte marker; a confirmed legacy deletion must be absent.
+Unconfirmed publication, processing or cleanup is reported as unresolved;
+no expiry, import, provider call, deletion or repair is run. The report
+contains bounded counts, tenant and Unix Local root device/inode; match the
+placement to the archive's separate verified root. An empty scope does not
+prove the tenant exists. The diagnostic fails nonzero on disagreement or
+unknown state; it neither authenticates the selected target nor authorizes
+serving. Current operation authority, all-owner/tenant coverage, external
+effects and restoration of worker admission remain independent gates.
+[Run 51999524233](https://github.com/RusTokRs/RusTok/actions/runs/51999524233) on `63b97123`
+passed the exact PostgreSQL 16 owner test and actual offline binary:
+two tenants, missing/corrupt published bytes, unresolved publication and
+confirmed zero marker/missing marker, no repair. The previous nineteen
+targeted tests and stock CLI checks also passed.
+On an isolated PostgreSQL target the owner now also emits
+`recovery_observation` with physical DB identity and exact journal digest
+under the canonical transaction writer fence, tenant, root device/inode,
+and verified outcome. SQLite fixtures do not emit recovery evidence.
+The observation is diagnostic and unsigned; it must be joined to the
+reviewed recovery target and current independently admitted authority.
