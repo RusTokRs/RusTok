@@ -1339,16 +1339,29 @@ pub(super) fn materialize_prepared_runtime_extensions_with_host_providers(
                 .contains("tenant")
                 .then(|| TenantBinding::new(tenant_native.clone(), locales))
         });
-    // General translation locale authority still exists even when the
-    // storefront-specific pair is explicitly withheld.
-    let tenant_locale_policies: TenantLocales = selected_tenant
-        .as_ref()
-        .map(|binding| binding.locales.clone())
-        .or_else(|| runtime_ctx.shared_get::<TenantLocales>())
-        .or_else(|| extensions.get::<TenantLocales>().cloned())
-        .unwrap_or_else(|| tenant_native.clone());
-    runtime_ctx.shared_insert(tenant_locale_policies.clone());
-    extensions.insert(tenant_locale_policies.clone());
+    // A withdrawn storefront pair does not withdraw general language reads.
+    // The explicit general override, including None, applies to both middleware
+    // and application adapters.
+    let selected_locales = runtime_ctx
+        .shared_get::<Option<TenantLocales>>()
+        .or_else(|| extensions.get::<Option<TenantLocales>>().cloned())
+        .unwrap_or_else(|| {
+            selected_tenant
+                .as_ref()
+                .map(|binding| binding.locales.clone())
+                .or_else(|| runtime_ctx.shared_get::<TenantLocales>())
+                .or_else(|| extensions.get::<TenantLocales>().cloned())
+                .or(Some(tenant_native))
+        });
+    runtime_ctx.shared_insert(selected_locales.clone());
+    extensions.insert(selected_locales.clone());
+    if let Some(provider) = &selected_locales {
+        runtime_ctx.shared_insert(provider.clone());
+        extensions.insert(provider.clone());
+    }
+    let locale_policies = rustok_tenant::application_locale_policy_port(selected_locales);
+    runtime_ctx.shared_insert(locale_policies.clone());
+    extensions.insert(locale_policies.clone());
     if registry.contains("channel") {
         type ChannelLocales = rustok_channel_ports::SharedChannelLocalePolicyPort;
         let selected = runtime_ctx
@@ -1361,7 +1374,7 @@ pub(super) fn materialize_prepared_runtime_extensions_with_host_providers(
                     rustok_channel::locale_policy::in_process_channel_locale_policy_port(
                         db.clone(),
                         runtime_ctx.shared_get(),
-                        tenant_locale_policies,
+                        locale_policies,
                     ),
                 )
             });
@@ -1372,6 +1385,11 @@ pub(super) fn materialize_prepared_runtime_extensions_with_host_providers(
             extensions.insert(port);
         }
     }
+    let storefront_languages = selected_tenant
+        .clone()
+        .map(rustok_tenant::ports::storefront_languages);
+    runtime_ctx.shared_insert(storefront_languages.clone());
+    extensions.insert(storefront_languages);
     extensions.insert(selected_tenant.clone());
     if let Some(binding) = selected_tenant {
         extensions.insert(binding);
@@ -1494,9 +1512,21 @@ pub(super) fn materialize_prepared_runtime_extensions_with_host_providers(
     if let Some(reader) = selected_settings {
         extensions.insert(reader);
     }
-    extensions.insert(rustok_api::SharedStaticModuleSettingsTransactionReader(
-        static_settings_reader,
-    ));
+    type SettingsTx = rustok_api::SharedStaticModuleSettingsTransactionReader;
+    let selected_settings_tx = runtime_ctx
+        .shared_get::<Option<SettingsTx>>()
+        .or_else(|| runtime_ctx.shared_get::<SettingsTx>().map(Some))
+        .or_else(|| extensions.get::<Option<SettingsTx>>().cloned())
+        .or_else(|| extensions.get::<SettingsTx>().cloned().map(Some))
+        .unwrap_or_else(|| {
+            Some(rustok_api::SharedStaticModuleSettingsTransactionReader(
+                static_settings_reader,
+            ))
+        });
+    extensions.insert(selected_settings_tx.clone());
+    if let Some(reader) = selected_settings_tx {
+        extensions.insert(reader);
+    }
 
     #[cfg(feature = "mod-ai")]
     {
@@ -2150,6 +2180,56 @@ mod tests {
             } else {
                 assert!(from_extensions.is_none());
                 assert!(in_host.is_none());
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn static_settings_read_and_transaction_selection_are_independent() {
+        type Read = rustok_api::SharedStaticModuleSettingsReader;
+        type Tx = rustok_api::SharedStaticModuleSettingsTransactionReader;
+        let settings = RustokSettings::default();
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        for (withdraw_read, withdraw_tx) in
+            [(false, false), (true, false), (false, true), (true, true)]
+        {
+            let runtime = crate::services::server_runtime_context::ServerRuntimeContext::new(
+                db.clone(),
+                settings.clone(),
+            );
+            let selected = std::sync::Arc::new(
+                rustok_modules::DatabaseStaticModuleSettingsReader::new(db.clone()),
+            );
+            let read = rustok_api::SharedStaticModuleSettingsReader(selected.clone());
+            let tx = rustok_api::SharedStaticModuleSettingsTransactionReader(selected);
+            runtime.shared_insert(read.clone());
+            runtime.shared_insert(tx.clone());
+            if withdraw_read {
+                runtime.shared_insert::<Option<Read>>(None);
+            }
+            if withdraw_tx {
+                runtime.shared_insert::<Option<Tx>>(None);
+            }
+            let extensions = build_shared_runtime_extensions_with_host_providers(
+                &ModuleRegistry::new(),
+                &settings,
+                runtime,
+                crate::auth::test_auth_config(
+                    "test-secret-key-for-unit-tests-only-32bytes!".into(),
+                ),
+            )
+            .unwrap();
+            let host =
+                extensions.apply_to_host_runtime(rustok_api::HostRuntimeContext::new(db.clone()));
+            let selected_read = host.shared_get::<Option<Read>>().unwrap();
+            let selected_tx = host.shared_get::<Option<Tx>>().unwrap();
+            assert_eq!(selected_read.is_none(), withdraw_read);
+            assert_eq!(selected_tx.is_none(), withdraw_tx);
+            if let Some(bound) = selected_read {
+                assert!(std::sync::Arc::ptr_eq(&bound.0, &read.0));
+            }
+            if let Some(bound) = selected_tx {
+                assert!(std::sync::Arc::ptr_eq(&bound.0, &tx.0));
             }
         }
     }

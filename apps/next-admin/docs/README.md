@@ -162,6 +162,13 @@ and surface read errors. Runtime and browser verification remain required.
 
 ## Authentication and session lifecycle
 
+The [Tenant workspace](../../../docs/operations/tenant-runtime-profiles.md#root-tenant-administration)
+is registered by the Tenant Admin package at `/dashboard/tenant`. Its
+navigation requires an authenticated Root authority observation. The gateway
+binds every request to the dashboard document session and uses the current
+tenant credential for the admission check and for tenant lifecycle and native
+module grant commands.
+
 - First-party login and registration use the Rustok cookie-session REST endpoints.
   The backend issues an HttpOnly envelope containing the rotating token and
   independent 256-bit seed. The BFF relays the exact owner-issued envelope

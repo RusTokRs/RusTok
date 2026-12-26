@@ -2577,30 +2577,25 @@ invocation-trace operation drift in unchanged evidence; no execution claim
 for that check. Locked default server/native SSR compilation passed (3m45s).
 
 
-## Tenant owner selection — 2026-12-24
+## Storefront language selection — 2026-12-26
 
-CodeGraph traced the final Tenant root dependencies to StoreContextService's
-implicit tenant read/locale factories and the legacy Shop-route settings
-fallback. Tenant admission and revisioned locale policy now publicize the
-existing DTOs and traits in the pure Tenant ports package. The host selects
-both via TenantStorefrontReadBinding; the default native host supplies one
-service, and an explicit absent storefront slot is authoritative. Mounted,
-detached GraphQL, HTTP, Cart native SSR, staged checkout and the explicit
-legacy checkout select the pair rather than construct Tenant. Journaled
-checkout retains the caller's exact binding. Tenant remains a mandatory
-composition/deployment dependency, not a Commerce production Cargo dependency.
+Commerce receives the host's `StorefrontLanguages` through HTTP, GraphQL,
+native Cart and checkout. The journal retains the selected provider.
+The host verifies active identity before reading the current policy.
+Commerce validates the language snapshot and handles the legacy empty
+revision-zero policy. Existing payment reuse stays independent of fresh
+language resolution. Commerce declares no Tenant package or lifecycle edge.
+See [the language contract](tenant-locale-owner-cutover.md).
 
-The consumer verifies exact active tenant and policy identities, one enabled
-default, unique canonical locales and a nonnegative revision. The legacy
-empty zero-revision projection is retained. Both calls have a caller-owned
-three-second deadline and typed retry/permanent failure classification.
 Shop-route compatibility only reads settings after affirmative no-Channels
 confirmation; it selects the existing static module settings control-plane
 reader, respecting disabled intent and explicit withdrawal. It cannot read
 tenant_modules locally or substitute default routes on unavailable settings.
 No new transport or UI behavior change is claimed.
 
-Strict Tenant ports layout passed: reviewed inventory is 24/31 strict FBA,
+### Evidence for the previous provider pair (2026-12-24)
+
+Strict Tenant ports layout passed. The reviewed inventory is 24/31 strict FBA,
 67 portable links and 51 runtime links. CodeGraph traced 81 symbols across
 eight files. Normal/build Commerce graph excludes Tenant even transitively;
 the Tenant ports graph excludes Core, ORM and runtime. 85 source regression

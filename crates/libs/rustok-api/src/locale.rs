@@ -3,6 +3,79 @@ use std::{fmt, str::FromStr};
 use serde::{Deserialize, Deserializer, Serialize, de::Error as _};
 use thiserror::Error;
 
+/// One language in the configured locale policy.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LocalePolicyEntry {
+    pub locale: TenantLocale,
+    pub name: String,
+    pub native_name: String,
+    pub is_default: bool,
+    pub is_enabled: bool,
+    pub fallback_locale: Option<TenantLocale>,
+}
+
+/// Read-only language settings for the current operation. The host verifies
+/// the owner response before exposing this snapshot to application code.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocalePolicy {
+    pub revision: i64,
+    pub default_locale: TenantLocale,
+    pub locales: Vec<LocalePolicyEntry>,
+}
+
+impl LocalePolicy {
+    /// Validate a complete snapshot before selecting any enabled languages.
+    /// Only consumers with explicit support for legacy default-only settings
+    /// may handle an empty list separately.
+    pub fn validate(&self) -> Result<(), crate::PortError> {
+        if self.revision < 0 {
+            return Err(crate::PortError::invariant_violation(
+                "locale.invalid_revision",
+                "Locale policy revision must be non-negative",
+            ));
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        let mut default_enabled = false;
+        for entry in &self.locales {
+            if !seen.insert(entry.locale.as_str()) {
+                return Err(crate::PortError::invariant_violation(
+                    "locale.duplicate_language",
+                    "Locale policy contains duplicate languages",
+                ));
+            }
+            if entry.is_default != (entry.locale == self.default_locale) {
+                return Err(crate::PortError::invariant_violation(
+                    "locale.inconsistent_default",
+                    "Locale policy has inconsistent default markers",
+                ));
+            }
+            if entry.is_default {
+                default_enabled = entry.is_enabled;
+            }
+        }
+        if !default_enabled {
+            return Err(crate::PortError::invariant_violation(
+                "locale.default_unavailable",
+                "Locale policy requires one enabled default language",
+            ));
+        }
+        Ok(())
+    }
+}
+
+#[async_trait::async_trait]
+pub trait LocalePolicyPort: Send + Sync {
+    async fn read_locale_policy(
+        &self,
+        context: crate::PortContext,
+    ) -> Result<LocalePolicy, crate::PortError>;
+}
+
+/// Language authority for an active storefront. Kept distinct from the
+/// general authoring policy so a withheld storefront cannot inherit it.
+#[derive(Clone)]
+pub struct StorefrontLanguages(pub std::sync::Arc<dyn LocalePolicyPort>);
+
 /// Select the highest-quality runtime-admissible locale using the shared HTTP parser.
 pub fn extract_locale_tag_from_header(header: Option<&str>) -> Option<String> {
     RuntimeLocalePreferences::from_accept_language(header?)

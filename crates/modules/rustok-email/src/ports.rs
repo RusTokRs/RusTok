@@ -406,18 +406,31 @@ mod tests {
     }
 }
 
-/// Platform Settings owner contract for the Email admin adapters. Results must
-/// contain only the settings projection approved for operator display.
+/// Non-secret SMTP settings approved for operator display.
+#[derive(Clone, serde::Serialize)]
+pub struct EmailAdminSmtpSettings {
+    pub host: String,
+    pub port: u16,
+    pub username: String,
+}
+
+/// Active deployment configuration projected for Email administration.
+#[derive(Clone, serde::Serialize)]
+pub struct EmailAdminDeploymentSettings {
+    pub enabled: bool,
+    pub provider: String,
+    pub from: String,
+    pub reset_base_url: Option<String>,
+    pub smtp: EmailAdminSmtpSettings,
+}
+
 #[derive(Clone)]
 pub struct EmailAdminSettingsSnapshot {
-    pub settings: serde_json::Value,
+    pub settings: EmailAdminDeploymentSettings,
     pub schema_version: i32,
 }
 
-#[async_trait]
-pub trait EmailAdminSettings: Send + Sync {
-    async fn read(&self, tenant_id: uuid::Uuid) -> Result<EmailAdminSettingsSnapshot, PortError>;
+impl EmailAdminSettingsSnapshot {
+    /// Deployment configuration has no tenant-specific persisted revision.
+    pub const SCHEMA_VERSION: i32 = 0;
 }
-
-#[derive(Clone)]
-pub struct SharedEmailAdminSettings(pub std::sync::Arc<dyn EmailAdminSettings>);

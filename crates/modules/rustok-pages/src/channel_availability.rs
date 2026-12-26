@@ -128,12 +128,8 @@ pub async fn pages_module_available_from_host(
     let reader = host
         .shared_get::<rustok_api::module_policy::SharedModuleEffectivePolicyReader>()
         .ok_or_else(unavailable)?;
-    let policy = tokio::time::timeout(Duration::from_secs(2), reader.0.resolve(tenant_id))
+    reader
+        .is_enabled(tenant_id, "pages")
         .await
-        .map_err(|_| unavailable())?
-        .map_err(|_| unavailable())?;
-    Ok(policy
-        .decisions
-        .iter()
-        .any(|decision| decision.module_slug == "pages" && decision.enabled))
+        .map_err(|_| unavailable())
 }

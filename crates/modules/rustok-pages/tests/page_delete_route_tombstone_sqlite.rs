@@ -211,10 +211,7 @@ async fn unpublish_receipt_replays_before_a_later_publish_and_cas_check() {
         )
         .await
         .expect("first unpublish should commit");
-    assert_eq!(
-        unpublished.status,
-        rustok_content::entities::node::ContentStatus::Draft
-    );
+    assert_eq!(unpublished.status, rustok_pages::PageStatus::Draft);
 
     let republished = service
         .publish_non_builder_if_current(
@@ -225,10 +222,7 @@ async fn unpublish_receipt_replays_before_a_later_publish_and_cas_check() {
         )
         .await
         .expect("a later publish should commit");
-    assert_eq!(
-        republished.status,
-        rustok_content::entities::node::ContentStatus::Published
-    );
+    assert_eq!(republished.status, rustok_pages::PageStatus::Published);
 
     let replayed = service
         .unpublish_with_receipt(
@@ -246,10 +240,7 @@ async fn unpublish_receipt_replays_before_a_later_publish_and_cas_check() {
         .get(tenant_id, SecurityContext::system(), published.id)
         .await
         .expect("later published page remains current");
-    assert_eq!(
-        current.status,
-        rustok_content::entities::node::ContentStatus::Published
-    );
+    assert_eq!(current.status, rustok_pages::PageStatus::Published);
 }
 
 #[tokio::test]
@@ -310,10 +301,7 @@ async fn archive_receipt_replays_after_a_later_publish() {
         )
         .await
         .expect("archive should commit");
-    assert_eq!(
-        archived.status,
-        rustok_content::entities::node::ContentStatus::Archived
-    );
+    assert_eq!(archived.status, rustok_pages::PageStatus::Archived);
 
     let published = service
         .publish_non_builder_if_current(
@@ -324,10 +312,7 @@ async fn archive_receipt_replays_after_a_later_publish() {
         )
         .await
         .expect("a later publish should commit");
-    assert_eq!(
-        published.status,
-        rustok_content::entities::node::ContentStatus::Published
-    );
+    assert_eq!(published.status, rustok_pages::PageStatus::Published);
 
     let replayed = service
         .archive_with_receipt(tenant_id, security, draft.id, Some(draft.version), key)

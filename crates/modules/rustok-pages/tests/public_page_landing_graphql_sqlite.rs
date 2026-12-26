@@ -10,6 +10,8 @@
 //! owner of a page, so it reads the document only through a grant that covers every page. The
 //! landing is read through the versioned Pages artifact cache when the host provides one.
 
+mod support;
+
 use std::error::Error;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -17,12 +19,25 @@ use std::time::Duration;
 use async_graphql::{EmptySubscription, Request as GraphqlRequest, Schema, Variables};
 use async_trait::async_trait;
 use chrono::{Duration as ChronoDuration, Utc};
-use rustok_api::{AuthContext, Permission, RequestContext, TenantContext};
+use rustok_api::{
+    AuthContext, ChannelResolutionSource, HostRuntimeContext, ModuleEffectivePolicyDecisionView,
+    ModuleEffectivePolicySelectionSource, ModuleEffectivePolicyView, Permission, PortContext,
+    PortError, RequestContext, TenantContext,
+    graphql::GraphqlRuntimeInputs,
+    module_policy::{
+        ModuleEffectivePolicyReader, ModuleEffectivePolicyReaderError,
+        SharedModuleEffectivePolicyReader,
+    },
+};
 use rustok_channel::ChannelModule;
-use rustok_content::entities::node::ContentStatus;
+use rustok_channel_ports::{
+    ActiveChannelSelection, ActiveChannelSelectionPort, CHANNEL_ACTIVE_SELECTION_CLAIM,
+    ChannelSelection,
+};
 use rustok_core::{MigrationSource, Rbac, SecurityContext, UserRole};
 use rustok_outbox::{OutboxTransport, SysEventsMigration, TransactionalEventBus};
 use rustok_page_builder::PageBuilderReviewedPublishRuntime;
+use rustok_pages::PageStatus;
 use rustok_pages::dto::{
     CreatePageInput, ListPagesFilter, PageBodyInput, PageBodyRevisionInput, PageTranslationInput,
     PublishPageInput, ReviewedPagePublishRuntimeInput, SavePageDocumentInput,
@@ -31,7 +46,7 @@ use rustok_pages::entities::{
     page, page_body, page_published_landing_artifact, page_static_landing_artifact,
 };
 use rustok_pages::graphql::PagesGraphqlRuntimeData;
-use rustok_pages::services::{PageBuilderArtifactService, PageService};
+use rustok_pages::services::PageBuilderArtifactService;
 use rustok_pages::{
     PAGES_STOREFRONT_CACHE_TTL_SECS, PageCacheError, PageCacheGenerationSnapshot,
     PageTemplateService, PagesCacheReadPort, PagesCacheReadRuntime, PagesModule, PagesMutation,
@@ -202,9 +217,9 @@ async fn page_lists_apply_the_same_bounds_to_authors_and_visitors() -> TestResul
         );
     }
 
-    let service = PageService::new(db.clone(), event_bus(&db));
+    let service = support::page_service(db.clone(), event_bus(&db));
     let filter = ListPagesFilter {
-        status: Some(ContentStatus::Draft),
+        status: Some(PageStatus::Draft),
         page: 1,
         per_page: u64::MAX,
         ..Default::default()
@@ -236,7 +251,7 @@ async fn public_pages_list_uses_request_locale_before_tenant_fallback() -> TestR
     let tenant_id = Uuid::new_v4();
     let db = setup_db(tenant_id).await?;
     enable_pages_module(&db, tenant_id).await?;
-    let service = PageService::new(db.clone(), event_bus(&db));
+    let service = support::page_service(db.clone(), event_bus(&db));
     let draft = service
         .create(
             tenant_id,
@@ -317,7 +332,7 @@ async fn public_page_by_slug_ranks_only_locales_visible_in_the_channel() -> Test
     let tenant_id = Uuid::new_v4();
     let db = setup_db(tenant_id).await?;
     enable_pages_module(&db, tenant_id).await?;
-    let service = PageService::new(db.clone(), event_bus(&db));
+    let service = support::page_service(db.clone(), event_bus(&db));
     let mut pages = Vec::new();
     for (locale, channel) in [("en", "web"), ("fr", "mobile")] {
         let draft = service
@@ -894,7 +909,7 @@ async fn layout_assignment_options_are_page_scoped_and_intersect_exact_locales()
     let db = setup_db(tenant).await?;
     enable_pages_module(&db, tenant).await?;
     let actor = Uuid::new_v4();
-    let service = PageService::new(db.clone(), event_bus(&db));
+    let service = support::page_service(db.clone(), event_bus(&db));
     let layout = PageTemplateService::new(db.clone());
     let system = SecurityContext::system();
     for (key, locale) in [
@@ -997,7 +1012,7 @@ async fn proposed_layout_previews_the_exact_saved_draft_without_changing_live_co
     enable_pages_module(&db, tenant).await?;
     let system = SecurityContext::system();
     let fixture = create_reviewed_published_page(&db, event_bus(&db), tenant).await?;
-    let service = PageService::new(db.clone(), event_bus(&db));
+    let service = support::page_service(db.clone(), event_bus(&db));
     let before = service.get(tenant, system.clone(), fixture.page_id).await?;
     SiteSymbolService::new(db.clone())
         .save(
@@ -1146,7 +1161,7 @@ async fn layout_usage_is_manage_only_and_lists_exact_published_translations() ->
             .len(),
         1
     );
-    let service = PageService::new(db.clone(), event_bus(&db));
+    let service = support::page_service(db.clone(), event_bus(&db));
     let system = SecurityContext::system();
     PageTemplateService::new(db.clone())
         .save(tenant_id, &system, "site", "en", vec![], vec![], None)
@@ -1356,7 +1371,7 @@ async fn saved_preview_is_exact_scoped_and_read_only_without_template_manage() -
     enable_pages_module(&db, tenant_id).await?;
     let owner = Uuid::new_v4();
     let system = SecurityContext::system();
-    let service = PageService::new(db.clone(), event_bus(&db));
+    let service = support::page_service(db.clone(), event_bus(&db));
     let body = service
         .get(tenant_id, system.clone(), fixture.page_id)
         .await?
@@ -1691,6 +1706,70 @@ fn auth_with_grant(
     }
 }
 
+// The fixture tests Pages' visibility, not Channel persistence or Modules policy.
+// Supply both authoritative host ports so only a verified exact Channel reaches Pages.
+struct LandingFixtureHost(Uuid);
+
+fn fixture_channel_id(slug: &str) -> Option<Uuid> {
+    match slug {
+        "web" => Some(Uuid::from_u128(1)),
+        "mobile" => Some(Uuid::from_u128(2)),
+        _ => None,
+    }
+}
+
+#[async_trait]
+impl ActiveChannelSelectionPort for LandingFixtureHost {
+    async fn resolve_active_selection(
+        &self,
+        context: PortContext,
+        selector: ChannelSelection,
+    ) -> Result<ActiveChannelSelection, PortError> {
+        assert_eq!(context.tenant_id, self.0.to_string());
+        assert!(
+            context
+                .claims
+                .iter()
+                .any(|claim| claim == CHANNEL_ACTIVE_SELECTION_CLAIM)
+        );
+        assert_eq!(context.deadline_ms, Some(2000));
+        let ChannelSelection::IdAndSlug { id, slug } = selector else {
+            panic!("Pages must verify the exact resolved channel identity");
+        };
+        if fixture_channel_id(&slug) != Some(id) {
+            return Err(PortError::validation(
+                "fixture.channel_invalid",
+                "Unknown fixture channel",
+            ));
+        }
+        Ok(ActiveChannelSelection {
+            tenant_id: self.0,
+            id,
+            slug,
+        })
+    }
+}
+
+#[async_trait]
+impl ModuleEffectivePolicyReader for LandingFixtureHost {
+    async fn resolve(
+        &self,
+        tenant_id: Uuid,
+    ) -> Result<ModuleEffectivePolicyView, ModuleEffectivePolicyReaderError> {
+        assert_eq!(tenant_id, self.0);
+        Ok(ModuleEffectivePolicyView {
+            policy_revision: "landing-fixture".into(),
+            decisions: vec![ModuleEffectivePolicyDecisionView {
+                module_slug: "pages".into(),
+                enabled: true,
+                selection_source: ModuleEffectivePolicySelectionSource::TenantOverride,
+                policy_revision: "landing-fixture".into(),
+                denial_reasons: vec![],
+            }],
+        })
+    }
+}
+
 fn schema(
     db: &DatabaseConnection,
     tenant_id: Uuid,
@@ -1707,12 +1786,18 @@ fn schema_with_cache(
     auth: Option<AuthContext>,
     cache: Option<PagesCacheReadRuntime>,
 ) -> PagesSchema {
+    let selected = Arc::new(LandingFixtureHost(tenant_id));
+    let channel_provider: Arc<dyn ActiveChannelSelectionPort> = selected.clone();
+    let host = HostRuntimeContext::new(db.clone())
+        .with_shared_value(channel_provider)
+        .with_shared_value(SharedModuleEffectivePolicyReader(selected));
     let builder = Schema::build(
         PagesQuery::default(),
         PagesMutation::default(),
         EmptySubscription,
     )
     .data(db.clone())
+    .data(GraphqlRuntimeInputs::new(host))
     .data(event_bus(db))
     .data(TenantContext {
         id: tenant_id,
@@ -1723,14 +1808,12 @@ fn schema_with_cache(
         default_locale: "en".to_string(),
         is_active: true,
     })
-    // The channel is addressed by slug only: without a channel id the per-channel module
-    // binding is not consulted, so the page channel allowlist is the gate under test.
     .data(RequestContext {
         tenant_id,
         user_id: auth.as_ref().map(|auth| auth.user_id),
-        channel_id: None,
+        channel_id: channel_slug.and_then(fixture_channel_id),
         channel_slug: channel_slug.map(ToOwned::to_owned),
-        channel_resolution_source: None,
+        channel_resolution_source: channel_slug.map(|_| ChannelResolutionSource::Host),
         locale: "en".to_string(),
         correlation_id: "pages-public-landing".to_string(),
     });
@@ -1793,7 +1876,7 @@ async fn enable_pages_module(db: &DatabaseConnection, tenant_id: Uuid) -> TestRe
 }
 
 async fn create_unpublished_page(db: &DatabaseConnection, tenant_id: Uuid) -> TestResult<Uuid> {
-    let page = PageService::new(db.clone(), event_bus(db))
+    let page = support::page_service(db.clone(), event_bus(db))
         .create(
             tenant_id,
             SecurityContext::system(),
@@ -1886,7 +1969,7 @@ async fn create_reviewed_published_page_with_layout(
             }
         }]
     });
-    let service = PageService::new(db.clone(), event_bus);
+    let service = support::page_service(db.clone(), event_bus);
     let draft = service
         .create(
             tenant_id,
@@ -2018,6 +2101,10 @@ async fn setup_db(tenant_id: Uuid) -> TestResult<DatabaseConnection> {
         )"
         .to_string(),
     ))
+    .await?;
+    db.execute_unprepared(
+        "CREATE VIEW IF NOT EXISTS tenant_identity_keys AS SELECT id FROM tenants",
+    )
     .await?;
 
     // Channel's OAuth binding migrations inspect the Auth-owned tenant key.

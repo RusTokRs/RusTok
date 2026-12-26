@@ -5,6 +5,7 @@
 ### Primary Public Functions
 
 - `build_registry`: Assembles compile-time selected module implementations into `ModuleRegistry`.
+- `attach_standalone_tenant_reader` supplies the Tenant owner’s `TenantReadFactory` for operational commands and preserves an explicit host binding.
 - `attach_standalone_blog_admission` (`mod-blog`): Enriches an operational host with the transaction-bound Blog policy provider, preserving an existing provider and rejecting mismatched composition/package evidence on write.
 - `build_runtime_extensions`: Seeds runtime extensions from active modules and registers selected cross-module bridges.
 - `composition_identity`: Computes stable deterministic fingerprint (`hash`, `revision`, `modules`) of active distribution.
@@ -162,7 +163,9 @@ Source regression definitions are unrun.
 ### Static installation settings authority
 
 `compiled_module_settings_schemas()` resolves the owner settings declared in
-package manifests embedded for the compiled distribution. Known empty schemas
+package manifests embedded alongside the compiled modules. Scaffold registers
+each module and its package bytes in the same registry entry. Installer schema
+reads and composition digests use that entry. Known empty schemas
 are distinct from missing or invalid evidence; promoted modules without an
 embedded package contract remain unavailable to this resolver. The composition
 hash uses snapshot version 2 and binds the canonical schema digests alongside

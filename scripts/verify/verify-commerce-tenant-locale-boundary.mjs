@@ -20,47 +20,29 @@ const tests = read('crates/modules/rustok-commerce/tests/context_service_test.rs
 const support = read('crates/modules/rustok-commerce/tests/support/mod.rs');
 const evidence = read('crates/modules/rustok-commerce/docs/tenant-locale-owner-cutover.md');
 
-const serverFeatures = cargo.match(/^server\s*=\s*\[([^\]]*)\]/m)?.[1] ?? '';
-if (
-  !/^rustok-tenant-ports\s*=\s*\{[^}]*\bworkspace\s*=\s*true\b[^}]*\}/m.test(cargo) ||
-  !serverFeatures.includes('"dep:rustok-tenant-ports"') ||
-  serverFeatures.includes('"dep:rustok-tenant"')
-) {
-  fail('commerce server must enable portable tenant owner contracts, not the runtime');
+if (cargo.includes('rustok-tenant') || /^tenant\s*=/m.test(manifest) ||
+    moduleSrc.includes('"tenant",') || lib.includes('"tenant",')) {
+  fail('Commerce cannot require a Tenant package or lifecycle edge');
 }
-if (!manifest.includes('tenant = { version_req = ">=0.1.0" }')) {
-  fail('commerce module manifest must declare the tenant owner dependency');
-}
-if (!moduleSrc.includes('"tenant",') && !lib.includes('"tenant",')) {
-  fail('CommerceModule runtime dependencies must include tenant');
-}
-const rootDependency = 'commerce = { crate = "rustok-commerce", source = "path", path = "crates/modules/rustok-commerce", depends_on = ["tenant",';
-if (!rootManifest.includes(rootDependency)) {
-  fail('root modules.toml must order commerce after tenant');
-}
-if (!exampleManifest.includes(rootDependency)) {
-  fail('modules.toml.example must mirror the commerce tenant dependency');
+for (const preset of [rootManifest, exampleManifest, read('modules.marketplace.toml'), read('modules.runtime-local.toml')]) {
+  const deps = preset.match(/^commerce\s*=.*depends_on\s*=\s*\[([^\]]*)\]/m)?.[1];
+  if (!deps || deps.includes('"tenant"')) fail('Commerce preset dependency drift');
 }
 
 for (const marker of [
-  'tenant_read: Option<TenantStorefrontReadBinding>',
-  'binding.tenant.read_tenant(',
-  'binding.locales.read_locale_policy(',
-  'bounded_tenant_read(',
-  'TenantReadSelector::Id(tenant_id)',
-  'include_inactive: false',
+  'storefront_languages: Option<StorefrontLanguages>',
+  'bounded_language_read(',
   '.read_locale_policy(',
+  'policy.validate()',
   'policy.default_locale.into_inner()',
   '.filter(|locale| locale.is_enabled)',
   'TenantLocale::new(value)',
-  'tenant.read_identity_mismatch',
-  'tenant.locale_policy_identity_mismatch',
   'tenant.locale_policy_invalid_default',
   '.filter(|locale| available_locales.contains(locale))',
   'requested_locale: admitted_locale.map(str::to_string)',
   'StoreContextError::TenantBoundary',
 ]) {
-  if (!context.includes(marker)) fail(`commerce tenant locale owner boundary missing ${marker}`);
+  if (!context.replace(/\s+/g, '').includes(marker.replace(/\s+/g, ''))) fail(`commerce tenant locale owner boundary missing ${marker}`);
 }
 
 for (const forbidden of [
@@ -70,7 +52,6 @@ for (const forbidden of [
   'tenant.locale_policy_default_mismatch',
   'SELECT default_locale FROM tenants',
   'SELECT locale FROM tenant_locales',
-  'fn load_default_locale(',
   'fn load_enabled_locales(',
   'ConnectionTrait',
   'Statement',
@@ -98,14 +79,14 @@ for (const marker of [
 }
 
 for (const marker of [
-  'Status: `runtime_verified`',
+  'Status: `source_only`',
   'Severity: `P1`',
-  '`TenantReadPort`',
-  '`TenantLocalePolicyPort`',
+  '`StorefrontLanguages`',
+  '`LocalePolicyPort`',
   '`pt_br -> pt-BR`',
   'does not promote Commerce FBA/FFA status',
 ]) {
   if (!evidence.includes(marker)) fail(`commerce tenant locale evidence missing ${marker}`);
 }
 
-console.log('[verify-commerce-tenant-locale-boundary] commerce declares and consumes tenant owner ports with canonical locale semantics');
+console.log('[verify-commerce-tenant-locale-boundary] Commerce consumes host-provided language settings with canonical locale semantics');

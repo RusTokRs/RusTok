@@ -234,7 +234,7 @@ for (const marker of [
   'endpoint = "pages/inline-edit/bootstrap"',
   'endpoint = "pages/inline-edit/commit"',
   "load_inline_edit_document(",
-  ".save_document(",
+  ".save_inline_document(",
   "expected_revision: claims.revision_id.clone()",
 ]) need(consumer, marker, "downstream Pages owner");
 

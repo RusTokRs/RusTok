@@ -201,7 +201,7 @@ impl TranslationExchangeService {
     pub fn new(
         database: DatabaseConnection,
         providers: Arc<rustok_translation_targets::TranslationTargetRegistry>,
-        tenant_locale_policies: Arc<dyn rustok_tenant_ports::TenantLocalePolicyPort>,
+        locale_policies: Arc<dyn rustok_api::LocalePolicyPort>,
         event_bus: rustok_core::events::TransactionalEventBus,
         storage: StorageRuntime,
     ) -> Self {
@@ -209,7 +209,7 @@ impl TranslationExchangeService {
             interchange: TranslationInterchangeService::new(
                 database.clone(),
                 providers,
-                tenant_locale_policies,
+                locale_policies,
                 event_bus,
             ),
             database,

@@ -24,7 +24,7 @@
 ## Domain Collaborations
 - **`rustok-navigation`**: Consumes backend menu bindings and localized items.
 - **`rustok-channel`**: Binds active navigation slots per sales channel.
-- **`rustok-tenant`**: Scopes navigation menus to the authenticated tenant.
+- Host request context scopes public menus to the admitted tenant and channel.
 
 ## Minimum Contract Set
 ### Input DTOs/Commands

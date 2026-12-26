@@ -42,30 +42,14 @@ tracks the shared manifest check and outstanding deployment evidence.
   bindings, exact tenant resolution and duplicate signature headers.
   Runtime execution and webhook deployment evidence still require maintainer tests.
 
-### Tenant read factory contract cutover (pass 1)
+### Webhook route selection
 
-On base `c7b2ebc34d`, CodeGraph `callers TenantReadFactory` and `impact
-TenantReadFactory` traced the owner registration, Automation webhook and
-its selected-provider regression. Source cross-check found no other native
-consumer of the former Tenant runtime factory. Publish the same factory
-in `rustok-tenant-ports` as `TenantReadFactory<C>`: the Tenant owner registers
-its concrete connection type, the Automation consumer resolves that exact
-type and does not link the Tenant runtime. Normal/build dependency tree
-confirms the absence of the Tenant owner package. The existing signed byte
-and no-default-tenant invariants are unchanged. The consumer independently
-bounds the selected provider call to the same five-second deadline; rejects
-wrong or inactive identities before Workflow dispatch; and maps a provider
-invariant violation to unavailable, not caller validation failure.
-Six focused webhook regressions and one Tenant owner registration test passed
-on the cutover working tree before its inclusion in `9b28613e23`. Automation's
-strict remediation gate passed after the HTTP header comparison correction;
-`verify-automation-owner-boundary.mjs` and Tenant library Clippy on refreshed
-`c5bc21e86f` also passed. CodeGraph now resolves the portable definition,
-owner registration and three selected-provider regression call sites. The
-Tenant all-targets gate is not green: its unrelated PostgreSQL migration test
-still has the pre-existing needless-borrow warning. This is not deployment proof.
-The Workflow ports runtime dependency, installation and actual webhook
-publication/deployment remain separate open operations.
+The platform publishes `WebhookRouteFactory` through runtime extensions.
+Automation keeps the public URL and forwards the original bytes and single
+signature header to Workflow. The resolver checks activity and the exact
+route. No default project may replace a rejected destination. The package
+has no Tenant dependency. Exercise missing and stalled routing, mismatched
+identity and signed dispatch through the host before claiming runtime proof.
 
 ## Build selection
 

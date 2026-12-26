@@ -25,6 +25,7 @@ PLATFORM = {
     "cache": "mode redis_host redis_port redis_password redis_db redis_url",
 }
 SECRET_KEYS = {"redis_password", "redis_url", "password", "client_secret", "clientSecret", "secret"}
+NATIVE_REVIEW_FIELDS = {"blog": frozenset({"comments_port_timeout_ms"})}
 QUERY = """
 SELECT 'native', module_slug, CAST(settings AS TEXT) FROM tenant_modules
 UNION ALL
@@ -72,10 +73,13 @@ def nested_field_paths(spec, path):
         yield from nested_field_paths(items, path + "[]")
 
 
-def inspect_fields(value, fields, counts, prefix=""):
+def inspect_fields(value, fields, counts, prefix="", review_fields=()):
     for key, item in value.items():
         if key not in fields:
-            counts["unknown_keys"] += 1
+            if key in review_fields:
+                counts.setdefault("review_fields", Counter())[key] += 1
+            else:
+                counts["unknown_keys"] += 1
             continue
         path = prefix + key
         counts["fields"][path] += 1
@@ -134,7 +138,8 @@ def summarize(rows, packages):
             counts["secret_candidates"] += 1
         if known:
             counts.setdefault("fields", Counter())
-            inspect_fields(value, schemas[kind][identity], counts)
+            review_fields = NATIVE_REVIEW_FIELDS.get(identity, ()) if kind == "native" else ()
+            inspect_fields(value, schemas[kind][identity], counts, review_fields=review_fields)
     return result
 
 

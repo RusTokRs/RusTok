@@ -203,6 +203,11 @@ and makes injected clock/ID/event-writer infrastructure request-dependent.
   still required for child rows. It rejects ambiguous
   parent identities through the tenant-owned SQLite key projection, mixed
   representations, and orphaned matching rows.
+- The same reader implements `granted_settings` and `granted_settings_in_tx`.
+  They distinguish an absent row, explicit grant denial and granted settings,
+  independently of enablement intent. Only granted rows return feature data.
+  Transactional reads use the same PostgreSQL gate even for a missing row.
+  Ordinary `settings` snapshots keep their existing effective enablement projection.
 - `postgres_discovery_tenants` publishes a PostgreSQL read for static module
   discovery. It accepts validated declaration identifiers and projects tenant
   IDs whose lifecycle intent is explicitly enabled and whose setting is the
@@ -432,6 +437,24 @@ and makes injected clock/ID/event-writer infrastructure request-dependent.
   or expiry extension is minted. Installer completion refuses expired or
   invalidated marked observations. The stock activation CLI submits this
   independently signed command; the executor cannot grant it.
+  `authorize_native_recovery_serving` recomputes the exact still-live,
+  healthy Recovery cutover plan and requires separate operator authority
+  for its reviewed digest and bounded renewable horizon. It reuses the
+  serving lease store without changing either head. Only the Recovery
+  host's `confirm_native_recovery_serving_continuity` can acknowledge the
+  exact consumed traffic grant before temporary ingress expires; the
+  Recovery agent port rejects renewal before that acknowledgement. The
+  separate `inspect_native_recovery_activation` and
+  `activate_native_recovery_serving` owner APIs require a fresh renewed
+  generation, a second independent approval and the frozen direct
+  predecessor. The transaction reselects the retained release, advances
+  the observed rollout and assignment, and emits Recovery convergence
+  with the immutable authority and migration journal continuity proof.
+  Recovery and Update read, renew, handoff and activation paths are
+  non-interchangeable. These are trusted owner/host ports only: the
+  stock Recovery CLI, mTLS RPCs, host control frame and agent renewable
+  supervisor are not yet composed for sustained Recovery and must not
+  treat read-only cutover preflight as activation authority.
 - `SeaOrmModuleTransitionService` (via `ModuleControlPlane::transitions()`)
   owns durable transition checkpoints and the governed artifact transition:
   `start_governed_automatic_artifact_transition` accepts a

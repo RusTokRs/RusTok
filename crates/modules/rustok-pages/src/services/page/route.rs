@@ -8,7 +8,7 @@ use sea_orm::{
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use rustok_content::entities::node::ContentStatus;
+use crate::PageStatus;
 use rustok_core::error::{ErrorKind, RichError};
 
 use crate::dto::PageTranslationInput;
@@ -94,7 +94,7 @@ impl PageRouteService {
             .one(txn)
             .await?
             .ok_or_else(page_route_not_found)?;
-        if storage_to_status(&page.status)? != ContentStatus::Published {
+        if storage_to_status(&page.status)? != PageStatus::Published {
             return Err(page_route_not_found());
         }
 
@@ -255,7 +255,7 @@ pub(super) async fn record_published_route_snapshots_in_tx(
     page_id: Uuid,
     page_status: &str,
 ) -> PagesResult<u32> {
-    if storage_to_status(page_status)? != ContentStatus::Published {
+    if storage_to_status(page_status)? != PageStatus::Published {
         return Ok(0);
     }
 
@@ -411,7 +411,7 @@ pub(super) async fn record_published_slug_redirects_in_tx(
     page_status: &str,
     translations: &[PageTranslationInput],
 ) -> PagesResult<()> {
-    if storage_to_status(page_status)? != ContentStatus::Published {
+    if storage_to_status(page_status)? != PageStatus::Published {
         return Ok(());
     }
 
@@ -577,7 +577,7 @@ async fn load_current_published_routes(
         .select_only()
         .column(page::Column::Id)
         .filter(page::Column::TenantId.eq(tenant_id))
-        .filter(page::Column::Status.eq(status_to_storage(&ContentStatus::Published)))
+        .filter(page::Column::Status.eq(status_to_storage(&PageStatus::Published)))
         .filter(page::Column::Id.is_in(page_ids))
         .into_tuple::<Uuid>()
         .all(txn)

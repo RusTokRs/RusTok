@@ -1,3 +1,5 @@
+mod support;
+
 use std::env;
 use std::error::Error;
 use std::sync::Arc;
@@ -14,7 +16,6 @@ use rustok_pages::entities::{
     page, page_artifact_rebuild_operation, page_publish_operation_artifact,
     page_publish_rebuild_source, page_published_landing_artifact, page_static_landing_artifact,
 };
-use rustok_pages::services::PageService;
 use sea_orm::{
     ColumnTrait, ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbBackend,
     EntityTrait, PaginatorTrait, QueryFilter, Statement,
@@ -89,7 +90,7 @@ async fn explicit_rebuild_reproduces_missing_source_artifact_from_retained_prove
     let db = database.connection().await?;
     let tenant_id = Uuid::new_v4();
     enable_pages_module(&db, tenant_id).await?;
-    let service = PageService::new(
+    let service = support::page_service(
         db.clone(),
         TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone()))),
     );

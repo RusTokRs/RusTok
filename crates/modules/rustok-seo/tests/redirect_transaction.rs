@@ -9,11 +9,9 @@ use rustok_seo::entities::{seo_event_delivery, seo_redirect};
 use rustok_seo::{
     SeoApplicationServices, SeoRedirectInput, SeoRedirectMatchType, SeoTargetRegistry,
 };
-use rustok_tenant::entities::tenant_module;
-use sea_orm::ActiveValue::Set;
 use sea_orm::{
-    ActiveModelTrait, ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbBackend,
-    EntityTrait, PaginatorTrait, Statement,
+    ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbBackend, EntityTrait,
+    PaginatorTrait, Statement,
 };
 use serde_json::json;
 use uuid::Uuid;
@@ -146,21 +144,15 @@ async fn create_tables(db: &DatabaseConnection) {
 }
 
 async fn insert_seo_settings(db: &DatabaseConnection, tenant_id: Uuid) {
-    let now = chrono::Utc::now();
-    tenant_module::ActiveModel {
-        id: Set(Uuid::new_v4()),
-        tenant_id: Set(tenant_id),
-        module_slug: Set("seo".to_string()),
-        allowed: sea_orm::NotSet,
-        enabled: Set(Some(true)),
-        settings: Set(json!({
+    rustok_test_host::enable_module(
+        db,
+        tenant_id,
+        "seo",
+        json!({
             "allowed_redirect_hosts": [],
             "sitemap_enabled": false
-        })),
-        created_at: Set(now.into()),
-        updated_at: Set(now.into()),
-    }
-    .insert(db)
+        }),
+    )
     .await
     .expect("failed to insert SEO settings");
 }

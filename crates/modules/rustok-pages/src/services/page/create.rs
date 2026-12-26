@@ -9,8 +9,8 @@ use sha2::{Digest, Sha256};
 use tracing::instrument;
 use uuid::Uuid;
 
+use crate::PageStatus;
 use rustok_api::{Action, Resource};
-use rustok_content::entities::node::ContentStatus;
 use rustok_core::{
     PermissionScope, SecurityContext,
     error::{ErrorKind, RichError},
@@ -266,7 +266,7 @@ impl PageService {
         let page_id = Uuid::new_v4();
 
         if body_uses_builder_capability(body.as_ref()) {
-            Self::ensure_builder_enabled_in_tx(&txn, tenant_id).await?;
+            self.ensure_builder_enabled_in_tx(&txn, tenant_id).await?;
         }
 
         if template != "default" {
@@ -290,7 +290,7 @@ impl PageService {
             id: Set(page_id),
             tenant_id: Set(tenant_id),
             author_id: Set(security.user_id),
-            status: Set(status_to_storage(&ContentStatus::Draft).to_string()),
+            status: Set(status_to_storage(&PageStatus::Draft).to_string()),
             template: Set(template),
             metadata: Set(metadata),
             created_at: Set(now),
@@ -482,7 +482,7 @@ impl PageService {
             id: Set(new_page_id),
             tenant_id: Set(tenant_id),
             author_id: Set(security.user_id),
-            status: Set(status_to_storage(&ContentStatus::Draft).to_string()),
+            status: Set(status_to_storage(&PageStatus::Draft).to_string()),
             template: Set(template),
             metadata: Set(metadata),
             created_at: Set(now),

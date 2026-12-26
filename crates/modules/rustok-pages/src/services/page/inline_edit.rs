@@ -404,7 +404,6 @@ impl PageService {
         page_id: Uuid,
         locale: &str,
     ) -> PagesResult<PageInlineEditDocument> {
-        self.ensure_builder_enabled(tenant_id).await?;
         self.ensure_builder_inline_edit_enabled_for_tenant(tenant_id)
             .await?;
         let page = self.find_page(tenant_id, page_id).await?;

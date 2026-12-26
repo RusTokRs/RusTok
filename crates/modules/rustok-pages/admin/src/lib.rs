@@ -24,6 +24,7 @@ mod contributions;
 mod core;
 mod homepage_admin;
 mod homepage_page_picker;
+mod homepage_retry_identity;
 mod homepage_web_routing;
 mod i18n;
 #[cfg(feature = "inline-edit-launch")]

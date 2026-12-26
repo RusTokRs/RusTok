@@ -3,9 +3,9 @@ use rustok_auth_ui::ui::leptos::hooks::{use_auth, use_current_user, use_tenant, 
 use rustok_ui_core::UiRouteContext;
 use rustok_ui_transport::UiTransportPath;
 
-use crate::core::EmailSettings;
+use crate::core::delivery_enabled;
 use crate::i18n::t;
-use crate::model::SettingsSnapshot;
+use crate::model::EmailSettings;
 use crate::transport::{self, RequestScope};
 
 #[component]
@@ -56,7 +56,7 @@ pub fn EmailAdmin() -> impl IntoView {
                     settings.get().filter(|(generation, tenant, actor, _)| {
                         stamp.is_ready() && *generation == stamp.generation && tenant == &scope.tenant && actor == &scope.actor
                     }).map(|(_, _, _, result)| match result {
-                        Ok(initial) => view! { <EmailSettingsPanel initial=initial locale=locale.clone() /> }.into_any(),
+                        Ok(settings) => view! { <EmailSettingsPanel settings=settings locale=locale.clone() /> }.into_any(),
                         Err(_) => view! { <p role="alert">{t(locale.as_deref(), "email.loadError", "Email settings are unavailable.")}</p> }.into_any(),
                     })
                 }}
@@ -66,12 +66,8 @@ pub fn EmailAdmin() -> impl IntoView {
 }
 
 #[component]
-fn EmailSettingsPanel(initial: SettingsSnapshot, locale: Option<String>) -> impl IntoView {
-    let settings = match EmailSettings::parse(&initial.settings) {
-        Ok(settings) => settings,
-        Err(key) => return view! { <p role="alert">{t(locale.as_deref(), key, "Email settings are unavailable.")}</p> }.into_any(),
-    };
-    let enabled = if settings.enabled && settings.provider == "smtp" {
+fn EmailSettingsPanel(settings: EmailSettings, locale: Option<String>) -> impl IntoView {
+    let enabled = if delivery_enabled(&settings) {
         t(locale.as_deref(), "email.stateEnabled", "Enabled")
     } else {
         t(locale.as_deref(), "email.stateDisabled", "Disabled")

@@ -1,3 +1,5 @@
+mod support;
+
 use std::env;
 use std::error::Error;
 use std::sync::Arc;
@@ -465,7 +467,7 @@ fn project(id: &str, title: &str, slug: &str, content: &str) -> serde_json::Valu
 }
 
 fn page_service(db: &DatabaseConnection) -> PageService {
-    PageService::new(
+    support::page_service(
         db.clone(),
         TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone()))),
     )

@@ -91,7 +91,6 @@ Deliberate public modules and exports:
 ## Platform Capability Bindings
 
 - **rustok-outbox**: Idempotency receipts and durable command completion ledger
-- **rustok-tenant**: Multi-tenant isolation (`TenantId`) across all relation queries and row locks
 
 ## Domain Collaborations
 

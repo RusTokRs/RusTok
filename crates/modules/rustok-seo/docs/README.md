@@ -6,6 +6,13 @@ Pages, Product, Blog and Forum own the screens for editing an individual
 object's SEO. The shared SEO admin is the control plane. See the entity
 authoring contract and remaining editor cutover below.
 
+## Background context
+
+The ten bulk and sitemap worker paths share `JobContextPort::restore`.
+The platform can recover the exact original project even after suspension.
+Restoration never substitutes another project or grants permission to run
+the job. SEO retains its operation-specific checks.
+
 ## Entity SEO authoring
 
 SEO supplies the reusable editor contract, fields, validation and storage for

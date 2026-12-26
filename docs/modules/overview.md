@@ -103,7 +103,7 @@ The [Module presets ADR](../../DECISIONS/2026-12-08-module-presets.md) retains o
 | `order` | `rustok-order` | — |
 | `payment` | `rustok-payment` | — |
 | `fulfillment` | `rustok-fulfillment` | — |
-| `commerce` | `rustok-commerce` | `tenant`, `cart`, `product`, `region`, `pricing`, `inventory`, `order`, `payment`, `fulfillment` |
+| `commerce` | `rustok-commerce` | `cart`, `product`, `region`, `pricing`, `inventory`, `order`, `payment`, `fulfillment` |
 | `accounting` | `rustok-accounting` | — |
 | `moderation` | `rustok-moderation` | — |
 | `blog` | `rustok-blog` | `content`, `events`, `taxonomy`, `channel` |

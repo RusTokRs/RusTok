@@ -4,12 +4,12 @@ use std::{
 };
 
 use chrono::{DateTime, FixedOffset, Utc};
+use rustok_api::LocalePolicyPort;
 use rustok_api::{
     Action, PortActor, PortCallPolicy, PortContext, Resource, TenantLocale,
     manifest_hash::hash_manifest,
 };
 use rustok_core::{PermissionScope, SecurityContext, generate_id};
-use rustok_tenant_ports::TenantLocalePolicyPort;
 use rustok_translation_targets::{
     FieldKey, OpaqueCursor, OwnerSlug, ResourceKind, TranslationFieldPatch,
     TranslationResourceSnapshot, TranslationTargetCapability, TranslationTargetProgressFacts,
@@ -143,19 +143,19 @@ pub struct RequiredProviderProgressRecord {
 pub struct TranslationProgressService {
     database: DatabaseConnection,
     providers: Arc<TranslationTargetRegistry>,
-    tenant_locale_policies: Arc<dyn TenantLocalePolicyPort>,
+    locale_policies: Arc<dyn LocalePolicyPort>,
 }
 
 impl TranslationProgressService {
     pub fn new(
         database: DatabaseConnection,
         providers: Arc<TranslationTargetRegistry>,
-        tenant_locale_policies: Arc<dyn TenantLocalePolicyPort>,
+        locale_policies: Arc<dyn LocalePolicyPort>,
     ) -> Self {
         Self {
             database,
             providers,
-            tenant_locale_policies,
+            locale_policies,
         }
     }
 
@@ -462,12 +462,10 @@ impl TranslationProgressService {
         resource_kind: ResourceKind,
         source_locale: TenantLocale,
     ) -> TranslationResult<RequiredProviderProgressRecord> {
-        let policy = TranslationPolicyService::new(
-            self.database.clone(),
-            Arc::clone(&self.tenant_locale_policies),
-        )
-        .read_policy(context.clone())
-        .await?;
+        let policy =
+            TranslationPolicyService::new(self.database.clone(), Arc::clone(&self.locale_policies))
+                .read_policy(context.clone())
+                .await?;
         if policy.freshness != TranslationPolicyFreshness::Current {
             return Err(TranslationError::TranslationPolicyStale(
                 "required-target progress requires a policy validated against the current tenant locale revision"

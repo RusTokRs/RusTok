@@ -43,7 +43,7 @@
     carries the password
   - `same_redis_target` / `REDACTED_SECRET` (a password is scoped to a target; a mask is never a
     credential), `resolve_redis_url`, `REDIS_URL_ENV_NAMES`
-  - `CacheSettingsAdminPort`, `SharedCacheSettingsAdmin`
+  - `CacheService::deployment_status`, `CacheDeploymentStatus`
   - `CacheHealthReport` (`is_connected()` = transport, `is_healthy()` = reachable **and** fully
     recovered, plus `redis_recovery_pending` / `redis_recovery_error`)
   - `resolve_redis_url` (deployment precedence: settings file → `RUSTOK_REDIS_URL` → `REDIS_URL`)
@@ -87,7 +87,7 @@
 - `pub struct CacheModule`
 - `pub struct CacheService`
 - `pub struct CacheSettings`
-- `pub trait CacheSettingsAdminPort` / `pub struct SharedCacheSettingsAdmin` / `pub struct CacheSettingsSnapshot` (`read` returns settings + `schema_version`; `update` requires `expected_schema_version`)
+- `pub struct CacheDeploymentStatus` and startup-selected backend/source enums
 - `pub struct RedisCacheStatus` (`connectivity_healthy`, `generation_recovery_pending`, `recovery_error`)
 - `pub enum CacheRefreshClock` (`System`, `Fixed`)
 - `pub enum CacheError`

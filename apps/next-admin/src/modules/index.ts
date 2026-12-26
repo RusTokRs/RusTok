@@ -21,6 +21,7 @@ import '@rustok/mcp-admin/register';
 import '@rustok/media-admin';
 import '@rustok/pages-admin';
 import '@rustok/search-admin';
+import '@rustok/tenant-admin/register';
 import '@rustok/translation-admin';
 import '@rustok/automation-admin';
 import '@rustok/workflow-admin';

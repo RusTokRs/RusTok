@@ -34,19 +34,19 @@ use crate::dto::{SeoAlternateLink, SeoModuleSettings, SeoOpenGraph};
 use crate::entities::{self as seo_meta, meta_translation, seo_redirect};
 use crate::{SeoError, SeoResult};
 use rustok_api::locale::normalize_locale_code;
+use rustok_api::{JobContextFactory, JobContextPort};
 use rustok_api::{
     PortError, PortErrorKind, SharedStaticModuleSettingsReader, normalize_locale_tag,
 };
+#[cfg(test)]
+use rustok_core::MemoryTransport;
 use rustok_core::ModuleRuntimeExtensions;
 use rustok_core::events::TransactionalEventBus;
-#[cfg(test)]
-use rustok_core::{MemoryTransport, ModuleRegistry};
 use rustok_media_ports::MediaAssetReadPort;
 use rustok_seo_targets::{
     SeoTargetCapabilityKind, SeoTargetRegistry, SeoTargetRegistryEntry, SeoTargetSlug,
     seo_target_registry_from_extensions,
 };
-use rustok_tenant_ports::{TenantReadFactory, TenantReadPort};
 
 pub use applications::{
     SeoApplicationServices, SeoBulkService, SeoDefaultsAdminWriter, SeoMetadataService,
@@ -134,7 +134,7 @@ pub(crate) struct SeoService {
     media_asset_read_port: Option<Arc<dyn MediaAssetReadPort>>,
     static_settings_reader: Option<SharedStaticModuleSettingsReader>,
     canonical_routes: Option<Arc<dyn rustok_content_ports::CanonicalRouteResolver>>,
-    tenant_read_port: Option<Arc<dyn TenantReadPort>>,
+    job_context_port: Option<Arc<dyn JobContextPort>>,
 }
 
 #[derive(Clone)]
@@ -187,7 +187,7 @@ impl SeoService {
             media_asset_read_port: None,
             static_settings_reader: None,
             canonical_routes: None,
-            tenant_read_port: None,
+            job_context_port: None,
         }
     }
 
@@ -201,8 +201,8 @@ impl SeoService {
         self
     }
 
-    pub fn with_tenant_read_port(mut self, port: Arc<dyn TenantReadPort>) -> Self {
-        self.tenant_read_port = Some(port);
+    pub fn with_job_context_port(mut self, port: Arc<dyn JobContextPort>) -> Self {
+        self.job_context_port = Some(port);
         self
     }
 
@@ -243,17 +243,16 @@ impl SeoService {
             .ok_or_else(|| {
                 SeoError::configuration("Canonical route resolver is not initialized")
             })?;
-        let tenant_factory = extensions
-            .get::<TenantReadFactory<DatabaseConnection>>()
-            .copied()
+        let job_factory = extensions
+            .get::<JobContextFactory<DatabaseConnection>>()
             .ok_or_else(|| {
-                SeoError::configuration("Selected Tenant read provider is not initialized")
+                SeoError::configuration("Background context provider is not initialized")
             })?;
-        let tenant_read_port = (tenant_factory.0)(db.clone());
+        let job_context_port = (job_factory.0)(db.clone());
         let mut service = Self::new(db, event_bus, registry)
             .with_static_settings_reader(settings_reader)
             .with_canonical_route_resolver(canonical_routes.0)
-            .with_tenant_read_port(tenant_read_port);
+            .with_job_context_port(job_context_port);
         service.runtime_extensions = extensions.clone();
         if let Some(provider) = extensions.get::<SeoMediaAssetReadProvider>() {
             Ok(service.with_media_asset_read_port(provider.port()))
@@ -271,11 +270,11 @@ impl SeoService {
             SharedStaticModuleSettingsReader(Arc::new(TestStaticSettingsReader { db: db.clone() }));
         let resolver =
             Arc::new(rustok_content_orchestration::OwnerCanonicalRouteResolver::new(db.clone()));
-        let tenant_read_port = test_tenant_read_port(db.clone());
+        let job_context_port = test_job_context_port(db.clone());
         Self::new(db, event_bus, built_in_target_registry())
             .with_static_settings_reader(reader)
             .with_canonical_route_resolver(resolver)
-            .with_tenant_read_port(tenant_read_port)
+            .with_job_context_port(job_context_port)
     }
 
     #[cfg(test)]
@@ -667,8 +666,7 @@ fn validate_sitemap_submission_endpoint(value: &str) -> SeoResult<()> {
 
 #[cfg(test)]
 pub(crate) fn test_owner_runtime_extensions() -> ModuleRuntimeExtensions {
-    ModuleRegistry::new()
-        .register(rustok_tenant::TenantModule)
+    rustok_test_host::registry()
         .register(rustok_pages::PagesModule)
         .register(rustok_product::ProductModule)
         .register(rustok_blog::BlogModule)
@@ -678,13 +676,12 @@ pub(crate) fn test_owner_runtime_extensions() -> ModuleRuntimeExtensions {
 }
 
 #[cfg(test)]
-fn test_tenant_read_port(db: DatabaseConnection) -> Arc<dyn TenantReadPort> {
-    let extensions = ModuleRegistry::new()
-        .register(rustok_tenant::TenantModule)
+fn test_job_context_port(db: DatabaseConnection) -> Arc<dyn JobContextPort> {
+    let extensions = rustok_test_host::registry()
         .build_runtime_extensions()
         .expect("Tenant owner registration");
     (extensions
-        .get::<TenantReadFactory<DatabaseConnection>>()
+        .get::<JobContextFactory<DatabaseConnection>>()
         .unwrap()
         .0)(db)
 }

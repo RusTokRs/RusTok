@@ -49,7 +49,6 @@ server = [
     "dep:rustok-order",
     "dep:rustok-payment",
     "dep:rustok-fulfillment",
-    "dep:rustok-tenant-ports",
     "dep:axum",
     "dep:rust_decimal",
     "dep:chrono",
@@ -107,7 +106,6 @@ rustok-inventory-ports = { workspace = true, optional = true }
 rustok-order = { workspace = true, optional = true, features = ["server"] }
 rustok-payment = { workspace = true, optional = true }
 rustok-fulfillment = { workspace = true, optional = true }
-rustok-tenant-ports = { workspace = true, optional = true }
 rustok-marketplace-ports = { workspace = true, optional = true }
 rustok-marketplace-allocation-ports = { workspace = true, optional = true }
 rustok-marketplace-commission-ports = { workspace = true, optional = true }
@@ -141,7 +139,7 @@ rustok-marketplace-balance = { workspace = true, features = ["server"] }
 rustok-marketplace-commission = { workspace = true, features = ["server"] }
 rustok-marketplace-allocation = { workspace = true, features = ["server"] }
 rustok-product.workspace = true
-rustok-tenant.workspace = true
+rustok-test-host.workspace = true
 rustok-modules.workspace = true
 rustok-pricing.workspace = true
 rustok-channel.workspace = true

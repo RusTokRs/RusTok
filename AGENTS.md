@@ -271,7 +271,9 @@ For changes to a real cross-owner boundary, contributors MUST:
    before adding a lifecycle edge. Use an optional binding for a pair with
    no independent responsibility. Test absence, revocation, incompatibility,
    failure and safe recovery. For tenant-scoped withdrawal, verify that
-   unrelated operations and a second authorized tenant keep working.
+   unrelated operations and a second authorized tenant keep working. Test
+   module grant withdrawal at the platform integration boundary and each
+   domain owner's data isolation at its own boundary.
 5. Record the [evidence for each claimed profile](docs/backend/module-backend-verification.md#external-contract-evidence)
    in the owner docs. A static `boundary_ready` rating alone cannot establish
    execution. The [unified plan](docs/research/fluid-backend-architecture-unified-plan.md#contract-first-delivery)
@@ -539,12 +541,12 @@ Reuse is driven by shared semantics and ownership, not textual similarity.
 
 ### Canonical platform stack and zero-reinvention contract
 
-Every domain module in RusToK MUST reuse the canonical platform libraries, core modules, and attached capabilities. Re-implementing, wrapping in local ad-hoc helpers, or creating duplicate domain primitives for concerns already owned by the platform is an architectural defect.
+For each operation, a domain module MUST reuse the applicable canonical platform contract. The catalog below identifies the owner of each capability. Add a dependency only when a concrete operation consumes it.
 
 #### Layer 0: Platform Foundation Libraries (`crates/libs/*`)
-- **`rustok-core`**: Module lifecycle (`RusToKModule`, `ModuleRegistry`), migrations (`ModuleMigration`, `MigrationSource`), money/currency types (`Money`, `Currency`), tenant context (`TenantContext`), error infrastructure (`RusToKError`), validation.
+- **`rustok-core`**: Module lifecycle (`RusToKModule`, `ModuleRegistry`), migrations (`ModuleMigration`, `MigrationSource`), money/currency types (`Money`, `Currency`), error infrastructure (`RusToKError`), validation.
   *Invariants:* MUST NOT use raw `f64` or `Decimal` for currency/money; MUST NOT define custom module lifecycle or migration traits.
-- **`rustok-api`**: Shared `PortContext`, `PortCallPolicy` and `PortError` primitives, standard API response envelopes, error descriptors (`ErrorCode`, `ErrorDetail`), server traits, unified pagination DTOs (`PaginationInput`, `PageInfo`).
+- **`rustok-api`**: Resolved request context (`TenantContext`), shared `PortContext`, `PortCallPolicy` and `PortError` primitives, standard API response envelopes, error descriptors (`ErrorCode`, `ErrorDetail`), server traits, unified pagination DTOs (`PaginationInput`, `PageInfo`).
   *Invariants:* MUST NOT invent custom API error envelopes or ad-hoc pagination DTOs.
 - **`rustok-events`**: Canonical event envelope, event contract traits (`EventContract`, `ValidateEvent`), event serialization.
   *Invariants:* MUST NOT emit untyped raw `jsonb` payloads without an event contract.
@@ -557,8 +559,7 @@ Every domain module in RusToK MUST reuse the canonical platform libraries, core 
 #### Layer 1: Core Platform Modules (`crates/modules/*` — Always Active)
 - **`rustok-modules`** owns module lifecycle, package admission and effective module policy. Distribution assembles the selected native registry. Hosts compose admitted runtime extensions.
   *Invariants:* MUST NOT invent ad-hoc feature-flags or local module-enabled checks; use canonical module state.
-- **`rustok-tenant`**: Multi-tenant data isolation (`TenantId`, `TenantContext`).
-  *Invariants:* MUST NOT create local organization/tenant tables; all domain entities must be scoped by canonical `TenantId`.
+- **`rustok-tenant`** is a [required core module](DECISIONS/2026-12-26-core-tenant-isolation.md) in both single-tenant and multi-tenant deployments. Tenant owns tenant identity and lifecycle. Keep its contracts inside the platform boundary.
 - **`rustok-auth`**: Authentication, tokens, session claims, JWT lifecycle.
   *Invariants:* MUST NOT create local token or password verification logic.
 - **`rustok-rbac`**: Role-based access control, permissions, and policy checks.
@@ -673,7 +674,10 @@ If derived state participates in correctness or uniqueness, its synchronization 
 
 ### Tenant and effective-context integrity
 
-Tenant, channel, locale, principal, policy, and other result-affecting dimensions MUST be resolved through canonical typed context and propagated explicitly.
+Tenant, channel, locale, principal, policy, and other result-affecting dimensions MUST be resolved through canonical typed context and carried explicitly to the boundaries that use them. Keep domain functions limited to the inputs that affect their result.
+
+- Follow [core Tenant isolation](DECISIONS/2026-12-26-core-tenant-isolation.md). An ordinary module MUST work unchanged across single-tenant and multi-tenant deployments. No Tenant dependency, tenant selector, tenant-specific schema, filter, grant check, special command callback or renamed workspace identifier may be required of a module author. Apply this to generated code and both clients.
+- Platform composition binds isolated storage and infrastructure before dispatch. Keep Tenant registered in core throughout the migration. Preserve current checks, isolation predicates and constraints until the platform replacement has equivalent evidence. A configured provider failure MUST NOT activate single-installation access.
 
 - Do not reconstruct effective context independently inside downstream packages.
 - Do not introduce package-local header/query/cookie fallback chains after canonical resolution.

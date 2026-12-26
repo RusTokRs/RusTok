@@ -11,6 +11,7 @@ pub mod dto;
 pub mod entities;
 pub mod error;
 pub mod homepage_assignments;
+pub mod homepage_commands;
 pub mod homepage_web_routing;
 mod index_identity;
 pub mod invalidation_generation;

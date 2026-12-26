@@ -57,6 +57,7 @@ const baseConfig = {
     '@rustok/rbac-admin',
     '@rustok/richtext',
     '@rustok/search-admin',
+    '@rustok/tenant-admin',
     '@rustok/translation-admin',
     '@rustok/automation-admin',
     '@rustok/workflow-admin'

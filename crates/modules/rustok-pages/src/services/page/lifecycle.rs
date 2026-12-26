@@ -12,7 +12,6 @@ use rustok_core::{
     error::{ErrorKind, RichError},
 };
 use rustok_events::DomainEvent;
-use rustok_tenant::TenantService;
 
 use crate::dto::PageResponse;
 use crate::entities::{
@@ -435,7 +434,9 @@ impl PageService {
         &self,
         tenant_id: Uuid,
     ) -> PagesResult<()> {
-        let module = self.load_tenant_pages_module(tenant_id).await?;
+        let module = self
+            .builder_settings(tenant_id, None, FEATURE_BUILDER_ENABLED)
+            .await?;
         let enabled = module
             .as_ref()
             .map(is_builder_preview_enabled)
@@ -453,7 +454,9 @@ impl PageService {
         &self,
         tenant_id: Uuid,
     ) -> PagesResult<()> {
-        let module = self.load_tenant_pages_module(tenant_id).await?;
+        let module = self
+            .builder_settings(tenant_id, None, FEATURE_BUILDER_ENABLED)
+            .await?;
         let enabled = module
             .as_ref()
             .map(is_builder_properties_enabled)
@@ -815,39 +818,62 @@ impl PageService {
     }
 
     pub(super) async fn ensure_builder_enabled_in_tx(
+        &self,
         txn: &sea_orm::DatabaseTransaction,
         tenant_id: Uuid,
     ) -> PagesResult<()> {
-        let module =
-            TenantService::find_tenant_module_locked_in_tx(txn, tenant_id, "pages").await?;
-        let enabled =
-            module.is_none_or(|module| module.allowed && is_builder_enabled(&module.settings));
-        if !enabled {
+        let settings = self
+            .builder_settings(tenant_id, Some(txn), FEATURE_BUILDER_ENABLED)
+            .await?;
+        if !settings.as_ref().is_none_or(is_builder_enabled) {
             return Err(PagesError::feature_disabled(FEATURE_BUILDER_ENABLED));
         }
         Ok(())
     }
 
-    pub(super) async fn ensure_builder_enabled(&self, tenant_id: Uuid) -> PagesResult<()> {
-        let module = self.load_tenant_pages_module(tenant_id).await?;
-        let enabled = module.as_ref().map(is_builder_enabled).unwrap_or(true);
-        if !enabled {
-            return Err(PagesError::feature_disabled(FEATURE_BUILDER_ENABLED));
-        }
-        Ok(())
-    }
-
-    async fn load_tenant_pages_module(
+    pub(super) async fn builder_settings(
         &self,
         tenant_id: Uuid,
+        txn: Option<&sea_orm::DatabaseTransaction>,
+        feature: &'static str,
     ) -> PagesResult<Option<serde_json::Value>> {
-        let module = TenantService::new(self.db.clone())
-            .find_tenant_module(tenant_id, "pages")
-            .await?;
-        if module.as_ref().is_some_and(|module| !module.allowed) {
-            return Err(PagesError::feature_disabled(FEATURE_BUILDER_ENABLED));
+        use rustok_api::{PortError, StaticModuleSettingsGrant};
+        let unavailable = || {
+            PagesError::module_settings(PortError::unavailable(
+                "pages.builder_settings_unavailable",
+                "Page Builder settings are unavailable",
+            ))
+        };
+        if tenant_id.is_nil() {
+            return Err(unavailable());
         }
-        Ok(module.map(|module| module.settings))
+        let grant = match txn {
+            Some(txn) => {
+                self.module_settings_tx
+                    .as_ref()
+                    .ok_or_else(unavailable)?
+                    .granted_settings_in_tx(txn, tenant_id, "pages")
+                    .await
+            }
+            None => tokio::time::timeout(
+                std::time::Duration::from_secs(2),
+                self.module_settings
+                    .as_ref()
+                    .ok_or_else(unavailable)?
+                    .granted_settings(tenant_id, "pages"),
+            )
+            .await
+            .map_err(|_| unavailable())?,
+        }
+        .map_err(PagesError::module_settings)?;
+        match grant {
+            StaticModuleSettingsGrant::Absent => Ok(None),
+            StaticModuleSettingsGrant::Denied => Err(PagesError::feature_disabled(feature)),
+            StaticModuleSettingsGrant::Granted(settings) if settings.is_object() => {
+                Ok(Some(settings))
+            }
+            StaticModuleSettingsGrant::Granted(_) => Err(unavailable()),
+        }
     }
 }
 

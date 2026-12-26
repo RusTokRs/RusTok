@@ -130,7 +130,7 @@ async fn setup_checkout() -> (
         CheckoutService::new(
             db.clone(),
             event_bus.clone(),
-            rustok_tenant::in_process_tenant_storefront_binding(db.clone()),
+            rustok_test_host::storefront_languages(db.clone()),
             std::sync::Arc::new(rustok_region::RegionService::new(db.clone())),
             std::sync::Arc::new(
                 crate::support::native_cart_shipping_runtime(db.clone()).cart_service(db.clone()),
@@ -591,9 +591,7 @@ fn build_schema_with_region_and_pricing_region(
 
     let host = rustok_api::HostRuntimeContext::new(db.clone())
         .with_shared_value(Some(crate::product_reference::transaction()))
-        .with_shared_value(Some(rustok_tenant::in_process_tenant_storefront_binding(
-            db.clone(),
-        )))
+        .with_shared_value(Some(rustok_test_host::storefront_languages(db.clone())))
         .with_shared_value(cart_shipping.clone())
         .with_shared_value(Some(product_read.read_port()))
         .with_shared_value(Some(product_read.storefront_detail_read_port()))

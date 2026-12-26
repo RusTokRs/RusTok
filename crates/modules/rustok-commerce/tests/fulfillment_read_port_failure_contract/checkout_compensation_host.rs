@@ -151,27 +151,19 @@ async fn build_fixture_on_db(
     let tenant = Uuid::new_v4();
     let actor = Uuid::new_v4();
     if db.get_database_backend() == DatabaseBackend::Postgres {
-        let mut active = rustok_tenant::entities::tenant::ActiveModel::new(
+        rustok_test_host::insert_project(
+            &db,
+            tenant,
             "Checkout recovery",
             &format!("checkout-recovery-{tenant}"),
-        );
-        active.id = Set(tenant);
-        active.default_locale = Set("ru-RU".into());
-        active.insert(&db).await.unwrap();
-        let now = chrono::Utc::now().fixed_offset();
-        rustok_tenant::entities::tenant_module::ActiveModel {
-            id: Set(Uuid::new_v4()),
-            tenant_id: Set(tenant),
-            module_slug: Set("commerce".into()),
-            allowed: sea_orm::NotSet,
-            enabled: Set(Some(true)),
-            settings: Set(json!({})),
-            created_at: Set(now),
-            updated_at: Set(now),
-        }
-        .insert(&db)
+            "ru-RU",
+            None,
+        )
         .await
         .unwrap();
+        rustok_test_host::enable_module(&db, tenant, "commerce", json!({}))
+            .await
+            .unwrap();
     } else {
         seed_tenant(&db, tenant).await;
     }
@@ -2151,8 +2143,8 @@ async fn postgres_mounted_checkout_compensation_rolls_back_and_retries_guest_car
         // from their owner entities, like the SQLite host fixture. Run the
         // Cart-bound cases before installing the actual Order lifecycle triggers.
         for table in [
-            schema.create_table_from_entity(rustok_tenant::entities::tenant::Entity),
-            schema.create_table_from_entity(rustok_tenant::entities::tenant_module::Entity),
+            rustok_test_host::project_table(&schema),
+            rustok_test_host::module_table(&schema),
             schema.create_table_from_entity(checkout_operation::Entity),
             schema.create_table_from_entity(rustok_commerce::entities::checkout_order_plan::Entity),
             schema.create_table_from_entity(

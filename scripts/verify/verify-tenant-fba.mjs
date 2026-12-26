@@ -333,18 +333,20 @@ for (const [manifestPath, transportPath] of [
 ]) {
   const consumerCargo = read(manifestPath);
   const transport = read(transportPath);
-  if (!/^rustok-tenant-ports\s*[.=]/m.test(consumerCargo) || /^rustok-tenant\s*[.=]/m.test(consumerCargo)) {
-    fail(`${manifestPath}: Translation must consume the portable Tenant locale contract only`);
+  if (!/^rustok-api\s*[.=]/m.test(consumerCargo) || /^rustok-tenant(?:-ports)?\s*[.=]/m.test(consumerCargo)) {
+    fail(`${manifestPath}: Translation must use the platform language contract`);
   }
-  if (!transport.includes('shared_get::<Arc<dyn TenantLocalePolicyPort>>()') ||
-      !/\.ok_or_else\([^;]*Tenant locale policy provider is unavailable[^;]*\)\?;/.test(transport) ||
-      /\bTenantService\b|\brustok_tenant::/.test(transport)) {
-    fail(`${transportPath}: missing selected Tenant locale binding must fail without native fallback`);
+  if (!transport.includes('shared_get::<Arc<dyn LocalePolicyPort>>()') ||
+      !/\.ok_or_else\([^;]*Locale policy provider is unavailable[^;]*\)\?;/.test(transport) ||
+      /\bTenantService\b|\brustok_tenant(?:_ports)?::/.test(transport)) {
+    fail(`${transportPath}: missing selected language binding must fail without native fallback`);
   }
 }
 const translationHost = read('apps/server/src/services/module_event_dispatcher.rs');
-if (!translationHost.includes('runtime_ctx.shared_insert(tenant_locale_policies.clone())')) {
-  fail('host must publish its selected Tenant locale authority for Translation');
+if (!translationHost.includes('rustok_tenant::application_locale_policy_port(selected_locales)') ||
+    !translationHost.includes('runtime_ctx.shared_insert(locale_policies.clone())') ||
+    !ports.includes('policy.tenant_id != expected')) {
+  fail('host must bind language settings with project verification before application dispatch');
 }
 
 console.log('[verify-tenant-fba] Tenant FBA metadata, concurrent ensure replay, removed lifecycle bypass, effective tenant-admin module policy, trusted storefront tenant scope, explicit OAuth tenant selection, cross-backend locale migration guards, PostgreSQL locale-policy race evidence, mandatory transactional lifecycle publication, selected Translation locale contract and static evidence are consistent');

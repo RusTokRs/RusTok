@@ -308,7 +308,7 @@ Owner modules register `TranslationTargetProvider` implementations through
 explicitly.
 
 Translation policy and job creation consume
-`rustok-tenant-ports::TenantLocalePolicyPort`. The GraphQL and native admin
+`rustok_api::LocalePolicyPort`. The GraphQL and native admin
 composition require the host-selected provider and fail explicitly when it is
 missing; neither constructs a Tenant runtime fallback. Translation never reads
 `tenant_locales`; disabled source/target job locales fail before persistence,

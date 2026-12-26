@@ -15,6 +15,11 @@
 - **Core Module Registration**: Exposes `PagesModule` implementing `RusToKModule` (slug `"pages"`) and `MigrationSource`.
 - **Page Services**:
   - `PageService`: Manages page creation, localization, template bindings, inline editing, draft updates, and status transitions.
+  - Bind `PageService::with_module_settings_host` for builder commands, or
+    `with_module_settings` with an explicit embedded participant for imports.
+    An unbound service can still read ordinary pages. Builder writes require
+    the Modules grant in the caller's transaction. Only an absent record
+    selects defaults. The locale policy port remains a separate read.
   - `PageBuilderArtifactService`: Compiles and audits deterministic landing artifacts for storefront rendering.
   - `PageBuilderScenarioBaselineService`: Manages scenario baselines for visual regression testing and release readiness.
   - `PageRouteService` & `PageRouteHistoryImportService`: Handles canonical page routes, aliases, and redirects.
@@ -304,7 +309,7 @@ shared sections and existing pages are never mutated.
 
 ## Document acknowledgement and concurrency
 
-`PageService::save_document` and `restore_body_revision` compare the observed
+`PageService::save_document`, `save_inline_document` and `restore_body_revision` compare the observed
 working-copy token in the Pages write transaction, generate a microsecond revision
 strictly newer than the current stored revision, append the body journal, and
 build their `PageResponse` inside the same transaction (including site symbols).

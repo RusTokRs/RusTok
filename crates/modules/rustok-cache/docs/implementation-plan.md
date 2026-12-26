@@ -410,21 +410,15 @@ None of these are claimed as compiled or live verified until the P0 evidence ste
   read-modify-write that moves to another target is merged with no secret, and `REDACTED_SECRET` is
   never treated as a credential (`has_password` ignores the mask in the URL too, and a mask that
   cannot be replaced by a real secret is stripped instead of stored).
-- [x] The cache admin form builder mirrors the document contract: `in-memory` with a Redis target and
-  a Redis mode without any target are rejected with a field-level error instead of being submitted
-  for the server to refuse, and target fields are trimmed rather than stored with whitespace.
-- [x] The cache admin server functions are real adapters: runtime `CacheService` health and a
-  host-provided `CacheSettingsAdminPort` for settings, and the form builder returns a validation
-  error instead of substituting defaults. The port and admin transports carry the persisted
-  `schema_version` in both directions and send `expected_schema_version` on save, so concurrent
-  admin edits fail with a conflict instead of last-write-wins.
-- [ ] Reconcile the [native Cache operations](../admin/src/transport.rs) and
-  GraphQL settings [read](../../../../apps/server/src/graphql/settings/query.rs)
-  and [write](../../../../apps/server/src/graphql/settings/mutation.rs) checks.
-  Native operations use `rustok_api::authorizes_host_or_permission` with
-  tenant scope checks. The generic GraphQL operations require the effective
-  tenant settings permission. Keep `cacheHealth` evidence separate and test
-  both positive and denied cases before declaring parity.
+- [x] Both Cache admin pages show selected primary backend, deployment input source
+  and restart requirement from the running Cache service. The deployment status
+  is read-only and independent of the historical platform settings mirror.
+- [ ] Verify effective `settings:read`, mismatched tenant, revoked permission and
+  host authority without tenant permission through the deployment adapters.
+  Exercise `cacheHealth` separately. Confirm the deployment query performs no
+  tenant settings lookup and returns no Redis address or credential. Record
+  mounted Leptos and Next results and retain installed mirror inventory as a
+  separate prerequisite for deleting the generic historical operations.
 - [x] One instrumentation wrapper (`src/instrumentation.rs`): the three near-identical copies
   reported different `stats()`. Counting is now defined once — `hits`/`misses` are the calls the
   wrapper observed (no adding inner counters, which double counted every hit), `evictions` are

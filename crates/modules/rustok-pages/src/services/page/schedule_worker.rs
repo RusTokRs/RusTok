@@ -164,9 +164,11 @@ impl ModuleWorkRegistration for PageScheduledPublishWorkRegistration {
                 "pages scheduled publishing requires the host transactional event bus".to_string(),
             )
         })?;
-        PageScheduledPublishWorkAdapter::new(PageService::new(host.db_clone(), events))
-            .register_with(scheduler)
-            .await
+        PageScheduledPublishWorkAdapter::new(
+            PageService::new(host.db_clone(), events).with_module_settings_host(Some(host)),
+        )
+        .register_with(scheduler)
+        .await
     }
 }
 

@@ -6,8 +6,15 @@ on:
     paths:
       - '.github/workflows/rendered-wasi-component.yml'
       - 'crates/utils/rustok-module-template/**'
+      - 'crates/modules/alloy/src/runner/generation.rs'
       - 'crates/utils/rustok-module-sdk/**'
       - 'crates/workers/rustok-module-build-worker/src/artifact.rs'
+      - 'crates/workers/rustok-module-build-worker/src/offline_cache.rs'
+      - 'crates/workers/rustok-module-build-worker/src/policy.rs'
+      - 'crates/workers/rustok-sandbox/tests/rendered_component.rs'
+      - 'crates/workers/rustok-sandbox/src/wasm.rs'
+      - 'crates/workers/rustok-sandbox/src/harness.rs'
+      - 'crates/workers/rustok-sandbox/src/capability/**'
       - 'scripts/verify/verify-module-template.mjs'
       - 'scripts/verify/verify-module-sdk-wit.mjs'
   workflow_dispatch:
@@ -24,7 +31,11 @@ env:
 jobs:
   rendered-component:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        fixture: [template, alloy]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -36,13 +47,14 @@ jobs:
           components: rustfmt
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
-          key: rendered-wasi-component
+          key: rendered-wasi-component-${{ matrix.fixture }}
       - name: Check SDK and template source contracts
         run: |
           node scripts/verify/verify-module-template.mjs
           node scripts/verify/verify-module-sdk-wit.mjs
           node scripts/verify/verify-module-build-worker-isolation.mjs
       - name: Render exact standalone author fixture
+        if: matrix.fixture == 'template'
         shell: bash
         env:
           RUSTOK_RENDERED_COMPONENT_CI: "1"
@@ -51,6 +63,27 @@ jobs:
           cargo test --locked -p rustok-module-template --lib contract_tests::render_component_fixture_for_ci -- --ignored --exact --nocapture | tee "$RUNNER_TEMP/rendered-template.log"
           grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/rendered-template.log"
           grep -Fxq 'rendered-component: files=10' "$RUNNER_TEMP/rendered-template.log"
+      - name: Render exact Alloy-reviewed guest fixture
+        if: matrix.fixture == 'alloy'
+        shell: bash
+        env:
+          RUSTOK_RENDERED_COMPONENT_CI: "1"
+        run: |
+          set -euo pipefail
+          for test_name in generation_wraps_reviewed_body_in_the_typed_guest_contract \
+              generation_requires_the_exact_owner_wit_identity \
+              generation_rejects_duplicate_abi_declarations \
+              generation_stays_data_only_and_defers_lockfile_creation_to_owner; do
+            cargo test --locked -p alloy --lib "runner::generation::tests::$test_name" -- --exact | tee "$RUNNER_TEMP/$test_name.log"
+            grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/$test_name.log"
+          done
+          cargo test --locked -p alloy --lib runner::generation::tests::render_generated_component_fixture_for_ci -- --ignored --exact --nocapture | tee "$RUNNER_TEMP/rendered-alloy.log"
+          grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/rendered-alloy.log"
+          grep -Fxq 'rendered-component: files=10' "$RUNNER_TEMP/rendered-alloy.log"
+      - name: Capture the exact rendered source identities
+        shell: bash
+        run: |
+          set -euo pipefail
           python3 - <<'PYTHON'
           import hashlib, json, os, tomllib
           from pathlib import Path
@@ -68,6 +101,8 @@ jobs:
           PYTHON
       - name: Compile exact guest with checkout SDK (prepublication only)
         shell: bash
+        env:
+          RUSTOK_FIXTURE: ${{ matrix.fixture }}
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP/rendered-module-component"
@@ -112,12 +147,43 @@ jobs:
           evidence = {
               "revision": os.environ["GITHUB_SHA"],
               "scope": "checkout-sdk-prepublication",
+              "fixture": os.environ["RUSTOK_FIXTURE"],
               "rendered_source_sha256": original,
               "fixture_lock_sha256": hashlib.sha256((source / "Cargo.lock").read_bytes()).hexdigest(),
               "component_sha256": hashlib.sha256(component.read_bytes()).hexdigest(),
               "component_bytes": component.stat().st_size,
           }
           (temp / "rendered-component-evidence.json").write_text(json.dumps(evidence, indent=2) + "\n")
+          PYTHON
+      - name: Diagnose strict worker dependency policy on actual fixture lock archives
+        shell: bash
+        env:
+          RUSTOK_RENDERED_COMPONENT_CI: "1"
+        run: |
+          set -euo pipefail
+          cargo test --locked -p rustok-module-build-worker --lib offline_cache::tests::rendered_fixture_registry_dependencies_are_checked_before_admission -- --ignored --exact --nocapture | tee "$RUNNER_TEMP/rendered-dependency-policy.log"
+          grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/rendered-dependency-policy.log"
+          python3 - <<'PYTHON'
+          import json, os, re
+          from pathlib import Path
+          temp = Path(os.environ["RUNNER_TEMP"])
+          path = temp / "rendered-component-evidence.json"
+          evidence = json.loads(path.read_text())
+          rows = [line.removeprefix("rendered-dependency-policy: ") for line in
+                  (temp / "rendered-dependency-policy.log").read_text().splitlines()
+                  if line.startswith("rendered-dependency-policy: ")]
+          assert len(rows) == 1
+          result = json.loads(rows[0])
+          assert result["scope"] == "checkout-sdk-registry-archives-only"
+          assert result["lock_digest"] == "sha256:" + evidence["fixture_lock_sha256"]
+          assert 0 < result["registry_archives_checked"] <= 128
+          assert 0 < result["compressed_bytes"] <= 1024 ** 3
+          assert result["stage_error"] == "build_script_denied"
+          assert 2 <= len(result["denials"]) <= result["registry_archives_checked"]
+          assert {"wit-bindgen", "libc"} <= {row["name"] for row in result["denials"] if row["code"] == "build_script_denied"}
+          assert all(re.fullmatch(r"[0-9a-f]{64}", row["checksum"]) for row in result["denials"])
+          evidence["dependency_policy_diagnostic"] = result
+          path.write_text(json.dumps(evidence, indent=2) + "\n")
           PYTHON
       - name: Inspect actual component with the worker root interface validator
         shell: bash
@@ -142,15 +208,100 @@ jobs:
           assert int(byte_count) == evidence["component_bytes"] and digest == evidence["component_sha256"]
           evidence["worker_root_interface"] = {"imports": int(imports), "exports": int(exports)}
           path.write_text(json.dumps(evidence, indent=2) + "\n")
-          print(json.dumps({k: evidence[k] for k in ("scope", "component_sha256", "component_bytes", "worker_root_interface")}))
+          print(json.dumps({k: evidence[k] for k in ("scope", "fixture", "component_sha256", "component_bytes", "worker_root_interface")}))
+          PYTHON
+      - name: Install independently pinned wasm-tools fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/rustok-wasm-tools"
+          mkdir "$root"
+          curl --retry 3 --fail --silent --show-error --location \
+            https://github.com/bytecodealliance/wasm-tools/releases/download/v1.263.0/wasm-tools-1.263.0-x86_64-linux.tar.gz \
+            --output "$root/release.tar.gz"
+          printf '%s  %s\n' '21c036c1740a0552124c79c6e2170cb61c5b016005671a6d5bc06cf642165431' "$root/release.tar.gz" | sha256sum --check
+          tar -xOf "$root/release.tar.gz" wasm-tools-1.263.0-x86_64-linux/wasm-tools > "$root/wasm-tools"
+          printf '%s  %s\n' '694cb37dcda84a5d557334c1db882b986e43061abdb0af976b41b1614ee4530b' "$root/wasm-tools" | sha256sum --check
+          chmod 755 "$root/wasm-tools"
+          "$root/wasm-tools" --version
+      - name: Diagnose real worker WIT extraction and comparison
+        shell: bash
+        env:
+          RUSTOK_RENDERED_COMPONENT_CI: "1"
+        run: |
+          set -euo pipefail
+          cargo test --locked -p rustok-module-build-worker --lib artifact::tests::rendered_component_reports_extracted_wit_contract_decision -- --ignored --exact --nocapture | tee "$RUNNER_TEMP/rendered-component-wit.log"
+          grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/rendered-component-wit.log"
+          python3 - <<'PYTHON'
+          import json, os, re
+          from pathlib import Path
+          temp = Path(os.environ["RUNNER_TEMP"])
+          path = temp / "rendered-component-evidence.json"
+          evidence = json.loads(path.read_text())
+          rows = [line.removeprefix("rendered-extracted-wit: ") for line in
+                  (temp / "rendered-component-wit.log").read_text().splitlines()
+                  if line.startswith("rendered-extracted-wit: ")]
+          assert len(rows) == 1
+          result = json.loads(rows[0])
+          assert result["scope"] == "checkout-sdk-extracted-wit-diagnostic"
+          assert result["component_sha256"] == evidence["component_sha256"]
+          assert result["tool_sha256"] == "sha256:694cb37dcda84a5d557334c1db882b986e43061abdb0af976b41b1614ee4530b"
+          for key in ("extracted_wit_sha256", "canonical_wit_sha256"):
+              assert re.fullmatch(r"[0-9a-f]{64}", result[key])
+          assert 0 < result["extracted_wit_bytes"] <= 16 * 1024
+          assert result["decoded_package"] and result["decoded_world"]
+          assert result["imports"] == ["rustok:module/host@1.0.0"]
+          assert result["exports"] == ["run"]
+          assert result["expected_world"] == "rustok:module/module-runtime"
+          assert result["expected_version"] == "1.0.0"
+          assert result["decision"] in ("accepted_by_current_wit_comparator", "wit_contract_mismatch")
+          evidence["extracted_wit_diagnostic"] = result
+          path.write_text(json.dumps(evidence, indent=2) + "\n")
+          PYTHON
+      - name: Execute unchanged component with the real Wasmtime sandbox
+        shell: bash
+        env:
+          RUSTOK_RENDERED_COMPONENT_CI: "1"
+        run: |
+          set -euo pipefail
+          cargo test --locked -p rustok-sandbox --features wasm-component --test rendered_component rendered_component_executes_scenario_and_denies_ungranted_capability -- --ignored --exact --nocapture | tee "$RUNNER_TEMP/rendered-component-sandbox.log"
+          grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/rendered-component-sandbox.log"
+          python3 - <<'PYTHON'
+          import json, os, re
+          from pathlib import Path
+          temp = Path(os.environ["RUNNER_TEMP"])
+          path = temp / "rendered-component-evidence.json"
+          evidence = json.loads(path.read_text())
+          rows = [line.removeprefix("rendered-sandbox: ") for line in
+                  (temp / "rendered-component-sandbox.log").read_text().splitlines()
+                  if line.startswith("rendered-sandbox: ")]
+          assert len(rows) == 1
+          result = json.loads(rows[0])
+          assert set(result) == {"component_sha256", "scenario_digest", "larger_scenario_digest",
+                                 "exact_successes", "larger_successes", "denials",
+                                 "capability_calls", "instructions_consumed", "peak_memory_bytes"}
+          assert result["component_sha256"] == evidence["component_sha256"]
+          assert result["exact_successes"] == 2 and result["larger_successes"] == 1
+          assert result["denials"] == ["CAPABILITY_DENIED", "CAPABILITY_CONSTRAINT_DENIED"]
+          assert result["capability_calls"] == [1, 1, 1]
+          assert result["scenario_digest"] != result["larger_scenario_digest"]
+          for key in ("scenario_digest", "larger_scenario_digest"):
+              assert re.fullmatch(r"sha256:[0-9a-f]{64}", result[key])
+          for key in ("instructions_consumed", "peak_memory_bytes"):
+              assert len(result[key]) == 3 and all(type(n) is int and n >= 0 for n in result[key])
+          evidence["local_sandbox"] = result
+          path.write_text(json.dumps(evidence, indent=2) + "\n")
           PYTHON
       - name: Check affected package formatting
         if: always()
-        run: cargo fmt -p rustok-module-sdk -p rustok-module-template -p rustok-module-build-worker -- --check
+        run: cargo fmt -p rustok-module-sdk -p rustok-module-template -p rustok-module-build-worker -p rustok-sandbox -- --check
+      - name: Check Alloy source formatting
+        if: always() && matrix.fixture == 'alloy'
+        run: rustfmt --edition 2024 --config skip_children=true --check crates/modules/alloy/src/runner/generation.rs
       - name: Upload prepublication fixture evidence
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: rendered-wasi-component-evidence-${{ github.run_id }}
+          name: rendered-wasi-component-evidence-${{ matrix.fixture }}-${{ github.run_id }}
           path: ${{ runner.temp }}/rendered-component-evidence.json
           if-no-files-found: error
           retention-days: 7

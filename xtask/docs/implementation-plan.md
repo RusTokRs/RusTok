@@ -17,6 +17,11 @@ Native source layout follows the
 [accepted ADR](../../DECISIONS/2026-09-18-canonical-native-module-source-layout.md).
 The plan sequences that contract; it does not define a competing module model.
 
+Generated native Admin handlers require the host-selected effective module
+policy and matching authenticated scope. The fixture supplies a scoped policy.
+A module generated from the template never needs to select a Root Tenant or
+read a grant table to check its availability.
+
 `xtask/src/scaffold` owns native generation and registration. `modules.toml`
 owns platform composition, each module's `rustok-module.toml` owns its published
 identity/surfaces, and local owner plans own readiness. Documentation indexes
@@ -829,6 +834,42 @@ tests 2/2. The first run exposed the inherited settings defect described
 above; the corrected run completed 1/1. No Next or hydrated browser
 session, external deployment or general platform test is claimed.
 
+**Live Next FBA browser increment.** Extend the existing isolated live
+launcher with a `next-fba-admin` profile using Core plus one freshly
+generated wired FBA admin owner and actual Next Admin/Auth.js/BFF, not the
+standalone Leptos host or a mock API. The named Playwright case forwards
+each selected write to its real owner before dropping two successful
+responses; reconstruct the actual same-tab sessionStorage journal after
+reload, then simulate cookie loss and perform real reauthentication.
+Reject a stale session fence before forwarding, resume with the new
+admitted session but identical command UUID/variables, and verify real
+owner state. Cover create/title/publication replay, later withdrawal,
+historical publication replay without resurrection, wrong tenant and
+cross-origin BFF requests, current module disable/re-enable, and a single
+stored record with four distinct operation identities. The browser runs
+against an embedded FBA owner; external gRPC, hydrated Leptos and
+production deployment are distinct gates.
+
+**Live Next FBA browser evidence, 2026-12-26.** On source tree
+`3f6eeb2fb66edd20dbab54aae5d09750bb3c2469`, synchronized with main
+`918ce55e2756447947889dfe150ba857b606c2b7`, the actual selected backend
+built successfully from matching scaffold alias previews. The fresh
+`--profile next-fba-admin` execution exited 0: Chromium 159, locked
+Next 16.4.6 and Playwright 1.65.1, one private PostgreSQL 18.7 cluster,
+one actual Next dev host with real Auth.js/Rustok login and BFF.
+The one browser case passed (1/1, 1.4 minutes). For create, title and
+publish, the actual host forwarded and observed two committed replies
+before each was deliberately dropped; the journal survived same-tab
+reload and real cookie-loss/relogin, reused the exact original UUID
+and variables under updated session identity, and cleared only after
+the owner response. An old session fence, foreign tenant header and
+cross-origin request were refused before forwarding. Withdrawal left
+revision 4 and one record; historical publication receipt returned the
+original result without reviving current state, including after actual
+module disable/restore. Scoped TypeScript 7.0.2 check and the launcher
+tests (2/2) passed. This was not a general Next suite, full hydrated
+Leptos browser, or deployed remote TLS acceptance.
+
 **Selected remote FBA projection transport increment.** Generate an
 external selected Distribution profile with the actual gRPC owner
 entrypoint and two separately provisioned PostgreSQL databases. The
@@ -886,11 +927,11 @@ verify the shared helpers, extend the current scaffold and integration profile.
    before writing. Prove preservation of handwritten code, interruption
    recovery and an empty repeat diff. Never regenerate over an owner.
 
-## Owner-managed settings
+## Module settings
 
 Follow the [settings rollout](../../docs/architecture/settings.md#delivery-order-and-acceptance-gates)
 and [library plan](../../crates/libs/rustok-settings/docs/implementation-plan.md).
-This work concerns the settings generated for real native owners.
+Generate settings declarations for native modules with a consumer.
 `rustok-settings` is a foundation package and has no module scaffold,
 Core registration, runtime feature or standalone service.
 
@@ -899,25 +940,24 @@ The [current fixture](../src/scaffold/persistence/tests/settings.rs.in) uses
 [generated reader](../src/scaffold/persistence/settings.rs.in) and
 [Admin gateway](../src/scaffold/fba/admin_gateway.rs.in) consume a shared
 static reader. The [page list](../src/scaffold/ui.rs) already supplies
-Settings and record settings routes. Keep these baselines until the
-[ownership proposal](../../DECISIONS/2026-12-25-tenant-module-settings.md)
-is accepted and the corresponding hand-written operation has passed.
+Settings and record settings routes. Keep the Modules lifecycle transaction
+as the writer for native settings.
 
 - [ ] During library extraction update imports, schema parsing and fixtures
   with the shared implementation. Keep the same persistence behavior.
   Compare the generated schema with the compiled distribution and both
   installers. Reject unknown keys and unavailable schema evidence.
-- [ ] After the Blog pilot, generate settings only for a selected profile
-  with declared fields and a real consumer. Use the same validated inputs
-  for both command aliases. Generate typed values, owner migration and
-  constraints, service operations, receipts, change facts and cache use
-  where justified. Add external ports only for actual cross-owner operations.
-  Register the native owner once through existing composition.
-- [ ] Move page size and public discovery to the generated owner's read
-  path. Preserve explicit enablement and effective policy checks on cold
-  and warm reads. Test denial, withdrawal and isolation in local and
-  supported independent profiles. Neither adapter may require a second
-  settings RPC to perform an owner-local read.
+  Scaffold now writes one native registration with the package declaration.
+  The compiled installer schema and composition digest use that evidence,
+  including a declaration with an empty settings schema.
+- [ ] Generate settings declarations only for a selected profile with
+  declared fields and a real consumer. Use the same validated inputs for
+  both command aliases. Reuse Modules for revisions, receipts and events,
+  and register the native module once through existing composition.
+- [ ] Verify that generated page size and public discovery use the existing
+  scoped reader. Exercise enablement and effective policy on cold and warm
+  reads, denial, withdrawal and isolation in local and supported independent
+  profiles. Reuse the local binding on the embedded path.
 - [ ] Project approved placement metadata to both Admin hosts. Cover a
   General Settings contribution, an owner submenu and no UI. Emit localized
   labels, permissions, routes, form validation and transport tests together.

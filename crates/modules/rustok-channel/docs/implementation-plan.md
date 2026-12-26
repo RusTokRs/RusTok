@@ -46,6 +46,129 @@ policies compatible and fail closed on a mismatched selected Channel.
 See [dynamic language acceptance](../../flex/docs/implementation-plan.md#mandatory-dynamic-language-and-locale-lifecycle-acceptance).
 
 
+## Homepage operator public read projections (pass 1)
+
+On local base `a1bb74a9f5`, CodeGraph traced three `homepage_targets` callers
+in Pages: directory, assignment workspace target admission, and Web-routing
+workspace. The first two now use the portable
+[`ChannelHomepageAdminReadPort`](../ports/src/homepage_admin.rs). The final
+CodeGraph query after the first two read cutovers reported only the
+Web-routing caller, one native implementation edge for each snapshot, and the
+selected trait consumer and host references. The third operation now also
+selects the same portable Web-routing workspace read, with exact Web target
+admission. The refreshed CodeGraph reports its index up to date, the new native read
+implementation, host and Pages consumer references, and two callers of the
+common Web projection (selected read and native command result). Source search
+confirms no surviving `homepage_targets` caller, and the obsolete raw target
+model method is removed. The owner snapshots preserve active-only directory order and
+existing attached-target order, and project assignment, inherited assignment
+and shared revision from a single committed read transaction. No raw entity,
+other target settings or foreign tenant storage is carried in the DTOs.
+
+Reference patterns: Pricing admin read [selected Channel
+options](../../rustok-pricing/admin/src/transport/native_server_adapter/operations.rs)
+for authenticated context/dedicated claims and caller deadline; Tax
+[request/result invariants](../../rustok-tax/ports/src/lib.rs) for shared
+request and response validation; existing selected Shop routes host binding for
+explicit optional absence. Workspace input is bounded and output must match
+exact tenant/channel/target, ordered locale/section cohort and nonnegative
+revision. The directory either returns all rows in the documented bound or
+fails; no synthetic truncation. Existing storage models and rules are unchanged,
+and the existing sections constant now has one portable owner identity.
+
+The initial directory + assignment packet passed 109 Channel owner tests,
+153 Pages unit tests (including a mounted GraphQL schema against an alternate
+selected provider without Channel tables) and 19 public landing GraphQL SQLite
+cases; the portable package passed too. The subsequent Web workspace projection compiles in the actual server
+`--no-default-features --features mod-pages` profile, and the focused real
+host `homepage_admin_provider_preserves_selected_and_withheld_bindings`
+regression passed (one test, zero failures; locked/offline). The final locked/offline unit and targeted SQLite GraphQL packet for all
+three read operations passed: 8 portable Channel tests, 109 native Channel
+owner tests, 153 Pages unit tests and 19 public landing GraphQL SQLite cases
+(289 total, zero failed), plus the separate real host test (290 total for this
+packet). The owner regression exercises exact Web target, shared/override
+inheritance, revision and rollback-preserved state for an unavailable target;
+the Pages fixture executes all three GraphQL queries using a selected provider
+without Channel storage and rejects substituted or unavailable providers. The Web response
+projects explicit, inherited and effective route fields from Channel; the
+Modules locale-prefix default and section-specific authorization remain in Pages.
+Native command result uses the same owner projection, but the write still owns
+its active-target and revision fence under the existing transaction. Do not
+claim production host or PostgreSQL evidence. Assignment/Web write commands
+remain open. For retriable writes follow the Product/Accounting owner receipt
+reference, preserving CAS, publication admission, atomic mutation+receipt,
+Outbox/invalidation, exact replay and known-rollback/unknown-outcome distinction.
+Do not treat this new read port as a command capability.
+
+Command seam requirements (implemented by the durable command boundary below):
+- Trace the real Next Pages API (`apps/next-admin/packages/pages/src/api/homepages.ts`)
+  and Leptos GraphQL adapter (`crates/modules/rustok-pages/admin/src/transport/graphql_adapter.rs`).
+  Both now submit expected revision, edit fields and a caller-generated UUID,
+  retaining it through unknown retries. Legacy GraphQL callers without an
+  identity retain one-shot compatibility. Verify both client contracts.
+- Follow the [shared receipt ADR](../../../../DECISIONS/2026-08-03-owner-operation-receipts.md),
+  Channel's existing Translation receipt adapter and the Product/Accounting
+  command references. Owner binds canonical request, tenant/actor, operation
+  kind and stable key, with exact historical result on replay. Extract the
+  native mutation participant so profile CAS, receipt completion and existing
+  generation/invalidation side effects commit together; no synthetic success
+  from a second unlocked read and no blind lease release after timeout.
+- Pages retains authorization, available sections/languages and published
+  page admission; Web routing additionally checks settings/modules authority.
+  Exact completed replay must not be blocked by re-evaluating subsequently
+  changed publication state. Establish a selected owner replay/admission
+  boundary and keep any genuinely atomic publication participant explicitly
+  native, as in Product/Inventory. Do not move the Pages artifact query into
+  Channel or claim remote cross-database atomicity.
+- Acceptance: identical key and payload replays the saved revision/result;
+  different payload or actor conflicts; stale revision and foreign/removed
+  target fail; concurrent edits advance once; known rollback releases only
+  after rollback, ambiguous outcome preserves receipt fence. Test both
+  authorized UI transports and the selected/withheld real host binding.
+
+## Homepage operator durable command boundary (pass 1)
+
+On base `a1bb74a9f5` plus the verified read cutover, the two Pages operator
+commands now select the independent `ChannelHomepageAdminWritePort` in
+[`homepage_write.rs`](../ports/src/homepage_write.rs), following the Pricing
+`observe_receipt` pattern and Channel Translation receipt/admission/order.
+The existing owner mutation methods share transaction participants: the
+receipt is bound to tenant, actor, operation name and canonical stable intent;
+lock the live receipt before the aggregate, commit the exact typed snapshot,
+CAS, profile generation and selected Index event in the same transaction.
+Known rollback precedes release/failure; unknown timeout/commit preserves the
+fence. The historical projection correlates exact edit, tenant, target, cohort
+and revision (including no-op). The write grant is separate from reads and
+selected host withdrawal is authoritative. The legacy Starter native caller
+shares the unchanged native transaction helper; it remains a separate consumer
+migration, not a claim of receipt-bound Starter behavior.
+
+Fresh Pages admission reads its selected active Channel identity and published
+landing, enabled locales and sections before executing; observe the exact
+receipt before any live publication read and re-observe after a failed fresh
+admission to reconcile a concurrent completion. Web write permission is checked
+before receipt observation; locale/section authority is admitted for fresh
+writes. On Web replay display authorization/global defaults remain current,
+while owner route projection and revision are historical. No cross-database
+atomic publication proof or remote transaction is implied.
+
+Both GraphQL mutation inputs accept an optional caller operation UUID. Next
+admin uses a session-scoped pending journal, Leptos uses the existing Product
+lifecycle retry identity pattern; identical unknown attempts reuse a key and
+confirmed success clears only that key. Legacy clients omitting an identity
+receive one-shot compatibility (no replay guarantee across requests). The
+native SQLite receipt/CAS regression passes with an injected settings-write
+rollback and exact immediate retry, previously committed exact replay,
+changed actor/payload and stale revision conflicts. Final locked/offline
+scoped unit / SQLite packet passes: 8 portable Channel, 110 native Channel,
+155 Pages, 183 Leptos admin and 19 GraphQL SQLite tests = 475, zero failures.
+Mounted GraphQL schema exercises both fresh selected commands and exact replay
+without Channel tables/current publication; Next journal tests (2) and scoped
+TypeScript check pass. Real server `--no-default-features --features mod-pages`
+selected/withheld read/write slot regression passed (1 targeted test), so the
+full packet is 476 Rust + 2 Next tests, zero failures. PostgreSQL and deployed
+host/browser acceptance remain separate.
+
 ## Public Translation receipt boundary (pass 1)
 
 On base `9a73848649`, CodeGraph traced the selected

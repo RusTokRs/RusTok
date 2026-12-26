@@ -1,23 +1,16 @@
+use super::TenantContext;
 use axum::{
     extract::FromRequestParts,
     http::{Extensions, StatusCode, request::Parts},
 };
-use serde::{Deserialize, Serialize};
-use uuid::Uuid;
-
-/// Tenant context available after tenant middleware resolves the active tenant.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct TenantContext {
-    pub id: Uuid,
-    pub name: String,
-    pub slug: String,
-    pub domain: Option<String>,
-    pub settings: serde_json::Value,
-    pub default_locale: String,
-    pub is_active: bool,
-}
 
 impl TenantContext {
+    /// Bind a user-scoped operation to the active workspace resolved by the host.
+    /// The caller still enforces the operation's permissions.
+    pub fn matches_actor(&self, auth: &super::AuthContext) -> bool {
+        self.is_active && !self.id.is_nil() && !auth.user_id.is_nil() && auth.tenant_id == self.id
+    }
+
     pub fn get_setting<T: serde::de::DeserializeOwned>(&self, key: &str) -> Option<T> {
         self.settings
             .get(key)

@@ -340,7 +340,9 @@ async fn search_refresh_reads_the_current_page_after_delayed_unpublish() -> Test
     }
     let tenant_id = Uuid::new_v4();
     let bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
-    let pages = PageService::new(db.clone(), bus);
+    let pages = PageService::new(db.clone(), bus).with_module_settings(
+        rustok_modules::DatabaseStaticModuleSettingsReader::new(db.clone()),
+    );
     let draft = pages
         .create(
             tenant_id,

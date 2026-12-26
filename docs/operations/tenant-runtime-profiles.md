@@ -6,6 +6,10 @@
 
 ## Profiles
 
+[Tenant remains a required core module](../../DECISIONS/2026-12-26-core-tenant-isolation.md)
+in every profile. The legacy value `tenant.enabled = false` asserts fixed
+routing and leaves the module registered.
+
 | Profile | Tenant source | `tenant.enabled` if supplied | Production |
 | --- | --- | --- | --- |
 | `multi_tenant` | Request-derived through the configured resolution mode | `true` | Allowed |
@@ -144,9 +148,12 @@ state or returning a grant receipt.
 
 | Request | Effect |
 | --- | --- |
-| `GET /api/root/tenants` | Read tenant identity and activity with the same pagination as the host operator list. |
-| `POST /api/root/tenants` | In multi-tenant mode, provision a tenant with an initial Admin who verifies their own email. |
+| `GET /api/root/tenants/access` | Confirm current Root workspace admission. Authorized responses return HTTP 204. |
+| `GET /api/root/tenants` | Read the active profile, Root UUID and tenant identity and activity with the same pagination as the host operator list. |
+| `POST /api/root/tenants` | In multi-tenant mode, provision a tenant with an initial Admin who verifies their own email. Host routing requires a valid domain. Subdomain routing requires a slug that yields a valid hostname under a configured base. |
+| `GET /api/root/tenants/{id}` | Inspect the identity and activity of one explicit tenant. |
 | `PUT /api/root/tenants/{id}/active` | Pause or resume an explicit tenant. Root must stay active. |
+| `GET /api/root/tenants/{id}/modules` | List registered optional native modules with grant, tenant intent, default intent, effective policy reasons and lifecycle CAS revision. |
 | `GET /api/root/tenants/{id}/modules/{slug}` | Read assignment and current lifecycle revision for an optional native module. |
 | `PUT /api/root/tenants/{id}/modules/{slug}` | Set `allowed` using `expected_revision` and a UUID `idempotency_key`. |
 
@@ -156,6 +163,12 @@ the target tenant's lifecycle revision and emits the scoped Modules
 policy transition. A replay with the same actor and request returns the
 original receipt after current authorization. Core modules and artifact
 installation grants follow their respective owner contracts.
+
+Both Admin workspaces show the deployment profile. While it is fixed, they
+display the deployment requirement and withhold customer provisioning and
+grant controls. In multi-tenant mode, they use the Root API for lifecycle
+and grant operations. The Next gateway binds requests to the authenticated
+document session and forwards only the supported Root Tenant operations.
 
 ## Company lifecycle
 

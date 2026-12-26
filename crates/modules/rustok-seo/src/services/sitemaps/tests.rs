@@ -11,10 +11,8 @@ use super::{
 use crate::dto::SeoModuleSettings;
 use crate::services::SeoService;
 use rustok_api::TenantContext;
-use rustok_tenant::entities::tenant_module;
 use sea_orm::{
-    ActiveModelTrait, ActiveValue::Set, ConnectOptions, ConnectionTrait, Database,
-    DatabaseConnection, DbBackend, Statement,
+    ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement,
 };
 use serde_json::json;
 use std::collections::HashMap;
@@ -111,20 +109,9 @@ async fn insert_seo_settings(
     tenant_id: Uuid,
     settings: serde_json::Value,
 ) {
-    let now = chrono::Utc::now();
-    tenant_module::ActiveModel {
-        id: Set(Uuid::new_v4()),
-        tenant_id: Set(tenant_id),
-        module_slug: Set("seo".to_string()),
-        allowed: sea_orm::NotSet,
-        enabled: Set(Some(true)),
-        settings: Set(settings),
-        created_at: Set(now.into()),
-        updated_at: Set(now.into()),
-    }
-    .insert(db)
-    .await
-    .expect("insert seo module settings");
+    rustok_test_host::enable_module(db, tenant_id, "seo", settings)
+        .await
+        .expect("insert seo module settings");
 }
 
 fn tenant_context(tenant_id: Uuid) -> TenantContext {

@@ -67,8 +67,8 @@ async fn execute_with_runtime(
 ) -> Result<TranslationAdminResponse, ServerFnError> {
     use std::sync::Arc;
 
+    use rustok_api::LocalePolicyPort;
     use rustok_core::events::TransactionalEventBus;
-    use rustok_tenant_ports::TenantLocalePolicyPort;
     use rustok_translation_targets::TranslationTargetRegistry;
 
     if auth.tenant_id != tenant.id || request.tenant_id != tenant.id {
@@ -84,9 +84,9 @@ async fn execute_with_runtime(
     let event_bus = runtime
         .shared_get::<TransactionalEventBus>()
         .ok_or_else(|| ServerFnError::new("Translation runtime is unavailable"))?;
-    let tenant_locale_policies = runtime
-        .shared_get::<Arc<dyn TenantLocalePolicyPort>>()
-        .ok_or_else(|| ServerFnError::new("Tenant locale policy provider is unavailable"))?;
+    let locale_policies = runtime
+        .shared_get::<Arc<dyn LocalePolicyPort>>()
+        .ok_or_else(|| ServerFnError::new("Locale policy provider is unavailable"))?;
     let storage = runtime.shared_get::<rustok_storage::StorageRuntime>();
     let mut context = port_context(auth, request, operation.idempotency_key())?;
     if matches!(
@@ -117,7 +117,7 @@ async fn execute_with_runtime(
         TranslationNativeDependencies {
             database,
             providers,
-            tenant_locale_policies,
+            locale_policies,
             event_bus,
             machine_port,
             storage,
@@ -162,7 +162,7 @@ fn port_context(
 struct TranslationNativeDependencies {
     database: sea_orm::DatabaseConnection,
     providers: std::sync::Arc<rustok_translation_targets::TranslationTargetRegistry>,
-    tenant_locale_policies: std::sync::Arc<dyn rustok_tenant_ports::TenantLocalePolicyPort>,
+    locale_policies: std::sync::Arc<dyn rustok_api::LocalePolicyPort>,
     event_bus: rustok_core::events::TransactionalEventBus,
     machine_port: Option<std::sync::Arc<dyn rustok_translation::MachineTranslationPort>>,
     storage: Option<rustok_storage::StorageRuntime>,
@@ -195,21 +195,20 @@ async fn dispatch(
     let TranslationNativeDependencies {
         database,
         providers,
-        tenant_locale_policies,
+        locale_policies,
         event_bus,
         machine_port,
         storage,
     } = dependencies;
 
-    let policy = || TranslationPolicyService::new(database.clone(), tenant_locale_policies.clone());
-    let glossary =
-        || TranslationGlossaryService::new(database.clone(), tenant_locale_policies.clone());
+    let policy = || TranslationPolicyService::new(database.clone(), locale_policies.clone());
+    let glossary = || TranslationGlossaryService::new(database.clone(), locale_policies.clone());
     let memory = || TranslationMemoryService::new(database.clone());
     let progress = || {
         TranslationProgressService::new(
             database.clone(),
             providers.clone(),
-            tenant_locale_policies.clone(),
+            locale_policies.clone(),
         )
     };
     let inventory = || TranslationInventoryService::new(database.clone(), providers.clone());
@@ -217,7 +216,7 @@ async fn dispatch(
         TranslationWorkflowService::new(
             database.clone(),
             providers.clone(),
-            tenant_locale_policies.clone(),
+            locale_policies.clone(),
             event_bus.clone(),
         )
     };
@@ -229,7 +228,7 @@ async fn dispatch(
                 TranslationExchangeService::new(
                     database.clone(),
                     providers.clone(),
-                    tenant_locale_policies.clone(),
+                    locale_policies.clone(),
                     event_bus.clone(),
                     storage,
                 )
@@ -245,7 +244,7 @@ async fn dispatch(
                 TranslationMachineService::new(
                     database.clone(),
                     providers.clone(),
-                    tenant_locale_policies.clone(),
+                    locale_policies.clone(),
                     event_bus.clone(),
                     port,
                 )
@@ -1997,11 +1996,9 @@ mod tests {
         Action, AuthContext, AuthContextExtension, HostRuntimeContext, Permission, PortContext,
         PortError, RequestContext, Resource, TenantContext, TenantContextExtension, TenantLocale,
     };
+    use rustok_api::{LocalePolicy, LocalePolicyEntry, LocalePolicyPort};
     use rustok_outbox::{OutboxTransport, SysEventsMigration, TransactionalEventBus};
     use rustok_storage::{LocalStorageConfig, StorageRuntime};
-    use rustok_tenant_ports::{
-        TenantLocalePolicyEntry, TenantLocalePolicyPort, TenantLocalePolicyProjection,
-    };
     use rustok_translation::{
         MachineTranslationAttemptEvidence, MachineTranslationBatchExecution,
         MachineTranslationBatchRequest, MachineTranslationBatchResult,
@@ -2063,7 +2060,7 @@ mod tests {
         port: Arc<NativeMachinePort>,
     }
 
-    struct NativeTenantLocalePolicies;
+    struct NativeLocalePolicies;
 
     impl NativeMachinePort {
         fn new() -> Self {
@@ -2238,21 +2235,20 @@ mod tests {
     }
 
     #[async_trait]
-    impl TenantLocalePolicyPort for NativeTenantLocalePolicies {
+    impl LocalePolicyPort for NativeLocalePolicies {
         async fn read_locale_policy(
             &self,
             context: PortContext,
-        ) -> Result<TenantLocalePolicyProjection, PortError> {
-            let tenant_id = Uuid::parse_str(&context.tenant_id).map_err(|error| {
+        ) -> Result<LocalePolicy, PortError> {
+            Uuid::parse_str(&context.tenant_id).map_err(|error| {
                 PortError::validation("translation.test_tenant", error.to_string())
             })?;
-            Ok(TenantLocalePolicyProjection {
-                tenant_id,
+            Ok(LocalePolicy {
                 revision: 7,
                 default_locale: TenantLocale::new("en").expect("valid locale"),
                 locales: ["en", "de", "fr"]
                     .into_iter()
-                    .map(|locale| TenantLocalePolicyEntry {
+                    .map(|locale| LocalePolicyEntry {
                         locale: TenantLocale::new(locale).expect("valid locale"),
                         name: locale.to_string(),
                         native_name: locale.to_string(),
@@ -2498,7 +2494,7 @@ mod tests {
         let registry = Arc::new(registry);
         let event_bus =
             TransactionalEventBus::new(Arc::new(OutboxTransport::new(database.clone())));
-        let locale_policies: Arc<dyn TenantLocalePolicyPort> = Arc::new(NativeTenantLocalePolicies);
+        let locale_policies: Arc<dyn LocalePolicyPort> = Arc::new(NativeLocalePolicies);
         let machine_port = Arc::new(NativeMachinePort::new());
         let machine_factory =
             SharedMachineTranslationPortFactory(Arc::new(NativeMachinePortFactory {
@@ -4356,7 +4352,7 @@ mod tests {
         assert!(
             unavailable
                 .to_string()
-                .contains("Tenant locale policy provider is unavailable")
+                .contains("Locale policy provider is unavailable")
         );
     }
 }

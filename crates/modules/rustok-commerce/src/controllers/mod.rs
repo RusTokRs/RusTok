@@ -31,7 +31,7 @@ pub struct CommerceHttpRuntime {
     pricing_read_port: Option<std::sync::Arc<dyn rustok_pricing_ports::PricingReadPort>>,
     inventory_availability_port:
         Option<std::sync::Arc<dyn rustok_inventory_ports::InventoryReservationPort>>,
-    tenant_read: Option<rustok_tenant_ports::TenantStorefrontReadBinding>,
+    storefront_languages: Option<rustok_api::StorefrontLanguages>,
     region_read_port: Option<std::sync::Arc<dyn rustok_region_ports::RegionReadPort>>,
     checkout_inventory: Option<rustok_inventory::InventoryCheckoutRuntime>,
     inventory_reference: rustok_inventory::InventoryProductAvailabilityRuntime,
@@ -196,7 +196,7 @@ impl CommerceHttpRuntime {
             cart_storefront_port: cart_shipping_runtime.storefront_port(db.clone()),
             cart_shipping_runtime,
             customer_read_port: Some(rustok_customer::in_process_customer_read_port(db.clone())),
-            tenant_read: Some(rustok_tenant::in_process_tenant_storefront_binding(db.clone())),
+            storefront_languages: Some(rustok_test_host::storefront_languages(db.clone())),
             region_read_port: Some(rustok_region::in_process_region_read_port(db.clone())),
             inventory_availability_port: Some(inventory.availability_port()),
             checkout_inventory: Some(inventory),
@@ -657,7 +657,7 @@ impl CommerceHttpRuntime {
             payment_compensation_port: runtime
                 .shared_get::<std::sync::Arc<dyn rustok_payment::CheckoutPaymentCompensationPort>>(
                 ),
-            tenant_read: crate::graphql_runtime::selected_tenant_read_from_host(runtime),
+            storefront_languages: crate::graphql_runtime::storefront_languages_from_host(runtime),
             region_read_port: crate::graphql_runtime::selected_region_read_from_host(runtime),
             pricing_read_port: crate::graphql_runtime::selected_pricing_read_from_host(runtime),
             stored_channel_admission:

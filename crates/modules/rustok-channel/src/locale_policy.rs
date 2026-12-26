@@ -1,12 +1,12 @@
 //! Selected Channel-owned locale policy persistence and command admission.
 use async_trait::async_trait;
+use rustok_api::LocalePolicyPort;
 use rustok_api::{PortActor, PortActorKind, PortContext, PortError};
 use rustok_channel_ports::{
     CHANNEL_LOCALE_POLICY_KEY, CHANNEL_LOCALE_POLICY_READ_CLAIM, CHANNEL_LOCALE_POLICY_WRITE_CLAIM,
     ChannelLocaleConfiguration, ChannelLocalePolicyPort, ChannelLocaleProjection,
     ReplaceChannelLocalePolicy, SharedChannelLocalePolicyPort,
 };
-use rustok_tenant_ports::TenantLocalePolicyPort;
 use sea_orm::{ActiveModelTrait, ActiveValue::Set, DatabaseConnection};
 use std::{sync::Arc, time::Duration};
 use uuid::Uuid;
@@ -16,17 +16,17 @@ use crate::{ChannelError, ChannelService, SalesChannelIndexEventWriter, entities
 
 struct NativeLocalePolicies {
     owner: ChannelService,
-    tenant: Arc<dyn TenantLocalePolicyPort>,
+    locale_policies: Arc<dyn LocalePolicyPort>,
 }
 
 pub fn in_process_channel_locale_policy_port(
     db: DatabaseConnection,
     events: Option<SalesChannelIndexEventWriter>,
-    tenant: Arc<dyn TenantLocalePolicyPort>,
+    locale_policies: Arc<dyn LocalePolicyPort>,
 ) -> SharedChannelLocalePolicyPort {
     Arc::new(NativeLocalePolicies {
         owner: ChannelService::for_mutation(db, events),
-        tenant,
+        locale_policies,
     })
 }
 
@@ -138,36 +138,29 @@ impl ChannelLocalePolicyPort for NativeLocalePolicies {
             }
             if let Some(policy) = &request.policy {
                 policy.validate()?;
-                let tenant_context = PortContext::new(
+                let locale_context = PortContext::new(
                     tenant_id.to_string(),
                     PortActor::service("rustok-channel.locale-policy"),
                     &context.locale,
                     &context.correlation_id,
                 )
                 .with_deadline(budget);
-                let tenant = self.tenant.read_locale_policy(tenant_context).await?;
-                if tenant.tenant_id != tenant_id || tenant.revision < 0 {
-                    return Err(PortError::invariant_violation(
-                        "channel.tenant_locale_scope_mismatch",
-                        "Tenant language projection is inconsistent",
-                    ));
-                }
-                let legacy = tenant.locales.is_empty();
-                let mut enabled = tenant
-                    .locales
-                    .into_iter()
-                    .filter(|entry| entry.is_enabled)
-                    .map(|entry| entry.locale)
-                    .collect::<Vec<_>>();
-                if legacy {
-                    enabled.push(tenant.default_locale.clone());
-                }
-                if !enabled.contains(&tenant.default_locale) {
-                    return Err(PortError::invariant_violation(
-                        "channel.tenant_locale_default_invalid",
-                        "Tenant language default is not enabled",
-                    ));
-                }
+                let languages = self
+                    .locale_policies
+                    .read_locale_policy(locale_context)
+                    .await?;
+                let enabled = if languages.locales.is_empty() && languages.revision >= 0 {
+                    // Older installations persisted only a default language.
+                    vec![languages.default_locale]
+                } else {
+                    languages.validate()?;
+                    languages
+                        .locales
+                        .into_iter()
+                        .filter(|entry| entry.is_enabled)
+                        .map(|entry| entry.locale)
+                        .collect()
+                };
                 policy.validate_subset(&enabled)?;
             }
             let txn = self

@@ -25,8 +25,8 @@ pub use ports::{
     TenantLocalePolicyEntry, TenantLocalePolicyPort, TenantLocalePolicyProjection,
     TenantLocalePolicyTransactionPort, TenantReadFactory, TenantReadPort, TenantReadProjection,
     TenantReadRequest, TenantReadSelector, TenantStorefrontReadBinding,
-    in_process_tenant_locale_policy_transaction_port, in_process_tenant_storefront_binding,
-    in_process_tenant_storefront_ports,
+    application_locale_policy_port, in_process_tenant_locale_policy_transaction_port,
+    in_process_tenant_storefront_binding, in_process_tenant_storefront_ports,
 };
 pub use services::{TenantService, TenantStatusProjection};
 

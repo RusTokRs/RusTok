@@ -840,6 +840,38 @@ must fail. The HTTP resubmission is distinguished from DOM navigation.
 This case does not certify a separate remote gRPC provider or hydrated
 browser; those are independent profiles.
 
+### Live Next FBA browser acceptance (Linux)
+
+Reuse the same Core-plus-one freshly generated wired FBA admin-only owner
+and selected backend build from standalone form acceptance. Install the
+actual Next Admin dependencies from its lockfile in the disposable source:
+no standalone Leptos binary, embedded host, public projection test, or
+full Next test suite is required.
+
+```bash
+cd "$work/ws/apps/next-admin"
+npm ci --ignore-scripts --no-audit --no-fund --cache "$work/npm-cache"
+python3 "$root/scripts/verify/verify-scaffold-live-storefront.py" \
+  --profile next-fba-admin --workspace "$work/ws" \
+  --server "$CARGO_TARGET_DIR/debug/rustok-server" \
+  --manifest "$RUSTOK_MODULES_MANIFEST" --pg-bin "$PG_BIN" \
+  --next-dependencies "$work/ws/apps/next-admin/node_modules" \
+  --chromium "$CHROMIUM" --log-dir "$work/next-fba-admin-logs"
+```
+
+This single browser case logs in through real Auth.js/Rustok credentials
+and the Next BFF. Intercept only the selected generated create/title/
+publication requests, forward each to its actual host, verify the committed
+owner response, then discard two replies to exercise the same-tab journal
+and explicit resend after reload. Clear browser cookies in the same tab
+and log in again as the original actor; a stale BFF session fence must be
+rejected before dispatch, while explicit resume uses the new admitted
+session and the original UUID. Assert retained exact data, one owner
+record, unchanged historical publication replay after withdrawal, current
+tenant and module admission and four unique operation identities. The
+test deliberately loses responses; it does not mock the GraphQL owner.
+It uses an embedded FBA provider, not a separate deployed remote service.
+
 ### Mounted embedded Admin CSR acceptance (Linux)
 
 The current embedded Admin host serves a WASM CSR document at `/admin`.

@@ -139,7 +139,7 @@ for (const marker of [
   "OutboxModule",
   "PagesModule",
   "OutboxTransport::new(db.clone())",
-  "PageService::new(db.clone(), event_bus)",
+  "support::page_service(db.clone(), event_bus)",
   "struct RecordingCachePort",
   "impl PageCacheInvalidationPort for RecordingCachePort",
   "PageCacheInvalidationEventHandler::new",

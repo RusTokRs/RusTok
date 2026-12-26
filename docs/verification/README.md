@@ -355,8 +355,30 @@ native WASI P2 compile, but failed the worker root-interface comparison
 with `Mismatch`. The next run retains the actual bounded root import and
 export names before admission. [Run 51893633393](https://github.com/RusTokRs/RusTok/actions/runs/51893633393)
 confirmed fourteen extra WASI imports on the actual component. The SDK
-and template now use a capability-only `no_std` WASI P2 guest runtime;
-rerun evidence is pending. This is not an accepted component yet.
+and template now use a capability-only `no_std` WASI P2 guest runtime.
+[Run 51895545777](https://github.com/RusTokRs/RusTok/actions/runs/51895545777)
+on `8ed257d` passed three exact tests and the real component root
+comparison: one broker import, one `run` export, zero ambient WASI imports.
+The added local Wasmtime execution step uses the same component and rendered
+scenario with exact output, repeated requests, a larger UTF-8 round trip
+and grant/topic refusal checks. [Run 51897848496](https://github.com/RusTokRs/RusTok/actions/runs/51897848496)
+on `4adee57` passed four focused invocations, including three successful
+Wasmtime executions and both precise capability refusals. The workflow now
+runs separate template and Alloy-reviewed fixture jobs with independent
+source, component and runtime evidence. [Run 51899332056](https://github.com/RusTokRs/RusTok/actions/runs/51899332056)
+on `56bb72c` passed all twelve exact invocations; both binaries had
+one broker import, one `run` export and zero ambient WASI, three
+successful executions and both exact refusals.
+A separate targeted diagnostic binds the actual prepublication lock digest
+to every fetched registry archive checksum and exercises the unchanged
+worker cache policy. [Run 51902013907](https://github.com/RusTokRs/RusTok/actions/runs/51902013907)
+on `58608be` passed both diagnostics: 38 checksummed archives,
+12 independent build-script refusals and full cache-stage refusal in each
+fixture. The WIT extraction diagnostic now runs independently pinned
+actual `wasm-tools 1.263.0` on the same verified component, parses the
+decoded root and records the unchanged comparator decision; results are
+pending. Neither an expected dependency refusal nor a diagnostic WIT
+result is production build admission or deployment.
 
 Dependency-specific checks on manifest/lockfile changes, release workflows,
 and required repository approval evaluators retain their own triggers.

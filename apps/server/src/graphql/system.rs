@@ -43,6 +43,13 @@ pub struct CacheHealthPayload {
 }
 
 #[derive(SimpleObject, Clone, Debug)]
+pub struct CacheDeploymentStatusPayload {
+    pub backend: String,
+    pub source: String,
+    pub restart_required: bool,
+}
+
+#[derive(SimpleObject, Clone, Debug)]
 pub struct EventsStatusPayload {
     pub configured_profile: String,
     pub iggy_mode: String,
@@ -234,6 +241,40 @@ impl SystemQuery {
             redis_healthy: report.redis_healthy,
             redis_error: report.redis_error,
             backend,
+        })
+    }
+
+    /// Credential-free Cache deployment observed by the serving process.
+    async fn cache_deployment_status(
+        &self,
+        ctx: &Context<'_>,
+    ) -> Result<CacheDeploymentStatusPayload> {
+        let auth = require_permission(
+            ctx,
+            &Permission::SETTINGS_READ,
+            "cache deployment status requires settings:read",
+        )?;
+        let tenant = ctx.data::<TenantContext>()?;
+        super::settings::require_tenant_settings_scope(auth, tenant.id)?;
+        if !tenant.matches_actor(auth) {
+            return Err(<FieldError as GraphQLError>::permission_denied(
+                "Settings access is denied",
+            ));
+        }
+
+        let runtime = ctx.data::<ServerRuntimeContext>()?;
+        let cache = runtime
+            .shared_get::<rustok_cache::CacheService>()
+            .ok_or_else(|| {
+                <FieldError as GraphQLError>::internal_error(
+                    "Cache deployment status is unavailable",
+                )
+            })?;
+        let status = cache.deployment_status();
+        Ok(CacheDeploymentStatusPayload {
+            backend: status.backend.as_str().to_string(),
+            source: status.source.as_str().to_string(),
+            restart_required: status.restart_required,
         })
     }
 

@@ -33,7 +33,44 @@ pub use oauth_scope::{
 };
 pub use principal_kind::AuthPrincipalKind;
 #[cfg(feature = "server")]
-pub use tenant::{OptionalTenant, TenantContext, TenantContextExt, TenantContextExtension};
+pub use tenant::{OptionalTenant, TenantContextExt, TenantContextExtension};
+
+/// Project identity restored by the host. Background work can refer to an
+/// inactive project. This projection alone does not authorize new requests.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct TenantContext {
+    pub id: uuid::Uuid,
+    pub name: String,
+    pub slug: String,
+    pub domain: Option<String>,
+    pub settings: serde_json::Value,
+    pub default_locale: String,
+    pub is_active: bool,
+}
+
+/// Restore the original execution context of persisted background work.
+#[async_trait::async_trait]
+pub trait JobContextPort: Send + Sync {
+    async fn restore(&self, context: crate::PortContext)
+    -> Result<TenantContext, crate::PortError>;
+}
+
+/// Resolve a signed webhook's routing segment without exposing an owner record.
+/// None means the route cannot be admitted. An error preserves lookup failures.
+#[async_trait::async_trait]
+pub trait WebhookRoutePort: Send + Sync {
+    async fn resolve(
+        &self,
+        context: crate::PortContext,
+        route: &str,
+    ) -> Result<Option<uuid::Uuid>, crate::PortError>;
+}
+
+#[derive(Clone)]
+pub struct JobContextFactory<C>(pub fn(C) -> std::sync::Arc<dyn JobContextPort>);
+
+#[derive(Clone)]
+pub struct WebhookRouteFactory<C>(pub fn(C) -> std::sync::Arc<dyn WebhookRoutePort>);
 
 /// Public login form binding. It is never proof of membership or authority.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize, utoipa::ToSchema)]

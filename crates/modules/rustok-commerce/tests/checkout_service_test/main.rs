@@ -39,7 +39,7 @@ pub(crate) async fn setup() -> (
         CheckoutService::new(
             db.clone(),
             event_bus.clone(),
-            rustok_tenant::in_process_tenant_storefront_binding(db.clone()),
+            rustok_test_host::storefront_languages(db.clone()),
             std::sync::Arc::new(rustok_region::RegionService::new(db.clone())),
             std::sync::Arc::new(
                 crate::support::native_cart_shipping_runtime(db.clone()).cart_service(db.clone()),

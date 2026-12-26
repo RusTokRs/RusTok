@@ -999,7 +999,6 @@ mod tests {
     use rustok_core::events::TransactionalEventBus;
     use rustok_core::{MemoryTransport, SecurityContext};
     use rustok_forum::{CategoryService, CreateCategoryInput, CreateTopicInput, TopicService};
-    use rustok_tenant::entities::tenant_module;
     use sea_orm::ActiveModelTrait;
     use sea_orm::ActiveValue::Set;
     use sea_orm::{
@@ -1217,20 +1216,9 @@ mod tests {
     }
 
     async fn enable_module(db: &DatabaseConnection, tenant_id: Uuid, module_slug: &str) {
-        let now = chrono::Utc::now();
-        tenant_module::ActiveModel {
-            id: Set(Uuid::new_v4()),
-            tenant_id: Set(tenant_id),
-            module_slug: Set(module_slug.to_string()),
-            allowed: sea_orm::NotSet,
-            enabled: Set(Some(true)),
-            settings: Set(serde_json::json!({})),
-            created_at: Set(now.into()),
-            updated_at: Set(now.into()),
-        }
-        .insert(db)
-        .await
-        .expect("insert tenant module row");
+        rustok_test_host::enable_module(db, tenant_id, module_slug, serde_json::json!({}))
+            .await
+            .expect("insert tenant module row");
     }
 
     async fn enable_seo_module(db: &DatabaseConnection, tenant_id: Uuid) {

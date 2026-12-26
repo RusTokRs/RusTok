@@ -1,3 +1,5 @@
+mod support;
+
 use std::collections::HashSet;
 use std::env;
 use std::error::Error;
@@ -17,7 +19,6 @@ use rustok_pages::entities::{
     page, page_publish_rebuild_source, page_published_landing_artifact,
     page_static_landing_artifact,
 };
-use rustok_pages::services::PageService;
 use rustok_pages::{
     PAGES_CACHE_ENTITY_KIND, PageCacheError, PageCacheGenerationSnapshot,
     PageCacheInvalidationCause, PageCacheInvalidationEventHandler, PageCacheInvalidationPort,
@@ -165,7 +166,7 @@ async fn rebuilt_bytes_and_activation_cache_rotate_only_after_committed_events_o
     let tenant_id = Uuid::new_v4();
     enable_pages_module(&db, tenant_id).await?;
     let event_bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
-    let service = PageService::new(db.clone(), event_bus);
+    let service = support::page_service(db.clone(), event_bus);
     let reviewed = PageBuilderReviewedPublishRuntime::new(
         "explicit-artifact-repair-cache-postgres",
         json!({ "surface": "storefront", "channel": "web" }),

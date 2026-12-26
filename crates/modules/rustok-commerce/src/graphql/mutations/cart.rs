@@ -32,7 +32,7 @@ impl CommerceCartMutation {
             resolve_optional_storefront_customer_id(ctx, tenant_id, ctx.data_opt::<AuthContext>())
                 .await?;
         let context = StoreContextService::with_selected_ports(
-            crate::graphql_runtime::selected_tenant_read_port(ctx),
+            crate::graphql_runtime::selected_storefront_languages(ctx),
             crate::graphql_runtime::selected_region_read_port(ctx),
         )
         .resolve_context(
@@ -263,7 +263,7 @@ impl CommerceCartMutation {
         };
 
         let context = StoreContextService::with_selected_ports(
-            crate::graphql_runtime::selected_tenant_read_port(ctx),
+            crate::graphql_runtime::selected_storefront_languages(ctx),
             crate::graphql_runtime::selected_region_read_port(ctx),
         )
         .resolve_context(

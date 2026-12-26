@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
+use rustok_api::LocalePolicyPort;
 use rustok_core::events::TransactionalEventBus;
 use rustok_storage::StorageRuntime;
-use rustok_tenant_ports::TenantLocalePolicyPort;
 use rustok_translation_targets::TranslationTargetRegistry;
 use sea_orm::DatabaseConnection;
 
@@ -12,7 +12,7 @@ use sea_orm::DatabaseConnection;
 pub struct TranslationGraphqlRuntimeData {
     database: DatabaseConnection,
     providers: Arc<TranslationTargetRegistry>,
-    tenant_locale_policies: Arc<dyn TenantLocalePolicyPort>,
+    locale_policies: Arc<dyn LocalePolicyPort>,
     event_bus: TransactionalEventBus,
     storage: Option<StorageRuntime>,
     machine_port: Option<Arc<dyn crate::MachineTranslationPort>>,
@@ -28,7 +28,7 @@ impl TranslationGraphqlRuntimeData {
     pub fn new(
         database: DatabaseConnection,
         providers: Arc<TranslationTargetRegistry>,
-        tenant_locale_policies: Arc<dyn TenantLocalePolicyPort>,
+        locale_policies: Arc<dyn LocalePolicyPort>,
         event_bus: TransactionalEventBus,
         storage: Option<StorageRuntime>,
         machine_port: Option<Arc<dyn crate::MachineTranslationPort>>,
@@ -37,7 +37,7 @@ impl TranslationGraphqlRuntimeData {
         Self {
             database,
             providers,
-            tenant_locale_policies,
+            locale_policies,
             event_bus,
             storage,
             machine_port,
@@ -48,7 +48,7 @@ impl TranslationGraphqlRuntimeData {
     pub(crate) fn policy_service(&self) -> crate::TranslationPolicyService {
         crate::TranslationPolicyService::new(
             self.database.clone(),
-            Arc::clone(&self.tenant_locale_policies),
+            Arc::clone(&self.locale_policies),
         )
     }
 
@@ -56,14 +56,14 @@ impl TranslationGraphqlRuntimeData {
         crate::TranslationProgressService::new(
             self.database.clone(),
             Arc::clone(&self.providers),
-            Arc::clone(&self.tenant_locale_policies),
+            Arc::clone(&self.locale_policies),
         )
     }
 
     pub(crate) fn glossary_service(&self) -> crate::TranslationGlossaryService {
         crate::TranslationGlossaryService::new(
             self.database.clone(),
-            Arc::clone(&self.tenant_locale_policies),
+            Arc::clone(&self.locale_policies),
         )
     }
 
@@ -79,7 +79,7 @@ impl TranslationGraphqlRuntimeData {
         crate::TranslationWorkflowService::new(
             self.database.clone(),
             Arc::clone(&self.providers),
-            Arc::clone(&self.tenant_locale_policies),
+            Arc::clone(&self.locale_policies),
             self.event_bus.clone(),
         )
     }
@@ -98,7 +98,7 @@ impl TranslationGraphqlRuntimeData {
         Ok(crate::TranslationExchangeService::new(
             self.database.clone(),
             Arc::clone(&self.providers),
-            Arc::clone(&self.tenant_locale_policies),
+            Arc::clone(&self.locale_policies),
             self.event_bus.clone(),
             storage,
         ))
@@ -120,7 +120,7 @@ impl TranslationGraphqlRuntimeData {
         Ok(crate::TranslationMachineService::new(
             self.database.clone(),
             Arc::clone(&self.providers),
-            Arc::clone(&self.tenant_locale_policies),
+            Arc::clone(&self.locale_policies),
             self.event_bus.clone(),
             machine_port,
         ))
@@ -171,9 +171,9 @@ pub fn attach_schema_data(
     let event_bus = inputs
         .shared_get::<TransactionalEventBus>()
         .ok_or_else(|| "transactional event bus is unavailable".to_string())?;
-    let tenant_locale_policies = inputs
-        .shared_get::<Arc<dyn TenantLocalePolicyPort>>()
-        .ok_or_else(|| "Tenant locale policy provider is unavailable".to_string())?;
+    let locale_policies = inputs
+        .shared_get::<Arc<dyn LocalePolicyPort>>()
+        .ok_or_else(|| "Locale policy provider is unavailable".to_string())?;
     let storage = inputs.shared_get::<StorageRuntime>();
     let (machine_port, machine_port_error_code) =
         match crate::machine_translation_port_from_context(inputs.host()) {
@@ -184,7 +184,7 @@ pub fn attach_schema_data(
     Ok(TranslationGraphqlRuntimeData::new(
         database,
         providers,
-        tenant_locale_policies,
+        locale_policies,
         event_bus,
         storage,
         machine_port,

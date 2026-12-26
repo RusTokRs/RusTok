@@ -19,7 +19,6 @@
 /// Runtime module dependencies in registration order.
 #[cfg(feature = "server")]
 pub const RUNTIME_DEPENDENCIES: &[&str] = &[
-    "tenant",
     "cart",
     "product",
     "region",

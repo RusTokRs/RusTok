@@ -285,7 +285,7 @@ impl From<crate::PageResponse> for GqlPage {
         Self {
             id: r.id,
             version: r.version,
-            status: content_status_str(&r.status),
+            status: r.status.as_str().to_string(),
             requested_locale: r.requested_locale,
             effective_locale: r.effective_locale,
             available_locales: r.available_locales,
@@ -397,7 +397,7 @@ impl From<crate::PageListItem> for GqlPageListItem {
         Self {
             id: r.id,
             version: r.version,
-            status: content_status_str(&r.status),
+            status: r.status.as_str().to_string(),
             template: r.template,
             title: r.title,
             slug: r.slug,
@@ -405,15 +405,6 @@ impl From<crate::PageListItem> for GqlPageListItem {
             channel_slugs: r.channel_slugs,
             updated_at: r.updated_at,
         }
-    }
-}
-
-fn content_status_str(status: &rustok_content::entities::node::ContentStatus) -> String {
-    use rustok_content::entities::node::ContentStatus;
-    match status {
-        ContentStatus::Draft => "draft".to_string(),
-        ContentStatus::Published => "published".to_string(),
-        ContentStatus::Archived => "archived".to_string(),
     }
 }
 

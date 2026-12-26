@@ -17,10 +17,9 @@ Deliberate public modules and exports:
 - **Module Name**: `SEO`
 - **Module Kind**: `ModuleKind::Optional`
 - **Dependencies**: `["content"]`
-- **Selected core Tenant read**: native host composition supplies
-  `TenantReadFactory<DatabaseConnection>` from `rustok-tenant-ports`. Bulk
-  and sitemap workers share the same exact, bounded Tenant read projection;
-  no direct Tenant runtime construction.
+- **Background work** uses `rustok_api::JobContextFactory<DatabaseConnection>`.
+  Bulk and sitemap workers restore the exact saved context under a five-second
+  deadline. A missing provider or identity mismatch blocks the operation.
 - **Selected native cache**: redirect caches use Cache-owned
   `rustok-cache-embedded/value-cache` local storage and tenant-version fences;
   the SEO owner retains invalidation and source freshness authority.

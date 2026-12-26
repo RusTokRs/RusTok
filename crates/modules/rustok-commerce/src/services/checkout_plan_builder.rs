@@ -62,14 +62,14 @@ pub struct CheckoutPlanBuilder {
 impl CheckoutPlanBuilder {
     pub fn new(
         db: DatabaseConnection,
-        tenant_read: rustok_tenant_ports::TenantStorefrontReadBinding,
+        storefront_languages: rustok_api::StorefrontLanguages,
         region_read_port: Arc<dyn rustok_region_ports::RegionReadPort>,
         inventory_availability_port: Arc<dyn InventoryReservationPort>,
         product_catalog_read_port: Arc<dyn ProductCatalogReadPort>,
     ) -> Self {
         Self::with_selected_region(
             db,
-            Some(tenant_read),
+            Some(storefront_languages),
             Some(region_read_port),
             inventory_availability_port,
             product_catalog_read_port,
@@ -78,7 +78,7 @@ impl CheckoutPlanBuilder {
 
     pub(crate) fn with_selected_region(
         db: DatabaseConnection,
-        tenant_read: Option<rustok_tenant_ports::TenantStorefrontReadBinding>,
+        storefront_languages: Option<rustok_api::StorefrontLanguages>,
         region_read_port: Option<Arc<dyn rustok_region_ports::RegionReadPort>>,
         inventory_availability_port: Arc<dyn InventoryReservationPort>,
         product_catalog_read_port: Arc<dyn ProductCatalogReadPort>,
@@ -93,7 +93,7 @@ impl CheckoutPlanBuilder {
             ),
             shipping_option_read_port: in_process_shipping_option_read_port(db.clone()),
             context_service: StoreContextService::with_selected_ports(
-                tenant_read,
+                storefront_languages,
                 region_read_port,
             ),
         }
@@ -166,7 +166,7 @@ impl CheckoutPlanBuilder {
         super::checkout_catalog::variant_demands(cart)?;
         if self
             .context_service
-            .selected_tenant_read_binding()
+            .selected_storefront_languages()
             .is_none()
         {
             return Err(CheckoutError::BoundaryFailure {

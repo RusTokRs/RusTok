@@ -6,6 +6,10 @@
 Blog Category membership/settings, Blog-owned post/tag/channel relations and the
 Blog-side Comments integration.
 
+REST, native Admin and storefront adapters use the host's effective Modules
+policy for admission. Blog uses the resolved request identity for its own
+records, permissions and channel checks. It never chooses the workspace.
+
 Persistence entities are **not** public API. Consumers use owner DTOs, services,
 transport roots, or explicit ports. The orchestration bridge executes via typed owner
 in-transaction commands (`create_promoted_post_in_tx`, `load_post_for_demotion_in_tx`,

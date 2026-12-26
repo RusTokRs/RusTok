@@ -144,7 +144,11 @@ tenant, channel visibility, language and integrity on every public read.
 The site root, category decoration and section roots ask the host-selected
 `ChannelHomepageReadPort` for the assignment. Pages does not read the Channel
 settings profile. An unavailable provider or an invalid selection never enables
-the single-site settings fallback.
+the single-site settings fallback. Only an unscoped tenant confirmed by Channel
+as having no Channel rows may consult the host-selected Modules static settings
+reader, with a bounded read and no Tenant storage fallback. A missing or
+withheld provider is unavailable; absent settings or explicit disablement
+produce no custom homepage.
 
 The separate Web URLs panel uses the same revision. It configures the localized
 Shop, Blog and Forum index paths and whether to display a language prefix. These
@@ -187,7 +191,7 @@ compatibility or drop migration is retained.
 
 ## Interactions
 
-- `rustok-content` supplies shared content status and locale helpers.
+- Pages owns its lifecycle `PageStatus` DTO and storage vocabulary; the shared locale selection helper comes directly from `rustok-api`. Neither Pages nor its Storefront package imports Content runtime for these values.
 - `rustok-page-builder` supplies capability contracts and rollout policy.
 - `fly` supplies the current project model, validation and deterministic
   rendering. Starter writes and instantiation check the authored Fly tree before cloning,

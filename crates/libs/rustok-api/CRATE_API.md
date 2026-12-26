@@ -34,6 +34,8 @@ Deliberate public modules and exports:
   - `PortActor`, `PortActorKind`
 - `runtime` (under `runtime` / `server` features) — host-managed runtime handles:
   - `HostRuntimeContext`, `HostSettingsSnapshot`
+  - `SharedModuleEffectivePolicyReader::is_enabled` checks one module in the host-selected policy with a bounded read. It cannot replace a write transaction fence.
+  - `granted_settings` and `granted_settings_in_tx` on the static readers expose `StaticModuleSettingsGrant` to trusted feature consumers. Providers without exact grant evidence return unavailable.
   - `tenant_module_settings`, `tenant_module_settings_in_tx`
 - `richtext` — neutral document AST representation:
   - `RichTextDocument`, `RichTextNode`, `RichTextMark`, `RichTextView`, `RichTextProfileId`
@@ -53,7 +55,7 @@ Deliberate public modules and exports:
 
 ## Primary entry points
 
-- [`TenantContext`](src/context/mod.rs): Scopes database queries, caches, and storage to a single tenant.
+- [`TenantContext`](src/context/mod.rs) scopes database queries, caches and storage to one tenant. `matches_actor` requires an active resolved workspace and a non-nil actor bound to it. Permission checks remain operation-specific.
 - [`AuthContext`](src/context/mod.rs): Carries validated actor identity and permission claims.
 - [`Permission`](src/permissions.rs): Strongly-typed platform permission identifier.
 - [`PortContext`](src/ports.rs): Invocation envelope for cross-module port execution.

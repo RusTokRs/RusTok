@@ -47,8 +47,9 @@ Grant denial preserves the tenant's enablement intent and stored settings.
 
 Artifact installation and capability grants retain their own authority.
 This decision leaves native settings ownership with the existing lifecycle
-aggregate. The [owner-managed settings proposal](./2026-12-25-tenant-module-settings.md)
-continues to govern the proposed change of settings ownership.
+aggregate defined by the [settings ADR](./2026-09-22-platform-module-settings-architecture.md).
+The Modules service enforces grants through the existing effective policy contract.
+Declaring modules retain their settings semantics and existing scoped readers.
 
 ## Data, transaction, and concurrency boundary
 

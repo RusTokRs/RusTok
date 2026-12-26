@@ -185,6 +185,29 @@ def check_domain_edges(metadata: dict, rules: dict, errors: list[str]) -> None:
                 errors.append(f"Forbidden domain dependency edge: {pkg['name']} -> {dep_name}.")
 
 
+def check_tenant_dependencies(metadata: dict, errors: list[str]) -> None:
+    """Keep ordinary modules and their clients independent of the Tenant package."""
+    modules = ROOT / "crates" / "modules"
+    for package in metadata["packages"]:
+        manifest = Path(package["manifest_path"])
+        if not manifest.is_relative_to(modules):
+            continue
+        owner = manifest.relative_to(modules).parts[0]
+        if owner in {"rustok-tenant", "rustok-distribution"}:
+            continue
+        for dependency in package["dependencies"]:
+            if not kind_is_runtime(dependency):
+                continue
+            target = dependency["name"]
+            if target == "rustok-test-host":
+                errors.append(f"{package['name']} -> {target}: use only as a dev-dependency.")
+            if target == "rustok-tenant" or target.startswith("rustok-tenant-"):
+                errors.append(
+                    f"{package['name']} -> {target}: bind isolation in the host. "
+                    "See DECISIONS/2026-12-26-core-tenant-isolation.md."
+                )
+
+
 def parse_use_tree(s: str) -> list[str]:
     s = s.strip()
     if not s:
@@ -596,6 +619,7 @@ def main() -> int:
     check_app_workspace_rules(metadata, rules, errors)
     check_standalone_tools(metadata, rules, errors)
     check_domain_edges(metadata, rules, errors)
+    check_tenant_dependencies(metadata, errors)
     check_content_richtext_boundary(metadata, errors)
     check_test_utils_boundary(metadata, errors)
     check_internal_module_imports(metadata, rules, errors)

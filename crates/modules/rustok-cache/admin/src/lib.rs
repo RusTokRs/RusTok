@@ -9,15 +9,12 @@ pub mod model;
 pub mod transport;
 pub mod ui;
 
-pub use core::{
-    CacheAdminFormDraft, CacheAdminLabels, CacheDiagnosticsViewModel, CacheModeOption,
-    build_cache_settings_payload, parse_cache_settings_json,
-};
+pub use core::{CacheAdminLabels, CacheDiagnosticsViewModel};
 pub use model::{
-    CacheHealthPayload, GraphqlCacheHealthResponse, GraphqlPlatformSettingsResponse,
-    GraphqlUpdatePlatformSettingsResponse, PlatformSettingsData, UpdatePlatformSettingsPayload,
+    CacheHealthPayload, DeploymentBackend, DeploymentSource, DeploymentStatus,
+    GraphqlCacheDeploymentResponse, GraphqlCacheHealthResponse,
 };
-pub use transport::{fetch_cache_health, fetch_cache_settings, update_cache_settings};
+pub use transport::{fetch_cache_deployment_status, fetch_cache_health};
 pub use ui::CacheAdmin;
 
 #[cfg(test)]

@@ -17,6 +17,8 @@ use sea_orm_migration::SchemaManager;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+#[path = "../../../../tests/support/policy.rs"]
+mod policy;
 #[path = "../../../../tests/support/schema.rs"]
 mod schema;
 
@@ -132,7 +134,9 @@ pub(super) async fn fixture() -> Fixture {
         grant_type: "direct".into(),
     };
     let bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
-    let host = HostRuntimeContext::new(db.clone()).with_shared_value(bus.clone());
+    let host = HostRuntimeContext::new(db.clone())
+        .with_shared_value(policy::reader(&db))
+        .with_shared_value(bus.clone());
     Fixture {
         db,
         bus,

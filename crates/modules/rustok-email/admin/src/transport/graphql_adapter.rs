@@ -5,13 +5,25 @@ use crate::model::SettingsSnapshot;
 
 use super::RequestScope;
 
-const READ: &str =
-    "query EmailAdminSettings { platformSettings(category: \"email\") { settings schemaVersion } }";
+const READ: &str = r#"
+query EmailAdminSettings {
+  emailAdminSettings {
+    schemaVersion
+    settings {
+      enabled
+      provider
+      from
+      resetBaseUrl
+      smtp { host port username }
+    }
+  }
+}
+"#;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ReadResponse {
-    platform_settings: SettingsSnapshot,
+    email_admin_settings: SettingsSnapshot,
 }
 
 pub(super) async fn read(scope: RequestScope) -> Result<SettingsSnapshot, String> {
@@ -24,5 +36,5 @@ pub(super) async fn read(scope: RequestScope) -> Result<SettingsSnapshot, String
     )
     .await
     .map_err(|error| error.to_string())?;
-    Ok(data.platform_settings)
+    Ok(data.email_admin_settings)
 }

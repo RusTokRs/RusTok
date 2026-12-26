@@ -86,12 +86,11 @@ workers still need independent owner recovery before cutover.
   runtime never reads. Secret merge-back uses the crate's target identity
   (`rustok_cache::same_redis_target`), so a password is restored only for the same target and a
   redaction mask is never stored.
-- The cache admin server functions consume two host-published handles: the runtime `CacheService`
-  (health) and `SharedCacheSettingsAdmin` (a `CacheSettingsAdminPort` implementation backed by the
-  host settings service). Reads require `settings:read` (or host read authority) and the write
-  requires `settings:manage` (or host manage authority) — the same
-  `rustok_api::authorizes_host_or_permission` rule the GraphQL `cacheHealth` resolver and the
-  `platformSettings` resolvers evaluate, so the two transports cannot grant different access.
+- The Cache admin queries read the published `CacheService`. Deployment status
+  returns the startup-selected backend and source with its restart requirement.
+  It requires tenant-scoped `settings:read` and performs no mirror lookup.
+  The health query is separate and retains the existing host-or-tenant
+  diagnostic rule.
 - Recovery reconciliation (`CacheBackend::reconcile_local_state`) runs on the same successful Redis
   `PING` that drives `redis_status()`; readiness therefore reports "reachable **and** recovered",
   while `connectivity_healthy` stays a pure transport signal. `CacheHealthReport` (the snapshot the

@@ -11,8 +11,8 @@ language: markdown
 
 The [coordination plan](../../../../docs/architecture/settings.md#settings-implementation-plan)
 owns adoption, tenant administration and release order. The
-[ownership proposal](../../../../DECISIONS/2026-12-25-tenant-module-settings.md)
-must be accepted before changing where native settings are written.
+[settings ADR](../../../../DECISIONS/2026-09-22-platform-module-settings-architecture.md)
+defines Modules as the persistence and lifecycle owner for native settings.
 
 ## Public responsibilities
 
@@ -103,6 +103,18 @@ and their decimal forms around zero, ±2^53, `i64::MIN` and `u64::MAX` with
 and without `serde_json/float_roundtrip`. Five extracted Leptos form tests
 ran against the real API types in a focused Rust harness.
 
+At `a1bb74a9f5`, a Chromium run exercised the Leptos CSR Modules form against
+the embedded GraphQL server and disposable PostgreSQL 18.7. The server used
+`--no-default-features --features mod-content` and a temporary Content package
+declaration with an integer field and an array of objects containing integers.
+After saving and reloading, the form retained `1.0`, `i64::MIN`, `u64::MAX`,
+and `9007199254740993`. The form rejected scalar overflow, a fraction that
+rounds to an integer, and nested overflow before submission. Direct GraphQL
+also rejected the nested overflow with `BAD_USER_INPUT`. Resending the exact
+command with its original idempotency key returned the same receipt and
+revision. The save, replay, and rejected inputs produced one `tenant.updated`
+event in total.
+
 The [inventory and cutover decisions](../../../../docs/architecture/settings.md#inventory-and-baseline-evidence)
 track installed data, ownership, transport and performance evidence.
 
@@ -119,8 +131,8 @@ module-settings CAS operation.
 Next Admin passed six JSON tests and ten mounted dialog tests. The dialog test
 mounts the component with test adapters. It establishes client behavior with
 exact payloads and revisions. The [reference database results](../../../../docs/architecture/settings.md#inventory-and-baseline-evidence)
-cover both engines at the service boundary. Mounted server profiles, network
-request counts and browser round trips need separate verification.
+cover both engines at the service boundary. The Next Admin browser round trip,
+Leptos SSR and hydration, and network request counts remain to be verified.
 
 ### 2. Extract the shared implementation
 
@@ -137,8 +149,9 @@ request counts and browser round trips need separate verification.
   value intact. Reject unknown keys and invalid default values. Retain the
   existing sensitivity fence for localized fields.
 
-Existing secret-bearing settings require the [owner cutover](../../../../docs/architecture/settings.md#platform-field-decisions)
-and reconciliation of retained documents and receipts.
+Existing secret-bearing settings require the
+[per-field reconciliation](../../../../docs/architecture/settings.md#platform-field-decisions)
+of retained documents and receipts.
 
 **Exit condition.** All existing writers still use the current lifecycle
 transaction and replay path. This extraction changes no database ownership,
@@ -178,29 +191,30 @@ The reduced server build passed nine selected tests covering manifest input,
 Settings reads and writes, effective policy continuity, and Root authority
 after direct-session revocation or expiry.
 
-### 3. Prove reuse in a native owner
+### 3. Prove reuse through the existing native settings contract
 
-- [ ] After ADR acceptance, implement the [Blog pilot](../../../../docs/architecture/settings.md#delivery-order-and-acceptance-gates).
-  Bind a typed settings value to an observable operation. Exercise one site
-  and two isolated tenants against the same schema. Keep the tenant key in
-  both profiles. Use the existing owner transaction and public port patterns.
+- [ ] Reuse the [host integration scenario](../../../../docs/architecture/settings.md#delivery-order-and-acceptance-gates)
+  as evidence that the Modules writer and Blog's scoped reader agree on
+  normalized values. Library fixtures cover schema and value semantics.
 - [ ] Return scope, revision, schema identity and activation facts from one
   authorized read. Require expected revision, actor and operation identity
   on edits. Test a competing first insert, concurrent updates, exact replay,
   changed input under the same key, permission withdrawal and event failure.
   Verify persisted values and receipts after restart.
 - [ ] Verify exact-locale values separately from UI copy and fallback.
-  Exercise the shared form and a custom control through the same owner
-  command. Check visibility, required dependencies, malformed responses,
-  invalid draft retention, conflict recovery and no save after scope change.
+  Exercise the shared form through the same Modules command in both clients.
+  Cover a custom control where an owner already uses one. Check visibility,
+  required dependencies, malformed responses, invalid draft retention,
+  conflict recovery and no save after scope change.
 - [ ] Use the [Cache checks](../../../modules/rustok-cache/docs/implementation-plan.md#settings-read-performance)
   for eligible reads. Keep authoritative policy and write preconditions
   inside the owner transaction. Prove a second real consumer before extracting
   further persistence or caching helpers.
 
-**Exit condition.** A fresh generated owner can reuse the proven contract
-without copying validators or importing Blog. The owner can load its own
-settings without any remote settings service.
+**Exit condition.** A fresh generated module reuses the validator and the
+existing native settings contract through composition. Its embedded reader
+uses the local binding. Blog serves both tenant profiles through the same
+settings and domain code.
 
 ## Evidence to record
 
@@ -216,8 +230,9 @@ cargo test -p rustok-server --no-default-features --features mod-blog,mod-forum,
 cargo test -p xtask --bin xtask scaffold
 ```
 
-Check that each filter selects the intended tests. Add the first owner's
-scoped tests and generated fixture checks from the [scaffold plan](../../../../xtask/docs/implementation-plan.md#owner-managed-settings).
+Check that each filter selects the intended tests. Run the relevant scoped
+consumer checks and the generated fixture checks from the
+[scaffold plan](../../../../xtask/docs/implementation-plan.md#module-settings).
 Record the revision, feature set, fixture, result and outstanding database,
 remote and browser evidence in the local plan. Keep generated code and
 compilation evidence distinct from runtime results.

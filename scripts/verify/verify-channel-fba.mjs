@@ -130,10 +130,13 @@ const localeComposition = read('apps/server/src/services/module_event_dispatcher
 for (const marker of ['ChannelLocalePolicyPort', 'verify_replacement', 'expected_revision', 'CHANNEL_LOCALE_POLICY_KEY', 'channel.no_enabled_locales']) {
   if (!localeContract.includes(marker)) fail('language policy contract drift: ' + marker);
 }
-for (const marker of ['self.tenant', 'validate_subset', 'begin_write_tx', 'load_channel_for_write', 'publish_index_refresh']) {
+if (!/self\s*\.locale_policies\s*\.read_locale_policy\(locale_context\)/.test(localeOwner)) {
+  fail('Channel must use the selected application language reader');
+}
+for (const marker of ['languages.validate()', 'validate_subset', 'begin_write_tx', 'load_channel_for_write', 'publish_index_refresh']) {
   if (!localeOwner.includes(marker)) fail('language policy owner drift: ' + marker);
 }
-for (const marker of ['SharedChannelLocalePolicyPort', 'in_process_channel_locale_policy_port', 'runtime_ctx.shared_insert(tenant_locale_policies.clone())']) {
+for (const marker of ['SharedChannelLocalePolicyPort', 'in_process_channel_locale_policy_port', 'runtime_ctx.shared_insert(locale_policies.clone())']) {
   if (!localeComposition.includes(marker)) fail('language policy selection drift: ' + marker);
 }
 if (!localeMiddleware.includes('provider.read_locale_policy(context)') ||

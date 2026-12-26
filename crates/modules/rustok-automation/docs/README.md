@@ -65,7 +65,8 @@ A transform such as `{"from":"/payload/count","to":"count"}` copies a typed
 JSON value to a new context field. Existing destinations and missing source
 paths are errors. The webhook router accepts POST at
 `/webhooks/{tenant_slug}/{webhook_slug}` with `x-webhook-signature`.
-Sign the original body bytes. Reformatting a JSON body changes the signature.
+The host resolves the first path segment through `WebhookRouteFactory`.
+Only an exact active destination reaches Workflow. Sign the original body bytes. Reformatting a JSON body changes the signature.
 
 ## Operation and withdrawal
 

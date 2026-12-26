@@ -82,10 +82,12 @@ if (!distributionCargo.includes('rustok-reactions = { path = "../rustok-reaction
 }
 for (const fragment of [
   '#[cfg(feature = "mod-reactions")]',
-  'registry = registry.register(rustok_reactions::ReactionsModule);',
   'module.slug == "reactions"',
 ]) {
   if (!(distributionLib + distributionTests).includes(fragment)) fail(`distribution registration is missing ${fragment}`);
+}
+if (!/registry\.register_package\(\s*rustok_reactions::ReactionsModule,\s*package!\("rustok-reactions"\),?\s*\)/u.test(distributionLib)) {
+  fail("distribution must register the Reactions module with its package declaration");
 }
 
 if (

@@ -1,11 +1,9 @@
 use std::{collections::BTreeMap, sync::Arc, time::Duration};
 
 use async_trait::async_trait;
+use rustok_api::{LocalePolicy, LocalePolicyEntry, LocalePolicyPort};
 use rustok_api::{PortActor, PortContext, PortError, TenantLocale};
 use rustok_outbox::{OutboxTransport, SysEventsMigration, TransactionalEventBus};
-use rustok_tenant_ports::{
-    TenantLocalePolicyEntry, TenantLocalePolicyPort, TenantLocalePolicyProjection,
-};
 use rustok_translation::{
     CreateGlossaryInput, CreateJobInput, GlossaryBinding, GlossaryConcept, GlossaryMatchKind,
     GlossaryScope, GlossaryTermPolicy, GlossaryVariant, ReplaceGlossaryTermsInput,
@@ -19,25 +17,19 @@ use tokio::sync::RwLock;
 use uuid::Uuid;
 
 #[derive(Default)]
-struct FakeTenantLocalePolicies {
-    projections: RwLock<BTreeMap<Uuid, TenantLocalePolicyProjection>>,
+struct FakeLocalePolicies {
+    projections: RwLock<BTreeMap<Uuid, LocalePolicy>>,
 }
 
-impl FakeTenantLocalePolicies {
-    async fn insert(&self, projection: TenantLocalePolicyProjection) {
-        self.projections
-            .write()
-            .await
-            .insert(projection.tenant_id, projection);
+impl FakeLocalePolicies {
+    async fn insert(&self, tenant_id: Uuid, projection: LocalePolicy) {
+        self.projections.write().await.insert(tenant_id, projection);
     }
 }
 
 #[async_trait]
-impl TenantLocalePolicyPort for FakeTenantLocalePolicies {
-    async fn read_locale_policy(
-        &self,
-        context: PortContext,
-    ) -> Result<TenantLocalePolicyProjection, PortError> {
+impl LocalePolicyPort for FakeLocalePolicies {
+    async fn read_locale_policy(&self, context: PortContext) -> Result<LocalePolicy, PortError> {
         let tenant_id = Uuid::parse_str(&context.tenant_id).unwrap();
         self.projections
             .read()
@@ -583,9 +575,9 @@ async fn fixture(tenant_ids: &[Uuid]) -> Fixture {
             .unwrap();
     }
 
-    let policies = Arc::new(FakeTenantLocalePolicies::default());
+    let policies = Arc::new(FakeLocalePolicies::default());
     for tenant_id in tenant_ids {
-        policies.insert(locale_policy(*tenant_id)).await;
+        policies.insert(*tenant_id, locale_policy()).await;
     }
     let glossary = TranslationGlossaryService::new(database.clone(), policies.clone());
     let event_bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(database.clone())));
@@ -652,14 +644,13 @@ fn variant(value: &str, policy: GlossaryTermPolicy) -> GlossaryVariant {
     }
 }
 
-fn locale_policy(tenant_id: Uuid) -> TenantLocalePolicyProjection {
-    TenantLocalePolicyProjection {
-        tenant_id,
+fn locale_policy() -> LocalePolicy {
+    LocalePolicy {
         revision: 1,
         default_locale: locale("en"),
         locales: ["en", "de", "fr"]
             .into_iter()
-            .map(|value| TenantLocalePolicyEntry {
+            .map(|value| LocalePolicyEntry {
                 locale: locale(value),
                 name: value.to_string(),
                 native_name: value.to_string(),

@@ -216,7 +216,7 @@ for (const query of ["update", "confirm"]) {
 
 requireAll("crates/modules/rustok-blog/src/controllers/mod.rs", [
   "pub(super) async fn ensure_blog_module_enabled(",
-  'is_tenant_module_enabled(&runtime.db_clone(), tenant_id, "blog")',
+  '.is_enabled(tenant_id, "blog")',
   '"MODULE_NOT_ENABLED"',
   '"The Blog operation could not be completed"',
 ]);
@@ -1006,7 +1006,7 @@ requireAll("crates/modules/rustok-blog/storefront/src/transport/native_server_ad
   ".is_some_and(|context| context.tenant_id != tenant_id)",
 ]);
 requireAll("crates/modules/rustok-blog/admin/src/transport/native_server_adapter.rs", [
-  "is_tenant_module_enabled(runtime.db(), tenant.id, \"blog\")",
+  "rustok_blog::blog_module_available_from_host(&runtime, tenant.id)",
   'Ok(false) => return Err(ServerFnError::new("Blog module is not enabled"))',
   "Err(_) => return Err(public_internal_error())",
 ]);

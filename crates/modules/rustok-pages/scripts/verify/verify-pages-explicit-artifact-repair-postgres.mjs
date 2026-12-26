@@ -147,7 +147,7 @@ for (const marker of [
   "CREATE TABLE tenant_modules",
   '"pages".into()',
   "OutboxTransport::new(db.clone())",
-  "PageService::new(db.clone(), event_bus.clone())",
+  "support::page_service(db.clone(), event_bus.clone())",
   "Mutable draft must not become rebuild authority",
   "<main>corrupted retained artifact</main>",
   "rebuild_immutable_artifact(",

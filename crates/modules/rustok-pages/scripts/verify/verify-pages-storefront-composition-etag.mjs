@@ -131,7 +131,7 @@ ordered(routeOwner, [
   ".for_request_or_selected(",
   ".resolve(tenant_id, candidate_locale.as_str(), page_slug.as_str())",
   ".get_with_locale_fallback(",
-  "page.status != ContentStatus::Published",
+  "page.status != PageStatus::Published",
   "is_visible_for_public_channel(",
   "has_public_bound_artifact_with_fallback(",
   "StorefrontPageRouteDecision {",

@@ -26,6 +26,13 @@ uses a current direct Root Tenant SuperAdmin session. Tenant owns identity
 and lifecycle. Auth and RBAC own the principal, and Modules owns native
 module grants and their effective policy.
 
+Leptos mounts Root administration in the Tenant module after browser
+authentication. Next Admin mounts it at `/dashboard/tenant` and exposes its
+navigation entry after the Root API confirms access. The workspace shows the
+active deployment profile and, in multi-tenant mode, tenant provisioning,
+activity and native module assignments. Profile changes use the deployment
+procedure in the runtime profile guide.
+
 ## Purpose
 
 - publish the canonical tenant identity, lifecycle and tenant-module read surfaces;

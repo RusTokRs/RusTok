@@ -38,7 +38,8 @@ use crate::{
 };
 use futures_util::future::BoxFuture;
 use rustok_api::{
-    PortError, StaticModuleSettingsReader, StaticTenantModuleView, is_valid_module_slug,
+    ModuleEffectivePolicyDecisionView, PortError, StaticModuleSettingsReader,
+    StaticTenantModuleView, is_valid_module_slug,
 };
 use rustok_core::ModuleRegistry;
 use rustok_outbox_storage::idempotency::{self, Admission};
@@ -204,6 +205,15 @@ pub struct NativeModuleGrant {
     pub module_slug: String,
     pub allowed: bool,
     pub revision: u64,
+}
+
+/// An optional native module's retained intent and current availability for one tenant.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NativeModuleAssignment {
+    pub grant: NativeModuleGrant,
+    pub tenant_enabled: Option<bool>,
+    pub default_enabled: bool,
+    pub effective: ModuleEffectivePolicyDecisionView,
 }
 
 #[derive(Serialize)]
@@ -691,9 +701,7 @@ impl<'a> ModuleLifecycleDbWriter<'a> {
         let definition = catalog.get(slug).ok_or_else(|| {
             PortError::not_found("modules.native_grant_module_not_found", "Unknown module")
         })?;
-        if definition.kind != ModuleDefinitionKind::Optional
-            || matches!(definition.source, ModuleDefinitionSource::Artifact { .. })
-        {
+        if !is_grantable_native(definition) {
             return Err(PortError::validation(
                 "modules.native_grant_fixed",
                 "Only optional native modules support tenant assignment",
@@ -726,6 +734,67 @@ impl<'a> ModuleLifecycleDbWriter<'a> {
             allowed: !inputs.denied_native.contains(slug),
             revision: snapshot.revision,
         })
+    }
+
+    pub async fn native_module_assignments(
+        &self,
+        tenant_id: Uuid,
+    ) -> Result<Vec<NativeModuleAssignment>, PortError> {
+        let catalog = self.definition_catalog().map_err(grant_unavailable)?;
+        let slugs = catalog
+            .definitions()
+            .filter(|definition| is_grantable_native(definition))
+            .map(|definition| definition.slug.clone())
+            .collect::<Vec<_>>();
+        if slugs.is_empty() {
+            return Ok(Vec::new());
+        }
+        let runtime_inputs = self
+            .runtime_policy_inputs(&catalog, tenant_id)
+            .await
+            .map_err(grant_unavailable)?;
+        let tx = crate::backend::begin_snapshot_transaction(&self.db)
+            .await
+            .map_err(grant_unavailable)?;
+        crate::backend::set_tenant_scope(&tx, tenant_id)
+            .await
+            .map_err(grant_unavailable)?;
+        let inputs = load_tenant_policy_inputs(&tx, tenant_id)
+            .await
+            .map_err(grant_unavailable)?;
+        let revisions = StaticTenantLifecycleStore::snapshots(&tx, tenant_id, slugs)
+            .await
+            .map_err(grant_unavailable)?;
+        tx.commit().await.map_err(grant_unavailable)?;
+        let policy = self
+            .effective_policy_from_overrides(&catalog, inputs.clone(), &runtime_inputs)
+            .await
+            .map_err(grant_unavailable)?;
+        let intent = inputs
+            .overrides
+            .into_iter()
+            .map(|entry| (entry.module_slug, entry.enabled))
+            .collect::<HashMap<_, _>>();
+        let defaults = self.default_enabled_modules.iter().collect::<HashSet<_>>();
+
+        revisions
+            .into_iter()
+            .map(|(slug, snapshot)| {
+                let effective = policy.get_decision(&slug).ok_or_else(|| {
+                    grant_unavailable(format_args!("missing policy decision for {slug}"))
+                })?;
+                Ok(NativeModuleAssignment {
+                    tenant_enabled: intent.get(&slug).copied(),
+                    default_enabled: defaults.contains(&slug),
+                    effective: effective.clone().into(),
+                    grant: NativeModuleGrant {
+                        allowed: !inputs.denied_native.contains(&slug),
+                        module_slug: slug,
+                        revision: snapshot.revision,
+                    },
+                })
+            })
+            .collect()
     }
 
     /// The supplied authority check fences the acting credential and membership.
@@ -2250,6 +2319,11 @@ fn validate_recovery_command(
         ))
     })?;
     Ok(())
+}
+
+fn is_grantable_native(definition: &crate::ModuleDefinition) -> bool {
+    definition.kind == ModuleDefinitionKind::Optional
+        && !matches!(definition.source, ModuleDefinitionSource::Artifact { .. })
 }
 
 fn grant_unavailable(error: impl std::fmt::Display) -> PortError {

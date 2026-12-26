@@ -1,5 +1,5 @@
+use crate::PageStatus;
 use async_trait::async_trait;
-use rustok_content::entities::node::ContentStatus;
 use rustok_core::SecurityContext;
 use rustok_seo_targets::SeoTargetImageRecord;
 use rustok_seo_targets::{
@@ -59,7 +59,7 @@ impl SeoTargetProvider for PagesSeoTargetProvider {
         };
 
         if matches!(request.scope, SeoTargetLoadScope::PublicRoute)
-            && (page.status != ContentStatus::Published
+            && (page.status != PageStatus::Published
                 || !channel_visible(page.channel_slugs.as_slice(), request.channel_slug))
         {
             return Ok(None);

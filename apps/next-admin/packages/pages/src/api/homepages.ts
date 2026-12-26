@@ -1,5 +1,10 @@
 import { graphqlRequest } from '@/lib/graphql';
 import type { GqlOpts } from './pages';
+import {
+  homepageOperationKey,
+  homepageOperationSlot,
+  clearHomepageOperation
+} from './homepage-retry-identity';
 
 export interface HomepageTarget {
   id: string;
@@ -111,19 +116,47 @@ export async function setHomepageAssignment(
   input: HomepageWrite,
   opts: GqlOpts
 ) {
+  const slot = homepageOperationSlot(
+    opts.expectedSessionId,
+    opts.tenantId ?? opts.tenantSlug,
+    'assignment'
+  );
+  const intent = JSON.stringify([
+    input.channelId,
+    input.targetId,
+    input.expectedRevision,
+    input.locale,
+    input.section,
+    input.pageId
+  ]);
+  const idempotencyKey = homepageOperationKey(slot, intent);
   const result = await graphqlRequest<
-    { input: HomepageWrite },
+    { input: HomepageWrite & { idempotencyKey: string } },
     { setPagesHomepageAssignment: HomepageWorkspace }
   >(
     `mutation SetPagesHomepageAssignment($input: SetPagesHomepageAssignmentInput!) {
       setPagesHomepageAssignment(input: $input) { ${WORKSPACE} }
     }`,
-    { input },
+    { input: { ...input, idempotencyKey } },
     undefined,
     opts.tenantSlug,
     access(opts)
   );
-  return scopedWorkspace(result.setPagesHomepageAssignment, input);
+  const workspace = scopedWorkspace(result.setPagesHomepageAssignment, input);
+  if (
+    workspace.revision < input.expectedRevision ||
+    workspace.revision > input.expectedRevision + 1 ||
+    !workspace.assignments.some(
+      (row) =>
+        row.locale === input.locale &&
+        row.section === input.section &&
+        row.pageId === input.pageId
+    )
+  ) {
+    throw new Error('Pages returned an unexpected homepage command result.');
+  }
+  clearHomepageOperation(slot, idempotencyKey);
+  return workspace;
 }
 
 export interface HomepageWebRouting extends HomepageScope {
@@ -182,19 +215,46 @@ export async function setHomepageWebRouting(
   input: HomepageWebRoutingWrite,
   opts: GqlOpts
 ) {
+  const slot = homepageOperationSlot(
+    opts.expectedSessionId,
+    opts.tenantId ?? opts.tenantSlug,
+    'web-routing'
+  );
+  const intent = JSON.stringify([
+    input.channelId,
+    input.targetId,
+    input.expectedRevision,
+    input.locale,
+    input.segment !== undefined,
+    input.segment,
+    input.blogSegment,
+    input.forumSegment,
+    input.hideLocalePrefix
+  ]);
+  const idempotencyKey = homepageOperationKey(slot, intent);
   const result = await graphqlRequest<
-    { input: HomepageWebRoutingWrite },
+    { input: HomepageWebRoutingWrite & { idempotencyKey: string } },
     { setPagesHomepageWebRouting: HomepageWebRouting }
   >(
     `mutation SetPagesHomepageWebRouting($input: SetPagesHomepageWebRoutingInput!) {
       setPagesHomepageWebRouting(input: $input) { ${WEB_ROUTING} }
     }`,
-    { input },
+    { input: { ...input, idempotencyKey } },
     undefined,
     opts.tenantSlug,
     access(opts)
   );
-  return scopedWorkspace(result.setPagesHomepageWebRouting, input);
+  const workspace = scopedWorkspace(result.setPagesHomepageWebRouting, input);
+  if (
+    workspace.revision < input.expectedRevision ||
+    workspace.revision > input.expectedRevision + 1 ||
+    workspace.hideLocalePrefix !== input.hideLocalePrefix ||
+    !workspace.routes.some((row) => row.locale === input.locale)
+  ) {
+    throw new Error('Pages returned an unexpected Web-routing command result.');
+  }
+  clearHomepageOperation(slot, idempotencyKey);
+  return workspace;
 }
 
 export interface HomepagePageOption {

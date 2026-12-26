@@ -55,7 +55,7 @@ owner/shape (noted).
 | Region | ✅ | ❌ | |
 | Search | ✅ | ✅ | |
 | SEO | ✅ | ◐ host feature (`src/features/seo`) | Functional, but host-owned instead of module-owned in Next |
-| Tenant | ✅ | ◐ via workspaces/org switcher | Partial |
+| Tenant | Tenant overview, language policy and Root workspace | Root workspace | Partial, browser evidence pending |
 | Translation | ✅ | ✅ | |
 | Workflow | ✅ | ✅ | |
 

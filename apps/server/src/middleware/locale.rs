@@ -389,7 +389,9 @@ async fn channel_locale_configuration(
             rustok_channel::locale_policy::in_process_channel_locale_policy_port(
                 ctx.db_clone(),
                 None,
-                Arc::new(rustok_tenant::TenantService::new(ctx.db_clone())),
+                rustok_tenant::application_locale_policy_port(Some(Arc::new(
+                    rustok_tenant::TenantService::new(ctx.db_clone()),
+                ))),
             )
         }))
     } else {

@@ -34,6 +34,11 @@ pub const PAGE_BODY_REVISION_NOT_FOUND: &str = "PAGE_BODY_REVISION_NOT_FOUND";
 /// Newest body revisions returned by one history read.
 pub const MAX_PAGE_BODY_REVISIONS_RETURNED: u64 = 200;
 
+enum DocumentSave {
+    Editor(Option<String>),
+    Inline,
+}
+
 impl PageService {
     /// Saves one localized builder document into the page's working copy.
     ///
@@ -68,8 +73,41 @@ impl PageService {
         input: SavePageDocumentInput,
         idempotency_key: Option<String>,
     ) -> PagesResult<PageResponse> {
+        self.save_document_inner(
+            tenant_id,
+            security,
+            page_id,
+            input,
+            DocumentSave::Editor(idempotency_key),
+        )
+        .await
+    }
+
+    /// Inline saves recheck the opt-in under the same lock as document writes.
+    pub async fn save_inline_document(
+        &self,
+        tenant_id: Uuid,
+        security: SecurityContext,
+        page_id: Uuid,
+        input: SavePageDocumentInput,
+    ) -> PagesResult<PageResponse> {
+        self.save_document_inner(tenant_id, security, page_id, input, DocumentSave::Inline)
+            .await
+    }
+
+    async fn save_document_inner(
+        &self,
+        tenant_id: Uuid,
+        security: SecurityContext,
+        page_id: Uuid,
+        input: SavePageDocumentInput,
+        mode: DocumentSave,
+    ) -> PagesResult<PageResponse> {
+        let idempotency_key = match &mode {
+            DocumentSave::Editor(key) => key.as_deref(),
+            DocumentSave::Inline => None,
+        };
         let explicit_idempotency_key = idempotency_key
-            .as_deref()
             .map(normalize_document_save_key)
             .transpose()?;
         let mut body = normalize_page_body_input(Some(input.body))?
@@ -124,7 +162,13 @@ impl PageService {
 
         // Replaying a committed receipt is read-only and must remain available
         // even if the tenant disables new Page Builder writes after the commit.
-        Self::ensure_builder_enabled_in_tx(&txn, tenant_id).await?;
+        match mode {
+            DocumentSave::Editor(_) => self.ensure_builder_enabled_in_tx(&txn, tenant_id).await?,
+            DocumentSave::Inline => {
+                self.ensure_inline_edit_settings(tenant_id, Some(&txn))
+                    .await?
+            }
+        }
 
         let translation_exists = page_translation::Entity::find()
             .filter(page_translation::Column::TenantId.eq(tenant_id))
@@ -358,7 +402,7 @@ impl PageService {
             return Ok(result);
         }
 
-        Self::ensure_builder_enabled_in_tx(&txn, tenant_id).await?;
+        self.ensure_builder_enabled_in_tx(&txn, tenant_id).await?;
 
         let revision = page_body_revision::Entity::find_by_id(input.revision_id)
             .filter(page_body_revision::Column::TenantId.eq(tenant_id))

@@ -17,7 +17,9 @@ use uuid::Uuid;
 mod active_identity;
 mod active_selection;
 mod admin_options;
+mod homepage_admin;
 mod homepage_read;
+mod homepage_write;
 #[cfg(feature = "embedded-read")]
 mod index_identity_transaction;
 mod locale_policy;
@@ -50,10 +52,12 @@ pub use public_options::{
     ActiveChannelOption, CHANNEL_PUBLIC_OPTIONS_READ_CLAIM, ChannelPublicOptionsReadPort,
 };
 
+pub use homepage_admin::*;
 pub use homepage_read::{
     CHANNEL_HOMEPAGE_READ_CLAIM, ChannelHomepageAssignment, ChannelHomepageReadPort,
     ChannelHomepageSelection, ChannelHomepageSlot,
 };
+pub use homepage_write::*;
 #[cfg(feature = "embedded-read")]
 pub use index_identity_transaction::ChannelIndexIdentityTransactionReadPort;
 #[cfg(feature = "embedded-read")]

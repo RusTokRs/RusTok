@@ -3,31 +3,31 @@ use async_graphql::{
     Context, ErrorExtensions, FieldError, InputObject, MaybeUndefined, Object, Result,
     SimpleObject, Value,
 };
+use rustok_api::LocalePolicyPort;
 use rustok_api::{
-    AuthContext, ChannelContext, Permission, PortActor, PortContext, RequestContext,
-    SiteLocaleAdmission, TenantContext,
+    AuthContext, ChannelContext, HostRuntimeContext, Permission, PortActor, PortContext,
+    RequestContext, SiteLocaleAdmission, TenantContext,
     graphql::{
         GraphQLError, GraphqlRuntimeInputs, require_module_enabled, require_modules_enabled,
     },
     has_any_effective_permission,
 };
-use rustok_channel::{
-    ChannelError, ChannelService, ChannelTargetType,
-    homepage_assignments::{ChannelHomepages, HomepageEdit, SECTIONS},
-    homepage_web_routing::{
-        DEFAULT_SHOP_SEGMENT, HomepageWebEdit, HomepageWebRouting, normalize_shop_segment,
-    },
+use rustok_channel_ports::{
+    ActiveChannelSelection, ActiveChannelSelectionPort, CHANNEL_ACTIVE_SELECTION_CLAIM,
+    CHANNEL_HOMEPAGE_SECTIONS as SECTIONS, ChannelHomepageCommand, ChannelHomepageCommandAdmission,
+    ChannelHomepageCommandResult, ChannelHomepageWebWorkspaceReadRequest,
+    ChannelHomepageWebWorkspaceSnapshot, ChannelHomepageWorkspaceReadRequest, ChannelSelection,
+    DEFAULT_BLOG_SEGMENT, DEFAULT_FORUM_SEGMENT, resolve_verified_active_selection,
 };
-use rustok_channel_ports::{DEFAULT_BLOG_SEGMENT, DEFAULT_FORUM_SEGMENT};
-use rustok_tenant::{TenantLocalePolicyPort, TenantService};
 use sea_orm::DatabaseConnection;
+use std::{sync::Arc, time::Duration};
 use uuid::Uuid;
 
 use crate::{
     PageBuilderArtifactService,
     services::page::{
         HomepagePageOptions, HomepagePageOptionsFilter, list_homepage_page_options,
-        normalize_locale,
+        normalize_locale, read_homepage_module_settings, selected_module_settings,
     },
 };
 
@@ -73,6 +73,7 @@ struct HomepageAssignment {
 
 #[derive(InputObject)]
 pub struct SetPagesHomepageAssignmentInput {
+    idempotency_key: Option<Uuid>,
     channel_id: Uuid,
     target_id: Option<Uuid>,
     expected_revision: i32,
@@ -108,6 +109,7 @@ struct HomepageWebRoute {
 
 #[derive(InputObject)]
 pub struct SetPagesHomepageWebRoutingInput {
+    idempotency_key: Option<Uuid>,
     channel_id: Uuid,
     target_id: Option<Uuid>,
     expected_revision: i32,
@@ -231,39 +233,29 @@ impl HomepageAssignmentsQuery {
     }
 
     async fn pages_homepage_channels(&self, ctx: &Context<'_>) -> Result<Vec<HomepageChannel>> {
-        let (tenant_id, db) = authorize(ctx).await?;
-        let service = ChannelService::new(db.clone());
-        let channels = service
-            .list_channel_options(tenant_id, false)
-            .await
-            .map_err(channel_error)?;
-        let ids: Vec<_> = channels.iter().map(|item| item.id).collect();
-        let mut targets = std::collections::HashMap::<Uuid, Vec<HomepageTarget>>::new();
-        for target in service
-            .homepage_targets(tenant_id, &ids)
-            .await
-            .map_err(channel_error)?
-        {
-            let is_web =
-                ChannelTargetType::parse(&target.target_type) == Some(ChannelTargetType::WebDomain);
-            targets
-                .entry(target.channel_id)
-                .or_default()
-                .push(HomepageTarget {
-                    id: target.id,
-                    target_type: target.target_type,
-                    label: target.value,
-                    is_web,
-                    supports_pages: is_web,
-                });
-        }
-        Ok(channels
+        authorize(ctx).await?;
+        let directory = super::homepage_admin_read::directory(ctx).await?;
+        Ok(directory
+            .channels
             .into_iter()
             .map(|channel| HomepageChannel {
                 id: channel.id,
                 name: channel.name,
                 slug: channel.slug,
-                targets: targets.remove(&channel.id).unwrap_or_default(),
+                targets: channel
+                    .targets
+                    .into_iter()
+                    .map(|target| {
+                        let is_web = target.is_web();
+                        HomepageTarget {
+                            id: target.id,
+                            target_type: target.target_type,
+                            label: target.label,
+                            is_web,
+                            supports_pages: is_web,
+                        }
+                    })
+                    .collect(),
             })
             .collect())
     }
@@ -274,8 +266,18 @@ impl HomepageAssignmentsQuery {
         channel_id: Uuid,
         target_id: Option<Uuid>,
     ) -> Result<HomepageWebWorkspace> {
-        let scope = web_workspace_scope(ctx, channel_id, target_id).await?;
-        Ok(web_workspace(channel_id, target_id, scope))
+        let (tenant_id, _) = authorize(ctx).await?;
+        let scope = web_workspace_scope(ctx, tenant_id).await?;
+        let snapshot = super::homepage_admin_read::web_workspace(
+            ctx,
+            ChannelHomepageWebWorkspaceReadRequest {
+                channel_id,
+                target_id,
+                locales: scope.locales.clone(),
+            },
+        )
+        .await?;
+        Ok(web_workspace(snapshot, scope))
     }
 
     /// Only released Pages landings eligible for this channel and exact language.
@@ -289,18 +291,12 @@ impl HomepageAssignmentsQuery {
         include_page_ids: Option<Vec<Uuid>>,
     ) -> Result<HomepagePageOptions> {
         let (tenant_id, db) = authorize(ctx).await?;
-        let service = ChannelService::new(db.clone());
-        let channel = service
-            .get_channel_for_tenant(tenant_id, channel_id)
-            .await
-            .map_err(channel_error)?;
-        if !channel.is_active {
-            return Err(<FieldError as GraphQLError>::not_found(
-                "Pages is not available in this channel",
-            ));
-        }
+        let host = ctx
+            .data_opt::<GraphqlRuntimeInputs>()
+            .map(GraphqlRuntimeInputs::host);
+        let channel = read_page_options_channel(host, tenant_id, channel_id).await?;
         let locale = normalize_locale(&locale).map_err(super::map_pages_error)?;
-        if !enabled_locales(db, tenant_id).await?.contains(&locale) {
+        if !enabled_locales(ctx, tenant_id).await?.contains(&locale) {
             return Err(<FieldError as GraphQLError>::bad_user_input(
                 "Homepage language is unavailable",
             ));
@@ -326,23 +322,36 @@ impl HomepageAssignmentsQuery {
         channel_id: Uuid,
         target_id: Option<Uuid>,
     ) -> Result<HomepageWorkspace> {
-        let (tenant_id, db) = authorize(ctx).await?;
-        let service = ChannelService::new(db.clone());
-        let channel = service
-            .get_channel_for_tenant(tenant_id, channel_id)
-            .await
-            .map_err(channel_error)?;
-        if !channel.is_active {
-            return Err(<FieldError as GraphQLError>::not_found(
-                "Active channel not found",
-            ));
-        }
-        require_known_target(&service, tenant_id, channel_id, target_id).await?;
-        let locales = enabled_locales(db, tenant_id).await?;
+        let (tenant_id, _) = authorize(ctx).await?;
+        let locales = enabled_locales(ctx, tenant_id).await?;
         let sections = available_sections(ctx).await?;
-        let profile =
-            ChannelHomepages::from_channel_settings(&channel.settings).map_err(channel_error)?;
-        Ok(workspace(channel_id, target_id, locales, sections, profile))
+        let snapshot = super::homepage_admin_read::workspace(
+            ctx,
+            ChannelHomepageWorkspaceReadRequest {
+                channel_id,
+                target_id,
+                locales: locales.clone(),
+                sections: sections.iter().map(|section| section.key.clone()).collect(),
+            },
+        )
+        .await?;
+        Ok(HomepageWorkspace {
+            channel_id,
+            target_id,
+            revision: snapshot.revision,
+            locales,
+            sections,
+            assignments: snapshot
+                .assignments
+                .into_iter()
+                .map(|row| HomepageAssignment {
+                    locale: row.locale,
+                    section: row.section,
+                    page_id: row.page_id,
+                    inherited_page_id: row.inherited_page_id,
+                })
+                .collect(),
+        })
     }
 }
 
@@ -356,52 +365,94 @@ impl HomepageAssignmentsMutation {
         ctx: &Context<'_>,
         input: SetPagesHomepageWebRoutingInput,
     ) -> Result<HomepageWebWorkspace> {
-        let mut scope = web_workspace_scope(ctx, input.channel_id, input.target_id).await?;
-        if !scope.can_edit_routing {
+        let (tenant_id, _) = authorize(ctx).await?;
+        let auth = ctx.data::<AuthContext>()?;
+        if !has_any_effective_permission(
+            &auth.permissions,
+            &[Permission::SETTINGS_MANAGE, Permission::MODULES_MANAGE],
+        ) {
             return Err(<FieldError as GraphQLError>::permission_denied(
                 "Web routing changes also require Channel settings authority",
             ));
         }
-        if (input.blog_segment.is_some() && !scope.can_edit_blog_segment)
-            || (input.forum_segment.is_some() && !scope.can_edit_forum_segment)
-        {
-            return Err(<FieldError as GraphQLError>::permission_denied(
-                "This section is not available for Web routing",
-            ));
-        }
-        let segment = match input.segment {
-            MaybeUndefined::Undefined => None,
-            MaybeUndefined::Null => Some(String::new()),
-            MaybeUndefined::Value(value) => Some(value),
+        let locale = normalize_locale(&input.locale).map_err(super::map_pages_error)?;
+        let command = ChannelHomepageCommand::WebRouting {
+            channel_id: input.channel_id,
+            target_id: input.target_id,
+            expected_revision: input.expected_revision,
+            locale,
+            segment: match input.segment {
+                MaybeUndefined::Undefined => None,
+                MaybeUndefined::Null => Some(String::new()),
+                MaybeUndefined::Value(value) => Some(value),
+            },
+            blog_segment: input.blog_segment,
+            forum_segment: input.forum_segment,
+            hide_locale_prefix: input.hide_locale_prefix,
         };
-        let (tenant_id, db) = authorize(ctx).await?;
-        scope.profile = ChannelService::new(db.clone())
-            .set_homepage_web_routing(
-                tenant_id,
-                input.channel_id,
-                HomepageWebEdit {
-                    target_id: input.target_id,
-                    expected_revision: input.expected_revision,
-                    locale: input.locale,
-                    segment: if scope.can_edit_shop_urls {
-                        segment
-                    } else {
-                        None
-                    },
-                    blog_segment: input.blog_segment,
-                    forum_segment: input.forum_segment,
-                    hide_locale_prefix: input.hide_locale_prefix,
-                    site_locales: scope.locales.clone(),
-                },
-            )
-            .await
-            .map_err(|error| match error {
-                ChannelError::Validation(message) => {
-                    <FieldError as GraphQLError>::bad_user_input(&message)
+        let selected = super::homepage_admin_write::SelectedHomepageCommand::from_context(
+            ctx,
+            input.idempotency_key,
+        )?;
+        let (result, presentation) = if let Some(result) = selected.observe(&command).await? {
+            (result, None)
+        } else {
+            let fresh = async {
+                let scope = web_workspace_scope(ctx, tenant_id).await?;
+                let (blog_segment, forum_segment) = match &command {
+                    ChannelHomepageCommand::WebRouting {
+                        blog_segment,
+                        forum_segment,
+                        ..
+                    } => (blog_segment, forum_segment),
+                    _ => {
+                        return Err(<FieldError as GraphQLError>::internal_error(
+                            "Invalid homepage command",
+                        ));
+                    }
+                };
+                if (blog_segment.is_some() && !scope.can_edit_blog_segment)
+                    || (forum_segment.is_some() && !scope.can_edit_forum_segment)
+                {
+                    return Err(<FieldError as GraphQLError>::permission_denied(
+                        "This section is not available for Web routing",
+                    ));
                 }
-                other => channel_error(other),
-            })?;
-        Ok(web_workspace(input.channel_id, input.target_id, scope))
+                let result = selected
+                    .execute(
+                        &command,
+                        ChannelHomepageCommandAdmission::WebRouting {
+                            locales: scope.locales.clone(),
+                            can_edit_shop_urls: scope.can_edit_shop_urls,
+                            can_edit_blog_segment: scope.can_edit_blog_segment,
+                            can_edit_forum_segment: scope.can_edit_forum_segment,
+                        },
+                    )
+                    .await?;
+                Ok::<_, FieldError>((result, Some(scope)))
+            }
+            .await;
+            match fresh {
+                Ok(result) => result,
+                Err(error) => (selected.observe(&command).await?.ok_or(error)?, None),
+            }
+        };
+        let ChannelHomepageCommandResult::WebRouting {
+            scope, snapshot, ..
+        } = result
+        else {
+            return Err(<FieldError as GraphQLError>::internal_error(
+                "Invalid Channel homepage command receipt",
+            ));
+        };
+        // Historical route rows keep their admitted locale cohort. Presentation
+        // flags and global defaults are current authority. Fresh success needs
+        // no second read after the owner's commit.
+        let scope = match presentation {
+            Some(scope) => scope,
+            None => web_workspace_scope_for_locales(ctx, tenant_id, scope.locales).await?,
+        };
+        Ok(web_workspace(snapshot, scope))
     }
 
     async fn set_pages_homepage_assignment(
@@ -411,71 +462,103 @@ impl HomepageAssignmentsMutation {
     ) -> Result<HomepageWorkspace> {
         let (tenant_id, db) = authorize(ctx).await?;
         let locale = normalize_locale(&input.locale).map_err(super::map_pages_error)?;
-        let service = ChannelService::new(db.clone());
-        let channel = service
-            .get_channel_for_tenant(tenant_id, input.channel_id)
-            .await
-            .map_err(channel_error)?;
-        if !channel.is_active {
-            return Err(<FieldError as GraphQLError>::not_found(
-                "Active channel not found",
+        let command = ChannelHomepageCommand::Assign {
+            channel_id: input.channel_id,
+            target_id: input.target_id,
+            expected_revision: input.expected_revision,
+            locale: locale.clone(),
+            section: input.section.clone(),
+            page_id: input.page_id,
+        };
+        let selected = super::homepage_admin_write::SelectedHomepageCommand::from_context(
+            ctx,
+            input.idempotency_key,
+        )?;
+        let result = if let Some(result) = selected.observe(&command).await? {
+            result
+        } else {
+            let fresh = async {
+                let host = ctx
+                    .data_opt::<GraphqlRuntimeInputs>()
+                    .map(GraphqlRuntimeInputs::host);
+                let channel = read_page_options_channel(host, tenant_id, input.channel_id).await?;
+                let locales = enabled_locales(ctx, tenant_id).await?;
+                let sections = available_sections(ctx).await?;
+                if !locales.contains(&locale)
+                    || !sections.iter().any(|section| section.key == input.section)
+                {
+                    return Err(<FieldError as GraphQLError>::bad_user_input(
+                        "Homepage language or section is unavailable",
+                    ));
+                }
+                // Pages alone admits the actual public landing for a fresh
+                // assignment. Exact completed replay precedes this live read.
+                if let Some(page_id) = input.page_id {
+                    let landing = PageBuilderArtifactService::new(db.clone())
+                        .load_public_bound_artifact_with_fallback(
+                            tenant_id,
+                            page_id,
+                            &locale,
+                            None,
+                            Some(&channel.slug),
+                        )
+                        .await
+                        .map_err(super::map_pages_error)?;
+                    let Some(landing) = landing.filter(|landing| landing.locale == locale) else {
+                        return Err(<FieldError as GraphQLError>::bad_user_input(
+                            "Select a page published in this language and visible in this channel",
+                        ));
+                    };
+                    validate_forum_assignment(&input.section, &landing.body_html)?;
+                }
+                selected
+                    .execute(
+                        &command,
+                        ChannelHomepageCommandAdmission::Assign {
+                            locales,
+                            sections: sections.into_iter().map(|section| section.key).collect(),
+                        },
+                    )
+                    .await
+            }
+            .await;
+            // Another exact attempt can complete while live admission is
+            // running. Reconcile only the same receipt, never rerun a write.
+            match fresh {
+                Ok(result) => result,
+                Err(error) => selected.observe(&command).await?.ok_or(error)?,
+            }
+        };
+        let ChannelHomepageCommandResult::Assign { scope, snapshot } = result else {
+            return Err(<FieldError as GraphQLError>::internal_error(
+                "Invalid Channel homepage command receipt",
             ));
-        }
-        let locales = enabled_locales(db, tenant_id).await?;
-        let sections = available_sections(ctx).await?;
-        if !locales.contains(&locale)
-            || !sections.iter().any(|section| section.key == input.section)
-        {
-            return Err(<FieldError as GraphQLError>::bad_user_input(
-                "Homepage language or section is unavailable",
-            ));
-        }
-        // Require an actual public publication visible to this channel, in
-        // the chosen language. Publishing is a separate owner operation.
-        if let Some(page_id) = input.page_id {
-            let landing = PageBuilderArtifactService::new(db.clone())
-                .load_public_bound_artifact_with_fallback(
-                    tenant_id,
-                    page_id,
-                    &locale,
-                    None,
-                    Some(&channel.slug),
-                )
-                .await
-                .map_err(super::map_pages_error)?;
-            let Some(landing) = landing.filter(|landing| landing.locale == locale) else {
-                return Err(<FieldError as GraphQLError>::bad_user_input(
-                    "Select a page published in this language and visible in this channel",
-                ));
-            };
-            validate_forum_assignment(&input.section, &landing.body_html)?;
-        }
-        let profile = service
-            .set_homepage_assignment(
-                tenant_id,
-                input.channel_id,
-                HomepageEdit {
-                    target_id: input.target_id,
-                    expected_revision: input.expected_revision,
-                    locale,
-                    section: input.section,
-                    page_id: input.page_id,
-                },
-            )
-            .await
-            .map_err(channel_error)?;
-        Ok(workspace(
-            input.channel_id,
-            input.target_id,
-            locales,
-            sections,
-            profile,
-        ))
+        };
+        Ok(HomepageWorkspace {
+            channel_id: scope.channel_id,
+            target_id: scope.target_id,
+            revision: snapshot.revision,
+            locales: scope.locales,
+            sections: scope
+                .sections
+                .into_iter()
+                .map(|key| HomepageSection { key })
+                .collect(),
+            assignments: snapshot
+                .assignments
+                .into_iter()
+                .map(|row| HomepageAssignment {
+                    locale: row.locale,
+                    section: row.section,
+                    page_id: row.page_id,
+                    inherited_page_id: row.inherited_page_id,
+                })
+                .collect(),
+        })
     }
 }
 
 struct WebWorkspaceScope {
-    profile: ChannelHomepages,
     locales: Vec<String>,
     global_hide_locale_prefix: bool,
     can_edit_routing: bool,
@@ -484,32 +567,16 @@ struct WebWorkspaceScope {
     can_edit_forum_segment: bool,
 }
 
-async fn web_workspace_scope(
+async fn web_workspace_scope(ctx: &Context<'_>, tenant_id: Uuid) -> Result<WebWorkspaceScope> {
+    let locales = enabled_locales(ctx, tenant_id).await?;
+    web_workspace_scope_for_locales(ctx, tenant_id, locales).await
+}
+
+async fn web_workspace_scope_for_locales(
     ctx: &Context<'_>,
-    channel_id: Uuid,
-    target_id: Option<Uuid>,
+    tenant_id: Uuid,
+    locales: Vec<String>,
 ) -> Result<WebWorkspaceScope> {
-    let (tenant_id, db) = authorize(ctx).await?;
-    let service = ChannelService::new(db.clone());
-    let channel = service
-        .get_channel_for_tenant(tenant_id, channel_id)
-        .await
-        .map_err(channel_error)?;
-    let targets = service
-        .homepage_targets(tenant_id, &[channel_id])
-        .await
-        .map_err(channel_error)?;
-    if !channel.is_active
-        || !targets.iter().any(|target| {
-            target_id.is_none_or(|id| id == target.id)
-                && ChannelTargetType::parse(&target.target_type)
-                    == Some(ChannelTargetType::WebDomain)
-        })
-    {
-        return Err(<FieldError as GraphQLError>::not_found(
-            "Active Web routing target not found",
-        ));
-    }
     let auth = ctx.data::<AuthContext>()?;
     let can_edit_routing = has_any_effective_permission(
         &auth.permissions,
@@ -520,18 +587,22 @@ async fn web_workspace_scope(
         pages_enabled && web_modules_configured(ctx, &["commerce", "product"]).await?;
     let blog_enabled = pages_enabled && web_modules_configured(ctx, &["blog"]).await?;
     let forum_enabled = pages_enabled && web_modules_configured(ctx, &["forum"]).await?;
-    let global_hide_locale_prefix = TenantService::new(db.clone())
-        .find_tenant_module(tenant_id, "channel")
-        .await
-        .map_err(|_| {
-            <FieldError as GraphQLError>::internal_error("Channel URL defaults are unavailable")
-        })?
-        .filter(|record| record.allowed && record.enabled != Some(false))
-        .is_some_and(|record| rustok_api::request::hide_storefront_locale_prefix(&record.settings));
+    let host = ctx
+        .data_opt::<GraphqlRuntimeInputs>()
+        .map(GraphqlRuntimeInputs::host);
+    let settings = selected_module_settings(host);
+    let global_hide_locale_prefix =
+        read_homepage_module_settings(settings.as_ref(), tenant_id, "channel")
+            .await
+            .map_err(|_| {
+                <FieldError as GraphQLError>::internal_error("Channel URL defaults are unavailable")
+            })?
+            .filter(|record| record.enabled != Some(false))
+            .is_some_and(|record| {
+                rustok_api::request::hide_storefront_locale_prefix(&record.settings)
+            });
     Ok(WebWorkspaceScope {
-        profile: ChannelHomepages::from_channel_settings(&channel.settings)
-            .map_err(channel_error)?,
-        locales: enabled_locales(db, tenant_id).await?,
+        locales,
         global_hide_locale_prefix,
         can_edit_routing,
         can_edit_shop_urls: can_edit_routing && shop_enabled,
@@ -541,70 +612,48 @@ async fn web_workspace_scope(
 }
 
 fn web_workspace(
-    channel_id: Uuid,
-    target_id: Option<Uuid>,
+    snapshot: ChannelHomepageWebWorkspaceSnapshot,
     scope: WebWorkspaceScope,
 ) -> HomepageWebWorkspace {
-    let explicit = scope.profile.explicit_web_routing(target_id);
-    let inherited = target_id.map(|_| &scope.profile.web);
-    let effective: HomepageWebRouting = scope.profile.effective_web_routing(target_id);
-    let routes = scope
-        .locales
-        .iter()
-        .map(|locale| {
-            let segment = explicit
-                .and_then(|routing| routing.shop_segments.get(locale))
-                .cloned();
-            let inherited_segment = inherited
-                .and_then(|routing| routing.shop_segments.get(locale))
-                .and_then(|segment| normalize_shop_segment(segment, &scope.locales))
-                .unwrap_or_else(|| DEFAULT_SHOP_SEGMENT.to_owned());
-            HomepageWebRoute {
-                locale: locale.clone(),
-                segment,
-                inherited_segment,
+    HomepageWebWorkspace {
+        channel_id: snapshot.channel_id,
+        target_id: snapshot.target_id,
+        revision: snapshot.revision,
+        can_edit_routing: scope.can_edit_routing,
+        can_edit_shop_urls: scope.can_edit_shop_urls,
+        can_edit_blog_segment: scope.can_edit_blog_segment,
+        can_edit_forum_segment: scope.can_edit_forum_segment,
+        hide_locale_prefix: snapshot.hide_locale_prefix,
+        inherited_hide_locale_prefix: snapshot
+            .inherited_hide_locale_prefix
+            .unwrap_or(scope.global_hide_locale_prefix),
+        routes: snapshot
+            .routes
+            .into_iter()
+            .map(|row| HomepageWebRoute {
+                locale: row.locale,
+                segment: row.explicit_shop_segment,
+                inherited_segment: row.inherited_shop_segment,
                 explicit_blog_segment: scope
                     .can_edit_blog_segment
-                    .then(|| {
-                        explicit
-                            .and_then(|routing| routing.blog_segments.get(locale))
-                            .cloned()
-                    })
+                    .then_some(row.explicit_blog_segment)
                     .flatten(),
                 effective_blog_segment: if scope.can_edit_blog_segment {
-                    effective.blog_segment(locale, &scope.locales)
+                    row.effective_blog_segment
                 } else {
                     DEFAULT_BLOG_SEGMENT.to_owned()
                 },
                 explicit_forum_segment: scope
                     .can_edit_forum_segment
-                    .then(|| {
-                        explicit
-                            .and_then(|routing| routing.forum_segments.get(locale))
-                            .cloned()
-                    })
+                    .then_some(row.explicit_forum_segment)
                     .flatten(),
                 effective_forum_segment: if scope.can_edit_forum_segment {
-                    effective.forum_segment(locale, &scope.locales)
+                    row.effective_forum_segment
                 } else {
                     DEFAULT_FORUM_SEGMENT.to_owned()
                 },
-            }
-        })
-        .collect();
-    HomepageWebWorkspace {
-        channel_id,
-        target_id,
-        revision: scope.profile.revision,
-        can_edit_routing: scope.can_edit_routing,
-        can_edit_shop_urls: scope.can_edit_shop_urls,
-        can_edit_blog_segment: scope.can_edit_blog_segment,
-        can_edit_forum_segment: scope.can_edit_forum_segment,
-        hide_locale_prefix: explicit.and_then(|routing| routing.hide_locale_prefix),
-        inherited_hide_locale_prefix: inherited
-            .and_then(|routing| routing.hide_locale_prefix)
-            .unwrap_or(scope.global_hide_locale_prefix),
-        routes,
+            })
+            .collect(),
     }
 }
 
@@ -650,46 +699,97 @@ async fn authorize<'a>(ctx: &'a Context<'_>) -> Result<(Uuid, &'a DatabaseConnec
     Ok((tenant.id, ctx.data::<DatabaseConnection>()?))
 }
 
-async fn enabled_locales(db: &DatabaseConnection, tenant_id: Uuid) -> Result<Vec<String>> {
+/// Called only after Pages operator authorization. Channel resolves the active
+/// tenant-scoped identity; Pages retains the publication/locale admission.
+async fn read_page_options_channel(
+    host: Option<&HostRuntimeContext>,
+    tenant_id: Uuid,
+    channel_id: Uuid,
+) -> Result<ActiveChannelSelection> {
+    let unavailable = || {
+        <FieldError as GraphQLError>::internal_error("Channel homepage assignments are unavailable")
+    };
+    type Selection = Arc<dyn ActiveChannelSelectionPort>;
+    let provider = host
+        .and_then(|host| {
+            host.shared_get::<Option<Selection>>()
+                .unwrap_or_else(|| host.shared_get::<Selection>())
+        })
+        .ok_or_else(unavailable)?;
+    let budget = Duration::from_secs(2);
+    let context = PortContext::new(
+        tenant_id.to_string(),
+        PortActor::service("pages.homepages"),
+        rustok_api::PLATFORM_FALLBACK_LOCALE,
+        Uuid::new_v4().to_string(),
+    )
+    .with_claim(CHANNEL_ACTIVE_SELECTION_CLAIM)
+    .with_deadline(budget);
+    tokio::time::timeout(
+        budget,
+        resolve_verified_active_selection(
+            provider.as_ref(),
+            context,
+            tenant_id,
+            ChannelSelection::Id(channel_id),
+        ),
+    )
+    .await
+    .map_err(|_| unavailable())?
+    .map_err(|error| match error.kind {
+        rustok_api::PortErrorKind::NotFound => {
+            <FieldError as GraphQLError>::not_found("Active channel or target not found")
+        }
+        rustok_api::PortErrorKind::Validation => {
+            <FieldError as GraphQLError>::bad_user_input("This homepage assignment is not allowed")
+        }
+        _ => unavailable(),
+    })
+}
+
+async fn enabled_locales(ctx: &Context<'_>, tenant_id: Uuid) -> Result<Vec<String>> {
+    let host = ctx
+        .data_opt::<GraphqlRuntimeInputs>()
+        .map(GraphqlRuntimeInputs::host);
+    read_enabled_homepage_locales(host, tenant_id).await
+}
+
+async fn read_enabled_homepage_locales(
+    host: Option<&HostRuntimeContext>,
+    tenant_id: Uuid,
+) -> Result<Vec<String>> {
+    let unavailable =
+        || <FieldError as GraphQLError>::internal_error("Enabled site languages are unavailable");
+    if tenant_id.is_nil() {
+        return Err(unavailable());
+    }
+    // Operator locale authority is independent of the storefront-specific pair.
+    type Locales = Arc<dyn LocalePolicyPort>;
+    let selected = host
+        .and_then(|host| {
+            host.shared_get::<Option<Locales>>()
+                .unwrap_or_else(|| host.shared_get::<Locales>())
+        })
+        .ok_or_else(unavailable)?;
+    let budget = Duration::from_secs(2);
     let context = PortContext::new(
         tenant_id.to_string(),
         PortActor::service("pages.homepages"),
         rustok_api::PLATFORM_FALLBACK_LOCALE,
         format!("pages-homepages:{tenant_id}"),
     )
-    .with_deadline(std::time::Duration::from_secs(2));
-    let policy = TenantService::new(db.clone())
-        .read_locale_policy(context)
+    .with_deadline(budget);
+    let policy = tokio::time::timeout(budget, selected.read_locale_policy(context))
         .await
-        .map_err(|_| {
-            <FieldError as GraphQLError>::internal_error("Enabled site languages are unavailable")
-        })?;
+        .map_err(|_| unavailable())?
+        .map_err(|_| unavailable())?;
+    policy.validate().map_err(|_| unavailable())?;
     Ok(policy
         .locales
         .into_iter()
         .filter(|row| row.is_enabled)
         .map(|row| row.locale.into_inner())
         .collect())
-}
-
-async fn require_known_target(
-    service: &ChannelService,
-    tenant_id: Uuid,
-    channel_id: Uuid,
-    target_id: Option<Uuid>,
-) -> Result<()> {
-    if let Some(target_id) = target_id {
-        let targets = service
-            .homepage_targets(tenant_id, &[channel_id])
-            .await
-            .map_err(channel_error)?;
-        if !targets.iter().any(|target| target.id == target_id) {
-            return Err(<FieldError as GraphQLError>::not_found(
-                "Channel target not found",
-            ));
-        }
-    }
-    Ok(())
 }
 
 async fn available_sections(ctx: &Context<'_>) -> Result<Vec<HomepageSection>> {
@@ -718,41 +818,6 @@ async fn available_sections(ctx: &Context<'_>) -> Result<Vec<HomepageSection>> {
     Ok(sections)
 }
 
-fn workspace(
-    channel_id: Uuid,
-    target_id: Option<Uuid>,
-    locales: Vec<String>,
-    sections: Vec<HomepageSection>,
-    profile: ChannelHomepages,
-) -> HomepageWorkspace {
-    let mut assignments = Vec::new();
-    for locale in &locales {
-        for section in &sections {
-            let (page_id, inherited_page_id) = match target_id {
-                Some(id) => (
-                    profile.explicit(Some(id), locale, &section.key),
-                    profile.effective(None, locale, &section.key),
-                ),
-                None => (profile.effective(None, locale, &section.key), None),
-            };
-            assignments.push(HomepageAssignment {
-                locale: locale.clone(),
-                section: section.key.clone(),
-                page_id,
-                inherited_page_id,
-            });
-        }
-    }
-    HomepageWorkspace {
-        channel_id,
-        target_id,
-        revision: profile.revision,
-        locales,
-        sections,
-        assignments,
-    }
-}
-
 fn validate_forum_assignment(section: &str, body_html: &str) -> Result<()> {
     use crate::services::StorefrontSection;
 
@@ -771,23 +836,6 @@ fn validate_forum_assignment(section: &str, body_html: &str) -> Result<()> {
             },
         )
     })
-}
-
-fn channel_error(error: ChannelError) -> async_graphql::Error {
-    match error {
-        ChannelError::NotFound(_) | ChannelError::InactiveChannel(_) => {
-            <FieldError as GraphQLError>::not_found("Active channel or target not found")
-        }
-        ChannelError::Conflict(_) => <FieldError as GraphQLError>::bad_user_input(
-            "Homepage assignments changed. Reload before saving.",
-        ),
-        ChannelError::Validation(_) => {
-            <FieldError as GraphQLError>::bad_user_input("This homepage assignment is not allowed")
-        }
-        _ => <FieldError as GraphQLError>::internal_error(
-            "Channel homepage assignments are unavailable",
-        ),
-    }
 }
 
 #[cfg(test)]
@@ -811,6 +859,179 @@ mod forum_assignment_tests {
             .is_err()
         );
         assert!(validate_forum_assignment("forum", "<h1>Decoration</h1>").is_ok());
+    }
+}
+
+#[cfg(test)]
+mod homepage_page_options_channel_tests {
+    use super::*;
+    use rustok_api::PortError;
+
+    struct SelectedChannel(Uuid, Uuid, ActiveChannelSelection);
+    #[async_trait::async_trait]
+    impl ActiveChannelSelectionPort for SelectedChannel {
+        async fn resolve_active_selection(
+            &self,
+            context: PortContext,
+            selector: ChannelSelection,
+        ) -> std::result::Result<ActiveChannelSelection, PortError> {
+            assert_eq!(context.tenant_id, self.0.to_string());
+            assert!(
+                context
+                    .claims
+                    .iter()
+                    .any(|claim| claim == CHANNEL_ACTIVE_SELECTION_CLAIM)
+            );
+            assert_eq!(context.deadline_ms, Some(2000));
+            assert_eq!(selector, ChannelSelection::Id(self.1));
+            Ok(self.2.clone())
+        }
+    }
+
+    #[tokio::test]
+    async fn homepage_page_options_read_only_the_selected_active_channel() {
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        let tenant_id = Uuid::new_v4();
+        let channel_id = Uuid::new_v4();
+        let identity = ActiveChannelSelection {
+            tenant_id,
+            id: channel_id,
+            slug: "web".into(),
+        };
+        let provider: Arc<dyn ActiveChannelSelectionPort> =
+            Arc::new(SelectedChannel(tenant_id, channel_id, identity.clone()));
+        let host = HostRuntimeContext::new(db.clone()).with_shared_value(provider);
+        assert_eq!(
+            read_page_options_channel(Some(&host), tenant_id, channel_id)
+                .await
+                .unwrap(),
+            identity
+        );
+        let withheld = host.with_shared_value(None::<Arc<dyn ActiveChannelSelectionPort>>);
+        assert!(
+            read_page_options_channel(Some(&withheld), tenant_id, channel_id)
+                .await
+                .is_err()
+        );
+        assert!(
+            read_page_options_channel(None, tenant_id, channel_id)
+                .await
+                .is_err()
+        );
+        for invalid in [
+            ActiveChannelSelection {
+                tenant_id: Uuid::new_v4(),
+                ..identity.clone()
+            },
+            ActiveChannelSelection {
+                id: Uuid::new_v4(),
+                ..identity.clone()
+            },
+            ActiveChannelSelection {
+                slug: " Bad ".into(),
+                ..identity.clone()
+            },
+        ] {
+            let provider: Arc<dyn ActiveChannelSelectionPort> =
+                Arc::new(SelectedChannel(tenant_id, channel_id, invalid));
+            let host = HostRuntimeContext::new(db.clone()).with_shared_value(Some(provider));
+            assert!(
+                read_page_options_channel(Some(&host), tenant_id, channel_id)
+                    .await
+                    .is_err()
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod homepage_locale_tests {
+    use super::*;
+    use rustok_api::{LocalePolicy, LocalePolicyEntry};
+    use rustok_api::{PortError, TenantLocale};
+
+    struct LocaleOwner(Uuid, LocalePolicy);
+    #[async_trait::async_trait]
+    impl LocalePolicyPort for LocaleOwner {
+        async fn read_locale_policy(
+            &self,
+            context: PortContext,
+        ) -> std::result::Result<LocalePolicy, PortError> {
+            assert_eq!(context.tenant_id, self.0.to_string());
+            assert_eq!(context.deadline_ms, Some(2000));
+            Ok(self.1.clone())
+        }
+    }
+
+    fn entry(locale: &str, is_default: bool, is_enabled: bool) -> LocalePolicyEntry {
+        LocalePolicyEntry {
+            locale: TenantLocale::new(locale).unwrap(),
+            name: locale.into(),
+            native_name: locale.into(),
+            is_default,
+            is_enabled,
+            fallback_locale: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn homepage_languages_select_exact_tenant_policy_and_reject_invalid_evidence() {
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        let tenant_id = Uuid::new_v4();
+        let policy = LocalePolicy {
+            revision: 3,
+            default_locale: TenantLocale::new("en").unwrap(),
+            locales: vec![
+                entry("en", true, true),
+                entry("fr", false, true),
+                entry("ru", false, false),
+            ],
+        };
+        let selected: Arc<dyn LocalePolicyPort> = Arc::new(LocaleOwner(tenant_id, policy.clone()));
+        let host = HostRuntimeContext::new(db.clone()).with_shared_value(selected);
+        assert_eq!(
+            read_enabled_homepage_locales(Some(&host), tenant_id)
+                .await
+                .unwrap(),
+            ["en", "fr"]
+        );
+        assert!(
+            read_enabled_homepage_locales(None, tenant_id)
+                .await
+                .is_err()
+        );
+        let withheld = host.with_shared_value(None::<Arc<dyn LocalePolicyPort>>);
+        assert!(
+            read_enabled_homepage_locales(Some(&withheld), tenant_id)
+                .await
+                .is_err()
+        );
+        for invalid in [
+            LocalePolicy {
+                revision: -1,
+                ..policy.clone()
+            },
+            LocalePolicy {
+                locales: vec![entry("en", true, false)],
+                ..policy.clone()
+            },
+            LocalePolicy {
+                locales: vec![entry("en", true, true), entry("en", true, true)],
+                ..policy.clone()
+            },
+            LocalePolicy {
+                locales: vec![entry("en", true, true), entry("fr", true, true)],
+                ..policy.clone()
+            },
+        ] {
+            let selected: Arc<dyn LocalePolicyPort> = Arc::new(LocaleOwner(tenant_id, invalid));
+            let host = HostRuntimeContext::new(db.clone()).with_shared_value(Some(selected));
+            assert!(
+                read_enabled_homepage_locales(Some(&host), tenant_id)
+                    .await
+                    .is_err()
+            );
+        }
     }
 }
 

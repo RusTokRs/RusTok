@@ -86,27 +86,30 @@ const service = read('crates/modules/rustok-seo/src/services/mod.rs');
 const manifest = read('crates/modules/rustok-seo/Cargo.toml');
 const productionManifest = manifest.split('[dev-dependencies]')[0];
 for (const value of [
-  'get::<TenantReadFactory<DatabaseConnection>>()',
-  'Selected Tenant read provider is not initialized',
-  '.with_tenant_read_port(tenant_read_port)',
+  'get::<JobContextFactory<DatabaseConnection>>()',
+  'Background context provider is not initialized',
+  '.with_job_context_port(job_context_port)',
 ]) requireText(service, value, 'selected Tenant host composition');
 for (const value of [
-  'TenantReadSelector::Id(tenant_id)',
-  'include_inactive: true',
+  'port.restore(context)',
   'tokio::time::timeout(',
-  'tenant.id != tenant_id',
-  'Selected Tenant read provider is unavailable',
+  'restored.id != tenant_id',
+  'Background context provider is unavailable',
   'selected_tenant_read_rejects_absent_provider_and_foreign_identity',
   'selected_tenant_read_cannot_outwait_worker_budget',
 ]) requireText(bulkModule, value, 'bounded exact Tenant read');
-requireText(productionManifest, 'dep:rustok-tenant-ports', 'portable Tenant dependency');
+forbidText(manifest, 'rustok-tenant', 'direct Tenant dependency');
+const jobContext = read('crates/modules/rustok-tenant/src/ports.rs');
+for (const marker of ['impl rustok_api::JobContextPort', 'TenantReadSelector::Id(expected)', 'include_inactive: true', 'row.id != expected']) {
+  requireText(jobContext, marker, 'exact job context restoration');
+}
 requireText(productionManifest, 'rustok-api/server', 'explicit SEO server features');
 forbidText(productionManifest, 'dep:rustok-tenant"', 'foreign Tenant runtime feature');
 forbidText(productionManifest, 'rustok-tenant =', 'foreign Tenant runtime dependency');
 forbidText(bulkModule, 'rustok_tenant::TenantService::new', 'foreign Tenant runtime construction');
 forbidText(bulkModule, 'load_background_sitemap_tenant(', 'duplicate background Tenant read');
-if ((bulkModule.match(/self\.load_tenant_context\(job\.tenant_id\)/g) ?? []).length !== 10) {
-  failures.push('all ten bulk/sitemap worker operations must use one selected Tenant read');
+if ((bulkModule.match(/self\.restore_job_context\(job\.tenant_id\)/g) ?? []).length !== 10) {
+  failures.push('all ten bulk/sitemap worker operations must use one selected job context reader');
 }
 
 const queueStart = worker.indexOf('pub(super) async fn queue_sitemap_generation_background(');

@@ -1,10 +1,8 @@
 use std::{collections::BTreeMap, sync::Arc, time::Duration};
 
 use async_trait::async_trait;
+use rustok_api::{LocalePolicy, LocalePolicyEntry, LocalePolicyPort};
 use rustok_api::{PortActor, PortContext, PortError, TenantLocale};
-use rustok_tenant_ports::{
-    TenantLocalePolicyEntry, TenantLocalePolicyPort, TenantLocalePolicyProjection,
-};
 use rustok_translation::{
     ReplaceRequiredTargetLocalesInput, TranslationError, TranslationPolicyService, migrations,
 };
@@ -14,16 +12,13 @@ use tokio::sync::RwLock;
 use uuid::Uuid;
 
 #[derive(Default)]
-struct FakeTenantLocalePolicies {
-    projections: RwLock<BTreeMap<Uuid, TenantLocalePolicyProjection>>,
+struct FakeLocalePolicies {
+    projections: RwLock<BTreeMap<Uuid, LocalePolicy>>,
 }
 
-impl FakeTenantLocalePolicies {
-    async fn insert(&self, projection: TenantLocalePolicyProjection) {
-        self.projections
-            .write()
-            .await
-            .insert(projection.tenant_id, projection);
+impl FakeLocalePolicies {
+    async fn insert(&self, tenant_id: Uuid, projection: LocalePolicy) {
+        self.projections.write().await.insert(tenant_id, projection);
     }
 
     async fn set_revision(&self, tenant_id: Uuid, revision: i64) {
@@ -37,11 +32,8 @@ impl FakeTenantLocalePolicies {
 }
 
 #[async_trait]
-impl TenantLocalePolicyPort for FakeTenantLocalePolicies {
-    async fn read_locale_policy(
-        &self,
-        context: PortContext,
-    ) -> Result<TenantLocalePolicyProjection, PortError> {
+impl LocalePolicyPort for FakeLocalePolicies {
+    async fn read_locale_policy(&self, context: PortContext) -> Result<LocalePolicy, PortError> {
         let tenant_id = Uuid::parse_str(&context.tenant_id).unwrap();
         self.projections
             .read()
@@ -62,8 +54,8 @@ async fn required_target_policy_is_revisioned_idempotent_and_tenant_scoped() {
     let tenant_a = Uuid::new_v4();
     let tenant_b = Uuid::new_v4();
     let (database, policies, service) = fixture(&[tenant_a, tenant_b]).await;
-    policies.insert(locale_policy(tenant_a, 7)).await;
-    policies.insert(locale_policy(tenant_b, 11)).await;
+    policies.insert(tenant_a, locale_policy(7)).await;
+    policies.insert(tenant_b, locale_policy(11)).await;
 
     let initial = service.read_policy(read_context(tenant_a)).await.unwrap();
     assert_eq!(initial.revision, 0);
@@ -112,7 +104,7 @@ async fn required_target_policy_is_revisioned_idempotent_and_tenant_scoped() {
 async fn policy_rejects_disabled_duplicates_conflicts_and_stale_tenant_revision() {
     let tenant_id = Uuid::new_v4();
     let (_database, policies, service) = fixture(&[tenant_id]).await;
-    policies.insert(locale_policy(tenant_id, 3)).await;
+    policies.insert(tenant_id, locale_policy(3)).await;
 
     let disabled = service
         .replace_required_target_locales(
@@ -198,7 +190,7 @@ async fn fixture(
     tenant_ids: &[Uuid],
 ) -> (
     DatabaseConnection,
-    Arc<FakeTenantLocalePolicies>,
+    Arc<FakeLocalePolicies>,
     TranslationPolicyService,
 ) {
     let database = Database::connect("sqlite::memory:").await.unwrap();
@@ -224,19 +216,18 @@ async fn fixture(
             .await
             .unwrap();
     }
-    let policies = Arc::new(FakeTenantLocalePolicies::default());
+    let policies = Arc::new(FakeLocalePolicies::default());
     let service = TranslationPolicyService::new(database.clone(), policies.clone());
     (database, policies, service)
 }
 
-fn locale_policy(tenant_id: Uuid, revision: i64) -> TenantLocalePolicyProjection {
-    TenantLocalePolicyProjection {
-        tenant_id,
+fn locale_policy(revision: i64) -> LocalePolicy {
+    LocalePolicy {
         revision,
         default_locale: locale("en"),
         locales: ["en", "de", "fr"]
             .into_iter()
-            .map(|value| TenantLocalePolicyEntry {
+            .map(|value| LocalePolicyEntry {
                 locale: locale(value),
                 name: value.to_string(),
                 native_name: value.to_string(),

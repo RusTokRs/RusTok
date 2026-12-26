@@ -70,6 +70,16 @@ impl RusToKModule for TenantModule {
             ));
         }
         extensions.insert(crate::TenantReadFactory(crate::ports::tenant_read_port));
+        if !extensions.contains::<rustok_api::JobContextFactory<sea_orm::DatabaseConnection>>() {
+            extensions.insert(rustok_api::JobContextFactory(
+                crate::ports::job_context_port,
+            ));
+        }
+        if !extensions.contains::<rustok_api::WebhookRouteFactory<sea_orm::DatabaseConnection>>() {
+            extensions.insert(rustok_api::WebhookRouteFactory(
+                crate::ports::webhook_route_port,
+            ));
+        }
         Ok(())
     }
 
@@ -103,5 +113,11 @@ mod tenant_read_factory_tests {
             .build_runtime_extensions()
             .unwrap();
         assert!(extensions.contains::<crate::TenantReadFactory<sea_orm::DatabaseConnection>>());
+        assert!(
+            extensions.contains::<rustok_api::JobContextFactory<sea_orm::DatabaseConnection>>()
+        );
+        assert!(
+            extensions.contains::<rustok_api::WebhookRouteFactory<sea_orm::DatabaseConnection>>()
+        );
     }
 }

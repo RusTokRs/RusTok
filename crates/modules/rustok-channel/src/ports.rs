@@ -380,6 +380,64 @@ impl ChannelAdminOptionsReadPort for crate::ChannelService {
     }
 }
 
+/// Build the selected owner adapter; the portable package contains no storage.
+pub fn in_process_homepage_admin_read_port(
+    db: sea_orm::DatabaseConnection,
+) -> std::sync::Arc<dyn rustok_channel_ports::ChannelHomepageAdminReadPort> {
+    std::sync::Arc::new(crate::ChannelService::new(db))
+}
+
+#[async_trait]
+impl rustok_channel_ports::ChannelHomepageAdminReadPort for crate::ChannelService {
+    async fn list_homepage_directory(
+        &self,
+        context: PortContext,
+    ) -> Result<rustok_channel_ports::ChannelHomepageDirectory, PortError> {
+        let tenant_id = rustok_channel_ports::validate_homepage_admin_read_context(&context)?;
+        let snapshot = bounded_channel_read(
+            deadline_budget(&context),
+            self.homepage_directory_snapshot(tenant_id),
+            project_channel_error,
+        )
+        .await?;
+        snapshot.validate(tenant_id)?;
+        Ok(snapshot)
+    }
+
+    async fn read_homepage_workspace(
+        &self,
+        context: PortContext,
+        request: rustok_channel_ports::ChannelHomepageWorkspaceReadRequest,
+    ) -> Result<rustok_channel_ports::ChannelHomepageWorkspaceSnapshot, PortError> {
+        let tenant_id = rustok_channel_ports::validate_homepage_admin_read_context(&context)?;
+        request.validate()?;
+        let snapshot = bounded_channel_read(
+            deadline_budget(&context),
+            self.homepage_workspace_snapshot(tenant_id, &request),
+            project_channel_error,
+        )
+        .await?;
+        snapshot.validate(tenant_id, &request)?;
+        Ok(snapshot)
+    }
+    async fn read_homepage_web_workspace(
+        &self,
+        context: PortContext,
+        request: rustok_channel_ports::ChannelHomepageWebWorkspaceReadRequest,
+    ) -> Result<rustok_channel_ports::ChannelHomepageWebWorkspaceSnapshot, PortError> {
+        let tenant_id = rustok_channel_ports::validate_homepage_admin_read_context(&context)?;
+        request.validate()?;
+        let snapshot = bounded_channel_read(
+            deadline_budget(&context),
+            self.homepage_web_workspace_snapshot(tenant_id, &request),
+            project_channel_error,
+        )
+        .await?;
+        snapshot.validate(tenant_id, &request)?;
+        Ok(snapshot)
+    }
+}
+
 pub use rustok_channel_embedded::in_process_active_selection_port;
 
 #[async_trait]
@@ -888,7 +946,7 @@ pub(crate) fn map_channel_error(error: crate::ChannelError) -> PortError {
 }
 
 // The public directory must not put database or serialization payloads in logs.
-fn project_channel_error(error: crate::ChannelError) -> PortError {
+pub(crate) fn project_channel_error(error: crate::ChannelError) -> PortError {
     match error {
         crate::ChannelError::NotFound(_) => PortError::new(
             PortErrorKind::NotFound,

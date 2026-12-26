@@ -1,4 +1,6 @@
 //! Verification of reviewed publish layout template composition into immutable artifacts.
+mod support;
+
 use std::error::Error;
 use std::sync::Arc;
 
@@ -13,7 +15,7 @@ use rustok_pages::dto::{
     ReviewedPagePublishRuntimeInput,
 };
 use rustok_pages::entities::{page_static_landing_artifact, site_symbol};
-use rustok_pages::services::{PageService, PageTemplateService};
+use rustok_pages::services::PageTemplateService;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectOptions, ConnectionTrait, Database, DatabaseConnection,
     DbBackend, EntityTrait, QueryFilter, Set, Statement,
@@ -60,6 +62,10 @@ async fn setup_db(tenant_id: Uuid) -> TestResult<DatabaseConnection> {
         )"
         .to_string(),
     ))
+    .await?;
+    db.execute_unprepared(
+        "CREATE VIEW IF NOT EXISTS tenant_identity_keys AS SELECT id FROM tenants",
+    )
     .await?;
 
     // Channel's OAuth binding migrations inspect the Auth-owned tenant key.
@@ -147,7 +153,7 @@ async fn publish_reviewed_composes_page_template_layout_into_published_artifact(
     let tenant_id = Uuid::new_v4();
     let db = setup_db(tenant_id).await?;
     let event_bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
-    let service = PageService::new(db.clone(), event_bus);
+    let service = support::page_service(db.clone(), event_bus);
     let template_service = PageTemplateService::new(db.clone());
     let actor = SecurityContext::system();
 
@@ -347,7 +353,7 @@ async fn publish_reviewed_fails_closed_when_template_is_missing() -> TestResult<
     let tenant_id = Uuid::new_v4();
     let db = setup_db(tenant_id).await?;
     let event_bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
-    let service = PageService::new(db.clone(), event_bus);
+    let service = support::page_service(db.clone(), event_bus);
     let actor = SecurityContext::system();
 
     // Simulate an existing page created before layout validation became mandatory.
@@ -435,7 +441,7 @@ async fn save_document_strips_layout_nodes_before_persistence() -> TestResult<()
     let tenant_id = Uuid::new_v4();
     let db = setup_db(tenant_id).await?;
     let event_bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
-    let service = PageService::new(db.clone(), event_bus);
+    let service = support::page_service(db.clone(), event_bus);
     let actor = SecurityContext::system();
 
     PageTemplateService::new(db.clone())

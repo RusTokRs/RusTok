@@ -2047,19 +2047,14 @@ async fn target_lifecycle_retires_homepage_overrides_and_preserves_shared_profil
 async fn channel_language_policy_is_revisioned_and_never_widens_on_tenant_change() {
     use crate::dto::{CreateChannelInput, UpdateChannelInput};
     use rustok_api::TenantLocale;
+    use rustok_api::{LocalePolicy, LocalePolicyEntry, LocalePolicyPort};
     use rustok_channel_ports::*;
-    use rustok_tenant_ports::{
-        TenantLocalePolicyEntry, TenantLocalePolicyPort, TenantLocalePolicyProjection,
-    };
     use sea_orm::{ConnectionTrait, Statement};
     use std::sync::Arc;
-    struct TenantPolicy(Mutex<TenantLocalePolicyProjection>);
+    struct LanguagePolicy(Mutex<LocalePolicy>);
     #[async_trait]
-    impl TenantLocalePolicyPort for TenantPolicy {
-        async fn read_locale_policy(
-            &self,
-            _: PortContext,
-        ) -> Result<TenantLocalePolicyProjection, PortError> {
+    impl LocalePolicyPort for LanguagePolicy {
+        async fn read_locale_policy(&self, _: PortContext) -> Result<LocalePolicy, PortError> {
             Ok(self.0.lock().unwrap().clone())
         }
     }
@@ -2074,7 +2069,7 @@ async fn channel_language_policy_is_revisioned_and_never_widens_on_tenant_change
             "INSERT INTO tenants (id,name,slug,settings,default_locale,is_active,created_at,updated_at) VALUES (?,?,?,?,?,?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",
             [id.into(),slug.into(),slug.into(),"{}".into(),"en".into(),true.into()])).await.unwrap();
     }
-    let make_entry = |tag: &str| TenantLocalePolicyEntry {
+    let make_entry = |tag: &str| LocalePolicyEntry {
         locale: locale(tag),
         name: tag.into(),
         native_name: tag.into(),
@@ -2082,8 +2077,7 @@ async fn channel_language_policy_is_revisioned_and_never_widens_on_tenant_change
         is_enabled: true,
         fallback_locale: None,
     };
-    let tenant_port = Arc::new(TenantPolicy(Mutex::new(TenantLocalePolicyProjection {
-        tenant_id: tenant,
+    let locale_port = Arc::new(LanguagePolicy(Mutex::new(LocalePolicy {
         revision: 0,
         default_locale: locale("en"),
         locales: ["en", "ru", "de", "fr", "sr-Latn-RS"]
@@ -2094,7 +2088,7 @@ async fn channel_language_policy_is_revisioned_and_never_widens_on_tenant_change
     let port = crate::locale_policy::in_process_channel_locale_policy_port(
         db.clone(),
         None,
-        tenant_port.clone(),
+        locale_port.clone(),
     );
     let service = crate::ChannelService::new(db);
     let read = |id: Uuid| {
@@ -2215,7 +2209,7 @@ async fn channel_language_policy_is_revisioned_and_never_widens_on_tenant_change
         channels.push((channel.id, after.configuration));
     }
     let get_enabled = || {
-        tenant_port
+        locale_port
             .0
             .lock()
             .unwrap()
@@ -2225,7 +2219,7 @@ async fn channel_language_policy_is_revisioned_and_never_widens_on_tenant_change
             .map(|entry| entry.locale.clone())
             .collect::<Vec<_>>()
     };
-    tenant_port
+    locale_port
         .0
         .lock()
         .unwrap()
@@ -2239,7 +2233,7 @@ async fn channel_language_policy_is_revisioned_and_never_widens_on_tenant_change
                 .contains(&locale("ga-IE"))
         );
     }
-    tenant_port
+    locale_port
         .0
         .lock()
         .unwrap()
@@ -2256,7 +2250,7 @@ async fn channel_language_policy_is_revisioned_and_never_widens_on_tenant_change
             .default_locale,
         locale("en")
     );
-    tenant_port
+    locale_port
         .0
         .lock()
         .unwrap()
@@ -2273,7 +2267,7 @@ async fn channel_language_policy_is_revisioned_and_never_widens_on_tenant_change
             .default_locale,
         locale("sr-Latn-RS")
     );
-    tenant_port
+    locale_port
         .0
         .lock()
         .unwrap()
@@ -2315,5 +2309,530 @@ async fn channel_language_policy_is_revisioned_and_never_widens_on_tenant_change
             .unwrap()
             .locales
             .contains(&locale("ga-IE"))
+    );
+}
+
+#[tokio::test]
+async fn homepage_admin_reads_exact_owner_directory_and_assignment_snapshot() {
+    use crate::homepage_assignments::HomepageEdit;
+    use rustok_channel_ports::{
+        CHANNEL_HOMEPAGE_ADMIN_READ_CLAIM, ChannelHomepageWorkspaceReadRequest,
+    };
+    use sea_orm::{ConnectionTrait, Statement};
+    use std::time::Duration;
+
+    let db = setup_db_for_port_tests().await;
+    let tenant = Uuid::new_v4();
+    let foreign = Uuid::new_v4();
+    for (id, slug) in [(tenant, "homepage-admin"), (foreign, "homepage-foreign")] {
+        db.execute_raw(Statement::from_sql_and_values(
+            db.get_database_backend(),
+            "INSERT INTO tenants (id, name, slug) VALUES (?, ?, ?)",
+            [id.into(), slug.into(), slug.into()],
+        ))
+        .await
+        .unwrap();
+    }
+    let owner = crate::ChannelService::new(db.clone());
+    let create = |tenant_id, slug: &str| {
+        owner.create_channel(crate::CreateChannelInput {
+            tenant_id,
+            slug: slug.into(),
+            name: slug.into(),
+            settings: None,
+        })
+    };
+    let web = create(tenant, "web").await.unwrap();
+    let inactive = create(tenant, "inactive").await.unwrap();
+    let foreign_channel = create(foreign, "foreign").await.unwrap();
+    owner
+        .set_channel_active(tenant, inactive.id, false)
+        .await
+        .unwrap();
+    let target = owner
+        .add_target(
+            web.id,
+            crate::CreateChannelTargetInput {
+                target_type: "web_domain".into(),
+                value: "home.example.test".into(),
+                is_primary: true,
+                settings: None,
+            },
+        )
+        .await
+        .unwrap();
+    let foreign_target = owner
+        .add_target(
+            foreign_channel.id,
+            crate::CreateChannelTargetInput {
+                target_type: "web_domain".into(),
+                value: "foreign.example.test".into(),
+                is_primary: true,
+                settings: None,
+            },
+        )
+        .await
+        .unwrap();
+    let shared = Uuid::new_v4();
+    let assigned = Uuid::new_v4();
+    let edit = |target_id, expected_revision, page_id| HomepageEdit {
+        target_id,
+        expected_revision,
+        locale: "en".into(),
+        section: "site".into(),
+        page_id: Some(page_id),
+    };
+    let profile = owner
+        .set_homepage_assignment(tenant, web.id, edit(None, 0, shared))
+        .await
+        .unwrap();
+    let profile = owner
+        .set_homepage_assignment(
+            tenant,
+            web.id,
+            edit(Some(target.id), profile.revision, assigned),
+        )
+        .await
+        .unwrap();
+    let provider = in_process_homepage_admin_read_port(db);
+    let context = |scope: Uuid| {
+        PortContext::new(
+            scope.to_string(),
+            PortActor::user(Uuid::new_v4().to_string()),
+            "en",
+            "homepage-admin-fixture",
+        )
+        .with_claim(CHANNEL_HOMEPAGE_ADMIN_READ_CLAIM)
+        .with_deadline(Duration::from_secs(2))
+    };
+    let snapshot = provider
+        .list_homepage_directory(context(tenant))
+        .await
+        .unwrap();
+    assert_eq!(snapshot.channels.len(), 1);
+    assert_eq!(snapshot.channels[0].id, web.id);
+    assert_eq!(snapshot.channels[0].targets[0].id, target.id);
+    assert!(snapshot.channels[0].targets[0].is_web());
+    let request = ChannelHomepageWorkspaceReadRequest {
+        channel_id: web.id,
+        target_id: Some(target.id),
+        locales: vec!["en".into(), "fr".into()],
+        sections: vec!["site".into(), "blog".into()],
+    };
+    let workspace = provider
+        .read_homepage_workspace(context(tenant), request.clone())
+        .await
+        .unwrap();
+    assert_eq!(workspace.revision, profile.revision);
+    assert_eq!(workspace.assignments.len(), 4);
+    assert_eq!(workspace.assignments[0].page_id, Some(assigned));
+    assert_eq!(workspace.assignments[0].inherited_page_id, Some(shared));
+    assert!(
+        workspace.assignments[1..]
+            .iter()
+            .all(|row| row.page_id.is_none() && row.inherited_page_id.is_none())
+    );
+    let common = provider
+        .read_homepage_workspace(
+            context(tenant),
+            ChannelHomepageWorkspaceReadRequest {
+                target_id: None,
+                ..request.clone()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(common.assignments[0].page_id, Some(shared));
+    assert_eq!(common.assignments[0].inherited_page_id, None);
+    for invalid in [
+        ChannelHomepageWorkspaceReadRequest {
+            channel_id: inactive.id,
+            target_id: None,
+            ..request.clone()
+        },
+        ChannelHomepageWorkspaceReadRequest {
+            target_id: Some(foreign_target.id),
+            ..request.clone()
+        },
+        ChannelHomepageWorkspaceReadRequest {
+            channel_id: foreign_channel.id,
+            target_id: None,
+            ..request.clone()
+        },
+    ] {
+        assert_eq!(
+            provider
+                .read_homepage_workspace(context(tenant), invalid)
+                .await
+                .unwrap_err()
+                .kind,
+            PortErrorKind::NotFound
+        );
+    }
+    use crate::homepage_web_routing::HomepageWebEdit;
+    use rustok_channel_ports::ChannelHomepageWebWorkspaceReadRequest;
+    let profile = owner
+        .set_homepage_web_routing(
+            tenant,
+            web.id,
+            HomepageWebEdit {
+                target_id: None,
+                expected_revision: profile.revision,
+                locale: "en".into(),
+                segment: Some("catalog".into()),
+                hide_locale_prefix: Some(true),
+                blog_segment: Some("stories".into()),
+                forum_segment: None,
+                site_locales: vec!["en".into(), "fr".into()],
+            },
+        )
+        .await
+        .unwrap();
+    let profile = owner
+        .set_homepage_web_routing(
+            tenant,
+            web.id,
+            HomepageWebEdit {
+                target_id: Some(target.id),
+                expected_revision: profile.revision,
+                locale: "en".into(),
+                segment: Some("store".into()),
+                hide_locale_prefix: Some(false),
+                blog_segment: None,
+                forum_segment: None,
+                site_locales: vec!["en".into(), "fr".into()],
+            },
+        )
+        .await
+        .unwrap();
+    let web_request = ChannelHomepageWebWorkspaceReadRequest {
+        channel_id: web.id,
+        target_id: Some(target.id),
+        locales: vec!["en".into(), "fr".into()],
+    };
+    let routes = provider
+        .read_homepage_web_workspace(context(tenant), web_request.clone())
+        .await
+        .unwrap();
+    assert_eq!(routes.revision, profile.revision);
+    assert_eq!(routes.hide_locale_prefix, Some(false));
+    assert_eq!(routes.inherited_hide_locale_prefix, Some(true));
+    assert_eq!(
+        routes.routes[0].explicit_shop_segment.as_deref(),
+        Some("store")
+    );
+    assert_eq!(routes.routes[0].inherited_shop_segment, "catalog");
+    assert_eq!(routes.routes[0].effective_blog_segment, "stories");
+    assert_eq!(routes.routes[1].effective_blog_segment, "blog");
+    let mobile = owner
+        .add_target(
+            web.id,
+            crate::CreateChannelTargetInput {
+                target_type: "mobile_app".into(),
+                value: "homepage.mobile".into(),
+                is_primary: false,
+                settings: None,
+            },
+        )
+        .await
+        .unwrap();
+    for wrong in [mobile.id, foreign_target.id] {
+        assert_eq!(
+            provider
+                .read_homepage_web_workspace(
+                    context(tenant),
+                    ChannelHomepageWebWorkspaceReadRequest {
+                        target_id: Some(wrong),
+                        ..web_request.clone()
+                    }
+                )
+                .await
+                .unwrap_err()
+                .kind,
+            PortErrorKind::NotFound
+        );
+    }
+    let invalid_write = owner
+        .set_homepage_web_routing(
+            tenant,
+            web.id,
+            HomepageWebEdit {
+                target_id: Some(mobile.id),
+                expected_revision: profile.revision,
+                locale: "en".into(),
+                segment: Some("other".into()),
+                hide_locale_prefix: None,
+                blog_segment: None,
+                forum_segment: None,
+                site_locales: vec!["en".into(), "fr".into()],
+            },
+        )
+        .await;
+    assert!(matches!(invalid_write, Err(crate::ChannelError::NotFound(id)) if id == mobile.id));
+    let after = provider
+        .read_homepage_web_workspace(context(tenant), web_request)
+        .await
+        .unwrap();
+    assert_eq!(after, routes);
+    let mut denied = context(tenant);
+    denied.claims.clear();
+    assert_eq!(
+        provider
+            .list_homepage_directory(denied)
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::Forbidden
+    );
+    assert_eq!(
+        provider
+            .read_homepage_workspace(
+                context(tenant),
+                ChannelHomepageWorkspaceReadRequest {
+                    locales: vec!["en".into(), "en".into()],
+                    ..request
+                }
+            )
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::Validation
+    );
+}
+
+#[tokio::test]
+async fn homepage_commands_replay_exact_receipts_and_fence_actor_payload_and_revision() {
+    use rustok_channel_ports::{
+        CHANNEL_HOMEPAGE_ADMIN_WRITE_CLAIM, ChannelHomepageCommand as Command,
+        ChannelHomepageCommandAdmission as Admitted, ChannelHomepageCommandResult as ResultView,
+    };
+    use sea_orm::{ConnectionTrait, Statement};
+    use sea_orm_migration::{MigrationTrait, SchemaManager};
+    use std::time::Duration;
+    let db = setup_db_for_port_tests().await;
+    rustok_outbox_storage::SysEventsMigration
+        .up(&SchemaManager::new(&db))
+        .await
+        .unwrap();
+    let tenant = Uuid::new_v4();
+    db.execute_raw(Statement::from_sql_and_values(
+        db.get_database_backend(),
+        "INSERT INTO tenants (id, name, slug) VALUES (?, 'Tenant', 'homepage-commands')",
+        [tenant.into()],
+    ))
+    .await
+    .unwrap();
+    let owner = crate::ChannelService::new(db.clone());
+    let channel = owner
+        .create_channel(crate::CreateChannelInput {
+            tenant_id: tenant,
+            slug: "web".into(),
+            name: "Web".into(),
+            settings: None,
+        })
+        .await
+        .unwrap();
+    let target = owner
+        .add_target(
+            channel.id,
+            crate::CreateChannelTargetInput {
+                target_type: "web_domain".into(),
+                value: "commands.example.test".into(),
+                is_primary: true,
+                settings: None,
+            },
+        )
+        .await
+        .unwrap();
+    let provider = crate::homepage_commands::in_process_homepage_admin_write_port(db.clone(), None);
+    let actor = Uuid::new_v4();
+    let context = |actor: Uuid, key: &str| {
+        PortContext::new(
+            tenant.to_string(),
+            PortActor::user(actor.to_string()),
+            "en",
+            "homepage-command-test",
+        )
+        .with_claim(CHANNEL_HOMEPAGE_ADMIN_WRITE_CLAIM)
+        .with_idempotency_key(key)
+        .with_deadline(Duration::from_secs(2))
+    };
+    let first = Command::Assign {
+        channel_id: channel.id,
+        target_id: Some(target.id),
+        expected_revision: 0,
+        locale: "en".into(),
+        section: "site".into(),
+        page_id: Some(Uuid::new_v4()),
+    };
+    let admission = Admitted::Assign {
+        locales: vec!["en".into()],
+        sections: vec!["site".into()],
+    };
+    assert!(
+        provider
+            .observe_homepage_command(context(actor, "assign-1"), first.clone())
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let initial = provider
+        .execute_homepage_command(context(actor, "assign-1"), first.clone(), admission.clone())
+        .await
+        .unwrap();
+    let ResultView::Assign { snapshot, .. } = &initial else {
+        panic!("expected assignment snapshot")
+    };
+    assert_eq!(snapshot.revision, 1);
+    let next = Command::WebRouting {
+        channel_id: channel.id,
+        target_id: Some(target.id),
+        expected_revision: 1,
+        locale: "en".into(),
+        segment: Some("catalog".into()),
+        blog_segment: None,
+        forum_segment: None,
+        hide_locale_prefix: Some(false),
+    };
+    let web_admission = Admitted::WebRouting {
+        locales: vec!["en".into()],
+        can_edit_shop_urls: true,
+        can_edit_blog_segment: false,
+        can_edit_forum_segment: false,
+    };
+    let updated = provider
+        .execute_homepage_command(context(actor, "web-1"), next.clone(), web_admission.clone())
+        .await
+        .unwrap();
+    let ResultView::WebRouting { snapshot, .. } = &updated else {
+        panic!("expected Web snapshot")
+    };
+    assert_eq!(snapshot.revision, 2);
+    assert_eq!(
+        snapshot.routes[0].explicit_shop_segment.as_deref(),
+        Some("catalog")
+    );
+    assert_eq!(
+        provider
+            .observe_homepage_command(context(actor, "assign-1"), first.clone())
+            .await
+            .unwrap(),
+        Some(initial.clone())
+    );
+    // Historical result must survive changed admission and later version.
+    assert_eq!(
+        provider
+            .execute_homepage_command(
+                context(actor, "assign-1"),
+                first.clone(),
+                Admitted::Assign {
+                    locales: vec![],
+                    sections: vec![]
+                }
+            )
+            .await
+            .unwrap(),
+        initial
+    );
+    assert_eq!(
+        provider
+            .execute_homepage_command(context(actor, "web-1"), next.clone(), web_admission.clone())
+            .await
+            .unwrap(),
+        updated
+    );
+    assert_eq!(
+        provider
+            .observe_homepage_command(context(Uuid::new_v4(), "assign-1"), first.clone())
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::Conflict
+    );
+    assert_eq!(
+        provider
+            .observe_homepage_command(context(actor, "assign-1"), next.clone())
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::Conflict
+    );
+    assert_eq!(
+        provider
+            .execute_homepage_command(context(actor, "stale"), next.clone(), web_admission.clone())
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::Conflict
+    );
+    assert_eq!(
+        provider
+            .observe_homepage_command(context(actor, "stale"), next)
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::Conflict
+    );
+    let row = owner
+        .get_channel_for_tenant(tenant, channel.id)
+        .await
+        .unwrap();
+    assert_eq!(
+        crate::homepage_assignments::ChannelHomepages::from_channel_settings(&row.settings)
+            .unwrap()
+            .revision,
+        2
+    );
+    // Real owner mutation failure: profile and CAS stay unchanged, lease is
+    // released only after rollback, then an exact retry can advance once.
+    let clear = Command::Assign {
+        channel_id: channel.id,
+        target_id: Some(target.id),
+        expected_revision: 2,
+        locale: "en".into(),
+        section: "site".into(),
+        page_id: None,
+    };
+    db.execute_unprepared("CREATE TRIGGER homepage_test_rollback BEFORE UPDATE OF settings ON channels BEGIN SELECT RAISE(ABORT, 'fixture rollback'); END").await.unwrap();
+    let error = provider
+        .execute_homepage_command(context(actor, "rollback"), clear.clone(), admission.clone())
+        .await
+        .unwrap_err();
+    assert!(error.retryable);
+    assert!(
+        provider
+            .observe_homepage_command(context(actor, "rollback"), clear.clone())
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let row = owner
+        .get_channel_for_tenant(tenant, channel.id)
+        .await
+        .unwrap();
+    assert_eq!(
+        crate::homepage_assignments::ChannelHomepages::from_channel_settings(&row.settings)
+            .unwrap()
+            .revision,
+        2
+    );
+    db.execute_unprepared("DROP TRIGGER homepage_test_rollback")
+        .await
+        .unwrap();
+    let recovered = provider
+        .execute_homepage_command(context(actor, "rollback"), clear.clone(), admission)
+        .await
+        .unwrap();
+    let ResultView::Assign { snapshot, .. } = &recovered else {
+        panic!("expected recovered assignment")
+    };
+    assert_eq!(snapshot.revision, 3);
+    assert_eq!(snapshot.assignments[0].page_id, None);
+    assert_eq!(
+        provider
+            .observe_homepage_command(context(actor, "rollback"), clear)
+            .await
+            .unwrap(),
+        Some(recovered)
     );
 }

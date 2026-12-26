@@ -151,7 +151,7 @@ impl PageTemplateService {
             .select_only()
             .column(page::Column::Id)
             .filter(page::Column::Status.eq(super::page::status_to_storage(
-                &rustok_content::entities::node::ContentStatus::Published,
+                &crate::PageStatus::Published,
             )))
             .into_query();
         let bindings = page_published_landing_artifact::Entity::find()

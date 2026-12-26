@@ -31,7 +31,8 @@ impl GraphqlCallContext {
                 "pricing-storefront-graphql:{PRICING_STOREFRONT_GRAPHQL_OPERATION}:{}",
                 Uuid::new_v4()
             ),
-            tenant_slug_length: configured_tenant_slug_length(),
+            tenant_slug_length: rustok_graphql::configured_tenant_slug()
+                .map(|slug| slug.chars().count()),
             selected_handle_length: text_length(query.selected_handle.as_deref()),
             locale_length: text_length(query.locale.as_deref()),
             currency_code_length: text_length(query.currency_code.as_deref()),
@@ -152,19 +153,4 @@ impl GraphqlCallContext {
 
 fn text_length(value: Option<&str>) -> Option<usize> {
     value.map(|value| value.chars().count())
-}
-
-fn configured_tenant_slug_length() -> Option<usize> {
-    [
-        "RUSTOK_TENANT_SLUG",
-        "NEXT_PUBLIC_TENANT_SLUG",
-        "NEXT_PUBLIC_DEFAULT_TENANT_SLUG",
-    ]
-    .into_iter()
-    .find_map(|key| {
-        std::env::var(key).ok().and_then(|value| {
-            let value = value.trim();
-            (!value.is_empty()).then_some(value.chars().count())
-        })
-    })
 }

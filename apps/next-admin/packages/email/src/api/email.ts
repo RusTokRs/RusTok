@@ -20,12 +20,17 @@ export interface EmailSettings {
 
 // ---------- GraphQL ----------
 
-export const PLATFORM_SETTINGS_QUERY = `
-query PlatformSettings($category: String!) {
-  platformSettings(category: $category) {
-    category
-    settings
+export const EMAIL_ADMIN_SETTINGS_QUERY = `
+query EmailAdminSettings {
+  emailAdminSettings {
     schemaVersion
+    settings {
+      enabled
+      provider
+      from
+      resetBaseUrl
+      smtp { host port username }
+    }
   }
 }
 `;
@@ -35,12 +40,8 @@ export interface EmailSettingsSnapshot {
   schemaVersion: number;
 }
 
-interface PlatformSettingsResponse {
-  platformSettings: {
-    category: string;
-    settings: string;
-    schemaVersion: number;
-  };
+interface EmailAdminSettingsResponse {
+  emailAdminSettings: unknown;
 }
 
 function objectValue(value: unknown): Record<string, unknown> {
@@ -60,15 +61,15 @@ function field<T extends string | number | boolean>(
   return value as T;
 }
 
-function parseEmailSettings(document: string): EmailSettings {
-  const root = objectValue(JSON.parse(document));
+function parseEmailSettings(document: unknown): EmailSettings {
+  const root = objectValue(document);
   const smtp = objectValue(root.smtp);
   const result = {
     enabled: field(false, root.enabled),
     provider: field('', root.provider),
     from: field('', root.from),
     resetBaseUrl:
-      root.reset_base_url === null ? null : field('', root.reset_base_url),
+      root.resetBaseUrl === null ? null : field('', root.resetBaseUrl),
     smtpHost: field('', smtp.host),
     smtpPort: field(0, smtp.port),
     smtpUsername: field('', smtp.username)
@@ -90,27 +91,19 @@ export async function getEmailSettings(
   opts: GqlOpts = {}
 ): Promise<EmailSettingsSnapshot> {
   const data = await graphqlRequest<
-    { category: string },
-    PlatformSettingsResponse
+    Record<string, never>,
+    EmailAdminSettingsResponse
   >(
-    PLATFORM_SETTINGS_QUERY,
-    { category: 'email' },
+    EMAIL_ADMIN_SETTINGS_QUERY,
+    {},
     undefined,
     opts.tenantSlug,
     { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
   );
 
-  const schemaVersion = data.platformSettings.schemaVersion;
-  if (!Number.isInteger(schemaVersion) || schemaVersion < 0) {
-    throw new TypeError(
-      'Platform settings response is missing a valid schema version'
-    );
+  const snapshot = objectValue(data.emailAdminSettings);
+  if (snapshot.schemaVersion !== 0) {
+    throw new TypeError('Invalid Email deployment settings schema version');
   }
-  if (data.platformSettings.category !== 'email') {
-    throw new TypeError('Unexpected platform settings category');
-  }
-  return {
-    settings: parseEmailSettings(data.platformSettings.settings),
-    schemaVersion
-  };
+  return { settings: parseEmailSettings(snapshot.settings), schemaVersion: 0 };
 }

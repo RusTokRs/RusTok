@@ -171,11 +171,9 @@ for (const marker of [
   requireText(runtime, marker, `notification runtime gate is missing ${marker}`);
 }
 
-requireText(
-  registry,
-  ".register(SocialGraphModule)",
-  "compiled distribution must register SocialGraphModule in its baseline registry",
-);
+if (!/registry\.register_package\(\s*SocialGraphModule,\s*package!\("rustok-social-graph"\),?\s*\)/.test(registry)) {
+  failures.push("compiled distribution must register SocialGraphModule with its package declaration in the baseline registry");
+}
 reject(
   generatedPromotions,
   /SocialGraphModule|rustok_social_graph/,

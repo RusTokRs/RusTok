@@ -12,7 +12,6 @@ use rustok_api::{Action, Permission, Resource};
 use rustok_api::{AuthContext, RequestContext, TenantContext, has_any_effective_permission};
 use rustok_core::events::TransactionalEventBus;
 use rustok_web::{HttpError, HttpResult};
-use sea_orm::DatabaseConnection;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use utoipa::{IntoParams, ToSchema};
@@ -43,8 +42,7 @@ pub struct GetPageArtifactParams {
 
 #[derive(Clone)]
 pub struct PagesHttpRuntime {
-    db: DatabaseConnection,
-    event_bus: TransactionalEventBus,
+    service: PageService,
     cache: Option<PagesCacheReadRuntime>,
     channel_availability: crate::PagesChannelAvailability,
 }
@@ -56,14 +54,6 @@ pub enum PagesControllerError {
 }
 
 impl PagesHttpRuntime {
-    fn db_clone(&self) -> DatabaseConnection {
-        self.db.clone()
-    }
-
-    fn event_bus(&self) -> TransactionalEventBus {
-        self.event_bus.clone()
-    }
-
     fn cache(&self) -> Option<&PagesCacheReadRuntime> {
         self.cache.as_ref()
     }
@@ -73,8 +63,8 @@ impl PagesHttpRuntime {
             PagesControllerError::MissingHostDependency("TransactionalEventBus"),
         )?;
         Ok(Self {
-            db: runtime.db_clone(),
-            event_bus,
+            service: PageService::new(runtime.db_clone(), event_bus)
+                .with_module_settings_host(Some(runtime)),
             cache: runtime.shared_get::<PagesCacheReadRuntime>(),
             channel_availability: crate::PagesChannelAvailability::from_host(runtime),
         })
@@ -127,7 +117,7 @@ pub async fn get_page(
         .locale
         .unwrap_or_else(|| request_context.locale.clone());
 
-    let service = PageService::new(runtime.db_clone(), runtime.event_bus());
+    let service = &runtime.service;
     let fallback = Some(tenant.default_locale.as_str());
     let page = if is_author {
         service
@@ -180,7 +170,7 @@ pub async fn get_page_artifact(
             "Artifact locale must be a valid normalized locale tag",
         )
     })?;
-    let artifact = PageBuilderArtifactService::new(runtime.db_clone())
+    let artifact = PageBuilderArtifactService::new(runtime.service.database().clone())
         .with_cache(runtime.cache().cloned())
         .load_public_bound_artifact_with_fallback(
             tenant.id,
@@ -261,7 +251,8 @@ pub async fn create_page(
         ensure_pages_permission(&auth, Permission::new(Resource::Pages, Action::Publish))?;
     }
 
-    let page = PageService::new(runtime.db_clone(), runtime.event_bus())
+    let page = runtime
+        .service
         .create(tenant.id, page_security(&auth), input)
         .await
         .map_err(map_pages_error)?;
@@ -289,7 +280,8 @@ pub async fn patch_page_metadata(
     Json(input): Json<PatchPageMetadataInput>,
 ) -> HttpResult<Json<PageResponse>> {
     ensure_pages_permission(&auth, Permission::PAGES_UPDATE)?;
-    PageService::new(runtime.db_clone(), runtime.event_bus())
+    runtime
+        .service
         .patch_metadata(tenant.id, page_security(&auth), id, input)
         .await
         .map(Json)
@@ -317,7 +309,8 @@ pub async fn save_page_document(
     Json(input): Json<SavePageDocumentInput>,
 ) -> HttpResult<Json<PageResponse>> {
     ensure_pages_permission(&auth, Permission::PAGES_UPDATE)?;
-    PageService::new(runtime.db_clone(), runtime.event_bus())
+    runtime
+        .service
         .save_document(tenant.id, page_security(&auth), id, input)
         .await
         .map(Json)
@@ -354,7 +347,8 @@ pub async fn page_body_revision_history(
             Permission::new(Resource::Pages, Action::Publish),
         ],
     )?;
-    PageService::new(runtime.db_clone(), runtime.event_bus())
+    runtime
+        .service
         .body_revision_history(tenant.id, page_security(&auth), id, &locale.locale)
         .await
         .map(Json)
@@ -388,7 +382,8 @@ pub async fn restore_page_body_revision(
     Json(input): Json<RestorePageBodyRevisionInput>,
 ) -> HttpResult<Json<PageResponse>> {
     ensure_pages_permission(&auth, Permission::PAGES_UPDATE)?;
-    PageService::new(runtime.db_clone(), runtime.event_bus())
+    runtime
+        .service
         .restore_body_revision(tenant.id, page_security(&auth), id, input)
         .await
         .map(Json)
@@ -413,7 +408,8 @@ pub async fn duplicate_page(
     Path(id): Path<Uuid>,
 ) -> HttpResult<(StatusCode, Json<PageResponse>)> {
     ensure_pages_permission(&auth, Permission::PAGES_CREATE)?;
-    let page = PageService::new(runtime.db_clone(), runtime.event_bus())
+    let page = runtime
+        .service
         .duplicate_page(tenant.id, page_security(&auth), id)
         .await
         .map_err(map_pages_error)?;
@@ -439,7 +435,8 @@ pub async fn page_publish_schedule(
     Path(id): Path<Uuid>,
 ) -> HttpResult<Json<PagePublishScheduleResponse>> {
     ensure_pages_permission(&auth, Permission::PAGES_READ)?;
-    PageService::new(runtime.db_clone(), runtime.event_bus())
+    runtime
+        .service
         .page_publish_schedule(tenant.id, page_security(&auth), id)
         .await
         .map_err(map_pages_error)?
@@ -473,7 +470,8 @@ pub async fn schedule_page_publish(
     Json(input): Json<SchedulePagePublishInput>,
 ) -> HttpResult<Json<PagePublishScheduleResponse>> {
     ensure_pages_permission(&auth, Permission::new(Resource::Pages, Action::Publish))?;
-    PageService::new(runtime.db_clone(), runtime.event_bus())
+    runtime
+        .service
         .schedule_publish(tenant.id, page_security(&auth), id, input)
         .await
         .map(Json)
@@ -500,7 +498,8 @@ pub async fn cancel_page_publish(
     Path(id): Path<Uuid>,
 ) -> HttpResult<Json<PagePublishScheduleResponse>> {
     ensure_pages_permission(&auth, Permission::new(Resource::Pages, Action::Publish))?;
-    PageService::new(runtime.db_clone(), runtime.event_bus())
+    runtime
+        .service
         .cancel_scheduled_publish(tenant.id, page_security(&auth), id)
         .await
         .map(Json)
@@ -526,7 +525,8 @@ pub async fn delete_page(
     Path(id): Path<Uuid>,
 ) -> HttpResult<StatusCode> {
     ensure_pages_permission(&auth, Permission::PAGES_DELETE)?;
-    PageService::new(runtime.db_clone(), runtime.event_bus())
+    runtime
+        .service
         .delete(tenant.id, page_security(&auth), id)
         .await
         .map_err(map_pages_error)?;
@@ -654,9 +654,9 @@ fn map_pages_error(error: PagesError) -> HttpError {
         }
         PagesError::PageNotFound(_) => HttpError::not_found("page_not_found", message),
         PagesError::Forbidden(_) => HttpError::forbidden("pages_permission_denied", message),
-        PagesError::Database(_) | PagesError::Tenant(_) | PagesError::ArtifactIntegrity(_) => {
-            HttpError::internal(message)
-        }
+        PagesError::Database(_)
+        | PagesError::ModuleSettings(_)
+        | PagesError::ArtifactIntegrity(_) => HttpError::internal(message),
         _ => HttpError::bad_request("pages_operation_failed", message),
     }
 }

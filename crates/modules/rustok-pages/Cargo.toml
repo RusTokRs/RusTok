@@ -27,10 +27,8 @@ server = [
     "dep:chrono",
     "dep:percent-encoding",
     "dep:rustok-api",
-    "dep:rustok-channel",
     "dep:rustok-channel-ports",
     "dep:rustok-events",
-    "dep:rustok-content",
     "dep:rustok-outbox-storage",
     "dep:rustok-page-builder",
     "rustok-page-builder/forum-layout-analysis",
@@ -38,7 +36,6 @@ server = [
     "dep:rustok-translation-targets",
     "rustok-translation-targets/native-runtime",
     "dep:rustok-telemetry",
-    "dep:rustok-tenant",
     "dep:rustok-web",
     "dep:sea-orm",
     "dep:serde",
@@ -70,20 +67,17 @@ base64 = { workspace = true, optional = true }
 chrono = { workspace = true, optional = true }
 percent-encoding = { workspace = true, optional = true }
 rustok-api = { workspace = true, features = ["server"], optional = true }
-rustok-channel = { workspace = true, optional = true }
 rustok-channel-ports = { workspace = true, optional = true }
 rustok-core = { workspace = true, optional = true }
 rustok-search-ports = { workspace = true, optional = true }
 rustok-search-embedded = { workspace = true, optional = true }
 rustok-events = { workspace = true, optional = true }
-rustok-content = { workspace = true, optional = true }
 rustok-outbox-storage = { workspace = true, optional = true }
 rustok-page-builder = { path = "../rustok-page-builder", default-features = false, optional = true }
 rustok-runtime = { workspace = true, optional = true }
 rustok-seo-targets = { workspace = true, features = ["server"], optional = true }
 rustok-translation-targets = { workspace = true, optional = true }
 rustok-telemetry = { workspace = true, optional = true }
-rustok-tenant = { workspace = true, optional = true }
 rustok-web = { workspace = true, optional = true }
 sea-orm = { workspace = true, optional = true }
 sea-orm-migration = { workspace = true, optional = true }
@@ -100,6 +94,8 @@ url = { workspace = true, optional = true }
 fly = { path = "../../ui/fly", optional = true }
 
 [dev-dependencies]
+rustok-modules.workspace = true
+rustok-channel.workspace = true
 rustok-outbox.workspace = true
 rustok-test-utils = { workspace = true, features = ["test-transport-fallback", "translation"] }
 tokio.workspace = true

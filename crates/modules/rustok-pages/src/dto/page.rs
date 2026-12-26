@@ -3,10 +3,29 @@ use serde_json::Value;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use rustok_content::entities::node::ContentStatus;
 use rustok_page_builder::{
     PageBuilderPublishRuntimeReviewError, PageBuilderReviewedPublishRuntime,
 };
+
+/// Lifecycle state of the Pages aggregate. This is a Pages-owned API value,
+/// not the Content module's database enum.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum PageStatus {
+    Draft,
+    Published,
+    Archived,
+}
+
+impl PageStatus {
+    pub const fn as_str(&self) -> &'static str {
+        match self {
+            Self::Draft => "draft",
+            Self::Published => "published",
+            Self::Archived => "archived",
+        }
+    }
+}
 
 /// A page to review after a shared-symbol change in the requested locale.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -304,7 +323,7 @@ pub struct ListPagesFilter {
     /// Include only pages with a persisted draft the caller may review.
     #[serde(default)]
     pub has_unpublished_edits: bool,
-    pub status: Option<ContentStatus>,
+    pub status: Option<PageStatus>,
     pub template: Option<String>,
     pub locale: Option<String>,
     #[serde(default = "default_page")]
@@ -323,7 +342,29 @@ fn default_per_page() -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use super::PageBodyInput;
+    use super::{ListPagesFilter, PageBodyInput, PageStatus};
+
+    #[test]
+    fn page_status_preserves_wire_values_and_rejects_unknown_status() {
+        for (status, wire) in [
+            (PageStatus::Draft, "draft"),
+            (PageStatus::Published, "published"),
+            (PageStatus::Archived, "archived"),
+        ] {
+            assert_eq!(status.as_str(), wire);
+            let encoded = serde_json::to_value(status).expect("serialize page status");
+            assert_eq!(encoded, serde_json::json!(wire));
+            assert_eq!(
+                serde_json::from_value::<PageStatus>(encoded).expect("decode page status"),
+                status
+            );
+            let filter: ListPagesFilter =
+                serde_json::from_value(serde_json::json!({"status": wire}))
+                    .expect("decode status filter");
+            assert_eq!(filter.status, Some(status));
+        }
+        assert!(serde_json::from_value::<PageStatus>(serde_json::json!("unknown")).is_err());
+    }
 
     #[test]
     fn page_body_input_accepts_only_the_canonical_document_field() {
@@ -359,7 +400,7 @@ mod tests {
 pub struct PageResponse {
     pub id: Uuid,
     pub version: i32,
-    pub status: ContentStatus,
+    pub status: PageStatus,
     pub requested_locale: Option<String>,
     pub effective_locale: Option<String>,
     pub available_locales: Vec<String>,
@@ -410,7 +451,7 @@ pub struct PageBodyResponse {
 pub struct PageListItem {
     pub id: Uuid,
     pub version: i32,
-    pub status: ContentStatus,
+    pub status: PageStatus,
     pub template: String,
     pub title: Option<String>,
     pub slug: Option<String>,

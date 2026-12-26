@@ -1479,7 +1479,7 @@ mod tests {
         let readiness = changed(&root.join(super::registration_docs::REGISTRY));
         assert!(readiness.contains("| `example` | admin + storefront (draft, unmounted) | `not_started` | `not_started` | `core_transport_ui` |"));
         assert!(readiness.contains(r"Escaped \[text\] \<tag\> and \`code\`"));
-        let statement = "\r\n    #[cfg(feature = \"mod-example\")]\r\n    let registry = registry.register(rustok_example::ExampleModule);\r\n    ";
+        let statement = "\r\n    #[cfg(feature = \"mod-example\")]\r\n    let registry = registry.register_package(rustok_example::ExampleModule, package!(\"rustok-example\"));\r\n    ";
         assert_eq!(changed(&rust).replacen(statement, "", 1), rust_source);
         assert_eq!(fs::read_to_string(&index).unwrap(), source);
         assert_eq!(fs::read_to_string(&rust).unwrap(), rust_source);

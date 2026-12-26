@@ -12,7 +12,8 @@ use rustok_api::{
 };
 
 use super::types::{
-    EventDeliveryConfigurationPayload, IggyConnectorConfigurationPayload, PlatformSettingsPayload,
+    EmailAdminSettingsPayload, EventDeliveryConfigurationPayload,
+    IggyConnectorConfigurationPayload, PlatformSettingsPayload,
 };
 use super::{require_host_authority, require_tenant_settings_scope};
 
@@ -152,6 +153,28 @@ impl SettingsQuery {
             active_route_ready: configuration.active_route_ready,
             restart_required: configuration.restart_required,
         })
+    }
+
+    /// Read the active Email deployment configuration under tenant settings authority.
+    async fn email_admin_settings(&self, ctx: &Context<'_>) -> Result<EmailAdminSettingsPayload> {
+        let auth = ctx
+            .data::<AuthContext>()
+            .map_err(|_| <FieldError as GraphQLError>::unauthenticated())?;
+        let tenant = ctx.data::<TenantContext>()?;
+        require_tenant_settings_scope(auth, tenant.id)?;
+        if !tenant.matches_actor(auth) {
+            return Err(<FieldError as GraphQLError>::permission_denied(
+                "Settings access is denied",
+            ));
+        }
+        if !has_effective_permission(&auth.permissions, &Permission::SETTINGS_READ) {
+            return Err(<FieldError as GraphQLError>::permission_denied(
+                "settings:read required",
+            ));
+        }
+
+        let runtime = ctx.data::<ServerRuntimeContext>()?;
+        Ok(crate::services::email_admin_settings::shared(runtime).into())
     }
 
     /// Retrieve settings for a single category.

@@ -1,7 +1,7 @@
 use rustok_graphql::{GraphqlRequest, execute as execute_graphql, graphql_url};
 use serde::{Deserialize, Serialize};
 
-use super::{ApiError, configured_tenant_slug};
+use super::ApiError;
 use crate::model::{PageDetail, PageList, StorefrontPagesData};
 
 const STOREFRONT_PAGES_QUERY: &str = r#"query StorefrontPages($pageSlug: String!, $filter: ListGqlPagesFilter, $locale: String) {
@@ -67,7 +67,7 @@ where
         &graphql_url(),
         GraphqlRequest::new(query, Some(variables)),
         None,
-        configured_tenant_slug(),
+        rustok_graphql::configured_tenant_slug(),
         None,
     )
     .await

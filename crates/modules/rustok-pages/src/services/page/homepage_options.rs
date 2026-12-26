@@ -1,5 +1,5 @@
 //! Compact Pages-owned picker for an exact published storefront landing.
-use rustok_content::entities::node::ContentStatus;
+use crate::PageStatus;
 use sea_orm::{
     ColumnTrait, Condition, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
     QueryTrait,
@@ -104,7 +104,7 @@ pub(crate) async fn list_homepage_page_options(
     let visible = apply_public_page_channel_filter(
         page::Entity::find()
             .filter(page::Column::TenantId.eq(filter.tenant_id))
-            .filter(page::Column::Status.eq(status_to_storage(&ContentStatus::Published))),
+            .filter(page::Column::Status.eq(status_to_storage(&PageStatus::Published))),
         filter.tenant_id,
         Some(filter.channel_slug),
     )

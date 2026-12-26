@@ -1,5 +1,6 @@
 pub mod locale_policy;
 pub mod native_server_adapter;
+pub mod root;
 
 pub use native_server_adapter::ApiError;
 

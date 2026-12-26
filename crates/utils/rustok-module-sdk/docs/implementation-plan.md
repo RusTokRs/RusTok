@@ -18,8 +18,9 @@ or host infrastructure.
   owner.
 - [x] Compile the exact rendered fixture with the pinned native Rust component
   target and toolchain in isolated prepublication CI.
-- [ ] Prove the resulting component satisfies the canonical worker root
-  interface without ambient imports.
+- [x] Prove the resulting component satisfies the canonical worker root
+  interface without ambient imports in prepublication CI.
+- [x] Execute the exact generated guest in the real Wasmtime authoring sandbox.
 - [x] Publish SDK/template identity into the canonical module init/build CLI
   flow. `rustok module init` invokes the template renderer, returns exact SDK
   and template versions in its owner-local outcome, and produces the pinned
@@ -40,8 +41,9 @@ canonical SDK WIT contract; the retained evidence binds source-file digests,
 fixture lockfile, source revision and component digest.
 
 This is **prepublication** evidence, not a published SDK lock, actual
-`module init` success through crates.io, full worker WIT decoding, sandbox
-execution, remote build admission or deployment.
+`module init` success through crates.io, full worker WIT decoding,
+remote build admission or deployment. Local Wasmtime execution evidence is
+recorded separately below.
 [Run 51891598797](https://github.com/RusTokRs/RusTok/actions/runs/51891598797)
 on `d1155b6` passed the real ten-file renderer, exact generated host
 contract test, source guards and native WASI P2 build, preserving the
@@ -68,14 +70,44 @@ memory growth, not host allocation services. Rust 1.100.1 provides
 `cabi_realloc` in its WASI standard library, so the SDK provides that
 canonical ABI function over the same guest allocator, checking layouts and
 trapping on invalid layouts or allocation failure. The template opts in;
-native host tests remain unchanged. The exact component compile and
-worker interface rerun is required before claiming the ambient imports are
-gone. Full sandbox execution is also open. The Alloy source generator
-replaces the template guest wrapper and must adopt the same runtime before
-its candidate path is accepted. Published lockfile and strict dependency
-policy admission are still separate; pinned `wit-bindgen` itself includes
-a registry dependency build script, and the current fail-closed worker
-policy must be resolved without allowing arbitrary build scripts.
+native host tests remain unchanged.
+[Run 51895545777](https://github.com/RusTokRs/RusTok/actions/runs/51895545777)
+on `8ed257d62c38ec6d180f92172653bee1a94e1135` passed all three exact
+tests and root-surface validation: actual component imports only
+`rustok:module/host@1.0.0`, exports only `run`, has 10,154 bytes and
+SHA-256 `9227412e7f8d73be69bebdf4bc35ebcd18656ae6d055e3d501c47cddb7b2d290`.
+[Run 51897848496](https://github.com/RusTokRs/RusTok/actions/runs/51897848496)
+on `4adee57` revalidated that same component and passed real Wasmtime
+execution: two exact scenario successes, one larger synthetic UTF-8
+round trip, and exact `CAPABILITY_DENIED` and
+`CAPABILITY_CONSTRAINT_DENIED` refusals. Each success made one broker
+call, consuming 2,023 / 2,023 / 4,545 fuel units and 1,179,648 bytes of
+linear memory. The Alloy generator now uses the same guest runtime; its
+separate compile and execution matrix [run 51899332056](https://github.com/RusTokRs/RusTok/actions/runs/51899332056)
+on `56bb72c` passed all eight Alloy and four template exact invocations.
+Alloy's 13,133-byte binary, SHA-256
+`e942487430c338e99bd734c3b2b8dbaf0ae099c1a22d40b65667610444c65043`,
+also imports only the broker and exports only `run`. It passed the
+same three successful requests and both denial controls.
+Production worker admission remains open. Published lockfile and strict
+dependency policy admission are still separate; pinned `wit-bindgen`
+includes a registry dependency build script, and `dlmalloc` locks
+the non-Wasm Unix dependency `libc`, which also has a build script.
+The worker checks every lock archive, not just selected target packages.
+A focused CI diagnostic now checks each actual fixture lock's fetched,
+checksum-verified registry archive with the worker's existing parser and
+requires refusal by the complete cache-staging gate with the unchanged
+policy. [Run 51902013907](https://github.com/RusTokRs/RusTok/actions/runs/51902013907)
+on `58608be` passed both diagnostic jobs: each checked 38 registry
+archives, 6,141,646 compressed bytes, lock digest
+`sha256:835c216471eff76354843afd70c00699c43a0aa3abceb162b970b9daff8c8fc8`.
+Twelve exact build-script denials and the complete cache-stage refusal
+are recorded in the [worker evidence](../../../workers/rustok-module-build-worker/docs/README.md#verified-cold-cargo-cache-current-worker-contract).
+The checkout SDK is not a published registry archive, and no policy
+exception is introduced. A separate diagnostic uses the real pinned
+`wasm-tools component wit -` on the exact compiled guest, records the
+decoded root identity and the unchanged worker WIT comparator outcome;
+its CI result is pending.
 
 The SDK and template package manifests declare their own unchanged
 `0.1.0` release identities in accordance with the

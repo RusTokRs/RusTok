@@ -229,7 +229,7 @@ pub async fn complete_storefront_checkout_input(
     let reservation_port = inventory.reservation_port();
     let plan_builder = crate::CheckoutPlanBuilder::with_selected_region(
         runtime.db_clone(),
-        runtime.selected_tenant_read_binding(),
+        runtime.selected_storefront_languages(),
         runtime.selected_region_read_port(),
         inventory.availability_port(),
         product_catalog_read_port,

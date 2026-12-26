@@ -552,8 +552,13 @@ production readiness. The documented implementation and operational gaps include
   consumption, dispatch and observation settlement deny rewritten receipts
   and expired windows. Native serving authorization, continuity, renewal
   and Update activation now recheck exact durable evidence and original
-  lease deadlines after storage/outbox work. Physical supervision and
-  sustained Recovery serving cutover remain separate runtime evidence.
+  lease deadlines after storage/outbox work. The owner now has separate
+  healthy Recovery serving, exact host continuity, renewable generations
+  and atomic retained-release activation gates over the same durable state,
+  with the Recovery journal bound to post-activation continuity. Sustained
+  Recovery still needs the independently signed installer commands,
+  distinct execution mTLS and Recovery control-frame/supervisor composition;
+  the existing temporary Recovery runtime grants do not perform activation.
 - Release-safety closure still needs the release-admission installer and update
   coordinator, admission/recovery reconcilers and executor prefetch/readiness,
   authenticated outside-candidate deployment/process supervision, singular

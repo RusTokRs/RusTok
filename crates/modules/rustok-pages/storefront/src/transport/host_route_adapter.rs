@@ -1,7 +1,7 @@
 use leptos::prelude::*;
 use serde::{Deserialize, Serialize};
 
-use super::{ApiError, configured_tenant_slug};
+use super::ApiError;
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -41,14 +41,13 @@ pub async fn resolve_storefront_page_route(
     page_slug: String,
     locale: Option<String>,
 ) -> Result<StorefrontPageRouteDecision, ApiError> {
-    storefront_page_route_native(configured_tenant_slug(), page_slug, locale)
+    storefront_page_route_native(page_slug, locale)
         .await
         .map_err(ApiError::from)
 }
 
 #[server(prefix = "/api/fn", endpoint = "pages/route-decision")]
 async fn storefront_page_route_native(
-    tenant_slug: Option<String>,
     page_slug: String,
     locale: Option<String>,
 ) -> Result<StorefrontPageRouteDecision, ServerFnError> {
@@ -56,14 +55,13 @@ async fn storefront_page_route_native(
     {
         use leptos::prelude::expect_context;
         use rustok_api::{HostRuntimeContext, PLATFORM_FALLBACK_LOCALE, build_locale_candidates};
-        use rustok_content::entities::node::ContentStatus;
         use rustok_core::SecurityContext;
         use rustok_core::events::TransactionalEventBus;
+        use rustok_pages::PageStatus;
         use rustok_pages::{
             PAGE_ROUTE_NOT_FOUND, PAGE_ROUTE_RESOLUTION_CONFLICT, PageBuilderArtifactService,
             PageRouteDisposition, PageRouteService, PageService, PagesError,
         };
-        use rustok_tenant::TenantService;
 
         let runtime_ctx = expect_context::<HostRuntimeContext>();
         let event_bus = runtime_ctx
@@ -82,24 +80,20 @@ async fn storefront_page_route_native(
             .0;
         let tenant_context = leptos_axum::extract::<rustok_api::TenantContext>()
             .await
-            .ok();
+            .map_err(|_| ServerFnError::new("Pages tenant context is unavailable"))?;
 
-        let (tenant_id, fallback_locale) = if let Some(tenant) = tenant_context.as_ref() {
-            (
-                tenant.id,
-                normalize_tenant_fallback_locale(tenant.default_locale.as_str()),
-            )
-        } else {
-            let slug = super::configured_fallback_tenant_slug(tenant_slug.as_deref())?;
-            let tenant = TenantService::new(runtime_ctx.db_clone())
-                .get_tenant_by_slug(&slug)
-                .await
-                .map_err(ServerFnError::new)?;
-            (
-                tenant.id,
-                normalize_tenant_fallback_locale(tenant.default_locale.as_str()),
-            )
-        };
+        if !tenant_context.is_active
+            || tenant_context.id.is_nil()
+            || request_context
+                .as_ref()
+                .is_some_and(|request| request.tenant_id != tenant_context.id)
+        {
+            return Err(ServerFnError::new("Invalid Pages request scope"));
+        }
+        let (tenant_id, fallback_locale) = (
+            tenant_context.id,
+            normalize_tenant_fallback_locale(&tenant_context.default_locale),
+        );
 
         if !rustok_pages::pages_module_available_from_host(&runtime_ctx, tenant_id)
             .await
@@ -200,7 +194,7 @@ async fn storefront_page_route_native(
                 }
                 Err(error) => return Err(ServerFnError::new(error.to_string())),
             };
-            if page.status != ContentStatus::Published {
+            if page.status != PageStatus::Published {
                 return Ok(StorefrontPageRouteDecision::terminal(
                     StorefrontPageRouteDisposition::NotFound,
                 ));
@@ -252,7 +246,7 @@ async fn storefront_page_route_native(
     }
     #[cfg(not(feature = "ssr"))]
     {
-        let _ = (tenant_slug, page_slug, locale);
+        let _ = (page_slug, locale);
         Err(ServerFnError::new(
             "pages/route-decision requires the `ssr` feature",
         ))

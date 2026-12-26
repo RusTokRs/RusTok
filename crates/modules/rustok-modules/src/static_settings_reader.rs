@@ -4,8 +4,9 @@ use uuid::Uuid;
 
 use crate::backend::SupportedBackend;
 use rustok_api::{
-    PortError, SharedStaticModuleSettingsReader, StaticModuleSettingsReader,
-    StaticModuleSettingsSnapshot, StaticModuleSettingsTransactionReader, is_valid_module_slug,
+    PortError, SharedStaticModuleSettingsReader, StaticModuleSettingsGrant,
+    StaticModuleSettingsReader, StaticModuleSettingsSnapshot,
+    StaticModuleSettingsTransactionReader, is_valid_module_slug,
 };
 
 /// PostgreSQL read contract for composition inside the consumer's snapshot.
@@ -45,24 +46,51 @@ impl DatabaseStaticModuleSettingsReader {
     }
 }
 
-#[async_trait]
-impl StaticModuleSettingsReader for DatabaseStaticModuleSettingsReader {
-    async fn settings(
-        &self,
-        tenant_id: Uuid,
-        module_slug: &str,
-    ) -> Result<Option<StaticModuleSettingsSnapshot>, PortError> {
-        let backend = SupportedBackend::new(self.db.get_database_backend()).map_err(|_| {
-            PortError::unavailable(
-                "modules.static_settings_unavailable",
-                "Static module settings are temporarily unavailable",
-            )
-        })?;
-        let tenant_keys = crate::backend::sqlite_uuid_keys("?1", "?3");
-        let query = match backend {
-            SupportedBackend::Sqlite => {
-                format!("WITH identity AS (SELECT COUNT(*) AS parent_count FROM tenant_identity_keys WHERE id COLLATE NOCASE IN ({tenant_keys})) \
-                 SELECT t.module_slug AS matched_module, CASE WHEN t.allowed THEN t.enabled ELSE FALSE END AS enabled, CAST(t.settings AS TEXT) AS settings_json, \
+struct StoredSettings {
+    allowed: bool,
+    enabled: Option<bool>,
+    settings: serde_json::Value,
+}
+
+impl StoredSettings {
+    fn snapshot(self) -> StaticModuleSettingsSnapshot {
+        StaticModuleSettingsSnapshot {
+            enabled: if self.allowed {
+                self.enabled
+            } else {
+                Some(false)
+            },
+            settings: self.settings,
+        }
+    }
+
+    fn grant(row: Option<Self>) -> StaticModuleSettingsGrant {
+        match row {
+            None => StaticModuleSettingsGrant::Absent,
+            Some(row) if row.allowed => StaticModuleSettingsGrant::Granted(row.settings),
+            Some(_) => StaticModuleSettingsGrant::Denied,
+        }
+    }
+}
+
+async fn read_settings(
+    db: &impl ConnectionTrait,
+    tenant_id: Uuid,
+    module_slug: &str,
+    postgres_lock_row: bool,
+) -> Result<Option<StoredSettings>, PortError> {
+    let backend = SupportedBackend::new(db.get_database_backend()).map_err(|_| {
+        PortError::unavailable(
+            "modules.static_settings_unavailable",
+            "Static module settings are temporarily unavailable",
+        )
+    })?;
+    let tenant_keys = crate::backend::sqlite_uuid_keys("?1", "?3");
+    let query = match backend {
+        SupportedBackend::Sqlite => {
+            format!(
+                "WITH identity AS (SELECT COUNT(*) AS parent_count FROM tenant_identity_keys WHERE id COLLATE NOCASE IN ({tenant_keys})) \
+                 SELECT t.module_slug AS matched_module, t.allowed, t.enabled, CAST(t.settings AS TEXT) AS settings_json, \
                  identity.parent_count, \
                  (t.tenant_id = (SELECT id FROM tenant_identity_keys WHERE id COLLATE NOCASE IN ({tenant_keys}) LIMIT 1)) AS matches_parent, \
                  (EXISTS(SELECT 1 FROM tenant_modules WHERE tenant_id COLLATE NOCASE = ?1) AND \
@@ -70,78 +98,157 @@ impl StaticModuleSettingsReader for DatabaseStaticModuleSettingsReader {
                  EXISTS(SELECT 1 FROM tenant_modules orphan WHERE orphan.tenant_id COLLATE NOCASE IN ({tenant_keys}) AND \
                   NOT EXISTS(SELECT 1 FROM tenant_identity_keys parent WHERE parent.id = orphan.tenant_id)) AS orphaned_identity \
                  FROM identity LEFT JOIN tenant_modules t \
-                 ON t.tenant_id COLLATE NOCASE IN ({tenant_keys}) AND t.module_slug = ?2 LIMIT 2")
-            }
-            SupportedBackend::Postgres => {
-                "SELECT CASE WHEN allowed THEN enabled ELSE FALSE END AS enabled, settings::text AS settings_json FROM tenant_modules WHERE tenant_id = $1 AND module_slug = $2 LIMIT 2".to_string()
-            }
-        };
-
-        let mut values = vec![backend.uuid_value(tenant_id), module_slug.into()];
-        if matches!(backend, SupportedBackend::Sqlite) {
-            values.push(tenant_id.into());
+                 ON t.tenant_id COLLATE NOCASE IN ({tenant_keys}) AND t.module_slug = ?2 LIMIT 2"
+            )
         }
-        let mut rows = self
-            .db
-            .query_all_raw(Statement::from_sql_and_values(
-                backend.db_backend(),
-                query,
-                values,
-            ))
-            .await
-            .map_err(|_| {
-                PortError::unavailable(
-                    "modules.static_settings_unavailable",
-                    "Static module settings are temporarily unavailable",
-                )
-            })?;
+        SupportedBackend::Postgres => {
+            let lock = if postgres_lock_row { " FOR SHARE" } else { "" };
+            format!(
+                "SELECT allowed, enabled, settings::text AS settings_json FROM tenant_modules WHERE tenant_id = $1 AND module_slug = $2 LIMIT 2{lock}"
+            )
+        }
+    };
 
-        if rows.len() > 1 {
-            return Err(PortError::invariant_violation(
+    let mut values = vec![backend.uuid_value(tenant_id), module_slug.into()];
+    if matches!(backend, SupportedBackend::Sqlite) {
+        values.push(tenant_id.into());
+    }
+    let mut rows = db
+        .query_all_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            query,
+            values,
+        ))
+        .await
+        .map_err(|_| {
+            PortError::unavailable(
+                "modules.static_settings_unavailable",
+                "Static module settings are temporarily unavailable",
+            )
+        })?;
+
+    if rows.len() > 1 {
+        return Err(PortError::invariant_violation(
+            "modules.static_settings_ambiguous",
+            "Static module settings have conflicting tenant identities",
+        ));
+    }
+    let Some(row) = rows.pop() else {
+        return Ok(None);
+    };
+    if matches!(backend, SupportedBackend::Sqlite)
+        && !crate::backend::sqlite_tenant_module_identity(&row).map_err(|_| {
+            PortError::invariant_violation(
                 "modules.static_settings_ambiguous",
                 "Static module settings have conflicting tenant identities",
-            ));
-        }
-        let Some(row) = rows.pop() else {
-            return Ok(None);
-        };
-        if matches!(backend, SupportedBackend::Sqlite)
-            && !crate::backend::sqlite_tenant_module_identity(&row).map_err(|_| {
-                PortError::invariant_violation(
-                    "modules.static_settings_ambiguous",
-                    "Static module settings have conflicting tenant identities",
-                )
-            })?
-        {
-            return Ok(None);
-        }
+            )
+        })?
+    {
+        return Ok(None);
+    }
 
-        let enabled: Option<bool> = row.try_get("", "enabled").map_err(|_| {
-            PortError::invariant_violation(
-                "modules.static_settings_corrupt",
-                "Static module lifecycle state is invalid",
-            )
-        })?;
-        let encoded: String = row.try_get("", "settings_json").map_err(|_| {
-            PortError::invariant_violation(
-                "modules.static_settings_corrupt",
-                "Static module settings state is invalid",
-            )
-        })?;
-        let settings: serde_json::Value = serde_json::from_str(&encoded).map_err(|_| {
-            PortError::invariant_violation(
-                "modules.static_settings_corrupt",
-                "Static module settings JSON is invalid",
-            )
-        })?;
-        if !settings.is_object() {
-            return Err(PortError::invariant_violation(
-                "modules.static_settings_corrupt",
-                "Static module settings must be a JSON object",
-            ));
-        }
+    let allowed: bool = row.try_get("", "allowed").map_err(|_| {
+        PortError::invariant_violation(
+            "modules.static_settings_corrupt",
+            "Static module grant is invalid",
+        )
+    })?;
+    let enabled: Option<bool> = row.try_get("", "enabled").map_err(|_| {
+        PortError::invariant_violation(
+            "modules.static_settings_corrupt",
+            "Static module lifecycle state is invalid",
+        )
+    })?;
+    let encoded: String = row.try_get("", "settings_json").map_err(|_| {
+        PortError::invariant_violation(
+            "modules.static_settings_corrupt",
+            "Static module settings state is invalid",
+        )
+    })?;
+    let settings: serde_json::Value = serde_json::from_str(&encoded).map_err(|_| {
+        PortError::invariant_violation(
+            "modules.static_settings_corrupt",
+            "Static module settings JSON is invalid",
+        )
+    })?;
+    if !settings.is_object() {
+        return Err(PortError::invariant_violation(
+            "modules.static_settings_corrupt",
+            "Static module settings must be a JSON object",
+        ));
+    }
 
-        Ok(Some(StaticModuleSettingsSnapshot { enabled, settings }))
+    Ok(Some(StoredSettings {
+        allowed,
+        enabled,
+        settings,
+    }))
+}
+
+async fn read_settings_in_tx(
+    txn: &DatabaseTransaction,
+    tenant_id: Uuid,
+    module_slug: &str,
+) -> Result<Option<StoredSettings>, PortError> {
+    let backend = SupportedBackend::new(txn.get_database_backend()).map_err(|_| {
+        PortError::unavailable(
+            "modules.static_settings_unavailable",
+            "Static module settings are temporarily unavailable",
+        )
+    })?;
+    let postgres_lock_row = match backend {
+        SupportedBackend::Sqlite => false,
+        SupportedBackend::Postgres => {
+            use rustok_core::module::PostgresModuleSettingsRead;
+            match rustok_core::module::admit_postgres_module_settings_read(txn, module_slug)
+                .await
+                .map_err(|_| {
+                    PortError::unavailable(
+                        "modules.static_settings_unavailable",
+                        "Static module settings are temporarily unavailable",
+                    )
+                })? {
+                PostgresModuleSettingsRead::ReadOnly => false,
+                PostgresModuleSettingsRead::Locked => true,
+                PostgresModuleSettingsRead::Busy => {
+                    return Err(PortError::unavailable(
+                        "modules.static_settings_busy",
+                        "Static module settings are changing; retry the operation",
+                    ));
+                }
+                PostgresModuleSettingsRead::UnsupportedIsolation => {
+                    return Err(PortError::invariant_violation(
+                        "modules.static_settings_isolation",
+                        "Static settings write admission requires PostgreSQL READ COMMITTED",
+                    ));
+                }
+            }
+        }
+    };
+
+    read_settings(txn, tenant_id, module_slug, postgres_lock_row).await
+}
+
+#[async_trait]
+impl StaticModuleSettingsReader for DatabaseStaticModuleSettingsReader {
+    async fn settings(
+        &self,
+        tenant_id: Uuid,
+        module_slug: &str,
+    ) -> Result<Option<StaticModuleSettingsSnapshot>, PortError> {
+        Ok(read_settings(&self.db, tenant_id, module_slug, false)
+            .await?
+            .map(StoredSettings::snapshot))
+    }
+
+    async fn granted_settings(
+        &self,
+        tenant_id: Uuid,
+        module_slug: &str,
+    ) -> Result<StaticModuleSettingsGrant, PortError> {
+        Ok(StoredSettings::grant(
+            read_settings(&self.db, tenant_id, module_slug, false).await?,
+        ))
     }
 }
 
@@ -153,129 +260,20 @@ impl StaticModuleSettingsTransactionReader for DatabaseStaticModuleSettingsReade
         tenant_id: Uuid,
         module_slug: &str,
     ) -> Result<Option<StaticModuleSettingsSnapshot>, PortError> {
-        let backend = SupportedBackend::new(txn.get_database_backend()).map_err(|_| {
-            PortError::unavailable(
-                "modules.static_settings_unavailable",
-                "Static module settings are temporarily unavailable",
-            )
-        })?;
-        let postgres_lock_row = match backend {
-            SupportedBackend::Sqlite => false,
-            SupportedBackend::Postgres => {
-                use rustok_core::module::PostgresModuleSettingsRead;
-                match rustok_core::module::admit_postgres_module_settings_read(txn, module_slug)
-                    .await
-                    .map_err(|_| {
-                        PortError::unavailable(
-                            "modules.static_settings_unavailable",
-                            "Static module settings are temporarily unavailable",
-                        )
-                    })? {
-                    PostgresModuleSettingsRead::ReadOnly => false,
-                    PostgresModuleSettingsRead::Locked => true,
-                    PostgresModuleSettingsRead::Busy => {
-                        return Err(PortError::unavailable(
-                            "modules.static_settings_busy",
-                            "Static module settings are changing; retry the operation",
-                        ));
-                    }
-                    PostgresModuleSettingsRead::UnsupportedIsolation => {
-                        return Err(PortError::invariant_violation(
-                            "modules.static_settings_isolation",
-                            "Static settings write admission requires PostgreSQL READ COMMITTED",
-                        ));
-                    }
-                }
-            }
-        };
-        let tenant_keys = crate::backend::sqlite_uuid_keys("?1", "?3");
-        let query = match backend {
-            SupportedBackend::Sqlite => {
-                format!(
-                    "WITH identity AS (SELECT COUNT(*) AS parent_count FROM tenant_identity_keys WHERE id COLLATE NOCASE IN ({tenant_keys})) \
-                 SELECT t.module_slug AS matched_module, CASE WHEN t.allowed THEN t.enabled ELSE FALSE END AS enabled, CAST(t.settings AS TEXT) AS settings_json, \
-                 identity.parent_count, \
-                 (t.tenant_id = (SELECT id FROM tenant_identity_keys WHERE id COLLATE NOCASE IN ({tenant_keys}) LIMIT 1)) AS matches_parent, \
-                 (EXISTS(SELECT 1 FROM tenant_modules WHERE tenant_id COLLATE NOCASE = ?1) AND \
-                  EXISTS(SELECT 1 FROM tenant_modules WHERE tenant_id COLLATE NOCASE = ?3)) AS mixed_identity, \
-                 EXISTS(SELECT 1 FROM tenant_modules orphan WHERE orphan.tenant_id COLLATE NOCASE IN ({tenant_keys}) AND \
-                  NOT EXISTS(SELECT 1 FROM tenant_identity_keys parent WHERE parent.id = orphan.tenant_id)) AS orphaned_identity \
-                 FROM identity LEFT JOIN tenant_modules t \
-                 ON t.tenant_id COLLATE NOCASE IN ({tenant_keys}) AND t.module_slug = ?2 LIMIT 2"
-                )
-            }
-            SupportedBackend::Postgres => {
-                let lock = if postgres_lock_row { " FOR SHARE" } else { "" };
-                format!(
-                    "SELECT CASE WHEN allowed THEN enabled ELSE FALSE END AS enabled, settings::text AS settings_json                  FROM tenant_modules WHERE tenant_id = $1 AND module_slug = $2 LIMIT 2{lock}"
-                )
-            }
-        };
+        Ok(read_settings_in_tx(txn, tenant_id, module_slug)
+            .await?
+            .map(StoredSettings::snapshot))
+    }
 
-        let mut values = vec![backend.uuid_value(tenant_id), module_slug.into()];
-        if matches!(backend, SupportedBackend::Sqlite) {
-            values.push(tenant_id.into());
-        }
-        let mut rows = txn
-            .query_all_raw(Statement::from_sql_and_values(
-                backend.db_backend(),
-                query,
-                values,
-            ))
-            .await
-            .map_err(|_| {
-                PortError::unavailable(
-                    "modules.static_settings_unavailable",
-                    "Static module settings are temporarily unavailable",
-                )
-            })?;
-
-        if rows.len() > 1 {
-            return Err(PortError::invariant_violation(
-                "modules.static_settings_ambiguous",
-                "Static module settings have conflicting tenant identities",
-            ));
-        }
-        let Some(row) = rows.pop() else {
-            return Ok(None);
-        };
-        if matches!(backend, SupportedBackend::Sqlite)
-            && !crate::backend::sqlite_tenant_module_identity(&row).map_err(|_| {
-                PortError::invariant_violation(
-                    "modules.static_settings_ambiguous",
-                    "Static module settings have conflicting tenant identities",
-                )
-            })?
-        {
-            return Ok(None);
-        }
-
-        let enabled: Option<bool> = row.try_get("", "enabled").map_err(|_| {
-            PortError::invariant_violation(
-                "modules.static_settings_corrupt",
-                "Static module lifecycle state is invalid",
-            )
-        })?;
-        let encoded: String = row.try_get("", "settings_json").map_err(|_| {
-            PortError::invariant_violation(
-                "modules.static_settings_corrupt",
-                "Static module settings state is invalid",
-            )
-        })?;
-        let settings: serde_json::Value = serde_json::from_str(&encoded).map_err(|_| {
-            PortError::invariant_violation(
-                "modules.static_settings_corrupt",
-                "Static module settings JSON is invalid",
-            )
-        })?;
-        if !settings.is_object() {
-            return Err(PortError::invariant_violation(
-                "modules.static_settings_corrupt",
-                "Static module settings must be a JSON object",
-            ));
-        }
-
-        Ok(Some(StaticModuleSettingsSnapshot { enabled, settings }))
+    async fn granted_settings_in_tx(
+        &self,
+        txn: &DatabaseTransaction,
+        tenant_id: Uuid,
+        module_slug: &str,
+    ) -> Result<StaticModuleSettingsGrant, PortError> {
+        Ok(StoredSettings::grant(
+            read_settings_in_tx(txn, tenant_id, module_slug).await?,
+        ))
     }
 }
 
@@ -349,6 +347,12 @@ mod tests {
             .unwrap_err();
         assert_eq!(error.code, "modules.static_settings_busy");
         assert!(error.retryable);
+        let grant_error = reader
+            .granted_settings_in_tx(&write, tenant, &slug)
+            .await
+            .unwrap_err();
+        assert_eq!(grant_error.code, "modules.static_settings_busy");
+        assert!(grant_error.retryable);
         write.rollback().await.unwrap();
 
         db.execute_raw(Statement::from_sql_and_values(
@@ -446,6 +450,62 @@ mod tests {
             );
         }
         assert_eq!(calls.load(Ordering::Relaxed), 5);
+    }
+
+    #[tokio::test]
+    async fn exact_grant_distinguishes_disabled_intent_denial_and_missing_override() {
+        use sea_orm::TransactionTrait;
+        let db = db().await;
+        let granted = Uuid::new_v4();
+        let denied = Uuid::new_v4();
+        let absent = Uuid::new_v4();
+        db.execute_unprepared(&format!(r#"INSERT INTO tenant_modules (tenant_id, module_slug, allowed, enabled, settings) VALUES
+            ('{granted}', 'pages', 1, 0, '{{"builder":{{"enabled":true}}}}'),
+            ('{denied}', 'pages', 0, 1, '{{"builder":{{"enabled":true}}}}')"#)).await.unwrap();
+        db.execute_unprepared(&format!("INSERT INTO tenants (id) VALUES ('{absent}')"))
+            .await
+            .unwrap();
+        let reader = DatabaseStaticModuleSettingsReader::new(db.clone());
+        let expected = serde_json::json!({"builder":{"enabled":true}});
+        for tenant in [granted, denied] {
+            assert_eq!(
+                reader
+                    .settings(tenant, "pages")
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .enabled,
+                Some(false)
+            );
+        }
+        let txn = db.begin().await.unwrap();
+        for (tenant, expected) in [
+            (granted, StaticModuleSettingsGrant::Granted(expected)),
+            (denied, StaticModuleSettingsGrant::Denied),
+            (absent, StaticModuleSettingsGrant::Absent),
+        ] {
+            // The transaction participant reads its caller's exact connection.
+            assert_eq!(
+                reader
+                    .granted_settings_in_tx(&txn, tenant, "pages")
+                    .await
+                    .unwrap(),
+                expected
+            );
+        }
+        txn.rollback().await.unwrap();
+        assert!(matches!(
+            reader.granted_settings(granted, "pages").await.unwrap(),
+            StaticModuleSettingsGrant::Granted(_)
+        ));
+        assert_eq!(
+            reader.granted_settings(denied, "pages").await.unwrap(),
+            StaticModuleSettingsGrant::Denied
+        );
+        assert_eq!(
+            reader.granted_settings(absent, "pages").await.unwrap(),
+            StaticModuleSettingsGrant::Absent
+        );
     }
 
     #[tokio::test]

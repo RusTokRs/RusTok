@@ -226,6 +226,8 @@ export type AppMessageKey =
   | 'app.nav.security'
   | 'app-nav-shippingProfiles'
   | 'app.nav.shippingProfiles'
+  | 'app-nav-tenants'
+  | 'app.nav.tenants'
   | 'app-nav-topicComposer'
   | 'app.nav.topicComposer'
   | 'app-nav-translation-title'
@@ -792,6 +794,26 @@ export type AppMessageKey =
   | 'blog.table.unpublish'
   | 'blog-table-unpublished'
   | 'blog.table.unpublished'
+  | 'cache-deployment-backend'
+  | 'cache.deployment.backend'
+  | 'cache-deployment-configuration'
+  | 'cache.deployment.configuration'
+  | 'cache-deployment-default'
+  | 'cache.deployment.default'
+  | 'cache-deployment-environment'
+  | 'cache.deployment.environment'
+  | 'cache-deployment-memory'
+  | 'cache.deployment.memory'
+  | 'cache-deployment-redis'
+  | 'cache.deployment.redis'
+  | 'cache-deployment-restart'
+  | 'cache.deployment.restart'
+  | 'cache-deployment-source'
+  | 'cache.deployment.source'
+  | 'cache-deployment-title'
+  | 'cache.deployment.title'
+  | 'cache-deployment-unavailable'
+  | 'cache.deployment.unavailable'
   | 'cache-eyebrow'
   | 'cache.eyebrow'
   | 'cache-health-backend'
@@ -812,48 +834,14 @@ export type AppMessageKey =
   | 'cache.health.status'
   | 'cache-health-title'
   | 'cache.health.title'
+  | 'cache-health-unavailable'
+  | 'cache.health.unavailable'
   | 'cache-health-unhealthyBadge'
   | 'cache.health.unhealthyBadge'
+  | 'cache-loading'
+  | 'cache.loading'
   | 'cache-no'
   | 'cache.no'
-  | 'cache-settings-description'
-  | 'cache.settings.description'
-  | 'cache-settings-errorToast'
-  | 'cache.settings.errorToast'
-  | 'cache-settings-mode'
-  | 'cache.settings.mode'
-  | 'cache-settings-mode-hybrid'
-  | 'cache.settings.mode.hybrid'
-  | 'cache-settings-mode-inmemory'
-  | 'cache.settings.mode.inmemory'
-  | 'cache-settings-mode-redis'
-  | 'cache.settings.mode.redis'
-  | 'cache-settings-redis-db'
-  | 'cache.settings.redis.db'
-  | 'cache-settings-redis-description'
-  | 'cache.settings.redis.description'
-  | 'cache-settings-redis-host'
-  | 'cache.settings.redis.host'
-  | 'cache-settings-redis-password'
-  | 'cache.settings.redis.password'
-  | 'cache-settings-redis-password-placeholder'
-  | 'cache.settings.redis.password.placeholder'
-  | 'cache-settings-redis-port'
-  | 'cache.settings.redis.port'
-  | 'cache-settings-redis-title'
-  | 'cache.settings.redis.title'
-  | 'cache-settings-redis-url'
-  | 'cache.settings.redis.url'
-  | 'cache-settings-redis-url-placeholder'
-  | 'cache.settings.redis.url.placeholder'
-  | 'cache-settings-save'
-  | 'cache.settings.save'
-  | 'cache-settings-savedToast'
-  | 'cache.settings.savedToast'
-  | 'cache-settings-saving'
-  | 'cache.settings.saving'
-  | 'cache-settings-title'
-  | 'cache.settings.title'
   | 'cache-subtitle'
   | 'cache.subtitle'
   | 'cache-title'
@@ -3222,6 +3210,64 @@ export type AppMessageKey =
   | 'signing.unavailable'
   | 'signing-unknown'
   | 'signing.unknown'
+  | 'tenantRoot-active'
+  | 'tenantRoot.active'
+  | 'tenantRoot-adminEmail'
+  | 'tenantRoot.adminEmail'
+  | 'tenantRoot-adminName'
+  | 'tenantRoot.adminName'
+  | 'tenantRoot-adminPassword'
+  | 'tenantRoot.adminPassword'
+  | 'tenantRoot-allow'
+  | 'tenantRoot.allow'
+  | 'tenantRoot-allowed'
+  | 'tenantRoot.allowed'
+  | 'tenantRoot-create'
+  | 'tenantRoot.create'
+  | 'tenantRoot-defaultOff'
+  | 'tenantRoot.defaultOff'
+  | 'tenantRoot-defaultOn'
+  | 'tenantRoot.defaultOn'
+  | 'tenantRoot-denied'
+  | 'tenantRoot.denied'
+  | 'tenantRoot-deployment'
+  | 'tenantRoot.deployment'
+  | 'tenantRoot-domain'
+  | 'tenantRoot.domain'
+  | 'tenantRoot-effectiveOff'
+  | 'tenantRoot.effectiveOff'
+  | 'tenantRoot-effectiveOn'
+  | 'tenantRoot.effectiveOn'
+  | 'tenantRoot-loading'
+  | 'tenantRoot.loading'
+  | 'tenantRoot-modules'
+  | 'tenantRoot.modules'
+  | 'tenantRoot-name'
+  | 'tenantRoot.name'
+  | 'tenantRoot-next'
+  | 'tenantRoot.next'
+  | 'tenantRoot-pause'
+  | 'tenantRoot.pause'
+  | 'tenantRoot-paused'
+  | 'tenantRoot.paused'
+  | 'tenantRoot-previous'
+  | 'tenantRoot.previous'
+  | 'tenantRoot-requestedOff'
+  | 'tenantRoot.requestedOff'
+  | 'tenantRoot-requestedOn'
+  | 'tenantRoot.requestedOn'
+  | 'tenantRoot-resume'
+  | 'tenantRoot.resume'
+  | 'tenantRoot-retry'
+  | 'tenantRoot.retry'
+  | 'tenantRoot-revoke'
+  | 'tenantRoot.revoke'
+  | 'tenantRoot-slug'
+  | 'tenantRoot.slug'
+  | 'tenantRoot-title'
+  | 'tenantRoot.title'
+  | 'tenantRoot-unavailable'
+  | 'tenantRoot.unavailable'
   | 'translation-action-activateGlossary'
   | 'translation.action.activateGlossary'
   | 'translation-action-addItem'
@@ -4330,6 +4376,8 @@ export interface AppMessageArgs {
   'app.nav.security'?: Record<string, never>;
   'app-nav-shippingProfiles'?: Record<string, never>;
   'app.nav.shippingProfiles'?: Record<string, never>;
+  'app-nav-tenants'?: Record<string, never>;
+  'app.nav.tenants'?: Record<string, never>;
   'app-nav-topicComposer'?: Record<string, never>;
   'app.nav.topicComposer'?: Record<string, never>;
   'app-nav-translation-title'?: Record<string, never>;
@@ -4896,6 +4944,26 @@ export interface AppMessageArgs {
   'blog.table.unpublish'?: Record<string, never>;
   'blog-table-unpublished'?: Record<string, never>;
   'blog.table.unpublished'?: Record<string, never>;
+  'cache-deployment-backend'?: Record<string, never>;
+  'cache.deployment.backend'?: Record<string, never>;
+  'cache-deployment-configuration'?: Record<string, never>;
+  'cache.deployment.configuration'?: Record<string, never>;
+  'cache-deployment-default'?: Record<string, never>;
+  'cache.deployment.default'?: Record<string, never>;
+  'cache-deployment-environment'?: Record<string, never>;
+  'cache.deployment.environment'?: Record<string, never>;
+  'cache-deployment-memory'?: Record<string, never>;
+  'cache.deployment.memory'?: Record<string, never>;
+  'cache-deployment-redis'?: Record<string, never>;
+  'cache.deployment.redis'?: Record<string, never>;
+  'cache-deployment-restart'?: Record<string, never>;
+  'cache.deployment.restart'?: Record<string, never>;
+  'cache-deployment-source'?: Record<string, never>;
+  'cache.deployment.source'?: Record<string, never>;
+  'cache-deployment-title'?: Record<string, never>;
+  'cache.deployment.title'?: Record<string, never>;
+  'cache-deployment-unavailable'?: Record<string, never>;
+  'cache.deployment.unavailable'?: Record<string, never>;
   'cache-eyebrow'?: Record<string, never>;
   'cache.eyebrow'?: Record<string, never>;
   'cache-health-backend'?: Record<string, never>;
@@ -4916,48 +4984,14 @@ export interface AppMessageArgs {
   'cache.health.status'?: Record<string, never>;
   'cache-health-title'?: Record<string, never>;
   'cache.health.title'?: Record<string, never>;
+  'cache-health-unavailable'?: Record<string, never>;
+  'cache.health.unavailable'?: Record<string, never>;
   'cache-health-unhealthyBadge'?: Record<string, never>;
   'cache.health.unhealthyBadge'?: Record<string, never>;
+  'cache-loading'?: Record<string, never>;
+  'cache.loading'?: Record<string, never>;
   'cache-no'?: Record<string, never>;
   'cache.no'?: Record<string, never>;
-  'cache-settings-description'?: Record<string, never>;
-  'cache.settings.description'?: Record<string, never>;
-  'cache-settings-errorToast'?: Record<string, never>;
-  'cache.settings.errorToast'?: Record<string, never>;
-  'cache-settings-mode'?: Record<string, never>;
-  'cache.settings.mode'?: Record<string, never>;
-  'cache-settings-mode-hybrid'?: Record<string, never>;
-  'cache.settings.mode.hybrid'?: Record<string, never>;
-  'cache-settings-mode-inmemory'?: Record<string, never>;
-  'cache.settings.mode.inmemory'?: Record<string, never>;
-  'cache-settings-mode-redis'?: Record<string, never>;
-  'cache.settings.mode.redis'?: Record<string, never>;
-  'cache-settings-redis-db'?: Record<string, never>;
-  'cache.settings.redis.db'?: Record<string, never>;
-  'cache-settings-redis-description'?: Record<string, never>;
-  'cache.settings.redis.description'?: Record<string, never>;
-  'cache-settings-redis-host'?: Record<string, never>;
-  'cache.settings.redis.host'?: Record<string, never>;
-  'cache-settings-redis-password'?: Record<string, never>;
-  'cache.settings.redis.password'?: Record<string, never>;
-  'cache-settings-redis-password-placeholder'?: Record<string, never>;
-  'cache.settings.redis.password.placeholder'?: Record<string, never>;
-  'cache-settings-redis-port'?: Record<string, never>;
-  'cache.settings.redis.port'?: Record<string, never>;
-  'cache-settings-redis-title'?: Record<string, never>;
-  'cache.settings.redis.title'?: Record<string, never>;
-  'cache-settings-redis-url'?: Record<string, never>;
-  'cache.settings.redis.url'?: Record<string, never>;
-  'cache-settings-redis-url-placeholder'?: Record<string, never>;
-  'cache.settings.redis.url.placeholder'?: Record<string, never>;
-  'cache-settings-save'?: Record<string, never>;
-  'cache.settings.save'?: Record<string, never>;
-  'cache-settings-savedToast'?: Record<string, never>;
-  'cache.settings.savedToast'?: Record<string, never>;
-  'cache-settings-saving'?: Record<string, never>;
-  'cache.settings.saving'?: Record<string, never>;
-  'cache-settings-title'?: Record<string, never>;
-  'cache.settings.title'?: Record<string, never>;
   'cache-subtitle'?: Record<string, never>;
   'cache.subtitle'?: Record<string, never>;
   'cache-title'?: Record<string, never>;
@@ -7326,6 +7360,64 @@ export interface AppMessageArgs {
   'signing.unavailable'?: Record<string, never>;
   'signing-unknown'?: Record<string, never>;
   'signing.unknown'?: Record<string, never>;
+  'tenantRoot-active'?: Record<string, never>;
+  'tenantRoot.active'?: Record<string, never>;
+  'tenantRoot-adminEmail'?: Record<string, never>;
+  'tenantRoot.adminEmail'?: Record<string, never>;
+  'tenantRoot-adminName'?: Record<string, never>;
+  'tenantRoot.adminName'?: Record<string, never>;
+  'tenantRoot-adminPassword'?: Record<string, never>;
+  'tenantRoot.adminPassword'?: Record<string, never>;
+  'tenantRoot-allow'?: Record<string, never>;
+  'tenantRoot.allow'?: Record<string, never>;
+  'tenantRoot-allowed'?: Record<string, never>;
+  'tenantRoot.allowed'?: Record<string, never>;
+  'tenantRoot-create'?: Record<string, never>;
+  'tenantRoot.create'?: Record<string, never>;
+  'tenantRoot-defaultOff'?: Record<string, never>;
+  'tenantRoot.defaultOff'?: Record<string, never>;
+  'tenantRoot-defaultOn'?: Record<string, never>;
+  'tenantRoot.defaultOn'?: Record<string, never>;
+  'tenantRoot-denied'?: Record<string, never>;
+  'tenantRoot.denied'?: Record<string, never>;
+  'tenantRoot-deployment'?: Record<string, never>;
+  'tenantRoot.deployment'?: Record<string, never>;
+  'tenantRoot-domain'?: Record<string, never>;
+  'tenantRoot.domain'?: Record<string, never>;
+  'tenantRoot-effectiveOff'?: Record<string, never>;
+  'tenantRoot.effectiveOff'?: Record<string, never>;
+  'tenantRoot-effectiveOn'?: Record<string, never>;
+  'tenantRoot.effectiveOn'?: Record<string, never>;
+  'tenantRoot-loading'?: Record<string, never>;
+  'tenantRoot.loading'?: Record<string, never>;
+  'tenantRoot-modules'?: Record<string, never>;
+  'tenantRoot.modules'?: Record<string, never>;
+  'tenantRoot-name'?: Record<string, never>;
+  'tenantRoot.name'?: Record<string, never>;
+  'tenantRoot-next'?: Record<string, never>;
+  'tenantRoot.next'?: Record<string, never>;
+  'tenantRoot-pause'?: Record<string, never>;
+  'tenantRoot.pause'?: Record<string, never>;
+  'tenantRoot-paused'?: Record<string, never>;
+  'tenantRoot.paused'?: Record<string, never>;
+  'tenantRoot-previous'?: Record<string, never>;
+  'tenantRoot.previous'?: Record<string, never>;
+  'tenantRoot-requestedOff'?: Record<string, never>;
+  'tenantRoot.requestedOff'?: Record<string, never>;
+  'tenantRoot-requestedOn'?: Record<string, never>;
+  'tenantRoot.requestedOn'?: Record<string, never>;
+  'tenantRoot-resume'?: Record<string, never>;
+  'tenantRoot.resume'?: Record<string, never>;
+  'tenantRoot-retry'?: Record<string, never>;
+  'tenantRoot.retry'?: Record<string, never>;
+  'tenantRoot-revoke'?: Record<string, never>;
+  'tenantRoot.revoke'?: Record<string, never>;
+  'tenantRoot-slug'?: Record<string, never>;
+  'tenantRoot.slug'?: Record<string, never>;
+  'tenantRoot-title'?: Record<string, never>;
+  'tenantRoot.title'?: Record<string, never>;
+  'tenantRoot-unavailable'?: Record<string, never>;
+  'tenantRoot.unavailable'?: Record<string, never>;
   'translation-action-activateGlossary'?: Record<string, never>;
   'translation.action.activateGlossary'?: Record<string, never>;
   'translation-action-addItem'?: Record<string, never>;
@@ -8435,6 +8527,8 @@ export interface AppMessages {
   'app.nav.security': Record<string, never>;
   'app-nav-shippingProfiles': Record<string, never>;
   'app.nav.shippingProfiles': Record<string, never>;
+  'app-nav-tenants': Record<string, never>;
+  'app.nav.tenants': Record<string, never>;
   'app-nav-topicComposer': Record<string, never>;
   'app.nav.topicComposer': Record<string, never>;
   'app-nav-translation-title': Record<string, never>;
@@ -9001,6 +9095,26 @@ export interface AppMessages {
   'blog.table.unpublish': Record<string, never>;
   'blog-table-unpublished': Record<string, never>;
   'blog.table.unpublished': Record<string, never>;
+  'cache-deployment-backend': Record<string, never>;
+  'cache.deployment.backend': Record<string, never>;
+  'cache-deployment-configuration': Record<string, never>;
+  'cache.deployment.configuration': Record<string, never>;
+  'cache-deployment-default': Record<string, never>;
+  'cache.deployment.default': Record<string, never>;
+  'cache-deployment-environment': Record<string, never>;
+  'cache.deployment.environment': Record<string, never>;
+  'cache-deployment-memory': Record<string, never>;
+  'cache.deployment.memory': Record<string, never>;
+  'cache-deployment-redis': Record<string, never>;
+  'cache.deployment.redis': Record<string, never>;
+  'cache-deployment-restart': Record<string, never>;
+  'cache.deployment.restart': Record<string, never>;
+  'cache-deployment-source': Record<string, never>;
+  'cache.deployment.source': Record<string, never>;
+  'cache-deployment-title': Record<string, never>;
+  'cache.deployment.title': Record<string, never>;
+  'cache-deployment-unavailable': Record<string, never>;
+  'cache.deployment.unavailable': Record<string, never>;
   'cache-eyebrow': Record<string, never>;
   'cache.eyebrow': Record<string, never>;
   'cache-health-backend': Record<string, never>;
@@ -9021,48 +9135,14 @@ export interface AppMessages {
   'cache.health.status': Record<string, never>;
   'cache-health-title': Record<string, never>;
   'cache.health.title': Record<string, never>;
+  'cache-health-unavailable': Record<string, never>;
+  'cache.health.unavailable': Record<string, never>;
   'cache-health-unhealthyBadge': Record<string, never>;
   'cache.health.unhealthyBadge': Record<string, never>;
+  'cache-loading': Record<string, never>;
+  'cache.loading': Record<string, never>;
   'cache-no': Record<string, never>;
   'cache.no': Record<string, never>;
-  'cache-settings-description': Record<string, never>;
-  'cache.settings.description': Record<string, never>;
-  'cache-settings-errorToast': Record<string, never>;
-  'cache.settings.errorToast': Record<string, never>;
-  'cache-settings-mode': Record<string, never>;
-  'cache.settings.mode': Record<string, never>;
-  'cache-settings-mode-hybrid': Record<string, never>;
-  'cache.settings.mode.hybrid': Record<string, never>;
-  'cache-settings-mode-inmemory': Record<string, never>;
-  'cache.settings.mode.inmemory': Record<string, never>;
-  'cache-settings-mode-redis': Record<string, never>;
-  'cache.settings.mode.redis': Record<string, never>;
-  'cache-settings-redis-db': Record<string, never>;
-  'cache.settings.redis.db': Record<string, never>;
-  'cache-settings-redis-description': Record<string, never>;
-  'cache.settings.redis.description': Record<string, never>;
-  'cache-settings-redis-host': Record<string, never>;
-  'cache.settings.redis.host': Record<string, never>;
-  'cache-settings-redis-password': Record<string, never>;
-  'cache.settings.redis.password': Record<string, never>;
-  'cache-settings-redis-password-placeholder': Record<string, never>;
-  'cache.settings.redis.password.placeholder': Record<string, never>;
-  'cache-settings-redis-port': Record<string, never>;
-  'cache.settings.redis.port': Record<string, never>;
-  'cache-settings-redis-title': Record<string, never>;
-  'cache.settings.redis.title': Record<string, never>;
-  'cache-settings-redis-url': Record<string, never>;
-  'cache.settings.redis.url': Record<string, never>;
-  'cache-settings-redis-url-placeholder': Record<string, never>;
-  'cache.settings.redis.url.placeholder': Record<string, never>;
-  'cache-settings-save': Record<string, never>;
-  'cache.settings.save': Record<string, never>;
-  'cache-settings-savedToast': Record<string, never>;
-  'cache.settings.savedToast': Record<string, never>;
-  'cache-settings-saving': Record<string, never>;
-  'cache.settings.saving': Record<string, never>;
-  'cache-settings-title': Record<string, never>;
-  'cache.settings.title': Record<string, never>;
   'cache-subtitle': Record<string, never>;
   'cache.subtitle': Record<string, never>;
   'cache-title': Record<string, never>;
@@ -11431,6 +11511,64 @@ export interface AppMessages {
   'signing.unavailable': Record<string, never>;
   'signing-unknown': Record<string, never>;
   'signing.unknown': Record<string, never>;
+  'tenantRoot-active': Record<string, never>;
+  'tenantRoot.active': Record<string, never>;
+  'tenantRoot-adminEmail': Record<string, never>;
+  'tenantRoot.adminEmail': Record<string, never>;
+  'tenantRoot-adminName': Record<string, never>;
+  'tenantRoot.adminName': Record<string, never>;
+  'tenantRoot-adminPassword': Record<string, never>;
+  'tenantRoot.adminPassword': Record<string, never>;
+  'tenantRoot-allow': Record<string, never>;
+  'tenantRoot.allow': Record<string, never>;
+  'tenantRoot-allowed': Record<string, never>;
+  'tenantRoot.allowed': Record<string, never>;
+  'tenantRoot-create': Record<string, never>;
+  'tenantRoot.create': Record<string, never>;
+  'tenantRoot-defaultOff': Record<string, never>;
+  'tenantRoot.defaultOff': Record<string, never>;
+  'tenantRoot-defaultOn': Record<string, never>;
+  'tenantRoot.defaultOn': Record<string, never>;
+  'tenantRoot-denied': Record<string, never>;
+  'tenantRoot.denied': Record<string, never>;
+  'tenantRoot-deployment': Record<string, never>;
+  'tenantRoot.deployment': Record<string, never>;
+  'tenantRoot-domain': Record<string, never>;
+  'tenantRoot.domain': Record<string, never>;
+  'tenantRoot-effectiveOff': Record<string, never>;
+  'tenantRoot.effectiveOff': Record<string, never>;
+  'tenantRoot-effectiveOn': Record<string, never>;
+  'tenantRoot.effectiveOn': Record<string, never>;
+  'tenantRoot-loading': Record<string, never>;
+  'tenantRoot.loading': Record<string, never>;
+  'tenantRoot-modules': Record<string, never>;
+  'tenantRoot.modules': Record<string, never>;
+  'tenantRoot-name': Record<string, never>;
+  'tenantRoot.name': Record<string, never>;
+  'tenantRoot-next': Record<string, never>;
+  'tenantRoot.next': Record<string, never>;
+  'tenantRoot-pause': Record<string, never>;
+  'tenantRoot.pause': Record<string, never>;
+  'tenantRoot-paused': Record<string, never>;
+  'tenantRoot.paused': Record<string, never>;
+  'tenantRoot-previous': Record<string, never>;
+  'tenantRoot.previous': Record<string, never>;
+  'tenantRoot-requestedOff': Record<string, never>;
+  'tenantRoot.requestedOff': Record<string, never>;
+  'tenantRoot-requestedOn': Record<string, never>;
+  'tenantRoot.requestedOn': Record<string, never>;
+  'tenantRoot-resume': Record<string, never>;
+  'tenantRoot.resume': Record<string, never>;
+  'tenantRoot-retry': Record<string, never>;
+  'tenantRoot.retry': Record<string, never>;
+  'tenantRoot-revoke': Record<string, never>;
+  'tenantRoot.revoke': Record<string, never>;
+  'tenantRoot-slug': Record<string, never>;
+  'tenantRoot.slug': Record<string, never>;
+  'tenantRoot-title': Record<string, never>;
+  'tenantRoot.title': Record<string, never>;
+  'tenantRoot-unavailable': Record<string, never>;
+  'tenantRoot.unavailable': Record<string, never>;
   'translation-action-activateGlossary': Record<string, never>;
   'translation.action.activateGlossary': Record<string, never>;
   'translation-action-addItem': Record<string, never>;

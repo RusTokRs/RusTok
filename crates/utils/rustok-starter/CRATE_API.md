@@ -33,6 +33,10 @@
 
 ---
 
+With `mod-pages`, the standalone importer binds the embedded Modules settings
+reader to PageService. Builder imports participate in the same grant check
+and transaction as interactive saves.
+
 ## 3. Error Contracts & Edge Case Guarantees
 
 - `StarterError`:

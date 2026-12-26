@@ -11,6 +11,9 @@ use sea_orm_migration::MigratorTrait;
 
 mod db_baseline;
 mod rebuild;
+mod workspace;
+
+pub use workspace::bind_command_workspace;
 
 #[derive(Clone)]
 pub struct PlatformCommandProvider {

@@ -38,7 +38,6 @@ rustok-core = { workspace = true }
 rustok-events.workspace = true
 rustok-outbox-storage.workspace = true
 rustok-auth-ports = { workspace = true }
-rustok-tenant-ports.workspace = true
 rustok-translation-targets.workspace = true
 async-trait.workspace = true
 chrono.workspace = true

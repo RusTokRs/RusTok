@@ -201,14 +201,9 @@ async fn pages_inline_edit_commit(
             )
             .map_err(ServerFnError::new)?;
 
-        context
-            .service
-            .ensure_builder_inline_edit_enabled_for_tenant(context.tenant_id)
-            .await
-            .map_err(pages_server_error)?;
         let saved = context
             .service
-            .save_document(
+            .save_inline_document(
                 context.tenant_id,
                 context.security.clone(),
                 claims.pages_page_id,
@@ -432,11 +427,8 @@ impl InlineEditServerContext {
             &auth.grant_type,
             &auth.permissions,
         );
-        let service = rustok_pages::PageService::new(runtime.db_clone(), event_bus);
-        service
-            .ensure_builder_inline_edit_enabled_for_tenant(tenant.id)
-            .await
-            .map_err(pages_server_error)?;
+        let service = rustok_pages::PageService::new(runtime.db_clone(), event_bus)
+            .with_module_settings_host(Some(&runtime));
         Ok(Self {
             tenant_id: tenant.id,
             auth,

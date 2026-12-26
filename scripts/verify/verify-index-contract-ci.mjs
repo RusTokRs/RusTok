@@ -213,7 +213,6 @@ for (const pathMarker of [
   '"apps/server/src/graphql/system.rs"',
   '"apps/server/src/host_authority.rs"',
   '"apps/server/src/services/app_lifecycle.rs"',
-  '"apps/server/src/services/cache_settings_admin.rs"',
   '"apps/server/src/services/event_bus.rs"',
   '"apps/server/src/services/event_transport_factory.rs"',
   '"apps/server/src/services/index_reconciliation_operator.rs"',

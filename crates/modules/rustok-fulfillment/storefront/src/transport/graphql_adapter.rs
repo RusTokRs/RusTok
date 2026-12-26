@@ -67,7 +67,7 @@ pub(super) async fn change_delivery_country(
         &graphql_url(),
         GraphqlRequest::new(query, Some(variables)),
         None,
-        tenant.or_else(configured_tenant_slug),
+        tenant.or_else(rustok_graphql::configured_tenant_slug),
         None,
     )
     .await
@@ -119,7 +119,7 @@ pub(super) async fn select_shipping_option(
             }),
         ),
         None,
-        configured_tenant_slug(),
+        rustok_graphql::configured_tenant_slug(),
         None,
     )
     .await
@@ -156,21 +156,6 @@ fn parse_optional_uuid(
         .filter(|value| !value.trim().is_empty())
         .map(|value| parse_required_uuid(&value, field_name))
         .transpose()
-}
-
-fn configured_tenant_slug() -> Option<String> {
-    [
-        "RUSTOK_TENANT_SLUG",
-        "NEXT_PUBLIC_TENANT_SLUG",
-        "NEXT_PUBLIC_DEFAULT_TENANT_SLUG",
-    ]
-    .into_iter()
-    .find_map(|key| {
-        std::env::var(key).ok().and_then(|value| {
-            let value = value.trim().to_string();
-            (!value.is_empty()).then_some(value)
-        })
-    })
 }
 
 #[cfg(test)]

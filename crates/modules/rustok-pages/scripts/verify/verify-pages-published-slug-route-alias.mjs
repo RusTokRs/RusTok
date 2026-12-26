@@ -249,7 +249,7 @@ ordered(canonical, [
   "begin_page_read_snapshot(&self.db)",
   "Self::canonical_descriptor_in_snapshot(&txn",
   "page::Entity::find_by_id(page_id)",
-  "storage_to_status(&page.status)? != ContentStatus::Published",
+  "storage_to_status(&page.status)? != PageStatus::Published",
   "page_translation::Entity::find()",
   "PageRouteDescriptor {",
   "page_route_path(locale, &slug)",
@@ -313,7 +313,7 @@ const aliasWriter = between(
   "published rename writer",
 );
 ordered(aliasWriter, [
-  "storage_to_status(page_status)? != ContentStatus::Published",
+  "storage_to_status(page_status)? != PageStatus::Published",
   "return Ok(())",
   "existing_by_locale",
   "if pending.is_empty()",

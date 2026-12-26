@@ -12,9 +12,9 @@ pub use artifact_repair_transport::{
 pub use page::{
     CreatePageInput, ListPagesFilter, PageBodyInput, PageBodyResponse, PageBodyRevisionInput,
     PageBodyRevisionResponse, PageBodyRevisionSource, PageBodyState, PageListItem,
-    PagePublishJobState, PagePublishScheduleResponse, PageResponse, PageTranslationInput,
-    PageTranslationResponse, PatchPageMetadataInput, PublishPageInput, PublishPageResult,
-    RebuildPageArtifactInput, RebuildPageArtifactResult, RestorePageBodyRevisionInput,
-    ReviewedPagePublishRuntimeInput, RollbackPageInput, RollbackPageResult, SavePageDocumentInput,
-    SchedulePagePublishInput,
+    PagePublishJobState, PagePublishScheduleResponse, PageResponse, PageStatus,
+    PageTranslationInput, PageTranslationResponse, PatchPageMetadataInput, PublishPageInput,
+    PublishPageResult, RebuildPageArtifactInput, RebuildPageArtifactResult,
+    RestorePageBodyRevisionInput, ReviewedPagePublishRuntimeInput, RollbackPageInput,
+    RollbackPageResult, SavePageDocumentInput, SchedulePagePublishInput,
 };

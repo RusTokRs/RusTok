@@ -16,7 +16,7 @@
 - **Module Kind**: `ModuleKind::Optional`
 - **Dependencies**: `[]` (Layer 1/2 capabilities below are consumed via ports, not `modules.toml` deps)
 - **Layer 1 — Core Platform Capabilities**:
-  - `rustok-tenant-ports::TenantLocalePolicyPort` — required; Translation never reads `tenant_locales` directly, validates source/target `TenantLocale` and `required_target_locales` against current Tenant locale-policy revision (AGENTS §5).
+  - `rustok_api::LocalePolicyPort` — required; Translation never reads `tenant_locales` directly, validates source/target `TenantLocale` and `required_target_locales` against current Tenant locale-policy revision (AGENTS §5).
   - `rustok_core::events::TransactionalEventBus` — records `TranslationWorkflowEvent` atomically with workflow transitions.
   - `rustok-events` — canonical envelope and sealed `TranslationWorkflowEvent` family.
   - `rustok-storage` (ObjectStorage, `StorageRuntime`) — optional/bounded; used only for `TranslationInterchangeArtifact` private object lifecycle (exact owner-derived tenant-scoped keys, SHA256 integrity including post-PUT readback, expiry cleanup); absence fails that lifecycle closed without in-memory fallback.
@@ -32,7 +32,7 @@
 - **Database Migrations**: Sea-ORM migrations defined in `src/migrations/mod.rs` (workflow jobs, items, proposals, memory segments, glossaries, and interchange artifacts).
 
 ## Domain Collaborations
-- **rustok-tenant-ports (peer public contract)** — tenant-scoped localization policies and `required_target_locales`; interacts via the host-selected `TenantLocalePolicyPort`, not direct table reads. GraphQL and native admin require the selected binding; neither constructs a Tenant runtime fallback.
+- **rustok-api** — GraphQL and native admin require the selected language reader. Translation owns required target locales and retains the source revision for freshness checks.
 - **rustok-translation-targets (neutral SPI, peer boundary)** — owner modules (`media`, `taxonomy`, `navigation`, `pages`, `modules/static_settings`) register `TranslationTargetProvider`; Translation dispatches exact patch application/receipt and reads aggregate progress via this seam only.
 - **rustok-ai-translation (optional peer)** — AI adapter implementing `MachineTranslationPort`; Translation validates `tenant_private` classification & digests before/after dispatch.
 - **Events** — publishes sealed job and proposal lifecycle facts atomically with state transitions.

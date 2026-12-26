@@ -11,8 +11,8 @@ use sea_orm::{
 use tracing::instrument;
 use uuid::Uuid;
 
+use crate::PageStatus;
 use rustok_api::{Action, PLATFORM_FALLBACK_LOCALE, Resource};
-use rustok_content::entities::node::ContentStatus;
 use rustok_core::{PermissionScope, SecurityContext};
 use rustok_events::DomainEvent;
 
@@ -41,10 +41,10 @@ pub(crate) struct PageLayoutAssignmentOptions {
 fn require_metadata_edit(
     security: &SecurityContext,
     page: &page::Model,
-) -> PagesResult<ContentStatus> {
+) -> PagesResult<PageStatus> {
     enforce_owned_scope(security, Resource::Pages, Action::Update, page.author_id)?;
     let status = storage_to_status(&page.status)?;
-    if status == ContentStatus::Published {
+    if status == PageStatus::Published {
         enforce_scope(security, Resource::Pages, Action::Publish)?;
     }
     Ok(status)
@@ -310,8 +310,8 @@ impl PageService {
         let now = Utc::now();
         let next_version = next_page_version(page_id, locked.version)?;
         let lifecycle = match locked_status {
-            ContentStatus::Archived => "archived",
-            ContentStatus::Draft | ContentStatus::Published => "active",
+            PageStatus::Archived => "archived",
+            PageStatus::Draft | PageStatus::Published => "active",
         };
         let mut active: page::ActiveModel = locked.into();
         active.template = Set(template);
@@ -341,7 +341,7 @@ impl PageService {
         )
         .await?;
 
-        if locked_status == ContentStatus::Published {
+        if locked_status == PageStatus::Published {
             self.event_bus
                 .publish_in_tx(
                     &txn,

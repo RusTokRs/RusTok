@@ -30,25 +30,6 @@ impl Display for ApiError {
 
 impl std::error::Error for ApiError {}
 
-fn configured_tenant_slug() -> Option<String> {
-    [
-        "RUSTOK_TENANT_SLUG",
-        "NEXT_PUBLIC_TENANT_SLUG",
-        "NEXT_PUBLIC_DEFAULT_TENANT_SLUG",
-    ]
-    .into_iter()
-    .find_map(|key| {
-        std::env::var(key).ok().and_then(|value| {
-            let trimmed = value.trim().to_string();
-            if trimmed.is_empty() {
-                None
-            } else {
-                Some(trimmed)
-            }
-        })
-    })
-}
-
 #[cfg(feature = "ssr")]
 pub(super) fn resolve_requested_locale(
     requested: Option<String>,
@@ -94,7 +75,7 @@ fn fallback_storefront_commerce(
 
     StorefrontCommerceData {
         effective_locale: effective_locale.clone(),
-        tenant_slug: configured_tenant_slug(),
+        tenant_slug: rustok_graphql::configured_tenant_slug(),
         tenant_default_locale: effective_locale,
         channel_slug: None,
         channel_resolution_source: None,

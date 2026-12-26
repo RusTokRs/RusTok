@@ -10,18 +10,23 @@ const root = configuredRoot
   : new URL('../../', import.meta.url);
 const source = (file) => readFileSync(new URL(file, root), 'utf8');
 const native = source('crates/modules/rustok-email/admin/src/transport/native_server_adapter.rs');
+const csr = source('crates/modules/rustok-email/admin/src/transport/graphql_adapter.rs');
+const next = source('apps/next-admin/packages/email/src/api/email.ts');
+const query = source('apps/server/src/graphql/settings/query.rs')
+  .split('async fn email_admin_settings(')[1]?.split('async fn platform_settings(')[0] ?? '';
 const server = source('apps/server/src/services/email_admin_settings.rs');
+const legacy = source('apps/server/src/services/settings_service.rs');
 const failures = [];
 
 for (const marker of [
   'leptos_axum::extract::<AuthContext>()',
   'leptos_axum::extract::<TenantContext>()',
-  'auth.tenant_id != tenant.id',
+  '!tenant.matches_actor(&auth)',
   'tenant.slug != expected_tenant',
   'auth.user_id.to_string() != expected_actor',
-  'has_effective_permission(&auth.permissions, &permission)',
+  'has_effective_permission(&auth.permissions, &rustok_api::Permission::SETTINGS_READ)',
   'Permission::SETTINGS_READ',
-  '.read(auth.tenant_id)'
+  'runtime.shared_get::<EmailAdminSettingsSnapshot>()'
 ]) {
   if (!native.includes(marker)) failures.push(`Email native adapter is missing ${marker}`);
 }
@@ -31,10 +36,27 @@ for (const marker of ['Statement::', 'HostSettingsSnapshot', 'query_one_raw', 's
 }
 
 for (const marker of [
-  'SettingsService::get_snapshot(&self.0, tenant_id, category::EMAIL)',
-  'project_email_admin_snapshot(snapshot)'
+  'require_tenant_settings_scope(auth, tenant.id)?',
+  'has_effective_permission(&auth.permissions, &Permission::SETTINGS_READ)',
+  'email_admin_settings::shared(runtime)'
 ]) {
-  if (!server.includes(marker)) failures.push(`Platform Settings adapter is missing ${marker}`);
+  if (!query.includes(marker)) failures.push(`Email GraphQL adapter is missing ${marker}`);
+}
+
+for (const [name, client] of [['Leptos CSR', csr], ['Next Admin', next]]) {
+  if (!client.includes('emailAdminSettings') || client.includes('platformSettings')) {
+    failures.push(`${name} must use the typed Email deployment operation`);
+  }
+}
+
+for (const marker of ['SettingsService::', 'db()', 'email.smtp.password', 'email.smtp.ca_pem']) {
+  if (server.split('#[cfg(test)]')[0].includes(marker)) {
+    failures.push(`Email deployment projection must not use ${marker}`);
+  }
+}
+
+if (!legacy.includes('email_admin_settings::shared(ctx).settings')) {
+  failures.push('Legacy Email category reads must reuse the Email deployment projection');
 }
 
 if (failures.length > 0) {
@@ -42,4 +64,4 @@ if (failures.length > 0) {
   for (const failure of failures) console.error(`✗ ${failure}`);
   process.exit(1);
 }
-console.log('✔ Email admin binds read-only deployment projection to the resolved tenant and Platform Settings owner');
+console.log('✔ Email Admin uses one typed deployment read under the resolved tenant authority');

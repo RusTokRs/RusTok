@@ -174,3 +174,42 @@ identity generation relation (`POSTGRES_IDENTITY_GENERATIONS`). These fragments
 preserve the existing Index snapshot and freshness rules. Compose them only
 within the trusted native schema, with the Index adapter's tenant binding
 and its existing schema and freshness guards.
+
+## Homepage operator projections
+
+`ChannelHomepageAdminReadPort` is the portable read boundary for the Pages
+homepage directory, assignment workspace and Web-routing workspace. The host issues the dedicated
+`channel:homepage_admin:read` claim only after tenant-scoped Pages management
+authorization. The owner requires a non-nil authenticated User or Service
+principal, tenant, canonical locale, correlation and positive deadline (up to
+30 seconds). No current route Channel is forwarded as workspace scope.
+The active directory returns ordered channel/target options from one snapshot
+(up to 1024 channels and 4096 targets, no silent truncation). The assignment
+workspace returns exact channel/target identity, revision and the complete
+ordered locale/section matrix (up to 2048 entries), including absent and
+inherited assignments. Shared request/response validators reject malformed
+or substituted identity, target, revision, duplicate scope, and missing or
+extra rows. The Web workspace returns one route row per exact locale with
+explicit and inherited/effective fields, derived in the same owner snapshot;
+only attached Web targets qualify, and an absent inherited locale-prefix flag
+is resolved by Pages against the selected Modules default. The caller bounds the whole future and independently validates
+identity and completeness. A missing/withdrawn or failed provider never reads
+Channel storage directly. This read contract does not transfer Pages publication
+admission, mutate assignments, or claim command replay support.
+
+### Homepage receipt-bound writes
+
+`ChannelHomepageAdminWritePort` is a separate, host-selected capability with a
+`channel:homepage_admin:write` claim, trusted tenant/principal, positive
+bounded deadline and stable caller operation key. The stable `ChannelHomepageCommand`
+is immutable; fresh `ChannelHomepageCommandAdmission` (locally admitted locale
+cohort, section or routing permissions) is separate from the receipt identity.
+`observe_homepage_command` returns only an exact saved result/failure; an absent
+or in-progress observation is not permission to mutate and not proof of rollback.
+`execute_homepage_command` atomically commits the settings CAS, owner side
+effects and typed receipt through the existing native transaction and shared
+Outbox receipt ledger. Replay validates the exact original scope, revision and
+edit, never reads a newer profile. An unknown timeout/commit outcome retains the
+fence; retry the original key. Pages remains responsible for authenticating,
+authorizing and admitting a published landing before fresh assignment. No
+cross-database transaction or remote write transport is claimed.

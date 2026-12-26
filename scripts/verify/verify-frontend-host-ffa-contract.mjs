@@ -1020,16 +1020,16 @@ assertContains(
 );
 assertContains(
   adminEmailNativeAdapter,
-  /\bowner\s*\.0\s*\.read\s*\(\s*auth\.tenant_id\s*\)/,
-  "crates/modules/rustok-email/admin: native email settings must read from the owner for the authorized tenant",
+  "runtime.shared_get::<EmailAdminSettingsSnapshot>()",
+  "crates/modules/rustok-email/admin: native email settings must use the deployment snapshot",
 );
 assertContains(
   adminEmailGraphqlAdapter,
-  "query EmailAdminSettings { platformSettings(",
+  /query\s+EmailAdminSettings\s*\{\s*emailAdminSettings\s*\{/,
   "crates/modules/rustok-email/admin: GraphQL email settings must read the deployment projection",
 );
 for (const marker of [
-  "PLATFORM_SETTINGS_QUERY",
+  "emailAdminSettings",
   "native_server_adapter::email_settings_native",
   /\btransport::(?:write|save|update)\s*\(/,
 ]) {

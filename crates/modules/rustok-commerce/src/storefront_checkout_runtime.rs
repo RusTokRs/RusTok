@@ -31,7 +31,7 @@ pub struct StorefrontCheckoutRuntime {
     order_read_port: Option<Arc<dyn OrderReadPort>>,
     order_native_runtime: Option<rustok_order::OrderServiceRuntime>,
     pricing_read_port: Option<Arc<dyn PricingReadPort>>,
-    tenant_read: Option<rustok_tenant_ports::TenantStorefrontReadBinding>,
+    storefront_languages: Option<rustok_api::StorefrontLanguages>,
     region_read_port: Option<Arc<dyn RegionReadPort>>,
     checkout_inventory: Option<rustok_inventory::InventoryCheckoutRuntime>,
     order_compensation_port: Option<Arc<dyn CheckoutOrderCompensationPort>>,
@@ -68,7 +68,7 @@ impl StorefrontCheckoutRuntime {
         .with_product_catalog_read_port(crate::graphql_runtime::selected_product_read_from_host(
             host,
         ))
-        .with_tenant_read_binding(crate::graphql_runtime::selected_tenant_read_from_host(host))
+        .with_storefront_languages(crate::graphql_runtime::storefront_languages_from_host(host))
         .with_host_stored_channel_admission(Some(host))
         .with_order_native_runtime(host.shared_get());
         #[cfg(feature = "marketplace-financial")]
@@ -107,7 +107,7 @@ impl StorefrontCheckoutRuntime {
             order_read_port: None,
             order_native_runtime: None,
             pricing_read_port: None,
-            tenant_read: None,
+            storefront_languages: None,
             region_read_port: None,
             checkout_inventory: None,
             order_compensation_port: None,
@@ -319,21 +319,19 @@ impl StorefrontCheckoutRuntime {
         self.payment_compensation_port.clone()
     }
 
-    pub(crate) fn selected_tenant_read_binding(
-        &self,
-    ) -> Option<rustok_tenant_ports::TenantStorefrontReadBinding> {
-        self.tenant_read.clone()
+    pub(crate) fn selected_storefront_languages(&self) -> Option<rustok_api::StorefrontLanguages> {
+        self.storefront_languages.clone()
     }
 
-    pub fn with_host_tenant_read_binding(self, host: &rustok_api::HostRuntimeContext) -> Self {
-        self.with_tenant_read_binding(crate::graphql_runtime::selected_tenant_read_from_host(host))
+    pub fn with_host_storefront_languages(self, host: &rustok_api::HostRuntimeContext) -> Self {
+        self.with_storefront_languages(crate::graphql_runtime::storefront_languages_from_host(host))
     }
 
-    pub fn with_tenant_read_binding(
+    pub fn with_storefront_languages(
         mut self,
-        tenant: Option<rustok_tenant_ports::TenantStorefrontReadBinding>,
+        languages: Option<rustok_api::StorefrontLanguages>,
     ) -> Self {
-        self.tenant_read = tenant;
+        self.storefront_languages = languages;
         self
     }
 
@@ -676,7 +674,7 @@ pub async fn create_storefront_payment_collection(
     }
 
     let context = crate::StoreContextService::with_selected_ports(
-        runtime.tenant_read.clone(),
+        runtime.storefront_languages.clone(),
         runtime.region_read_port.clone(),
     )
     .resolve_context(
@@ -786,7 +784,7 @@ pub async fn select_storefront_shipping_option(
                     ))
                 })?;
             let storefront = crate::StoreContextService::with_selected_ports(
-                runtime.tenant_read.clone(),
+                runtime.storefront_languages.clone(),
                 Some(region),
             )
             .resolve_context(

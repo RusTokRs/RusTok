@@ -26,6 +26,30 @@ use __OWNER__::__MODULE_STEM__Module;
 
 __ADMIN_TEST_AUTHORITY__
 
+struct FixturePolicy(Uuid);
+
+#[async_trait::async_trait]
+impl rustok_api::module_policy::ModuleEffectivePolicyReader for FixturePolicy {
+    async fn resolve(
+        &self,
+        tenant: Uuid,
+    ) -> Result<rustok_api::module_policy::ModuleEffectivePolicyView, rustok_api::module_policy::ModuleEffectivePolicyReaderError> {
+        use rustok_api::module_policy::{
+            ModuleEffectivePolicyDecisionView, ModuleEffectivePolicySelectionSource, ModuleEffectivePolicyView,
+        };
+        Ok(ModuleEffectivePolicyView {
+            policy_revision: "fixture".into(),
+            decisions: vec![ModuleEffectivePolicyDecisionView {
+                module_slug: "__SLUG__".into(),
+                enabled: tenant == self.0,
+                selection_source: ModuleEffectivePolicySelectionSource::TenantOverride,
+                policy_revision: "fixture".into(),
+                denial_reasons: vec![],
+            }],
+        })
+    }
+}
+
 struct SettingsReader(DatabaseConnection);
 
 #[async_trait::async_trait]
@@ -469,6 +493,9 @@ impl Fixture {
         let foreign = create_tenant(&db).await;
         enable(&db, tenant.id).await;
         let host = HostRuntimeContext::new(db.clone())
+            .with_shared_value(rustok_api::module_policy::SharedModuleEffectivePolicyReader(
+                Arc::new(FixturePolicy(tenant.id)),
+            ))
             .with_shared_value(DatabaseStaticModuleSettingsReader::shared(db.clone()));
         __ADMIN_TEST_BINDING__
         Self {

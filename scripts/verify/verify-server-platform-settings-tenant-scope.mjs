@@ -120,15 +120,15 @@ requireOrder(
 
 const queryCalls = querySource.match(/require_tenant_settings_scope\(auth, tenant\.id\)\?;/g) ?? [];
 const mutationCalls = mutationSource.match(/require_tenant_settings_scope\(auth, tenant\.id\)\?;/g) ?? [];
-if (queryCalls.length !== 2 || mutationCalls.length !== 1) {
+if (queryCalls.length !== 3 || mutationCalls.length !== 1) {
   failures.push(
-    `expected two scoped tenant settings queries and one scoped mutation; found ${queryCalls.length}/${mutationCalls.length}`,
+    `expected three scoped settings queries and one scoped mutation; found ${queryCalls.length}/${mutationCalls.length}`,
   );
 }
 
 for (const [content, name] of [
   [between(querySource, 'async fn iggy_connector_configuration(', 'async fn event_delivery_configuration(', 'Iggy query'), 'Iggy connector query'],
-  [between(querySource, 'async fn event_delivery_configuration(', 'async fn platform_settings(', 'event query'), 'event delivery query'],
+  [between(querySource, 'async fn event_delivery_configuration(', 'async fn email_admin_settings(', 'event query'), 'event delivery query'],
   [between(mutationSource, 'async fn update_iggy_connector_configuration(', 'async fn update_event_delivery_configuration(', 'Iggy mutation'), 'Iggy connector mutation'],
   [between(mutationSource, 'async fn update_event_delivery_configuration(', 'async fn update_platform_settings(', 'event mutation'), 'event delivery mutation'],
 ]) {

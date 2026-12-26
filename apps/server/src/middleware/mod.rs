@@ -22,6 +22,7 @@ mod tenant_runtime;
 
 /// Public tenant middleware surface backed by durable cache generations.
 pub mod tenant {
+    pub(crate) use super::tenant_resolution::subdomain_identifier;
     pub use super::tenant_runtime::{
         TenantCacheInfrastructure, TenantCacheStats, resolve, validate_persisted_tenant_profile,
     };

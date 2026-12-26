@@ -156,13 +156,16 @@ def verify(workspace, binary, pg, dependencies, manifest, chromium, log_dir, pro
         raise ValueError("The test composition must select Core and the profile-specific owners")
     if profile in ("embedded-admin", "hydrated-admin") and not composition["build"]["server"]["embed_admin"]:
         raise ValueError("Embedded Admin verification requires the selected server mount")
-    if profile == "standalone-form":
-        if leptos_admin is None or any(composition["build"]["server"].get(flag) for flag in ("embed_admin", "embed_storefront")):
-            raise ValueError("Standalone form verification needs an independent Admin host and no embedded client")
+    fba_browser = profile in ("standalone-form", "next-fba-admin")
+    if fba_browser:
+        if any(composition["build"]["server"].get(flag) for flag in ("embed_admin", "embed_storefront")):
+            raise ValueError("FBA browser verification requires an independent client and no embedded host")
+        if (profile == "standalone-form") != (leptos_admin is not None):
+            raise ValueError("Select only the requested real Admin host")
         owner = workspace / "crates/modules" / OWNER
         form = owner / "admin/src/transport/form.rs"
         if not (owner / "ports/Cargo.toml").is_file() or not form.is_file() or "idempotency_key: Uuid" not in form.read_text():
-            raise ValueError("Standalone form verification needs a freshly generated wired FBA admin owner")
+            raise ValueError("FBA browser verification needs a freshly generated wired FBA admin owner")
     app = workspace / ("apps/next-frontend" if profile == "storefront" else "apps/next-admin")
     browser_config = install_fixture(app, dependencies, profile)
     log_dir.mkdir(parents=True, exist_ok=True)
@@ -179,7 +182,7 @@ def verify(workspace, binary, pg, dependencies, manifest, chromium, log_dir, pro
         # initdb itself creates a fresh postgres database in this private
         # cluster. The standalone form case needs no client utilities or
         # separate projection reader; other profiles retain their original DB.
-        db_name = "postgres" if profile == "standalone-form" else "scaffold_live"
+        db_name = "postgres" if fba_browser else "scaffold_live"
         db_url = f"postgresql://scaffold:{db_password}@127.0.0.1:{pg_port}/{db_name}"
         password_file = work / "pg-password"
         password_file.write_text(db_password + "\n")
@@ -197,12 +200,12 @@ def verify(workspace, binary, pg, dependencies, manifest, chromium, log_dir, pro
         try:
             # The independent scriptless case uses only authenticated TCP.
             # It also runs in sandboxes where Unix socket creation is denied.
-            socket_option = "-c unix_socket_directories=''" if profile == "standalone-form" else f"-k {work}"
+            socket_option = "-c unix_socket_directories=''" if fba_browser else f"-k {work}"
             run(pg / "pg_ctl", "-D", work / "pgdata", "-l", log_dir / "postgres.log",
                 "-o", f"-h 127.0.0.1 {socket_option} -p {pg_port}", "-w", "start", env=pg_env)
             started = True
             sql_env = {**pg_env, "PGPASSWORD": db_password}
-            if profile != "standalone-form":
+            if not fba_browser:
                 run(pg / "createdb", "-h", "127.0.0.1", "-p", pg_port, "-U", "scaffold",
                     "-w", db_name, env=sql_env)
             config = work / "config"
@@ -215,7 +218,7 @@ def verify(workspace, binary, pg, dependencies, manifest, chromium, log_dir, pro
                 "    search:\n      enabled: false\n      driver: memory": "    search:\n      enabled: true\n      driver: postgres",
                 "search_indexing: false": "search_indexing: true",
             }
-            if profile == "standalone-form":
+            if fba_browser:
                 replacements = {"auto_migrate: false": "auto_migrate: true"}
             for previous, current in replacements.items():
                 if source.count(previous) != 1:
@@ -234,7 +237,7 @@ def verify(workspace, binary, pg, dependencies, manifest, chromium, log_dir, pro
                 "SUPERADMIN_EMAIL": email, "SUPERADMIN_PASSWORD": password,
                 "SUPERADMIN_TENANT_SLUG": tenant, "SUPERADMIN_TENANT_NAME": "Scaffold fixture",
             }
-            if profile == "standalone-form":
+            if fba_browser:
                 host_env["SCAFFOLD_MATRIX_LOCALIZED_INDEX_PROVIDER"] = "embedded"
             if profile == "hydrated-admin":
                 # Native Auth BFF calls the selected real backend, not an ambient instance.
@@ -322,7 +325,7 @@ def main():
                         help="Installed Next dependencies, or only the lock-matched Playwright closure for standalone-form")
     parser.add_argument("--chromium", type=Path)
     parser.add_argument("--log-dir", type=Path, required=True)
-    parser.add_argument("--profile", choices=("storefront", "admin", "embedded-admin", "hydrated-admin", "standalone-form"), default="storefront")
+    parser.add_argument("--profile", choices=("storefront", "admin", "embedded-admin", "hydrated-admin", "standalone-form", "next-fba-admin"), default="storefront")
     parser.add_argument("--leptos-admin", type=Path, help="Standalone native SSR Admin binary for the selected module")
     parser.add_argument("--release-assets", action="store_true", help="Require fingerprinted release client assets and cache semantics on the isolated test host (not production deployment)")
     parser.add_argument("--replica", action="store_true", help="Run a second hydrated Admin host on the same PostgreSQL database")

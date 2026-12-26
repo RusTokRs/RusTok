@@ -24,12 +24,11 @@ The runtime uses Workflow ScenarioFactory and StepProviders from
 
 ## Domain Collaborations
 
-The registered portable `TenantReadFactory<C>` resolves active webhook
-destinations without linking the Tenant owner runtime. Automation passes and
-independently enforces a five-second lookup deadline, verifies the exact
-active tenant response, and never falls back to a default tenant. Workflow verifies
+The platform `WebhookRouteFactory` resolves an active destination.
+Automation enforces a five-second deadline and rejects missing or nil
+destinations before dispatch. Workflow verifies
 the signature over the original bytes against its persisted secret and dispatches the selected plan.
-A missing Tenant or Workflow binding returns unavailable; repeated signature
+A missing routing or Workflow binding returns unavailable; repeated signature
 headers are refused. Condition comparisons require a value for eq/ne and
 do not approve a missing context field. HTTP validates typed options before
 network access, pins public DNS, refuses redirects and avoids URL-bearing

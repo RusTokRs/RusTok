@@ -3,10 +3,78 @@ use uuid::Uuid;
 
 pub use rustok_tenant_ports::*;
 
-pub(crate) fn tenant_read_port(
-    db: sea_orm::DatabaseConnection,
-) -> std::sync::Arc<dyn TenantReadPort> {
+/// Embedded reader for hosts that only require workspace metadata.
+pub fn tenant_read_port(db: sea_orm::DatabaseConnection) -> std::sync::Arc<dyn TenantReadPort> {
     std::sync::Arc::new(crate::TenantService::new(db))
+}
+
+struct RoutingReader(std::sync::Arc<dyn TenantReadPort>);
+
+pub fn job_context_port(
+    db: sea_orm::DatabaseConnection,
+) -> std::sync::Arc<dyn rustok_api::JobContextPort> {
+    std::sync::Arc::new(RoutingReader(tenant_read_port(db)))
+}
+
+pub fn webhook_route_port(
+    db: sea_orm::DatabaseConnection,
+) -> std::sync::Arc<dyn rustok_api::WebhookRoutePort> {
+    std::sync::Arc::new(RoutingReader(tenant_read_port(db)))
+}
+
+#[async_trait]
+impl rustok_api::JobContextPort for RoutingReader {
+    async fn restore(&self, context: PortContext) -> Result<rustok_api::TenantContext, PortError> {
+        context.require_policy(PortCallPolicy::read())?;
+        let expected = parse_context_tenant_id(&context)?;
+        let row = self
+            .0
+            .read_tenant(
+                context,
+                TenantReadRequest {
+                    selector: TenantReadSelector::Id(expected),
+                    // Restoring persisted work does not authorize incoming requests.
+                    include_inactive: true,
+                },
+            )
+            .await?;
+        if row.id != expected {
+            return Err(PortError::invariant_violation(
+                "job.context_mismatch",
+                "Unexpected job context",
+            ));
+        }
+        Ok(rustok_api::TenantContext {
+            id: row.id,
+            name: row.name,
+            slug: row.slug,
+            domain: row.domain,
+            settings: row.settings,
+            default_locale: row.default_locale,
+            is_active: row.is_active,
+        })
+    }
+}
+
+#[async_trait]
+impl rustok_api::WebhookRoutePort for RoutingReader {
+    async fn resolve(&self, context: PortContext, route: &str) -> Result<Option<Uuid>, PortError> {
+        context.require_policy(PortCallPolicy::read())?;
+        let row = self
+            .0
+            .read_tenant(
+                context,
+                TenantReadRequest {
+                    selector: TenantReadSelector::Slug(route.to_owned()),
+                    include_inactive: false,
+                },
+            )
+            .await?;
+        Ok(
+            (!row.id.is_nil() && row.is_active && row.slug == route.trim().to_lowercase())
+                .then_some(row.id),
+        )
+    }
 }
 
 /// Build the owner-controlled tenant read capabilities used by directly embedded hosts.
@@ -56,6 +124,113 @@ impl TenantReadPort for crate::TenantService {
             settings: tenant.settings,
         })
     }
+}
+
+/// A storefront must admit the exact active project before reading its
+/// current language revision. Never use the admission row's cached default.
+pub fn storefront_languages(
+    binding: TenantStorefrontReadBinding,
+) -> rustok_api::StorefrontLanguages {
+    rustok_api::StorefrontLanguages(std::sync::Arc::new(StorefrontPolicy(binding)))
+}
+
+struct StorefrontPolicy(TenantStorefrontReadBinding);
+
+#[async_trait]
+impl rustok_api::LocalePolicyPort for StorefrontPolicy {
+    async fn read_locale_policy(
+        &self,
+        context: PortContext,
+    ) -> Result<rustok_api::LocalePolicy, PortError> {
+        context.require_policy(PortCallPolicy::read())?;
+        let expected = parse_context_tenant_id(&context)?;
+        let budget = std::time::Duration::from_millis(context.deadline_ms.unwrap_or_default());
+        let read = self.0.tenant.read_tenant(
+            context.clone(),
+            TenantReadRequest {
+                selector: TenantReadSelector::Id(expected),
+                include_inactive: false,
+            },
+        );
+        let row = tokio::time::timeout(budget, read).await.map_err(|_| {
+            PortError::timeout("port.deadline_exceeded", "Storefront admission timed out")
+        })??;
+        if row.id != expected {
+            return Err(PortError::invariant_violation(
+                "tenant.read_identity_mismatch",
+                "Unexpected storefront identity",
+            ));
+        }
+        if !row.is_active {
+            return Err(PortError::not_found(
+                "tenant.inactive",
+                "Storefront unavailable",
+            ));
+        }
+        read_languages(
+            self.0.locales.as_ref(),
+            context,
+            expected,
+            "tenant.locale_policy_identity_mismatch",
+        )
+        .await
+    }
+}
+
+/// Project the host-selected owner into application language settings.
+/// An explicitly withheld provider stays unavailable even on an embedded host.
+pub fn application_locale_policy_port(
+    selected: Option<std::sync::Arc<dyn TenantLocalePolicyPort>>,
+) -> std::sync::Arc<dyn rustok_api::LocalePolicyPort> {
+    std::sync::Arc::new(ApplicationLocalePolicies(selected))
+}
+
+struct ApplicationLocalePolicies(Option<std::sync::Arc<dyn TenantLocalePolicyPort>>);
+
+#[async_trait]
+impl rustok_api::LocalePolicyPort for ApplicationLocalePolicies {
+    async fn read_locale_policy(
+        &self,
+        context: PortContext,
+    ) -> Result<rustok_api::LocalePolicy, PortError> {
+        context.require_policy(PortCallPolicy::read())?;
+        let expected = parse_context_tenant_id(&context)?;
+        let provider = self.0.as_ref().ok_or_else(|| {
+            PortError::unavailable("locale.policy_unavailable", "Language settings unavailable")
+        })?;
+        read_languages(
+            provider.as_ref(),
+            context,
+            expected,
+            "locale.policy_scope_mismatch",
+        )
+        .await
+    }
+}
+
+async fn read_languages(
+    provider: &dyn TenantLocalePolicyPort,
+    context: PortContext,
+    expected: Uuid,
+    mismatch_code: &'static str,
+) -> Result<rustok_api::LocalePolicy, PortError> {
+    let budget = std::time::Duration::from_millis(context.deadline_ms.unwrap_or_default());
+    let policy = tokio::time::timeout(budget, provider.read_locale_policy(context))
+        .await
+        .map_err(|_| {
+            PortError::timeout("port.deadline_exceeded", "Language settings timed out")
+        })??;
+    if policy.tenant_id != expected {
+        return Err(PortError::invariant_violation(
+            mismatch_code,
+            "Language settings returned for another project",
+        ));
+    }
+    Ok(rustok_api::LocalePolicy {
+        revision: policy.revision,
+        default_locale: policy.default_locale,
+        locales: policy.locales,
+    })
 }
 
 #[async_trait]
@@ -306,6 +481,184 @@ impl TenantLocalePolicyTransactionPort<sea_orm::DatabaseTransaction> for NativeT
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct SelectedReader {
+        id: Uuid,
+        active: bool,
+        request: TenantReadRequest,
+    }
+
+    #[async_trait]
+    impl TenantReadPort for SelectedReader {
+        async fn read_tenant(
+            &self,
+            context: PortContext,
+            request: TenantReadRequest,
+        ) -> Result<TenantReadProjection, PortError> {
+            context.require_policy(PortCallPolicy::read())?;
+            assert_eq!(request, self.request);
+            Ok(TenantReadProjection {
+                id: self.id,
+                name: "Example".into(),
+                slug: "example".into(),
+                is_active: self.active,
+                domain: None,
+                default_locale: "en".into(),
+                settings: serde_json::json!({}),
+            })
+        }
+
+        async fn read_default_active_tenant(
+            &self,
+            _: PortContext,
+        ) -> Result<TenantReadProjection, PortError> {
+            panic!("Explicit selections must never fall back to the first project")
+        }
+    }
+
+    #[tokio::test]
+    async fn webhook_requires_exact_active_route_while_jobs_can_restore_inactive_projects() {
+        use rustok_api::{JobContextPort, WebhookRoutePort};
+        let id = Uuid::new_v4();
+        let context = || {
+            PortContext::new(id.to_string(), PortActor::system(), "en", "route")
+                .with_deadline(std::time::Duration::from_secs(1))
+        };
+        for (route, active, response, expected) in [
+            ("Example", true, id, Some(id)),
+            ("other", true, id, None),
+            ("Example", false, id, None),
+            ("Example", true, Uuid::nil(), None),
+        ] {
+            let reader = RoutingReader(std::sync::Arc::new(SelectedReader {
+                id: response,
+                active,
+                request: TenantReadRequest {
+                    selector: TenantReadSelector::Slug(route.into()),
+                    include_inactive: false,
+                },
+            }));
+            assert_eq!(reader.resolve(context(), route).await.unwrap(), expected);
+        }
+        for response in [id, Uuid::new_v4()] {
+            let reader = RoutingReader(std::sync::Arc::new(SelectedReader {
+                id: response,
+                active: false,
+                request: TenantReadRequest {
+                    selector: TenantReadSelector::Id(id),
+                    include_inactive: true,
+                },
+            }));
+            let restored = reader.restore(context()).await;
+            if response == id {
+                assert!(!restored.unwrap().is_active);
+            } else {
+                assert_eq!(
+                    restored.unwrap_err().kind,
+                    PortErrorKind::InvariantViolation
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn storefront_requires_active_identity_and_the_current_policy_for_that_identity() {
+        struct Languages(Uuid);
+        #[async_trait]
+        impl TenantLocalePolicyPort for Languages {
+            async fn read_locale_policy(
+                &self,
+                _: PortContext,
+            ) -> Result<TenantLocalePolicyProjection, PortError> {
+                Ok(TenantLocalePolicyProjection {
+                    tenant_id: self.0,
+                    revision: 0,
+                    default_locale: TenantLocale::new("fr").unwrap(),
+                    locales: vec![],
+                })
+            }
+        }
+        let id = Uuid::new_v4();
+        let other = Uuid::new_v4();
+        for (response, active, policy, error) in [
+            (other, true, id, Some("tenant.read_identity_mismatch")),
+            (id, false, id, Some("tenant.inactive")),
+            (
+                id,
+                true,
+                other,
+                Some("tenant.locale_policy_identity_mismatch"),
+            ),
+            (id, true, id, None),
+        ] {
+            let admission = std::sync::Arc::new(SelectedReader {
+                id: response,
+                active,
+                request: TenantReadRequest {
+                    selector: TenantReadSelector::Id(id),
+                    include_inactive: false,
+                },
+            });
+            let provider = storefront_languages(TenantStorefrontReadBinding::new(
+                admission,
+                std::sync::Arc::new(Languages(policy)),
+            ));
+            let context = PortContext::new(id.to_string(), PortActor::system(), "en", "store")
+                .with_deadline(std::time::Duration::from_secs(1));
+            let result = provider.0.read_locale_policy(context).await;
+            if let Some(code) = error {
+                assert_eq!(result.unwrap_err().code, code);
+            } else {
+                assert_eq!(result.unwrap().default_locale.as_str(), "fr");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn application_languages_require_the_selected_project_and_provider() {
+        struct Selected(Uuid);
+
+        #[async_trait]
+        impl TenantLocalePolicyPort for Selected {
+            async fn read_locale_policy(
+                &self,
+                context: PortContext,
+            ) -> Result<TenantLocalePolicyProjection, PortError> {
+                assert_eq!(context.correlation_id, "language-read");
+                Ok(TenantLocalePolicyProjection {
+                    tenant_id: self.0,
+                    revision: 7,
+                    default_locale: TenantLocale::new("en").unwrap(),
+                    locales: vec![],
+                })
+            }
+        }
+
+        let id = Uuid::new_v4();
+        let context = |id: Uuid| {
+            PortContext::new(id.to_string(), PortActor::system(), "en", "language-read")
+                .with_deadline(std::time::Duration::from_secs(1))
+        };
+        let port = application_locale_policy_port(Some(std::sync::Arc::new(Selected(id))));
+        let policy = port.read_locale_policy(context(id)).await.unwrap();
+        assert_eq!(policy.revision, 7);
+        assert_eq!(policy.default_locale.as_str(), "en");
+        assert_eq!(
+            port.read_locale_policy(context(Uuid::new_v4()))
+                .await
+                .unwrap_err()
+                .code,
+            "locale.policy_scope_mismatch"
+        );
+        assert_eq!(
+            application_locale_policy_port(None)
+                .read_locale_policy(context(id))
+                .await
+                .unwrap_err()
+                .kind,
+            PortErrorKind::Unavailable
+        );
+    }
 
     #[test]
     fn parse_context_tenant_id_rejects_empty_invalid_and_nil() {

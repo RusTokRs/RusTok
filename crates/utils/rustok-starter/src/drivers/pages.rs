@@ -25,7 +25,9 @@ pub async fn import_pages(
     pages: &[PageStarter],
     locale: &str,
 ) -> StarterResult<(usize, usize)> {
-    let service = PageService::new(db.clone(), event_bus.clone());
+    let service = PageService::new(db.clone(), event_bus.clone()).with_module_settings(
+        rustok_modules::DatabaseStaticModuleSettingsReader::new(db.clone()),
+    );
     let mut created = 0;
     let mut skipped = 0;
 

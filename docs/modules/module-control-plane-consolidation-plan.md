@@ -1737,8 +1737,21 @@ rollback without relying on workspace source composition.
   the CLI/owner activation scenario and managed launch-through-activation
   cutover both passed. It observed continuous serving on the same process
   and port; the predecessor stop, schema and Recovery evidence were fixtures.
+  On 2026-12-26 the separate compatible Core rehearsal used two real
+  source-distinct executables (`3ce867fb48` and `5041c7c835`), actual
+  PostgreSQL backup/restore into isolated databases, real predecessor exit,
+  successor activation and owner-authorized Recovery exit and paused boot.
+  The retained process consumed independent worker and temporary traffic
+  grants, reached healthy SMTP readiness, served persisted accounts through
+  the loopback ingress, and passed the signed cutover preflight. Expiry and
+  independent controller-loss scenarios passed; the latter closed ingress
+  before expiry and retained the local launch fence without a restart.
   Authenticated production registry, signed production artifacts, production
-  placement, two-artifact migration and real Recovery cutover remain pending.
+  placement and different-inventory migration remain pending. The owner now
+  implements separate Recovery lease/continuity and retained-release atomic
+  activation gates; the signed Recovery installer and mTLS/host/agent
+  renewable handoff must still be mounted and exercised before permanent
+  physical Recovery serving/activation can be accepted.
   See the [Modules implementation plan](../../crates/modules/rustok-modules/docs/implementation-plan.md)
   for the exact scoped regression evidence and fixture repairs.
 - [x] Revalidate the exact admitted graph before plain/governed activation and

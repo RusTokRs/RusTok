@@ -31,7 +31,6 @@ rustok-core.workspace = true
 rustok-events.workspace = true
 rustok-runtime = { workspace = true, optional = true }
 rustok-storage.workspace = true
-rustok-tenant-ports.workspace = true
 rustok-telemetry.workspace = true
 rustok-translation-targets.workspace = true
 prometheus.workspace = true

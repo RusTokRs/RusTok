@@ -312,12 +312,17 @@ for (const rel of [
   const normalized = transport.split(/\s+/).join(' ');
   assert(normalized.includes('rustok_api::authorizes_host_or_permission(Some(auth), required, host_authority)'), 'the native cache admin transport must reuse the shared authority rule');
   assert(!transport.includes('fn ensure_cache_admin_permission('), 'the native transport must not keep a second, hardcoded permission check');
-  for (const [required, level, operation] of [
-    ['SETTINGS_READ', 'Read', 'cache health and cache settings reads'],
-    ['SETTINGS_MANAGE', 'Manage', 'cache settings writes'],
-  ]) {
-    const expected = `native_scope( &rustok_api::Permission::${required}, rustok_api::HostAuthority::${level}, )`;
-    assert(normalized.includes(expected), `${operation} must require the ${level} level`);
+  const nativeHealth = normalized.split('pub async fn cache_health_native(')[1]
+    ?.split('pub async fn cache_deployment_status_native(')[0];
+  const nativeStatus = normalized.split('pub async fn cache_deployment_status_native(')[1];
+  const graphStatus = system.split('async fn cache_deployment_status(')[1]
+    ?.split('async fn events_status(')[0];
+  assert(nativeHealth?.includes('ensure_cache_admin_authority( &auth, &rustok_api::Permission::SETTINGS_READ, rustok_api::HostAuthority::Read,'), 'native Cache health must preserve its independent host-or-tenant read authority');
+  assert(nativeStatus?.includes('has_effective_permission( &auth.permissions, &rustok_api::Permission::SETTINGS_READ,') && graphStatus?.includes('require_tenant_settings_scope(auth, tenant.id)?'), 'Cache deployment status requires tenant-scoped settings read authority on both transports');
+  assert(nativeStatus?.includes('.deployment_status()') && graphStatus?.includes('.deployment_status()'), 'both reads must bind the published CacheService deployment status');
+  const next = source('apps/next-admin/packages/cache/src/api/cache.ts');
+  for (const adapter of [transport, next]) {
+    assert(adapter.includes('cacheDeploymentStatus') && !/updatePlatformSettings|platformSettings\(category/.test(adapter), 'Cache Admin must use the credential-free deployment query without a tenant settings mutation');
   }
 }
 

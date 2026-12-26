@@ -2,8 +2,8 @@ use super::{options::ScaffoldOptions, registration_toml::migration_feature};
 use anyhow::{Context, Result};
 use std::{fs, path::Path};
 use syn::{
-    Expr, Item, ItemFn, Lit, Meta, Pat, Stmt, Token, punctuated::Punctuated, spanned::Spanned,
-    visit::Visit,
+    Expr, Item, ItemFn, Lit, LitStr, Meta, Pat, Stmt, Token, punctuated::Punctuated,
+    spanned::Spanned, visit::Visit,
 };
 
 pub(super) const DISTRIBUTION_SOURCE: &str = "crates/modules/rustok-distribution/src/lib.rs";
@@ -178,8 +178,8 @@ pub(super) fn register(root: &Path, opts: &ScaffoldOptions, pascal: &str) -> Res
         format!("{eol}{indent}")
     };
     let line = format!(
-        "{leading}#[cfg(feature = \"{}\")]{eol}{indent}let registry = registry.register({}::{});{eol}{indent}",
-        expected.feature, expected.crate_name, expected.module
+        "{leading}#[cfg(feature = \"{}\")]{eol}{indent}let registry = registry.register_package({}::{}, package!({:?}));{eol}{indent}",
+        expected.feature, expected.crate_name, expected.module, expected.package_directory
     );
     source.insert_str(offset, &line);
     fs::write(path, source)?;
@@ -202,7 +202,7 @@ pub(super) fn validate(root: &Path, opts: &ScaffoldOptions, pascal: &str) -> Res
                 if attr.path().is_ident("cfg") && attr.parse_args::<Meta>().is_ok_and(|meta| expected.is_feature(&meta)))
             && matches!(&local.init, Some(init) if init.diverge.is_none()
                 && matches!(unparen(&init.expr), Expr::MethodCall(call)
-                    if expected.is_registration(call) && is_path(&call.receiver, &["registry"])))),
+                    if expected.is_package_registration(call) && is_path(&call.receiver, &["registry"])))),
         "Incomplete distribution registry entry for '{}'",
         opts.slug
     );
@@ -213,6 +213,7 @@ fn parse(source: &str, opts: &ScaffoldOptions, pascal: &str) -> Result<(syn::Fil
     Ok((
         syn::parse_file(source).context("Cannot parse distribution registry")?,
         Identity {
+            package_directory: opts.crate_name(),
             crate_name: opts.crate_name().replace('-', "_"),
             module: format!("{pascal}Module"),
             feature: format!("mod-{}", opts.slug),
@@ -263,16 +264,29 @@ fn is_path(expr: &Expr, expected: &[&str]) -> bool {
 }
 
 struct Identity {
+    package_directory: String,
     crate_name: String,
     module: String,
     feature: String,
 }
 
 impl Identity {
-    fn is_registration(&self, call: &syn::ExprMethodCall) -> bool {
-        call.method == "register"
-            && call.args.len() == 1
-            && is_path(&call.args[0], &[&self.crate_name, &self.module])
+    fn registers_module(&self, call: &syn::ExprMethodCall) -> bool {
+        (call.method == "register" || call.method == "register_package")
+            && call
+                .args
+                .first()
+                .is_some_and(|argument| is_path(argument, &[&self.crate_name, &self.module]))
+    }
+
+    fn is_package_registration(&self, call: &syn::ExprMethodCall) -> bool {
+        call.method == "register_package"
+            && call.args.len() == 2
+            && self.registers_module(call)
+            && matches!(unparen(&call.args[1]), Expr::Macro(package)
+                if package.mac.path.is_ident("package")
+                && package.mac.parse_body::<LitStr>()
+                    .is_ok_and(|directory| directory.value() == self.package_directory))
     }
 
     fn is_feature(&self, meta: &Meta) -> bool {
@@ -306,7 +320,7 @@ struct Usage<'a> {
 
 impl<'ast> Visit<'ast> for Usage<'_> {
     fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
-        self.registrations += usize::from(self.identity.is_registration(call));
+        self.registrations += usize::from(self.identity.registers_module(call));
         syn::visit::visit_expr_method_call(self, call);
     }
 

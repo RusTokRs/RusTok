@@ -17,8 +17,6 @@ use leptos::prelude::*;
 use std::sync::Arc;
 
 use super::ApiError;
-#[cfg(any(feature = "ssr", not(feature = "comment-island")))]
-use super::configured_tenant_slug;
 
 #[cfg(any(feature = "ssr", not(feature = "comment-island")))]
 pub async fn fetch_blog(
@@ -26,7 +24,6 @@ pub async fn fetch_blog(
     comments_page: u64,
 ) -> Result<StorefrontBlogData, ApiError> {
     fetch_storefront_blog_server(
-        configured_tenant_slug(),
         request.post_slug,
         request.locale,
         request.tag,
@@ -51,7 +48,7 @@ pub async fn fetch_post_by_preview_token(
     token: String,
     locale: Option<String>,
 ) -> Result<Option<BlogPostDetail>, ApiError> {
-    fetch_preview_post_native(configured_tenant_slug(), token, locale)
+    fetch_preview_post_native(token, locale)
         .await
         .map_err(ApiError::from)
 }
@@ -59,7 +56,6 @@ pub async fn fetch_post_by_preview_token(
 #[server(prefix = "/api/fn", endpoint = "blog/preview-post")]
 #[cfg(any(feature = "ssr", not(feature = "comment-island")))]
 async fn fetch_preview_post_native(
-    tenant_slug: Option<String>,
     token: String,
     locale: Option<String>,
 ) -> Result<Option<BlogPostDetail>, ServerFnError> {
@@ -69,26 +65,18 @@ async fn fetch_preview_post_native(
         use rustok_api::HostRuntimeContext;
         use rustok_blog::PreviewTokenService;
         use rustok_core::events::TransactionalEventBus;
-        use rustok_tenant::TenantService;
 
         let runtime_ctx = use_context::<HostRuntimeContext>().ok_or_else(public_internal_error)?;
         let event_bus = runtime_ctx
             .shared_get::<TransactionalEventBus>()
             .ok_or_else(public_internal_error)?;
-        let tenant_context = leptos_axum::extract::<rustok_api::TenantContext>()
+        let tenant = leptos_axum::extract::<rustok_api::TenantContext>()
             .await
-            .ok();
-
-        let (tenant_id, fallback_locale) = if let Some(tenant) = tenant_context.as_ref() {
-            (tenant.id, tenant.default_locale.clone())
-        } else {
-            let slug = super::configured_fallback_tenant_slug(tenant_slug.as_deref())?;
-            let tenant = TenantService::new(runtime_ctx.db_clone())
-                .get_tenant_by_slug(slug.as_str())
-                .await
-                .map_err(|_| public_internal_error())?;
-            (tenant.id, tenant.default_locale)
-        };
+            .map_err(|_| public_internal_error())?;
+        if tenant.id.is_nil() || !tenant.is_active {
+            return Err(public_internal_error());
+        }
+        let (tenant_id, fallback_locale) = (tenant.id, tenant.default_locale);
 
         let db = runtime_ctx.db_clone();
         match rustok_blog::blog_module_available_from_host(&runtime_ctx, tenant_id).await {
@@ -135,7 +123,7 @@ async fn fetch_preview_post_native(
     }
     #[cfg(not(feature = "ssr"))]
     {
-        let _ = (tenant_slug, token, locale);
+        let _ = (token, locale);
         Err(ServerFnError::new("SSR feature required"))
     }
 }
@@ -242,7 +230,6 @@ async fn create_blog_comment_native(
 
 #[cfg(any(feature = "ssr", not(feature = "comment-island")))]
 async fn fetch_storefront_blog_server(
-    tenant_slug: Option<String>,
     post_slug: String,
     locale: Option<String>,
     tag: Option<String>,
@@ -251,7 +238,6 @@ async fn fetch_storefront_blog_server(
     comments_page: u64,
 ) -> Result<StorefrontBlogData, ApiError> {
     storefront_blog_native(
-        tenant_slug,
         post_slug,
         locale,
         tag,
@@ -415,7 +401,6 @@ fn public_internal_error() -> ServerFnError {
 #[server(prefix = "/api/fn", endpoint = "blog/storefront-data")]
 #[cfg(any(feature = "ssr", not(feature = "comment-island")))]
 async fn storefront_blog_native(
-    tenant_slug: Option<String>,
     post_slug: String,
     locale: Option<String>,
     tag: Option<String>,
@@ -433,7 +418,6 @@ async fn storefront_blog_native(
         };
         use rustok_blog_ports::{BlogPublishedPostReadPort, ReadBlogPublishedPost};
         use rustok_core::events::TransactionalEventBus;
-        use rustok_tenant::TenantService;
 
         let runtime_ctx = use_context::<HostRuntimeContext>().ok_or_else(public_internal_error)?;
         let event_bus = runtime_ctx
@@ -442,20 +426,13 @@ async fn storefront_blog_native(
         let request_context = leptos_axum::extract::<rustok_api::RequestContext>()
             .await
             .ok();
-        let tenant_context = leptos_axum::extract::<rustok_api::TenantContext>()
+        let tenant = leptos_axum::extract::<rustok_api::TenantContext>()
             .await
-            .ok();
-
-        let (tenant_id, fallback_locale) = if let Some(tenant) = tenant_context.as_ref() {
-            (tenant.id, tenant.default_locale.clone())
-        } else {
-            let slug = super::configured_fallback_tenant_slug(tenant_slug.as_deref())?;
-            let tenant = TenantService::new(runtime_ctx.db_clone())
-                .get_tenant_by_slug(slug.as_str())
-                .await
-                .map_err(|_| public_internal_error())?;
-            (tenant.id, tenant.default_locale)
-        };
+            .map_err(|_| public_internal_error())?;
+        if tenant.id.is_nil() || !tenant.is_active {
+            return Err(public_internal_error());
+        }
+        let (tenant_id, fallback_locale) = (tenant.id, tenant.default_locale);
 
         // Native server functions are callable independently of the host UI
         // registry. Enforce the same tenant module gate as the GraphQL query.
@@ -653,7 +630,6 @@ async fn storefront_blog_native(
     #[cfg(not(feature = "ssr"))]
     {
         let _ = (
-            tenant_slug,
             post_slug,
             locale,
             tag,

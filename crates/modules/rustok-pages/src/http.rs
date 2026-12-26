@@ -21,7 +21,6 @@ use rustok_api::{
 };
 use rustok_core::events::TransactionalEventBus;
 use rustok_web::{HttpError, HttpResult};
-use sea_orm::DatabaseConnection;
 use uuid::Uuid;
 
 use crate::error::BUILDER_FEATURE_DISABLED_ERROR_CODE;
@@ -36,8 +35,7 @@ use crate::{
 
 #[derive(Clone)]
 pub struct PagesPublishHttpRuntime {
-    db: DatabaseConnection,
-    event_bus: TransactionalEventBus,
+    service: PageService,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -58,8 +56,8 @@ impl PagesPublishHttpRuntime {
             PagesHttpError::MissingDependency("TransactionalEventBus in HostRuntimeContext"),
         )?;
         Ok(Self {
-            db: runtime.db_clone(),
-            event_bus,
+            service: PageService::new(runtime.db_clone(), event_bus)
+                .with_module_settings_host(Some(runtime)),
         })
     }
 }
@@ -88,7 +86,8 @@ pub async fn publish_page(
     Json(input): Json<PublishPageInput>,
 ) -> HttpResult<Json<PublishPageResult>> {
     ensure_publish_permission(&auth)?;
-    PageService::new(runtime.db, runtime.event_bus)
+    runtime
+        .service
         .publish_reviewed(tenant.id, page_security(&auth), id, input)
         .await
         .map(Json)
@@ -119,7 +118,8 @@ pub async fn rollback_page(
     Json(input): Json<RollbackPageInput>,
 ) -> HttpResult<Json<RollbackPageResult>> {
     ensure_publish_permission(&auth)?;
-    PageService::new(runtime.db, runtime.event_bus)
+    runtime
+        .service
         .rollback_to_previous(tenant.id, page_security(&auth), id, input)
         .await
         .map(Json)
@@ -250,7 +250,7 @@ fn map_publication_error(error: PagesError) -> HttpError {
         PagesError::Forbidden(_) => HttpError::forbidden("PAGES_PERMISSION_DENIED", message),
         PagesError::Database(_)
         | PagesError::Core(_)
-        | PagesError::Tenant(_)
+        | PagesError::ModuleSettings(_)
         | PagesError::ArtifactIntegrity(_) => HttpError::internal(message),
         PagesError::Rich(rich) => {
             let code = rich
@@ -270,7 +270,8 @@ fn map_publication_error(error: PagesError) -> HttpError {
         }
         PagesError::Validation(_)
         | PagesError::DuplicateSlug { .. }
-        | PagesError::CannotDeletePublished
-        | PagesError::Content(_) => HttpError::bad_request("PAGES_PUBLICATION_FAILED", message),
+        | PagesError::CannotDeletePublished => {
+            HttpError::bad_request("PAGES_PUBLICATION_FAILED", message)
+        }
     }
 }

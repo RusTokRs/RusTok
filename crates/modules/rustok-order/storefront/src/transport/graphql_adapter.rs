@@ -125,7 +125,7 @@ pub(super) async fn complete_checkout(
             }),
         ),
         None,
-        configured_tenant_slug(),
+        rustok_graphql::configured_tenant_slug(),
         None,
     )
     .await
@@ -171,21 +171,6 @@ pub(super) async fn complete_checkout(
             .context
             .currency_code
             .or(Some(value.payment_collection.currency_code)),
-    })
-}
-
-fn configured_tenant_slug() -> Option<String> {
-    [
-        "RUSTOK_TENANT_SLUG",
-        "NEXT_PUBLIC_TENANT_SLUG",
-        "NEXT_PUBLIC_DEFAULT_TENANT_SLUG",
-    ]
-    .into_iter()
-    .find_map(|key| {
-        std::env::var(key).ok().and_then(|value| {
-            let value = value.trim().to_string();
-            (!value.is_empty()).then_some(value)
-        })
     })
 }
 

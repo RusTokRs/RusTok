@@ -111,7 +111,7 @@ need(entities, "PageRoutePublication", "entity export");
 
 for (const marker of [
   "record_published_route_snapshots_in_tx",
-  "storage_to_status(page_status)? != ContentStatus::Published",
+  "storage_to_status(page_status)? != PageStatus::Published",
   "page_route_publication::Entity::find()",
   "record_delete_route_tombstones_in_tx",
   'const PAGE_DELETED_ROUTE_REASON: &str = "Page deleted"',
@@ -125,7 +125,10 @@ ordered(lifecycle, [
   "if existing.status == \"published\"",
   "record_delete_route_tombstones_in_tx(&txn, tenant_id, page_id).await?",
   "page_translation::Entity::delete_many()",
-  "page::Entity::delete_by_id(page_id)",
+  "page::Entity::delete_many()",
+  ".filter(page::Column::TenantId.eq(tenant_id))",
+  ".filter(page::Column::Id.eq(page_id))",
+  ".exec(&txn)",
   "DomainEvent::NodeDeleted",
   "txn.commit().await?",
 ], "delete owner transaction ordering");

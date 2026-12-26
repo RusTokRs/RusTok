@@ -1,7 +1,8 @@
 mod graphql_adapter;
 mod native_server_adapter;
 
-use crate::model::SettingsSnapshot;
+use crate::core::active_settings;
+use crate::model::EmailSettings;
 use rustok_ui_transport::UiTransportPath;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -22,8 +23,8 @@ pub fn selected_path(path: Option<UiTransportPath>) -> UiTransportPath {
     )
 }
 
-pub async fn read(path: UiTransportPath, scope: RequestScope) -> Result<SettingsSnapshot, String> {
-    match path {
+pub async fn read(path: UiTransportPath, scope: RequestScope) -> Result<EmailSettings, String> {
+    let snapshot = match path {
         UiTransportPath::NativeServer => {
             let (tenant, actor) = native_identity(scope)?;
             native_server_adapter::email_settings_native(tenant, actor)
@@ -31,7 +32,8 @@ pub async fn read(path: UiTransportPath, scope: RequestScope) -> Result<Settings
                 .map_err(|error| error.to_string())
         }
         UiTransportPath::Graphql => graphql_adapter::read(scope).await,
-    }
+    }?;
+    active_settings(snapshot)
 }
 
 fn native_identity(scope: RequestScope) -> Result<(String, String), String> {
