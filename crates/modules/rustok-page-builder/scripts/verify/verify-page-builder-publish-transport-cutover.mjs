@@ -101,14 +101,14 @@ for (const marker of [
 for (const marker of [
   "if input.publish",
   "create the draft, review a runtime scenario, then use the atomic publish command",
-  "ContentStatus::Draft",
+  "PageStatus::Draft",
   "published_at: Set(None)",
 ]) {
   requireMarker(createService, marker, "Pages create service");
 }
 for (const forbidden of [
   "PageBuilderArtifactService::compile_source",
-  "ContentStatus::Published",
+  "PageStatus::Published",
   "DomainEvent::NodePublished",
   "ensure_builder_publish_enabled",
 ]) {

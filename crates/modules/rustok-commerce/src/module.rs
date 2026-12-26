@@ -107,7 +107,6 @@ mod tests {
         assert_eq!(
             module.dependencies(),
             &[
-                "tenant",
                 "cart",
                 "product",
                 "region",

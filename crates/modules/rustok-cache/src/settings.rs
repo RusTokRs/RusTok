@@ -48,13 +48,68 @@ fn resolve_redis_url_from(
     explicit_url: Option<&str>,
     lookup: impl Fn(&str) -> Option<String>,
 ) -> Option<String> {
-    explicit_url
-        .into_iter()
-        .map(str::to_string)
-        .chain(REDIS_URL_ENV_NAMES.into_iter().filter_map(lookup))
-        .map(|value| value.trim().to_string())
-        .find(|value| !value.is_empty())
+    resolve_redis_target_from(explicit_url, lookup).map(|(url, _)| url)
 }
+
+fn resolve_redis_target_from(
+    explicit_url: Option<&str>,
+    lookup: impl Fn(&str) -> Option<String>,
+) -> Option<(String, CacheDeploymentSource)> {
+    if let Some(url) = explicit_url.map(str::trim).filter(|url| !url.is_empty()) {
+        return Some((url.to_owned(), CacheDeploymentSource::Configuration));
+    }
+
+    REDIS_URL_ENV_NAMES
+        .into_iter()
+        .filter_map(lookup)
+        .find_map(|url| {
+            let url = url.trim();
+            (!url.is_empty()).then(|| (url.to_owned(), CacheDeploymentSource::Environment))
+        })
+}
+
+/// Input that determined the serving Cache deployment.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CacheDeploymentSource {
+    Configuration,
+    Environment,
+    Default,
+}
+
+impl CacheDeploymentSource {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Configuration => "configuration",
+            Self::Environment => "environment",
+            Self::Default => "default",
+        }
+    }
+}
+
+/// Selected primary backend; temporary failover belongs to health.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CacheDeploymentBackend {
+    Memory,
+    Redis,
+}
+
+impl CacheDeploymentBackend {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Memory => "memory",
+            Self::Redis => "redis",
+        }
+    }
+}
+
+/// Credential-free observation of the Cache backend selected at startup.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CacheDeploymentStatus {
+    pub backend: CacheDeploymentBackend,
+    pub source: CacheDeploymentSource,
+    pub restart_required: bool,
+}
+
 /// Deployment policy, distinct from the admin document's effective mode.
 /// Auto preserves the historical explicit URL/environment precedence.
 /// Memory never consults Redis environment variables. Redis requires a
@@ -79,10 +134,31 @@ impl CacheDeploymentMode {
         explicit_url: Option<&str>,
         lookup: impl Fn(&str) -> Option<String>,
     ) -> Option<String> {
-        match self {
-            Self::Memory => None,
-            Self::Auto | Self::Redis => resolve_redis_url_from(explicit_url, lookup),
+        self.resolve_target_from(explicit_url, lookup).0
+    }
+
+    pub(crate) fn resolve_target(
+        self,
+        explicit_url: Option<&str>,
+    ) -> (Option<String>, CacheDeploymentSource) {
+        self.resolve_target_from(explicit_url, |name| std::env::var(name).ok())
+    }
+
+    fn resolve_target_from(
+        self,
+        explicit_url: Option<&str>,
+        lookup: impl Fn(&str) -> Option<String>,
+    ) -> (Option<String>, CacheDeploymentSource) {
+        if self != Self::Memory {
+            if let Some((url, source)) = resolve_redis_target_from(explicit_url, lookup) {
+                return (Some(url), source);
+            }
         }
+        let source = match self {
+            Self::Auto => CacheDeploymentSource::Default,
+            Self::Memory | Self::Redis => CacheDeploymentSource::Configuration,
+        };
+        (None, source)
     }
 
     /// Whether the selected policy requires a Redis primary.

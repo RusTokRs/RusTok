@@ -12,9 +12,11 @@ Operational command adapters for the Profiles module.
 
 ## Interactions
 
-The crate uses Auth, Tenant and Profiles owner contracts. Customer enrichment
+The CLI host validates `--tenant-id` and supplies a resolved `CommandWorkspace`
+before backfill starts. Profiles uses the workspace ID for data isolation and
+the default locale for new profiles. Customer enrichment
 is an optional host-provided `CustomerReadPort`: a Content command uses the
-Auth name and Tenant default locale without querying a nonexistent Customer
+Auth name and workspace default locale without querying a nonexistent Customer
 schema. A selected provider's error fails the command; it is not treated as
 absence. The full CLI registry attaches the canonical Customer provider unless
 the host already supplied one. Backfill writes use the host Events publisher when supplied, the admitted PostgreSQL

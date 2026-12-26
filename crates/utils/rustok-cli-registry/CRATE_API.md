@@ -12,6 +12,10 @@ Key responsibilities:
 
 ## 2. Selected Distribution Registry Model
 
+The registry binds the platform workspace adapter to generated providers
+that declare scoped commands. Selection follows the command descriptor
+without branching on the module name.
+
 `SelectedDistributionRegistry`:
 - `empty()`: Creates an empty distribution registry.
 - `from_providers(Vec<Box<dyn CommandProvider>>)`: Constructs a registry from an explicit vector of boxed providers.

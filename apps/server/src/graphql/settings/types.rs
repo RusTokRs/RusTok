@@ -1,5 +1,49 @@
 use async_graphql::{InputObject, SimpleObject};
+use rustok_email::ports::EmailAdminSettingsSnapshot;
 use rustok_events_module::{IggyConnectorConfigurationSnapshot, IggyConnectorSettingsInput};
+
+/// The active, read-only Email deployment settings view.
+#[derive(SimpleObject)]
+pub struct EmailAdminSettingsPayload {
+    pub settings: EmailAdminDeploymentSettingsPayload,
+    pub schema_version: i32,
+}
+
+#[derive(SimpleObject)]
+pub struct EmailAdminDeploymentSettingsPayload {
+    pub enabled: bool,
+    pub provider: String,
+    pub from: String,
+    pub reset_base_url: Option<String>,
+    pub smtp: EmailAdminSmtpSettingsPayload,
+}
+
+#[derive(SimpleObject)]
+pub struct EmailAdminSmtpSettingsPayload {
+    pub host: String,
+    pub port: u16,
+    pub username: String,
+}
+
+impl From<EmailAdminSettingsSnapshot> for EmailAdminSettingsPayload {
+    fn from(snapshot: EmailAdminSettingsSnapshot) -> Self {
+        let settings = snapshot.settings;
+        Self {
+            settings: EmailAdminDeploymentSettingsPayload {
+                enabled: settings.enabled,
+                provider: settings.provider,
+                from: settings.from,
+                reset_base_url: settings.reset_base_url,
+                smtp: EmailAdminSmtpSettingsPayload {
+                    host: settings.smtp.host,
+                    port: settings.smtp.port,
+                    username: settings.smtp.username,
+                },
+            },
+            schema_version: snapshot.schema_version,
+        }
+    }
+}
 
 /// A single platform settings category and its JSON payload.
 #[derive(Debug, Clone, SimpleObject)]

@@ -10,8 +10,8 @@ use sea_orm::{
 use tracing::instrument;
 use uuid::Uuid;
 
+use crate::PageStatus;
 use rustok_api::{Action, PLATFORM_FALLBACK_LOCALE, Resource};
-use rustok_content::entities::node::ContentStatus;
 use rustok_core::SecurityContext;
 
 use crate::dto::{
@@ -59,7 +59,7 @@ fn validate_page_read(
 /// Metadata needed by the registered SEO provider. It cannot carry editor source.
 pub(crate) struct PageSeoMetadata {
     pub(crate) id: Uuid,
-    pub(crate) status: ContentStatus,
+    pub(crate) status: PageStatus,
     pub(crate) requested_locale: String,
     pub(crate) effective_locale: String,
     pub(crate) translation: Option<PageTranslationResponse>,
@@ -176,7 +176,7 @@ impl PageService {
             .await?
             .ok_or_else(|| PagesError::page_not_found(page_id))?;
         if !can_read_non_public_pages(security)
-            && storage_to_status(&page.status)? != ContentStatus::Published
+            && storage_to_status(&page.status)? != PageStatus::Published
         {
             return Err(PagesError::forbidden("Permission denied"));
         }
@@ -403,7 +403,7 @@ impl PageService {
             .select_only()
             .column(page::Column::Id)
             .filter(page::Column::TenantId.eq(tenant_id))
-            .filter(page::Column::Status.eq(status_to_storage(&ContentStatus::Published)));
+            .filter(page::Column::Status.eq(status_to_storage(&PageStatus::Published)));
         let published_pages = match visibility {
             PublishedSlugVisibility::AnyChannel => published_pages,
             PublishedSlugVisibility::PublicChannel(channel_slug) => {
@@ -429,7 +429,7 @@ impl PageService {
         else {
             return Ok(None);
         };
-        if storage_to_status(&page.status)? != ContentStatus::Published {
+        if storage_to_status(&page.status)? != PageStatus::Published {
             return Ok(None);
         }
         let channel_slugs = Self::load_channel_slugs(snapshot, tenant_id, page.id).await?;
@@ -500,12 +500,12 @@ impl PageService {
         if !can_read_non_public_pages(&security) {
             if matches!(
                 filter.status,
-                Some(ref status) if status != &ContentStatus::Published
+                Some(ref status) if status != &PageStatus::Published
             ) {
                 return Ok((Vec::new(), 0));
             }
-            select = select
-                .filter(page::Column::Status.eq(status_to_storage(&ContentStatus::Published)));
+            select =
+                select.filter(page::Column::Status.eq(status_to_storage(&PageStatus::Published)));
         }
         if let Some(status) = filter.status {
             select = select.filter(page::Column::Status.eq(status_to_storage(&status)));
@@ -595,13 +595,13 @@ impl PageService {
         if filter.has_unpublished_edits
             || filter
                 .status
-                .is_some_and(|status| status != ContentStatus::Published)
+                .is_some_and(|status| status != PageStatus::Published)
         {
             return Ok((Vec::new(), 0));
         }
         let mut select = page::Entity::find()
             .filter(page::Column::TenantId.eq(tenant_id))
-            .filter(page::Column::Status.eq(status_to_storage(&ContentStatus::Published)));
+            .filter(page::Column::Status.eq(status_to_storage(&PageStatus::Published)));
         if let Some(template) = filter.template {
             select = select.filter(page::Column::Template.eq(template));
         }
@@ -775,7 +775,7 @@ impl PageService {
         let limit = normalize_page_list_size(limit);
         let mut select = page::Entity::find()
             .filter(page::Column::TenantId.eq(tenant_id))
-            .filter(page::Column::Status.eq(status_to_storage(&ContentStatus::Published)));
+            .filter(page::Column::Status.eq(status_to_storage(&PageStatus::Published)));
         if public_only {
             select = apply_public_page_channel_filter(select, tenant_id, None);
         }
@@ -1154,7 +1154,7 @@ mod snapshot_tests {
         let select = apply_public_page_channel_filter(
             page::Entity::find()
                 .filter(page::Column::TenantId.eq(tenant_id))
-                .filter(page::Column::Status.eq(status_to_storage(&ContentStatus::Published))),
+                .filter(page::Column::Status.eq(status_to_storage(&PageStatus::Published))),
             tenant_id,
             Some("web"),
         );

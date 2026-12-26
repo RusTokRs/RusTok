@@ -24,7 +24,7 @@
     "authenticated_list_behavior_preserved": true,
     "native_selected_detail_and_list_share_tenant_fallback": true,
     "native_tenant_context_uses_tenant_default_locale": true,
-    "native_tenant_slug_lookup_uses_loaded_tenant_default_locale": true,
+    "native_locale_rejects_secondary_tenant_lookup": true,
     "blank_tenant_default_uses_platform_fallback": true,
     "graphql_public_detail_and_list_share_tenant_fallback": true,
     "channel_visibility_filter_preserved": true,

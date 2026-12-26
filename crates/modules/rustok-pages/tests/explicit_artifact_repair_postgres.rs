@@ -1,3 +1,5 @@
+mod support;
+
 use std::collections::HashSet;
 use std::env;
 use std::error::Error;
@@ -16,7 +18,6 @@ use rustok_pages::entities::{
     page, page_artifact_binding_replacement_operation, page_artifact_rebuild_operation, page_body,
     page_publish_rebuild_source, page_published_landing_artifact, page_static_landing_artifact,
 };
-use rustok_pages::services::PageService;
 use rustok_pages::{
     PAGE_ARTIFACT_BINDING_REPLACEMENT_CURRENT_CONFLICT, PAGE_ARTIFACT_REBUILD_IDEMPOTENCY_CONFLICT,
     PAGES_CACHE_ENTITY_KIND, PagesError, PagesModule,
@@ -94,7 +95,7 @@ async fn explicit_repair_receipts_and_activation_are_atomic_on_postgres() -> Tes
     let tenant_id = Uuid::new_v4();
     enable_pages_module(&db, tenant_id).await?;
     let event_bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
-    let service = PageService::new(db.clone(), event_bus.clone());
+    let service = support::page_service(db.clone(), event_bus.clone());
     let reviewed = PageBuilderReviewedPublishRuntime::new(
         "explicit-artifact-repair-postgres",
         json!({ "surface": "storefront", "channel": "web" }),

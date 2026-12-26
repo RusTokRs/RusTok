@@ -8,7 +8,7 @@ use sea_orm::DatabaseConnection;
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr, Statement};
 use uuid::Uuid;
 
-use crate::module_lifecycle::StaticModuleSettingsSnapshot;
+use crate::module_lifecycle::{StaticModuleSettingsGrant, StaticModuleSettingsSnapshot};
 use crate::ports::PortError;
 use async_trait::async_trait;
 
@@ -26,6 +26,20 @@ pub trait StaticModuleSettingsTransactionReader: Send + Sync {
         tenant_id: Uuid,
         module_slug: &str,
     ) -> Result<Option<StaticModuleSettingsSnapshot>, PortError>;
+
+    /// Read feature settings independently of lifecycle intent. Providers that
+    /// only know effective enablement cannot safely infer a grant.
+    async fn granted_settings_in_tx(
+        &self,
+        _txn: &DatabaseTransaction,
+        _tenant_id: Uuid,
+        _module_slug: &str,
+    ) -> Result<StaticModuleSettingsGrant, PortError> {
+        Err(PortError::unavailable(
+            "modules.static_grant_unavailable",
+            "Exact module grant is unavailable",
+        ))
+    }
 }
 
 /// Shared transaction-aware static settings reader published by the host.
@@ -49,6 +63,17 @@ impl SharedStaticModuleSettingsTransactionReader {
         module_slug: &str,
     ) -> Result<Option<StaticModuleSettingsSnapshot>, PortError> {
         self.0.settings_in_tx(txn, tenant_id, module_slug).await
+    }
+
+    pub async fn granted_settings_in_tx(
+        &self,
+        txn: &DatabaseTransaction,
+        tenant_id: Uuid,
+        module_slug: &str,
+    ) -> Result<StaticModuleSettingsGrant, PortError> {
+        self.0
+            .granted_settings_in_tx(txn, tenant_id, module_slug)
+            .await
     }
 }
 

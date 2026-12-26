@@ -1,3 +1,5 @@
+mod support;
+
 use std::error::Error;
 use std::sync::Arc;
 
@@ -13,7 +15,7 @@ use rustok_pages::entities::{
     page, page_artifact_binding_replacement_operation, page_publish_rebuild_source,
     page_published_landing_artifact, page_static_landing_artifact,
 };
-use rustok_pages::services::{PageBuilderArtifactService, PageService};
+use rustok_pages::services::PageBuilderArtifactService;
 use rustok_pages::{PAGE_ARTIFACT_BINDING_REPLACEMENT_CURRENT_CONFLICT, PagesError, PagesModule};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectOptions, ConnectionTrait, Database, DatabaseConnection,
@@ -30,7 +32,7 @@ async fn explicit_binding_replacement_switches_exact_rebuild_and_replays() -> Te
     let tenant_id = Uuid::new_v4();
     let db = setup_db(tenant_id).await?;
     let event_bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
-    let service = PageService::new(db.clone(), event_bus);
+    let service = support::page_service(db.clone(), event_bus);
     let reviewed = PageBuilderReviewedPublishRuntime::new(
         "explicit-artifact-binding-replacement",
         json!({ "surface": "storefront", "channel": "web" }),
@@ -303,6 +305,10 @@ async fn setup_db(tenant_id: Uuid) -> TestResult<DatabaseConnection> {
         )"
         .to_string(),
     ))
+    .await?;
+    db.execute_unprepared(
+        "CREATE VIEW IF NOT EXISTS tenant_identity_keys AS SELECT id FROM tenants",
+    )
     .await?;
 
     // Channel's OAuth binding migrations inspect the Auth-owned tenant key.

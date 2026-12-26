@@ -19,8 +19,14 @@ use crate::module::{
 /// (globally active) without being mandatory in the distribution.
 #[derive(Clone, Default)]
 pub struct ModuleRegistry {
-    core_modules: Arc<HashMap<String, Arc<dyn RusToKModule>>>,
-    optional_modules: Arc<HashMap<String, Arc<dyn RusToKModule>>>,
+    core_modules: Arc<HashMap<String, RegisteredModule>>,
+    optional_modules: Arc<HashMap<String, RegisteredModule>>,
+}
+
+#[derive(Clone)]
+struct RegisteredModule {
+    module: Arc<dyn RusToKModule>,
+    package_manifest: Option<&'static str>,
 }
 
 impl ModuleRegistry {
@@ -31,31 +37,57 @@ impl ModuleRegistry {
         }
     }
 
-    pub fn register<M: RusToKModule + 'static>(mut self, module: M) -> Self {
+    pub fn register<M: RusToKModule + 'static>(self, module: M) -> Self {
+        self.register_module(module, None)
+    }
+
+    /// Registers a native module with the immutable bytes of its package declaration.
+    pub fn register_package<M: RusToKModule + 'static>(
+        self,
+        module: M,
+        package_manifest: &'static str,
+    ) -> Self {
+        self.register_module(module, Some(package_manifest))
+    }
+
+    fn register_module<M: RusToKModule + 'static>(
+        mut self,
+        module: M,
+        package_manifest: Option<&'static str>,
+    ) -> Self {
         let slug = module.slug();
         assert!(
             !self.contains(slug),
             "module slug `{slug}` is already registered"
         );
 
-        match module.kind() {
-            ModuleKind::Core => {
-                let map = Arc::make_mut(&mut self.core_modules);
-                map.insert(slug.to_string(), Arc::new(module));
-            }
-            ModuleKind::Optional => {
-                let map = Arc::make_mut(&mut self.optional_modules);
-                map.insert(slug.to_string(), Arc::new(module));
-            }
-        }
+        let modules = match module.kind() {
+            ModuleKind::Core => &mut self.core_modules,
+            ModuleKind::Optional => &mut self.optional_modules,
+        };
+        Arc::make_mut(modules).insert(
+            slug.to_string(),
+            RegisteredModule {
+                module: Arc::new(module),
+                package_manifest,
+            },
+        );
         self
     }
 
     pub fn get(&self, slug: &str) -> Option<&dyn RusToKModule> {
+        self.entry(slug).map(|entry| entry.module.as_ref())
+    }
+
+    /// Returns only the package evidence supplied when this module was registered.
+    pub fn package_manifest(&self, slug: &str) -> Option<&'static str> {
+        self.entry(slug).and_then(|entry| entry.package_manifest)
+    }
+
+    fn entry(&self, slug: &str) -> Option<&RegisteredModule> {
         self.core_modules
             .get(slug)
             .or_else(|| self.optional_modules.get(slug))
-            .map(|module| module.as_ref())
     }
 
     /// Returns `true` if the module is registered as `ModuleKind::Core`.
@@ -64,12 +96,8 @@ impl ModuleRegistry {
     }
 
     pub fn list(&self) -> Vec<&dyn RusToKModule> {
-        let mut modules: Vec<&dyn RusToKModule> = self
-            .core_modules
-            .values()
-            .chain(self.optional_modules.values())
-            .map(|module| module.as_ref())
-            .collect();
+        let mut modules: Vec<&dyn RusToKModule> =
+            self.modules().map(|module| module.as_ref()).collect();
         modules.sort_by_key(|module| module.slug());
         modules
     }
@@ -79,6 +107,7 @@ impl ModuleRegistry {
         self.core_modules
             .values()
             .chain(self.optional_modules.values())
+            .map(|entry| &entry.module)
     }
 
     pub fn migrations(&self) -> Vec<ModuleMigration> {

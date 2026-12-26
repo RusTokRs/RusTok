@@ -527,28 +527,26 @@ The **Redis target is deployment configuration**: the runtime resolves it once a
 settings service therefore reports the deployment-resolved document for the `cache` category and
 rejects a write that would redirect it, instead of persisting a value that nothing reads.
 
-The cache admin server functions are real adapters, not fixtures: Redis health comes from the
-runtime `CacheService` published in the host context, and settings are read/persisted through
-`CacheSettingsAdminPort` (implemented by the host settings service).
+Leptos and Next Admin read the active deployment from
+`CacheService::deployment_status()`. The response contains the selected primary
+backend, deployment input source and restart requirement. It reads the serving
+process's immutable selection without looking up tenant settings, probing
+Redis, or returning a host, URL or credentials. The deployment view requires
+effective `settings:read` in the routed tenant on both transports.
 
-Both the native server functions and the GraphQL resolvers they stand in for evaluate **one**
-authority rule, `rustok_api::authorizes_host_or_permission`: a caller is allowed when its
-permission snapshot carries the required settings permission (`settings:read` for diagnostics and
-the settings document, `settings:manage` for a write) **or** when the request carries host-global
-authority of the matching level. The rule also owns the request-scoped host authority
-(`rustok_api::{with_host_authority_scope, current_host_authority}`), so no transport can invent a
-second, stricter-or-looser check; tenant scoping is enforced separately on both paths.
+`cacheHealth` is a separate diagnostic snapshot, with its existing tenant
+`settings:read` or host read authority. A Redis deployment remains labelled
+Redis when connectivity is degraded. Deployment changes are applied through
+deployment configuration and restart. Historical platform audit-mirror
+handling remains in the generic Settings service.
 
 ## Interactions
 
 - Owns the [`rustok-cache-ports`](ports/README.md) backend contract. Consumers import the port directly.
 - Uses Core for module contracts and the in-memory backend implementation.
 - Used by `apps/server` to build tenant, RBAC and other runtime caches.
-- Publishes a narrow admin surface (`admin/`: cache health plus the `cache` settings document)
-  and no RBAC vocabulary of its own. Access is decided by the host contract
-  (`rustok_api::authorizes_host_or_permission`: `settings:read`/`settings:manage` inside the tenant
-  scope, or the matching host-global authority) and evaluated identically by the GraphQL and
-  native transports.
+- Publishes Cache deployment status and health through independent read operations
+  for the module-owned Leptos and Next Admin pages.
 
 ## Entry points
 
@@ -572,7 +570,7 @@ second, stricter-or-looser check; tenant scoping is enforced separately on both 
 - `CacheGenerationStats` / `CacheGenerationError`
 - `CacheHealthReport` / `CacheBackendOptions`
 - `CacheService::redis_status` / `RedisCacheStatus`
-- `CacheSettings` / `CacheSettingsAdminPort` / `SharedCacheSettingsAdmin`
+- `CacheSettings` / `CacheDeploymentStatus`
 - `CacheService::reconcile_local_state` / `CacheBackend::reconcile_local_state`
 
 ## Verification

@@ -59,8 +59,10 @@ Server readiness probes the configured SMTP sender with the existing non-critica
 ## Administration UI
 
 Email owns the [Leptos admin package](admin/README.md) and the Next.js Email
-package. The Platform Settings service remains the owner of persisted
-configuration, redaction, and schema revisions.
+package. Both clients use the typed `emailAdminSettings` operation or its
+native counterpart under the scoped `settings:read` permission. The host
+projects active deployment configuration without reading a tenant settings
+row. Legacy Platform Settings reads serialize the same safe projection.
 
 SMTP submission on port 587 requires STARTTLS. Port 465 and other ports retain
 implicit TLS; plaintext fallback is never permitted. All SMTP exchanges have a

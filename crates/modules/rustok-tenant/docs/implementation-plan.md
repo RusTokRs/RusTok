@@ -1,5 +1,39 @@
 # Implementation plan for `rustok-tenant`
 
+## Core Tenant and application isolation
+
+[Tenant remains required](../../../../DECISIONS/2026-12-26-core-tenant-isolation.md).
+The manifest and Distribution already register it as core. Keep that
+registration, Root binding and migration chain in both deployment modes.
+
+1. Bind persistence, settings, cache, events, jobs, search and files at the
+   platform boundary. Verify an unchanged extension with one project and
+   after enabling multi-tenant routing with two projects.
+2. Move remaining direct Tenant port usage in ordinary packages into
+   platform adapters. Apply the same boundary to CLI and generated templates.
+   Keep existing keys, constraints and filters until the replacement covers
+   all access paths, including retries and rollback.
+3. Verify that a routing failure denies access, revoking one project's grant
+   leaves the second operational and changing modes preserves Root identity,
+   settings, revisions and command replay.
+
+Pages, Channel, Translation and Translation Admin now consume the
+[application language contract](../../../libs/rustok-api/src/locale.rs).
+The host adapts the selected authority once during composition. The adapter
+validates the response identity before returning the language snapshot.
+The remaining three application packages now use platform operations.
+Automation resolves a webhook destination, SEO restores the original context
+of queued work and Commerce reads the admitted storefront language policy.
+The [dependency guard](../../../../scripts/architecture_dependency_guard.py)
+rejects production dependencies on Tenant and its ports in ordinary modules,
+including nested UI and CLI packages. The
+[embedded test host](../../../utils/rustok-test-host/README.md) provides
+fixtures for SEO and Commerce as a development dependency.
+
+This removes direct package edges. Explicit request context and shared-table
+predicates remain until the platform can enforce equivalent data isolation.
+Runtime verification of these changes is pending.
+
 ## Current state
 
 `rustok-tenant` owns tenant identity and validation, tenant lifecycle events,
@@ -50,11 +84,10 @@ same-SHA execution is still required.
 The portable [Tenant ports package](../ports/README.md) owns
 `TenantReadPort`, `TenantLocalePolicyPort`, their DTOs and the selected
 `TenantStorefrontReadBinding`. The runtime reexports identical types and
-retains native realization. Commerce `StoreContextService` consumes the
-selected pair and canonical `TenantLocale`; it no longer imports the runtime or queries
-owner tables or normalizes locales independently. The active tenant projection
-admits the request; the policy projection independently supplies the default
-and enabled locales, even when a change commits between the two reads. The native storefront module-
+retains native realization. The host adapts the selected pair into
+`rustok_api::StorefrontLanguages`. The active project read admits the request.
+The subsequent language snapshot supplies the current default and enabled
+locales even if a change commits between reads. The native storefront module-
 state adapter extracts `TenantContext` and never accepts a client tenant slug.
 
 The cross-owner trust sweep also found host-global Events/System/Settings
@@ -108,7 +141,9 @@ and the [accepted Root Tenant decision](../../../../DECISIONS/2026-12-25-root-te
 The [server adapter](../../../../docs/operations/tenant-runtime-profiles.md#root-tenant-administration)
 composes Installer evidence, Tenant writes and current Auth/RBAC membership.
 The Root API and the existing host operator retain separate authority.
-The existing Tenant overview is native-only.
+The tenant-local overview and language editor are available in native Leptos.
+Both Admin clients now mount the Root workspace against the same REST
+operations. Browser and deployed-profile evidence remains open.
 
 ### Identity and access
 
@@ -148,15 +183,20 @@ The existing Tenant overview is native-only.
 ### Tenant workspace
 
 - [ ] Compose the same authorized list, create, inspect, pause and resume
-  flows in Leptos and Next.js. Add the missing Next Tenant surface. Reuse
-  provisioning and verify identity, languages, initial administrator, role
-  and event commit together. Keep customer administration outside the global
-  management routes. Clear outstanding reads and drafts on scope changes.
+  flows in Leptos and Next.js. Both clients use the existing Root operations
+  for the paginated list, provisioning and activity changes. The list carries
+  the authoritative Root UUID and active profile. Next navigation requires a
+  current Root authority response, and both workspaces discard drafts and
+  observations on a session scope change. Browser verification of these flows
+  and transactional provisioning of identity, languages, role and events
+  remains open.
 - [ ] Show the [Modules assignment view](../../rustok-modules/docs/implementation-plan.md#tenant-assignment-and-native-settings)
   in a tenant card. Present registered, allowed, enabled and effective
-  state with reasons. Submit scoped changes through Modules. Link to the
-  authorized owner editor for values. Record tenant preferences through
-  Tenant with the shared [library](../../../libs/rustok-settings/docs/implementation-plan.md).
+  state with reasons. The optional native module list and grant commands are
+  wired on both clients. A lost response leaves the exact grant command
+  available for retry. The combined installed-module view, link to the owner
+  settings editor and tenant preference cutover to the shared
+  [library](../../../libs/rustok-settings/docs/implementation-plan.md) remain open.
 - [ ] Distinguish permission to manage available modules, install marketplace
   packages, supply tenant extensions, connect services and run scripts.
   Verify per-installation authorization and withdrawal with Modules and RBAC.
@@ -230,10 +270,10 @@ service credential, and the Root actor after membership removal.
    The source-level owner/outbox checks are not worker or multi-replica
    deployment evidence.
 
-9. **Keep ownership closed.** New runtime, admin, Translation, commerce or
-   installer consumers must use the typed owner ports; direct `tenant_locales`
-   access, first-active-tenant authority and low-level module-state writes are
-   prohibited.
+9. **Keep ownership closed.** Platform adapters use the typed owner ports.
+   Applications consume the operation they need through the host. Never read
+   `tenant_locales` directly, select the first active tenant for authority or
+   write module state outside Modules.
 
 ## Verification
 

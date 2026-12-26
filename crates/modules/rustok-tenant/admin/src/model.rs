@@ -65,3 +65,66 @@ pub enum SiteLanguageSaveOutcome {
     Saved,
     Rejected(String),
 }
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct RootTenantPage {
+    pub root_tenant_id: uuid::Uuid,
+    pub active_profile: RootRuntimeProfile,
+    pub routing_domain_required: bool,
+    pub tenants: Vec<RootTenant>,
+    pub total: u64,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct RootTenant {
+    pub id: uuid::Uuid,
+    pub slug: String,
+    pub name: String,
+    pub domain: Option<String>,
+    pub is_active: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RootRuntimeProfile {
+    SingleTenant,
+    MultiTenant,
+    Development,
+}
+
+#[derive(Clone, Serialize)]
+pub struct CreateTenant {
+    pub name: String,
+    pub slug: String,
+    pub domain: Option<String>,
+    pub admin: InitialAdmin,
+}
+
+#[derive(Clone, Serialize)]
+pub struct InitialAdmin {
+    pub name: String,
+    pub email: String,
+    pub password: String,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct NativeAssignment {
+    pub grant: NativeGrant,
+    pub tenant_enabled: Option<bool>,
+    pub default_enabled: bool,
+    pub effective: rustok_api::ModuleEffectivePolicyDecisionView,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct NativeGrant {
+    pub module_slug: String,
+    pub allowed: bool,
+    pub revision: u64,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct ChangeGrant {
+    pub allowed: bool,
+    pub expected_revision: u64,
+    pub idempotency_key: uuid::Uuid,
+}

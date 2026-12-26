@@ -1,4 +1,7 @@
 // Migration-backed authenticated transport fixture shared by owner API scenarios.
+#[path = "policy.rs"]
+mod policy;
+
 use crate::support::apply_blog_schema;
 use axum::{Extension, Router, body::Body, http::StatusCode};
 use rustok_api::{AuthContext, RequestContext, TenantContext};
@@ -145,6 +148,7 @@ pub fn router_with_channel(
         Arc::new(UnusedCategoryCleanup);
     let taxonomy_port = rustok_content_orchestration::in_process_blog_taxonomy_port(db.clone());
     let mut host = rustok_api::HostRuntimeContext::new(db.clone())
+        .with_shared_value(policy::reader(&db))
         .with_shared_value(bus)
         .with_shared_value(cleanup)
         .with_shared_value(taxonomy_port);

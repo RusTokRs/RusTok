@@ -49,6 +49,7 @@ pub struct BlogHttpRuntime {
     db: DatabaseConnection,
     event_bus: TransactionalEventBus,
     comments_thread_port: Option<Arc<dyn CommentsThreadPort>>,
+    policy: Option<rustok_api::module_policy::SharedModuleEffectivePolicyReader>,
     settings_reader: Option<SharedStaticModuleSettingsReader>,
     category_delete_cleanup: Arc<dyn BlogCategoryDeleteCleanupPort>,
     taxonomy_port: Arc<dyn BlogTaxonomyPort>,
@@ -127,6 +128,7 @@ impl BlogHttpRuntime {
             db: runtime.db_clone(),
             event_bus,
             comments_thread_port: runtime.shared_get::<Arc<dyn CommentsThreadPort>>(),
+            policy: runtime.shared_get(),
             settings_reader: runtime.shared_get::<SharedStaticModuleSettingsReader>(),
             category_delete_cleanup,
             taxonomy_port,
@@ -139,19 +141,26 @@ pub(super) async fn ensure_blog_module_enabled(
     runtime: &BlogHttpRuntime,
     tenant_id: Uuid,
 ) -> HttpResult<()> {
-    match rustok_api::is_tenant_module_enabled(&runtime.db_clone(), tenant_id, "blog").await {
-        Ok(true) => Ok(()),
-        Ok(false) => Err(HttpError::new(
-            StatusCode::FORBIDDEN,
-            "MODULE_NOT_ENABLED",
-            "Module 'blog' is not enabled for this tenant",
-        )),
-        Err(_) => Err(HttpError::new(
+    let unavailable = || {
+        HttpError::new(
             StatusCode::INTERNAL_SERVER_ERROR,
             "INTERNAL_SERVER_ERROR",
             "The Blog operation could not be completed",
-        )),
+        )
+    };
+    let policy = runtime.policy.as_ref().ok_or_else(unavailable)?;
+    if !policy
+        .is_enabled(tenant_id, "blog")
+        .await
+        .map_err(|_| unavailable())?
+    {
+        return Err(HttpError::new(
+            StatusCode::FORBIDDEN,
+            "MODULE_NOT_ENABLED",
+            "Module 'blog' is not enabled for this tenant",
+        ));
     }
+    Ok(())
 }
 
 pub fn axum_router(runtime: &HostRuntimeContext) -> Result<Router, crate::BlogError> {

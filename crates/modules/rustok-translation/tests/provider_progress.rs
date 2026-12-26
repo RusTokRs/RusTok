@@ -6,10 +6,8 @@ use std::{
 
 use async_trait::async_trait;
 use chrono::Utc;
+use rustok_api::{LocalePolicy, LocalePolicyEntry, LocalePolicyPort};
 use rustok_api::{PortActor, PortContext, PortError, TenantLocale};
-use rustok_tenant_ports::{
-    TenantLocalePolicyEntry, TenantLocalePolicyPort, TenantLocalePolicyProjection,
-};
 use rustok_translation::{
     ProviderProjectionFreshness, ReplaceRequiredTargetLocalesInput, TranslationError,
     TranslationPolicyService, TranslationProgressService, entities::provider_checkpoint,
@@ -35,21 +33,18 @@ struct ProgressProvider {
     alternate_target_cursor: Option<Arc<Mutex<Option<OpaqueCursor>>>>,
 }
 
-struct TestTenantLocalePolicies;
+struct TestLocalePolicies;
 
 #[async_trait]
-impl TenantLocalePolicyPort for TestTenantLocalePolicies {
-    async fn read_locale_policy(
-        &self,
-        context: PortContext,
-    ) -> Result<TenantLocalePolicyProjection, PortError> {
-        Ok(TenantLocalePolicyProjection {
-            tenant_id: Uuid::parse_str(&context.tenant_id).unwrap(),
+impl LocalePolicyPort for TestLocalePolicies {
+    async fn read_locale_policy(&self, context: PortContext) -> Result<LocalePolicy, PortError> {
+        Uuid::parse_str(&context.tenant_id).unwrap();
+        Ok(LocalePolicy {
             revision: 7,
             default_locale: TenantLocale::new("en").unwrap(),
             locales: ["en", "de", "fr"]
                 .into_iter()
-                .map(|locale| TenantLocalePolicyEntry {
+                .map(|locale| LocalePolicyEntry {
                     locale: TenantLocale::new(locale).unwrap(),
                     name: locale.to_string(),
                     native_name: locale.to_string(),
@@ -62,8 +57,8 @@ impl TenantLocalePolicyPort for TestTenantLocalePolicies {
     }
 }
 
-fn tenant_locale_policies() -> Arc<dyn TenantLocalePolicyPort> {
-    Arc::new(TestTenantLocalePolicies)
+fn locale_policies() -> Arc<dyn LocalePolicyPort> {
+    Arc::new(TestLocalePolicies)
 }
 
 #[async_trait]
@@ -204,11 +199,8 @@ async fn provider_progress_reports_unknown_current_and_behind_without_comparing_
             alternate_target_cursor: None,
         })
         .unwrap();
-    let service = TranslationProgressService::new(
-        database.clone(),
-        Arc::new(registry),
-        tenant_locale_policies(),
-    );
+    let service =
+        TranslationProgressService::new(database.clone(), Arc::new(registry), locale_policies());
     let owner_slug = OwnerSlug::new("media").unwrap();
     let resource_kind = ResourceKind::new("asset").unwrap();
     let source_locale = TenantLocale::new("en").unwrap();
@@ -334,9 +326,9 @@ async fn provider_progress_reports_unknown_current_and_behind_without_comparing_
 #[tokio::test]
 async fn required_policy_drives_cross_locale_provider_denominators_and_freshness() {
     let (database, tenant_id) = database_fixture().await;
-    let tenant_locale_policies = tenant_locale_policies();
+    let locale_policies = locale_policies();
     let policy_service =
-        TranslationPolicyService::new(database.clone(), Arc::clone(&tenant_locale_policies));
+        TranslationPolicyService::new(database.clone(), Arc::clone(&locale_policies));
     policy_service
         .replace_required_target_locales(
             write_context(tenant_id, "required-progress-policy"),
@@ -375,8 +367,7 @@ async fn required_policy_drives_cross_locale_provider_denominators_and_freshness
     .insert(&database)
     .await
     .unwrap();
-    let service =
-        TranslationProgressService::new(database, Arc::new(registry), tenant_locale_policies);
+    let service = TranslationProgressService::new(database, Arc::new(registry), locale_policies);
 
     let current = service
         .read_required_provider_progress(
@@ -461,7 +452,7 @@ async fn provider_progress_rejects_invalid_facts_and_missing_capability() {
     let service = TranslationProgressService::new(
         database.clone(),
         Arc::new(invalid_registry),
-        tenant_locale_policies(),
+        locale_policies(),
     );
     let error = service
         .read_provider_progress(
@@ -490,7 +481,7 @@ async fn provider_progress_rejects_invalid_facts_and_missing_capability() {
     let service = TranslationProgressService::new(
         database,
         Arc::new(unsupported_registry),
-        tenant_locale_policies(),
+        locale_policies(),
     );
     let error = service
         .read_provider_progress(
@@ -523,7 +514,7 @@ async fn provider_progress_propagates_provider_failure_and_rejects_corrupt_check
     let service = TranslationProgressService::new(
         database.clone(),
         Arc::new(failed_registry),
-        tenant_locale_policies(),
+        locale_policies(),
     );
     let error = service
         .read_provider_progress(
@@ -565,11 +556,8 @@ async fn provider_progress_propagates_provider_failure_and_rejects_corrupt_check
             alternate_target_cursor: None,
         })
         .unwrap();
-    let service = TranslationProgressService::new(
-        database,
-        Arc::new(valid_registry),
-        tenant_locale_policies(),
-    );
+    let service =
+        TranslationProgressService::new(database, Arc::new(valid_registry), locale_policies());
     let error = service
         .read_provider_progress(
             context(tenant_id),

@@ -816,12 +816,7 @@ pub fn compose_application_router(
         )
         .with_shared_value(static_installed_module_reader)
         .with_shared_value(static_module_registry_reader)
-        .with_shared_value(crate::services::email_admin_settings::shared(&middleware_runtime_ctx))
-        .with_shared_value(
-            crate::services::cache_settings_admin::ServerCacheSettingsAdmin::shared(
-                &middleware_runtime_ctx,
-            ),
-        );
+        .with_shared_value(crate::services::email_admin_settings::shared(&middleware_runtime_ctx));
     #[cfg(feature = "mod-seo")]
     let server_fn_runtime_ctx = server_fn_runtime_ctx.with_shared_value(
         crate::services::static_module_settings_admin::ServerSeoDefaultsAdminWriter::shared(

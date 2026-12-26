@@ -29,7 +29,7 @@ const createApiModule = (mockGraphqlRequest) => {
   const exports = {};
   compileFunction(
     `${cleanApiSource}\nObject.assign(exports, {
-      PLATFORM_SETTINGS_QUERY,
+      EMAIL_ADMIN_SETTINGS_QUERY,
       getEmailSettings
     });`,
     ['graphqlRequest', 'exports']
@@ -67,21 +67,20 @@ const deployment = {
   enabled: true,
   provider: 'smtp',
   from: 'sender@example.test',
-  reset_base_url: 'https://example.test/reset',
+  resetBaseUrl: 'https://example.test/reset',
   smtp: { host: 'smtp.example.test', port: 465, username: 'sender' }
 };
 
 test('email reads the active deployment document and propagates tenant/session scope', async () => {
   const api = createApiModule(async (query, vars, bearer, tenant, options) => {
-    assert.match(query, /platformSettings/);
-    assert.deepEqual(vars, { category: 'email' });
+    assert.match(query, /emailAdminSettings/);
+    assert.deepEqual(vars, {});
     assert.equal(bearer, undefined);
     assert.equal(tenant, 'tenant-slug');
     assert.equal(options.expectedSessionId, 'session');
     return {
-      platformSettings: {
-        category: 'email',
-        settings: JSON.stringify(deployment),
+      emailAdminSettings: {
+        settings: deployment,
         schemaVersion: 0
       }
     };
@@ -100,13 +99,12 @@ test('email reads the active deployment document and propagates tenant/session s
 test('email rejects malformed or incomplete responses instead of showing fabricated defaults', async () => {
   for (const document of [
     'broken',
-    '{}',
-    '[]',
-    JSON.stringify({ ...deployment, enabled: 'false' })
+    {},
+    [],
+    { ...deployment, enabled: 'false' }
   ]) {
     const api = createApiModule(async () => ({
-      platformSettings: {
-        category: 'email',
+      emailAdminSettings: {
         settings: document,
         schemaVersion: 0
       }
@@ -115,16 +113,12 @@ test('email rejects malformed or incomplete responses instead of showing fabrica
   }
 });
 
-test('email reads reject missing revisions and wrong categories', async () => {
+test('email reads reject missing and nonzero deployment revisions', async () => {
   for (const response of [
-    { category: 'email', settings: JSON.stringify(deployment) },
-    {
-      category: 'cache',
-      settings: JSON.stringify(deployment),
-      schemaVersion: 0
-    }
+    { settings: deployment },
+    { settings: deployment, schemaVersion: 1 }
   ]) {
-    const api = createApiModule(async () => ({ platformSettings: response }));
+    const api = createApiModule(async () => ({ emailAdminSettings: response }));
     await assert.rejects(api.getEmailSettings(), TypeError);
   }
 });

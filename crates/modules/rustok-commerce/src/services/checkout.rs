@@ -84,7 +84,7 @@ impl CheckoutService {
     pub fn new(
         db: DatabaseConnection,
         event_bus: TransactionalEventBus,
-        tenant_read: rustok_tenant_ports::TenantStorefrontReadBinding,
+        storefront_languages: rustok_api::StorefrontLanguages,
         region_read_port: Arc<dyn rustok_region_ports::RegionReadPort>,
         cart_checkout_port: Arc<dyn CartCheckoutPort>,
         inventory_reservation_port: Arc<dyn InventoryReservationPort>,
@@ -98,7 +98,7 @@ impl CheckoutService {
             payment_service: PaymentService::new(db.clone()),
             payment_provider_registry: PaymentProviderRegistry::with_manual_provider(),
             fulfillment_service: FulfillmentService::new(db.clone()),
-            context_service: StoreContextService::new(tenant_read, region_read_port),
+            context_service: StoreContextService::new(storefront_languages, region_read_port),
             stored_channel_admission: None,
         }
     }
@@ -133,10 +133,8 @@ impl CheckoutService {
         self.inventory_reservation_port.clone()
     }
 
-    pub(crate) fn selected_tenant_read_binding(
-        &self,
-    ) -> Option<rustok_tenant_ports::TenantStorefrontReadBinding> {
-        self.context_service.selected_tenant_read_binding()
+    pub(crate) fn selected_storefront_languages(&self) -> Option<rustok_api::StorefrontLanguages> {
+        self.context_service.selected_storefront_languages()
     }
 
     pub(crate) fn selected_region_read_port(
@@ -279,10 +277,10 @@ impl CheckoutService {
             .map_err(|error| checkout_port_error("read_checkout_channel", error))?;
         }
         if !context_is_current {
-            // The context write must not precede Tenant admission. Recheck the
+            // Admit the storefront before writing context. Recheck the
             // locked Cart snapshot before order materialization as usual.
             self.context_service
-                .load_tenant_default_locale(tenant_id)
+                .load_default_locale(tenant_id)
                 .await
                 .map_err(|error| checkout_tenant_context_error("resolve_context", error))?;
             let pricing_context = rustok_cart::CartPricingContextGuard::capture(&cart)
@@ -968,7 +966,7 @@ impl CheckoutService {
             Some(locale) => locale.to_string(),
             None => self
                 .context_service
-                .load_tenant_default_locale(tenant_id)
+                .load_default_locale(tenant_id)
                 .await
                 .map_err(|error| {
                     checkout_tenant_context_error("load_tenant_default_locale", error)

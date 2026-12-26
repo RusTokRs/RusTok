@@ -114,6 +114,7 @@
     "@rustok/rbac-admin": "file:./packages/rbac",
     "@rustok/richtext": "file:../../packages/richtext",
     "@rustok/search-admin": "file:./packages/search",
+    "@rustok/tenant-admin": "file:./packages/tenant",
     "@rustok/translation-admin": "file:./packages/translation",
     "@rustok/ui-controls": "file:../../packages/rustok-ui-controls",
     "@rustok/ui-grid": "file:../../packages/rustok-ui-grid",

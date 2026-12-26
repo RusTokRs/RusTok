@@ -121,7 +121,7 @@ pub async fn create_cart(
     let customer_id =
         super::current_customer_id(&runtime, tenant.id, &request_context, auth.0.as_ref()).await?;
     let context = super::resolve_context_with_region(
-        runtime.tenant_read.clone(),
+        runtime.storefront_languages.clone(),
         runtime.region_read_port.clone(),
         tenant.id,
         &request_context,
@@ -313,7 +313,7 @@ pub async fn update_cart_context(
         storefront_port.as_ref(),
         shipping_option_read_port.as_ref(),
         runtime.stored_channel_admission.as_deref(),
-        runtime.tenant_read.clone(),
+        runtime.storefront_languages.clone(),
         runtime.region_read_port.clone(),
         tenant.id,
         &request_context,

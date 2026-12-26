@@ -15,6 +15,9 @@ pub struct CommandDescriptor {
     /// The provider owns any target setup and must not inherit the CLI host runtime.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub uses_explicit_target: bool,
+    /// Host dispatch needs a resolved workspace. This is not an operator grant.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub requires_workspace: bool,
 }
 
 impl CommandDescriptor {
@@ -29,11 +32,17 @@ impl CommandDescriptor {
             summary: summary.into(),
             supports_dry_run: false,
             uses_explicit_target: false,
+            requires_workspace: false,
         }
     }
 
     pub fn with_dry_run(mut self) -> Self {
         self.supports_dry_run = true;
+        self
+    }
+
+    pub fn with_workspace(mut self) -> Self {
+        self.requires_workspace = true;
         self
     }
 
@@ -127,9 +136,27 @@ pub enum CliCoreError {
 
 pub type CliCoreResult<T> = Result<T, CliCoreError>;
 
+/// Host-resolved metadata for one command. Never deserialize this from CLI arguments.
+#[derive(Debug, Clone)]
+pub struct CommandWorkspace {
+    pub id: uuid::Uuid,
+    pub slug: String,
+    pub default_locale: String,
+}
+
 #[async_trait::async_trait]
 pub trait CommandProvider: Send + Sync {
     fn commands(&self) -> Vec<CommandDescriptor>;
+
+    async fn execute_in_workspace(
+        &self,
+        _request: CommandRequest,
+        _workspace: CommandWorkspace,
+    ) -> CliCoreResult<CommandOutcome> {
+        Err(CliCoreError::CommandFailed {
+            message: "Command does not implement workspace execution".into(),
+        })
+    }
 
     async fn execute(&self, request: CommandRequest) -> CliCoreResult<CommandOutcome> {
         Err(CliCoreError::UnknownCommand {

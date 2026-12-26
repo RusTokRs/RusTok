@@ -1,8 +1,8 @@
 # Tenant module assignment and owner-managed settings
 
 - Date: 2026-12-25
-- Decision status: Proposed
-- Implementation status: Not started
+- Decision status: Rejected
+- Implementation status: Not applicable
 - Owners: Tenant, Modules, native module owners, Auth, RBAC, Installer and Admin hosts
 - Extends: [Settings architecture](./2026-09-22-platform-module-settings-architecture.md), [Lifecycle revision](./2026-08-20-static-module-lifecycle-revision.md), [Module policy](./2026-07-22-effective-module-policy-decision.md), [Tenant selection](./2026-07-17-typed-tenant-resolution.md), [FBA owner ports](./2026-11-11-canonical-fba-owner-ports.md)
 - Supersedes: None
@@ -10,6 +10,20 @@
 
 Root Tenant and native module grants have been accepted separately in the
 [Root Tenant and native module grants decision](./2026-12-25-root-tenant-module-grants.md).
+
+## Decision
+
+On 2026-12-26, the platform-wide split of native settings storage was
+rejected. The existing settings and lifecycle ADRs remain authoritative.
+Tenant management and module grants reuse the existing platform contracts.
+A native module such as Blog retains its schema, domain behavior and scoped
+settings reader.
+Keeping the Modules transaction preserves the shared revision, exact
+operation receipts and atomic lifecycle changes during a tenant-profile rollout.
+A supported independent operation that needs policy data in its own
+transaction can propose a change to that specific contract with evidence.
+
+The remainder records the original proposal.
 
 ## Context
 
@@ -19,7 +33,7 @@ transaction. The existing reader cannot carry that transaction across processes.
 The same installation also needs to restrict which optional modules a customer
 can enable, without creating another registry or a new administrator role.
 
-## Decision
+## Original proposal
 
 Share schema and validation code in a foundation library. Each native owner
 persists its own settings and applies its own business rules. Tenant presents
@@ -28,7 +42,7 @@ and effective module policy through its published operations.
 
 This proposal requires partial replacement of the two linked settings and
 lifecycle decisions for native value storage, revision and receipt ownership.
-Their existing transaction rules remain authoritative pending acceptance.
+Their existing transaction rules remain authoritative.
 
 ## Sources of truth and ownership
 

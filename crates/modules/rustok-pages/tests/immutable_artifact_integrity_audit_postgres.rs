@@ -1,3 +1,5 @@
+mod support;
+
 use std::env;
 use std::error::Error;
 use std::sync::Arc;
@@ -304,7 +306,7 @@ async fn assert_shared_scan_locks_block_artifact_update(
 
 fn page_service(db: &DatabaseConnection) -> PageService {
     let transport = Arc::new(OutboxTransport::new(db.clone()));
-    PageService::new(db.clone(), TransactionalEventBus::new(transport))
+    support::page_service(db.clone(), TransactionalEventBus::new(transport))
 }
 
 async fn publish_fixture(

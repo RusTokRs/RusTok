@@ -134,7 +134,7 @@ fn transport_context(
             let access_token = auth_context.and_then(AuthContext::get_token);
             let tenant_slug = auth_context
                 .and_then(AuthContext::get_tenant)
-                .or_else(|| option_env!("RUSTOK_TENANT_SLUG").map(str::to_string));
+                .or_else(rustok_graphql::build_tenant_slug);
             GroupsStorefrontTransportContext::graphql_with_access_token(access_token, tenant_slug)
         }
     }

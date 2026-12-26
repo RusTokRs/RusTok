@@ -8,7 +8,7 @@
 
 ## Purpose
 
-`rustok-pages-storefront` publishes the Leptos storefront root view for the `rustok-pages` module.
+`rustok-pages-storefront` publishes the Leptos storefront root view for the `rustok-pages` module. Native route and data entrypoints consume the active tenant resolved by host middleware. Missing scope fails before the page read.
 
 ## Responsibilities
 

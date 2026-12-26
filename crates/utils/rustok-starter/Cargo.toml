@@ -18,7 +18,7 @@ workspace = true
 [features]
 mod-blog = ["dep:rustok-blog"]
 mod-forum = ["dep:rustok-forum"]
-mod-pages = ["dep:rustok-pages"]
+mod-pages = ["dep:rustok-pages", "dep:rustok-modules"]
 mod-navigation = ["dep:rustok-navigation"]
 
 [dependencies]
@@ -30,6 +30,7 @@ rustok-channel.workspace = true
 rustok-core.workspace = true
 rustok-forum = { workspace = true, optional = true }
 rustok-navigation = { workspace = true, optional = true }
+rustok-modules = { workspace = true, optional = true }
 rustok-pages = { workspace = true, optional = true }
 sea-orm.workspace = true
 serde.workspace = true
@@ -50,7 +51,6 @@ rustok-distribution = { workspace = true, features = ["mod-forum"] }
 rustok-taxonomy.workspace = true
 rustok-outbox.workspace = true
 tokio.workspace = true
-rustok-content.workspace = true
 rustok-test-utils.workspace = true
 sea-orm-migration.workspace = true
 

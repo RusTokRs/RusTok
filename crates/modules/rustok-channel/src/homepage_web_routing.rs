@@ -133,6 +133,50 @@ pub struct HomepageWebEdit {
 }
 
 impl ChannelHomepages {
+    /// Project the exact operator view for either a read snapshot or the
+    /// existing native command result, without exposing the stored settings.
+    pub fn project_homepage_web_workspace(
+        &self,
+        tenant_id: Uuid,
+        request: &rustok_channel_ports::ChannelHomepageWebWorkspaceReadRequest,
+    ) -> rustok_channel_ports::ChannelHomepageWebWorkspaceSnapshot {
+        use rustok_channel_ports::{ChannelHomepageWebRoute, ChannelHomepageWebWorkspaceSnapshot};
+        let explicit = self.explicit_web_routing(request.target_id);
+        let inherited = request.target_id.map(|_| &self.web);
+        let effective = self.effective_web_routing(request.target_id);
+        let routes = request
+            .locales
+            .iter()
+            .map(|locale| ChannelHomepageWebRoute {
+                locale: locale.clone(),
+                explicit_shop_segment: explicit
+                    .and_then(|routing| routing.shop_segments.get(locale))
+                    .cloned(),
+                inherited_shop_segment: inherited
+                    .and_then(|routing| routing.shop_segments.get(locale))
+                    .and_then(|segment| normalize_shop_segment(segment, &request.locales))
+                    .unwrap_or_else(|| DEFAULT_SHOP_SEGMENT.to_owned()),
+                explicit_blog_segment: explicit
+                    .and_then(|routing| routing.blog_segments.get(locale))
+                    .cloned(),
+                effective_blog_segment: effective.blog_segment(locale, &request.locales),
+                explicit_forum_segment: explicit
+                    .and_then(|routing| routing.forum_segments.get(locale))
+                    .cloned(),
+                effective_forum_segment: effective.forum_segment(locale, &request.locales),
+            })
+            .collect();
+        ChannelHomepageWebWorkspaceSnapshot {
+            tenant_id,
+            channel_id: request.channel_id,
+            target_id: request.target_id,
+            revision: self.revision,
+            hide_locale_prefix: explicit.and_then(|routing| routing.hide_locale_prefix),
+            inherited_hide_locale_prefix: inherited.and_then(|routing| routing.hide_locale_prefix),
+            routes,
+        }
+    }
+
     pub fn explicit_web_routing(&self, target: Option<Uuid>) -> Option<&HomepageWebRouting> {
         match target {
             None => Some(&self.web),
@@ -157,6 +201,35 @@ impl ChannelHomepages {
 }
 
 impl ChannelService {
+    pub(crate) async fn homepage_web_workspace_snapshot(
+        &self,
+        tenant_id: Uuid,
+        request: &rustok_channel_ports::ChannelHomepageWebWorkspaceReadRequest,
+    ) -> ChannelResult<rustok_channel_ports::ChannelHomepageWebWorkspaceSnapshot> {
+        let txn = self.begin_resolution_snapshot().await?;
+        let channel =
+            Self::ensure_channel_for_tenant_on(&txn, tenant_id, request.channel_id).await?;
+        if !channel.is_active {
+            return Err(ChannelError::InactiveChannel(request.channel_id));
+        }
+        let mut query = channel_target::Entity::find()
+            .filter(channel_target::Column::TenantId.eq(tenant_id))
+            .filter(channel_target::Column::ChannelId.eq(request.channel_id))
+            .filter(channel_target::Column::TargetType.eq("web_domain"));
+        if let Some(target_id) = request.target_id {
+            query = query.filter(channel_target::Column::Id.eq(target_id));
+        }
+        if query.one(&txn).await?.is_none() {
+            return Err(ChannelError::NotFound(
+                request.target_id.unwrap_or(request.channel_id),
+            ));
+        }
+        let profile = ChannelHomepages::from_channel_settings(&channel.settings)?;
+        let snapshot = profile.project_homepage_web_workspace(tenant_id, request);
+        txn.commit().await?;
+        Ok(snapshot)
+    }
+
     /// Every storefront route projection uses the same current Channel/target
     /// identity. Channel-only selections inherit; stale explicit targets do not.
     pub(crate) async fn storefront_homepage_web_routing(
@@ -245,6 +318,29 @@ impl ChannelService {
         channel_id: Uuid,
         edit: HomepageWebEdit,
     ) -> ChannelResult<ChannelHomepages> {
+        let txn = self.begin_write_tx(tenant_id).await?;
+        match self
+            .set_homepage_web_routing_in_tx(&txn, tenant_id, channel_id, edit)
+            .await
+        {
+            Ok(profile) => {
+                txn.commit().await?;
+                Ok(profile)
+            }
+            Err(error) => {
+                txn.rollback().await?;
+                Err(error)
+            }
+        }
+    }
+
+    pub(crate) async fn set_homepage_web_routing_in_tx(
+        &self,
+        txn: &sea_orm::DatabaseTransaction,
+        tenant_id: Uuid,
+        channel_id: Uuid,
+        edit: HomepageWebEdit,
+    ) -> ChannelResult<ChannelHomepages> {
         let locale = TenantLocale::new(&edit.locale)
             .map_err(|_| ChannelError::Validation("invalid routing locale".into()))?
             .into_inner();
@@ -253,16 +349,15 @@ impl ChannelService {
                 "invalid routing edit scope".into(),
             ));
         }
-        let txn = self.begin_write_tx(tenant_id).await?;
-        let row = Self::load_channel_for_write(&txn, tenant_id, channel_id).await?;
+        let row = Self::load_channel_for_write(txn, tenant_id, channel_id).await?;
         if !row.is_active {
             return Err(ChannelError::InactiveChannel(channel_id));
         }
-        let web_targets = Self::attached_homepage_web_targets(&txn, tenant_id, channel_id).await?;
+        let web_targets = Self::attached_homepage_web_targets(txn, tenant_id, channel_id).await?;
         if web_targets.is_empty() || edit.target_id.is_some_and(|id| !web_targets.contains(&id)) {
-            return Err(ChannelError::Validation(
-                "Web routing requires an attached Web target".into(),
-            ));
+            // Match the former GraphQL preflight's NotFound semantics at the
+            // authoritative write lock, including a concurrently removed target.
+            return Err(ChannelError::NotFound(edit.target_id.unwrap_or(channel_id)));
         }
         let mut profile = ChannelHomepages::from_channel_settings(&row.settings)?;
         if profile.revision != edit.expected_revision {
@@ -328,10 +423,9 @@ impl ChannelService {
             ));
         }
         if profile != previous {
-            self.persist_homepage_profile_on(&txn, row, &mut profile)
+            self.persist_homepage_profile_on(txn, row, &mut profile)
                 .await?;
         }
-        txn.commit().await?;
         Ok(profile)
     }
 }

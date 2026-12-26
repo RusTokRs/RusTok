@@ -19,7 +19,7 @@ use sea_orm::{
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use rustok_content::entities::node::ContentStatus;
+use crate::PageStatus;
 use rustok_core::{Error, Result};
 use rustok_search_embedded::{
     MAX_SEARCH_PROJECTION_PAGE_SIZE, SearchProjectionDocument, SearchProjectionPage,
@@ -262,7 +262,7 @@ impl PageSearchProjectionSource {
 
         let mut query = page::Entity::find()
             .filter(page::Column::TenantId.eq(tenant_id))
-            .filter(page::Column::Status.eq(status_to_storage(&ContentStatus::Published)));
+            .filter(page::Column::Status.eq(status_to_storage(&PageStatus::Published)));
 
         if let Some(cursor_str) = after.as_deref() {
             let cursor = PublishedPageCursor::decode(cursor_str)
@@ -319,7 +319,7 @@ impl PageSearchProjectionSource {
 
         let query = page::Entity::find_by_id(entity_id)
             .filter(page::Column::TenantId.eq(tenant_id))
-            .filter(page::Column::Status.eq(status_to_storage(&ContentStatus::Published)));
+            .filter(page::Column::Status.eq(status_to_storage(&PageStatus::Published)));
         // On the Search transaction this keeps the publication decision and its artifact
         // bindings in the same owner version while an editor updates the page.
         let query = if conn.get_database_backend() == DbBackend::Postgres {

@@ -60,6 +60,16 @@ pub struct StaticModuleSettingsSnapshot {
     pub settings: Value,
 }
 
+/// Feature configuration after checking the exact grant. Module admission and
+/// recorded enablement intent are separate decisions. A denied configuration
+/// must never be interpreted as an absent override with permissive defaults.
+#[derive(Debug, Clone, PartialEq)]
+pub enum StaticModuleSettingsGrant {
+    Absent,
+    Denied,
+    Granted(Value),
+}
+
 /// Owner port for reading static module settings.
 ///
 /// The platform module-control-plane owns the persistence boundary; consumers receive
@@ -71,6 +81,19 @@ pub trait StaticModuleSettingsReader: Send + Sync {
         tenant_id: Uuid,
         module_slug: &str,
     ) -> Result<Option<StaticModuleSettingsSnapshot>, PortError>;
+
+    /// Read feature settings independently of lifecycle intent. Providers that
+    /// only know effective enablement cannot safely infer a grant.
+    async fn granted_settings(
+        &self,
+        _tenant_id: Uuid,
+        _module_slug: &str,
+    ) -> Result<StaticModuleSettingsGrant, PortError> {
+        Err(PortError::unavailable(
+            "modules.static_grant_unavailable",
+            "Exact module grant is unavailable",
+        ))
+    }
 }
 
 /// Shared owner-composed static settings reader published through the runtime extension registry.
@@ -90,6 +113,14 @@ impl SharedStaticModuleSettingsReader {
         module_slug: &str,
     ) -> Result<Option<StaticModuleSettingsSnapshot>, PortError> {
         self.0.settings(tenant_id, module_slug).await
+    }
+
+    pub async fn granted_settings(
+        &self,
+        tenant_id: Uuid,
+        module_slug: &str,
+    ) -> Result<StaticModuleSettingsGrant, PortError> {
+        self.0.granted_settings(tenant_id, module_slug).await
     }
 }
 

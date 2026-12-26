@@ -8,12 +8,14 @@
  * You may not remove or alter this copyright notice or license header.
  */
 
-use rustok_api::{HostRuntimeContext, PortActor, PortContext};
+use rustok_api::{
+    HostRuntimeContext, PortActor, PortContext, PortError, SharedStaticModuleSettingsReader,
+    StaticModuleSettingsSnapshot,
+};
 use rustok_channel_ports::{
     CHANNEL_HOMEPAGE_READ_CLAIM, ChannelHomepageAssignment, ChannelHomepageReadPort,
     ChannelHomepageSelection, ChannelHomepageSlot,
 };
-use rustok_tenant::TenantService;
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, TransactionTrait};
 use serde_json::Value;
 use uuid::Uuid;
@@ -92,11 +94,12 @@ pub struct PublishedHomePage {
 }
 
 impl PageService {
-    /// Select the host's Channel assignment reader. No private Channel database fallback.
+    /// Select the host's Channel assignment and legacy module settings readers.
+    /// Neither operation falls back to a private owner database.
     pub fn with_homepage_channel_host(mut self, host: Option<&HostRuntimeContext>) -> Self {
         self.homepage_channel =
             host.and_then(|host| host.shared_get::<std::sync::Arc<dyn ChannelHomepageReadPort>>());
-        self
+        self.with_module_settings_host(host)
     }
 
     /// Read the configured home using an already-admitted tenant, locale and channel.
@@ -357,18 +360,62 @@ impl PageService {
             _ => return Ok(None),
         }
         // The owner explicitly confirmed the unscoped tenant has no Channel rows.
-        let Some(module) = TenantService::new(self.db.clone())
-            .find_tenant_module(tenant_id, legacy_module_slug)
-            .await?
+        let settings_unavailable =
+            || PagesError::validation("Module homepage settings are unavailable");
+        let Some(module) = read_homepage_module_settings(
+            self.module_settings.as_ref(),
+            tenant_id,
+            legacy_module_slug,
+        )
+        .await
+        .map_err(|_| settings_unavailable())?
         else {
             return Ok(None);
         };
-        if !module.allowed || module.enabled == Some(false) {
+        // The public snapshot projects grant denial to explicit disablement.
+        if module.enabled == Some(false) {
             return Ok(None);
         }
         configured_storefront_page_id(&module.settings, legacy_setting)
             .map(|id| id.map(|id| (id, true)))
     }
+}
+
+pub(crate) fn selected_module_settings(
+    host: Option<&HostRuntimeContext>,
+) -> Option<SharedStaticModuleSettingsReader> {
+    host.and_then(|host| {
+        host.shared_get::<Option<SharedStaticModuleSettingsReader>>()
+            .unwrap_or_else(|| host.shared_get::<SharedStaticModuleSettingsReader>())
+    })
+}
+
+pub(crate) async fn read_homepage_module_settings(
+    reader: Option<&SharedStaticModuleSettingsReader>,
+    tenant_id: Uuid,
+    module_slug: &str,
+) -> Result<Option<StaticModuleSettingsSnapshot>, PortError> {
+    let unavailable = || {
+        PortError::unavailable(
+            "pages.homepage_settings_unavailable",
+            "Module homepage settings are unavailable",
+        )
+    };
+    let reader = reader.ok_or_else(unavailable)?;
+    let result = tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        reader.settings(tenant_id, module_slug),
+    )
+    .await
+    .map_err(|_| unavailable())?
+    .map_err(|_| unavailable())?;
+    if result
+        .as_ref()
+        .is_some_and(|snapshot| !snapshot.settings.is_object())
+    {
+        return Err(unavailable());
+    }
+    Ok(result)
 }
 
 fn configured_storefront_page_id(settings: &Value, setting: &str) -> PagesResult<Option<Uuid>> {
@@ -474,6 +521,139 @@ mod tests {
                 .await
                 .unwrap(),
             None
+        );
+    }
+
+    struct HomepageSettings {
+        tenant: Uuid,
+        module_slug: &'static str,
+        snapshot: Option<rustok_api::StaticModuleSettingsSnapshot>,
+    }
+
+    #[async_trait::async_trait]
+    impl rustok_api::StaticModuleSettingsReader for HomepageSettings {
+        async fn settings(
+            &self,
+            tenant_id: Uuid,
+            module_slug: &str,
+        ) -> Result<Option<rustok_api::StaticModuleSettingsSnapshot>, rustok_api::PortError>
+        {
+            assert_eq!(tenant_id, self.tenant);
+            assert_eq!(module_slug, self.module_slug);
+            Ok(self.snapshot.clone())
+        }
+    }
+
+    #[tokio::test]
+    async fn unscoped_homepage_uses_selected_settings_only_after_channel_admission() {
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        let tenant = Uuid::new_v4();
+        let page = Uuid::new_v4();
+        let owner: std::sync::Arc<dyn ChannelHomepageReadPort> =
+            std::sync::Arc::new(HomepageOwner(tenant, page));
+        let host = HostRuntimeContext::new(db.clone()).with_shared_value(owner);
+        for (snapshot, expected) in [
+            (None, None),
+            (
+                Some(rustok_api::StaticModuleSettingsSnapshot {
+                    enabled: None,
+                    settings: serde_json::json!({"storefront_home_page_id": page}),
+                }),
+                Some((page, true)),
+            ),
+            (
+                Some(rustok_api::StaticModuleSettingsSnapshot {
+                    enabled: Some(false),
+                    settings: serde_json::json!({"storefront_home_page_id": page}),
+                }),
+                None,
+            ),
+        ] {
+            let reader = SharedStaticModuleSettingsReader(std::sync::Arc::new(HomepageSettings {
+                tenant,
+                module_slug: "pages",
+                snapshot,
+            }));
+            let selected = host.clone().with_shared_value(reader.clone());
+            let withheld = selected
+                .clone()
+                .with_shared_value(None::<SharedStaticModuleSettingsReader>);
+            let service = PageService::new(
+                db.clone(),
+                rustok_test_utils::mock_transactional_event_bus(),
+            );
+            assert_eq!(
+                service
+                    .clone()
+                    .with_homepage_channel_host(Some(&selected))
+                    .storefront_assigned_page_id(
+                        tenant,
+                        "fr",
+                        None,
+                        ChannelHomepageSlot::Site,
+                        "pages",
+                        STOREFRONT_HOME_PAGE_ID
+                    )
+                    .await
+                    .unwrap(),
+                expected
+            );
+            for missing in [&host, &withheld] {
+                assert!(
+                    service
+                        .clone()
+                        .with_homepage_channel_host(Some(missing))
+                        .storefront_assigned_page_id(
+                            tenant,
+                            "fr",
+                            None,
+                            ChannelHomepageSlot::Site,
+                            "pages",
+                            STOREFRONT_HOME_PAGE_ID
+                        )
+                        .await
+                        .is_err()
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn web_defaults_reader_uses_exact_channel_scope_and_refuses_invalid_projection() {
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        let tenant = Uuid::new_v4();
+        let snapshot = StaticModuleSettingsSnapshot {
+            enabled: None,
+            settings: serde_json::json!({"hide_storefront_locale_prefix": true}),
+        };
+        let reader = SharedStaticModuleSettingsReader(std::sync::Arc::new(HomepageSettings {
+            tenant,
+            module_slug: "channel",
+            snapshot: Some(snapshot.clone()),
+        }));
+        let host = HostRuntimeContext::new(db.clone()).with_shared_value(Some(reader));
+        assert_eq!(
+            read_homepage_module_settings(
+                selected_module_settings(Some(&host)).as_ref(),
+                tenant,
+                "channel"
+            )
+            .await
+            .unwrap(),
+            Some(snapshot)
+        );
+        let malformed = SharedStaticModuleSettingsReader(std::sync::Arc::new(HomepageSettings {
+            tenant,
+            module_slug: "channel",
+            snapshot: Some(StaticModuleSettingsSnapshot {
+                enabled: Some(true),
+                settings: serde_json::json!(["not an object"]),
+            }),
+        }));
+        assert!(
+            read_homepage_module_settings(Some(&malformed), tenant, "channel")
+                .await
+                .is_err()
         );
     }
 

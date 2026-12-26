@@ -180,7 +180,7 @@ impl PagesQuery {
         };
 
         if is_public_request(ctx)
-            && (page.status != rustok_content::entities::node::ContentStatus::Published
+            && (page.status != crate::PageStatus::Published
                 || !is_page_visible_for_request(
                     &page.channel_slugs,
                     public_channel_slug(ctx).as_deref(),
@@ -369,7 +369,7 @@ impl PagesQuery {
                 tenant_id,
                 crate::ListPagesFilter {
                     has_unpublished_edits: filter.has_unpublished_edits.unwrap_or(false),
-                    status: Some(rustok_content::entities::node::ContentStatus::Published),
+                    status: Some(crate::PageStatus::Published),
                     template: filter.template,
                     locale: Some(locale),
                     page: filter.page.unwrap_or(1),

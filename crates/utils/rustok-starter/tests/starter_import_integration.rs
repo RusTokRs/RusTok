@@ -8,13 +8,13 @@ use rustok_channel::homepage_assignments::{
     ChannelHomepages, HomepageEdit, in_process_homepage_read_port,
 };
 use rustok_channel::{ChannelModule, ChannelService};
-use rustok_content::entities::node::ContentStatus;
 use rustok_core::{MigrationSource, SecurityContext};
 use rustok_forum::TopicService;
 use rustok_forum::dto::ListTopicsFilter;
 use rustok_navigation::services::MenuBindingService;
 use rustok_navigation::{MenuLocation, NavigationModule};
 use rustok_outbox::{OutboxModule, OutboxTransport, TransactionalEventBus};
+use rustok_pages::PageStatus;
 use rustok_pages::dto::{CreatePageInput, PageTranslationInput};
 use rustok_pages::services::PageService;
 use rustok_pages::{ChannelHomepageSelection, PagesModule};
@@ -84,6 +84,10 @@ async fn setup_db(tenant_id: Uuid) -> TestResult<(DatabaseConnection, Uuid)> {
         )"
         .to_string(),
     ))
+    .await?;
+    db.execute_unprepared(
+        "CREATE VIEW IF NOT EXISTS tenant_identity_keys AS SELECT id FROM tenants",
+    )
     .await?;
 
     for slug in [
@@ -222,7 +226,7 @@ async fn test_starter_engine_import_default_blueprint_and_verify_storefront_visi
         .await?
         .expect("Home page should be found and published");
 
-    assert_eq!(page.status, ContentStatus::Published);
+    assert_eq!(page.status, PageStatus::Published);
     assert!(page.published_at.is_some());
     let profile = ChannelHomepages::from_channel_settings(&channel.settings)?;
     let page_id = page.id;
@@ -422,7 +426,9 @@ async fn starter_never_adopts_unrelated_unpublished_homepage() -> TestResult<()>
     .await?;
     let mut security = SecurityContext::system();
     security.user_id = Some(author_id);
-    let pages = PageService::new(db.clone(), event_bus.clone());
+    let pages = PageService::new(db.clone(), event_bus.clone()).with_module_settings(
+        rustok_modules::DatabaseStaticModuleSettingsReader::new(db.clone()),
+    );
     let draft = pages
         .create(
             tenant_id,
@@ -456,7 +462,7 @@ async fn starter_never_adopts_unrelated_unpublished_homepage() -> TestResult<()>
     let unchanged = pages
         .get_with_locale_fallback(tenant_id, security, draft.id, "ru", None)
         .await?;
-    assert_eq!(unchanged.status, ContentStatus::Draft);
+    assert_eq!(unchanged.status, PageStatus::Draft);
     assert_eq!(unchanged.version, draft.version);
     let channel = ChannelService::new(db)
         .get_channel_for_tenant(tenant_id, channel_id)

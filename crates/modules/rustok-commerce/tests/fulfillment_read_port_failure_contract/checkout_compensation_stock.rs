@@ -613,12 +613,16 @@ pub(super) async fn prove_retirement_arbitration(db: &DatabaseConnection) {
     use InventoryIdentityReservationRetirement::{AllocationExists, RetiredUnallocated};
     for retirement_first in [true, false] {
         let tenant = Uuid::new_v4();
-        let mut owner = rustok_tenant::entities::tenant::ActiveModel::new(
+        rustok_test_host::insert_project(
+            db,
+            tenant,
             "Inventory retirement",
             &format!("inventory-retirement-{tenant}"),
-        );
-        owner.id = Set(tenant);
-        owner.insert(db).await.unwrap();
+            "en",
+            None,
+        )
+        .await
+        .unwrap();
         let stock = StockFixture::seed(db, tenant).await;
         let port = rustok_inventory::in_process_inventory_reservation_identity_port(
             crate::product_reference::transaction(),

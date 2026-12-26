@@ -5,17 +5,17 @@ use uuid::Uuid;
 
 pub const PAGE_MODULE_SETTINGS_BUSY: &str = "PAGE_MODULE_SETTINGS_BUSY";
 
-impl From<rustok_tenant::TenantError> for PagesError {
-    fn from(error: rustok_tenant::TenantError) -> Self {
-        match error {
-            rustok_tenant::TenantError::ModuleSettingsBusy => Self::Rich(Box::new(
+impl PagesError {
+    pub(crate) fn module_settings(error: rustok_api::PortError) -> Self {
+        match error.code.as_str() {
+            "modules.static_settings_busy" => Self::Rich(Box::new(
                 RichError::new(
                     ErrorKind::Conflict,
                     "Page Builder settings are changing. Retry the operation.",
                 )
                 .with_error_code(PAGE_MODULE_SETTINGS_BUSY),
             )),
-            error => Self::Tenant(error),
+            _ => Self::ModuleSettings(error),
         }
     }
 }
@@ -97,11 +97,8 @@ pub enum PagesError {
     #[error("Feature disabled: {feature}")]
     FeatureDisabled { feature: String },
 
-    #[error("Content error: {0}")]
-    Content(#[from] rustok_content::ContentError),
-
-    #[error("Tenant contract error: {0}")]
-    Tenant(rustok_tenant::TenantError),
+    #[error("Module settings error: {0}")]
+    ModuleSettings(rustok_api::PortError),
 
     #[error("Rich error: {0}")]
     Rich(#[from] Box<RichError>),
@@ -321,10 +318,9 @@ impl From<PagesError> for RichError {
             .with_user_message("This feature is disabled for the current tenant")
             .with_field("feature", feature)
             .with_error_code(BUILDER_FEATURE_DISABLED_ERROR_CODE),
-            PagesError::Content(source) => source.into(),
-            PagesError::Tenant(source) => RichError::new(
+            PagesError::ModuleSettings(source) => RichError::new(
                 ErrorKind::Database,
-                "Unable to read tenant module configuration",
+                "Unable to read module configuration",
             )
             .with_user_message("Unable to resolve the current feature configuration")
             .with_source(source),
@@ -432,8 +428,11 @@ mod tests {
 
     #[test]
     fn settings_contention_maps_to_a_retryable_conflict() {
-        let error: RichError =
-            PagesError::from(rustok_tenant::TenantError::ModuleSettingsBusy).into();
+        let error: RichError = PagesError::module_settings(rustok_api::PortError::unavailable(
+            "modules.static_settings_busy",
+            "busy",
+        ))
+        .into();
         assert_eq!(error.kind, ErrorKind::Conflict);
         assert_eq!(error.error_code.as_deref(), Some(PAGE_MODULE_SETTINGS_BUSY));
     }

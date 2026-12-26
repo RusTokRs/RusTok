@@ -9,6 +9,8 @@ mod homepage_options;
 pub(crate) use homepage_options::{
     HomepagePageOptions, HomepagePageOptionsFilter, list_homepage_page_options,
 };
+#[cfg(test)]
+mod builder_settings_tests;
 mod inline_edit;
 mod inline_edit_feature;
 mod inline_edit_runtime;
@@ -33,6 +35,7 @@ mod schedule;
 mod schedule_worker;
 mod storefront_home;
 pub use storefront_home::{PublishedHomePage, StorefrontSection};
+pub(crate) use storefront_home::{read_homepage_module_settings, selected_module_settings};
 mod symbols;
 pub(crate) use helpers::normalize_locale;
 pub(crate) use symbols::{
@@ -42,7 +45,7 @@ pub(crate) use symbols::{
 };
 mod translation_apply;
 
-use rustok_content::entities::node::ContentStatus;
+use crate::PageStatus;
 use rustok_core::events::TransactionalEventBus;
 use sea_orm::{DatabaseConnection, prelude::DateTimeWithTimeZone};
 
@@ -121,6 +124,8 @@ pub struct PageService {
     pub(super) event_bus: TransactionalEventBus,
     pub(super) homepage_channel:
         Option<std::sync::Arc<dyn rustok_channel_ports::ChannelHomepageReadPort>>,
+    module_settings: Option<rustok_api::SharedStaticModuleSettingsReader>,
+    module_settings_tx: Option<rustok_api::SharedStaticModuleSettingsTransactionReader>,
 }
 
 impl PageService {
@@ -129,7 +134,38 @@ impl PageService {
             db,
             event_bus,
             homepage_channel: None,
+            module_settings: None,
+            module_settings_tx: None,
         }
+    }
+
+    /// Bind ordinary and transactional reads independently. A withheld provider
+    /// stays unavailable, even when the host has a database connection.
+    pub fn with_module_settings_host(
+        mut self,
+        host: Option<&rustok_api::HostRuntimeContext>,
+    ) -> Self {
+        self.module_settings = selected_module_settings(host);
+        self.module_settings_tx = host.and_then(|host| {
+            host.shared_get::<Option<rustok_api::SharedStaticModuleSettingsTransactionReader>>()
+                .unwrap_or_else(|| host.shared_get())
+        });
+        self
+    }
+
+    /// Explicit co-located composition for standalone importers.
+    pub fn with_module_settings<R>(mut self, reader: R) -> Self
+    where
+        R: rustok_api::StaticModuleSettingsReader
+            + rustok_api::StaticModuleSettingsTransactionReader
+            + 'static,
+    {
+        let reader = std::sync::Arc::new(reader);
+        self.module_settings = Some(rustok_api::SharedStaticModuleSettingsReader(reader.clone()));
+        self.module_settings_tx = Some(rustok_api::SharedStaticModuleSettingsTransactionReader(
+            reader,
+        ));
+        self
     }
 
     pub(crate) fn database(&self) -> &DatabaseConnection {
@@ -191,11 +227,11 @@ pub(super) enum PageTransition {
 }
 
 impl PageTransition {
-    pub(super) fn status(self) -> ContentStatus {
+    pub(super) fn status(self) -> PageStatus {
         match self {
-            Self::Publish => ContentStatus::Published,
-            Self::Unpublish => ContentStatus::Draft,
-            Self::Archive => ContentStatus::Archived,
+            Self::Publish => PageStatus::Published,
+            Self::Unpublish => PageStatus::Draft,
+            Self::Archive => PageStatus::Archived,
         }
     }
 }

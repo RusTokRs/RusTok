@@ -30,6 +30,15 @@ channel context for delivery surfaces and channel-aware runtime resolution.
 - uses host-selected `rustok-auth-ports` as the source of truth for OAuth application references and directory reads; no direct Auth runtime or private SQL in Channel;
 - already serves as a runtime proof point for `rustok-pages`, `rustok-blog`, `rustok-commerce` and `rustok-forum`, with their source/docs synchronization locked by `npm run verify:channel:proof-points`.
 
+## Homepage administration reads
+
+The Pages homepage directory, assignment workspace and Web-routing workspace use the selected
+[`ChannelHomepageAdminReadPort`](../ports/src/homepage_admin.rs), with bounded
+portable identity/assignment projections from a single Channel read snapshot.
+Pages admits the operator and the locale/section cohort; Channel proves active
+channel and exact target attachment, resolves assignments and revision, and
+never exposes its stored profile. The Web-routing and assignment write commands have separate owner boundaries.
+
 ## Verification
 
 - `cargo xtask module validate channel`
@@ -61,4 +70,6 @@ already resolved for this HTTP request. The native adapter checks the read
 claim and tenant scope, then projects the admitted settings. Other adapters
 default to an owner read. WebSocket leases and editing still read current
 owner state. `replace_publication_locale_policy` changes only publication
-settings within the site languages that Tenant allows.
+settings within the site languages supplied by `rustok_api::LocalePolicyPort`.
+The host verifies project identity. Channel validates its subset and retains
+the existing default-only behavior for an empty legacy language list.

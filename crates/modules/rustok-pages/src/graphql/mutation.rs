@@ -39,8 +39,7 @@ impl PagesMutation {
         tenant_id: Option<Uuid>,
     ) -> Result<GqlPage> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
-        let db = ctx.data::<DatabaseConnection>()?;
-        let event_bus = ctx.data::<TransactionalEventBus>()?;
+        let service = mutation_service(ctx)?;
         let auth = require_pages_permission(ctx, Permission::PAGES_CREATE)?;
         if input.publish.unwrap_or(false) {
             return Err(create_publish_bypass_error());
@@ -48,7 +47,6 @@ impl PagesMutation {
         let tenant = ctx.data::<TenantContext>()?;
         let tenant_id = mutation_tenant_id(tenant, &auth, tenant_id)?;
 
-        let service = PageService::new(db.clone(), event_bus.clone());
         let idempotency_key = input.idempotency_key;
         let create_input = CreatePageInput {
             translations: input
@@ -82,13 +80,12 @@ impl PagesMutation {
         tenant_id: Option<Uuid>,
     ) -> Result<GqlPage> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
-        let db = ctx.data::<DatabaseConnection>()?;
-        let event_bus = ctx.data::<TransactionalEventBus>()?;
+        let service = mutation_service(ctx)?;
         let auth = require_pages_permission(ctx, Permission::PAGES_UPDATE)?;
         let tenant = ctx.data::<TenantContext>()?;
         let tenant_id = mutation_tenant_id(tenant, &auth, tenant_id)?;
 
-        PageService::new(db.clone(), event_bus.clone())
+        service
             .patch_metadata(
                 tenant_id,
                 page_security(&auth),
@@ -115,13 +112,12 @@ impl PagesMutation {
         tenant_id: Option<Uuid>,
     ) -> Result<GqlPage> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
-        let db = ctx.data::<DatabaseConnection>()?;
-        let event_bus = ctx.data::<TransactionalEventBus>()?;
+        let service = mutation_service(ctx)?;
         let auth = require_pages_permission(ctx, Permission::PAGES_UPDATE)?;
         let tenant = ctx.data::<TenantContext>()?;
         let tenant_id = mutation_tenant_id(tenant, &auth, tenant_id)?;
 
-        PageService::new(db.clone(), event_bus.clone())
+        service
             .save_document_with_receipt(
                 tenant_id,
                 page_security(&auth),
@@ -145,13 +141,12 @@ impl PagesMutation {
         tenant_id: Option<Uuid>,
     ) -> Result<GqlPage> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
-        let db = ctx.data::<DatabaseConnection>()?;
-        let event_bus = ctx.data::<TransactionalEventBus>()?;
+        let service = mutation_service(ctx)?;
         let auth = require_pages_permission(ctx, Permission::PAGES_UPDATE)?;
         let tenant = ctx.data::<TenantContext>()?;
         let tenant_id = mutation_tenant_id(tenant, &auth, tenant_id)?;
 
-        PageService::new(db.clone(), event_bus.clone())
+        service
             .restore_body_revision(
                 tenant_id,
                 page_security(&auth),
@@ -180,14 +175,13 @@ impl PagesMutation {
         tenant_id: Option<Uuid>,
     ) -> Result<GqlPagePublishSchedule> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
-        let db = ctx.data::<DatabaseConnection>()?;
-        let event_bus = ctx.data::<TransactionalEventBus>()?;
+        let service = mutation_service(ctx)?;
         let auth =
             require_pages_permission(ctx, Permission::new(Resource::Pages, Action::Publish))?;
         let tenant = ctx.data::<TenantContext>()?;
         let tenant_id = mutation_tenant_id(tenant, &auth, tenant_id)?;
 
-        PageService::new(db.clone(), event_bus.clone())
+        service
             .schedule_publish(
                 tenant_id,
                 page_security(&auth),
@@ -210,14 +204,13 @@ impl PagesMutation {
         tenant_id: Option<Uuid>,
     ) -> Result<GqlPagePublishSchedule> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
-        let db = ctx.data::<DatabaseConnection>()?;
-        let event_bus = ctx.data::<TransactionalEventBus>()?;
+        let service = mutation_service(ctx)?;
         let auth =
             require_pages_permission(ctx, Permission::new(Resource::Pages, Action::Publish))?;
         let tenant = ctx.data::<TenantContext>()?;
         let tenant_id = mutation_tenant_id(tenant, &auth, tenant_id)?;
 
-        PageService::new(db.clone(), event_bus.clone())
+        service
             .cancel_scheduled_publish(tenant_id, page_security(&auth), id)
             .await
             .map(Into::into)
@@ -231,13 +224,12 @@ impl PagesMutation {
         tenant_id: Option<Uuid>,
     ) -> Result<GqlPage> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
-        let db = ctx.data::<DatabaseConnection>()?;
-        let event_bus = ctx.data::<TransactionalEventBus>()?;
+        let service = mutation_service(ctx)?;
         let auth = require_pages_permission(ctx, Permission::PAGES_CREATE)?;
         let tenant = ctx.data::<TenantContext>()?;
         let tenant_id = mutation_tenant_id(tenant, &auth, tenant_id)?;
 
-        PageService::new(db.clone(), event_bus.clone())
+        service
             .duplicate_page(tenant_id, page_security(&auth), id)
             .await
             .map(Into::into)
@@ -252,14 +244,13 @@ impl PagesMutation {
         tenant_id: Option<Uuid>,
     ) -> Result<GqlPublishPageResult> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
-        let db = ctx.data::<DatabaseConnection>()?;
-        let event_bus = ctx.data::<TransactionalEventBus>()?;
+        let service = mutation_service(ctx)?;
         let auth =
             require_pages_permission(ctx, Permission::new(Resource::Pages, Action::Publish))?;
         let tenant = ctx.data::<TenantContext>()?;
         let tenant_id = mutation_tenant_id(tenant, &auth, tenant_id)?;
 
-        PageService::new(db.clone(), event_bus.clone())
+        service
             .publish_reviewed(
                 tenant_id,
                 page_security(&auth),
@@ -279,14 +270,13 @@ impl PagesMutation {
         tenant_id: Option<Uuid>,
     ) -> Result<GqlRollbackPageResult> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
-        let db = ctx.data::<DatabaseConnection>()?;
-        let event_bus = ctx.data::<TransactionalEventBus>()?;
+        let service = mutation_service(ctx)?;
         let auth =
             require_pages_permission(ctx, Permission::new(Resource::Pages, Action::Publish))?;
         let tenant = ctx.data::<TenantContext>()?;
         let tenant_id = mutation_tenant_id(tenant, &auth, tenant_id)?;
 
-        PageService::new(db.clone(), event_bus.clone())
+        service
             .rollback_to_previous(
                 tenant_id,
                 page_security(&auth),
@@ -310,13 +300,11 @@ impl PagesMutation {
         tenant_id: Option<Uuid>,
     ) -> Result<GqlPage> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
-        let db = ctx.data::<DatabaseConnection>()?;
-        let event_bus = ctx.data::<TransactionalEventBus>()?;
+        let service = mutation_service(ctx)?;
         let auth =
             require_pages_permission(ctx, Permission::new(Resource::Pages, Action::Publish))?;
         let tenant = ctx.data::<TenantContext>()?;
         let tenant_id = mutation_tenant_id(tenant, &auth, tenant_id)?;
-        let service = PageService::new(db.clone(), event_bus.clone());
         let security = page_security(&auth);
         let page = if let Some(idempotency_key) = idempotency_key {
             service
@@ -339,13 +327,11 @@ impl PagesMutation {
         tenant_id: Option<Uuid>,
     ) -> Result<GqlPage> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
-        let db = ctx.data::<DatabaseConnection>()?;
-        let event_bus = ctx.data::<TransactionalEventBus>()?;
+        let service = mutation_service(ctx)?;
         let auth =
             require_pages_permission(ctx, Permission::new(Resource::Pages, Action::Publish))?;
         let tenant = ctx.data::<TenantContext>()?;
         let tenant_id = mutation_tenant_id(tenant, &auth, tenant_id)?;
-        let service = PageService::new(db.clone(), event_bus.clone());
         let security = page_security(&auth);
         let page = if let Some(idempotency_key) = idempotency_key {
             service
@@ -368,12 +354,10 @@ impl PagesMutation {
         tenant_id: Option<Uuid>,
     ) -> Result<bool> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
-        let db = ctx.data::<DatabaseConnection>()?;
-        let event_bus = ctx.data::<TransactionalEventBus>()?;
+        let service = mutation_service(ctx)?;
         let auth = require_pages_permission(ctx, Permission::PAGES_DELETE)?;
         let tenant = ctx.data::<TenantContext>()?;
         let tenant_id = mutation_tenant_id(tenant, &auth, tenant_id)?;
-        let service = PageService::new(db.clone(), event_bus.clone());
         let security = page_security(&auth);
         let result = if let Some(idempotency_key) = idempotency_key {
             service
@@ -387,6 +371,17 @@ impl PagesMutation {
         result.map_err(map_pages_error)?;
         Ok(true)
     }
+}
+
+fn mutation_service(ctx: &Context<'_>) -> Result<PageService> {
+    let host = ctx
+        .data_opt::<rustok_api::graphql::GraphqlRuntimeInputs>()
+        .map(|inputs| inputs.host());
+    Ok(PageService::new(
+        ctx.data::<DatabaseConnection>()?.clone(),
+        ctx.data::<TransactionalEventBus>()?.clone(),
+    )
+    .with_module_settings_host(host))
 }
 
 fn page_translation_input(input: GqlPageTranslationInput) -> PageTranslationInput {

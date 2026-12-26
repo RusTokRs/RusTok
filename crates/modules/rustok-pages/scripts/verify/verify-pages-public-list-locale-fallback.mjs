@@ -79,7 +79,7 @@ for (const key of [
   "authenticated_list_behavior_preserved",
   "native_selected_detail_and_list_share_tenant_fallback",
   "native_tenant_context_uses_tenant_default_locale",
-  "native_tenant_slug_lookup_uses_loaded_tenant_default_locale",
+  "native_locale_rejects_secondary_tenant_lookup",
   "blank_tenant_default_uses_platform_fallback",
   "graphql_public_detail_and_list_share_tenant_fallback",
   "channel_visibility_filter_preserved",
@@ -172,14 +172,9 @@ const nativeBody = between(
   '#[cfg(not(feature = "ssr"))]',
   "native storefront body",
 );
-const tenantFallbackUses =
-  nativeBody.match(
-    /normalize_tenant_fallback_locale\(tenant\.default_locale\.as_str\(\)\)/g,
-  )?.length ?? 0;
-if (tenantFallbackUses !== 2) {
-  failures.push(
-    `native tenant fallback must cover TenantContext and tenant_slug lookup; found ${tenantFallbackUses}`,
-  );
+need(nativeBody, "normalize_tenant_fallback_locale(&tenant_context.default_locale)", "host-resolved tenant locale");
+if (nativeBody.includes("get_tenant_by_slug(") || nativeBody.includes("configured_tenant_slug(")) {
+  failures.push("native locale fallback must use the host-resolved tenant");
 }
 ordered(
   nativeBody,

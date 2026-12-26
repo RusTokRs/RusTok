@@ -4,6 +4,13 @@
 
 `rustok-cli-platform` provides the core platform-level operations and maintenance command provider for the RusToK CLI. It exposes operational commands for inspecting version metadata, collecting database performance statistics and EXPLAIN plans (`core db-baseline`), orchestrating queued module manifest build rebuilds (`core rebuild`), and checking or executing schema migrations (`migrate up`, `migrate status`).
 
+Workspace-scoped maintenance commands use `bind_command_workspace`. After
+dispatch selects a command, the host validates the non-nil UUID supplied via
+`--tenant-id` and calls the installed Tenant reader with a five-second deadline.
+An inactive workspace is a valid maintenance target. A missing provider, a
+timeout or a mismatched ID stops dispatch before any domain work. Command
+discovery and ordinary commands perform no lookup.
+
 Key responsibilities:
 - Implements the platform `CommandProvider` (`PlatformCommandProvider`).
 - Exposes `command_provider(&RuntimeComposition) -> Box<dyn CommandProvider>`.

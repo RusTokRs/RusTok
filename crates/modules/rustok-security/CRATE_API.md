@@ -44,7 +44,6 @@ Deliberate public modules and exports:
   Saturation never evicts live state. Login callers must reject AdmissionUnavailable; a
   successful check reserves an identity slot before authentication. The default implementation
   is explicitly process-local.
-- **rustok-tenant**: Multi-tenant data isolation (`TenantId`)
 
 ## Domain Collaborations
 

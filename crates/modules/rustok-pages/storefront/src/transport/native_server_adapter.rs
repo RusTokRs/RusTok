@@ -308,18 +308,16 @@ async fn admitted_storefront_pages_scope(
 }
 
 pub async fn fetch_storefront_pages_server(
-    tenant_slug: Option<String>,
     page_slug: String,
     locale: Option<String>,
 ) -> Result<StorefrontPagesData, ApiError> {
-    storefront_pages_native(tenant_slug, page_slug, locale)
+    storefront_pages_native(page_slug, locale)
         .await
         .map_err(ApiError::from)
 }
 
 #[server(prefix = "/api/fn", endpoint = "pages/storefront-data")]
 async fn storefront_pages_native(
-    tenant_slug: Option<String>,
     page_slug: String,
     locale: Option<String>,
 ) -> Result<StorefrontPagesData, ServerFnError> {
@@ -327,14 +325,13 @@ async fn storefront_pages_native(
     {
         use leptos::prelude::expect_context;
         use rustok_api::HostRuntimeContext;
-        use rustok_content::entities::node::ContentStatus;
         use rustok_core::SecurityContext;
         use rustok_core::events::TransactionalEventBus;
+        use rustok_pages::PageStatus;
         use rustok_pages::{
             ListPagesFilter as RuntimeListPagesFilter, PageBuilderArtifactService, PageService,
             PagesCacheReadRuntime,
         };
-        use rustok_tenant::TenantService;
 
         let runtime_ctx = expect_context::<HostRuntimeContext>();
         let event_bus = runtime_ctx
@@ -349,7 +346,7 @@ async fn storefront_pages_native(
             .ok();
         let tenant_context = leptos_axum::extract::<rustok_api::TenantContext>()
             .await
-            .ok();
+            .map_err(|_| ServerFnError::new("Pages tenant context is unavailable"))?;
         let channel_context = match leptos_axum::extract::<rustok_api::OptionalChannel>().await {
             Ok(rustok_api::OptionalChannel(Some(channel))) => Some(channel),
             _ => leptos_axum::extract::<rustok_api::ChannelContext>()
@@ -357,22 +354,18 @@ async fn storefront_pages_native(
                 .ok(),
         };
 
-        let (tenant_id, fallback_locale) = if let Some(tenant) = tenant_context.as_ref() {
-            (
-                tenant.id,
-                normalize_tenant_fallback_locale(tenant.default_locale.as_str()),
-            )
-        } else {
-            let slug = super::configured_fallback_tenant_slug(tenant_slug.as_deref())?;
-            let tenant = TenantService::new(runtime_ctx.db_clone())
-                .get_tenant_by_slug(&slug)
-                .await
-                .map_err(ServerFnError::new)?;
-            (
-                tenant.id,
-                normalize_tenant_fallback_locale(tenant.default_locale.as_str()),
-            )
-        };
+        if !tenant_context.is_active
+            || tenant_context.id.is_nil()
+            || request_context
+                .as_ref()
+                .is_some_and(|request| request.tenant_id != tenant_context.id)
+        {
+            return Err(ServerFnError::new("Invalid Pages request scope"));
+        }
+        let (tenant_id, fallback_locale) = (
+            tenant_context.id,
+            normalize_tenant_fallback_locale(&tenant_context.default_locale),
+        );
 
         if !rustok_pages::pages_module_available_from_host(&runtime_ctx, tenant_id)
             .await
@@ -479,7 +472,7 @@ async fn storefront_pages_native(
                 tenant_id,
                 RuntimeListPagesFilter {
                     has_unpublished_edits: false,
-                    status: Some(ContentStatus::Published),
+                    status: Some(PageStatus::Published),
                     template: None,
                     locale: Some(requested_locale),
                     page: 1,
@@ -501,7 +494,7 @@ async fn storefront_pages_native(
     }
     #[cfg(not(feature = "ssr"))]
     {
-        let _ = (tenant_slug, page_slug, locale);
+        let _ = (page_slug, locale);
         Err(ServerFnError::new(
             "pages/storefront-data requires the `ssr` feature",
         ))
@@ -545,12 +538,7 @@ fn map_page_list_item(page: rustok_pages::PageListItem) -> PageListItem {
         id: page.id.to_string(),
         title: page.title,
         slug: page.slug,
-        status: match page.status {
-            rustok_content::entities::node::ContentStatus::Draft => "draft",
-            rustok_content::entities::node::ContentStatus::Published => "published",
-            rustok_content::entities::node::ContentStatus::Archived => "archived",
-        }
-        .to_string(),
+        status: page.status.as_str().to_string(),
         template: page.template,
     }
 }

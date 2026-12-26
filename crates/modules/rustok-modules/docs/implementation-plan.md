@@ -3,8 +3,9 @@
 ## Tenant assignment and native settings
 
 The [coordination plan](../../../../docs/architecture/settings.md#settings-implementation-plan)
-tracks owner migration. The [proposed decision](../../../../DECISIONS/2026-12-25-tenant-module-settings.md)
-requires acceptance before splitting the current [lifecycle aggregate](../../../../DECISIONS/2026-08-20-static-module-lifecycle-revision.md).
+tracks settings rollout. The [settings ADR](../../../../DECISIONS/2026-09-22-platform-module-settings-architecture.md)
+and [lifecycle ADR](../../../../DECISIONS/2026-08-20-static-module-lifecycle-revision.md)
+keep native settings and lifecycle transitions in the Modules aggregate.
 
 ### Registration and grants
 
@@ -15,6 +16,11 @@ requires acceptance before splitting the current [lifecycle aggregate](../../../
   a second registration or a pre-created assignment per tenant. Preserve
   pagination and consistent revisions. Return only permitted entries to
   customer administration.
+  The Root optional native assignment reader now takes a bounded snapshot of
+  grant, retained enablement intent and lifecycle revision. It returns the
+  owner-resolved effective decision and reasons from those inputs. The Admin
+  clients consume this view. The combined installed-module view and mounted
+  verification remain open.
 - [x] Add the optional native-module assignment command on the existing
   tenant/slug association. `allowed` is independent of nullable `enabled`.
   The [accepted decision](../../../../DECISIONS/2026-12-25-root-tenant-module-grants.md)
@@ -35,7 +41,7 @@ requires acceptance before splitting the current [lifecycle aggregate](../../../
   Separate installation permission from continued execution. Keep native
   build admission outside customer uploads.
 
-### Native owner cutover
+### Native settings compatibility and isolation
 
 - [x] Run the [library extraction](../../../libs/rustok-settings/docs/implementation-plan.md#extraction-verification)
   against the existing normalized writer, reviewed edits, installer, localized
@@ -46,24 +52,21 @@ requires acceptance before splitting the current [lifecycle aggregate](../../../
   expects the revision increment on one line. The [adapter](../src/translation.rs)
   splits the expression before `.checked_add(1)`. Make the check insensitive
   to whitespace while retaining overflow rejection and deterministic ordering.
-- [ ] Pilot Blog with the [existing writer](../src/lifecycle_writer.rs) as
-  the baseline. Map `tenant_modules.settings`, localized rows, source locale,
-  schema and receipt evidence to Blog-owned state. Keep assignment, nullable
-  intent and lifecycle revision with Modules. Preserve historical operation
-  identities. Block unresolved receipts from re-execution.
-- [ ] Before changing storage, prove a single admission boundary between
-  settings edits, grant changes, enablement and hooks. Test first use,
-  inherited state, dormant edit, disable, compensation, stale review, post-hook
-  retry and process loss between validation and activation. Reject serving
-  until the exact owner settings and active release agree. Prove N/N+1 and
-  rollback under real rollout races. Keep transactional participants together
-  until a replacement meets the same guarantees.
-- [ ] Migrate all readers and writers for each owner in one cutover, including
-  generated consumers and [PostgreSQL discovery](../src/static_settings_reader.rs)
-  that filters opt-ins directly in the settings document. Preserve the operator revision and idempotency
-  guarantees in the replacement commands. Remove the displaced value column
-  and shared paths only after the last native consumer and migration evidence
-  have been reconciled. Keep dynamic settings recovery and purge independent.
+- [ ] In the [host integration scenario](../../../../docs/architecture/settings.md#delivery-order-and-acceptance-gates),
+  verify that the [Modules lifecycle writer](../src/lifecycle_writer.rs)
+  retains settings and nullable intent across grant withdrawal and restoration.
+  Check each tenant's revision through Modules. Observe Blog behavior through
+  its existing reader after the change.
+- [ ] Verify the shared admission boundary for settings edits, grant changes,
+  enablement and hooks. Cover first use, dormant edit, disable, compensation,
+  stale review, exact replay, post-hook retry and process loss between
+  validation and activation. Keep the active release tied to compatible
+  settings and prove N/N+1 and rollback under rollout races.
+- [ ] Verify generated consumers and the
+  [PostgreSQL discovery reader](../src/static_settings_reader.rs) against the
+  existing aggregate. Retain localized values, source locale, exact schema
+  identity and historical receipts. Block unresolved commands from
+  re-execution. Keep dynamic settings recovery and purge independent.
 
 **Evidence.** Run scoped `rustok-modules` settings, lifecycle and policy tests.
 Exercise SQLite and PostgreSQL races, mounted GraphQL and native Admin reads,
@@ -337,7 +340,7 @@ commands therefore remain unavailable when that evidence is missing. Settings re
 fingerprints contain the normalized value,
 not the original input or exact schema, so simply rejecting a now-missing
 schema before receipt admission can prevent a previously completed command
-from replaying. The owner cutover must retain release-bound schema evidence
+from replaying. The rollout must retain release-bound schema evidence
 and preserve or explicitly reconcile existing receipt identities; neither an
 empty-schema fallback nor guessing historical normalization is safe.
 The owner rejects both ordinary and reviewed settings writes when an unresolved

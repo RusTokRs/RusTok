@@ -203,6 +203,11 @@ and makes injected clock/ID/event-writer infrastructure request-dependent.
   still required for child rows. It rejects ambiguous
   parent identities through the tenant-owned SQLite key projection, mixed
   representations, and orphaned matching rows.
+- The same reader implements `granted_settings` and `granted_settings_in_tx`.
+  They distinguish an absent row, explicit grant denial and granted settings,
+  independently of enablement intent. Only granted rows return feature data.
+  Transactional reads use the same PostgreSQL gate even for a missing row.
+  Ordinary `settings` snapshots keep their existing effective enablement projection.
 - `postgres_discovery_tenants` publishes a PostgreSQL read for static module
   discovery. It accepts validated declaration identifiers and projects tenant
   IDs whose lifecycle intent is explicitly enabled and whose setting is the

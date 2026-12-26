@@ -34,7 +34,6 @@ Deliberate public modules and exports:
 ## Platform Capability Bindings
 
 - **Events**: The crate declares event descriptors. Publication through the transactional Events writer is pending.
-- **rustok-tenant**: Multi-tenant data isolation (`TenantId`)
 
 ## Domain Collaborations
 

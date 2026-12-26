@@ -58,7 +58,9 @@ forbidText(serverModCommerce, 'rustok-distribution/mod-ai', 'Commerce-to-distrib
 requireText(distributionModAi, 'dep:rustok-ai', 'distribution mod-ai dependency ownership');
 requireText(distributionAiDependency, 'optional = true', 'distribution optional AI dependency');
 requireText(distributionSource, '#[cfg(feature = "mod-ai")]', 'distribution AI registration gate');
-requireText(distributionSource, 'registry = registry.register(rustok_ai::AiModule);', 'distribution AI registration');
+if (!/registry\.register_package\(\s*rustok_ai::AiModule,\s*package!\("rustok-ai"\),?\s*\)/.test(distributionSource)) {
+  failures.push('distribution must register the AI module with its package declaration');
+}
 if (commerceAiDependency) {
   failures.push(`Commerce crate must not depend on AI: ${commerceAiDependency.trim()}`);
 }

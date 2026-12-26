@@ -14,7 +14,7 @@ use rustok_page_builder::{
     PageBuilderStaticLandingSanitizationError, StaticLandingPage,
     compile_materialized_static_landing, sanitize_static_landing_project,
 };
-use rustok_tenant::TenantService;
+
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseTransaction,
     DbBackend, EntityTrait, QueryFilter, QuerySelect, Select,
@@ -266,7 +266,12 @@ impl PageService {
             &template_records,
         )?;
         let project_values = parse_builder_project_values(&builder_sources)?;
-        ensure_builder_publish_enabled_in_tx(&txn, tenant_id).await?;
+        let settings = self
+            .builder_settings(tenant_id, Some(&txn), "builder.publish.enabled")
+            .await?;
+        if !builder_publish_enabled(settings.as_ref()) {
+            return Err(PagesError::feature_disabled("builder.publish.enabled"));
+        }
         let baseline = load_scenario_baseline_in_tx(&txn, tenant_id, page_id).await?;
 
         // The gate and the compilation read nothing but the expanded documents, the promoted
@@ -445,12 +450,10 @@ impl PageService {
         if builder_sources.is_empty() {
             return Ok(None);
         }
-        let module = TenantService::new(self.db.clone())
-            .find_tenant_module(tenant_id, "pages")
+        let settings = self
+            .builder_settings(tenant_id, None, "builder.publish.enabled")
             .await?;
-        if module.as_ref().is_some_and(|module| !module.allowed)
-            || !builder_publish_enabled(module.as_ref().map(|module| &module.settings))
-        {
+        if !builder_publish_enabled(settings.as_ref()) {
             return Ok(None);
         }
 
@@ -688,19 +691,6 @@ fn compile_builder_sources_with_reviewed_runtime(
 fn builder_publish_enabled(settings: Option<&serde_json::Value>) -> bool {
     settings
         .is_none_or(|settings| is_builder_enabled(settings) && is_builder_publish_enabled(settings))
-}
-
-async fn ensure_builder_publish_enabled_in_tx(
-    txn: &DatabaseTransaction,
-    tenant_id: Uuid,
-) -> PagesResult<()> {
-    let module = TenantService::find_tenant_module_locked_in_tx(txn, tenant_id, "pages").await?;
-    if module.as_ref().is_some_and(|module| !module.allowed)
-        || !builder_publish_enabled(module.as_ref().map(|module| &module.settings))
-    {
-        return Err(PagesError::feature_disabled("builder.publish.enabled"));
-    }
-    Ok(())
 }
 
 /// Gates the publish candidates against the promoted scenario baseline, when

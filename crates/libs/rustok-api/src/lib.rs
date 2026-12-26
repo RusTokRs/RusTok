@@ -84,13 +84,14 @@ pub use artifact_ui::{
 pub use context::{
     AuthContext, AuthContextExtension, AuthPrincipalContext, AuthPrincipalContextExtension,
     ChannelContextExt, ChannelContextExtension, HOST_AUTHORITY_REQUIRED, HostAuthority,
-    HostAuthorityContext, OptionalAuthContext, OptionalChannel, OptionalTenant, TenantContext,
-    TenantContextExt, TenantContextExtension, authorizes_host_or_permission,
-    current_host_authority, scope_matches, with_host_authority_scope,
+    HostAuthorityContext, OptionalAuthContext, OptionalChannel, OptionalTenant, TenantContextExt,
+    TenantContextExtension, authorizes_host_or_permission, current_host_authority, scope_matches,
+    with_host_authority_scope,
 };
 pub use context::{
     AuthPrincipalKind, ChannelContext, ChannelResolutionOutcome, ChannelResolutionSource,
-    ChannelResolutionStage, ChannelResolutionTraceStep, RequestContext,
+    ChannelResolutionStage, ChannelResolutionTraceStep, JobContextFactory, JobContextPort,
+    RequestContext, TenantContext, WebhookRouteFactory, WebhookRoutePort,
 };
 pub use digest::{
     SHA256_BLOCK_BYTES, SHA256_DIGEST_BYTES, fixed_work_sha256_eq, hmac_sha256, sha256_digest,
@@ -101,15 +102,15 @@ pub use event_delivery::{
     SharedEventDeliveryControl, SharedOutboxTenantDiagnostics,
 };
 pub use locale::{
-    LocaleTypeError, PLATFORM_FALLBACK_LOCALE, RuntimeLocale, StoredLocale, TenantLocale,
-    UNKNOWN_PROVENANCE_LOCALE, build_locale_candidates, extract_locale_tag_from_header,
-    is_valid_locale_tag, locale_primary_language, locale_tags_match, normalize_locale_tag,
-    push_locale_candidate,
+    LocalePolicy, LocalePolicyEntry, LocalePolicyPort, LocaleTypeError, PLATFORM_FALLBACK_LOCALE,
+    RuntimeLocale, StoredLocale, StorefrontLanguages, TenantLocale, UNKNOWN_PROVENANCE_LOCALE,
+    build_locale_candidates, extract_locale_tag_from_header, is_valid_locale_tag,
+    locale_primary_language, locale_tags_match, normalize_locale_tag, push_locale_candidate,
 };
 pub use module_composition::{ModuleCompositionSnapshotView, StaticInstalledModuleView};
 pub use module_lifecycle::{
-    ModuleOperationRecoveryPlanView, SharedStaticModuleSettingsReader, StaticModuleSettingsReader,
-    StaticModuleSettingsSnapshot, StaticTenantModuleView,
+    ModuleOperationRecoveryPlanView, SharedStaticModuleSettingsReader, StaticModuleSettingsGrant,
+    StaticModuleSettingsReader, StaticModuleSettingsSnapshot, StaticTenantModuleView,
 };
 #[cfg(feature = "server")]
 pub use module_lifecycle::{

@@ -8,7 +8,7 @@ use rustok_api::RichTextDocument;
 use rustok_graphql::{GraphqlRequest, execute as execute_graphql, graphql_url};
 use serde::{Deserialize, Serialize};
 
-use super::{ApiError, configured_tenant_slug};
+use super::ApiError;
 
 const STOREFRONT_BLOG_QUERY: &str = "query StorefrontBlog($postSlug: String!, $filter: PublicPostsFilter, $locale: String, $commentsPage: Int!, $commentsPerPage: Int!, $includePost: Boolean!) { selectedPost: postBySlug(slug: $postSlug, locale: $locale) @include(if: $includePost) { id version effectiveLocale title slug excerpt categoryId categoryName authorProfile { userId handle displayName tags avatarMediaId } content { document html } contentPlainText status publishedAt tags featuredImageUrl publicComments(locale: $locale, page: $commentsPage, perPage: $commentsPerPage) { availability cachedSnapshot total items { id effectiveLocale authorId contentPreview parentCommentId createdAt } } } posts: publicBlogPosts(filter: $filter) { nextCursor items { id title effectiveLocale slug excerpt categoryId categoryName status publishedAt tags featuredImageUrl authorProfile { userId handle displayName tags avatarMediaId } } } }";
 #[cfg(any(feature = "comment-island", not(feature = "ssr")))]
@@ -84,7 +84,7 @@ where
         &graphql_url(),
         GraphqlRequest::new(query, Some(variables)),
         token,
-        configured_tenant_slug(),
+        rustok_graphql::configured_tenant_slug(),
         None,
     )
     .await

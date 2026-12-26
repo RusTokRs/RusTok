@@ -259,7 +259,7 @@ pub fn axum_router() -> axum::Router<super::CommerceHttpRuntime> {
 }
 
 async fn resolve_context_with_region(
-    tenant: Option<rustok_tenant_ports::TenantStorefrontReadBinding>,
+    languages: Option<rustok_api::StorefrontLanguages>,
     region: Option<std::sync::Arc<dyn rustok_region_ports::RegionReadPort>>,
     tenant_id: Uuid,
     request_context: &RequestContext,
@@ -268,7 +268,7 @@ async fn resolve_context_with_region(
     if input.locale.is_none() {
         input.locale = Some(request_context.locale.clone());
     }
-    StoreContextService::with_selected_ports(tenant, region)
+    StoreContextService::with_selected_ports(languages, region)
         .resolve_context(tenant_id, input)
         .await
         .map_err(|error| map_storefront_context_error(error, tenant_id))

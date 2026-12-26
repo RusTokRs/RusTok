@@ -472,6 +472,10 @@ async fn setup_db(tenant_id: Uuid) -> TestResult<DatabaseConnection> {
     ))
     .await?;
     db.execute_unprepared(
+        "CREATE VIEW IF NOT EXISTS tenant_identity_keys AS SELECT id FROM tenants",
+    )
+    .await?;
+    db.execute_unprepared(
         "CREATE TABLE oauth_apps (id TEXT PRIMARY KEY NOT NULL, tenant_id TEXT NOT NULL)",
     )
     .await?;
@@ -513,7 +517,9 @@ async fn create_reviewed_published_page(
             }
         }]
     });
-    let service = PageService::new(db.clone(), event_bus);
+    let service = PageService::new(db.clone(), event_bus).with_module_settings(
+        rustok_modules::DatabaseStaticModuleSettingsReader::new(db.clone()),
+    );
     let draft = service
         .create(
             tenant_id,

@@ -17,14 +17,12 @@ use rustok_api::{
 };
 #[cfg(feature = "graphql")]
 use rustok_api::{AuthContext, RequestContext};
+use rustok_api::{LocalePolicy, LocalePolicyEntry, LocalePolicyPort};
 use rustok_core::RetentionPolicy;
 use rustok_outbox::{OutboxTransport, SysEvents, SysEventsMigration, TransactionalEventBus};
 use rustok_storage::{
     LocalStorageConfig, StorageRuntime,
     object_store::{ObjectStoreExt, PutMode, path::Path},
-};
-use rustok_tenant_ports::{
-    TenantLocalePolicyEntry, TenantLocalePolicyPort, TenantLocalePolicyProjection,
 };
 use rustok_translation::{
     AddItemInput, ApplyProposalInput, ApproveProposalInput, AssignItemInput, CancelJobInput,
@@ -96,22 +94,18 @@ struct SnapshotProvider {
     apply_state: Arc<ApplyProviderState>,
 }
 
-struct TestTenantLocalePolicies;
+struct TestLocalePolicies;
 
 #[async_trait]
-impl TenantLocalePolicyPort for TestTenantLocalePolicies {
-    async fn read_locale_policy(
-        &self,
-        context: PortContext,
-    ) -> Result<TenantLocalePolicyProjection, PortError> {
-        let tenant_id = Uuid::parse_str(&context.tenant_id).unwrap();
-        Ok(TenantLocalePolicyProjection {
-            tenant_id,
+impl LocalePolicyPort for TestLocalePolicies {
+    async fn read_locale_policy(&self, context: PortContext) -> Result<LocalePolicy, PortError> {
+        Uuid::parse_str(&context.tenant_id).unwrap();
+        Ok(LocalePolicy {
             revision: 7,
             default_locale: TenantLocale::new("en").unwrap(),
             locales: ["en", "de", "fr"]
                 .into_iter()
-                .map(|locale| TenantLocalePolicyEntry {
+                .map(|locale| LocalePolicyEntry {
                     locale: TenantLocale::new(locale).unwrap(),
                     name: locale.to_string(),
                     native_name: locale.to_string(),
@@ -301,7 +295,7 @@ async fn fixture_with_apply_state() -> (
         TranslationWorkflowService::new(
             database,
             registry,
-            Arc::new(TestTenantLocalePolicies),
+            Arc::new(TestLocalePolicies),
             event_bus,
         ),
         tenant_id,
@@ -385,13 +379,13 @@ fn build_exchange_fixture(
     let workflow = TranslationWorkflowService::new(
         database.clone(),
         Arc::clone(&registry),
-        Arc::new(TestTenantLocalePolicies),
+        Arc::new(TestLocalePolicies),
         test_event_bus(&database),
     );
     let exchange = TranslationExchangeService::new(
         database.clone(),
         registry,
-        Arc::new(TestTenantLocalePolicies),
+        Arc::new(TestLocalePolicies),
         test_event_bus(&database),
         storage.clone(),
     );
@@ -481,7 +475,7 @@ async fn graphql_fixture() -> (DatabaseConnection, TranslationSchema, Uuid) {
     let runtime = TranslationGraphqlRuntimeData::new(
         database.clone(),
         registry,
-        Arc::new(TestTenantLocalePolicies),
+        Arc::new(TestLocalePolicies),
         event_bus,
         None,
         None,
@@ -509,7 +503,7 @@ async fn graphql_interchange_artifact_fixture()
     let runtime = TranslationGraphqlRuntimeData::new(
         database.clone(),
         registry,
-        Arc::new(TestTenantLocalePolicies),
+        Arc::new(TestLocalePolicies),
         event_bus,
         Some(storage),
         None,
@@ -3526,7 +3520,7 @@ async fn concurrent_final_applies_complete_shared_job_once_and_keep_exact_progre
     let progress = TranslationProgressService::new(
         database.clone(),
         Arc::new(TranslationTargetRegistry::default()),
-        Arc::new(TestTenantLocalePolicies),
+        Arc::new(TestLocalePolicies),
     )
     .read_job_progress(read_context(tenant_id), first.job_id)
     .await
@@ -3548,7 +3542,7 @@ async fn successful_terminal_apply_completes_the_job_and_updates_progress_atomic
     let progress_service = TranslationProgressService::new(
         database.clone(),
         Arc::new(TranslationTargetRegistry::default()),
-        Arc::new(TestTenantLocalePolicies),
+        Arc::new(TestLocalePolicies),
     );
     let (item_id, proposal_id) =
         create_approved_item(&service, tenant_id, "progress-completion").await;
@@ -3610,7 +3604,7 @@ async fn progress_rebuild_repairs_drift_is_idempotent_and_tenant_isolated() {
     let progress_service = TranslationProgressService::new(
         database.clone(),
         Arc::new(TranslationTargetRegistry::default()),
-        Arc::new(TestTenantLocalePolicies),
+        Arc::new(TestLocalePolicies),
     );
     let job = service
         .create_job(
@@ -3763,7 +3757,7 @@ async fn late_rejected_approval_cannot_replace_committed_qa_evidence() {
     let queue = TranslationProgressService::new(
         database,
         Arc::new(TranslationTargetRegistry::default()),
-        Arc::new(TestTenantLocalePolicies),
+        Arc::new(TestLocalePolicies),
     )
     .list_reviewer_queue(
         read_context(tenant_id),
@@ -3785,7 +3779,7 @@ async fn reviewer_queue_and_workload_are_assignment_scoped_and_bounded() {
     let progress_service = TranslationProgressService::new(
         database.clone(),
         Arc::new(TranslationTargetRegistry::default()),
-        Arc::new(TestTenantLocalePolicies),
+        Arc::new(TestLocalePolicies),
     );
     let (approved_item_id, _) =
         create_approved_item(&service, tenant_id, "reviewer-approved").await;
@@ -4148,7 +4142,7 @@ async fn blocked_item_retry_is_explicit_actor_bound_and_does_not_retry_conflicts
     let progress_service = TranslationProgressService::new(
         database.clone(),
         Arc::new(TranslationTargetRegistry::default()),
-        Arc::new(TestTenantLocalePolicies),
+        Arc::new(TestLocalePolicies),
     );
     let (item_id, proposal_id) = create_approved_item(&service, tenant_id, "retry-blocked").await;
     apply_state
@@ -4684,8 +4678,7 @@ async fn proposal_moves_through_draft_review_and_separated_approval() {
 #[tokio::test]
 async fn proposal_qa_uses_the_glossary_revision_captured_by_the_job() {
     let (database, service, tenant_id) = fixture().await;
-    let glossary_service =
-        TranslationGlossaryService::new(database, Arc::new(TestTenantLocalePolicies));
+    let glossary_service = TranslationGlossaryService::new(database, Arc::new(TestLocalePolicies));
     let glossary = glossary_service
         .create_glossary(
             write_context(tenant_id, "create-glossary-snapshot"),

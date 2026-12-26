@@ -18,8 +18,7 @@ See the [API](CRATE_API.md) and [implementation plan](docs/implementation-plan.m
 
 ## Known Limitations
 
-Webhook admission resolves the registered Tenant read factory with a bounded
-deadline. Both Leptos and Next.js admin packages exist; build selection and
+Webhook admission uses the platform route resolver with a five-second deadline. Both Leptos and Next.js admin packages exist; build selection and
 authoring parity are tracked in [build selection](docs/implementation-plan.md#build-selection). The Automation preset currently omits the authoring module.
 
 No visual graph scheduler or credential vault is provided. Script generation

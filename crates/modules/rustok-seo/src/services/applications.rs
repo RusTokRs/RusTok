@@ -3,6 +3,7 @@ use std::sync::Arc;
 use sea_orm::DatabaseConnection;
 use uuid::Uuid;
 
+use rustok_api::JobContextPort;
 use rustok_api::TenantContext;
 use rustok_core::ModuleRuntimeExtensions;
 use rustok_core::events::TransactionalEventBus;
@@ -11,7 +12,6 @@ use rustok_seo_targets::{
     GeneratedSeoMetadata, SeoTargetCapabilityKind, SeoTargetRegistry, SeoTargetRegistryEntry,
     SeoTargetSlug,
 };
-use rustok_tenant_ports::TenantReadPort;
 
 use crate::dto::{
     SeoBulkApplyInput, SeoBulkExportInput, SeoBulkImportInput, SeoBulkJobRecord, SeoBulkJobStatus,
@@ -63,9 +63,9 @@ impl SeoApplicationServices {
 
     /// Explicit Tenant read binding for a co-located host or isolated fixture.
     /// The normal server composition selects the factory from module extensions.
-    pub fn with_tenant_read_port(self, port: Arc<dyn TenantReadPort>) -> Self {
+    pub fn with_job_context_port(self, port: Arc<dyn JobContextPort>) -> Self {
         Self {
-            runtime: self.runtime.with_tenant_read_port(port),
+            runtime: self.runtime.with_job_context_port(port),
         }
     }
 

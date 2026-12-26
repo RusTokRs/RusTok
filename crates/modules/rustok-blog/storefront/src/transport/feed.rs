@@ -3,9 +3,6 @@
 use rustok_api::{AuthContext, HostRuntimeContext, RequestContext, TenantContext};
 use rustok_blog::{BlogChannelAvailability, PostService};
 use rustok_core::events::TransactionalEventBus;
-use rustok_tenant::TenantService;
-
-use super::configured_tenant_slug;
 
 /// Publish only already-visible Blog posts. A tenant or channel must never be
 /// inferred from an untrusted host name or query parameter.
@@ -16,16 +13,10 @@ pub async fn render_rss_feed(
     request_context: Option<&RequestContext>,
     auth_context: Option<&AuthContext>,
 ) -> Result<String, &'static str> {
-    let (tenant_id, fallback_locale) = if let Some(tenant) = tenant_context {
-        (tenant.id, tenant.default_locale.clone())
-    } else {
-        let tenant_slug = configured_tenant_slug().ok_or("Blog tenant is not configured")?;
-        let tenant = TenantService::new(runtime.db_clone())
-            .get_tenant_by_slug(&tenant_slug)
-            .await
-            .map_err(|_| "Blog tenant cannot be resolved")?;
-        (tenant.id, tenant.default_locale)
-    };
+    let tenant = tenant_context
+        .filter(|tenant| tenant.is_active && !tenant.id.is_nil())
+        .ok_or("Blog tenant context is unavailable")?;
+    let (tenant_id, fallback_locale) = (tenant.id, &tenant.default_locale);
 
     if request_context.is_some_and(|context| context.tenant_id != tenant_id)
         || auth_context.is_some_and(|auth| auth.tenant_id != tenant_id)

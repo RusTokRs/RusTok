@@ -29,12 +29,7 @@ crates = [
   "rustok-rbac",
   "rustok-tenant",
 ]
-allowed_edges = [
-  "rustok-pages -> rustok-content",
-  "rustok-pages -> rustok-tenant",
-  # Commerce resolves tenant locale policy exclusively through tenant owner ports.
-  "rustok-commerce -> rustok-tenant",
-]
+allowed_edges = []
 
 [imports]
 # Restrict only backend app(s) from reaching internal crate modules.

@@ -7,11 +7,9 @@ use rustok_core::events::TransactionalEventBus;
 use rustok_core::{Error, EventEnvelope, EventTransport, ReliabilityLevel};
 use rustok_seo::entities::{seo_event_delivery, seo_sitemap_file};
 use rustok_seo::{SeoApplicationServices, SeoTargetRegistry};
-use rustok_tenant::entities::tenant_module;
-use sea_orm::ActiveValue::Set;
 use sea_orm::{
-    ActiveModelTrait, ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbBackend,
-    EntityTrait, PaginatorTrait, Statement,
+    ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbBackend, EntityTrait,
+    PaginatorTrait, Statement,
 };
 use serde_json::json;
 use uuid::Uuid;
@@ -42,19 +40,18 @@ async fn sitemap_generation_rolls_back_when_transactional_event_fails() {
 
     let tenant_id = Uuid::new_v4();
     insert_seo_settings(&db, tenant_id).await;
-    let extensions = rustok_core::ModuleRegistry::new()
-        .register(rustok_tenant::TenantModule)
+    let extensions = rustok_test_host::registry()
         .build_runtime_extensions()
         .unwrap();
-    let tenant_factory = extensions
-        .get::<rustok_tenant_ports::TenantReadFactory<DatabaseConnection>>()
+    let job_factory = extensions
+        .get::<rustok_api::JobContextFactory<DatabaseConnection>>()
         .unwrap();
     let service = SeoApplicationServices::new(
         db.clone(),
         TransactionalEventBus::new(Arc::new(FailingTransport)),
         Arc::new(SeoTargetRegistry::default()),
     )
-    .with_tenant_read_port((tenant_factory.0)(db.clone()));
+    .with_job_context_port((job_factory.0)(db.clone()));
 
     service
         .sitemaps()
@@ -173,36 +170,26 @@ async fn create_tables(db: &DatabaseConnection) {
 }
 
 async fn insert_seo_settings(db: &DatabaseConnection, tenant_id: Uuid) {
-    let now = chrono::Utc::now();
-    rustok_tenant::entities::tenant::ActiveModel {
-        id: Set(tenant_id),
-        slug: Set("seo-sitemap-test".to_string()),
-        name: Set("SEO sitemap test tenant".to_string()),
-        default_locale: Set("en".to_string()),
-        domain: Set(Some("store.example.com".to_string())),
-        settings: Set(json!({})),
-        is_active: Set(true),
-        created_at: Set(now.into()),
-        updated_at: Set(now.into()),
-    }
-    .insert(db)
+    rustok_test_host::insert_project(
+        db,
+        tenant_id,
+        "SEO sitemap test tenant",
+        "seo-sitemap-test",
+        "en",
+        Some("store.example.com"),
+    )
     .await
     .expect("failed to insert tenant");
 
-    tenant_module::ActiveModel {
-        id: Set(Uuid::new_v4()),
-        tenant_id: Set(tenant_id),
-        module_slug: Set("seo".to_string()),
-        allowed: sea_orm::NotSet,
-        enabled: Set(Some(true)),
-        settings: Set(json!({
+    rustok_test_host::enable_module(
+        db,
+        tenant_id,
+        "seo",
+        json!({
             "sitemap_enabled": true,
             "sitemap_submission_endpoints": []
-        })),
-        created_at: Set(now.into()),
-        updated_at: Set(now.into()),
-    }
-    .insert(db)
+        }),
+    )
     .await
     .expect("failed to insert SEO settings");
 }

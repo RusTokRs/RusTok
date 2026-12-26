@@ -69,7 +69,7 @@ pub fn current_notification_storefront_transport_context() -> NotificationStoref
     let tenant_slug = auth
         .as_ref()
         .and_then(AuthContext::get_tenant)
-        .or_else(|| option_env!("RUSTOK_TENANT_SLUG").map(str::to_string));
+        .or_else(rustok_graphql::build_tenant_slug);
     NotificationStorefrontTransportContext::new(access_token, tenant_slug)
 }
 

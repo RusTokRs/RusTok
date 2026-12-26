@@ -1,3 +1,5 @@
+mod support;
+
 use std::env;
 use std::error::Error;
 use std::sync::Arc;
@@ -371,7 +373,7 @@ async fn missing_binding_activation_rejects_stale_source_publish_version_on_post
 }
 
 fn page_service(db: &DatabaseConnection) -> PageService {
-    PageService::new(
+    support::page_service(
         db.clone(),
         TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone()))),
     )

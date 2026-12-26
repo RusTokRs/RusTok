@@ -29,7 +29,7 @@
 
 - **`rustok-pages`**: Consumes published page detail, translations, and the published landing artifact from the backend CMS service: `PageBuilderArtifactService::load_public_bound_artifact_with_fallback` on the native path, `pageBySlug { landing { ... } }` on the GraphQL path.
 - **`rustok-channel`**: Respects multi-channel scoping and channel-specific page visibility.
-- **`rustok-tenant`**: Multi-tenant resolution via host request context.
+- Native page routes and data reads use the admitted host request scope.
 
 ## Public surface
 

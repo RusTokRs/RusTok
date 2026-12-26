@@ -309,9 +309,7 @@ fn host_runtime_without_product_runtime(
     event_bus: &rustok_core::events::TransactionalEventBus,
 ) -> HostRuntimeContext {
     let host = HostRuntimeContext::new(db.clone())
-        .with_shared_value(Some(rustok_tenant::in_process_tenant_storefront_binding(
-            db.clone(),
-        )))
+        .with_shared_value(Some(rustok_test_host::storefront_languages(db.clone())))
         .with_shared_value(event_bus.clone());
     #[cfg(feature = "marketplace-financial")]
     let host = {
@@ -463,9 +461,7 @@ async fn commerce_graphql_requires_host_selected_payment_reads_and_commands() {
     let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
     let registry = PaymentProviderRegistry::with_manual_provider();
     let host = HostRuntimeContext::new(db.clone())
-        .with_shared_value(Some(rustok_tenant::in_process_tenant_storefront_binding(
-            db.clone(),
-        )))
+        .with_shared_value(Some(rustok_test_host::storefront_languages(db.clone())))
         .with_shared_value(registry);
     let inputs = GraphqlRuntimeInputs::new(host.clone());
     assert!(matches!(
@@ -493,9 +489,7 @@ async fn commerce_graphql_requires_host_selected_cart_port() {
     let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
     let registry = PaymentProviderRegistry::with_manual_provider();
     let host = HostRuntimeContext::new(db.clone())
-        .with_shared_value(Some(rustok_tenant::in_process_tenant_storefront_binding(
-            db.clone(),
-        )))
+        .with_shared_value(Some(rustok_test_host::storefront_languages(db.clone())))
         .with_shared_value(registry.clone())
         .with_shared_value(CommercePaymentReadRuntime::in_process(db.clone()))
         .with_shared_value(CommercePaymentCommandRuntime::in_process(db, registry));
@@ -977,9 +971,7 @@ async fn graphql_cart_uses_the_mounted_port_and_never_falls_back_to_a_local_cart
     let unbound = schema()
         .data(GraphqlRuntimeInputs::new(
             HostRuntimeContext::new(db.clone())
-                .with_shared_value(Some(rustok_tenant::in_process_tenant_storefront_binding(
-                    db.clone(),
-                )))
+                .with_shared_value(Some(rustok_test_host::storefront_languages(db.clone())))
                 .with_shared_value(buyer_fixture_policy(&db)),
         ))
         .finish();
@@ -1084,9 +1076,7 @@ async fn native_delivery_country_uses_selected_region_and_never_falls_back() {
     let region = seed_native_germany_region(&db, tenant_id).await;
     let base = || {
         HostRuntimeContext::new(db.clone())
-            .with_shared_value(Some(rustok_tenant::in_process_tenant_storefront_binding(
-                db.clone(),
-            )))
+            .with_shared_value(Some(rustok_test_host::storefront_languages(db.clone())))
             .with_shared_value(buyer_fixture_policy(&db))
             .with_shared_value(crate::support::native_cart_shipping_runtime(db.clone()))
             .with_shared_value(
@@ -1100,7 +1090,7 @@ async fn native_delivery_country_uses_selected_region_and_never_falls_back() {
         let runtime =
             StorefrontCheckoutRuntime::from_host_shipping_option_reader(&host, events.clone())
                 .with_host_cart_storefront_port(&host)
-                .with_host_tenant_read_binding(&host)
+                .with_host_storefront_languages(&host)
                 .with_host_pricing_read_port(&host)
                 .with_host_region_read_port(&host);
         let token = token.clone();
@@ -1160,7 +1150,7 @@ async fn native_delivery_country_uses_selected_region_and_never_falls_back() {
     let refused = run(
         base()
             .with_shared_value::<Arc<dyn RegionReadPort>>(withheld_tenant_region.clone())
-            .with_shared_value(None::<rustok_tenant_ports::TenantStorefrontReadBinding>),
+            .with_shared_value(None::<rustok_api::StorefrontLanguages>),
         Some("DE"),
     )
     .await;
@@ -1241,9 +1231,7 @@ async fn native_checkout_preparation_uses_the_host_cart_for_payment_and_delivery
         calls: Mutex::new(Vec::new()),
     });
     let host = HostRuntimeContext::new(db.clone())
-        .with_shared_value(Some(rustok_tenant::in_process_tenant_storefront_binding(
-            db.clone(),
-        )))
+        .with_shared_value(Some(rustok_test_host::storefront_languages(db.clone())))
         .with_shared_value(buyer_fixture_policy(&db))
         .with_shared_value::<Arc<dyn rustok_cart::CartStorefrontPort>>(probe.clone())
         .with_shared_value(rustok_region::in_process_region_read_port(db.clone()))
@@ -1273,7 +1261,7 @@ async fn native_checkout_preparation_uses_the_host_cart_for_payment_and_delivery
 
     let runtime = unbound
         .with_host_cart_storefront_port(&host)
-        .with_host_tenant_read_binding(&host)
+        .with_host_storefront_languages(&host)
         .with_host_payment_ports(&host);
     let read = rustok_cart::with_guest_cart_request_scope(
         token.clone(),
@@ -1489,9 +1477,7 @@ async fn native_payment_preparation_requires_selected_region_only_for_fresh_scop
         .unwrap();
     let payment = Arc::new(RefusingNativePayment::default());
     let base = HostRuntimeContext::new(db.clone())
-        .with_shared_value(Some(rustok_tenant::in_process_tenant_storefront_binding(
-            db.clone(),
-        )))
+        .with_shared_value(Some(rustok_test_host::storefront_languages(db.clone())))
         .with_shared_value(
             crate::support::native_cart_shipping_runtime(db.clone()).storefront_port(db.clone()),
         )
@@ -1501,7 +1487,7 @@ async fn native_payment_preparation_requires_selected_region_only_for_fresh_scop
     let run = |host: HostRuntimeContext| {
         let runtime = StorefrontCheckoutRuntime::new(db.clone(), mock_non_durable_event_bus())
             .with_host_cart_storefront_port(&host)
-            .with_host_tenant_read_binding(&host)
+            .with_host_storefront_languages(&host)
             .with_host_payment_ports(&host)
             .with_host_pricing_read_port(&host)
             .with_host_region_read_port(&host);
@@ -1558,7 +1544,7 @@ async fn native_payment_preparation_requires_selected_region_only_for_fresh_scop
     let refused = run(base
         .clone()
         .with_shared_value::<Arc<dyn RegionReadPort>>(withheld_tenant_region.clone())
-        .with_shared_value(None::<rustok_tenant_ports::TenantStorefrontReadBinding>))
+        .with_shared_value(None::<rustok_api::StorefrontLanguages>))
     .await;
     assert!(
         refused.is_err(),
@@ -1629,10 +1615,9 @@ async fn native_payment_preparation_requires_selected_region_only_for_fresh_scop
         )
         .await
         .unwrap();
-    let reused =
-        run(base.with_shared_value(None::<rustok_tenant_ports::TenantStorefrontReadBinding>))
-            .await
-            .expect("reuse must not depend on fresh Tenant or Region availability");
+    let reused = run(base.with_shared_value(None::<rustok_api::StorefrontLanguages>))
+        .await
+        .expect("reuse must not depend on fresh Tenant or Region availability");
     assert_eq!(reused.id, existing.id);
     assert_eq!(payment.0.lock().unwrap().len(), 1);
 }
@@ -1661,9 +1646,7 @@ async fn native_payment_preparation_reads_selected_storage_and_never_falls_back_
     let (cart, token) = guest_cart_for_port_test(&db, tenant_id).await;
     let refusal = Arc::new(RefusingNativePayment::default());
     let host = HostRuntimeContext::new(db.clone())
-        .with_shared_value(Some(rustok_tenant::in_process_tenant_storefront_binding(
-            db.clone(),
-        )))
+        .with_shared_value(Some(rustok_test_host::storefront_languages(db.clone())))
         .with_shared_value(
             crate::support::native_cart_shipping_runtime(db.clone()).storefront_port(db.clone()),
         )
@@ -1671,7 +1654,7 @@ async fn native_payment_preparation_reads_selected_storage_and_never_falls_back_
         .with_shared_value(native_checkout_test_pricing(&db));
     let runtime = StorefrontCheckoutRuntime::new(db.clone(), mock_non_durable_event_bus())
         .with_host_cart_storefront_port(&host)
-        .with_host_tenant_read_binding(&host)
+        .with_host_storefront_languages(&host)
         .with_host_payment_ports(&host)
         .with_host_pricing_read_port(&host);
     let command = || StorefrontPaymentCollectionCommand {
@@ -1926,9 +1909,7 @@ async fn native_refund_summary_uses_selected_owners_only_after_order_admission()
         calls: Mutex::new(vec![]),
     });
     let host = HostRuntimeContext::new(db.clone())
-        .with_shared_value(Some(rustok_tenant::in_process_tenant_storefront_binding(
-            db.clone(),
-        )))
+        .with_shared_value(Some(rustok_test_host::storefront_languages(db.clone())))
         .with_shared_value(CommerceOrderReadRuntime::in_process(
             order_db,
             event_bus.clone(),

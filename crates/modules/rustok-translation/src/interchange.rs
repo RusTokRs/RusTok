@@ -1,9 +1,9 @@
 use std::{collections::BTreeSet, sync::Arc};
 
+use rustok_api::LocalePolicyPort;
 use rustok_api::{Action, PortCallPolicy, PortContext, Resource, TenantLocale};
 use rustok_core::events::TransactionalEventBus;
 use rustok_core::{PermissionScope, SecurityContext};
-use rustok_tenant_ports::TenantLocalePolicyPort;
 use rustok_translation_targets::{
     FieldKey, OpaqueRevision, TranslationDataClassification, TranslationResourceIdentity,
     TranslationStrategy, TranslationTargetRegistry,
@@ -144,7 +144,7 @@ impl TranslationInterchangeService {
     pub fn new(
         database: DatabaseConnection,
         providers: Arc<TranslationTargetRegistry>,
-        tenant_locale_policies: Arc<dyn TenantLocalePolicyPort>,
+        locale_policies: Arc<dyn LocalePolicyPort>,
         event_bus: TransactionalEventBus,
     ) -> Self {
         Self {
@@ -152,7 +152,7 @@ impl TranslationInterchangeService {
             workflow: TranslationWorkflowService::new(
                 database,
                 providers,
-                tenant_locale_policies,
+                locale_policies,
                 event_bus,
             ),
         }

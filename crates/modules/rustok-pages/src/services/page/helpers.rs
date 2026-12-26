@@ -8,11 +8,12 @@ use sea_orm::{
 };
 use uuid::Uuid;
 
+use crate::PageStatus;
+use rustok_api::locale::available_locales_from;
 use rustok_api::{
     PLATFORM_FALLBACK_LOCALE, TenantLocale, build_locale_candidates, locale_tags_match,
     normalize_locale_tag,
 };
-use rustok_content::{available_locales_from, entities::node::ContentStatus};
 use rustok_events::DomainEvent;
 use rustok_page_builder::{PAGE_BUILDER_DOCUMENT_FORMAT, validate_page_builder_document};
 
@@ -340,11 +341,11 @@ pub(super) fn transition_event(
     }
 }
 
-pub(super) fn storage_to_status(status: &str) -> PagesResult<ContentStatus> {
+pub(super) fn storage_to_status(status: &str) -> PagesResult<PageStatus> {
     Ok(match status {
-        "draft" => ContentStatus::Draft,
-        "published" => ContentStatus::Published,
-        "archived" => ContentStatus::Archived,
+        "draft" => PageStatus::Draft,
+        "published" => PageStatus::Published,
+        "archived" => PageStatus::Archived,
         other => {
             return Err(PagesError::validation(format!(
                 "Unknown page status: {other}"
@@ -353,12 +354,8 @@ pub(super) fn storage_to_status(status: &str) -> PagesResult<ContentStatus> {
     })
 }
 
-pub(crate) fn status_to_storage(status: &ContentStatus) -> &'static str {
-    match status {
-        ContentStatus::Draft => "draft",
-        ContentStatus::Published => "published",
-        ContentStatus::Archived => "archived",
-    }
+pub(crate) fn status_to_storage(status: &PageStatus) -> &'static str {
+    status.as_str()
 }
 
 pub(super) fn build_page_metadata(

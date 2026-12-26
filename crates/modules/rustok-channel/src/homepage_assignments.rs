@@ -8,8 +8,7 @@ use rustok_channel_ports::{
     ChannelHomepageSelection, ChannelHomepageSlot,
 };
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, DatabaseTransaction, EntityTrait, QueryFilter, QueryOrder,
-    QuerySelect, Set,
+    ActiveModelTrait, ColumnTrait, DatabaseTransaction, EntityTrait, QueryFilter, QuerySelect, Set,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -21,15 +20,7 @@ use crate::{ChannelError, ChannelResult, ChannelService, ChannelTargetType};
 
 pub const HOMEPAGE_ASSIGNMENTS_KEY: &str = "pages_homepage_assignments";
 
-pub const SECTIONS: [&str; 7] = [
-    "site",
-    "shop",
-    "blog",
-    "forum",
-    "category",
-    "forum_category",
-    "forum_topic",
-];
+pub use rustok_channel_ports::CHANNEL_HOMEPAGE_SECTIONS as SECTIONS;
 const MAX_ASSIGNMENTS: usize = 2_048;
 
 pub type LocaleHomepages = BTreeMap<String, BTreeMap<String, Option<Uuid>>>;
@@ -79,6 +70,41 @@ impl ChannelHomepages {
                 .and_then(|row| row.get(section).copied())
                 .unwrap_or_else(|| self.legacy.get(section).copied())
         })
+    }
+
+    pub fn project_homepage_workspace(
+        &self,
+        tenant_id: Uuid,
+        request: &rustok_channel_ports::ChannelHomepageWorkspaceReadRequest,
+    ) -> rustok_channel_ports::ChannelHomepageWorkspaceSnapshot {
+        use rustok_channel_ports::{
+            ChannelHomepageAssignmentRow, ChannelHomepageWorkspaceSnapshot,
+        };
+        let mut assignments = Vec::with_capacity(request.locales.len() * request.sections.len());
+        for locale in &request.locales {
+            for section in &request.sections {
+                let (page_id, inherited_page_id) = match request.target_id {
+                    Some(id) => (
+                        self.explicit(Some(id), locale, section),
+                        self.effective(None, locale, section),
+                    ),
+                    None => (self.effective(None, locale, section), None),
+                };
+                assignments.push(ChannelHomepageAssignmentRow {
+                    locale: locale.clone(),
+                    section: section.clone(),
+                    page_id,
+                    inherited_page_id,
+                });
+            }
+        }
+        ChannelHomepageWorkspaceSnapshot {
+            tenant_id,
+            channel_id: request.channel_id,
+            target_id: request.target_id,
+            revision: self.revision,
+            assignments,
+        }
     }
 
     /// Remove data belonging to a target that was deleted or changed type.
@@ -345,27 +371,61 @@ impl ChannelService {
         Ok(())
     }
 
-    pub async fn homepage_targets(
+    /// Exact assignment projection for an admitted administration workspace.
+    /// Storage settings, parked targets and unrelated locale rows remain private.
+    pub(crate) async fn homepage_workspace_snapshot(
         &self,
         tenant_id: Uuid,
-        channel_ids: &[Uuid],
-    ) -> ChannelResult<Vec<channel_target::Model>> {
-        if channel_ids.is_empty() {
-            return Ok(Vec::new());
+        request: &rustok_channel_ports::ChannelHomepageWorkspaceReadRequest,
+    ) -> ChannelResult<rustok_channel_ports::ChannelHomepageWorkspaceSnapshot> {
+        let txn = self.begin_resolution_snapshot().await?;
+        let row = Self::ensure_channel_for_tenant_on(&txn, tenant_id, request.channel_id).await?;
+        if !row.is_active {
+            return Err(ChannelError::InactiveChannel(request.channel_id));
         }
-        Ok(channel_target::Entity::find()
-            .filter(channel_target::Column::TenantId.eq(tenant_id))
-            .filter(channel_target::Column::ChannelId.is_in(channel_ids.iter().copied()))
-            .order_by_asc(channel_target::Column::CreatedAt)
-            .order_by_asc(channel_target::Column::Id)
-            .all(&self.db)
-            .await?)
+        if let Some(target_id) = request.target_id {
+            let attached = channel_target::Entity::find_by_id(target_id)
+                .filter(channel_target::Column::TenantId.eq(tenant_id))
+                .filter(channel_target::Column::ChannelId.eq(request.channel_id))
+                .one(&txn)
+                .await?;
+            if attached.is_none() {
+                return Err(ChannelError::NotFound(target_id));
+            }
+        }
+        let profile = ChannelHomepages::from_channel_settings(&row.settings)?;
+        let snapshot = profile.project_homepage_workspace(tenant_id, request);
+        txn.commit().await?;
+        Ok(snapshot)
     }
 
     /// Mutate only the dedicated profile under the Channel owner lock, never replace
     /// unrelated channel settings or authorize through a target supplied by another channel.
     pub async fn set_homepage_assignment(
         &self,
+        tenant_id: Uuid,
+        channel_id: Uuid,
+        edit: HomepageEdit,
+    ) -> ChannelResult<ChannelHomepages> {
+        let txn = self.begin_write_tx(tenant_id).await?;
+        match self
+            .set_homepage_assignment_in_tx(&txn, tenant_id, channel_id, edit)
+            .await
+        {
+            Ok(profile) => {
+                txn.commit().await?;
+                Ok(profile)
+            }
+            Err(error) => {
+                txn.rollback().await?;
+                Err(error)
+            }
+        }
+    }
+
+    pub(crate) async fn set_homepage_assignment_in_tx(
+        &self,
+        txn: &DatabaseTransaction,
         tenant_id: Uuid,
         channel_id: Uuid,
         edit: HomepageEdit,
@@ -381,8 +441,7 @@ impl ChannelService {
                 "invalid homepage assignment".into(),
             ));
         }
-        let txn = self.begin_write_tx(tenant_id).await?;
-        let row = Self::load_channel_for_write(&txn, tenant_id, channel_id).await?;
+        let row = Self::load_channel_for_write(txn, tenant_id, channel_id).await?;
         if !row.is_active {
             return Err(ChannelError::InactiveChannel(channel_id));
         }
@@ -390,7 +449,7 @@ impl ChannelService {
             let target = channel_target::Entity::find_by_id(target_id)
                 .filter(channel_target::Column::TenantId.eq(tenant_id))
                 .filter(channel_target::Column::ChannelId.eq(channel_id))
-                .one(&txn)
+                .one(txn)
                 .await?
                 .ok_or(ChannelError::NotFound(target_id))?;
             if ChannelTargetType::parse(&target.target_type) != Some(ChannelTargetType::WebDomain) {
@@ -407,7 +466,7 @@ impl ChannelService {
         }
         let previous = profile.clone();
         profile.retain_attached_web_targets(
-            &Self::attached_homepage_web_targets(&txn, tenant_id, channel_id).await?,
+            &Self::attached_homepage_web_targets(txn, tenant_id, channel_id).await?,
         );
         if let Some(target_id) = edit.target_id {
             if let Some(page_id) = edit.page_id {
@@ -447,10 +506,9 @@ impl ChannelService {
                     "too many homepage assignments".into(),
                 ));
             }
-            self.persist_homepage_profile_on(&txn, row, &mut profile)
+            self.persist_homepage_profile_on(txn, row, &mut profile)
                 .await?;
         }
-        txn.commit().await?;
         Ok(profile)
     }
 }

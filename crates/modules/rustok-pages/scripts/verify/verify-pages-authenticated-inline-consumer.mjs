@@ -168,6 +168,8 @@ for (const marker of [
 ]) need(runtime, marker, "host keyring composition");
 forbid(runtime, "unwrap_or_else", "host keyring composition");
 
+need(document, "pub async fn save_inline_document(", "inline document save");
+need(document, "self.ensure_inline_edit_settings(tenant_id, Some(&txn))", "transactional inline entitlement");
 need(
   document,
   "pub(crate) fn page_document_revision(page_id: Uuid, working: Option<&WorkingBody>)",
@@ -218,7 +220,6 @@ for (const marker of [
   "principal.kind.is_direct_user()",
   "auth.session_id.is_nil()",
   "PageInlineEditKeyring",
-  "ensure_builder_inline_edit_enabled_for_tenant",
   "load_inline_edit_document(",
   "claims.auth_session_id != context.auth.session_id",
   "session_id: uuid::Uuid::new_v4()",
@@ -228,7 +229,7 @@ for (const marker of [
   ".verify(&proof, authorization_time_unix_ms)",
   "AuthenticatedInlineEditSession::new(",
   ".apply_authorized(",
-  ".save_document(",
+  ".save_inline_document(",
   "expected_revision: claims.revision_id.clone()",
   "issue_bootstrap_with_identity(",
   "fn pages_server_error(",
@@ -257,8 +258,7 @@ ordered(commit, [
   ".verify(&proof, authorization_time_unix_ms)",
   "AuthenticatedInlineEditSession::new(",
   ".apply_authorized(",
-  ".ensure_builder_inline_edit_enabled_for_tenant(context.tenant_id)",
-  ".save_document(",
+  ".save_inline_document(",
   "expected_revision: claims.revision_id.clone()",
   "issue_bootstrap_with_identity(",
 ], "auth proof document patch capability save replacement ordering");

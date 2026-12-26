@@ -73,6 +73,7 @@ pub fn selected_distribution_registry(
     #[cfg(any(feature = "full-distribution", feature = "content"))]
     let blog_runtime = runtime
         .clone()
+        .map_host(rustok_distribution::attach_standalone_tenant_reader)
         .map_host(rustok_distribution::attach_standalone_blog_admission)
         .map_host(rustok_distribution::attach_standalone_profiles_taxonomy);
     // The full distribution explicitly selects Customer. Content must not
@@ -90,7 +91,12 @@ pub fn selected_distribution_registry(
     });
     #[cfg(any(feature = "full-distribution", feature = "content"))]
     let runtime = &blog_runtime;
-    SelectedDistributionRegistry::from_providers(generated::generated_providers(runtime))
+    SelectedDistributionRegistry::from_providers(
+        generated::generated_providers(runtime)
+            .into_iter()
+            .map(|provider| rustok_cli_platform::bind_command_workspace(runtime, provider))
+            .collect(),
+    )
 }
 
 #[cfg(test)]

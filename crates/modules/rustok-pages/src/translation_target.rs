@@ -896,8 +896,7 @@ fn pages_error_to_port_error(error: PagesError) -> PortError {
         ),
         PagesError::Database(_)
         | PagesError::Core(_)
-        | PagesError::Content(_)
-        | PagesError::Tenant(_)
+        | PagesError::ModuleSettings(_)
         | PagesError::Rich(_)
         | PagesError::PublishRuntimeReviewInvalid(_)
         | PagesError::PublishSanitize(_)

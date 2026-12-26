@@ -751,25 +751,27 @@ pub(crate) fn selected_channel_admission_port(ctx: &Context<'_>) -> Option<Chann
         .unwrap_or_else(|| ctx.data_opt::<ChannelAdmission>().cloned())
 }
 
-type TenantRead = rustok_tenant_ports::TenantStorefrontReadBinding;
+use rustok_api::StorefrontLanguages;
 
-/// One selected Tenant admission/locale-policy pair for storefront context.
+/// Use the host-selected storefront language policy.
 /// An explicit absent slot is authoritative; no native owner fallback.
-pub fn selected_tenant_read_from_host(host: &rustok_api::HostRuntimeContext) -> Option<TenantRead> {
-    host.shared_get::<Option<TenantRead>>()
-        .unwrap_or_else(|| host.shared_get::<TenantRead>())
+pub fn storefront_languages_from_host(
+    host: &rustok_api::HostRuntimeContext,
+) -> Option<StorefrontLanguages> {
+    host.shared_get::<Option<StorefrontLanguages>>()
+        .unwrap_or_else(|| host.shared_get::<StorefrontLanguages>())
 }
 
-pub(crate) fn selected_tenant_read_port(ctx: &Context<'_>) -> Option<TenantRead> {
+pub(crate) fn selected_storefront_languages(ctx: &Context<'_>) -> Option<StorefrontLanguages> {
     if let Some(data) = ctx.data_opt::<CommerceGraphqlRuntimeData>() {
-        return data.tenant_read.clone();
+        return data.storefront_languages.clone();
     }
     if let Some(inputs) = ctx.data_opt::<GraphqlRuntimeInputs>() {
-        return selected_tenant_read_from_host(inputs.host());
+        return storefront_languages_from_host(inputs.host());
     }
-    ctx.data_opt::<Option<TenantRead>>()
+    ctx.data_opt::<Option<StorefrontLanguages>>()
         .cloned()
-        .unwrap_or_else(|| ctx.data_opt::<TenantRead>().cloned())
+        .unwrap_or_else(|| ctx.data_opt::<StorefrontLanguages>().cloned())
 }
 
 type RegionRead = Arc<dyn rustok_region_ports::RegionReadPort>;
@@ -827,7 +829,7 @@ pub struct CommerceGraphqlRuntimeData {
     cart_shipping_runtime: rustok_cart::CartShippingRuntime,
     cart_storefront_port: Arc<dyn CartStorefrontPort>,
     customer_read_port: Option<Arc<dyn rustok_customer_ports::CustomerReadPort>>,
-    tenant_read: Option<TenantRead>,
+    storefront_languages: Option<StorefrontLanguages>,
     region_read_port: Option<RegionRead>,
     stored_channel_admission: Option<ChannelAdmission>,
     payment_provider_registry: PaymentProviderRegistry,
@@ -980,7 +982,7 @@ pub fn attach_schema_data(
         cart_shipping_runtime: cart_shipping_runtime_from_host(inputs.host()),
         cart_storefront_port,
         customer_read_port: inputs.shared_get::<Arc<dyn rustok_customer_ports::CustomerReadPort>>(),
-        tenant_read: selected_tenant_read_from_host(inputs.host()),
+        storefront_languages: storefront_languages_from_host(inputs.host()),
         region_read_port: selected_region_read_from_host(inputs.host()),
         stored_channel_admission: crate::storefront_channel::selected_channel_admission_from_host(
             inputs.host(),

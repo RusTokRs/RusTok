@@ -1,3 +1,5 @@
+mod support;
+
 use std::error::Error;
 use std::sync::Arc;
 
@@ -288,7 +290,7 @@ async fn audit_reports_partial_materialization_evidence_without_exposing_payload
 
 fn page_service(db: &DatabaseConnection) -> PageService {
     let transport = Arc::new(OutboxTransport::new(db.clone()));
-    PageService::new(db.clone(), TransactionalEventBus::new(transport))
+    support::page_service(db.clone(), TransactionalEventBus::new(transport))
 }
 
 async fn publish_fixture(
@@ -433,6 +435,10 @@ async fn setup_db(tenant_id: Uuid) -> TestResult<DatabaseConnection> {
         )"
         .to_string(),
     ))
+    .await?;
+    db.execute_unprepared(
+        "CREATE VIEW IF NOT EXISTS tenant_identity_keys AS SELECT id FROM tenants",
+    )
     .await?;
     db.execute_raw(Statement::from_sql_and_values(
         DbBackend::Sqlite,

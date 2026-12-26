@@ -264,6 +264,29 @@ pub enum ModuleEffectivePolicyReaderError {
 #[derive(Clone)]
 pub struct SharedModuleEffectivePolicyReader(pub std::sync::Arc<dyn ModuleEffectivePolicyReader>);
 
+#[cfg(feature = "server")]
+impl SharedModuleEffectivePolicyReader {
+    /// Read the host's current decision for request admission. A write that
+    /// requires a transaction-held fence must still acquire it at commit.
+    pub async fn is_enabled(
+        &self,
+        tenant_id: uuid::Uuid,
+        module_slug: &str,
+    ) -> Result<bool, ModuleEffectivePolicyReaderError> {
+        if tenant_id.is_nil() {
+            return Ok(false);
+        }
+        let policy =
+            tokio::time::timeout(std::time::Duration::from_secs(2), self.0.resolve(tenant_id))
+                .await
+                .map_err(|_| ModuleEffectivePolicyReaderError::Unavailable)??;
+        Ok(policy
+            .decisions
+            .iter()
+            .any(|decision| decision.module_slug == module_slug && decision.enabled))
+    }
+}
+
 /// Selection and inherited intent from one verified active composition.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ActiveModuleIntegrationProfile {

@@ -10,8 +10,10 @@
     its lifecycle event into a caller-owned provisioning transaction. The caller
     must roll back if any composed Auth/RBAC step fails.
 - **Port Capabilities**:
+  - `ports::tenant_read_port` builds the embedded metadata reader for a composition root.
+  - The platform registers `WebhookRouteFactory` and `JobContextFactory` and binds `StorefrontLanguages` from the selected storefront provider. These application contracts are defined in `rustok-api`.
   - `TenantReadPort` (`tenant.read_projection`): Transport-neutral read projections by tenant id, slug, or domain.
-  - `TenantLocalePolicyPort`: Read-only revisioned locale policy for module consumers.
+  - `TenantLocalePolicyPort`: Revisioned owner reads for platform composition. `application_locale_policy_port` verifies the project before returning `rustok_api::LocalePolicy` to applications.
   - Tenant identity, default-active tenant and locale-policy reads bound storage
     waits by the caller's deadline. Expiry returns retryable `port.deadline_exceeded`,
     not a missing or inactive tenant. This does not change write semantics.

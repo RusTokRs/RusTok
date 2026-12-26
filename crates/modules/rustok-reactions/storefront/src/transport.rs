@@ -73,7 +73,7 @@ impl ReactionStorefrontTransportContext {
         let access_token = auth.and_then(AuthContext::get_token);
         let tenant_slug = auth
             .and_then(AuthContext::get_tenant)
-            .or_else(|| option_env!("RUSTOK_TENANT_SLUG").map(str::to_string));
+            .or_else(rustok_graphql::build_tenant_slug);
         Self::new(access_token, tenant_slug)
     }
 }

@@ -34,7 +34,6 @@ ssr = [
   "dep:rustok-blog",
   "dep:rustok-blog-ports",
   "dep:rustok-core",
-  "dep:rustok-tenant",
   "dep:rustok-profiles-ports",
   "dep:url",
   "rustok-api/server",
@@ -60,7 +59,6 @@ rustok-blog = { workspace = true, optional = true }
 rustok-blog-ports = { workspace = true, optional = true }
 rustok-api = { workspace = true, default-features = false }
 rustok-ui-i18n.workspace = true
-rustok-tenant = { workspace = true, optional = true }
 rustok-profiles-ports = { workspace = true, optional = true }
 url = { workspace = true, optional = true }
 web-sys = { version = "0.3", features = ["Window", "Location"] }

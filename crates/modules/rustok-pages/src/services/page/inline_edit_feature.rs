@@ -1,8 +1,6 @@
 use tracing::instrument;
 use uuid::Uuid;
 
-use rustok_tenant::TenantService;
-
 use crate::error::{PagesError, PagesResult};
 
 use super::PageService;
@@ -15,11 +13,25 @@ impl PageService {
         &self,
         tenant_id: Uuid,
     ) -> PagesResult<()> {
-        let settings = TenantService::new(self.db.clone())
-            .find_tenant_module(tenant_id, "pages")
-            .await?
-            .filter(|module| module.allowed)
-            .map(|module| module.settings);
+        self.ensure_inline_edit_settings(tenant_id, None).await
+    }
+
+    pub(super) async fn ensure_inline_edit_settings(
+        &self,
+        tenant_id: Uuid,
+        txn: Option<&sea_orm::DatabaseTransaction>,
+    ) -> PagesResult<()> {
+        let settings = self
+            .builder_settings(tenant_id, txn, FEATURE_BUILDER_INLINE_EDIT_ENABLED)
+            .await?;
+        if !settings
+            .as_ref()
+            .is_none_or(super::helpers::is_builder_enabled)
+        {
+            return Err(PagesError::feature_disabled(
+                crate::error::FEATURE_BUILDER_ENABLED,
+            ));
+        }
         let enabled = settings
             .as_ref()
             .and_then(|settings| settings.get("builder"))

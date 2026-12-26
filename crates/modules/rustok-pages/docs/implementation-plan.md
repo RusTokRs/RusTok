@@ -57,6 +57,122 @@ Fly remains the only visual document and command authority. Pages owns page iden
 
 ## Current state
 
+### Content runtime dependency removal (public-contract migration, Pass 1)
+
+Pages owns its lifecycle status: existing create, publish, archive, route,
+Search/SEO and DTO paths now use `PageStatus`, with the same lowercase
+wire and persisted values. The Storefront native adapters and Starter test
+consumer use this owner DTO. The canonical locale helper comes directly
+from `rustok-api`; an unused Content error conversion is removed. There
+is no Content owner operation in this edge, so no new artificial port.
+The Content runtime Cargo declaration is removed from both Pages packages
+and the Starter fixture. No lifecycle, transaction, permission or
+publication behavior or DDL is changed. The installation-level Content
+requirement and other owner bindings remain separate migration work.
+CodeGraph exploration on local base `a1bb74a9f5` found 68 former
+`ContentStatus` references, 24 uses of `available_locales_from` and 20
+affected Pages storage mapping symbols (depth one). Independent source
+inspection identified the unused foreign error conversion and all Pages,
+Storefront and Starter fixture consumers. The updated `PageStatus` definition
+and 48 reported reverse references were visible on the refreshed-but-incomplete
+graph; the initial reference resolution was interrupted. On the resumed
+session CodeGraph reports an up-to-date index and 52 reverse references to
+Pages' `PageStatus`. Both migrated settings-read callers and the two native
+storefront tenant lookup entrypoints were confirmed against source.
+Locked offline Cargo metadata confirms no direct Content dependency in
+these three packages; the locked Pages + SSR Storefront normal/build dependency
+tree also contains no Content runtime crate. The architecture import guard, FBA inventory table,
+scoped remediation diff invariants (without Cargo), formatting and the five
+affected Page Builder/Pages source checks pass. The tombstone source check
+now requires the actual tenant-and-page-qualified delete before the event
+and commit rather than the obsolete unscoped delete marker. The focused
+Rust status-contract test started a cold build. It was stopped before reaching
+the Pages crate after concurrent Tenant admin manifest changes made the full
+locked dependency graph inconsistent. After the parallel lockfile work
+stabilized, the single locked offline Cargo unit-test invocation for
+`rustok-pages -p rustok-pages-storefront --features rustok-pages-storefront/ssr --lib`
+completed successfully: 149 Pages tests and 23 Storefront tests passed,
+zero failed. The grouped targeted SQLite/SSR integration packet passed all
+57 cases across 10 test targets after correcting the public landing fixture.
+The initial 9 errors in that fixture were stale slug-only request admission;
+the fixture now selects both a tenant-scoped Channel identity port and Modules
+policy port, with exact id/slug pairs rather than weakening production checks.
+No PostgreSQL, mounted production or rollout evidence is claimed.
+
+Next owner-operation traces in this row:
+
+- Pages → Channel: `graphql/homepage_assignments.rs` constructs the Channel
+  owner for channel/target listing, workspace reads,
+  homepage assignment commands and Web-routing commands. Public section
+  route projection already uses the selected Channel section-route port;
+  do not replace that binding. The page-options admission operation now selects
+  the existing `ActiveChannelSelectionPort` by exact channel ID, after Pages
+  operator authorization, with independent tenant/ID/slug verification and a
+  caller-side deadline. A missing/withdrawn provider or substituted identity
+  does not reach the Pages publication query. Its selected-provider regression
+  and the final scoped test packet pass. CodeGraph verified the existing
+  `resolve_verified_active_selection` fan-out before the edit; the final
+  incremental index still reported one modified file and the new helper was
+  not yet indexed. Source inspection and execution verify this slice; rerun
+  the targeted graph query after the indexer settles. Continued work moves
+  the directory/target and assignment workspace read operations onto the
+  selected portable `ChannelHomepageAdminReadPort`, preserving actual
+  directory order and shared revision, exact target and locale/section scope.
+  The owner returns a bounded projection instead of its settings entity.
+  Both owner and consumer use shared Tax-style validation and the host
+  selection/claim/deadline style established by Pricing. CodeGraph reports
+  only the Web workspace still called `homepage_targets` after those first
+  two reads; 109 Channel + 153 Pages + 19 GraphQL SQLite tests passed.
+  The Web routing read now also selects the same public operator read port,
+  and the unused raw target model read is removed. The native command return
+  uses the same owner projection; the write retains its owner lock and
+  revalidates active Web target and CAS inside the transaction. The new Web
+  read compiles in the selected server profile (`mod-pages`); the real host
+  selected/withheld provider test passed. Final locked/offline unit and SQLite
+  verification for all three reads passed: 8 Channel ports + 109 Channel owner
+  + 153 Pages unit + 19 GraphQL SQLite = 289, plus 1 actual host test = 290;
+  zero failures. The GraphQL schema fixture verifies all three projections
+  and exact trusted provider calls without Channel tables. The subsequent
+  receipt/revision-bound command cutover selects `ChannelHomepageAdminWritePort`
+  for both GraphQL mutations. Read-only exact receipt observation precedes
+  fresh active Channel, Pages publication and locale/section admission; Web
+  settings authority remains required. The root Channel dependency is now
+  dev-only (test fixtures); the normal/build graph directly imports only
+  Channel ports. Leptos and Next carry caller UUIDs through retries, with legacy
+  one-shot compatibility when omitted. Final scoped Rust packet passes 475
+  tests (8 Channel ports + 110 owner + 155 Pages + 183 Leptos admin + 19
+  GraphQL SQLite), including both fresh selected mutations, historical replay
+  and known rollback. Two Next journal tests and scoped TypeScript checking
+  also pass. Real server `mod-pages` read/write selection and explicit
+  withdrawal regression passed (1 targeted test, total 476 Rust + 2 Next,
+  zero failures). See the Channel
+  owner command record for exact replay, CAS, transaction and host selection. Test a missing or
+  substituted selected provider and concurrent revision changes.
+- Pages → Modules. GraphQL, native HTTP, scheduled publishing and inline
+  editing select the host's static settings readers. Standalone imports and
+  detached fixtures bind the embedded Modules reader explicitly. Builder
+  create, save, restore and reviewed publish require the transactional
+  participant, including when no settings row exists. Precompilation is
+  advisory. Only the locked read can authorize publication. A missing row
+  preserves feature defaults, an explicit denial closes access, and a busy
+  PostgreSQL gate returns `PAGE_MODULE_SETTINGS_BUSY`. Verify those cases,
+  withheld providers and receipt replay when behavioral checks resume.
+  Storefront route and data adapters consume the resolved request scope.
+  Legacy home and section assignments use the ordinary Modules reader
+  after Channel confirms no assignment. Disabled and absent rows select
+  no legacy assignment. Unavailable providers remain errors.
+- Pages reads enabled languages via `rustok_api::LocalePolicyPort`.
+  The host checks project identity and respects provider withdrawal. Pages
+  enforces its deadline and checks revision, unique locale entries and
+  the enabled default before languages enter the
+  assignment/routing workspace or its command. Public section routes retain
+  their already-admitted SiteLocaleAdmission input. Before the builder cutover, a focused selected
+  locale policy regression test and the new combined verification packet
+  passed, including the subsequent Channel page-options admission cutover:
+  151 Pages unit, 23 SSR Storefront unit and 57 selected SQLite/SSR integration
+  cases (231 total, zero failures; locked/offline, `-j 2`).
+
+
 ### Shared symbol review list
 
 The exact-locale dependency lookup covers saved Fly documents, working copies and
@@ -89,8 +205,8 @@ authored but unrun; independent-connection PostgreSQL verification is still open
 
 - Registered Pages metadata uses the shared consumer-property contribution.
 - The bespoke metadata editor and direct workspace metadata write remain removed.
-- `PageService` remains the only document persistence owner; `save_document` and
-  `restore_body_revision` are its document-write entrypoints.
+- `PageService` remains the only document persistence owner; `save_document`,
+  `save_inline_document` and `restore_body_revision` share its revision rules.
 - Published Fly documents remain immutable without an explicit draft lifecycle.
 - Reviewed Page Builder materialization remains the required publish path.
 - Rollback selects a prior immutable manifest without compiling the current draft.
@@ -331,7 +447,7 @@ Bootstrap and commit require:
 - unpublished exact-locale GrapesJS body;
 - stable Fly page/component identities.
 
-Commit still ends at `PageService::save_document(expected_revision)` and returns a fresh replacement grant. The storefront transport does not write page-body rows.
+Commit calls `PageService::save_inline_document` and returns a fresh replacement grant. The shared save path checks the inline opt-in under the settings lock before a fresh write and preserves receipt replay. The storefront transport does not write page-body rows.
 
 ### Authenticated authoring route and shell: source-ready
 

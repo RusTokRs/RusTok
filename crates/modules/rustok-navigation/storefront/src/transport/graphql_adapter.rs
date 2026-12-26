@@ -1,4 +1,4 @@
-use super::{ApiError, configured_tenant_slug};
+use super::ApiError;
 use crate::model::{StorefrontMenu, StorefrontMenuLocation};
 use rustok_graphql::{GraphqlRequest, execute as execute_graphql, graphql_url};
 use serde::{Deserialize, Serialize};
@@ -28,7 +28,7 @@ pub async fn fetch_active_menu(
         &graphql_url(),
         GraphqlRequest::new(QUERY, Some(Variables { location, locale })),
         None,
-        configured_tenant_slug(),
+        rustok_graphql::configured_tenant_slug(),
         None,
     )
     .await

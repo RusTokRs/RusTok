@@ -1,3 +1,5 @@
+mod support;
+
 use std::sync::Arc;
 
 use rustok_core::{MigrationSource, SecurityContext};
@@ -35,6 +37,7 @@ async fn setup() -> (DatabaseConnection, PageService, Uuid) {
     ))
     .await
     .expect("tenant_modules schema");
+    db.execute_unprepared("CREATE VIEW IF NOT EXISTS tenant_identity_keys AS SELECT DISTINCT tenant_id AS id FROM tenant_modules").await.expect("tenant identity view");
     for migration in PagesModule.migrations() {
         migration
             .up(&schema)
@@ -50,7 +53,7 @@ async fn setup() -> (DatabaseConnection, PageService, Uuid) {
     .await
     .expect("tenant_modules seed");
     let event_bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
-    let service = PageService::new(db.clone(), event_bus);
+    let service = support::page_service(db.clone(), event_bus);
     (db, service, tenant_id)
 }
 

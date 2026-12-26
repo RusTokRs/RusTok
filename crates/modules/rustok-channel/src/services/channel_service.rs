@@ -974,6 +974,75 @@ impl ChannelService {
         Ok(items)
     }
 
+    /// Directory rows and attached targets from one committed owner snapshot.
+    pub(crate) async fn homepage_directory_snapshot(
+        &self,
+        tenant_id: Uuid,
+    ) -> ChannelResult<rustok_channel_ports::ChannelHomepageDirectory> {
+        use rustok_channel_ports::{
+            ChannelHomepageChannelOption, ChannelHomepageDirectory, ChannelHomepageTargetOption,
+            MAX_HOMEPAGE_DIRECTORY_CHANNELS, MAX_HOMEPAGE_DIRECTORY_TARGETS,
+        };
+        let txn = self.begin_resolution_snapshot().await?;
+        let models = channel_catalog(tenant_id)
+            .filter(channel::Column::IsActive.eq(true))
+            .limit(MAX_HOMEPAGE_DIRECTORY_CHANNELS as u64 + 1)
+            .all(&txn)
+            .await?;
+        if models.len() > MAX_HOMEPAGE_DIRECTORY_CHANNELS {
+            return Err(ChannelError::Validation(
+                "Homepage channel directory exceeds its bound".into(),
+            ));
+        }
+        let channels = self.project_channels(&txn, tenant_id, models).await?;
+        let ids: Vec<_> = channels.iter().map(|row| row.id).collect();
+        let rows = if ids.is_empty() {
+            Vec::new()
+        } else {
+            channel_target::Entity::find()
+                .filter(channel_target::Column::TenantId.eq(tenant_id))
+                .filter(channel_target::Column::ChannelId.is_in(ids))
+                .order_by_asc(channel_target::Column::CreatedAt)
+                .order_by_asc(channel_target::Column::Id)
+                .limit(MAX_HOMEPAGE_DIRECTORY_TARGETS as u64 + 1)
+                .all(&txn)
+                .await?
+        };
+        if rows.len() > MAX_HOMEPAGE_DIRECTORY_TARGETS {
+            return Err(ChannelError::Validation(
+                "Homepage target directory exceeds its bound".into(),
+            ));
+        }
+        let mut targets = HashMap::<Uuid, Vec<ChannelHomepageTargetOption>>::new();
+        for row in rows {
+            let kind = ChannelTargetType::parse(&row.target_type).ok_or_else(|| {
+                ChannelError::Validation("Stored homepage target type is invalid".into())
+            })?;
+            targets
+                .entry(row.channel_id)
+                .or_default()
+                .push(ChannelHomepageTargetOption {
+                    id: row.id,
+                    target_type: kind.as_str().into(),
+                    label: row.value,
+                });
+        }
+        let channels = channels
+            .into_iter()
+            .map(|row| ChannelHomepageChannelOption {
+                id: row.id,
+                slug: row.slug,
+                name: row.name,
+                targets: targets.remove(&row.id).unwrap_or_default(),
+            })
+            .collect();
+        txn.commit().await?;
+        Ok(ChannelHomepageDirectory {
+            tenant_id,
+            channels,
+        })
+    }
+
     async fn project_channels(
         &self,
         db: &impl ConnectionTrait,

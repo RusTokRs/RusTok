@@ -2209,7 +2209,7 @@ Blog GraphQL rate-limit keys now use the canonical authenticated principal ident
 
 A fresh storefront transport audit found that the native `blog/storefront-data` server function could resolve an arbitrary public tenant when `TenantContext` was unavailable, because its fallback `tenant_slug` was passed directly to `TenantService`. That violated the storefront host tenant-selection contract already enforced by canonical-route and SEO server functions and by the Pages storefront adapter.
 
-The Blog storefront native adapter now accepts a fallback tenant only when it exactly matches the configured host tenant. A direct server-function caller therefore cannot select another tenant by changing `tenant_slug`, while the middleware-resolved `TenantContext` remains authoritative when present. The existing storefront boundary verifier and self-test now require the owner-side fallback guard.
+Native Blog data, preview and RSS now require the tenant admitted by host middleware. The Blog package consumes the resolved scope in both deployment profiles.
 
 Runtime, build, browser, gatekeeper, and automated tests remain maintainer-owned and unrun by the agent.
 

@@ -62,7 +62,7 @@ const files = {
     mod-notifications = ["dep:rustok-notifications"]
   `,
   "crates/modules/rustok-distribution/src/lib.rs": `
-    registry.register(rustok_notifications::NotificationsModule);
+    registry.register_package(rustok_notifications::NotificationsModule, package!("rustok-notifications"));
   `,
   "apps/server/Cargo.toml": `
     default = ["mod-notifications"]

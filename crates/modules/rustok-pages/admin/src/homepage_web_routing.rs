@@ -71,6 +71,9 @@ pub(crate) fn HomepageWebRoutingAdmin(
     );
     let confirmed = RwSignal::new(None::<(u64, HomepageWebRouting)>);
     let locked = RwSignal::new(None::<u64>);
+    let retry = StoredValue::new(crate::homepage_retry_identity::HomepageRetryIdentity::<
+        HomepageWebRoutingInput,
+    >::default());
     // Keep the selected locale after a successful mutation replaces the snapshot.
     let edited_locale = RwSignal::new(None::<String>);
     let status = RwSignal::new(None::<bool>);
@@ -102,13 +105,17 @@ pub(crate) fn HomepageWebRoutingAdmin(
                             </Button>
                         }.into_any();
                     };
-                    let on_save = Callback::new(move |input: HomepageWebRoutingInput| {
+                    let on_save = Callback::new(move |mut input: HomepageWebRoutingInput| {
                         let scope = expected.get_value();
                         if busy.get_untracked() || current_scope.get_untracked().as_ref() != Some(&scope)
                             || locked.get_untracked() == Some(epoch) || refresh.get_untracked() != epoch
                         {
                             return;
                         }
+                        let mut identity = retry.get_value();
+                        let key = identity.key_for(&scope, &input);
+                        retry.set_value(identity);
+                        input.idempotency_key = Some(key);
                         let requested_locale = input.locale.clone();
                         let segment = input.segment.clone();
                         let blog = input.blog_segment.as_deref().map(canonical_segment);
@@ -133,6 +140,7 @@ pub(crate) fn HomepageWebRoutingAdmin(
                                         && blog.as_ref().is_none_or(|blog| &route.explicit_blog_segment == blog)
                                         && forum.as_ref().is_none_or(|forum| &route.explicit_forum_segment == forum)) =>
                                 {
+                                    retry.update_value(|identity| identity.clear_if_key_matches(key));
                                     edited_locale.set(Some(requested_locale));
                                     confirmed.set(Some((epoch, view)));
                                     status.set(Some(true));
@@ -345,6 +353,7 @@ fn WebRoutingEditor(
                 if save_disabled.get_untracked() { return; }
                 let locale = language.get_untracked();
                 let input = expected.with_value(|snapshot| HomepageWebRoutingInput {
+                    idempotency_key: None,
                     channel_id: snapshot.channel_id,
                     target_id: snapshot.target_id,
                     expected_revision: snapshot.revision,

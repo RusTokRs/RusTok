@@ -1,3 +1,5 @@
+mod support;
+
 use rustok_core::{MigrationSource, SecurityContext};
 use rustok_outbox::{OutboxTransport, SysEventsMigration, TransactionalEventBus};
 use rustok_pages::PagesModule;
@@ -33,11 +35,16 @@ async fn setup() -> (PageService, Uuid, SecurityContext) {
     ))
     .await
     .expect("tenant_modules schema");
+    db.execute_unprepared("CREATE VIEW IF NOT EXISTS tenant_identity_keys AS SELECT DISTINCT tenant_id AS id FROM tenant_modules").await.expect("tenant identity view");
     for migration in PagesModule.migrations() {
         migration.up(&schema).await.expect("pages migrations");
     }
     let bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
-    (PageService::new(db, bus), Uuid::new_v4(), admin_context())
+    (
+        support::page_service(db, bus),
+        Uuid::new_v4(),
+        admin_context(),
+    )
 }
 
 async fn create_draft(

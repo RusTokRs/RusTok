@@ -5,7 +5,7 @@ use crate::model::{
 use rustok_graphql::{GraphqlRequest, execute as execute_graphql, graphql_url};
 use serde::{Deserialize, Serialize};
 
-use super::{ApiError, configured_tenant_slug};
+use super::ApiError;
 
 const STOREFRONT_SEARCH_QUERY: &str = "query StorefrontSearch($input: SearchPreviewInput!) { storefrontSearch(input: $input) { queryLogId presetKey total tookMs engine rankingProfile items { id entityType sourceModule title snippet score locale url payload } facets { name buckets { value label count } } } }";
 const STOREFRONT_FILTER_PRESETS_QUERY: &str = "query StorefrontSearchFilterPresets { storefrontSearchFilterPresets { key label entityTypes sourceModules statuses rankingProfile } }";
@@ -124,7 +124,7 @@ where
         &graphql_url(),
         GraphqlRequest::new(query, Some(variables)),
         None,
-        configured_tenant_slug(),
+        rustok_graphql::configured_tenant_slug(),
         locale,
     )
     .await

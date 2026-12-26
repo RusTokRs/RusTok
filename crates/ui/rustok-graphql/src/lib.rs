@@ -26,6 +26,29 @@ pub const AUTH_HEADER: &str = "Authorization";
 pub const ACCEPT_LANGUAGE_HEADER: &str = "Accept-Language";
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// Build-time routing hint for browser clients without an active session selection.
+/// Keep this separate from runtime configuration so a server environment
+/// cannot override a browser profile.
+pub fn build_tenant_slug() -> Option<String> {
+    option_env!("RUSTOK_TENANT_SLUG").map(str::to_owned)
+}
+
+/// Optional routing hint for public GraphQL requests. The receiving host
+/// resolves and authorizes the actual tenant for each request.
+pub fn configured_tenant_slug() -> Option<String> {
+    [
+        "RUSTOK_TENANT_SLUG",
+        "NEXT_PUBLIC_TENANT_SLUG",
+        "NEXT_PUBLIC_DEFAULT_TENANT_SLUG",
+    ]
+    .into_iter()
+    .find_map(|key| {
+        let value = std::env::var(key).ok()?;
+        let slug = value.trim();
+        (!slug.is_empty()).then(|| slug.to_owned())
+    })
+}
+
 pub fn default_client() -> Result<&'static ClientWithMiddleware, GraphqlHttpError> {
     static CLIENT: OnceLock<Result<ClientWithMiddleware, GraphqlHttpError>> = OnceLock::new();
     match CLIENT.get_or_init(|| {

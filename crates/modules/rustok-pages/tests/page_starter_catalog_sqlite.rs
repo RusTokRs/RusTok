@@ -1,4 +1,6 @@
 //! Page starter presets catalog and instantiation tests.
+mod support;
+
 use std::error::Error;
 use std::sync::Arc;
 
@@ -9,7 +11,7 @@ use rustok_pages::error::PagesError;
 use rustok_pages::services::page_starter::{
     CopyPageStarterInput, StarterPreview, UpdatePageStarterMetadataInput,
 };
-use rustok_pages::{PageService, PageStarterService, PagesModule, SavePageStarterInput};
+use rustok_pages::{PageStarterService, PagesModule, SavePageStarterInput};
 use sea_orm::{ConnectOptions, ConnectionTrait, Database, DatabaseConnection};
 use sea_orm_migration::{MigrationTrait, SchemaManager};
 use serde_json::json;
@@ -50,6 +52,10 @@ async fn setup_db_with_connections(
             created_at TEXT NOT NULL,
             updated_at TEXT NOT NULL
         )",
+    )
+    .await?;
+    db.execute_unprepared(
+        "CREATE VIEW IF NOT EXISTS tenant_identity_keys AS SELECT id FROM tenants",
     )
     .await?;
 
@@ -553,7 +559,7 @@ async fn custom_starters_are_tenant_isolated_and_instantiate_into_clean_pages() 
         .await?;
 
     let event_bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
-    let page_service = PageService::new(db.clone(), event_bus);
+    let page_service = support::page_service(db.clone(), event_bus);
     let starter_service = PageStarterService::new(db);
     let actor = SecurityContext::system();
 
@@ -974,7 +980,7 @@ async fn starter_symbols_use_current_exact_locale_without_disclosing_catalog_to_
         )
         .await?;
     let event_bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
-    let pages = PageService::new(db, event_bus);
+    let pages = support::page_service(db, event_bus);
     let create_input = |document| CreatePageInput {
         translations: vec![PageTranslationInput {
             locale: "en".into(),
@@ -1193,7 +1199,7 @@ async fn saved_page_snapshot_is_exact_locale_create_only_and_strips_symbol_autho
         .await?;
     let actor = SecurityContext::system();
     let bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
-    let pages = PageService::new(db.clone(), bus);
+    let pages = support::page_service(db.clone(), bus);
     let page = pages.create(tenant, actor.clone(), CreatePageInput {
         translations: vec![PageTranslationInput { locale: "en".into(), title: "Source".into(), slug: Some("source".into()), meta_title: None, meta_description: None }],
         template: Some("default".into()), channel_slugs: None, publish: false,
@@ -1507,7 +1513,7 @@ async fn create_checks_the_layout_for_every_translation_and_rejects_unknown_labe
     let db = setup_db(tenant).await?;
     db.execute_unprepared(&format!("INSERT INTO tenants (id) VALUES ('{other}')"))
         .await?;
-    let pages = PageService::new(
+    let pages = support::page_service(
         db.clone(),
         TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone()))),
     );
@@ -1629,7 +1635,7 @@ async fn metadata_assignment_requires_the_layout_in_every_locale_and_does_not_re
 
     let tenant = Uuid::new_v4();
     let db = setup_db(tenant).await?;
-    let pages = PageService::new(
+    let pages = support::page_service(
         db.clone(),
         TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone()))),
     );
@@ -1775,7 +1781,7 @@ async fn layout_create_and_same_locale_delete_do_not_both_commit() -> TestResult
     let tenant = Uuid::new_v4();
     let db = setup_db_with_connections(tenant, 2).await?;
     let actor = SecurityContext::system();
-    let pages = PageService::new(
+    let pages = support::page_service(
         db.clone(),
         TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone()))),
     );

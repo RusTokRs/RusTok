@@ -16,7 +16,8 @@ use rustok_auth::{
     AuthUserBackfillDbReader, AuthUserBackfillReadPort, AuthUserBackfillReadRequest,
 };
 use rustok_cli_core::{
-    CliCoreError, CliCoreResult, CommandDescriptor, CommandOutcome, CommandProvider, CommandRequest,
+    CliCoreError, CliCoreResult, CommandDescriptor, CommandOutcome, CommandProvider,
+    CommandRequest, CommandWorkspace,
 };
 use rustok_core::events::TransactionalEventBus;
 use rustok_customer_ports::{
@@ -28,11 +29,10 @@ use rustok_profiles::{
     ProfileService, ProfileVisibility, ProfilesReader,
 };
 use rustok_runtime::{RuntimeComposition, db_clone};
-use rustok_tenant::{TenantReadPort, TenantReadRequest, TenantReadSelector, TenantService};
 use uuid::Uuid;
 
 const BACKFILL_HOST_ERROR: &str = "profiles.backfill_host_unavailable";
-const BACKFILL_TENANT_READ_ERROR: &str = "profiles.backfill_tenant_read_failed";
+const BACKFILL_READ_TIMEOUT: Duration = Duration::from_secs(5);
 const BACKFILL_USER_READ_ERROR: &str = "profiles.backfill_user_read_failed";
 const BACKFILL_ENRICHMENT_READ_ERROR: &str = "profiles.backfill_enrichment_read_failed";
 
@@ -49,13 +49,18 @@ impl CommandProvider for ProfilesCommandProvider {
                 "backfill",
                 "Backfill missing public profiles for tenant users",
             )
-            .with_dry_run(),
+            .with_dry_run()
+            .with_workspace(),
         ]
     }
 
-    async fn execute(&self, request: CommandRequest) -> CliCoreResult<CommandOutcome> {
+    async fn execute_in_workspace(
+        &self,
+        request: CommandRequest,
+        workspace: CommandWorkspace,
+    ) -> CliCoreResult<CommandOutcome> {
         match (request.namespace.as_str(), request.name.as_str()) {
-            ("profiles", "backfill") => self.backfill(request).await,
+            ("profiles", "backfill") => self.backfill(request, workspace).await,
             _ => Err(CliCoreError::UnknownCommand {
                 namespace: request.namespace,
                 name: request.name,
@@ -65,9 +70,13 @@ impl CommandProvider for ProfilesCommandProvider {
 }
 
 impl ProfilesCommandProvider {
-    async fn backfill(&self, request: CommandRequest) -> CliCoreResult<CommandOutcome> {
+    async fn backfill(
+        &self,
+        request: CommandRequest,
+        workspace: CommandWorkspace,
+    ) -> CliCoreResult<CommandOutcome> {
         let options = options(&request.args)?;
-        let tenant_id = required_uuid(options, "tenant_id")?;
+        let tenant_id = workspace.id;
         let limit = optional_u64(options, "limit")?.unwrap_or(500);
         if limit == 0 {
             return Err(CliCoreError::InvalidInput {
@@ -89,18 +98,6 @@ impl ProfilesCommandProvider {
         })?;
         let db = db_clone(host);
         let context = port_context(tenant_id);
-        let tenant = TenantService::new(db.clone())
-            .read_tenant(
-                context.clone(),
-                TenantReadRequest {
-                    selector: TenantReadSelector::Id(tenant_id),
-                    include_inactive: true,
-                },
-            )
-            .await
-            .map_err(|error| {
-                backfill_port_failed(&telemetry, "tenant_read", BACKFILL_TENANT_READ_ERROR, error)
-            })?;
         let users = AuthUserBackfillDbReader::new(db.clone())
             .list_users_for_profile_backfill(AuthUserBackfillReadRequest { tenant_id, limit })
             .await
@@ -144,10 +141,10 @@ impl ProfilesCommandProvider {
         let profiles = ProfileService::new(db.clone()).with_taxonomy_runtime(taxonomy);
         let existing = profiles
             .find_profile_summaries(
-                tenant.id,
+                tenant_id,
                 &users.iter().map(|user| user.id).collect::<Vec<_>>(),
-                Some(&tenant.default_locale),
-                Some(&tenant.default_locale),
+                Some(&workspace.default_locale),
+                Some(&workspace.default_locale),
             )
             .await
             .map_err(|error| backfill_profile_failed(&telemetry, "existing_profile_read", error))?;
@@ -167,11 +164,11 @@ impl ProfilesCommandProvider {
             let display_name = customer_display_name.as_deref().or(user.name.as_deref());
             let locale = enrichment
                 .and_then(|item| item.preferred_locale.as_deref())
-                .unwrap_or(&tenant.default_locale);
+                .unwrap_or(&workspace.default_locale);
             if dry_run {
                 let plan = profiles
                     .plan_backfill_profile(
-                        tenant.id,
+                        tenant_id,
                         user.id,
                         &user.email,
                         display_name,
@@ -186,13 +183,13 @@ impl ProfilesCommandProvider {
             }
             let result = profile_mutations
                 .backfill_profile_with_event(ProfileBackfillRequest {
-                    tenant_id: tenant.id,
+                    tenant_id,
                     user_id: user.id,
                     email: &user.email,
                     display_name,
                     preferred_locale: Some(locale),
                     visibility,
-                    tenant_default_locale: Some(&tenant.default_locale),
+                    tenant_default_locale: Some(&workspace.default_locale),
                 })
                 .await
                 .map_err(|error| backfill_profile_failed(&telemetry, "profile_create", error))?;
@@ -212,7 +209,7 @@ impl ProfilesCommandProvider {
             created_profiles,
             published_events,
         );
-        Ok(CommandOutcome::success("Profiles backfill complete").with_data(serde_json::json!({"generated_at": Utc::now().to_rfc3339(), "tenant_id": tenant.id, "tenant_slug": tenant.slug, "tenant_default_locale": tenant.default_locale, "dry_run": dry_run, "emit_events": emit_events, "visibility": visibility.to_string(), "limit": limit, "scanned_users": scanned_users, "skipped_existing": skipped_existing, "planned_creates": planned_creates, "created_profiles": created_profiles, "published_events": published_events, "items": items})))
+        Ok(CommandOutcome::success("Profiles backfill complete").with_data(serde_json::json!({"generated_at": Utc::now().to_rfc3339(), "tenant_id": tenant_id, "tenant_slug": workspace.slug, "tenant_default_locale": workspace.default_locale, "dry_run": dry_run, "emit_events": emit_events, "visibility": visibility.to_string(), "limit": limit, "scanned_users": scanned_users, "skipped_existing": skipped_existing, "planned_creates": planned_creates, "created_profiles": created_profiles, "published_events": published_events, "items": items})))
     }
 }
 
@@ -227,32 +224,6 @@ fn options(args: &serde_json::Value) -> CliCoreResult<&serde_json::Map<String, s
         .and_then(serde_json::Value::as_object)
         .ok_or_else(|| CliCoreError::InvalidInput {
             message: "profiles backfill expects normalized command options".to_string(),
-        })
-}
-
-fn required_uuid(
-    options: &serde_json::Map<String, serde_json::Value>,
-    key: &str,
-) -> CliCoreResult<Uuid> {
-    options
-        .get(key)
-        .and_then(serde_json::Value::as_str)
-        .ok_or_else(|| CliCoreError::InvalidInput {
-            message: format!("--{key} is required"),
-        })
-        .and_then(|raw| {
-            Uuid::parse_str(raw).map_err(|_| CliCoreError::InvalidInput {
-                message: format!("--{key} must be a UUID"),
-            })
-        })
-        .and_then(|uuid| {
-            if uuid.is_nil() {
-                Err(CliCoreError::InvalidInput {
-                    message: format!("--{key} must not be nil"),
-                })
-            } else {
-                Ok(uuid)
-            }
         })
 }
 
@@ -309,11 +280,11 @@ fn port_context(tenant_id: Uuid) -> PortContext {
         "en",
         "profiles-backfill",
     )
-    .with_deadline(Duration::from_secs(5))
+    .with_deadline(BACKFILL_READ_TIMEOUT)
 }
 
 // Customer is optional in the selected distribution. No provider means
-// Auth/Tenant identity defaults, not a failed query against an absent schema.
+// Auth names and the workspace locale supply defaults when Customer is absent.
 // A selected provider's real error must still fail the whole backfill.
 async fn read_profile_enrichments(
     customer: Option<&dyn CustomerReadPort>,
@@ -410,6 +381,7 @@ mod tests {
         assert_eq!(cmd.namespace, "profiles");
         assert_eq!(cmd.name, "backfill");
         assert!(cmd.supports_dry_run);
+        assert!(cmd.requires_workspace);
     }
 
     #[test]
@@ -450,19 +422,6 @@ mod tests {
 
         map.insert("visibility".to_string(), json!("invalid"));
         assert!(visibility(&map).is_err());
-    }
-
-    #[test]
-    fn test_required_uuid_parsing() {
-        let mut map = serde_json::Map::new();
-        assert!(required_uuid(&map, "tenant_id").is_err());
-
-        map.insert("tenant_id".to_string(), json!("not-a-uuid"));
-        assert!(required_uuid(&map, "tenant_id").is_err());
-
-        let id = Uuid::new_v4();
-        map.insert("tenant_id".to_string(), json!(id.to_string()));
-        assert_eq!(required_uuid(&map, "tenant_id").unwrap(), id);
     }
 
     #[test]
@@ -606,16 +565,5 @@ mod tests {
             preferred_locale: None,
         };
         assert_eq!(display_name(&item_empty), None);
-    }
-
-    #[test]
-    fn test_required_uuid_rejects_nil_uuid() {
-        let mut options = serde_json::Map::new();
-        options.insert(
-            "tenant_id".to_string(),
-            serde_json::Value::String(Uuid::nil().to_string()),
-        );
-        let err = super::required_uuid(&options, "tenant_id").unwrap_err();
-        assert!(matches!(err, CliCoreError::InvalidInput { .. }));
     }
 }

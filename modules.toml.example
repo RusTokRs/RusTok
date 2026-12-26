@@ -59,7 +59,7 @@ inventory = { crate = "rustok-inventory", source = "path", path = "crates/module
 order = { crate = "rustok-order", source = "path", path = "crates/modules/rustok-order" }
 payment = { crate = "rustok-payment", source = "path", path = "crates/modules/rustok-payment" }
 fulfillment = { crate = "rustok-fulfillment", source = "path", path = "crates/modules/rustok-fulfillment" }
-commerce = { crate = "rustok-commerce", source = "path", path = "crates/modules/rustok-commerce", depends_on = ["tenant", "cart", "product", "region", "pricing", "inventory", "order", "payment", "fulfillment"] }
+commerce = { crate = "rustok-commerce", source = "path", path = "crates/modules/rustok-commerce", depends_on = ["cart", "product", "region", "pricing", "inventory", "order", "payment", "fulfillment"] }
 accounting = { crate = "rustok-accounting", source = "path", path = "crates/modules/rustok-accounting" }
 moderation = { crate = "rustok-moderation", source = "path", path = "crates/modules/rustok-moderation" }
 blog = { crate = "rustok-blog", source = "path", path = "crates/modules/rustok-blog", depends_on = ["content", "events", "taxonomy", "channel"] }

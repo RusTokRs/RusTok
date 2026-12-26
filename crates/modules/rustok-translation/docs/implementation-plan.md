@@ -132,7 +132,7 @@ selection.
   Translation validates provider facts and reports tenant-scoped projection
   freshness as `current`, `behind`, or `unknown` by opaque cursor equality.
 - `TranslationPolicyService` owns a revisioned, tenant-scoped required-target
-  locale subset. It validates through `TenantLocalePolicyPort`, rejects
+  locale subset. It validates through `rustok_api::LocalePolicyPort`, rejects
   disabled/duplicate locales, stores the Tenant policy revision, and uses
   expected revision CAS plus actor-bound durable idempotency receipts. Stale
   policy remains readable for operator rebase, but required-target progress
@@ -523,14 +523,22 @@ selection.
 - `cargo test -p rustok-distribution --no-default-features --features ai-translation selected_ai_translation_bridge_publishes_factory_and_stays_optional_without_keyring`
 - `npm run verify:ai-translation:boundary`
 
+### Application language reads (2026-12-26)
+
+GraphQL and native Admin now share `rustok_api::LocalePolicyPort`. The
+platform verifies project identity before dispatching the language data.
+Translation retains validation of the enabled languages, revision checks
+and command receipts. The previous verification below covers the former
+provider contract only.
+
 ### Selected Tenant locale contract cutover (pass 1, 2026-12-25)
 
 Base `c5bc21e86f`: CodeGraph initially returned 35 callers and 63 affected
 symbols for `TenantLocalePolicyPort`. Source review found two runtime
 fallbacks (`graphql_runtime::attach_schema_data` and native Admin
 `execute_with_runtime`) which constructed a detached Tenant service when the
-selected binding was absent. Both consumers now import `rustok-tenant-ports`
-and require the identical shared selected provider. The host publishes it
+selected binding was absent. Both consumers then imported `rustok-tenant-ports`
+and required the identical shared selected provider. The host publishes it
 in `module_event_dispatcher.rs`; the GraphQL manifest supplies the dynamic
 factory reference which CodeGraph does not resolve. The ordinary owner,
 GraphQL, and native Admin fixture types use one canonical public trait.

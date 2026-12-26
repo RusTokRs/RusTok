@@ -600,7 +600,7 @@ async fn postgres_live_tenant_language_policy_preserves_channel_subsets() -> Tes
         let mut initial=vec![locale_entry("en",true,true,None),locale_entry("ru",false,true,None),locale_entry("de",false,true,None),locale_entry("fr",false,true,None),locale_entry("sr-Latn-RS",false,true,None)];
         let mut projection=tenant_owner.replace_locale_policy(locale_port_context(tenant.id,"channel-initial","tenant-operator"),ReplaceTenantLocalePolicyRequest{expected_revision:1,locales:initial.clone()}).await?;
         let owner=ChannelService::new(db.clone());
-        let channel_port=rustok_channel::locale_policy::in_process_channel_locale_policy_port(db.clone(),None,tenant_owner.clone());
+        let channel_port=rustok_channel::locale_policy::in_process_channel_locale_policy_port(db.clone(),None,rustok_tenant::application_locale_policy_port(Some(tenant_owner.clone())));
         let write=|| PortContext::new(tenant.id.to_string(),PortActor::user(Uuid::new_v4().to_string()),"en","channel-update").with_deadline(Duration::from_secs(5)).with_claim(CHANNEL_LOCALE_POLICY_WRITE_CLAIM);
         let read=|| PortContext::new(tenant.id.to_string(),PortActor::service("test"),"en","channel-read").with_deadline(Duration::from_secs(5)).with_claim(CHANNEL_LOCALE_POLICY_READ_CLAIM);
         let tag=|raw:&str| TenantLocale::new(raw).unwrap();

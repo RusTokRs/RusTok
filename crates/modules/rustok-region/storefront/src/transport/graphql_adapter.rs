@@ -19,25 +19,6 @@ struct StorefrontRegionsVariables {
     locale: Option<String>,
 }
 
-fn configured_tenant_slug() -> Option<String> {
-    [
-        "RUSTOK_TENANT_SLUG",
-        "NEXT_PUBLIC_TENANT_SLUG",
-        "NEXT_PUBLIC_DEFAULT_TENANT_SLUG",
-    ]
-    .into_iter()
-    .find_map(|key| {
-        std::env::var(key).ok().and_then(|value| {
-            let trimmed = value.trim().to_string();
-            if trimmed.is_empty() {
-                None
-            } else {
-                Some(trimmed)
-            }
-        })
-    })
-}
-
 async fn request<V, T>(query: &str, variables: Option<V>) -> Result<T, ApiError>
 where
     V: Serialize,
@@ -47,7 +28,7 @@ where
         &graphql_url(),
         GraphqlRequest::new(query, variables),
         None,
-        configured_tenant_slug(),
+        rustok_graphql::configured_tenant_slug(),
         None,
     )
     .await

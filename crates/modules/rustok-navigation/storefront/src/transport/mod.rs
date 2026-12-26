@@ -42,28 +42,8 @@ pub async fn fetch_active_menu(
     execute_selected_transport(
         "navigation",
         selected_transport_path(),
-        move || {
-            native_server_adapter::fetch_active_menu_server(
-                configured_tenant_slug(),
-                location,
-                native_locale,
-            )
-        },
+        move || native_server_adapter::fetch_active_menu_server(location, native_locale),
         move || graphql_adapter::fetch_active_menu(location, locale),
     )
     .await
-}
-pub(crate) fn configured_tenant_slug() -> Option<String> {
-    [
-        "RUSTOK_TENANT_SLUG",
-        "NEXT_PUBLIC_TENANT_SLUG",
-        "NEXT_PUBLIC_DEFAULT_TENANT_SLUG",
-    ]
-    .into_iter()
-    .find_map(|key| {
-        std::env::var(key).ok().and_then(|value| {
-            let value = value.trim().to_string();
-            (!value.is_empty()).then_some(value)
-        })
-    })
 }

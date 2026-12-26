@@ -17,31 +17,31 @@ pub struct GraphqlCacheHealthResponse {
     pub cache_health: CacheHealthPayload,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
-pub struct PlatformSettingsData {
-    pub category: String,
-    pub settings: String,
-    #[serde(rename = "schemaVersion")]
-    pub schema_version: i32,
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeploymentBackend {
+    Memory,
+    Redis,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeploymentSource {
+    Configuration,
+    Environment,
+    Default,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeploymentStatus {
+    pub backend: DeploymentBackend,
+    pub source: DeploymentSource,
+    pub restart_required: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
-pub struct GraphqlPlatformSettingsResponse {
-    #[serde(rename = "platformSettings")]
-    pub platform_settings: PlatformSettingsData,
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize)]
-pub struct UpdatePlatformSettingsPayload {
-    pub success: bool,
-    pub category: String,
-    pub settings: String,
-    #[serde(rename = "schemaVersion")]
-    pub schema_version: i32,
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize)]
-pub struct GraphqlUpdatePlatformSettingsResponse {
-    #[serde(rename = "updatePlatformSettings")]
-    pub update_platform_settings: UpdatePlatformSettingsPayload,
+#[serde(rename_all = "camelCase")]
+pub struct GraphqlCacheDeploymentResponse {
+    pub cache_deployment_status: DeploymentStatus,
 }

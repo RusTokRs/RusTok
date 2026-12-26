@@ -1,3 +1,5 @@
+mod support;
+
 use std::env;
 use std::error::Error;
 use std::sync::Arc;
@@ -573,7 +575,7 @@ fn different_sha256(value: &str) -> String {
 }
 
 fn page_service(db: &DatabaseConnection) -> PageService {
-    PageService::new(
+    support::page_service(
         db.clone(),
         TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone()))),
     )

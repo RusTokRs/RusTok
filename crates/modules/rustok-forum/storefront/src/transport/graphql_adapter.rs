@@ -231,21 +231,6 @@ struct MarkAllReadVariables {
     locale: Option<String>,
 }
 
-fn configured_tenant_slug() -> Option<String> {
-    [
-        "RUSTOK_TENANT_SLUG",
-        "NEXT_PUBLIC_TENANT_SLUG",
-        "NEXT_PUBLIC_DEFAULT_TENANT_SLUG",
-    ]
-    .into_iter()
-    .find_map(|key| {
-        std::env::var(key).ok().and_then(|value| {
-            let value = value.trim().to_string();
-            (!value.is_empty()).then_some(value)
-        })
-    })
-}
-
 async fn request_raw<V, T>(
     scope: Option<ForumAuth>,
     query: &str,
@@ -263,7 +248,7 @@ where
             &graphql_url(),
             GraphqlRequest::new(query, Some(variables)),
             token,
-            tenant.or_else(configured_tenant_slug),
+            tenant.or_else(rustok_graphql::configured_tenant_slug),
             None,
         )
         .await;
@@ -276,7 +261,7 @@ where
         &graphql_url(),
         GraphqlRequest::new(query, Some(variables)),
         None,
-        configured_tenant_slug(),
+        rustok_graphql::configured_tenant_slug(),
         None,
     )
     .await

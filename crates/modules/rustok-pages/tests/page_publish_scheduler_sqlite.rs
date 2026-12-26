@@ -1,3 +1,5 @@
+mod support;
+
 use std::error::Error;
 use std::sync::Arc;
 
@@ -81,7 +83,7 @@ async fn fixture() -> TestResult<Fixture> {
     let db = setup_db(tenant_id).await?;
     let event_bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
     Ok(Fixture {
-        service: PageService::new(db.clone(), event_bus),
+        service: support::page_service(db.clone(), event_bus),
         db,
         tenant_id,
     })
@@ -425,7 +427,7 @@ async fn failed_job_completion_rolls_back_the_page_publication() -> TestResult<(
         ))
         .await?;
     // Simulate another worker with its own service and no in-memory claim or pace state.
-    let other = PageService::new(
+    let other = support::page_service(
         fixture.db.clone(),
         TransactionalEventBus::new(Arc::new(OutboxTransport::new(fixture.db.clone()))),
     );
@@ -1441,6 +1443,10 @@ async fn setup_db(tenant_id: Uuid) -> TestResult<DatabaseConnection> {
         )"
         .to_string(),
     ))
+    .await?;
+    db.execute_unprepared(
+        "CREATE VIEW IF NOT EXISTS tenant_identity_keys AS SELECT id FROM tenants",
+    )
     .await?;
 
     // Channel's OAuth binding migrations inspect the Auth-owned tenant key.

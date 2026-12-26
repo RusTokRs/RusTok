@@ -115,6 +115,21 @@ pub use product_taxonomy_port::{
     product_category_image_media_validator,
 };
 
+/// Supply the installed Tenant reader to standalone commands that need workspace metadata.
+pub fn attach_standalone_tenant_reader(
+    host: rustok_api::HostRuntimeContext,
+) -> rustok_api::HostRuntimeContext {
+    use rustok_tenant::TenantReadFactory;
+
+    if host
+        .shared_get::<TenantReadFactory<sea_orm::DatabaseConnection>>()
+        .is_some()
+    {
+        return host;
+    }
+    host.with_shared_value(TenantReadFactory(rustok_tenant::ports::tenant_read_port))
+}
+
 fn register_runtime_bridges(_extensions: &mut ModuleRuntimeExtensions) -> rustok_core::Result<()> {
     #[cfg(feature = "ai-translation")]
     {
@@ -258,145 +273,240 @@ pub enum CompositionModuleKind {
     Optional,
 }
 
+macro_rules! package {
+    ($directory:literal) => {
+        include_str!(concat!("../../", $directory, "/rustok-module.toml"))
+    };
+}
+
 /// Builds the module registry for the features selected in this distribution.
 pub fn build_registry() -> ModuleRegistry {
     let registry = ModuleRegistry::new()
-        .register(ModulesModule)
-        .register(AuthModule)
-        .register(CacheModule::new())
-        .register(ChannelModule)
-        .register(EmailModule)
-        .register(IndexModule)
-        .register(SearchModule)
-        .register(OutboxModule)
-        .register(EventsModule)
-        .register(rustok_iggy_connector::IggyConnectorModule)
-        .register(TenantModule)
-        .register(RbacModule)
-        .register(rustok_translation::TranslationModule);
+        .register_package(ModulesModule, package!("rustok-modules"))
+        .register_package(AuthModule, package!("rustok-auth"))
+        .register_package(CacheModule::new(), package!("rustok-cache"))
+        .register_package(ChannelModule, package!("rustok-channel"))
+        .register_package(EmailModule, package!("rustok-email"))
+        .register_package(IndexModule, package!("rustok-index"))
+        .register_package(SearchModule, package!("rustok-search"))
+        .register_package(OutboxModule, package!("rustok-outbox"))
+        .register_package(EventsModule, package!("rustok-events-module"))
+        .register_package(
+            rustok_iggy_connector::IggyConnectorModule,
+            package!("rustok-iggy-connector"),
+        )
+        .register_package(TenantModule, package!("rustok-tenant"))
+        .register_package(RbacModule, package!("rustok-rbac"))
+        .register_package(
+            rustok_translation::TranslationModule,
+            package!("rustok-translation"),
+        );
 
     #[cfg(feature = "mod-social_graph")]
-    let registry = registry.register(SocialGraphModule);
+    let registry = registry.register_package(SocialGraphModule, package!("rustok-social-graph"));
 
     #[cfg(feature = "mod-tax")]
-    let registry = registry.register(rustok_tax::TaxModule);
+    let registry = registry.register_package(rustok_tax::TaxModule, package!("rustok-tax"));
     #[cfg(feature = "mod-customer")]
-    let registry = registry.register(rustok_customer::CustomerModule);
+    let registry =
+        registry.register_package(rustok_customer::CustomerModule, package!("rustok-customer"));
     #[cfg(feature = "mod-product")]
-    let registry = registry.register(rustok_product::ProductModule);
+    let registry =
+        registry.register_package(rustok_product::ProductModule, package!("rustok-product"));
     #[cfg(feature = "mod-product_relations")]
-    let registry = registry.register(rustok_product_relations::ProductRelationsModule);
+    let registry = registry.register_package(
+        rustok_product_relations::ProductRelationsModule,
+        package!("rustok-product-relations"),
+    );
     #[cfg(feature = "mod-brand")]
-    let registry = registry.register(rustok_brand::BrandModule);
+    let registry = registry.register_package(rustok_brand::BrandModule, package!("rustok-brand"));
     #[cfg(feature = "mod-product_bundles")]
-    let registry = registry.register(rustok_product_bundles::ProductBundlesModule);
+    let registry = registry.register_package(
+        rustok_product_bundles::ProductBundlesModule,
+        package!("rustok-product-bundles"),
+    );
     #[cfg(feature = "mod-profiles")]
-    let registry = registry.register(rustok_profiles::ProfilesModule);
+    let registry =
+        registry.register_package(rustok_profiles::ProfilesModule, package!("rustok-profiles"));
     #[cfg(feature = "mod-groups")]
-    let registry = registry.register(rustok_groups::GroupsModule);
+    let registry =
+        registry.register_package(rustok_groups::GroupsModule, package!("rustok-groups"));
     #[cfg(feature = "mod-region")]
-    let registry = registry.register(rustok_region::RegionModule);
+    let registry =
+        registry.register_package(rustok_region::RegionModule, package!("rustok-region"));
     #[cfg(feature = "mod-pricing")]
-    let registry = registry.register(rustok_pricing::PricingModule);
+    let registry =
+        registry.register_package(rustok_pricing::PricingModule, package!("rustok-pricing"));
     #[cfg(feature = "mod-inventory")]
-    let registry = registry.register(rustok_inventory::InventoryModule);
+    let registry = registry.register_package(
+        rustok_inventory::InventoryModule,
+        package!("rustok-inventory"),
+    );
     #[cfg(feature = "mod-order")]
-    let registry = registry.register(rustok_order::OrderModule);
+    let registry = registry.register_package(rustok_order::OrderModule, package!("rustok-order"));
     #[cfg(feature = "mod-payment")]
-    let registry = registry.register(rustok_payment::PaymentModule);
+    let registry =
+        registry.register_package(rustok_payment::PaymentModule, package!("rustok-payment"));
     #[cfg(feature = "mod-fulfillment")]
-    let registry = registry.register(rustok_fulfillment::FulfillmentModule);
+    let registry = registry.register_package(
+        rustok_fulfillment::FulfillmentModule,
+        package!("rustok-fulfillment"),
+    );
     #[cfg(feature = "mod-cart")]
-    let registry = registry.register(rustok_cart::CartModule);
+    let registry = registry.register_package(rustok_cart::CartModule, package!("rustok-cart"));
     #[cfg(feature = "mod-commerce")]
-    let registry = registry.register(rustok_commerce::CommerceModule);
+    let registry =
+        registry.register_package(rustok_commerce::CommerceModule, package!("rustok-commerce"));
     #[cfg(feature = "mod-marketplace_seller")]
-    let registry = registry.register(rustok_marketplace_seller::MarketplaceSellerModule);
+    let registry = registry.register_package(
+        rustok_marketplace_seller::MarketplaceSellerModule,
+        package!("rustok-marketplace-seller"),
+    );
     #[cfg(feature = "mod-marketplace_listing")]
-    let registry = registry.register(rustok_marketplace_listing::MarketplaceListingModule);
+    let registry = registry.register_package(
+        rustok_marketplace_listing::MarketplaceListingModule,
+        package!("rustok-marketplace-listing"),
+    );
     #[cfg(feature = "mod-marketplace_allocation")]
-    let registry = registry.register(rustok_marketplace_allocation::MarketplaceAllocationModule);
+    let registry = registry.register_package(
+        rustok_marketplace_allocation::MarketplaceAllocationModule,
+        package!("rustok-marketplace-allocation"),
+    );
     #[cfg(feature = "mod-marketplace_commission")]
-    let registry = registry.register(rustok_marketplace_commission::MarketplaceCommissionModule);
+    let registry = registry.register_package(
+        rustok_marketplace_commission::MarketplaceCommissionModule,
+        package!("rustok-marketplace-commission"),
+    );
     #[cfg(feature = "mod-marketplace_balance")]
-    let registry = registry.register(rustok_marketplace_balance::MarketplaceBalanceModule);
+    let registry = registry.register_package(
+        rustok_marketplace_balance::MarketplaceBalanceModule,
+        package!("rustok-marketplace-balance"),
+    );
     #[cfg(feature = "mod-marketplace_payout")]
-    let registry = registry.register(rustok_marketplace_payout::MarketplacePayoutModule);
+    let registry = registry.register_package(
+        rustok_marketplace_payout::MarketplacePayoutModule,
+        package!("rustok-marketplace-payout"),
+    );
     #[cfg(feature = "mod-marketplace")]
-    let registry = registry.register(rustok_marketplace::MarketplaceModule);
+    let registry = registry.register_package(
+        rustok_marketplace::MarketplaceModule,
+        package!("rustok-marketplace"),
+    );
     #[cfg(feature = "mod-accounting")]
-    let registry = registry.register(rustok_accounting::AccountingModule);
+    let registry = registry.register_package(
+        rustok_accounting::AccountingModule,
+        package!("rustok-accounting"),
+    );
     #[cfg(feature = "mod-moderation")]
-    let registry = registry.register(rustok_moderation::ModerationModule);
+    let registry = registry.register_package(
+        rustok_moderation::ModerationModule,
+        package!("rustok-moderation"),
+    );
     #[cfg(feature = "mod-content")]
-    let registry = registry.register(rustok_content::ContentModule);
+    let registry =
+        registry.register_package(rustok_content::ContentModule, package!("rustok-content"));
     #[cfg(feature = "mod-blog")]
-    let registry = registry.register(rustok_blog::BlogModule);
+    let registry = registry.register_package(rustok_blog::BlogModule, package!("rustok-blog"));
     #[cfg(feature = "mod-reactions")]
-    let registry = registry.register(rustok_reactions::ReactionsModule);
+    let registry = registry.register_package(
+        rustok_reactions::ReactionsModule,
+        package!("rustok-reactions"),
+    );
     #[cfg(feature = "mod-forum")]
-    let registry = registry.register(rustok_forum::ForumModule);
+    let registry = registry.register_package(rustok_forum::ForumModule, package!("rustok-forum"));
     #[cfg(feature = "mod-notifications")]
-    let registry = registry.register(rustok_notifications::NotificationsModule);
+    let registry = registry.register_package(
+        rustok_notifications::NotificationsModule,
+        package!("rustok-notifications"),
+    );
     #[cfg(feature = "mod-newsletter")]
-    let registry = registry.register(rustok_newsletter::NewsletterModule);
+    let registry = registry.register_package(
+        rustok_newsletter::NewsletterModule,
+        package!("rustok-newsletter"),
+    );
     #[cfg(feature = "mod-comments")]
-    let registry = registry.register(rustok_comments::CommentsModule);
+    let registry =
+        registry.register_package(rustok_comments::CommentsModule, package!("rustok-comments"));
     #[cfg(feature = "mod-pages")]
-    let registry = registry.register(rustok_pages::PagesModule);
+    let registry = registry.register_package(rustok_pages::PagesModule, package!("rustok-pages"));
     #[cfg(feature = "mod-forms")]
-    let registry = registry.register(rustok_forms::FormsModule);
+    let registry = registry.register_package(rustok_forms::FormsModule, package!("rustok-forms"));
     #[cfg(feature = "mod-navigation")]
-    let registry = registry.register(rustok_navigation::NavigationModule);
+    let registry = registry.register_package(
+        rustok_navigation::NavigationModule,
+        package!("rustok-navigation"),
+    );
     #[cfg(feature = "mod-page_builder")]
-    let registry = registry.register(rustok_page_builder::PageBuilderModule);
+    let registry = registry.register_package(
+        rustok_page_builder::PageBuilderModule,
+        package!("rustok-page-builder"),
+    );
     #[cfg(feature = "mod-taxonomy")]
-    let registry = registry.register(rustok_taxonomy::TaxonomyModule);
+    let registry =
+        registry.register_package(rustok_taxonomy::TaxonomyModule, package!("rustok-taxonomy"));
     #[cfg(feature = "mod-alloy")]
-    let registry = registry.register(alloy::AlloyModule);
+    let registry = registry.register_package(alloy::AlloyModule, package!("alloy"));
     #[cfg(feature = "mod-flex")]
-    let registry = registry.register(flex::FlexModule);
+    let registry = registry.register_package(flex::FlexModule, package!("flex"));
     #[cfg(feature = "mod-media")]
-    let registry = registry.register(rustok_media::MediaModule);
+    let registry = registry.register_package(rustok_media::MediaModule, package!("rustok-media"));
     #[cfg(feature = "mod-seo")]
-    let registry = registry.register(rustok_seo::SeoModule);
+    let registry = registry.register_package(rustok_seo::SeoModule, package!("rustok-seo"));
     #[cfg(feature = "mod-workflow")]
-    let registry = registry.register(rustok_workflow::WorkflowModule);
+    let registry =
+        registry.register_package(rustok_workflow::WorkflowModule, package!("rustok-workflow"));
     #[cfg(feature = "mod-security")]
-    let registry = registry.register(rustok_security::SecurityModule);
+    let registry =
+        registry.register_package(rustok_security::SecurityModule, package!("rustok-security"));
     #[cfg(feature = "mod-ai")]
-    let registry = registry.register(rustok_ai::AiModule);
+    let registry = registry.register_package(rustok_ai::AiModule, package!("rustok-ai"));
     #[cfg(feature = "mod-docs")]
-    let registry = registry.register(rustok_docs::DocsModule);
+    let registry = registry.register_package(rustok_docs::DocsModule, package!("rustok-docs"));
     #[cfg(feature = "mod-messenger")]
-    let registry = registry.register(rustok_messenger::MessengerModule);
+    let registry = registry.register_package(
+        rustok_messenger::MessengerModule,
+        package!("rustok-messenger"),
+    );
 
     #[cfg(feature = "mod-party")]
-    let registry = registry.register(rustok_party::PartyModule);
+    let registry = registry.register_package(rustok_party::PartyModule, package!("rustok-party"));
     #[cfg(feature = "mod-deal")]
-    let registry = registry.register(rustok_deal::DealModule);
+    let registry = registry.register_package(rustok_deal::DealModule, package!("rustok-deal"));
     #[cfg(feature = "mod-billing")]
-    let registry = registry.register(rustok_billing::BillingModule);
+    let registry =
+        registry.register_package(rustok_billing::BillingModule, package!("rustok-billing"));
     #[cfg(feature = "mod-finance")]
-    let registry = registry.register(rustok_finance::FinanceModule);
+    let registry =
+        registry.register_package(rustok_finance::FinanceModule, package!("rustok-finance"));
     #[cfg(feature = "mod-calls")]
-    let registry = registry.register(rustok_calls::CallsModule);
+    let registry = registry.register_package(rustok_calls::CallsModule, package!("rustok-calls"));
     #[cfg(feature = "mod-calendar")]
-    let registry = registry.register(rustok_calendar::CalendarModule);
+    let registry =
+        registry.register_package(rustok_calendar::CalendarModule, package!("rustok-calendar"));
     #[cfg(feature = "mod-tasks")]
-    let registry = registry.register(rustok_tasks::TasksModule);
+    let registry = registry.register_package(rustok_tasks::TasksModule, package!("rustok-tasks"));
     #[cfg(feature = "mod-digital_key")]
-    let registry = registry.register(rustok_digital_key::DigitalKeyModule);
+    let registry = registry.register_package(
+        rustok_digital_key::DigitalKeyModule,
+        package!("rustok-digital-key"),
+    );
     #[cfg(feature = "mod-digiseller_connector")]
-    let registry = registry.register(rustok_digiseller_connector::DigisellerConnectorModule);
+    let registry = registry.register_package(
+        rustok_digiseller_connector::DigisellerConnectorModule,
+        package!("rustok-digiseller-connector"),
+    );
     #[cfg(feature = "mod-automation")]
-    let registry = registry.register(rustok_automation::AutomationModule);
+    let registry = registry.register_package(
+        rustok_automation::AutomationModule,
+        package!("rustok-automation"),
+    );
     generated_promotions::register_promoted_modules(registry)
 }
 
 /// Returns the deterministic identity of the selected compile-time module set.
 pub fn composition_identity() -> CompositionIdentity {
-    let modules = build_registry()
+    let registry = build_registry();
+    let modules = registry
         .list()
         .into_iter()
         .map(|module| {
@@ -424,7 +534,7 @@ pub fn composition_identity() -> CompositionIdentity {
         "schema_version": 2,
         "revision": &revision,
         "modules": &modules,
-        "settings_schema_digests": static_settings::settings_schema_digests(&modules),
+        "settings_schema_digests": static_settings::settings_schema_digests(&registry, &modules),
     });
     let hash = rustok_api::manifest_hash::hash_manifest_snapshot(&snapshot);
 

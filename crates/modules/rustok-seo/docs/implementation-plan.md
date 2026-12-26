@@ -123,6 +123,13 @@ own mount and behavior evidence.
   `crates/modules/rustok-seo/contracts/seo-fba-registry.json` and
   `crates/modules/rustok-seo/contracts/evidence/seo-media-consumer-runtime-order-smoke.json`.
 
+### Host-provided job context (2026-12-26)
+
+The ten worker operations now use `rustok_api::JobContextPort` through the
+registered factory. The host verifies the original project and SEO correlates
+the restored identity with the persisted job. The earlier evidence below
+covers the previous dependency graph only.
+
 ### Selected Tenant background read — pass 2 (2026-12-25)
 
 CodeGraph initially found eight bulk worker callers of `load_tenant_context`
@@ -130,7 +137,7 @@ and two sitemap phases calling a duplicate `load_background_sitemap_tenant`.
 Both instantiated the foreign Tenant runtime. Two refreshed CodeGraph queries on the up-to-date index identify 14 direct
 callers of the surviving method: ten production operations, four test
 functions, and no old sitemap lookup definition. The generic selected factory
-lookup is corroborated in source. The ten operations now share
+lookup is corroborated in source. The ten operations then shared
 one selected `TenantReadPort`, bound by the existing TenantReadFactory in
 host runtime extensions. Missing factory is rejected during host composition;
 explicit isolated/embedded fixtures can supply a concrete portable port.
@@ -143,8 +150,8 @@ unavailability and timeout remain retryable without copying raw provider
 diagnostics into persisted job failure text. All pure locale-selection helpers
 now import their canonical `rustok-api::locale` implementation directly.
 
-The normal/build SEO tree now includes `rustok-tenant-ports` but not the
-Tenant root; native Tenant stays dev-only for transaction fixtures. Removing
+At that point the normal/build SEO tree included `rustok-tenant-ports` but not the
+Tenant root. At that stage native Tenant was a development dependency. Removing
 the runtime exposed an implicit server-feature dependency, now explicitly
 declared as `rustok-api/server` on SEO's server feature. Standalone library
 check and all seven SEO hardening source checks passed; the existing sitemap

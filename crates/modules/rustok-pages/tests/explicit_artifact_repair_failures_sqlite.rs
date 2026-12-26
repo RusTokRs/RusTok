@@ -1,3 +1,5 @@
+mod support;
+
 use std::error::Error;
 use std::sync::Arc;
 
@@ -254,7 +256,7 @@ async fn activation_rejects_unpublished_page_atomically() -> TestResult<()> {
 }
 
 fn page_service(db: &DatabaseConnection) -> PageService {
-    PageService::new(
+    support::page_service(
         db.clone(),
         TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone()))),
     )
@@ -476,6 +478,10 @@ async fn setup_db(tenant_id: Uuid) -> TestResult<DatabaseConnection> {
         )"
         .to_string(),
     ))
+    .await?;
+    db.execute_unprepared(
+        "CREATE VIEW IF NOT EXISTS tenant_identity_keys AS SELECT id FROM tenants",
+    )
     .await?;
 
     // Channel's OAuth binding migrations inspect the Auth-owned tenant key.

@@ -5,18 +5,16 @@ use crate::model::{StorefrontMenu, StorefrontMenuLocation};
 use leptos::prelude::*;
 
 pub async fn fetch_active_menu_server(
-    tenant_slug: Option<String>,
     location: StorefrontMenuLocation,
     locale: Option<String>,
 ) -> Result<Option<StorefrontMenu>, ApiError> {
-    active_menu_native(tenant_slug, location, locale)
+    active_menu_native(location, locale)
         .await
         .map_err(ApiError::from)
 }
 
 #[server(prefix = "/api/fn", endpoint = "navigation/active-menu")]
 async fn active_menu_native(
-    tenant_slug: Option<String>,
     location: StorefrontMenuLocation,
     locale: Option<String>,
 ) -> Result<Option<StorefrontMenu>, ServerFnError> {
@@ -29,7 +27,6 @@ async fn active_menu_native(
             MENU_LOCALE_NOT_FOUND_ERROR_CODE, MenuBindingService, MenuLocation, NavigationError,
             public_menu_available_from_host,
         };
-        use rustok_tenant::TenantService;
         let runtime = expect_context::<HostRuntimeContext>();
         let Ok(request) = leptos_axum::extract::<rustok_api::RequestContext>().await else {
             return Ok(None);
@@ -42,31 +39,11 @@ async fn active_menu_native(
         }
         let tenant = leptos_axum::extract::<rustok_api::TenantContext>()
             .await
-            .ok();
-        let tenant_id = if let Some(tenant) = tenant.as_ref() {
-            if tenant.id.is_nil() {
-                return Err(ServerFnError::new("Tenant context ID must not be nil"));
-            }
-            tenant.id
-        } else {
-            let slug = tenant_slug
-                .as_deref()
-                .map(str::trim)
-                .filter(|value| !value.is_empty())
-                .ok_or_else(|| {
-                    ServerFnError::new(
-                        "navigation/active-menu requires tenant context or tenant slug",
-                    )
-                })?;
-            let tenant = TenantService::new(runtime.db_clone())
-                .get_tenant_by_slug(slug)
-                .await
-                .map_err(ServerFnError::new)?;
-            if tenant.id.is_nil() {
-                return Err(ServerFnError::new("Resolved tenant ID must not be nil"));
-            }
-            tenant.id
-        };
+            .map_err(|_| ServerFnError::new("Navigation tenant context is unavailable"))?;
+        let tenant_id = tenant.id;
+        if !tenant.is_active || tenant_id.is_nil() || tenant_id != request.tenant_id {
+            return Err(ServerFnError::new("Invalid navigation request scope"));
+        }
         // The channel gate is tenant-scoped: a channel id alone must not decide
         // module availability, because a channel id can arrive from the request
         // even when the host does not resolve one.
@@ -110,7 +87,7 @@ async fn active_menu_native(
     }
     #[cfg(not(feature = "ssr"))]
     {
-        let _ = (tenant_slug, location, locale);
+        let _ = (location, locale);
         Err(ServerFnError::new(
             "navigation/active-menu requires the `ssr` feature",
         ))

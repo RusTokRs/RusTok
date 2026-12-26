@@ -75,6 +75,9 @@ pub(crate) fn HomepageAdmin(locale: String) -> impl IntoView {
     let (channel, set_channel) = signal(String::new());
     let (target, set_target) = signal(CHANNEL_DEFAULT.to_string());
     let busy = RwSignal::new(false);
+    let retry = StoredValue::new(crate::homepage_retry_identity::HomepageRetryIdentity::<
+        HomepageAssignmentInput,
+    >::default());
     let refresh = RwSignal::new(0_u64);
     let routing_refresh = RwSignal::new(0_u64);
     let acknowledged = RwSignal::new(None::<(Scope, HomepageWorkspace)>);
@@ -273,7 +276,7 @@ pub(crate) fn HomepageAdmin(locale: String) -> impl IntoView {
                     let blocked = move || reconcile.get().is_some_and(|(owner, required)| {
                         owner == expected.get_value() && refresh.get() < required
                     });
-                    let on_save = Callback::new(move |input: HomepageAssignmentInput| {
+                    let on_save = Callback::new(move |mut input: HomepageAssignmentInput| {
                         let expected = expected.get_value();
                         if busy.get_untracked() || !can_edit.get_untracked() || !can_edit_target.get_untracked()
                             || scope.get_untracked().as_ref() != Some(&expected)
@@ -283,6 +286,10 @@ pub(crate) fn HomepageAdmin(locale: String) -> impl IntoView {
                         {
                             return;
                         }
+                        let mut identity = retry.get_value();
+                        let key = identity.key_for(&expected, &input);
+                        retry.set_value(identity);
+                        input.idempotency_key = Some(key);
                         let requested_page = input.page_id;
                         let requested_locale = input.locale.clone();
                         let requested_section = input.section.clone();
@@ -304,6 +311,7 @@ pub(crate) fn HomepageAdmin(locale: String) -> impl IntoView {
                                         assignment.locale == requested_locale && assignment.section == requested_section
                                     }).and_then(|assignment| assignment.page_id) == requested_page =>
                                 {
+                                    retry.update_value(|identity| identity.clear_if_key_matches(key));
                                     last_edited.set(Some((expected.clone(), requested_locale, requested_section)));
                                     acknowledged.set(Some((expected.clone(), snapshot)));
                                     warning.set(Some((expected, AssignmentWarning::Saved)));
@@ -460,7 +468,7 @@ fn AssignmentEditor(
                     }
                     let (locale, section) = recorded.get_value();
                     on_save.run(HomepageAssignmentInput {
-                        channel_id, target_id, expected_revision: revision, locale, section, page_id,
+                        idempotency_key: None, channel_id, target_id, expected_revision: revision, locale, section, page_id,
                     });
                 });
                 view! {
@@ -473,4 +481,42 @@ fn AssignmentEditor(
             }}
         </div>
     }.into_any()
+}
+
+#[cfg(test)]
+mod retry_tests {
+    use super::*;
+    use crate::homepage_retry_identity::HomepageRetryIdentity;
+
+    #[test]
+    fn homepage_retry_identity_retains_intent_until_matching_success() {
+        let scope = Scope {
+            session: Session {
+                tenant: "tenant".into(),
+                generation: 1,
+            },
+            channel: Uuid::new_v4(),
+            target: None,
+        };
+        let mut retry = HomepageRetryIdentity::default();
+        let first = retry.key_for(&scope, &"rev4:site:page1");
+        assert_eq!(first, retry.key_for(&scope, &"rev4:site:page1"));
+        let second = retry.key_for(&scope, &"rev4:site:page2");
+        assert_ne!(first, second);
+        retry.clear_if_key_matches(first);
+        assert_eq!(second, retry.key_for(&scope, &"rev4:site:page2"));
+        retry.clear_if_key_matches(second);
+        assert_ne!(second, retry.key_for(&scope, &"rev4:site:page2"));
+        let changed_session = Scope {
+            session: Session {
+                tenant: "tenant".into(),
+                generation: 2,
+            },
+            ..scope.clone()
+        };
+        assert_ne!(
+            retry.key_for(&scope, &"rev4:site:page2"),
+            retry.key_for(&changed_session, &"rev4:site:page2")
+        );
+    }
 }

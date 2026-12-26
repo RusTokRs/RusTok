@@ -575,6 +575,7 @@ rustok-ai-product = { path = "crates/modules/rustok-ai-product" }
 rustok-ai-media = { path = "crates/modules/rustok-ai-media" }
 rustok-ai-alloy = { path = "crates/modules/rustok-ai-alloy" }
 rustok-telemetry = { path = "crates/libs/rustok-telemetry" }
+rustok-test-host = { path = "crates/utils/rustok-test-host" }
 rustok-test-utils = { path = "crates/utils/rustok-test-utils", default-features = false }
 rustok-storage = { path = "crates/utils/rustok-storage" }
 rustok-secrets = { path = "crates/utils/rustok-secrets" }

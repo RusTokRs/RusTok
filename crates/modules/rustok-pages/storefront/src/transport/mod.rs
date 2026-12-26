@@ -66,50 +66,11 @@ pub async fn fetch_pages(
         "pages",
         selected_transport_path(),
         move || {
-            native_server_adapter::fetch_storefront_pages_server(
-                configured_tenant_slug(),
-                native_page_slug,
-                native_locale,
-            )
+            native_server_adapter::fetch_storefront_pages_server(native_page_slug, native_locale)
         },
         move || graphql_adapter::fetch_storefront_pages(page_slug, locale),
     )
     .await
-}
-
-#[cfg(feature = "ssr")]
-fn configured_fallback_tenant_slug(requested: Option<&str>) -> Result<String, ServerFnError> {
-    let configured = configured_tenant_slug().ok_or_else(|| {
-        ServerFnError::new("Pages storefront server function requires a configured tenant fallback")
-    })?;
-    let requested = requested.map(str::trim).filter(|value| !value.is_empty());
-    if let Some(requested) = requested
-        && requested != configured
-    {
-        return Err(ServerFnError::new(format!(
-            "Pages storefront tenant fallback does not match the configured host tenant: {requested}"
-        )));
-    }
-    Ok(configured)
-}
-
-fn configured_tenant_slug() -> Option<String> {
-    [
-        "RUSTOK_TENANT_SLUG",
-        "NEXT_PUBLIC_TENANT_SLUG",
-        "NEXT_PUBLIC_DEFAULT_TENANT_SLUG",
-    ]
-    .into_iter()
-    .find_map(|key| {
-        std::env::var(key).ok().and_then(|value| {
-            let trimmed = value.trim().to_string();
-            if trimmed.is_empty() {
-                None
-            } else {
-                Some(trimmed)
-            }
-        })
-    })
 }
 
 #[cfg(test)]

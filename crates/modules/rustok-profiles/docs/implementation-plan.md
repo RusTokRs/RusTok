@@ -415,8 +415,8 @@ Detailed checkpoints:
    conflict, durable receipts/events, and accessibility.
 
 4. **Keep profile backfill owner-local.**
-   Preserve dry-run semantics and owner auth/tenant/customer reads; retain
-   runtime proof.
+   Let the CLI host resolve the workspace before dispatch. Preserve dry-run
+   semantics, Auth reads, optional Customer enrichment and profile writes.
 
 5. **Execute retained PostgreSQL poison evidence.**
    Run the clean-commit capture, review the bounded packet, commit canonical

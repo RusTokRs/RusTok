@@ -15,7 +15,10 @@ use crate::backend_lifecycle::{
 };
 use crate::backend_target::{PreparedCacheTarget, ResolvedCacheTarget};
 use crate::instrumentation::InstrumentedCacheBackend;
-use crate::settings::{CacheDeploymentMode, CacheSettings};
+use crate::settings::{
+    CacheDeploymentBackend, CacheDeploymentMode, CacheDeploymentSource, CacheDeploymentStatus,
+    CacheSettings,
+};
 
 pub const MAX_CACHE_INVALIDATION_CHANNEL_BYTES: usize = 256;
 pub const MAX_CACHE_INVALIDATION_KEY_BYTES: usize = 4 * 1024;
@@ -239,6 +242,7 @@ pub struct CacheService {
     // Clones share the resolved target and its client, rather than resolving
     // configuration independently. The serving target is still immutable.
     target: Arc<ResolvedCacheTarget>,
+    deployment_source: CacheDeploymentSource,
     candidate_preparation: Arc<AsyncMutex<()>>,
     default_backend_options: CacheBackendOptions,
     loaders: Arc<CacheLoadCoordinator>,
@@ -322,18 +326,21 @@ impl CacheService {
         url: Option<&str>,
         options: CacheBackendOptions,
     ) -> Self {
-        Self::from_resolved_mode(mode, mode.resolve_url(url), options)
+        let (redis_url, source) = mode.resolve_target(url);
+        Self::from_resolved_mode(mode, redis_url, source, options)
     }
 
     fn from_resolved_mode(
         mode: CacheDeploymentMode,
         redis_url: Option<String>,
+        deployment_source: CacheDeploymentSource,
         options: CacheBackendOptions,
     ) -> Self {
         let target = Arc::new(ResolvedCacheTarget::new(mode, redis_url));
         let invalidations = CacheInvalidationService::new(Arc::clone(&target));
         Self {
             target,
+            deployment_source,
             candidate_preparation: Arc::new(AsyncMutex::new(())),
             default_backend_options: options,
             loaders: Arc::new(CacheLoadCoordinator::default()),
@@ -519,6 +526,20 @@ impl CacheService {
     /// Requested deployment policy; effective mode is derived from the target.
     pub fn deployment_mode(&self) -> CacheDeploymentMode {
         self.target.mode
+    }
+
+    /// Report the serving deployment selected at startup without probing Redis or
+    /// disclosing its address or credentials. Reachability belongs to health.
+    pub fn deployment_status(&self) -> CacheDeploymentStatus {
+        CacheDeploymentStatus {
+            backend: if self.redis_required() {
+                CacheDeploymentBackend::Redis
+            } else {
+                CacheDeploymentBackend::Memory
+            },
+            source: self.deployment_source,
+            restart_required: true,
+        }
     }
 
     /// Redis is required by policy or was selected by automatic resolution.
@@ -2334,6 +2355,7 @@ mod tests {
         let service = CacheService::from_resolved_mode(
             CacheDeploymentMode::Redis,
             None,
+            CacheDeploymentSource::Configuration,
             CacheBackendOptions::default(),
         );
         assert!(service.redis_url().is_none());
@@ -2867,6 +2889,7 @@ mod tests {
         let service = CacheService::from_resolved_mode(
             CacheDeploymentMode::Redis,
             None,
+            CacheDeploymentSource::Configuration,
             CacheBackendOptions::default(),
         );
         let clone = service.clone();
@@ -2961,6 +2984,7 @@ mod tests {
         let service = CacheService::from_resolved_mode(
             CacheDeploymentMode::Redis,
             None,
+            CacheDeploymentSource::Configuration,
             CacheBackendOptions::default(),
         );
         let bus = service.invalidations();

@@ -5,8 +5,8 @@ use rustok_api::{
     Action, PortActorKind, PortCallPolicy, PortContext, Resource, TenantLocale,
     manifest_hash::hash_manifest,
 };
+use rustok_api::{LocalePolicy, LocalePolicyPort};
 use rustok_core::{PermissionScope, SecurityContext, generate_id};
-use rustok_tenant_ports::{TenantLocalePolicyPort, TenantLocalePolicyProjection};
 use sea_orm::{
     ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, Set, TransactionTrait,
     sea_query::{Expr, OnConflict},
@@ -44,17 +44,14 @@ pub enum TranslationPolicyFreshness {
 
 pub struct TranslationPolicyService {
     database: DatabaseConnection,
-    tenant_locale_policies: Arc<dyn TenantLocalePolicyPort>,
+    locale_policies: Arc<dyn LocalePolicyPort>,
 }
 
 impl TranslationPolicyService {
-    pub fn new(
-        database: DatabaseConnection,
-        tenant_locale_policies: Arc<dyn TenantLocalePolicyPort>,
-    ) -> Self {
+    pub fn new(database: DatabaseConnection, locale_policies: Arc<dyn LocalePolicyPort>) -> Self {
         Self {
             database,
-            tenant_locale_policies,
+            locale_policies,
         }
     }
 
@@ -63,12 +60,8 @@ impl TranslationPolicyService {
         context: PortContext,
     ) -> TranslationResult<TranslationPolicyRecord> {
         let tenant_id = authorize(&context, Action::Read, PortCallPolicy::read())?;
-        let tenant_policy = read_validated_tenant_locale_policy(
-            self.tenant_locale_policies.as_ref(),
-            context,
-            tenant_id,
-        )
-        .await?;
+        let language_policy =
+            read_validated_locale_policy(self.locale_policies.as_ref(), context).await?;
         let Some(model) = policy::Entity::find_by_id(tenant_id)
             .one(&self.database)
             .await?
@@ -76,13 +69,13 @@ impl TranslationPolicyService {
             return Ok(TranslationPolicyRecord {
                 tenant_id,
                 required_target_locales: Vec::new(),
-                tenant_locale_policy_revision: tenant_policy.revision,
+                tenant_locale_policy_revision: language_policy.revision,
                 revision: 0,
                 freshness: TranslationPolicyFreshness::Current,
                 disabled_required_target_locales: Vec::new(),
             });
         };
-        policy_record(model, &tenant_policy)
+        policy_record(model, &language_policy)
     }
 
     pub async fn replace_required_target_locales(
@@ -106,13 +99,9 @@ impl TranslationPolicyService {
             return replay_policy_receipt(receipt, &context, &request_hash);
         }
 
-        let tenant_policy = read_validated_tenant_locale_policy(
-            self.tenant_locale_policies.as_ref(),
-            context.clone(),
-            tenant_id,
-        )
-        .await?;
-        validate_required_target_locales(&input.required_target_locales, &tenant_policy)?;
+        let language_policy =
+            read_validated_locale_policy(self.locale_policies.as_ref(), context.clone()).await?;
+        validate_required_target_locales(&input.required_target_locales, &language_policy)?;
 
         let existing = policy::Entity::find_by_id(tenant_id)
             .one(&self.database)
@@ -135,7 +124,7 @@ impl TranslationPolicyService {
         let record = TranslationPolicyRecord {
             tenant_id,
             required_target_locales: input.required_target_locales,
-            tenant_locale_policy_revision: tenant_policy.revision,
+            tenant_locale_policy_revision: language_policy.revision,
             revision: next_revision,
             freshness: TranslationPolicyFreshness::Current,
             disabled_required_target_locales: Vec::new(),
@@ -163,7 +152,7 @@ impl TranslationPolicyService {
                     )
                     .col_expr(
                         policy::Column::TenantLocalePolicyRevision,
-                        Expr::value(tenant_policy.revision),
+                        Expr::value(language_policy.revision),
                     )
                     .col_expr(policy::Column::Revision, Expr::value(next_revision))
                     .col_expr(
@@ -199,7 +188,7 @@ impl TranslationPolicyService {
                 policy::Entity::insert(policy::ActiveModel {
                     tenant_id: Set(tenant_id),
                     required_target_locales: Set(required_target_locales),
-                    tenant_locale_policy_revision: Set(tenant_policy.revision),
+                    tenant_locale_policy_revision: Set(language_policy.revision),
                     revision: Set(next_revision),
                     last_idempotency_key: Set(idempotency_key.clone()),
                     last_request_hash: Set(request_hash.clone()),
@@ -274,18 +263,19 @@ impl TranslationPolicyService {
     }
 }
 
-pub(crate) async fn read_validated_tenant_locale_policy(
-    port: &dyn TenantLocalePolicyPort,
+pub(crate) async fn read_validated_locale_policy(
+    port: &dyn LocalePolicyPort,
     context: PortContext,
-    tenant_id: Uuid,
-) -> TranslationResult<TenantLocalePolicyProjection> {
+) -> TranslationResult<LocalePolicy> {
     let projection = port.read_locale_policy(context).await?;
-    validate_tenant_locale_policy_projection(&projection, tenant_id)?;
+    projection
+        .validate()
+        .map_err(|err| TranslationError::TranslationPolicyInvariant(err.message))?;
     Ok(projection)
 }
 
 pub(crate) fn validate_job_locales(
-    projection: &TenantLocalePolicyProjection,
+    projection: &LocalePolicy,
     source_locale: &TenantLocale,
     target_locale: &TenantLocale,
 ) -> TranslationResult<()> {
@@ -320,7 +310,7 @@ fn normalize_required_target_locales(locales: &mut [TenantLocale]) -> Translatio
 
 fn validate_required_target_locales(
     required: &[TenantLocale],
-    projection: &TenantLocalePolicyProjection,
+    projection: &LocalePolicy,
 ) -> TranslationResult<()> {
     let enabled = projection
         .locales
@@ -338,50 +328,15 @@ fn validate_required_target_locales(
     Ok(())
 }
 
-fn validate_tenant_locale_policy_projection(
-    projection: &TenantLocalePolicyProjection,
-    tenant_id: Uuid,
-) -> TranslationResult<()> {
-    // INVARIANT: In-memory verification ensuring the received policy projection matches the active tenant_id.
-    if projection.tenant_id != tenant_id {
-        return Err(TranslationError::TranslationPolicyInvariant(
-            "tenant locale policy returned another tenant".to_string(),
-        ));
-    }
-    if projection.revision < 0 {
-        return Err(TranslationError::TranslationPolicyInvariant(
-            "tenant locale policy revision must be non-negative".to_string(),
-        ));
-    }
-    let mut locales = BTreeSet::new();
-    let mut default_is_enabled = false;
-    for entry in &projection.locales {
-        if !locales.insert(entry.locale.as_str()) {
-            return Err(TranslationError::TranslationPolicyInvariant(
-                "tenant locale policy contains duplicate locales".to_string(),
-            ));
-        }
-        if entry.locale == projection.default_locale {
-            default_is_enabled = entry.is_enabled && entry.is_default;
-        }
-    }
-    if !default_is_enabled {
-        return Err(TranslationError::TranslationPolicyInvariant(
-            "tenant locale policy default locale is not enabled and marked default".to_string(),
-        ));
-    }
-    Ok(())
-}
-
 fn policy_record(
     model: policy::Model,
-    tenant_policy: &TenantLocalePolicyProjection,
+    language_policy: &LocalePolicy,
 ) -> TranslationResult<TranslationPolicyRecord> {
     let required_target_locales: Vec<TenantLocale> =
         serde_json::from_value(model.required_target_locales)?;
     let disabled_required_target_locales =
-        disabled_required_target_locales(&required_target_locales, tenant_policy);
-    let freshness = if model.tenant_locale_policy_revision == tenant_policy.revision
+        disabled_required_target_locales(&required_target_locales, language_policy);
+    let freshness = if model.tenant_locale_policy_revision == language_policy.revision
         && disabled_required_target_locales.is_empty()
     {
         TranslationPolicyFreshness::Current
@@ -400,7 +355,7 @@ fn policy_record(
 
 fn disabled_required_target_locales(
     required: &[TenantLocale],
-    projection: &TenantLocalePolicyProjection,
+    projection: &LocalePolicy,
 ) -> Vec<TenantLocale> {
     let enabled = projection
         .locales

@@ -120,8 +120,8 @@ Tracked in the module backlog:
   owner-declared canonical route family per target, locale-qualified hrefs, and a single
   SEO output adapter; head/sitemap unification waits for the ADR to be accepted.
 - **Locale-aware path prefixing (audit P2-9) — deferred with design note.** Stripping a stored
-  foreign locale prefix (`/ru/about` under `en`) needs the tenant locale policy
-  (`rustok_tenant::TenantLocalePolicyPort`) inside SEO; syntactic locale-tag detection is unsound
+  foreign locale prefix (`/ru/about` under `en`) needs the host language policy
+  (`rustok_api::LocalePolicyPort`) inside SEO. syntactic locale-tag detection is unsound
   (slug-shaped segments parse as BCP-47 language tags).
 - **Manual redirect target chains (audit P2-10 remainder).** Cycle creation is rejected and
   stored cycles are suppressed at runtime, but a manual redirect whose target is itself a

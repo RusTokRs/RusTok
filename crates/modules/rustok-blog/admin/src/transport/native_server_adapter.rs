@@ -182,13 +182,13 @@ async fn native_context() -> Result<NativeContext, ServerFnError> {
     let tenant = leptos_axum::extract::<rustok_api::TenantContext>()
         .await
         .map_err(|_| public_internal_error())?;
-    if auth.tenant_id != tenant.id {
+    if !tenant.matches_actor(&auth) {
         return Err(ServerFnError::new(
             "Authenticated actor is not bound to the current tenant",
         ));
     }
 
-    match rustok_api::is_tenant_module_enabled(runtime.db(), tenant.id, "blog").await {
+    match rustok_blog::blog_module_available_from_host(&runtime, tenant.id).await {
         Ok(true) => {}
         Ok(false) => return Err(ServerFnError::new("Blog module is not enabled")),
         Err(_) => return Err(public_internal_error()),

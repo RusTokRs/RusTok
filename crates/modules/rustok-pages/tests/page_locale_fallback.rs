@@ -1,6 +1,6 @@
-use rustok_content::entities::node::ContentStatus;
 use rustok_core::{MigrationSource, SecurityContext};
 use rustok_outbox::{OutboxTransport, SysEventsMigration, TransactionalEventBus};
+use rustok_pages::PageStatus;
 use rustok_pages::PagesModule;
 use rustok_pages::dto::{CreatePageInput, ListPagesFilter, PageTranslationInput};
 use rustok_pages::services::PageService;
@@ -229,7 +229,7 @@ async fn public_list_respects_explicit_tenant_fallback_locale() {
             tenant_id,
             ListPagesFilter {
                 has_unpublished_edits: false,
-                status: Some(ContentStatus::Published),
+                status: Some(PageStatus::Published),
                 template: None,
                 locale: Some("FR".to_string()),
                 page: 1,

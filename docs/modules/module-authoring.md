@@ -56,6 +56,30 @@ cardinality, required versions, behavior on absence and revocation. Exercise
 the same cases as a built-in provider. Record any handwritten platform
 edits as gaps in the [external contract check](../backend/module-backend-verification.md#external-contract-evidence).
 
+### Tenant scope in domain modules
+
+[Tenant stays in core](../../DECISIONS/2026-12-26-core-tenant-isolation.md) in both
+deployment modes. The same extension runs unchanged when the installation
+starts serving multiple projects.
+Write Blog in terms of posts and comments. Never require authors to supply
+tenant IDs, add tenant columns or filters, select a Tenant port, implement
+an extra workspace callback or check module grants. This applies equally
+to built-in packages, marketplace extensions and generated templates.
+
+The host admits the operation and binds its repositories, transactions,
+settings, files, cache, queues and event publishing. Domain code may ask
+for a language when it needs one. How that language was selected stays
+outside the module.
+
+Existing explicit scope keys and predicates protect shared data until the host guarantees
+equivalent isolation. Treat them as migration constraints. Do not copy
+them into new extension contracts or remove them from shared tables early.
+
+Verify profile changes and grant withdrawal through the host and the platform
+owners, using an existing domain operation as the observable result. Keep
+module-level cases for the module's own invariants, including isolation
+of its data. Reuse the platform scenario across modules.
+
 ## Before Starting
 
 Before any module changes, be sure to check:
@@ -112,8 +136,8 @@ an FFA/FBA gate is mandatory:
    FFA/FBA status block.
 2. Describe the canonical domain/application service contract before REST, GraphQL, `#[server]` or
    host wiring.
-3. Describe typed request context for tenant/auth/locale/channel/policy/trace data and stable
-   error mapping between domain errors and transport errors.
+3. Identify which request-context fields the operation needs at each boundary and how
+   domain errors map to transport errors. Follow the [tenant scope rule](#tenant-scope-in-domain-modules).
 4. Describe data ownership, consistency model, migrations and i18n storage contract.
 5. Express cross-module dependencies through explicit ports/events/provider seams, not through
    access to other repositories' internals or host-specific globals.

@@ -15,7 +15,6 @@ use uuid::Uuid;
 use rustok_api::locale::resolve_by_locale_with_fallback;
 use rustok_api::{PortActor, PortContext, PortError, PortErrorKind, TenantContext};
 use rustok_seo_targets::{SeoTargetBulkListRequest, SeoTargetSlug};
-use rustok_tenant_ports::{TenantReadRequest, TenantReadSelector};
 
 use crate::dto::{
     SeoBulkApplyInput, SeoBulkApplyMode, SeoBulkArtifactRecord, SeoBulkBoolFieldPatch,
@@ -31,18 +30,18 @@ use crate::{SeoError, SeoResult};
 use super::robots::is_valid_structured_data_payload;
 use super::{SeoService, trimmed_option};
 
-const TENANT_LOOKUP_BUDGET: std::time::Duration = std::time::Duration::from_secs(5);
+const JOB_CONTEXT_BUDGET: std::time::Duration = std::time::Duration::from_secs(5);
 
-fn map_tenant_read_error(error: PortError) -> SeoError {
+fn map_job_context_error(error: PortError) -> SeoError {
     match error.kind {
         PortErrorKind::NotFound => SeoError::NotFound,
-        PortErrorKind::Validation => SeoError::validation("tenant read request is invalid"),
+        PortErrorKind::Validation => SeoError::validation("job context request is invalid"),
         PortErrorKind::Forbidden => SeoError::PermissionDenied,
-        PortErrorKind::Unavailable | PortErrorKind::Timeout => SeoError::Database(
-            sea_orm::DbErr::Custom("Tenant read projection unavailable".into()),
-        ),
+        PortErrorKind::Unavailable | PortErrorKind::Timeout => {
+            SeoError::Database(sea_orm::DbErr::Custom("Job context unavailable".into()))
+        }
         PortErrorKind::Conflict | PortErrorKind::InvariantViolation => {
-            SeoError::configuration("Tenant read projection contract rejected")
+            SeoError::configuration("Job context contract rejected")
         }
     }
 }
@@ -1530,10 +1529,11 @@ impl SeoService {
         self.bulk_job(running.tenant_id, running.id).await
     }
 
-    async fn load_tenant_context(&self, tenant_id: Uuid) -> SeoResult<TenantContext> {
-        let port = self.tenant_read_port.as_ref().ok_or_else(|| {
-            SeoError::configuration("Selected Tenant read provider is unavailable")
-        })?;
+    async fn restore_job_context(&self, tenant_id: Uuid) -> SeoResult<TenantContext> {
+        let port = self
+            .job_context_port
+            .as_ref()
+            .ok_or_else(|| SeoError::configuration("Background context provider is unavailable"))?;
         if tenant_id.is_nil() {
             return Err(SeoError::validation("tenant id must not be nil"));
         }
@@ -1543,40 +1543,22 @@ impl SeoService {
             "en",
             "seo_background_tenant",
         )
-        .with_deadline(TENANT_LOOKUP_BUDGET);
-        let tenant = tokio::time::timeout(
-            TENANT_LOOKUP_BUDGET,
-            port.read_tenant(
-                context,
-                TenantReadRequest {
-                    selector: TenantReadSelector::Id(tenant_id),
-                    // Preserve the previous exact TenantService read behavior.
-                    include_inactive: true,
-                },
-            ),
-        )
-        .await
-        .map_err(|_| {
-            map_tenant_read_error(PortError::timeout(
-                "tenant.read_deadline_exceeded",
-                "Tenant read projection deadline exceeded",
-            ))
-        })?
-        .map_err(map_tenant_read_error)?;
-        if tenant.id != tenant_id {
+        .with_deadline(JOB_CONTEXT_BUDGET);
+        let restored = tokio::time::timeout(JOB_CONTEXT_BUDGET, port.restore(context))
+            .await
+            .map_err(|_| {
+                map_job_context_error(PortError::timeout(
+                    "tenant.read_deadline_exceeded",
+                    "Job context deadline exceeded",
+                ))
+            })?
+            .map_err(map_job_context_error)?;
+        if restored.id != tenant_id {
             return Err(SeoError::configuration(
-                "Tenant provider returned a different tenant",
+                "Job context does not match the queued work",
             ));
         }
-        Ok(TenantContext {
-            id: tenant.id,
-            name: tenant.name,
-            slug: tenant.slug,
-            domain: tenant.domain,
-            settings: tenant.settings,
-            default_locale: tenant.default_locale,
-            is_active: tenant.is_active,
-        })
+        Ok(restored)
     }
 
     async fn resolve_bulk_selection(
@@ -1681,7 +1663,7 @@ impl SeoService {
     }
 
     async fn execute_apply_job(&self, job: &seo_bulk_job::Model) -> SeoResult<()> {
-        let tenant = self.load_tenant_context(job.tenant_id).await?;
+        let tenant = self.restore_job_context(job.tenant_id).await?;
         let input = serde_json::from_value::<SeoBulkApplyInput>(job.input_payload.clone())
             .map_err(|err| {
                 SeoError::validation(format!("failed to decode bulk apply payload: {err}"))
@@ -1827,7 +1809,7 @@ impl SeoService {
     }
 
     async fn execute_export_job(&self, job: &seo_bulk_job::Model) -> SeoResult<()> {
-        let tenant = self.load_tenant_context(job.tenant_id).await?;
+        let tenant = self.restore_job_context(job.tenant_id).await?;
         let input = serde_json::from_value::<SeoBulkExportInput>(job.input_payload.clone())
             .map_err(|err| {
                 SeoError::validation(format!("failed to decode bulk export payload: {err}"))
@@ -1962,7 +1944,7 @@ impl SeoService {
     }
 
     async fn execute_import_job(&self, job: &seo_bulk_job::Model) -> SeoResult<()> {
-        let tenant = self.load_tenant_context(job.tenant_id).await?;
+        let tenant = self.restore_job_context(job.tenant_id).await?;
         let input = serde_json::from_value::<SeoBulkImportInput>(job.input_payload.clone())
             .map_err(|err| {
                 SeoError::validation(format!("failed to decode bulk import payload: {err}"))
@@ -2773,7 +2755,7 @@ impl SeoService {
     }
 
     async fn execute_apply_job_chunk(&self, job: &seo_bulk_job::Model) -> SeoResult<()> {
-        let tenant = self.load_tenant_context(job.tenant_id).await?;
+        let tenant = self.restore_job_context(job.tenant_id).await?;
         let payload = self.decode_bounded_apply_payload(&tenant, job).await?;
         let processed_items = seo_bulk_job_item::Entity::find()
             .filter(seo_bulk_job_item::Column::JobId.eq(job.id))
@@ -3018,7 +3000,7 @@ impl SeoService {
 
     #[expect(dead_code, reason = "preserved for verification script compatibility")]
     async fn execute_export_job_batched(&self, job: &seo_bulk_job::Model) -> SeoResult<()> {
-        let tenant = self.load_tenant_context(job.tenant_id).await?;
+        let tenant = self.restore_job_context(job.tenant_id).await?;
         let input = serde_json::from_value::<SeoBulkExportInput>(job.input_payload.clone())
             .map_err(|err| {
                 SeoError::validation(format!("failed to decode bulk export payload: {err}"))
@@ -3378,7 +3360,7 @@ impl SeoService {
     }
 
     async fn execute_export_job_chunk(&self, job: &seo_bulk_job::Model) -> SeoResult<()> {
-        let tenant = self.load_tenant_context(job.tenant_id).await?;
+        let tenant = self.restore_job_context(job.tenant_id).await?;
         let payload = self.decode_bounded_export_payload(&tenant, job).await?;
         let processed_items = seo_bulk_job_item::Entity::find()
             .filter(seo_bulk_job_item::Column::JobId.eq(job.id))
@@ -3524,7 +3506,7 @@ impl SeoService {
     }
 
     async fn execute_import_job_chunk(&self, job: &seo_bulk_job::Model) -> SeoResult<()> {
-        let tenant = self.load_tenant_context(job.tenant_id).await?;
+        let tenant = self.restore_job_context(job.tenant_id).await?;
         let mut payload = self.decode_bounded_import_payload(job).await?;
         let chunk = read_bulk_import_chunk(&payload)?;
 
@@ -4245,7 +4227,7 @@ impl SeoService {
     }
 
     async fn execute_export_job_chunk_compat(&self, job: &seo_bulk_job::Model) -> SeoResult<()> {
-        let tenant = self.load_tenant_context(job.tenant_id).await?;
+        let tenant = self.restore_job_context(job.tenant_id).await?;
         let payload = self.decode_bounded_export_payload(&tenant, job).await?;
         if !payload.target_ids.is_empty() {
             return self.execute_export_job_chunk(job).await;
@@ -4535,7 +4517,7 @@ impl SeoService {
         &self,
         job: &crate::entities::seo_sitemap_job::Model,
     ) -> SeoResult<()> {
-        let tenant = self.load_tenant_context(job.tenant_id).await?;
+        let tenant = self.restore_job_context(job.tenant_id).await?;
         let settings = self.load_settings(tenant.id).await?;
         if !self.runtime_module_enabled(tenant.id).await? || !sitemaps_enabled(&settings) {
             return Err(SeoError::configuration(
@@ -4585,7 +4567,7 @@ impl SeoService {
         &self,
         job: &crate::entities::seo_sitemap_job::Model,
     ) -> SeoResult<()> {
-        let tenant = self.load_tenant_context(job.tenant_id).await?;
+        let tenant = self.restore_job_context(job.tenant_id).await?;
         let settings = self.load_settings(tenant.id).await?;
         if !sitemaps_enabled(&settings) || !self.any_public_sitemap_owner_enabled(tenant.id).await?
         {
@@ -5478,38 +5460,27 @@ mod bulk_read_model {
 }
 
 #[cfg(test)]
-mod tenant_read_contract_tests {
+mod job_context_contract_tests {
     use super::*;
+    use rustok_api::JobContextPort;
     use rustok_core::events::TransactionalEventBus;
     use rustok_seo_targets::SeoTargetRegistry;
-    use rustok_tenant_ports::{TenantReadPort, TenantReadProjection};
     use sea_orm::DatabaseConnection;
     use std::sync::{Arc, Mutex};
 
-    struct TenantFixture {
-        request: Mutex<Option<(PortContext, TenantReadRequest)>>,
-        response: Option<Result<TenantReadProjection, PortError>>,
+    struct JobFixture {
+        request: Mutex<Option<PortContext>>,
+        response: Option<Result<TenantContext, PortError>>,
     }
 
     #[async_trait::async_trait]
-    impl TenantReadPort for TenantFixture {
-        async fn read_tenant(
-            &self,
-            context: PortContext,
-            request: TenantReadRequest,
-        ) -> Result<TenantReadProjection, PortError> {
-            *self.request.lock().unwrap() = Some((context, request));
+    impl JobContextPort for JobFixture {
+        async fn restore(&self, context: PortContext) -> Result<TenantContext, PortError> {
+            *self.request.lock().unwrap() = Some(context);
             match self.response.as_ref() {
                 Some(response) => response.clone(),
                 None => std::future::pending().await,
             }
-        }
-
-        async fn read_default_active_tenant(
-            &self,
-            _: PortContext,
-        ) -> Result<TenantReadProjection, PortError> {
-            panic!("SEO must never substitute a default tenant");
         }
     }
 
@@ -5521,8 +5492,8 @@ mod tenant_read_contract_tests {
         )
     }
 
-    fn projection(id: Uuid) -> TenantReadProjection {
-        TenantReadProjection {
+    fn projection(id: Uuid) -> TenantContext {
+        TenantContext {
             id,
             name: "Tenant".into(),
             slug: "tenant".into(),
@@ -5533,8 +5504,8 @@ mod tenant_read_contract_tests {
         }
     }
 
-    fn fixture(response: Option<Result<TenantReadProjection, PortError>>) -> Arc<TenantFixture> {
-        Arc::new(TenantFixture {
+    fn fixture(response: Option<Result<TenantContext, PortError>>) -> Arc<JobFixture> {
+        Arc::new(JobFixture {
             request: Mutex::new(None),
             response,
         })
@@ -5545,17 +5516,15 @@ mod tenant_read_contract_tests {
         let id = Uuid::from_u128(1);
         let provider = fixture(Some(Ok(projection(id))));
         let result = service()
-            .with_tenant_read_port(provider.clone())
-            .load_tenant_context(id)
+            .with_job_context_port(provider.clone())
+            .restore_job_context(id)
             .await
             .unwrap();
         assert_eq!(result.id, id);
         assert!(!result.is_active);
         assert_eq!(result.settings, json!({"seo": true}));
-        let (context, request) = provider.request.lock().unwrap().take().unwrap();
+        let context = provider.request.lock().unwrap().take().unwrap();
         assert_eq!(context.tenant_id, id.to_string());
-        assert_eq!(request.selector, TenantReadSelector::Id(id));
-        assert!(request.include_inactive);
         assert_eq!(context.deadline_ms, Some(5000));
     }
 
@@ -5563,14 +5532,14 @@ mod tenant_read_contract_tests {
     async fn selected_tenant_read_rejects_absent_provider_and_foreign_identity() {
         let id = Uuid::from_u128(1);
         assert!(matches!(
-            service().load_tenant_context(id).await,
+            service().restore_job_context(id).await,
             Err(SeoError::Configuration(_))
         ));
         let provider = fixture(Some(Ok(projection(Uuid::from_u128(2)))));
         assert!(matches!(
             service()
-                .with_tenant_read_port(provider)
-                .load_tenant_context(id)
+                .with_job_context_port(provider)
+                .restore_job_context(id)
                 .await,
             Err(SeoError::Configuration(_))
         ));
@@ -5587,8 +5556,8 @@ mod tenant_read_contract_tests {
         ))));
         assert!(matches!(
             service()
-                .with_tenant_read_port(missing)
-                .load_tenant_context(id)
+                .with_job_context_port(missing)
+                .restore_job_context(id)
                 .await,
             Err(SeoError::NotFound)
         ));
@@ -5597,8 +5566,8 @@ mod tenant_read_contract_tests {
             "private DB details",
         ))));
         let error = service()
-            .with_tenant_read_port(unavailable)
-            .load_tenant_context(id)
+            .with_job_context_port(unavailable)
+            .restore_job_context(id)
             .await
             .unwrap_err();
         assert!(error.is_retryable());
@@ -5609,8 +5578,8 @@ mod tenant_read_contract_tests {
     async fn selected_tenant_read_cannot_outwait_worker_budget() {
         let id = Uuid::from_u128(1);
         let error = service()
-            .with_tenant_read_port(fixture(None))
-            .load_tenant_context(id)
+            .with_job_context_port(fixture(None))
+            .restore_job_context(id)
             .await
             .unwrap_err();
         assert!(error.is_retryable());

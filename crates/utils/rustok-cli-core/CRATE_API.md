@@ -33,6 +33,12 @@ Key responsibilities:
 ## 3. Asynchronous Provider Seam & Default Trait Behavior
 
 `CommandProvider`:
+
+- `CommandDescriptor::with_workspace` opts a maintenance command into host
+  resolution. `execute_in_workspace` receives a `CommandWorkspace` separately
+  from untrusted arguments. It contains the ID, slug and default locale.
+  This metadata grants no permissions. Providers that do not implement the
+  scoped operation fail closed. Other commands keep the ordinary dispatch.
 - `fn commands(&self) -> Vec<CommandDescriptor>`: Exposes command descriptors contributed by this provider.
 - `async fn execute(&self, request: CommandRequest) -> CliCoreResult<CommandOutcome>`:
   Executes the designated command. The default trait implementation enforces fail-closed behavior, returning `CliCoreError::UnknownCommand` if not overridden.

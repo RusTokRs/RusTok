@@ -29,13 +29,10 @@ const createApiModule = (mockGraphqlRequest) => {
   const exports = {};
   compileFunction(
     `${cleanApiSource}\nObject.assign(exports, {
-      DEFAULT_CACHE_SETTINGS,
+      CACHE_DEPLOYMENT_STATUS_QUERY,
       CACHE_HEALTH_QUERY,
-      PLATFORM_SETTINGS_QUERY,
-      UPDATE_PLATFORM_SETTINGS_MUTATION,
-      getCacheHealth,
-      getCacheSettings,
-      updateCacheSettings
+      getCacheDeploymentStatus,
+      getCacheHealth
     });`,
     ['graphqlRequest', 'exports']
   )(mockGraphqlRequest, exports);
@@ -66,44 +63,21 @@ test('cacheNavItems specifies admin access and correct dashboard route', () => {
   assert.equal(root.items[0].url, '/dashboard/cache');
 });
 
-test('DEFAULT_CACHE_SETTINGS defines expected fallbacks', () => {
+test('Cache deployment and diagnostics use distinct read-only queries', () => {
   const api = createApiModule(async () => ({}));
-  assert.equal(api.DEFAULT_CACHE_SETTINGS.mode, 'in-memory');
-  assert.equal(api.DEFAULT_CACHE_SETTINGS.redis_url, '');
-  assert.equal(api.DEFAULT_CACHE_SETTINGS.redis_host, '127.0.0.1');
-  assert.equal(api.DEFAULT_CACHE_SETTINGS.redis_port, 6379);
-  assert.equal(api.DEFAULT_CACHE_SETTINGS.redis_password, '');
-  assert.equal(api.DEFAULT_CACHE_SETTINGS.redis_db, 0);
-});
-
-test('GraphQL queries and mutations expose required schema fields', () => {
-  const api = createApiModule(async () => ({}));
-
-  // Health query fields
   assert.match(api.CACHE_HEALTH_QUERY, /cacheHealth/);
   assert.match(api.CACHE_HEALTH_QUERY, /redisConfigured/);
   assert.match(api.CACHE_HEALTH_QUERY, /redisHealthy/);
   assert.match(api.CACHE_HEALTH_QUERY, /redisError/);
   assert.match(api.CACHE_HEALTH_QUERY, /backend/);
-
-  // Platform settings query fields
-  assert.match(
-    api.PLATFORM_SETTINGS_QUERY,
-    /platformSettings\(category: \$category\)/
+  assert.match(api.CACHE_DEPLOYMENT_STATUS_QUERY, /cacheDeploymentStatus/);
+  assert.match(api.CACHE_DEPLOYMENT_STATUS_QUERY, /backend/);
+  assert.match(api.CACHE_DEPLOYMENT_STATUS_QUERY, /source/);
+  assert.match(api.CACHE_DEPLOYMENT_STATUS_QUERY, /restartRequired/);
+  assert.doesNotMatch(
+    cleanApiSource,
+    /platformSettings|updatePlatformSettings/
   );
-  assert.match(api.PLATFORM_SETTINGS_QUERY, /category/);
-  assert.match(api.PLATFORM_SETTINGS_QUERY, /settings/);
-  assert.match(api.PLATFORM_SETTINGS_QUERY, /schemaVersion/);
-
-  // Mutation fields
-  assert.match(
-    api.UPDATE_PLATFORM_SETTINGS_MUTATION,
-    /updatePlatformSettings\(input: \$input\)/
-  );
-  assert.match(api.UPDATE_PLATFORM_SETTINGS_MUTATION, /success/);
-  assert.match(api.UPDATE_PLATFORM_SETTINGS_MUTATION, /category/);
-  assert.match(api.UPDATE_PLATFORM_SETTINGS_MUTATION, /settings/);
-  assert.match(api.UPDATE_PLATFORM_SETTINGS_MUTATION, /schemaVersion/);
 });
 
 test('getCacheHealth propagates session scope and tenantSlug and returns health payload', async () => {
@@ -133,149 +107,44 @@ test('getCacheHealth propagates session scope and tenantSlug and returns health 
   assert.deepEqual(res, mockHealth);
 });
 
-test('getCacheSettings parses valid JSON and merges with defaults', async () => {
+test('getCacheDeploymentStatus forwards scope and returns the actual backend', async () => {
+  const status = {
+    backend: 'redis',
+    source: 'environment',
+    restartRequired: true
+  };
   const api = createApiModule(async (query, vars, bearer, tenant, options) => {
-    assert.match(query, /platformSettings/);
-    assert.deepEqual(vars, { category: 'cache' });
+    assert.match(query, /cacheDeploymentStatus/);
+    assert.deepEqual(vars, {});
     assert.equal(bearer, undefined);
+    assert.equal(tenant, 'tenant-alpha');
+    assert.equal(options.tenantId, '11111111-1111-4111-8111-111111111111');
     assert.equal(
       options.expectedSessionId,
-      '11111111-1111-4111-8111-111111111111'
+      '22222222-2222-4222-8222-222222222222'
     );
-    assert.equal(tenant, 'my-tenant');
-    return {
-      platformSettings: {
-        category: 'cache',
-        settings: JSON.stringify({
-          mode: 'redis',
-          redis_host: '10.0.0.5',
-          redis_port: 6380
-        }),
-        schemaVersion: 7
-      }
-    };
+    return { cacheDeploymentStatus: status };
   });
-
-  const res = await api.getCacheSettings({
-    expectedSessionId: '11111111-1111-4111-8111-111111111111',
-    tenantSlug: 'my-tenant'
-  });
-
-  assert.equal(res.schemaVersion, 7);
-  assert.equal(res.settings.mode, 'redis');
-  assert.equal(res.settings.redis_host, '10.0.0.5');
-  assert.equal(res.settings.redis_port, 6380);
-  assert.equal(res.settings.redis_db, 0); // Preserved from defaults
-  assert.equal(res.settings.redis_password, ''); // Preserved from defaults
-});
-
-test('getCacheSettings falls back to DEFAULT_CACHE_SETTINGS on invalid JSON', async () => {
-  const api = createApiModule(async () => ({
-    platformSettings: {
-      category: 'cache',
-      settings: 'invalid-json-content{',
-      schemaVersion: 4
-    }
-  }));
-
-  const res = await api.getCacheSettings();
-  assert.deepEqual(res, {
-    settings: api.DEFAULT_CACHE_SETTINGS,
-    schemaVersion: 4
-  });
-});
-
-test('updateCacheSettings serializes payload and returns merged settings', async () => {
-  let calledQuery = null;
-  let calledVars = null;
-  let calledSession = null;
-  let calledTenant = null;
-
-  const mockGraphqlRequest = async (query, vars, bearer, tenant, options) => {
-    calledQuery = query;
-    calledVars = vars;
-    assert.equal(bearer, undefined);
-    calledSession = options.expectedSessionId;
-    calledTenant = tenant;
-    return {
-      updatePlatformSettings: {
-        success: true,
-        category: 'cache',
-        settings: JSON.stringify({
-          mode: 'hybrid',
-          redis_host: 'redis.internal',
-          redis_port: 6379,
-          redis_db: 2
-        }),
-        schemaVersion: 9
-      }
-    };
-  };
-
-  const api = createApiModule(mockGraphqlRequest);
-  const updated = await api.updateCacheSettings(
-    { mode: 'hybrid', redis_host: 'redis.internal', redis_db: 2 },
-    8,
-    {
-      expectedSessionId: '11111111-1111-4111-8111-111111111111',
-      tenantSlug: 'tenant-beta'
-    }
-  );
-
-  assert.equal(updated.schemaVersion, 9);
-  assert.equal(updated.settings.mode, 'hybrid');
-  assert.equal(updated.settings.redis_host, 'redis.internal');
-  assert.equal(updated.settings.redis_db, 2);
-  assert.equal(updated.settings.redis_port, 6379);
-
-  assert.match(calledQuery, /updatePlatformSettings/);
-  assert.equal(calledVars.input.category, 'cache');
-  assert.equal(calledVars.input.expectedSchemaVersion, 8);
-  assert.deepEqual(JSON.parse(calledVars.input.settings), {
-    mode: 'hybrid',
-    redis_host: 'redis.internal',
-    redis_db: 2
-  });
-  assert.equal(calledSession, '11111111-1111-4111-8111-111111111111');
-  assert.equal(calledTenant, 'tenant-beta');
-});
-
-test('updateCacheSettings returns defaults if backend returns unparseable response', async () => {
-  const api = createApiModule(async () => ({
-    updatePlatformSettings: {
-      success: true,
-      category: 'cache',
-      settings: 'broken-json',
-      schemaVersion: 6
-    }
-  }));
-
-  const res = await api.updateCacheSettings({ mode: 'redis' }, 5);
-  assert.deepEqual(res, {
-    settings: api.DEFAULT_CACHE_SETTINGS,
-    schemaVersion: 6
-  });
-});
-
-test('updateCacheSettings propagates a stale-revision conflict without replacing the snapshot', async () => {
-  const conflict = new Error(
-    'CONFLICT: Settings were changed concurrently; re-read the category and retry'
-  );
-  const api = createApiModule(async (_query, variables) => {
-    assert.equal(variables.input.expectedSchemaVersion, 7);
-    throw conflict;
-  });
-
-  await assert.rejects(
-    api.updateCacheSettings({ mode: 'redis' }, 7),
-    (error) => error === conflict
+  assert.deepEqual(
+    await api.getCacheDeploymentStatus({
+      tenantSlug: 'tenant-alpha',
+      tenantId: '11111111-1111-4111-8111-111111111111',
+      expectedSessionId: '22222222-2222-4222-8222-222222222222'
+    }),
+    status
   );
 });
 
-test('cache settings reads reject a missing revision instead of inventing a CAS baseline', async () => {
-  const api = createApiModule(async () => ({
-    platformSettings: { category: 'cache', settings: '{}' }
-  }));
-
-  await assert.rejects(api.getCacheSettings(), TypeError);
+test('getCacheDeploymentStatus rejects undecodable server data', async () => {
+  for (const status of [
+    null,
+    { backend: 'unknown', source: 'default', restartRequired: true },
+    { backend: 'memory', source: 'other', restartRequired: true },
+    { backend: 'memory', source: 'default' }
+  ]) {
+    const api = createApiModule(async () => ({
+      cacheDeploymentStatus: status
+    }));
+    await assert.rejects(api.getCacheDeploymentStatus(), TypeError);
+  }
 });

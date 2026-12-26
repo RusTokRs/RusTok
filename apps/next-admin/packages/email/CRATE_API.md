@@ -9,10 +9,10 @@ Read-only view of active deployment Email configuration.
 - `emailNavItems`: registered admin navigation.
 - `EmailSettingsPage` / `EmailSettingsAdminPage`: tenant/session-scoped page.
 - `EmailSettingsForm`: read-only settings display.
-- `PLATFORM_SETTINGS_QUERY`, `getEmailSettings(opts)`: read the redacted active
+- `EMAIL_ADMIN_SETTINGS_QUERY`, `getEmailSettings(opts)`: read the active
   deployment projection through the canonical GraphQL transport.
 - `EmailSettings`, `EmailSettingsSnapshot`, `GqlOpts`: typed read contract.
 
-Malformed documents and missing revisions fail rather than inventing defaults.
+Malformed snapshots and revisions other than zero fail validation.
 The SMTP password never enters the display model. Deployment edits activate
 after restart; tenant settings writes are rejected by the backend.

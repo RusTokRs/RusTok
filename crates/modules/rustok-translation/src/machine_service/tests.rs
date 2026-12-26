@@ -6,9 +6,9 @@ use std::{
 };
 
 use async_trait::async_trait;
+use rustok_api::{LocalePolicy, LocalePolicyEntry};
 use rustok_api::{Permission, PortActor, PortError, TenantLocale};
 use rustok_outbox::{OutboxTransport, TransactionalEventBus};
-use rustok_tenant_ports::{TenantLocalePolicyEntry, TenantLocalePolicyProjection};
 use rustok_translation_targets::{
     ListTranslationResourcesRequest, OpaqueRevision, OwnerSlug, ReadTranslationResourceRequest,
     ResourceId, ResourceKind, TranslationApplicationReceipt, TranslationDataClassification,
@@ -68,7 +68,7 @@ struct RecoveryTargetProvider;
 
 struct SqliteTestFileGuard(PathBuf);
 
-struct RecoveryTenantLocalePolicies;
+struct RecoveryLocalePolicies;
 
 impl Drop for SqliteTestFileGuard {
     fn drop(&mut self) {
@@ -87,18 +87,15 @@ impl Drop for SqliteTestFileGuard {
 }
 
 #[async_trait]
-impl TenantLocalePolicyPort for RecoveryTenantLocalePolicies {
-    async fn read_locale_policy(
-        &self,
-        context: PortContext,
-    ) -> Result<TenantLocalePolicyProjection, PortError> {
-        Ok(TenantLocalePolicyProjection {
-            tenant_id: Uuid::parse_str(&context.tenant_id).unwrap(),
+impl LocalePolicyPort for RecoveryLocalePolicies {
+    async fn read_locale_policy(&self, context: PortContext) -> Result<LocalePolicy, PortError> {
+        Uuid::parse_str(&context.tenant_id).unwrap();
+        Ok(LocalePolicy {
             revision: 1,
             default_locale: TenantLocale::new("en").unwrap(),
             locales: ["en", "de"]
                 .into_iter()
-                .map(|locale| TenantLocalePolicyEntry {
+                .map(|locale| LocalePolicyEntry {
                     locale: TenantLocale::new(locale).unwrap(),
                     name: locale.to_string(),
                     native_name: locale.to_string(),
@@ -1154,7 +1151,7 @@ fn recovery_service(
     TranslationMachineService::new(
         database.clone(),
         recovery_registry(),
-        Arc::new(RecoveryTenantLocalePolicies),
+        Arc::new(RecoveryLocalePolicies),
         TransactionalEventBus::new(Arc::new(OutboxTransport::new(database))),
         machine_port,
     )
@@ -1826,7 +1823,7 @@ async fn stuck_save_recovery_is_audited_and_never_starts_a_new_execution() {
     let service = TranslationMachineService::new(
         database.clone(),
         Arc::new(TranslationTargetRegistry::default()),
-        Arc::new(RecoveryTenantLocalePolicies),
+        Arc::new(RecoveryLocalePolicies),
         TransactionalEventBus::new(Arc::new(OutboxTransport::new(database.clone()))),
         machine_port.clone(),
     );

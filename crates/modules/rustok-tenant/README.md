@@ -2,20 +2,30 @@
 
 ## Purpose
 
+Tenant is a [required core module](../../../DECISIONS/2026-12-26-core-tenant-isolation.md).
+Single-tenant and multi-tenant deployments share it. The platform selects
+the project before dispatch so application authors can use one contract.
+
 `rustok-tenant` owns the identity and lifecycle of an isolated customer
 workspace in one RusToK installation. A workspace can contain multiple users
 and delivery channels. It is not a storefront.
 
 `apps/server` selects the tenant before applying tenant-bound authentication
-and dispatch. Auth and RBAC own credentials and permissions; each data owner
-must enforce the admitted tenant on its own reads and writes, including workers.
+and dispatch. Auth and RBAC own credentials and permissions. Existing data
+owners must retain their isolation checks, including in workers, until the
+platform enforces equivalent isolation.
 [`rustok-channel`](../rustok-channel/README.md) selects the website, mobile app,
 sales channel, or other delivery surface **within** the selected tenant. A
 Tenant routing domain is not a list of the tenant's storefront domains.
 
 ## Responsibilities
 
-- Provide `TenantModule` metadata for the runtime registry.
+- Register `TenantModule` and the application-facing `WebhookRouteFactory`
+  and `JobContextFactory`. Webhooks require an active, exact route. Jobs
+  restore their original identity, including inactive projects, without
+  granting permission to resume execution.
+- Adapt a selected storefront binding into `rustok_api::StorefrontLanguages`.
+  A missing binding stays unavailable even when general language reads work.
 - Manage tenant creation, reads, metadata updates and active state, including routing-domain lookup. There is no hard-delete command.
 - Own concurrent-idempotent installer/bootstrap tenant provisioning through
   `TenantService::ensure_tenant`.
@@ -39,7 +49,9 @@ Tenant routing domain is not a list of the tenant's storefront domains.
 - Tenant resolver invariants for `header`/`host`/`subdomain` resolution and disabled/not-found
   semantics are covered in `apps/server/tests/tenant_resolver_invariants_test.rs`.
 - Exposes `TenantReadPort` (`tenant.read_projection`) for transport-neutral read projections by tenant id, slug, or domain with shared `rustok_api::PortContext`/`PortError` deadline semantics.
-- Exposes a read-only `TenantLocalePolicyPort` to modules. Tenant language
+- Publishes `TenantLocalePolicyPort` to the platform. The host binds
+  `application_locale_policy_port` for Pages, Channel and Translation. It
+  checks project identity before exposing language settings. Tenant language
   configuration is a Tenant admin command guarded by `tenants:manage`.
   Its revision and idempotency receipts prevent conflicting updates.
 - `apps/server` locale middleware consumes `TenantLocalePolicyPort`; it does not
@@ -54,7 +66,8 @@ Tenant routing domain is not a list of the tenant's storefront domains.
   concurrent unique-slug losers replay the committed tenant.
 - Tenant provisioning/deprovisioning flows in the host use `TenantReadPort` for read-fact inspection/verification and are expected to invalidate tenant cache keys
   (`uuid` / `slug` / `host`) to avoid stale resolver state beyond TTL windows.
-- Exposes a module-owned Leptos admin overview through `rustok-tenant-admin`.
+- Exposes the module-owned Leptos tenant overview and the Root workspace in
+  both Leptos and Next Admin.
 - Declares permissions via `rustok-core::Permission`.
 - `apps/server` enforces those permissions through `RbacService` and GraphQL/REST RBAC guards.
 - Runtime module enable/disable is owned by `ModuleLifecycleService` / `ModuleControlPlane`,

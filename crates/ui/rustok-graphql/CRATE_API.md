@@ -19,6 +19,8 @@
 - `DEFAULT_TIMEOUT`: Default request timeout duration (30 seconds).
 
 ### Client Functions & Endpoint Resolvers
+- `build_tenant_slug()` reads the browser build hint `RUSTOK_TENANT_SLUG` only for transports that already fall back to it after session selection.
+- `configured_tenant_slug() -> Option<String>` returns the optional public routing hint using the first nonempty trimmed runtime value from `RUSTOK_TENANT_SLUG`, `NEXT_PUBLIC_TENANT_SLUG` and `NEXT_PUBLIC_DEFAULT_TENANT_SLUG`. Explicit request selections take precedence. The server verifies scope.
 - `default_client() -> Result<&'static ClientWithMiddleware, GraphqlHttpError>`: Returns the shared singleton HTTP client with connection pooling.
 - `graphql_endpoint_from_base(base: &str) -> String`: Resolves and normalizes the GraphQL endpoint given a base URL.
 - `default_graphql_url() -> String` (aliased as `graphql_url()`): Resolves the explicit GraphQL URL, then the API base, then the browser origin or native localhost default. Build-time settings take precedence over native runtime settings for the same key.

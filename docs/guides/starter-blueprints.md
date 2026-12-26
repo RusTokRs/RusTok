@@ -134,7 +134,7 @@ The `StarterEngine` executes domain drivers in strict topological order to guara
 
 ### 4.2 Pages Driver & Storefront Routing
 - Imports landing pages and informational pages with canonical Fly documents (component tree and authored CSS rules).
-- **Domain Invariant:** In RusToK, pages created via `PageService::create_page` start in `ContentStatus::Draft`. For demo landing pages to render on the storefront (e.g. `/` route), the driver immediately transitions the page through `service.publish_reviewed` using the canonical `PageBuilderReviewedPublishRuntime` contract (`starter-blueprint-landing` scenario).
+- **Domain Invariant:** In RusToK, pages created via `PageService::create_page` start in `PageStatus::Draft`. For demo landing pages to render on the storefront (e.g. `/` route), the driver immediately transitions the page through `service.publish_reviewed` using the canonical `PageBuilderReviewedPublishRuntime` contract (`starter-blueprint-landing` scenario).
 - For freshly created pages declaring `assign_as_homepage: true`, exact RU/EN reviewed publications may be assigned to empty active default Channel Site slots through Channel's CAS command. Re-import preserves existing or deliberately cleared slots; a slug by itself does not make a homepage.
 - Localized demo landing documents use explicit-language section destinations (`/ru/modules/blog`, `/en/modules/blog`, and the corresponding Forum paths), so a visitor keeps the document language even when the browser or tenant defaults differ. The host resolves the configured section route. Navigation menu entries remain language-neutral, and the built-in composition projection removes both link forms for unavailable owners.
 

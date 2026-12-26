@@ -479,9 +479,11 @@ pub(crate) struct HomepageAssignment {
     pub inherited_page_id: Option<uuid::Uuid>,
 }
 
-#[derive(Clone, Debug, serde::Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct HomepageAssignmentInput {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub idempotency_key: Option<uuid::Uuid>,
     pub channel_id: uuid::Uuid,
     pub target_id: Option<uuid::Uuid>,
     pub expected_revision: i32,
@@ -517,9 +519,11 @@ pub(crate) struct HomepageWebRoute {
     pub effective_forum_segment: String,
 }
 
-#[derive(Clone, Debug, serde::Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct HomepageWebRoutingInput {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub idempotency_key: Option<uuid::Uuid>,
     pub channel_id: uuid::Uuid,
     pub target_id: Option<uuid::Uuid>,
     pub expected_revision: i32,

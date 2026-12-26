@@ -8,10 +8,10 @@ mod tests;
 
 use std::{collections::BTreeSet, sync::Arc};
 
+use rustok_api::LocalePolicyPort;
 use rustok_api::{PortContext, manifest_hash::hash_manifest};
 use rustok_core::events::TransactionalEventBus;
 use rustok_core::generate_id;
-use rustok_tenant_ports::TenantLocalePolicyPort;
 use rustok_translation_targets::{
     FieldKey, TranslationResourceSnapshot, TranslationTargetRegistry,
 };
@@ -104,7 +104,7 @@ impl TranslationMachineService {
     pub fn new(
         database: DatabaseConnection,
         providers: Arc<TranslationTargetRegistry>,
-        tenant_locale_policies: Arc<dyn TenantLocalePolicyPort>,
+        locale_policies: Arc<dyn LocalePolicyPort>,
         event_bus: TransactionalEventBus,
         machine_port: Arc<dyn MachineTranslationPort>,
     ) -> Self {
@@ -112,7 +112,7 @@ impl TranslationMachineService {
             workflow: TranslationWorkflowService::new(
                 database.clone(),
                 providers,
-                tenant_locale_policies,
+                locale_policies,
                 event_bus,
             ),
             memory: TranslationMemoryService::new(database.clone()),

@@ -10,6 +10,7 @@ import { redirect } from 'next/navigation';
 import { auth } from '@/auth';
 import { UsersAccessProvider } from '@rustok/auth-admin';
 import { McpAdminAccessProvider } from '@rustok/mcp-admin/access';
+import { RootTenantAccessProvider } from '@rustok/tenant-admin/access';
 
 export const metadata: Metadata = {
   title: 'RusTok Admin',
@@ -34,18 +35,22 @@ export default async function DashboardLayout({
       <RbacReadAccessProvider>
         <UsersAccessProvider>
           <McpAdminAccessProvider>
-            <KBar>
-              <SidebarProvider defaultOpen={defaultOpen}>
-                <InfobarProvider defaultOpen={false}>
-                  <AppSidebar />
-                  <SidebarInset>
-                    <Header />
-                    {children}
-                  </SidebarInset>
-                  <InfoSidebar side='right' />
-                </InfobarProvider>
-              </SidebarProvider>
-            </KBar>
+            <RootTenantAccessProvider
+              eligible={session?.user.role === 'super_admin'}
+            >
+              <KBar>
+                <SidebarProvider defaultOpen={defaultOpen}>
+                  <InfobarProvider defaultOpen={false}>
+                    <AppSidebar />
+                    <SidebarInset>
+                      <Header />
+                      {children}
+                    </SidebarInset>
+                    <InfoSidebar side='right' />
+                  </InfobarProvider>
+                </SidebarProvider>
+              </KBar>
+            </RootTenantAccessProvider>
           </McpAdminAccessProvider>
         </UsersAccessProvider>
       </RbacReadAccessProvider>

@@ -26,7 +26,6 @@ pub mod build_control;
 pub mod build_event_hub;
 pub mod cache_redis_status_monitor;
 pub mod cache_runtime;
-pub mod cache_settings_admin;
 pub mod channel_cache_invalidation;
 #[cfg(test)]
 mod channel_cache_invalidation_resolved_value_tests;
@@ -41,7 +40,7 @@ pub(crate) mod dev_jwt_activation;
 mod digiseller_supplier;
 pub mod effective_module_policy;
 pub mod email;
-mod email_admin_settings;
+pub(crate) mod email_admin_settings;
 pub mod event_bus;
 pub mod event_delivery_control_adapter;
 pub mod event_delivery_settings_service;
@@ -245,6 +244,47 @@ pub mod module_event_dispatcher {
             extensions.get_or_insert_with(|| {
                 rustok_channel::ports::in_process_admin_options_read_port(db.clone())
             });
+            type HomepageAdmin = Arc<dyn rustok_channel_ports::ChannelHomepageAdminReadPort>;
+            let homepage_admin = runtime_ctx
+                .shared_get::<Option<HomepageAdmin>>()
+                .or_else(|| runtime_ctx.shared_get::<HomepageAdmin>().map(Some))
+                .or_else(|| extensions.get::<Option<HomepageAdmin>>().cloned())
+                .or_else(|| extensions.get::<HomepageAdmin>().cloned().map(Some))
+                .unwrap_or_else(|| {
+                    Some(rustok_channel::ports::in_process_homepage_admin_read_port(
+                        db.clone(),
+                    ))
+                });
+            extensions.insert(homepage_admin.clone());
+            if let Some(port) = homepage_admin {
+                extensions.insert(port);
+            }
+
+            type HomepageWrite = Arc<dyn rustok_channel_ports::ChannelHomepageAdminWritePort>;
+            let homepage_write = runtime_ctx
+                .shared_get::<Option<HomepageWrite>>()
+                .or_else(|| runtime_ctx.shared_get::<HomepageWrite>().map(Some))
+                .or_else(|| extensions.get::<Option<HomepageWrite>>().cloned())
+                .or_else(|| extensions.get::<HomepageWrite>().cloned().map(Some))
+                .unwrap_or_else(|| {
+                    Some(
+                        rustok_channel::homepage_commands::in_process_homepage_admin_write_port(
+                            db.clone(),
+                            runtime_ctx
+                                .shared_get::<rustok_channel::SalesChannelIndexEventWriter>()
+                                .or_else(|| {
+                                    extensions
+                                        .get::<rustok_channel::SalesChannelIndexEventWriter>()
+                                        .cloned()
+                                }),
+                        ),
+                    )
+                });
+            extensions.insert(homepage_write.clone());
+            if let Some(port) = homepage_write {
+                extensions.insert(port);
+            }
+
             type Active = Arc<dyn rustok_channel_ports::ActiveChannelSelectionPort>;
             #[cfg(feature = "mod-pricing")]
             let pricing_active = extensions
@@ -990,6 +1030,84 @@ pub mod module_event_dispatcher {
                 assert_eq!(consumer.is_some(), selected);
                 if let (Some(owner), Some(consumer)) = (owner, consumer) {
                     assert!(Arc::ptr_eq(&owner, &consumer));
+                }
+            }
+        }
+    }
+
+    #[cfg(test)]
+    mod homepage_admin_provider_tests {
+        use super::*;
+        use rustok_channel_ports::ChannelHomepageAdminReadPort;
+
+        #[tokio::test]
+        async fn homepage_admin_provider_preserves_selected_and_withheld_bindings() {
+            type Selected = Arc<dyn ChannelHomepageAdminReadPort>;
+            type SelectedWrite = Arc<dyn rustok_channel_ports::ChannelHomepageAdminWritePort>;
+            let settings = RustokSettings::default();
+            let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+            for (registered, explicit, withheld) in [
+                (false, false, false),
+                (true, false, false),
+                (true, true, false),
+                (true, true, true),
+            ] {
+                let registry = if registered {
+                    ModuleRegistry::new().register(rustok_channel::ChannelModule)
+                } else {
+                    ModuleRegistry::new()
+                };
+                let runtime = ServerRuntimeContext::new(db.clone(), settings.clone());
+                let supplied =
+                    rustok_channel::ports::in_process_homepage_admin_read_port(db.clone());
+                let supplied_write =
+                    rustok_channel::homepage_commands::in_process_homepage_admin_write_port(
+                        db.clone(),
+                        None,
+                    );
+                if explicit {
+                    runtime.shared_insert(supplied_write.clone());
+                    runtime.shared_insert::<Option<SelectedWrite>>(
+                        (!withheld).then(|| supplied_write.clone()),
+                    );
+                    // Even a retained bare value must not revive an explicitly withdrawn slot.
+                    runtime.shared_insert(supplied.clone());
+                    runtime
+                        .shared_insert::<Option<Selected>>((!withheld).then(|| supplied.clone()));
+                }
+                let extensions = build_shared_runtime_extensions_with_host_providers(
+                    &registry,
+                    &settings,
+                    runtime,
+                    crate::auth::test_auth_config("homepage-admin-selection-test-fixture".into()),
+                )
+                .unwrap();
+                let host = extensions
+                    .apply_to_host_runtime(rustok_api::HostRuntimeContext::new(db.clone()));
+                let actual = host.shared_get::<Option<Selected>>();
+                let actual_write = host.shared_get::<Option<SelectedWrite>>();
+                if registered {
+                    let actual_write = actual_write
+                        .expect("registered Channel publishes separate write selection slot");
+                    assert_eq!(actual_write.is_some(), !withheld);
+                    if explicit && !withheld {
+                        assert!(Arc::ptr_eq(&actual_write.unwrap(), &supplied_write));
+                    }
+                } else {
+                    assert!(actual_write.is_none());
+                    assert!(host.shared_get::<SelectedWrite>().is_none());
+                }
+
+                if registered {
+                    let actual =
+                        actual.expect("registered Channel publishes explicit selection slot");
+                    assert_eq!(actual.is_some(), !withheld);
+                    if explicit && !withheld {
+                        assert!(Arc::ptr_eq(&actual.unwrap(), &supplied));
+                    }
+                } else {
+                    assert!(actual.is_none());
+                    assert!(host.shared_get::<Selected>().is_none());
                 }
             }
         }

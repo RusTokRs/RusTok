@@ -339,7 +339,7 @@ for (const [start, end, operation] of [
 const cacheHealthBlock = between(
   systemSource,
   'async fn cache_health(',
-  'async fn events_status(',
+  'async fn cache_deployment_status(',
   'cache health',
 );
 requireText(

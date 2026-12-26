@@ -185,13 +185,11 @@ native_server_adapter::fetch_blog(native_request, comments_page);
 graphql_adapter::fetch_blog(request, comments_page);
 pub async fn create_comment() {}
 execute_selected_transport(
-${options.legacySummarizerConsumer ? "summarize_content(content, format, template);" : ""}
-${options.missingTenantFallbackBinding ? "" : "fn configured_fallback_tenant_slug(requested: Option<&str>)"}`
+${options.legacySummarizerConsumer ? "summarize_content(content, format, template);" : ""}`
       : `pub mod graphql_adapter;
 pub mod native_server_adapter;
 native_server_adapter::fetch_blog(native_request);
-graphql_adapter::fetch_blog(request);
-${options.missingTenantFallbackBinding ? "" : "fn configured_fallback_tenant_slug(requested: Option<&str>)"}`,
+graphql_adapter::fetch_blog(request);`,
   );
   writeFixtureFile(
     root,
@@ -203,7 +201,7 @@ runtime_ctx.db_clone()
 ${options.missingTenantBinding ? "" : `let auth_context = leptos_axum::extract::<rustok_api::AuthContext>()
 ensure_storefront_tenant_binding(auth_context.as_ref(), tenant_id)?
 fn ensure_storefront_tenant_binding(`}
-${options.missingTenantFallbackBinding ? "" : `super::configured_fallback_tenant_slug(tenant_slug.as_deref())?`}
+${options.ownerTenantLookup ? "get_tenant_by_slug(" : ""}
 BlogChannelAvailability::from_runtime
 .for_request(tenant_id, request_context)
 normalize_channel_slug
@@ -382,8 +380,8 @@ test("blog storefront boundary verifier rejects missing authenticated tenant bin
   assert.match(result.stderr, /authenticated tenant identity|tenant binding/);
 });
 
-test("blog storefront boundary verifier rejects missing public tenant fallback binding", () => {
-  const result = runFixture({ missingTenantFallbackBinding: true });
+test("blog storefront boundary verifier rejects module-owned tenant lookup", () => {
+  const result = runFixture({ ownerTenantLookup: true });
   assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /configured host tenant|tenant fallback/);
+  assert.match(result.stderr, /host tenant context/);
 });

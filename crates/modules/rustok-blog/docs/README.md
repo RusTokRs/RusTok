@@ -82,6 +82,14 @@ independent page range and refuses offsets outside the signed database range.
 
 ## Settings status
 
+Blog's manifest and domain code serve both tenant profiles. The platform
+resolves the tenant, checks the module grant, and persists native settings
+through the [Modules lifecycle contract](../../../../DECISIONS/2026-09-22-platform-module-settings-architecture.md).
+Blog keeps using the trusted scope for its domain data and interprets its
+settings through the existing reader. The
+[Settings rollout](../../../../docs/architecture/settings.md#delivery-order-and-acceptance-gates)
+uses Blog to verify the platform integration.
+
 Blog owns the `use_reactions` static setting as durable tenant intent for its post
 reaction surface. The reaction provider reads this setting through the tenant-module
 runtime API and fails closed when the setting is disabled or invalid.

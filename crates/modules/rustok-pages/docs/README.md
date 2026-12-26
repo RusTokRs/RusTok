@@ -91,10 +91,28 @@ drain old inventory readers before persisting versioned checkpoints.
 - An unpublished page exists only for principals that hold a page authoring
   permission; any other principal is a visitor of the request channel, on
   GraphQL and on REST.
+- Operator homepage assignments and Web routing commands use the independent
+  selected Channel write port. Pages owns current actor/policy and fresh
+  publication/locale admission; observation of an exact completed receipt
+  precedes live publication checks. Channel owns CAS, atomic receipt and
+  profile/side-effect commit. Updated admin clients retain caller UUIDs until
+  matching success; legacy inputs without a key are one-shot compatibility.
 - Public GraphQL, REST and native storefront admission use the host-selected
   `ActiveChannelSelectionPort` from `rustok-channel-ports`. A scoped request
   never falls back to Channel storage when its provider is absent. Authoring
   permissions and Channel-owned homepage assignment management are unchanged.
+- An unscoped tenant explicitly confirmed to have no Channel rows may resolve
+  its legacy home or section assignment through the selected Modules
+  `SharedStaticModuleSettingsReader`; explicit withdrawal or read failure is
+  not an absent settings record. The admitted Web workspace reads global
+  Channel URL defaults via the same selected contract. Neither path reads
+  Tenant runtime storage.
+- Homepage workspace language admission reads the host-selected general
+  `rustok_api::LocalePolicyPort` with a bounded deadline. The host validates
+  project identity. Pages validates revision, unique languages and default.
+  Public section routes keep the request locale admission. The admitted
+  homepage page-options query also resolves the exact active Channel via its
+  public port before querying Pages publication rows.
 - Pages checks current publication and channel visibility and resolves a
   locale binding before using the versioned artifact cache. GraphQL, REST and
   the native storefront share the immutable artifact entry. The native list
@@ -239,7 +257,7 @@ The Next Admin page and starter catalog use the same-origin GraphQL gateway.
 The current Auth owner permission snapshot controls visibility of starter
 management. The Pages owner checks authorization again on each write.
 
-- `rustok-content` supplies content status and locale helpers.
+- Pages owns its public `PageStatus` lifecycle value. Shared locale selection comes directly from `rustok-api`, with no Content runtime import.
 - `rustok-page-builder` supplies FBA capability and rollout contracts.
 - `fly` supplies current document validation and deterministic rendering.
 - `rustok-channel` supplies module-level channel gating; Pages owns page-level

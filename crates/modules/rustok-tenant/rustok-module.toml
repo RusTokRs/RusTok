@@ -6,13 +6,14 @@ description = "Multi-tenancy helpers and tenant metadata."
 ownership = "first_party"
 trust_level = "core"
 ui_classification = "admin_only"
-recommended_admin_surfaces = ["leptos-admin"]
+recommended_admin_surfaces = ["leptos-admin", "next-admin"]
 
 [crate]
 entry_type = "TenantModule"
 
 [provides.admin_ui]
 leptos_crate = "rustok-tenant-admin"
+next_package = "@rustok/tenant-admin"
 route_segment = "tenant"
 nav_label = "Tenant"
 

@@ -399,11 +399,10 @@ fabricated; no live baseline/cutover before preflight/recovery. Tests/build/SQL/
 were not executed. Source/worker presence or initial enqueue is not Index or Product step-8 readiness.
 
 
-Storefront context uses the host-selected portable
-[Tenant admission and locale-policy binding](../rustok-tenant/ports/README.md)
+Storefront context uses the [host language policy](../../libs/rustok-api/src/locale.rs)
 alongside selected Region. HTTP, GraphQL, native Cart and staged checkout
-consume that same selected pair; embedded callers supply it explicitly.
-Fresh context resolution fails closed when the pair is unavailable; persisted
+consume the same `StorefrontLanguages` binding. Embedded callers supply it
+explicitly. Fresh context resolution requires a selected provider. Persisted
 payment reuse does not depend on rereading it. Legacy Shop addresses use the
 already-published static module settings owner only after Channel confirms the
 tenant has no channels. Commerce never constructs the Tenant runtime.

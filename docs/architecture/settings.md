@@ -61,9 +61,8 @@ they can differ. `saved = active` is not a safe default assumption.
 Reviewed through `main@5c283707cef13da9a99c665e3cf1b3c2ebddba78`.
 The [settings implementation plan](#settings-implementation-plan) records a later
 review of the generic API, tenant administration, persistence and generation.
-The [proposed ownership change](../../DECISIONS/2026-12-25-tenant-module-settings.md)
-is under review. Until acceptance the static settings aggregate below remains
-the applicable contract.
+The static settings aggregate remains the applicable contract under the
+[settings ADR](../../DECISIONS/2026-09-22-platform-module-settings-architecture.md).
 
 | Surface | Current source/persistence | Current owner boundary | Status |
 | --- | --- | --- | --- |
@@ -489,41 +488,58 @@ the accepted architecture. Carry these requirements through the migration.
    in the dependency work. Verify a real localized field before declaring
    Translation support. Require Fluent coverage for labels and errors.
 4. Move secrets to handles, verify scrubbing and rotate affected credentials.
-   Remove direct reads and obsolete fallbacks as each owner takes over.
+   Remove direct reads and obsolete fallbacks when the replacement goes live.
 
 ## Settings implementation plan
 
 **Planning baseline** · 2026-12-25 · `main@45f14bc330165ab1a04c912fc679245657a30c77`.
 This is the coordination plan for settings, tenant assignment and adoption
-by existing owners. All delivery steps below are open. The source review
+by existing owners. The source review
 covers the checkout, including pending Tenant and Cache work. It establishes
 neither installed data contents nor runtime measurements.
 
 **Goal.** Standardize the code for settings in the
-[`rustok-settings` library](../../crates/libs/rustok-settings/docs/implementation-plan.md). Store each native
-owner's values with that owner. Compose General Settings from authorized
-Admin pages. Keep the existing module registry, Core membership and SuperAdmin
-role. The library has no runtime module identity, separate service or database.
+[`rustok-settings` library](../../crates/libs/rustok-settings/docs/implementation-plan.md).
+Keep native settings and lifecycle atomic in Modules. Compose General Settings
+from authorized Admin pages. Keep the existing module registry, Core membership
+and SuperAdmin role. The library has no runtime module identity, separate
+service or database.
 
-**Decision boundary.** The [proposed ADR](../../DECISIONS/2026-12-25-tenant-module-settings.md)
-covers Root Tenant management, assignment and moving native values out of
-Modules. The [settings](../../DECISIONS/2026-09-22-platform-module-settings-architecture.md)
+**Decision boundary.** The [Root Tenant ADR](../../DECISIONS/2026-12-25-root-tenant-module-grants.md)
+governs tenant administration and optional module grants. The
+[settings](../../DECISIONS/2026-09-22-platform-module-settings-architecture.md)
 and [lifecycle](../../DECISIONS/2026-08-20-static-module-lifecycle-revision.md)
-decisions currently require a single Modules transaction. Inventory, baseline
-tests and extraction that preserves behavior can proceed under those decisions.
-Changing authority, writes or activation requires an accepted contract first.
+ADRs keep durable native settings, lifecycle revisions, receipts and outbox
+facts in a single Modules transaction. The
+[proposal for a platform-wide storage split](../../DECISIONS/2026-12-25-tenant-module-settings.md)
+was rejected.
 
-### Ownership after adoption
+### Ownership and execution scope
 
 | Responsibility | Owner and boundary |
 | --- | --- |
 | Server configuration | Server owns process inputs, routing and startup validation. Keep credentials in the secret boundary. |
 | Tenant settings | Tenant owns identity, site defaults and local preferences. Channel restricts its language selection under the [language policy](../../DECISIONS/2026-12-25-channel-language-policy.md). |
-| Registration and assignment | Tenant shows the registry and edits assignments through Modules contracts. Modules keeps composition, grants, enablement, lifecycle claims and effective policy. |
-| Native values | Each module owns schema, business validation, local storage, revisions, localized values, receipts and activation. Tenant-scoped rows keep their tenant key in both profiles. |
+| Registration and assignment | Tenant uses the current Auth and RBAC context for Root management and calls Modules for assignments. Modules owns composition, grants, enablement, lifecycle claims and effective policy. |
+| Native values | The declaring module owns the schema, business validation and runtime meaning. Modules owns normalized values, schema identity, localized values, revisions, receipts and the lifecycle transaction. |
 | Dynamic extensions | Preserve the existing scoped installation, stable data owner, settings instance and sandbox rules. A package name never identifies an installation. |
 | Shared mechanisms | The library supplies reusable code. Cache supplies storage for derived reads. Owners choose freshness and invalidate changed values. |
 | Admin | Both hosts compose navigation. Pages submit to the owning operation. Personal preferences stay with the user or client. |
+
+[Tenant stays in core](../../DECISIONS/2026-12-26-core-tenant-isolation.md) in both
+deployment modes. The host selects the project, checks availability through
+Modules and binds storage. A module reads its own settings through the same
+operation in either mode. Enabling multi-tenancy preserves the original
+project identity, settings, revisions and command receipts.
+
+Marketplace extensions follow the same separation of responsibilities through
+their own installation contract. The platform admits a release, binds its
+installation and grants scoped capabilities. A remote extension that owns
+shared storage can partition it by the verified installation scope. For
+comparison, [Atlassian Forge storage](https://developer.atlassian.com/platform/forge/storage-reference/)
+scopes platform-hosted data per installation, and
+[HubSpot OAuth](https://developers.hubspot.com/docs/apps/developer-platform/build-apps/authentication/overview)
+binds an app's access to the installing account.
 
 ### Delivery order and acceptance gates
 
@@ -533,8 +549,8 @@ Changing authority, writes or activation requires an accepted contract first.
    against an installed database and the exact release it serves. Record active
    schema evidence, secret handling, unknown rows and the final migration or
    removal decision for each field. Measure both Admin transports and the
-   tenant profiles before cutover. Resolve the proposed ADR before moving an
-   ownership boundary.
+   tenant profiles before cutover. Change an ownership boundary only under an
+   accepted decision for the affected operation.
 2. [x] **Extract shared code.** Follow the [library plan](../../crates/libs/rustok-settings/docs/implementation-plan.md#extraction-verification).
    Exercise the existing Modules path and manifest adapter with the same fixtures.
    Keep database ownership unchanged in this step. Require equal normalization,
@@ -548,23 +564,31 @@ Changing authority, writes or activation requires an accepted contract first.
    governs the embedded server API, persistence, and current policy. Follow the
    [runtime profile instructions](../operations/tenant-runtime-profiles.md#root-tenant-administration)
    to apply the profile across the deployment. The Admin workspace and
-   profile rollout evidence remain in the Tenant owner plan.
-4. [ ] **Prove one complete native owner.** Pilot Blog's manifest settings,
-   including `comments_mode` and `use_reactions`. Move the whole document
-   together. Trace existing storefront, authoring, Search and event readers.
-   Verify that edits in either Admin client change real behavior, including
-   disabled and unavailable provider cases. Exercise the lifecycle tests
-   below before retiring the old Blog paths.
-5. [ ] **Generate the proven pattern.** Extend the [existing scaffold](../../xtask/docs/implementation-plan.md#owner-managed-settings)
-   after the pilot. Generate one configured owner and one without settings
-   in disposable checkouts. Check both aliases, both Admin clients and the
-   selected FBA profiles. Require a working consumer without manual wiring.
-6. [ ] **Migrate by owner.** Start with the Cache and Email screens below.
-   Reconcile every remaining platform category, then the remaining native
-   manifests and direct readers. Prioritize transactional consumers such as
-   Forum for explicit consistency review. Track each cohort and its evidence
-   in the corresponding owner plan. Remove unused generic operations, storage
-   and guard assumptions after the final consumer moves.
+   profile rollout evidence remain in the Tenant owner plan. Both Admin
+   workspaces now use the same Root API for tenant lifecycle and optional
+   native assignments. In single-tenant mode they show the active deployment
+   constraint until the profile is reapplied through deployment.
+4. [ ] **Verify tenant isolation through host composition.** The host
+   integration scenario exercises Tenant and Modules through their published
+   operations and observes the result through Blog. Use the same build and
+   manifest in single-tenant and multi-tenant deployments. Save different
+   `comments_mode` and `use_reactions` values through Modules in both Admin
+   clients and observe Blog's existing behavior. Revoke one tenant's grant
+   and verify that the other tenant keeps serving with its own settings.
+   Restore the grant and verify that the retained intent and settings take
+   effect only after the usual readiness and policy checks. Cover stale saves,
+   exact replay, unavailable providers and existing homepage references.
+5. [ ] **Generate the proven pattern.** Extend the [existing scaffold](../../xtask/docs/implementation-plan.md#module-settings)
+   against the composition and Modules contracts. Generate one configured
+   module and one without settings in disposable checkouts. Check both aliases,
+   both Admin clients and the selected FBA profiles. Require a working consumer
+   without manual wiring.
+6. [ ] **Reconcile platform categories and historical settings.** Start with
+   the Cache and Email screens below. Verify stored values, consumers and
+   compatibility for each remaining category and native manifest. Preserve
+   transactional policy reads such as Forum's. Track changes and evidence in
+   each owner's plan. Retire unused generic operations only after verifying
+   that their supported callers and retained data have been accounted for.
 7. [ ] **Verify release readiness.** Run the [verification matrix](#verification-matrix)
    for each claimed profile. Record the build, tenant setup, commands,
    measured results and outstanding deployment checks. Update ADR links,
@@ -587,6 +611,10 @@ For typed array items the report aggregates declared paths such as
 field count without exposing their contents.
 The platform field list is a review aid. A secret candidate includes a
 non-empty Redis URL and needs secure inspection before deciding on rotation.
+The `review_fields` counts cover named runtime fields absent from the package
+schema. Blog still reads `comments_port_timeout_ms`. Reconcile that count
+before the Blog cutover so an existing timeout override has an explicit
+retention or removal decision. The report omits the stored timeout value.
 
 Use a disposable installation as the reference baseline. A deliberately
 malformed SQLite fixture covered absent, empty, malformed, unknown and nested
@@ -603,6 +631,12 @@ General rows. This evidence covers the reduced registry, the owner writers,
 replay and tenant-local reads. Historical installations need a separate
 inventory against their exact release before migration. Quarantine unmatched
 rows for owner review before backfill.
+
+At checkout `a1bb74a9f5`, the inventory found 70 package declarations, nine
+with settings. In a disposable PostgreSQL 18.7 database, an isolated
+read-only role reported one Channel row and one General row after saves
+through the module and platform GraphQL operations. The installed-release
+inventory still requires access to a deployment snapshot or read-only profile.
 
 The SQLite measurement calls the owner runtime reader and the server
 Settings service directly. The runtime reader used one statement per exact
@@ -632,7 +666,7 @@ contracts. No manifest here opts into the localized value registry.
 | --- | --- |
 | Blog, Forum, Pages, Commerce · `storefront_home_page_id` | Preserve references. Check the [Pages resolver](../../crates/modules/rustok-pages/src/services/page/storefront_home.rs) against current publication, tenant and selected module. Blog and Forum require Pages and their own module. Commerce requires Pages, Commerce and Product. |
 | Forum and Pages · `storefront_category_layout_page_id`, Forum · `storefront_topic_layout_page_id` | Keep category and topic selections independent. Verify missing layout fallback and reactivation. The Pages category selector also requires Commerce and Product. |
-| Blog · `comments_mode`, `use_reactions` | Move together with the homepage setting. Preserve [comment policy](../../crates/modules/rustok-blog/src/domain/comment_policy.rs) and [reaction admission](../../crates/modules/rustok-blog/src/integrations/reaction_subject.rs). Test provider withdrawal and Search visibility. |
+| Blog · `comments_mode`, `use_reactions` | Keep the existing manifest and Modules lifecycle path. Verify [comment policy](../../crates/modules/rustok-blog/src/domain/comment_policy.rs), [reaction admission](../../crates/modules/rustok-blog/src/integrations/reaction_subject.rs), provider withdrawal and Search visibility. |
 | Forum · `min_topic_title_length`, `max_topic_title_length`, `min_post_body_length`, `max_post_body_length` | Retain the paired bounds. Apply [Forum validation](../../crates/modules/rustok-forum/src/dto/settings.rs) and check writes against the current policy. |
 | Forum · `rate_limit_new_topic_seconds`, `rate_limit_new_reply_seconds`, `posting_policy_topic_create_limit`, `posting_policy_reply_create_limit` | Preserve zero cooldown and absent window semantics. Both windows require `maximum_count` and `window_seconds`. Test concurrent admission in the posting transaction. |
 | Forum · `allow_user_content_deletion`, `pre_moderation_enabled`, `allow_anonymous_reading`, `max_edit_window_minutes`, `use_reactions`, `allow_downvotes`, `allow_self_voting` | Keep the [transactional policy boundary](../../DECISIONS/2026-11-26-forum-transactional-settings-capability.md). Check author, moderator and public access separately. Reactions require effective provider admission. |
@@ -647,7 +681,7 @@ contracts. No manifest here opts into the localized value registry.
 | SEO · `default_robots`, `robots_txt_custom_content`, `crawl_delay`, `disallow_paths`, `sitemap_enabled`, `sitemap_include_images`, `sitemap_changefreq`, `sitemap_priority`, `sitemap_max_entries_per_file`, `sitemap_submission_endpoints`, `sitemap_exclude_patterns` | Preserve the optional delay and string priority. Compare [robots and sitemap output](../../crates/modules/rustok-seo/src/services/sitemaps.rs) and submission behavior. Review endpoint URLs for credentials. |
 | SEO · `canonical_force_https`, `canonical_trailing_slash_mode`, `allowed_canonical_hosts`, `allowed_redirect_hosts`, `auto_redirect_on_slug_change`, `redirect_cache_ttl_seconds`, `hreflang_enabled`, `hreflang_in_sitemap`, `x_default_locale` | Preserve routing and language policy. Verify cached redirect invalidation and canonical URLs in both storefronts. |
 | SEO · `rich_snippets_enabled`, `organization_name`, `organization_logo_url`, `breadcrumbs_enabled`, `searchbox_enabled`, `og_site_name`, `default_og_image_url`, `twitter_card_type`, `twitter_site_handle` | Keep metadata scoped to SEO. Compare rendered output under each applicable gate. |
-| SEO · `title_separator`, `title_suffix`, `meta_title_max_length`, `meta_description_max_length`, `template_defaults`, `template_overrides` | Preserve all nine declared template properties and the open per-target map. Check owner decoding, precedence and rendered metadata before moving stored values. |
+| SEO · `title_separator`, `title_suffix`, `meta_title_max_length`, `meta_description_max_length`, `template_defaults`, `template_overrides` | Preserve all nine declared template properties and the open per-target map. Check owner decoding, precedence and rendered metadata against stored values. |
 
 #### Platform field decisions
 
@@ -674,7 +708,7 @@ nested object as one key. Recompute it from parsed TOML before migration.
 The inventory covers package declarations only. Check nested fields, stored
 rows, deployment configuration and settings outside manifests separately.
 
-| Package | Keys | Behavior to verify in the owner migration |
+| Package | Keys | Behavior to verify during rollout |
 | --- | ---: | --- |
 | [Blog](../../crates/modules/rustok-blog/rustok-module.toml) | 3 | Homepage selection, comments mode and reaction intent with providers present and absent |
 | [Cache](../../crates/modules/rustok-cache/rustok-module.toml) | 6 | Deployment-owned backend, sanitized status and retirement of ineffective tenant overrides |
@@ -688,8 +722,8 @@ rows, deployment configuration and settings outside manifests separately.
 
 ### Tenant and Admin behavior
 
-**Root Tenant** is the ordinary project created at installation. Only its
-currently authorized SuperAdmin can manage other tenants. Single-tenant
+**Root Tenant** is the original project bound by Installer in both modes.
+Only its currently authorized SuperAdmin can manage other tenants. Single-tenant
 administration shows one multi-tenancy control in that section. After verified
 activation the same project and identity remain available. Customer SuperAdmins
 manage only their own projects. Keep tenant-local language settings accessible
@@ -701,44 +735,45 @@ require manifest and client contract review before they become config keys.
 | Placement | Behavior in Leptos and Next.js |
 | --- | --- |
 | `general` | Group authorized infrastructure pages under General Settings, for example Server, Tenant or Email. A page calls its owner directly. |
-| `module` | Put Settings last in the module workspace. Blog, Forum and Search can group fields in tabs with local search. |
+| `module` | Put Settings last in a workspace that already owns a settings page. The workspace can group fields in tabs with local search. |
 | `none` | Omit the page and navigation entry. An owner without settings generates no settings schema, storage or requests. |
 
-Use [manifest child pages](../modules/manifest.md) and existing host registries.
-The [Leptos fallback](../../crates/ui/rustok-ui-core/src/navigation.rs) can
-redirect to Modules. [Next Blog](../../apps/next-admin/packages/blog/src/nav.ts)
-has no settings child today. Open Blog directly in context from either host
-and link Modules management to the same editor. Keep disabled module repair
-in the authorized management flow. Index localized labels and links for
+Use [manifest child pages](../modules/manifest.md) and existing host registries
+where an owner has a settings page. For the Blog rollout, use the existing
+Modules editor in both Admin hosts, including the authorized flow for
+repairing settings on a disabled module. Index localized labels and links for
 global search without fetching values or exposing unauthorized destinations.
 Verify route, direct URL, transport, permission, conflict, pending save and
 scope-change behavior in both clients.
 
 ### Embedded and independent execution
 
-Use the same owner service and settings schema in both profiles. A process
-reads its own data locally. Only actual external consumers need an owner
-port. Bind it locally or over authenticated gRPC under the
+Use the same settings schema and domain operations in both profiles. Reuse
+the bound local reader on the embedded path. Bind genuinely external
+operations over an authenticated transport under the
 [FBA contract](../../DECISIONS/2026-11-11-canonical-fba-owner-ports.md).
-Carry actor, target, deadline and trace. Refuse unauthorized, stale or missing
-bindings. Switching placement must preserve data and revisions.
+Carry verified scope, actor, target, deadline and trace where required by the
+operation. Refuse unauthorized, stale or missing bindings. Switching tenant
+profiles requires no additional settings call on the Blog request path.
 
 The existing [runtime reader](../../crates/libs/rustok-api/src/module_lifecycle.rs)
 carries intent and a document. An operator snapshot also includes a revision
 and requires `modules:manage`. The host [binds ordinary and transactional readers](../../apps/server/src/services/module_event_dispatcher.rs)
-separately. Migrate callers according to their operation. Keep
+separately. Keep
 [Forum policy writes](../../DECISIONS/2026-11-26-forum-transactional-settings-capability.md)
-co-located until concurrent edits, withdrawal and recovery are equally safe
-across the proposed boundary. Never substitute an RPC or cached result for a
-required transaction participant.
+co-located with the required transaction participant. Consider a separate ADR
+for a specific operation only if a supported independent deployment or domain
+invariant cannot use the existing scoped contract. Prove equivalent
+authorization, atomicity, replay and recovery before changing placement.
 
 ### Data migration and lifecycle
 
-- Map each source row to its exact owner, tenant, schema, locale, revision and
-  retry evidence. Rehearse a clean install and upgrade with two tenants. Fence
-  old writers, capture a recoverable checkpoint and compare counts and effective
-  values. Quarantine ambiguous data. Switch readers, writers, jobs, events and
-  clients together for that owner. Remove displaced paths in the same slice.
+- When a specific setting needs a migration, map each source row to its exact
+  owner, tenant, schema, locale, revision and retry evidence. Rehearse a clean
+  install and upgrade with two tenants. Fence old writers, capture a
+  recoverable checkpoint and compare counts and effective values. Quarantine
+  ambiguous data. Switch the affected readers, writers, jobs, events and
+  clients together. Remove displaced paths in the same slice.
 - Test interruption before and after commit. Reconcile the original command
   and any later writes before recovery. Never run two authoritative writers,
   mask failures with defaults or silently discard stored values.
@@ -755,18 +790,26 @@ required transaction participant.
 The [GraphQL queries](../../apps/server/src/graphql/settings/query.rs) and
 [mutation](../../apps/server/src/graphql/settings/mutation.rs) call
 [`SettingsService`](../../apps/server/src/services/settings_service.rs).
-The [Cache](../../apps/server/src/services/cache_settings_admin.rs) and
-[Email](../../apps/server/src/services/email_admin_settings.rs) native adapters
-also call it. These are the two category consumers found in the shipped Admin
-clients during this review. No shipped UI caller of `allPlatformSettings`
-was found. Installed data and external clients still need verification.
+The Cache Admin clients read
+[`cacheDeploymentStatus`](../../apps/server/src/graphql/system.rs) or the
+[native Cache status adapter](../../crates/modules/rustok-cache/admin/src/transport.rs).
+Both observe the serving Cache service without reading the historical audit
+mirror. The Email Admin clients read
+[`emailAdminSettings`](../../apps/server/src/graphql/settings/query.rs) or
+the [deployment snapshot](../../apps/server/src/services/email_admin_settings.rs)
+published by the host for native reads. Both transports check the actor,
+resolved scope and read permission before returning the same projection.
+The snapshot belongs to the running deployment and takes no tenant selector. The historical
+Email category remains readable through that same projection. No shipped UI
+caller of `allPlatformSettings` was found. Installed data and external clients
+still need verification.
 The aggregate loads all rows for the selected tenant in one query. A single
 read of a stored category looks up one tenant and category, with the Email
 exception below.
 
 | Category | First decision and observable result |
 | --- | --- |
-| `cache` | Show the active backend, deployment source and restart requirement under Cache. Reconcile the [manifest fields](../../crates/modules/rustok-cache/rustok-module.toml) and both forms so a generic editor cannot offer mode or credential changes. Check historical values for required scrubbing and rotation. Retain an explicit revision-checked audit action only if a consumer needs the mirror. |
+| `cache` | Both Cache screens show the selected backend, deployment source and restart requirement. Reconcile the [manifest fields](../../crates/modules/rustok-cache/rustok-module.toml) and audit mirror against installed versions. Check historical values for scrubbing and rotation before removing write paths or retained data. |
 | `email` | Verify the Email owner projection through both existing screens. Project only allowed deployment fields at revision zero, with no tenant row lookup or write. |
 | `i18n` | Reconcile rows with Tenant locale policy. Keep edits in [Tenant administration](../../crates/modules/rustok-tenant/src/ports.rs) under `TENANTS_MANAGE`. Verify Channel restrictions and the effective language in both storefronts. |
 | `features` | Trace each flag to its enforcing owner. Registration and invitations use deployment policy. Exclude the retired tenancy switch. |
@@ -784,16 +827,14 @@ exception below.
   [host authority](../../scripts/verify/verify-host-global-authority-boundary.mjs)
   and [Search](../../scripts/verify/verify-search-fba.mjs) guards with moved
   paths. Keep JWT, Iggy and event delivery commands under host authority.
-- GraphQL checks the authenticated tenant and `SETTINGS_READ` or
-  `SETTINGS_MANAGE`. The [Cache native path](../../crates/modules/rustok-cache/admin/src/transport.rs)
-  also accepts host authority within a matching tenant. Resolve this difference
-  before cutover. Test a host-only grant, a tenant-only grant, a mismatch and
-  a revoked grant on both paths without broadening access. Test `cacheHealth`
-  separately.
+- The [Cache native path](../../crates/modules/rustok-cache/admin/src/transport.rs)
+  and GraphQL deployment status require a matching tenant and `SETTINGS_READ`.
+  Test a host-only grant, a tenant-only grant, a mismatch and a revoked grant
+  on both paths. Verify `cacheHealth` and its separate authority independently.
 - The [Leptos](../../crates/modules/rustok-cache/admin/src/ui/leptos.rs) and
   [Next.js](../../apps/next-admin/packages/cache/src/api/cache.ts) Cache clients
-  can replace decoding errors with defaults. Require explicit localized error
-  states, no save on invalid data and identical permitted actions in both clients.
+  consume the typed read-only deployment status. Verify that both display
+  errors for unavailable or invalid observations and offer the same actions.
 
 ### Performance acceptance
 

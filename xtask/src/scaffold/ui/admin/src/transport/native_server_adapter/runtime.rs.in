@@ -30,11 +30,16 @@ impl AdminRequest {
         let request = leptos_axum::extract::<RequestContext>()
             .await
             .map_err(|_| internal_error())?;
-        let enabled = rustok_api::is_tenant_module_enabled(runtime.db(), tenant.id, "__SLUG__")
-            .await.map_err(|error| {
-                tracing::error!(module_slug = "__SLUG__", error = ?error, "Admin module admission failed");
-                internal_error()
-            })?;
+        if request.tenant_id != tenant.id {
+            return Err(failure("PERMISSION_DENIED", "Invalid admin request authority"));
+        }
+        let policy = runtime
+            .shared_get::<rustok_api::module_policy::SharedModuleEffectivePolicyReader>()
+            .ok_or_else(internal_error)?;
+        let enabled = policy.is_enabled(tenant.id, "__SLUG__").await.map_err(|error| {
+            tracing::error!(module_slug = "__SLUG__", error = ?error, "Admin module admission failed");
+            internal_error()
+        })?;
         if !enabled {
             return Err(failure(
                 "MODULE_NOT_ENABLED",

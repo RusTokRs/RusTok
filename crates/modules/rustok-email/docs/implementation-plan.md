@@ -63,7 +63,10 @@ on one SHA, so they do not count as a completed release fix.
    Single and aggregate Settings reads project active values and tenant writes
    fail before persistence. Both admin clients are read-only, obsolete native
    and GraphQL Email write adapters are removed, and deployment edits require
-   restart. Mounted runtime and compilation evidence remain maintainer-run.
+   restart. Both admin clients now read the typed Email deployment operation.
+   The native and GraphQL adapters use the same port and revision-zero
+   snapshot without a settings row lookup. Legacy category reads use the same
+   allowlisted projection. Mounted runtime and compilation remain open.
 
 4. **Scrub historical email secrets with an owned migration.** Source implemented
    by the platform settings schema owner in `m20261213_000900_scrub_legacy_email_settings`.

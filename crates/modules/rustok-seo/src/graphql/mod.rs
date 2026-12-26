@@ -655,20 +655,9 @@ mod tests {
         module_slug: &str,
         settings: serde_json::Value,
     ) {
-        let now = chrono::Utc::now();
-        rustok_tenant::entities::tenant_module::ActiveModel {
-            id: Set(Uuid::new_v4()),
-            tenant_id: Set(tenant_id),
-            module_slug: Set(module_slug.to_string()),
-            allowed: sea_orm::NotSet,
-            enabled: Set(Some(true)),
-            settings: Set(settings),
-            created_at: Set(now.into()),
-            updated_at: Set(now.into()),
-        }
-        .insert(db)
-        .await
-        .expect("insert tenant module");
+        rustok_test_host::enable_module(db, tenant_id, module_slug, settings)
+            .await
+            .expect("insert tenant module");
     }
 
     async fn insert_enabled_seo_module(
@@ -813,8 +802,7 @@ mod tests {
     fn empty_seo_registry_runtime_extensions(
         db: DatabaseConnection,
     ) -> Arc<ModuleRuntimeExtensions> {
-        let mut extensions = rustok_core::ModuleRegistry::new()
-            .register(rustok_tenant::TenantModule)
+        let mut extensions = rustok_test_host::registry()
             .build_runtime_extensions()
             .unwrap();
         extensions.insert(Arc::new(crate::SeoTargetRegistry::default()));

@@ -40,7 +40,6 @@ use rustok_taxonomy::entities::{
     taxonomy_category_hierarchy, taxonomy_category_presentation, taxonomy_term,
     taxonomy_term_alias, taxonomy_term_route_key, taxonomy_term_translation, translation_change,
 };
-use rustok_tenant::entities::tenant_module;
 use sea_orm::{ConnectionTrait, DatabaseBackend, DatabaseConnection, DbBackend, Schema, Statement};
 use sea_orm_migration::{MigrationTrait, SchemaManager};
 
@@ -525,12 +524,7 @@ pub async fn ensure_commerce_schema(db: &DatabaseConnection) {
     }
     ensure_product_attribute_tables(db).await;
     ensure_catalog_category_tables(db).await;
-    create_entity_table(
-        db,
-        &builder,
-        schema.create_table_from_entity(tenant_module::Entity),
-    )
-    .await;
+    create_entity_table(db, &builder, rustok_test_host::module_table(&schema)).await;
 
     for sql in [
         "CREATE TABLE IF NOT EXISTS stock_location_translation_change_journal (

@@ -64,16 +64,8 @@ impl<C> Clone for TenantReadFactory<C> {
     }
 }
 
-/// One canonical tenant locale-policy entry.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TenantLocalePolicyEntry {
-    pub locale: TenantLocale,
-    pub name: String,
-    pub native_name: String,
-    pub is_default: bool,
-    pub is_enabled: bool,
-    pub fallback_locale: Option<TenantLocale>,
-}
+// Preserve the owner wire contract while sharing the language vocabulary.
+pub use rustok_api::LocalePolicyEntry as TenantLocalePolicyEntry;
 
 /// Revisioned tenant-owned locale policy consumed by runtime and translation.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

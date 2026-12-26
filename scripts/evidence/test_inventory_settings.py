@@ -42,7 +42,7 @@ class SettingsInventoryTest(unittest.TestCase):
                 ("blog", "{}"),
                 ("blog", "{"),
                 ("blog", "[]"),
-                ("blog", '{"comments_mode":"open","private_key":"private_value"}'),
+                ("blog", '{"comments_mode":"open","comments_port_timeout_ms":1234567,"private_key":"private_value"}'),
                 ("private_slug", '{"private_key":1}'),
                 ("forum", '{"posting_policy_topic_create_limit":{"maximum_count":2,"private_key":3}}'),
                 ("cache", '{"redis_url":"private_value"}'),
@@ -57,12 +57,14 @@ class SettingsInventoryTest(unittest.TestCase):
                 "--sqlite", str(path),
             ])
             self.assertNotIn(b"private_", output)
+            self.assertNotIn(b"1234567", output)
             self.assertEqual(path.read_bytes(), before)
         report = json.loads(output)["stored"]
         self.assertNotIn("seo", report["native"])
         self.assertEqual(report["native"]["blog"], {
             "rows": 4, "empty": 1, "invalid_json": 1, "non_object": 1, "unknown_keys": 1,
             "fields": {"comments_mode": 1},
+            "review_fields": {"comments_port_timeout_ms": 1},
         })
         self.assertEqual(report["native"]["<unknown>"], {"rows": 1})
         self.assertEqual(report["native"]["forum"]["unknown_keys"], 1)

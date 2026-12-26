@@ -22,7 +22,7 @@
 ## Domain Collaborations
 - Collaborates with `rustok-blog` domain services for post catalog queries.
 - Coordinates with `rustok-comments` for loading approved post comments.
-- Integrates with `rustok-channel` and `rustok-tenant` for visibility and tenancy context.
+- Uses host-resolved tenant scope and the selected Channel capability for visibility.
 
 ## Minimum Contract Set
 

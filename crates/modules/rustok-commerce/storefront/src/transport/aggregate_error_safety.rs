@@ -27,7 +27,8 @@ impl AggregateFetchErrorContext {
                 "commerce-storefront-aggregate:{COMMERCE_STOREFRONT_AGGREGATE_OPERATION}:{}",
                 Uuid::new_v4()
             ),
-            tenant_slug_length: configured_tenant_slug_length(),
+            tenant_slug_length: rustok_graphql::configured_tenant_slug()
+                .map(|slug| slug.chars().count()),
             selected_cart_id_length: request
                 .selected_cart_id
                 .as_deref()
@@ -99,21 +100,6 @@ fn is_invalid_cart_selection(error: &UiTransportError) -> bool {
             || message == CART_ID_UUID_VALIDATION
             || message.contains(INVALID_CART_SELECTION)
             || message.contains(CART_ID_UUID_VALIDATION)
-    })
-}
-
-fn configured_tenant_slug_length() -> Option<usize> {
-    [
-        "RUSTOK_TENANT_SLUG",
-        "NEXT_PUBLIC_TENANT_SLUG",
-        "NEXT_PUBLIC_DEFAULT_TENANT_SLUG",
-    ]
-    .into_iter()
-    .find_map(|key| {
-        std::env::var(key).ok().and_then(|value| {
-            let value = value.trim();
-            (!value.is_empty()).then_some(value.chars().count())
-        })
     })
 }
 

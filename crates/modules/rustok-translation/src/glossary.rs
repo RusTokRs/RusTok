@@ -4,12 +4,12 @@ use std::{
 };
 
 use chrono::Utc;
+use rustok_api::LocalePolicyPort;
 use rustok_api::{
     Action, PortActorKind, PortCallPolicy, PortContext, Resource, TenantLocale,
     manifest_hash::hash_manifest,
 };
 use rustok_core::{PermissionScope, SecurityContext, generate_id};
-use rustok_tenant_ports::TenantLocalePolicyPort;
 use rustok_translation_targets::{FieldKey, OwnerSlug, ResourceKind};
 use sea_orm::{
     ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter,
@@ -23,7 +23,7 @@ use uuid::Uuid;
 use crate::{
     TranslationError, TranslationResult,
     entities::{glossary, glossary_receipt, glossary_term},
-    policy::{read_validated_tenant_locale_policy, validate_job_locales},
+    policy::{read_validated_locale_policy, validate_job_locales},
 };
 
 const MAX_GLOSSARIES_PER_READ: u16 = 200;
@@ -161,17 +161,14 @@ pub struct GlossaryRecord {
 
 pub struct TranslationGlossaryService {
     database: DatabaseConnection,
-    tenant_locale_policies: Arc<dyn TenantLocalePolicyPort>,
+    locale_policies: Arc<dyn LocalePolicyPort>,
 }
 
 impl TranslationGlossaryService {
-    pub fn new(
-        database: DatabaseConnection,
-        tenant_locale_policies: Arc<dyn TenantLocalePolicyPort>,
-    ) -> Self {
+    pub fn new(database: DatabaseConnection, locale_policies: Arc<dyn LocalePolicyPort>) -> Self {
         Self {
             database,
-            tenant_locale_policies,
+            locale_policies,
         }
     }
 
@@ -215,13 +212,9 @@ impl TranslationGlossaryService {
     ) -> TranslationResult<GlossaryRecord> {
         let tenant_id = authorize(&context, Action::Create, PortCallPolicy::write())?;
         normalize_create_input(&mut input)?;
-        let tenant_policy = read_validated_tenant_locale_policy(
-            self.tenant_locale_policies.as_ref(),
-            context.clone(),
-            tenant_id,
-        )
-        .await?;
-        validate_job_locales(&tenant_policy, &input.source_locale, &input.target_locale)?;
+        let language_policy =
+            read_validated_locale_policy(self.locale_policies.as_ref(), context.clone()).await?;
+        validate_job_locales(&language_policy, &input.source_locale, &input.target_locale)?;
         let request_hash = operation_hash("create", &input)?;
         if let Some(receipt) =
             find_receipt(&self.database, tenant_id, &idempotency_key(&context)?).await?

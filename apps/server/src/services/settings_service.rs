@@ -598,7 +598,7 @@ impl SettingsService {
         if cat == category::EMAIL {
             return Ok(SettingsSnapshot {
                 settings: deployment_email_settings(ctx),
-                schema_version: 0,
+                schema_version: rustok_email::ports::EmailAdminSettingsSnapshot::SCHEMA_VERSION,
             });
         }
 
@@ -673,7 +673,7 @@ impl SettingsService {
             .map(|row| {
                 let category = row.category;
                 let schema_version = if category == category::EMAIL {
-                    0
+                    rustok_email::ports::EmailAdminSettingsSnapshot::SCHEMA_VERSION
                 } else {
                     row.schema_version
                 };
@@ -1216,33 +1216,8 @@ fn prepare_cache_settings_for_write(
         .map_err(SettingsError::ValidationFailed)
 }
 
-// Construct the active projection without serializing deployment credentials.
 fn deployment_email_settings(ctx: &ServerRuntimeContext) -> Value {
-    let email = &ctx.settings().email;
-    let reset_base_url = url::Url::parse(&email.reset_base_url)
-        .ok()
-        .filter(|url| {
-            matches!(url.scheme(), "http" | "https")
-                && url.host().is_some()
-                && url.username().is_empty()
-                && url.password().is_none()
-        })
-        .map(|mut url| {
-            url.set_query(None);
-            url.set_fragment(None);
-            url.to_string()
-        });
-    serde_json::json!({
-        "enabled": email.enabled,
-        "provider": email.provider,
-        "from": email.from,
-        "reset_base_url": reset_base_url,
-        "smtp": {
-            "host": email.smtp.host,
-            "port": email.smtp.port,
-            "username": email.smtp.username
-        }
-    })
+    serde_json::json!(super::email_admin_settings::shared(ctx).settings)
 }
 
 // Only explicitly supported non-secret settings may cross the tenant JSON boundary.

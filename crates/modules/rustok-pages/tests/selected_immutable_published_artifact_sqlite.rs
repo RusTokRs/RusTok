@@ -1,3 +1,5 @@
+mod support;
+
 use std::error::Error;
 use std::sync::Arc;
 
@@ -182,7 +184,15 @@ async fn forum_assignment_revalidates_republished_artifact_without_changing_bind
         page_id: fixture.page_id,
         channel_id: selection.id,
     });
-    let host = HostRuntimeContext::new(db.clone()).with_shared_value(owner);
+    let reader = Arc::new(rustok_modules::DatabaseStaticModuleSettingsReader::new(
+        db.clone(),
+    ));
+    let host = HostRuntimeContext::new(db.clone())
+        .with_shared_value(owner)
+        .with_shared_value(rustok_api::SharedStaticModuleSettingsReader(reader.clone()))
+        .with_shared_value(rustok_api::SharedStaticModuleSettingsTransactionReader(
+            reader,
+        ));
     let service = PageService::new(db, event_bus).with_homepage_channel_host(Some(&host));
 
     // Decoration-only layouts are valid on every Forum surface.
@@ -386,7 +396,7 @@ async fn create_reviewed_published_page(
             }
         }]
     });
-    let service = PageService::new(db.clone(), event_bus);
+    let service = support::page_service(db.clone(), event_bus);
     let draft = service
         .create(
             tenant_id,
@@ -519,6 +529,10 @@ async fn setup_db(tenant_id: Uuid) -> TestResult<DatabaseConnection> {
         )"
         .to_string(),
     ))
+    .await?;
+    db.execute_unprepared(
+        "CREATE VIEW IF NOT EXISTS tenant_identity_keys AS SELECT id FROM tenants",
+    )
     .await?;
 
     // Channel's OAuth binding migrations inspect the Auth-owned tenant key.

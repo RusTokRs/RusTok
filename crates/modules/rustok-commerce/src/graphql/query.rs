@@ -3219,7 +3219,7 @@ async fn resolve_storefront_context(
     ));
     let region = crate::graphql_runtime::selected_region_read_port(ctx);
     StoreContextService::with_selected_ports(
-        crate::graphql_runtime::selected_tenant_read_port(ctx),
+        crate::graphql_runtime::selected_storefront_languages(ctx),
         region,
     )
     .resolve_context(

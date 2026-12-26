@@ -34,7 +34,8 @@ impl ShippingOptionCommandErrorContext {
                 "commerce-storefront-shipping:{COMMERCE_STOREFRONT_SHIPPING_OPERATION}:{}",
                 Uuid::new_v4()
             ),
-            tenant_slug_length: configured_tenant_slug_length(),
+            tenant_slug_length: rustok_graphql::configured_tenant_slug()
+                .map(|slug| slug.chars().count()),
             cart_id_length: owner_request.cart_id.chars().count(),
             delivery_group_count: owner_request.delivery_groups.len(),
             available_shipping_option_count: owner_request
@@ -134,21 +135,6 @@ fn is_shipping_selection_validation_message(message: &str) -> bool {
             && message.contains(" is not present in the checkout cart"))
         || (message.contains("shipping option ")
             && message.contains(" is not available for shipping profile "))
-}
-
-fn configured_tenant_slug_length() -> Option<usize> {
-    [
-        "RUSTOK_TENANT_SLUG",
-        "NEXT_PUBLIC_TENANT_SLUG",
-        "NEXT_PUBLIC_DEFAULT_TENANT_SLUG",
-    ]
-    .into_iter()
-    .find_map(|key| {
-        std::env::var(key).ok().and_then(|value| {
-            let value = value.trim();
-            (!value.is_empty()).then_some(value.chars().count())
-        })
-    })
 }
 
 #[cfg(test)]

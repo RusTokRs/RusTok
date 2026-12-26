@@ -83,10 +83,12 @@ const defaultEnabled = modules.match(/default_enabled\s*=\s*\[([^\]]*)\]/s)?.[1]
 if (/notifications/.test(defaultEnabled)) {
   failures.push(`${modulesPath}: notifications must remain tenant-disabled by default`);
 }
+if (!/registry\.register_package\(\s*rustok_notifications::NotificationsModule,\s*package!\("rustok-notifications"\),?\s*\)/.test(distributionLib)) {
+  failures.push(`${distributionLibPath}: owner module and package are not registered together`);
+}
 
 for (const [source, marker, message] of [
   [distributionCargo, 'mod-notifications = ["dep:rustok-notifications"]', `${distributionCargoPath}: distribution feature is missing`],
-  [distributionLib, 'registry.register(rustok_notifications::NotificationsModule)', `${distributionLibPath}: owner module is not registered`],
   [serverCargo, '"mod-notifications"', `${serverCargoPath}: server default composition omits notifications`],
   [serverCargo, 'mod-notifications = ["dep:rustok-notifications"', `${serverCargoPath}: server feature does not own the notifications dependency`],
   [serverRuntime, 'materialize_notification_source_registry', `${serverRuntimePath}: deferred providers are not materialized`],

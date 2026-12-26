@@ -6,7 +6,7 @@
 
 ## Platform Capability Bindings
 
-- **Core Module Registration**: Exposes `CommerceModule` implementing `RusToKModule` (slug `"commerce"`, dependencies `["tenant", "cart", "product", "region", "pricing", "inventory", "order", "payment", "fulfillment"]`) and `MigrationSource`.
+- **Core Module Registration**: Exposes `CommerceModule` implementing `RusToKModule` (slug `"commerce"`, dependencies `["cart", "product", "region", "pricing", "inventory", "order", "payment", "fulfillment"]`) and `MigrationSource`.
 - **Commerce Orchestration Services**:
   - `StoreContextService`: Resolves store locale, default region, and currency context across channel and tenant boundaries.
   - `ShippingProfileService`: Shipping methods, rates, delivery profiles, and zone mapping.
@@ -61,7 +61,7 @@
   projection from the Region owner inside the Cart transaction. Commerce
   fixtures apply Region migrations and create records through the owner service.
 - `StoreContextService` remains in `rustok-commerce` as the umbrella policy layer that resolves
-  region/currency/tenant locale context through owner ports.
+  region, currency and language context through Region and `rustok_api::StorefrontLanguages`.
 - `graphql`, `controllers`, and `state_machine` remain in `rustok-commerce` under explicit module paths.
 - `migrations()` exposes only umbrella-owned migrations that still remain in `rustok-commerce`.
   Product, pricing, and inventory migrations stay owned by their dedicated submodules.

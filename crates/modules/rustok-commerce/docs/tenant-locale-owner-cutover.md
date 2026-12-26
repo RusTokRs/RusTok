@@ -1,6 +1,6 @@
 # Commerce tenant-locale owner cutover
 
-Status: `runtime_verified` (scoped native tests, 2026-12-24)
+Status: `source_only` (host language adapter, 2026-12-26)
 
 ## Finding
 
@@ -14,27 +14,16 @@ Severity: `P1` cross-module ownership and multilingual consistency defect.
 
 ## Source correction
 
-- `StoreContextService` receives a selected `TenantStorefrontReadBinding` with
-  `TenantReadPort` and `TenantLocalePolicyPort` from the portable Tenant package.
-  The host selects the pair; detached callers and tests bind it explicitly.
-  No Commerce constructor opens Tenant storage.
-- Tenant existence and active-state admission use `TenantReadPort` with an
-  explicit deadline and `include_inactive: false`.
-- Default and enabled locales come from `TenantLocalePolicyPort`; commerce no
-  longer reads tenant owner tables.
-- Requested locale normalization uses `rustok_api::TenantLocale` instead of a
-  package-local normalizer.
-- Tenant admission and language policy reads are separate. Each response is
-  checked against the requested tenant. The active tenant identity is used for
-  admission only, not as a second default-locale authority: a save between the
-  reads may legitimately return a newer policy with a different default.
-- Region lookup receives the locale selected by tenant policy, not a raw
-  disabled or unknown locale supplied by the requester. A populated policy
-  must contain one enabled default matching the owner default. Only the
-  legacy zero-revision empty projection keeps the default-only behavior.
-- Cargo declares the portable Tenant contract only in normal/build profiles;
-  `rustok-module.toml` and `CommerceModule::dependencies()` retain the Tenant
-  deployment requirement. Caller-side deadlines cap both selected reads.
+- The host gives Commerce `StorefrontLanguages`, a distinct `LocalePolicyPort`
+  for admitted storefronts. Commerce declares no Tenant package or lifecycle
+  dependency. Both general language settings and storefront reads can be
+  selected independently. Missing storefront admission fails closed.
+- The platform verifies the exact active project and the identity of the
+  subsequent policy response. Each read has a three-second deadline. The
+  policy supplies the current default even if it changed after admission.
+- Commerce validates the snapshot using `LocalePolicy::validate`. Only an
+  empty policy with revision zero retains default-only behavior. Region
+  receives the admitted language. Canonical tags use the shared parser.
 
 ## Retained evidence
 
@@ -54,7 +43,7 @@ Severity: `P1` cross-module ownership and multilingual consistency defect.
   `cargo test -p rustok-commerce --test context_service_test`, and
   `cargo xtask module validate commerce` on one SHA.
 
-## Current verification
+## Historical verification before the host language adapter
 
 The scoped context suite passed 11/11 on the selected Tenant binding.
 The tests verify explicit owner withdrawal over a valid local tenant, the

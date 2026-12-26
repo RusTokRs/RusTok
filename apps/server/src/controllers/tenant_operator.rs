@@ -16,10 +16,10 @@ use rustok_auth::{
     AuthAdminMutationError, AuthLifecycleMutationError, AuthUserBootstrapDbWriter,
     AuthUserBootstrapRequest, validate_password_policy,
 };
-use rustok_core::{ModuleRegistry, Rbac, UserRole};
+use rustok_core::{ModuleRegistry, Rbac, UserRole, tenant_validation::TenantIdentifierValidator};
 use rustok_modules::{
-    ControlPlaneInfrastructure, ModuleCommandContext, ModuleControlPlane, NativeModuleGrant,
-    NativeModuleGrantCommand,
+    ControlPlaneInfrastructure, ModuleCommandContext, ModuleControlPlane, NativeModuleAssignment,
+    NativeModuleGrant, NativeModuleGrantCommand,
 };
 use rustok_rbac::RbacRoleAssignmentDbWriter;
 use rustok_tenant::{
@@ -30,7 +30,7 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use uuid::Uuid;
 
-use crate::common::settings::TenantRuntimeProfile;
+use crate::common::settings::{TenantResolutionMode, TenantRuntimeProfile};
 use crate::error::{Error, Result};
 use crate::extractors::tenant::CurrentTenant;
 use crate::modules::ManifestManager;
@@ -52,6 +52,15 @@ struct ListTenants {
 struct TenantPage {
     tenants: Vec<Company>,
     total: u64,
+}
+
+#[derive(Serialize)]
+struct RootTenantPage {
+    root_tenant_id: Uuid,
+    active_profile: TenantRuntimeProfile,
+    routing_domain_required: bool,
+    #[serde(flatten)]
+    page: TenantPage,
 }
 
 #[derive(Deserialize)]
@@ -507,9 +516,42 @@ async fn root_list(
     auth: AuthContext,
     principal: AuthPrincipalContext,
     Query(query): Query<ListTenants>,
-) -> Result<Json<TenantPage>> {
+) -> Result<Json<RootTenantPage>> {
+    let root = RootActor::authorize(&ctx, tenant.id, &auth, principal).await?;
+    let Json(page) = tenant_page(&ctx, query).await?;
+    Ok(Json(RootTenantPage {
+        root_tenant_id: root.tenant_id,
+        active_profile: ctx.settings().tenant.profile,
+        routing_domain_required: ctx.settings().tenant.resolution == TenantResolutionMode::Host,
+        page,
+    }))
+}
+
+async fn root_access(
+    State(ctx): State<ServerRuntimeContext>,
+    CurrentTenant(tenant): CurrentTenant,
+    auth: AuthContext,
+    principal: AuthPrincipalContext,
+) -> Result<StatusCode> {
     RootActor::authorize(&ctx, tenant.id, &auth, principal).await?;
-    tenant_page(&ctx, query).await
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn root_detail(
+    State(ctx): State<ServerRuntimeContext>,
+    CurrentTenant(tenant): CurrentTenant,
+    auth: AuthContext,
+    principal: AuthPrincipalContext,
+    Path(id): Path<Uuid>,
+) -> Result<Json<Company>> {
+    let root = RootActor::authorize(&ctx, tenant.id, &auth, principal).await?;
+    require_target_profile(&ctx, root, id)?;
+    TenantService::new(ctx.db_clone())
+        .get_tenant(id)
+        .await
+        .map(Company::from)
+        .map(Json)
+        .map_err(tenant_error)
 }
 
 async fn root_create(
@@ -530,6 +572,37 @@ async fn root_create(
         return Err(Error::Validation(
             "Initial password account must verify its email".into(),
         ));
+    }
+    let routing = &ctx.settings().tenant;
+    match routing.resolution {
+        TenantResolutionMode::Host => {
+            let domain = input
+                .domain
+                .as_deref()
+                .ok_or_else(|| Error::Validation("Host routing requires a tenant domain".into()))?;
+            TenantIdentifierValidator::validate_host(domain)
+                .map_err(|error| Error::Validation(error.to_string()))?;
+        }
+        TenantResolutionMode::Subdomain => {
+            let slug = TenantIdentifierValidator::validate_slug(&input.slug)
+                .map_err(|error| Error::Validation(error.to_string()))?;
+            if !routing.base_domains.iter().any(|base| {
+                TenantIdentifierValidator::validate_host(&format!("{slug}.{base}")).is_ok_and(
+                    |host| {
+                        crate::middleware::tenant::subdomain_identifier(
+                            &host,
+                            &routing.base_domains,
+                        )
+                        .is_ok_and(|resolved| resolved == slug)
+                    },
+                )
+            }) {
+                return Err(Error::Validation(
+                    "Tenant slug must form a valid hostname with a configured base domain".into(),
+                ));
+            }
+        }
+        TenantResolutionMode::Header => {}
     }
     let authority = RootWriteAuthority::prepare(&runtime, root, &auth, principal).await?;
     let company = provision_company(&runtime, input, Some(&authority)).await?;
@@ -641,6 +714,28 @@ async fn root_module_grant(
         .map_err(root_port_error)
 }
 
+async fn root_module_assignments(
+    State(ctx): State<ServerRuntimeContext>,
+    Extension(registry): Extension<ModuleRegistry>,
+    CurrentTenant(tenant): CurrentTenant,
+    auth: AuthContext,
+    principal: AuthPrincipalContext,
+    Path(id): Path<Uuid>,
+) -> Result<Json<Vec<NativeModuleAssignment>>> {
+    let root = RootActor::authorize(&ctx, tenant.id, &auth, principal).await?;
+    require_target_profile(&ctx, root, id)?;
+    TenantService::new(ctx.db_clone())
+        .get_tenant(id)
+        .await
+        .map_err(tenant_error)?;
+    native_grant_writer(&ctx, &registry)
+        .await?
+        .native_module_assignments(id)
+        .await
+        .map(Json)
+        .map_err(root_port_error)
+}
+
 async fn root_set_module_grant(
     State(runtime): State<ServerAuthRuntime>,
     Extension(registry): Extension<ModuleRegistry>,
@@ -712,7 +807,13 @@ pub(crate) fn router() -> crate::routes::ServerRouter {
         .route("/api/operator/tenants/{id}", get(detail))
         .route("/api/operator/tenants/{id}/active", put(set_active))
         .route("/api/root/tenants", get(root_list).post(root_create))
+        .route("/api/root/tenants/access", get(root_access))
+        .route("/api/root/tenants/{id}", get(root_detail))
         .route("/api/root/tenants/{id}/active", put(root_set_active))
+        .route(
+            "/api/root/tenants/{id}/modules",
+            get(root_module_assignments),
+        )
         .route(
             "/api/root/tenants/{id}/modules/{slug}",
             get(root_module_grant).put(root_set_module_grant),
