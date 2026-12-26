@@ -29,3 +29,20 @@ The serialized decision carries independent signature, provenance, SBOM,
 license-policy, and vulnerability-policy outcomes. Missing outcome fields are
 not defaulted by the transport and therefore fail decoding rather than weakening
 owner admission.
+
+
+## Isolated artifact pull transport
+
+`ArtifactPullService` is mounted only by the separate registry pull worker,
+not the Cosign verifier. It admits exact mTLS leaf fingerprint/repository
+pairs and digest-pinned references before registry I/O. The frame header
+carries the exact reference, bounded descriptor, media type and length;
+payload frames are nonempty and at most 64 KiB. The terminal frame and
+successful EOF are mandatory. Local elapsed deadline and gRPC deadline are
+bounded at 360 seconds, and the global permit covers pulling and streaming.
+The owner client stages in a private local temporary file, verifies the
+reference, descriptor, payload size and digest and rejects any malformed or
+incomplete stream. It never takes a worker-supplied file path or credential.
+The application retains its independent verifier and owner admission checks;
+neither a successful pull nor the terminal frame authorizes CAS publication
+or serving. See the [pull worker](../../rustok-registry-validation-worker/README.md#isolated-initial-admission-pull-worker).

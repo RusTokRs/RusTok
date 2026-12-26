@@ -36,6 +36,16 @@ on another host.
 network client is not constructed anywhere in repository-owned production
 code.
 
+For authenticated initial admission the application selects a deployment-
+approved private registry reader through a separate mTLS pull-only listener.
+The listener maps the verified leaf fingerprint to exact registry/repository
+permissions before invoking the same strict OCI adapter, obtains a distinct
+short-lived pull-broker lease, and never returns credentials to the host.
+The host re-verifies the bounded package from its own local staging and
+retains independent verifier/CAS/owner authorization. Private failure may not
+fall back to the public reader. The listener is not a general OCI proxy and
+exposes no mutable registry operation.
+
 ## Consequences
 
 The control plane has one auditable egress implementation for module OCI

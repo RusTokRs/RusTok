@@ -19,9 +19,9 @@ use crate::{
     ALLOY_WORKSPACE_PUBLICATION_BUILD_TYPE, ALLOY_WORKSPACE_PUBLICATION_BUILDER_ID,
     ALLOY_WORKSPACE_PUBLICATION_SOURCE_REF, ALLOY_WORKSPACE_PUBLICATION_SOURCE_URI,
     ArtifactAdmissionLimits, ArtifactModuleKind, ArtifactPayloadKind, ArtifactPayloadSource,
-    ArtifactRegistry, ControlPlaneInfrastructure, ModuleArtifactDescriptor, ModuleArtifactPackage,
-    ModuleBuildOutcome, ModuleBuildRequest, ModuleBuildResult, ModuleInstallationError,
-    OciArtifactReference,
+    ArtifactRegistry, ArtifactStagingFile, ControlPlaneInfrastructure, ModuleArtifactDescriptor,
+    ModuleArtifactPackage, ModuleBuildOutcome, ModuleBuildRequest, ModuleBuildResult,
+    ModuleInstallationError, OciArtifactReference,
     oci_transport::{Blob, OciRegistryTransport, OciTransportError, RegistryReference},
 };
 
@@ -44,49 +44,6 @@ const OCI_REGISTRY_ADMISSION_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 const OCI_REGISTRY_PUBLICATION_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 
 pub use crate::oci_transport::{OciRegistryProxyMode, OciRegistryTransportPolicy};
-
-/// Removes a private OCI staging file if its producer returns an error or is
-/// cancelled, including by the outer admission deadline.
-struct ArtifactStagingFile {
-    path: Option<std::path::PathBuf>,
-}
-
-impl ArtifactStagingFile {
-    fn new(stage_id: Uuid) -> Self {
-        Self {
-            path: Some(std::env::temp_dir().join(format!("rustok-artifact-stage-{stage_id}"))),
-        }
-    }
-
-    fn path(&self) -> &std::path::Path {
-        // INVARIANT: staging path is guaranteed present until persist() takes it
-        self.path
-            .as_deref()
-            .expect("staging path is available until it is persisted")
-    }
-
-    fn persist(mut self) -> std::path::PathBuf {
-        // INVARIANT: staging path is guaranteed present until persist() takes it
-        self.path
-            .take()
-            .expect("staging path is available until it is persisted")
-    }
-}
-
-impl Drop for ArtifactStagingFile {
-    fn drop(&mut self) {
-        if let Some(path) = self.path.as_ref()
-            && let Err(error) = std::fs::remove_file(path)
-            && error.kind() != std::io::ErrorKind::NotFound
-        {
-            tracing::warn!(
-                path = %path.display(),
-                error = %error,
-                "Failed cleanup of artifact staging file during drop"
-            );
-        }
-    }
-}
 
 /// Constructs the only OCI registry transport used by module artifact
 /// publication and admission. Its policy is enforced by the client rather than
@@ -1093,13 +1050,15 @@ impl ArtifactRegistry for OciDistributionArtifactRegistry {
                     limits,
                 )
                 .await?;
+            let staging = ArtifactStagingFile::from_path(payload);
             let package = ModuleArtifactPackage {
                 reference: reference.clone(),
                 media_type: layer.media_type.clone(),
                 descriptor,
-                payload: ArtifactPayloadSource::TemporaryFile(payload),
+                payload: ArtifactPayloadSource::TemporaryFile(staging.path().to_path_buf()),
             };
             package.verify(limits).await?;
+            drop(staging.persist());
             Ok(package)
         };
         tokio::time::timeout(OCI_REGISTRY_ADMISSION_TIMEOUT, admission)
@@ -1198,18 +1157,27 @@ impl OciDistributionArtifactRegistry {
             ModuleInstallationError::Registry("OCI layer declares a negative size".to_string())
         })?;
         limits.validate_payload_size(declared_size)?;
-        let staging_file = ArtifactStagingFile::new(self.infrastructure.new_id());
+        let staging_path = std::env::temp_dir().join(format!(
+            "rustok-artifact-stage-{}",
+            self.infrastructure.new_id()
+        ));
         // Staging lives in the shared system temp directory; payload code
         // must not be readable by other local users while it waits for
         // admission.
-        let mut options = tokio::fs::OpenOptions::new();
+        let mut options = std::fs::OpenOptions::new();
         options.write(true).create_new(true);
         #[cfg(unix)]
-        options.mode(0o600);
-        let mut file = options
-            .open(staging_file.path())
-            .await
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        // Create and take ownership without an intervening cancellation point.
+        // A failed create_new must not remove somebody else's existing file.
+        let file = options
+            .open(&staging_path)
             .map_err(|error| ModuleInstallationError::Registry(error.to_string()))?;
+        let staging_file = ArtifactStagingFile::from_path(staging_path);
+        let mut file = tokio::fs::File::from_std(file);
         let stream = self
             .client
             .pull_blob_stream(image, &layer.digest, &self.auth)

@@ -3767,6 +3767,27 @@ mutating current intent or emitting another outbox fact.
   package, calls the isolated verifier through readiness-gated mTLS, and records
   both immutable facts through owner operations. The server, Alloy, MCP, AI, and
   module runtime receive neither registry credentials nor trust roots.
+- Private initial admission now composes the existing ArtifactRegistry port
+  through a deployment-selected, separate mTLS pull worker. The worker owns
+  exact peer/repository authorization, a distinct read-only broker exchange
+  and bounded verified OCI transfer; the host retains the independent
+  verifier and rechecks the streamed payload in private staging. Neither
+  a registry secret nor a remote filesystem path crosses this boundary.
+  The local staging owner survives cancellation through verification and CAS,
+  including external prebuilt, release admission and publication evidence
+  consumers. A disposable real Distribution 2.8.3 HTTPS registry and actual
+  independently mounted mTLS pull-worker binary passed the multi-chunk
+  digest readback and denied missing peer/repository/digest, expired or
+  wrong-scope/publication-shaped broker replies, bad registry credentials,
+  undersized bounds and worker loss. No staged worker files remained.
+  Production credential issuer, signed artifact verification and end-to-end
+  deployed owner/fleet acceptance remain separate evidence. Scoped owner
+  verification passed 57 installation cases, 16 OCI/strict transport/
+  publication cases, and both ignored owner scenarios on disposable UTF-8
+  PostgreSQL 17.12 (75 total). The external prebuilt and OCI release-admission
+  integration suites added 17 successful cases; the separate anonymous live
+  fixture remained ignored in favor of the authenticated mounted pull fixture.
+  Cancellation during pending verification removes the private staging file.
 - [x] Project configured-registry freshness through the owner catalog port.
   The neutral `rustok-api::MarketplaceRegistryFreshness` contract carries only
   logical registry identity, typed status, last-success Unix milliseconds, and

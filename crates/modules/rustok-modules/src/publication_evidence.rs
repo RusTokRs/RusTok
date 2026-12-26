@@ -5,13 +5,12 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::{
-    ArtifactAdmissionLimits, ArtifactPayloadKind, ArtifactPayloadSource,
-    ArtifactVerificationEvidence, ControlPlaneInfrastructure, ModuleAlloyPublicationSource,
-    ModuleArtifactPackage, ModuleBuildServiceAttestationCommand, ModuleGovernanceError,
-    ModulePlatformAdmissionCommand, ModulePlatformPublicationSource,
-    ModulePublicationEvidenceResult, ModuleValidationJobClaimIdentity, OciArtifactReference,
-    SeaOrmModuleGovernanceService, TrustVerificationError, TrustVerificationRequest, TrustVerifier,
-    normalize_module_registry_id,
+    ArtifactAdmissionLimits, ArtifactPayloadKind, ArtifactVerificationEvidence,
+    ControlPlaneInfrastructure, ModuleAlloyPublicationSource, ModuleArtifactPackage,
+    ModuleBuildServiceAttestationCommand, ModuleGovernanceError, ModulePlatformAdmissionCommand,
+    ModulePlatformPublicationSource, ModulePublicationEvidenceResult,
+    ModuleValidationJobClaimIdentity, OciArtifactReference, SeaOrmModuleGovernanceService,
+    TrustVerificationError, TrustVerificationRequest, TrustVerifier, normalize_module_registry_id,
 };
 
 /// Deployment policy selected for one platform-built publication verification.
@@ -297,16 +296,8 @@ async fn verify_published_artifact(
         .fetch(input.reference, limits)
         .await
         .map_err(PublishedArtifactVerificationError::RegistryFetch)?;
-    let temporary_payload = match &package.payload {
-        ArtifactPayloadSource::TemporaryFile(path) => Some(path.clone()),
-        ArtifactPayloadSource::Bytes(_) => None,
-    };
-    let result =
-        verify_fetched_published_artifact(verifier, limits, infrastructure, input, package).await;
-    if let Some(path) = temporary_payload {
-        crate::remove_staged_file_best_effort(&path).await;
-    }
-    result
+    let _staging = crate::ArtifactStagingFile::for_payload(&package.payload);
+    verify_fetched_published_artifact(verifier, limits, infrastructure, input, package).await
 }
 
 async fn verify_fetched_published_artifact(
@@ -643,6 +634,7 @@ fn map_alloy_publication_verification_error(
 
 #[cfg(test)]
 mod tests {
+    use crate::ArtifactPayloadSource;
     use std::sync::Mutex;
 
     use async_trait::async_trait;

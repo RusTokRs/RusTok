@@ -1114,8 +1114,13 @@ platform lifecycle uses current request-bound Host Manage and exact serving
 approval, complete scoped owner visibility, preserved tenant disable intent,
 and smoke on every applicable declared executor pool. It exposes no bare
 activation or arbitrary rollback selector. Host platform inventory and exact
-checkpoint reads are not observed runtime evidence. Private registry
-credential-broker composition and mounted platform-specific OCI/PG/rollout
+checkpoint reads are not observed runtime evidence. Private registry initial
+admission uses the existing ArtifactRegistry port through a separate mTLS
+pull-only worker; exact reviewed references and independently verified local
+payload staging remain owner input. The worker is the only credential
+consumer, and no private error falls back to an anonymous client. Application
+admission owns temporary files across verification, CAS, and cancellation.
+Production credential issuer/signing and mounted platform-specific OCI/PG/rollout
 proof remain pending.
 Every required artifact must match the policy's installation/graph/capability
 facts and active observed assignment on the same node and reconciliation

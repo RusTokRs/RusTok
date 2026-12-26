@@ -1,5 +1,6 @@
 [package]
 name = "rustok-registry-validation-worker"
+default-run = "rustok-registry-validation-worker"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -18,6 +19,10 @@ workspace = true
 [[bin]]
 name = "rustok-registry-validation-worker"
 path = "src/main.rs"
+
+[[bin]]
+name = "rustok-registry-pull-worker"
+path = "src/bin/rustok-registry-pull-worker.rs"
 
 [dependencies]
 async-trait.workspace = true

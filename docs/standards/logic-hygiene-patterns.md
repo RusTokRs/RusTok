@@ -7655,6 +7655,17 @@ create-only, and require a stable single-link private file in the retained
 root during recovery. Sync the existing directory name before accepting it.
 Verify with terminal_receipt_rejects_aliases_permissions_and_attempt_root_replacement.
 
+For immutable artifact ingestion, an async cleanup statement after verification
+or CAS cannot run if that future is dropped. Create a private staging file
+create-only, assume cleanup ownership only after successful creation, and
+transfer its RAII owner across every await until the next owner consumes it.
+A failed create must not unlink another file; an interrupted pull must not
+leave a complete-looking local stage. Distributed pull streams require both
+the exact size/digest and a terminal frame plus successful EOF, not just a
+matching prefix. Verify cancellation while trust verification is pending,
+overlong/truncated streams, and wrong reference/media type. The local
+cancellation proof does not establish remote registry or deployment quiescence.
+
 
 
 ### P-BUILD-TERMINAL-FENCE — result equality does not prove the original claim

@@ -349,17 +349,9 @@ where
         }
         let reference = command.reference.clone();
         let package = self.registry.fetch(&reference, self.limits).await?;
-        let temporary_payload_path = match &package.payload {
-            ArtifactPayloadSource::TemporaryFile(path) => Some(path.clone()),
-            ArtifactPayloadSource::Bytes(_) => None,
-        };
-        let result = self
-            .admit_fetched_package(command, request_digest, package)
-            .await;
-        if let Some(path) = temporary_payload_path {
-            crate::remove_staged_file_best_effort(&path).await;
-        }
-        result
+        let _staging = crate::ArtifactStagingFile::for_payload(&package.payload);
+        self.admit_fetched_package(command, request_digest, package)
+            .await
     }
 
     async fn admit_fetched_package(
@@ -456,8 +448,7 @@ where
                     .await?
             }
             ArtifactPayloadSource::TemporaryFile(path) => {
-                let result = self
-                    .admission
+                self.admission
                     .admit_file(
                         &artifact,
                         &package.media_type,
@@ -466,9 +457,7 @@ where
                         &command,
                         &request_digest,
                     )
-                    .await;
-                crate::remove_staged_file_best_effort(&path).await;
-                result?
+                    .await?
             }
         };
         Ok(self
