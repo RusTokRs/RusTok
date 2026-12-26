@@ -453,6 +453,78 @@ async fn admission_removes_temporary_payload_on_early_rejection() {
 }
 
 #[tokio::test]
+async fn admission_cancellation_during_verification_removes_temporary_payload() {
+    #[derive(Default)]
+    struct PendingVerifier(tokio::sync::Notify);
+    #[async_trait]
+    impl TrustVerifier for PendingVerifier {
+        async fn verify(
+            &self,
+            _request: TrustVerificationRequest,
+        ) -> Result<TrustVerificationDecision, TrustVerificationError> {
+            self.0.notify_one();
+            std::future::pending().await
+        }
+    }
+    let mut package = package(ArtifactPayloadKind::Rhai);
+    let ArtifactPayloadSource::Bytes(payload) = package.payload.clone() else {
+        panic!("fixture uses in-memory payload")
+    };
+    let path =
+        std::env::temp_dir().join(format!("rustok-cancelled-admission-{}.tmp", Uuid::new_v4()));
+    std::fs::write(&path, payload).unwrap();
+    package.payload = ArtifactPayloadSource::TemporaryFile(path.clone());
+    let reference = package.reference.clone();
+    let verifier = Arc::new(PendingVerifier::default());
+    let installer = ModuleInstaller::new(
+        FixtureRegistry(package),
+        CapturingStore::default(),
+        InMemoryArtifactBlobStore::default(),
+        verifier.clone(),
+        trust_policy(),
+        AllowArtifactPermissionRegistrar,
+    );
+    let mut admission = Box::pin(installer.admit(admission_command(
+        reference,
+        ModuleInstallationScope::Platform,
+    )));
+    tokio::select! {
+        result = &mut admission => panic!("expected pending verification: {result:?}"),
+        signal = tokio::time::timeout(std::time::Duration::from_secs(5), verifier.0.notified()) => signal.unwrap(),
+    }
+    assert!(path.exists(), "staging retained during verification");
+    drop(admission);
+    assert!(
+        !path.exists(),
+        "cancelled admission owns and removes its local staging"
+    );
+}
+
+#[test]
+fn artifact_reference_rejects_ambiguous_registry_authorities_before_broker_io() {
+    let package = package(ArtifactPayloadKind::Rhai);
+    for host in [
+        "user@registry.example",
+        "registry.example?query",
+        "registry.example#fragment",
+        "registry.example\\child",
+        "reg%69stry.example",
+        "registry.example:invalid",
+        "registry.example\u{007f}",
+    ] {
+        let mut reference = package.reference.clone();
+        reference.registry = host.into();
+        assert!(
+            reference.validate().is_err(),
+            "malformed registry authority {host:?}"
+        );
+    }
+    let mut reference = package.reference;
+    reference.registry = "registry.example:8443".into();
+    assert!(reference.validate().is_ok());
+}
+
+#[tokio::test]
 async fn admission_rejects_payload_larger_than_the_configured_limit() {
     let package = package(ArtifactPayloadKind::Rhai);
     let reference = package.reference.clone();

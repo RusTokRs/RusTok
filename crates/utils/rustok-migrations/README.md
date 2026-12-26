@@ -422,6 +422,180 @@ Production updates still require owner admission, observed-schema/source/build
 binding, fences and durable operation receipts. SQL side effects remain owned
 by each migration. The installer's sparse bootstrap entrypoints remain separate.
 
+### Isolated restored-history execution
+
+The [restored journal migration phase ADR](../../../DECISIONS/2026-12-26-restored-journal-migration-phase.md)
+adds a **distinct** typed recovery boundary, not a relaxed ordinary prefix
+or CLI command. `plan_restored_migrations` takes the actual target
+MigrationInventory, original applied name/timestamp/contributor rows and
+explicit excluded owner set, retains absent excluded history, checks active
+contributor/prerequisite and transactional eligibility and derives the exact
+pending steps in canonical target order. An independent earlier migration
+may be pending without rewriting a historical applied row.
+
+`StepRunner::connect_restored_phase` rederives the exact list and uses its
+same non-reconnecting session, advisory lock and migration commit path.
+It checks the explicitly named isolated database, its non-superuser owner,
+PUBLIC CONNECT denial and original journal rows/timestamps plus exact
+committed new prefix. It never creates or edits a journal to satisfy a
+restore plan. Recovering from a failed phase requires a fresh connection
+and reconciliation of the same reviewed plan. A phase is not an admission
+receipt: owner-authenticated code/schema, archive and target trust, source
+data ownership, external effects, tenant/RBAC and serving authorization
+remain separate. [Platform Backup Roundtrip run 51969143925](https://github.com/RusTokRs/RusTok/actions/runs/51969143925)
+on `b037b4f8` passed the physical fixture using the actual target composer
+and isolated restored-phase runner: one excluded historical row was kept,
+two active pending steps committed, and the original captured timestamps
+remained exact. Failure/restart preserved a committed pending prefix and
+replay did not execute again; conflicting contributors, unmet prerequisite,
+wrong target/order, changed timestamp and ordinary-prefix execution were
+refused. No production partial serving is mounted.
+
+The target executable exposes the explicit offline command
+`rustok-migrate restore-phase --schema standard|iggy --isolated-target --acknowledge SHA request.json`.
+The request is prepared from a verified archive and private full or partial
+reviewed import receipt by the backup CLI. Both modes share the same request
+and runner; the full mode requires every captured owner and no exclusions.
+The request carries the general `import_acknowledgement_sha256` field;
+reprepare transient requests generated before this change. The adapter requires its exact digest
+acknowledgement and compares the SHA-256 of the actual linked inventory's
+canonical export bytes before connecting. It selects the explicit compiled
+schema instead of guessing from sparse history; full and phase `up`
+continue to use ordinary admission. The same restored-phase runner
+rechecks the target and executes only the verified pending boundary.
+This operation is restricted to an isolated operator-controlled database,
+not a production authorization or serving receipt.
+[Run 51970685540](https://github.com/RusTokRs/RusTok/actions/runs/51970685540)
+on `21967c28` passed twelve exact unit invocations, both physical fixtures,
+scoped formatting and `cargo check --locked -p rustok-migrations
+--no-default-features --features composition-base --bin rustok-migrate`.
+The physical fixture exercised the real backup CLI handoff and shared
+adapter with synthetic executable owners; changed acknowledgement,
+compiled inventory and scope marker were refused. This is not an
+executed stock cross-scope restore.
+
+The Standard scope-binding marker is a separate installer admission fact
+currently represented in the journal, not a domain migration. A different
+scope marker or Iggy marker fails this path explicitly. Moving scope
+binding into separately admitted installation composition state, or
+another owner-proven non-destructive rebinding contract, is required before
+arbitrary differently scoped stock builds can serve restored data; no marker
+is deleted, forged or re-executed on a populated database.
+
+The recovery planner and archive preview now share one read-only binding
+classifier: unmarked, scoped Standard and Iggy declarations; exact same,
+Standard scope change, or unsupported layout change. Ambiguous, malformed
+or foreign-owner reserved markers fail closed. An unmarked declaration
+alone proves no layout. The separate admission design is recorded in the
+[restored journal ADR](../../../DECISIONS/2026-12-26-restored-journal-migration-phase.md#standard-composition-change-and-layout-admission).
+[Run 51975747318](https://github.com/RusTokRs/RusTok/actions/runs/51975747318)
+on `e8ef75ba` passed thirteen exact unit invocations, both physical
+fixtures, formatting and stock composition-base CLI build; ambiguous
+and foreign-owner markers were refused. No ordinary host, installer or
+update behavior changes. [Run 51979751467](https://github.com/RusTokRs/RusTok/actions/runs/51979751467)
+on `6f4d2733` passed fourteen exact unit invocations, both physical
+fixtures, scoped formatting and the stock binary compile check.
+The full reviewed handoff applied interleaved pending steps on synthetic
+owners, retained exact history and replayed without writes.
+The installer can now compare its linked inventory's canonical digest
+with the independently signed target release and reviewed target digest;
+[Installer CLI run 51981334643](https://github.com/RusTokRs/RusTok/actions/runs/51981334643)
+passed the actual Core binary and sixteen exact installer invocations;
+[archive regression 51981334633](https://github.com/RusTokRs/RusTok/actions/runs/51981334633)
+was also green. Cross-scope execution remains closed.
+
+The reviewed restored-phase request now requires the observed PostgreSQL
+cluster system identifier and database OID as well as its isolated name.
+The same catalog query is used by the importer and migration owner; the
+locked non-reconnecting session revalidates the identity, primary and
+isolation facts before and after every migration. Wrong same-name database
+or a different incarnation cannot satisfy the binding. The restore operator
+must already have read access to `pg_control_system()`; the runner does
+not grant permissions. This is a physical identity observation, not an
+authenticated endpoint, archive, current operator or serving receipt.
+Old transient requests require a newly reviewed import.
+[Run 51985886227](https://github.com/RusTokRs/RusTok/actions/runs/51985886227)
+on `d92e15fd` passed fifteen exact unit invocations, both physical
+fixtures, formatting and stock CLI compilation; denied catalog permission,
+wrong OID and same-name foreign cluster were refused.
+
+The existing `export-migration-plan` binary is available with
+`composition-base` as well as the full composition. It exports the actual
+selected inventory without enabling unrelated modules merely for export.
+
+For a changed Standard composition, `review-standard-scope` is a
+separate read-only command consuming the reviewed archive's candidate
+request. It reuses the canonical restored planner and exact linked
+inventory digest. Only a changed Standard declaration is eligible;
+the prior platform marker is retained as history, the target marker is
+deferred, and no domain migration may depend on the deferred marker.
+The result exposes pending data steps and explicit false execution/serving
+authorization. Neither marker is applied by the command. The ordinary
+restored-phase runner continues to reject this candidate. Targeted synthetic
+handoff and stock Core CLI planning passed in
+[run 51987664635](https://github.com/RusTokRs/RusTok/actions/runs/51987664635)
+on `a1ab15e0` (fifteen exact unit invocations, both physical fixtures,
+formatting and actual stock Core exporter plus read-only command).
+The ordinary write path refused the scope candidate.
+
+### Signed isolated Standard scope execution
+
+A separate command is available on the target executable for independently
+authorized isolated DDL. The reviewed archive digest is not permission.
+The authorization contract `rustok.backup.standard_scope_execution.v1`
+uses canonical JSON, Ed25519 and the preconfigured recovery authority key;
+it binds the exact request acknowledgement, actor/operation/policy,
+signed target release receipt, reviewed source compatibility/target schema
+evidence digests and validity (at most one hour). The external authority
+must verify these facts/current policy before signing. The migration tool
+does not issue permits, resolve release revocation or verify opaque evidence
+references independently.
+
+```sh
+RUSTOK_RESTORE_AUTHORITY_PUBLIC_KEY=<trusted-key-base64> \
+  DATABASE_URL=<isolated-target-url> rustok-migrate restore-standard-scope \
+  --isolated-target --acknowledge <request-sha256> \
+  --authorization <signed-permit.json> --completion <new-private-receipt.json> scope-review.json
+```
+
+The target uses the same linked inventory, non-reconnecting writer lock,
+database identity and exact captured/pending boundary; it executes only
+domain steps, never installs the new binding marker or rewrites the old
+one. Authorization must remain valid when starting each new migration;
+a committed step from the valid window is reconciled before further
+work. Renew a valid permit for the identical request to resume. No
+ordinary installation, worker, traffic or serving path changes.
+The standalone ordinary `restore-phase` command still refuses a
+changed Standard scope. [Run 51989425801](https://github.com/RusTokRs/RusTok/actions/runs/51989425801)
+on `d6b8901c` passed fifteen targeted unit invocations, both physical
+fixtures, stock Core CLI checks and formatting. The real signed synthetic
+scope change committed only two domain steps, rolled back a deliberately
+failed step, resumed/no-op replayed and kept the captured rows/timestamps.
+Invalid/foreign/stale signatures and missing trust key refused. Production
+issuance and serving admission are not implemented.
+
+### Scope completion evidence
+
+The signed scope executor now records a typed, digest-bound receipt
+`rustok.backup.standard_scope_completion.v1` from the actual terminal
+journal on its same locked connection. It includes the signed permit
+digest, operation/actor, exact archive/request/inventory/release receipt,
+database name/cluster/OID, original journal digest, retained/deferred
+bindings, exclusions, completed data identities, and exact terminal
+journal rows with timestamps and matching digest. No receipt is produced
+for partial or interrupted execution. Exact replay with the same permit
+and journal produces identical evidence. The CLI requires a new private
+path, publishes via synced no-clobber file creation, and never overwrites
+a prior receipt. If publication fails after committed migrations, retain
+the existing target and replay the identical reviewed request with valid
+authority and a new path.
+
+The receipt is not signed, current or serving admission; the recipient
+must reverify the signed permit and current owner/schema/Storage/effects.
+The receipt's digest detects accidental changes; recomputing a hash is not
+a signature. Active schema, Storage and serving are always false.
+Targeted terminal journal, refusal and no-clobber evidence is pending CI.
+
 ### Verification evidence
 
 The seeded Modules phase test compares one uninterrupted run with a fresh

@@ -1,4 +1,4 @@
-//! Bounded, exact tenant installation inventory for operator commands.
+//! Bounded, exact scoped installation inventory for operator commands.
 //! Serving readiness is intentionally not inferred from admission status.
 use rustok_api::module_marketplace::{
     ArtifactInstallationInventoryItem, ArtifactTenantIntentInventory,
@@ -21,7 +21,7 @@ use super::{
 };
 use crate::{ArtifactModuleKind, ModuleCommandContext, backend::SupportedBackend};
 
-const MAX_TENANT_ARTIFACTS: usize = 1_000;
+const MAX_SCOPE_ARTIFACTS: usize = 1_000;
 
 impl SeaOrmArtifactInstallationStore {
     /// Returns retained non-uninstalled tenant-owned installations and
@@ -32,8 +32,31 @@ impl SeaOrmArtifactInstallationStore {
         tenant_id: Uuid,
         context: &ModuleCommandContext,
     ) -> Result<Vec<ArtifactInstallationInventoryItem>, ModuleInstallationError> {
-        let scope = ModuleInstallationScope::Tenant { tenant_id };
-        if tenant_id.is_nil() || !scope.matches_command_context(context) {
+        self.scoped_artifact_inventory(ModuleInstallationScope::Tenant { tenant_id }, context)
+            .await
+    }
+
+    /// Host-only platform projection; never returns tenant-owned installations
+    /// or tenant lifecycle rows. The caller must bind the host operator port.
+    pub async fn platform_artifact_inventory(
+        &self,
+        context: &ModuleCommandContext,
+    ) -> Result<Vec<ArtifactInstallationInventoryItem>, ModuleInstallationError> {
+        if self.operator_authorizer.is_none() {
+            return Err(ModuleInstallationError::OperatorAuthorizationDenied);
+        }
+        self.scoped_artifact_inventory(ModuleInstallationScope::Platform, context)
+            .await
+    }
+
+    async fn scoped_artifact_inventory(
+        &self,
+        scope: ModuleInstallationScope,
+        context: &ModuleCommandContext,
+    ) -> Result<Vec<ArtifactInstallationInventoryItem>, ModuleInstallationError> {
+        if matches!(scope, ModuleInstallationScope::Tenant { tenant_id } if tenant_id.is_nil())
+            || !scope.matches_command_context(context)
+        {
             return Err(ModuleInstallationError::OperatorAuthorizationDenied);
         }
         let tx = if self.operator_authorizer.is_some() {
@@ -46,6 +69,27 @@ impl SeaOrmArtifactInstallationStore {
         self.lock_operator_identity(&tx, &scope, context).await?;
         self.lock_current_operator(&tx, &scope, context).await?;
         let backend = SupportedBackend::new(tx.get_database_backend()).map_err(store_error)?;
+        let (intent_columns, intent_join, scope_predicate, values) = match scope {
+            ModuleInstallationScope::Tenant { tenant_id } => (
+                "lifecycle.enabled AS intent_enabled, lifecycle.revision AS intent_revision",
+                format!(
+                    "LEFT JOIN module_artifact_tenant_lifecycle lifecycle ON lifecycle.installation_id = installation.installation_id AND lifecycle.tenant_id = {}",
+                    backend.placeholder(1)
+                ),
+                format!(
+                    "((installation.scope_kind = 'tenant' AND installation.tenant_id = {tenant}) OR (installation.scope_kind = 'platform' AND installation.tenant_id IS NULL AND admission.status = 'active'))",
+                    tenant = backend.placeholder(1)
+                ),
+                vec![backend.uuid_value(tenant_id)],
+            ),
+            ModuleInstallationScope::Platform => (
+                "NULL AS intent_enabled, NULL AS intent_revision",
+                String::new(),
+                "installation.scope_kind = 'platform' AND installation.tenant_id IS NULL"
+                    .to_string(),
+                vec![],
+            ),
+        };
         let rows = tx.query_all_raw(Statement::from_sql_and_values(
             backend.db_backend(),
             format!(
@@ -55,24 +99,21 @@ impl SeaOrmArtifactInstallationStore {
                  CAST(installation.descriptor AS TEXT) AS descriptor,
                  admission.status, admission.revision, admission.permission_registration_status,
                  installation.capability_grant_revision, installation.previous_installation_id,
-                 installation.has_irreversible_migration, lifecycle.enabled AS intent_enabled,
-                 lifecycle.revision AS intent_revision
+                 installation.has_irreversible_migration, {intent_columns}
                  FROM module_artifact_installations installation
                  JOIN module_artifact_admissions admission ON admission.installation_id = installation.installation_id
-                 LEFT JOIN module_artifact_tenant_lifecycle lifecycle
-                    ON lifecycle.installation_id = installation.installation_id AND lifecycle.tenant_id = {tenant}
-                 WHERE ((installation.scope_kind = 'tenant' AND installation.tenant_id = {tenant})
-                    OR (installation.scope_kind = 'platform' AND installation.tenant_id IS NULL AND admission.status = 'active'))
+                 {intent_join}
+                 WHERE {scope_predicate}
                  AND NOT EXISTS (SELECT 1 FROM module_artifact_uninstall_operations uninstall
                                  WHERE uninstall.installation_id = installation.installation_id)
                  ORDER BY installation.slug, installation.version, installation.installation_id LIMIT {limit}",
-                tenant = backend.placeholder(1), limit = MAX_TENANT_ARTIFACTS + 1
+                limit = MAX_SCOPE_ARTIFACTS + 1
             ),
-            vec![backend.uuid_value(tenant_id)],
+            values,
         )).await.map_err(store_error)?;
-        if rows.len() > MAX_TENANT_ARTIFACTS {
+        if rows.len() > MAX_SCOPE_ARTIFACTS {
             return Err(store_error(
-                "tenant artifact inventory exceeds its bounded completeness limit",
+                "scoped artifact inventory exceeds its bounded completeness limit",
             ));
         }
         let mut items = Vec::with_capacity(rows.len());
@@ -113,15 +154,16 @@ impl SeaOrmArtifactInstallationStore {
                 &row.try_get::<String>("", "permission_registration_status")
                     .map_err(store_error)?,
             )?;
-            let intent_enabled: Option<bool> =
-                row.try_get("", "intent_enabled").map_err(store_error)?;
-            let intent_revision: Option<i64> =
-                row.try_get("", "intent_revision").map_err(store_error)?;
-            let tenant_intent = if descriptor.module_kind == ArtifactModuleKind::Optional
+            let tenant_intent = if matches!(scope, ModuleInstallationScope::Tenant { .. })
+                && descriptor.module_kind == ArtifactModuleKind::Optional
                 && matches!(
                     status.as_str(),
                     "admitted" | "installed" | "active" | "inactive" | "rolled_back"
                 ) {
+                let intent_enabled: Option<bool> =
+                    row.try_get("", "intent_enabled").map_err(store_error)?;
+                let intent_revision: Option<i64> =
+                    row.try_get("", "intent_revision").map_err(store_error)?;
                 let (enabled, revision) = match (intent_enabled, intent_revision) {
                     (None, None) => (true, 0),
                     (Some(enabled), Some(revision)) => (
@@ -164,12 +206,15 @@ impl SeaOrmArtifactInstallationStore {
                     "inventory grant",
                 )?
                 .to_string(),
-                previous_installation_id: if scope_kind == "tenant" {
+                previous_installation_id: if scope_kind == "tenant"
+                    || matches!(scope, ModuleInstallationScope::Platform)
+                {
                     previous_installation_id
                 } else {
                     None
                 },
-                rollback_prohibited: scope_kind == "platform"
+                rollback_prohibited: (scope_kind == "platform"
+                    && matches!(scope, ModuleInstallationScope::Tenant { .. }))
                     || bool_from_row(&row, backend, "has_irreversible_migration")?,
             });
         }

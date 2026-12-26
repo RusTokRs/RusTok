@@ -26,3 +26,32 @@ message ReadinessRequest {}
 message ReadinessResponse {
   bool ready = 1;
 }
+
+// Independently deployed registry-pull listener. No credentials, trust
+// decisions, CAS operations, tags or arbitrary registry API calls cross it.
+service ArtifactPullService {
+  rpc Fetch(ArtifactPullRequest) returns (stream ArtifactPullFrame);
+}
+message ArtifactPullRequest {
+  string registry = 1;
+  string repository = 2;
+  string digest = 3;
+  uint64 max_descriptor_bytes = 4;
+  uint64 max_payload_bytes = 5;
+}
+message ArtifactPullHeader {
+  string registry = 1;
+  string repository = 2;
+  string digest = 3;
+  bytes descriptor_json = 4;
+  string media_type = 5;
+  uint64 payload_size = 6;
+}
+message ArtifactPullComplete {}
+message ArtifactPullFrame {
+  oneof frame {
+    ArtifactPullHeader header = 1;
+    bytes chunk = 2;
+    ArtifactPullComplete complete = 3;
+  }
+}

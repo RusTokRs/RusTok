@@ -82,25 +82,62 @@ pub use native_candidate_lease::{
 mod oci;
 pub mod oci_admission;
 
-/// Best-effort removal of a staged artifact file.
-///
-/// Best-effort removal of a persisted staging temp file on a path whose
-/// primary result is already determined: a leftover file under the system
-/// temp dir is janitorial, and a removal failure must not mask that
-/// result. Lives at the crate root (not in the feature-gated `oci`
-/// module) because non-OCI ingestion paths stage files too and must
-/// clean them up whether or not the `oci-distribution` feature is on.
-pub(crate) async fn remove_staged_file_best_effort(path: &std::path::Path) {
-    if let Err(error) = tokio::fs::remove_file(path).await
-        && error.kind() != std::io::ErrorKind::NotFound
-    {
-        tracing::warn!(
-            path = %path.display(),
-            error = %error,
-            "Failed best-effort removal of staged file"
-        );
+/// Owns a private staged artifact across async cancellation and errors.
+pub(crate) struct ArtifactStagingFile {
+    path: Option<std::path::PathBuf>,
+}
+
+impl ArtifactStagingFile {
+    pub(crate) fn from_path(path: std::path::PathBuf) -> Self {
+        Self { path: Some(path) }
+    }
+
+    pub(crate) fn for_payload(payload: &ArtifactPayloadSource) -> Option<Self> {
+        match payload {
+            ArtifactPayloadSource::TemporaryFile(path) => Some(Self::from_path(path.clone())),
+            ArtifactPayloadSource::Bytes(_) => None,
+        }
+    }
+
+    #[cfg(all(test, feature = "oci-distribution"))]
+    pub(crate) fn new(stage_id: uuid::Uuid) -> Self {
+        Self {
+            path: Some(std::env::temp_dir().join(format!("rustok-artifact-stage-{stage_id}"))),
+        }
+    }
+
+    #[cfg(feature = "oci-distribution")]
+    pub(crate) fn path(&self) -> &std::path::Path {
+        // INVARIANT: staging path is guaranteed present until persist() takes it
+        self.path
+            .as_deref()
+            .expect("staging path is available until it is persisted")
+    }
+
+    #[cfg(feature = "oci-distribution")]
+    pub(crate) fn persist(mut self) -> std::path::PathBuf {
+        // INVARIANT: staging path is guaranteed present until persist() takes it
+        self.path
+            .take()
+            .expect("staging path is available until it is persisted")
     }
 }
+
+impl Drop for ArtifactStagingFile {
+    fn drop(&mut self) {
+        if let Some(path) = self.path.as_ref()
+            && let Err(error) = std::fs::remove_file(path)
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            tracing::warn!(
+                path = %path.display(),
+                error = %error,
+                "Failed cleanup of artifact staging file during drop"
+            );
+        }
+    }
+}
+
 mod lifecycle_transition_fence;
 #[cfg(feature = "oci-distribution")]
 mod oci_transport;

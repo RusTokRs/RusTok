@@ -27,6 +27,13 @@ pub(crate) fn tenant_route_scope(path: &str) -> TenantRouteScope {
         rustok_api::context::LoginTenant::PATH
             | crate::controllers::artifact_initial_admission::PLATFORM_PATH
             | crate::controllers::artifact_initial_admission::PLATFORM_PREVIEW_PATH
+            | crate::controllers::artifact_platform_lifecycle::INVENTORY_PATH
+            | crate::controllers::artifact_platform_lifecycle::START_PATH
+            | crate::controllers::artifact_platform_lifecycle::CHECKPOINT_PATH
+            | crate::controllers::artifact_platform_lifecycle::ROLLBACK_PATH
+            | crate::controllers::artifact_platform_lifecycle::FINALIZE_PATH
+            | crate::controllers::artifact_platform_lifecycle::DEACTIVATE_PATH
+            | crate::controllers::artifact_platform_lifecycle::UNINSTALL_PATH
             | "/metrics"
             | "/api/openapi.json"
             | "/api/openapi.yaml"
@@ -87,6 +94,26 @@ mod tests {
         for path in [
             crate::controllers::artifact_initial_admission::PLATFORM_PATH,
             crate::controllers::artifact_initial_admission::PLATFORM_PREVIEW_PATH,
+        ] {
+            assert_eq!(tenant_route_scope(path), TenantRouteScope::GlobalOperator);
+            assert_eq!(
+                tenant_route_scope(&format!("{path}/extra")),
+                TenantRouteScope::TenantBound
+            );
+        }
+    }
+
+    #[test]
+    fn platform_artifact_lifecycle_routes_are_exact_global_paths() {
+        use crate::controllers::artifact_platform_lifecycle::*;
+        for path in [
+            INVENTORY_PATH,
+            START_PATH,
+            CHECKPOINT_PATH,
+            ROLLBACK_PATH,
+            FINALIZE_PATH,
+            DEACTIVATE_PATH,
+            UNINSTALL_PATH,
         ] {
             assert_eq!(tenant_route_scope(path), TenantRouteScope::GlobalOperator);
             assert_eq!(

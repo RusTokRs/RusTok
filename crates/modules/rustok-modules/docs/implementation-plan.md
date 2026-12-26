@@ -3052,9 +3052,21 @@ were intentionally not run.
   explicit platform release approval, and checks exact actor, scope and
   request authority at each owner transaction boundary. It shares the
   tenant pipeline, CAS, verifier, registrar and I/O limit; no browser receives
-  a host credential and no activation follows admission. Platform lifecycle,
-  private credential access and mounted platform-specific verification
-  remain separate production milestones. See the
+  a host credential and no activation follows admission. The host-only
+  governed lifecycle now has scope-bound inventory, activation, rollback,
+  finalization, deactivation and inactive uninstall; exact platform serving
+  policy separately approves global selection. Cross-tenant reads fail closed
+  under incomplete RLS and retained disable intents cannot be lost by a
+  replacement. All applicable composed executor pools must provide current
+  candidate/predecessor smoke; a runtime/ABI change requires maintenance.
+  Private credential access and mounted platform-specific verification
+  remain separate production milestones. Scoped verification passed 55
+  installation-owner tests, 13 runtime cases, three transition preflight
+  cases and four PostgreSQL 17.12 cases including dual-replica scope,
+  withdrawal, incomplete RLS visibility and overlapping claim fencing.
+  The multi-pool governed case uses an injected smoke probe and real owner
+  checkpoints/receipts; it does not establish mounted executor/fleet behavior.
+  See the
   [server README](../../../../apps/server/docs/README.md#tenant-initial-artifact-admission-2026-12-25)
   and [consolidation plan §3.2](../../../../docs/modules/module-control-plane-consolidation-plan.md#32-dependency-resolution-and-lock-graph).
   Tenant admission follow-up (2026-12-25, owner base `18cf560b`):
@@ -3755,6 +3767,27 @@ mutating current intent or emitting another outbox fact.
   package, calls the isolated verifier through readiness-gated mTLS, and records
   both immutable facts through owner operations. The server, Alloy, MCP, AI, and
   module runtime receive neither registry credentials nor trust roots.
+- Private initial admission now composes the existing ArtifactRegistry port
+  through a deployment-selected, separate mTLS pull worker. The worker owns
+  exact peer/repository authorization, a distinct read-only broker exchange
+  and bounded verified OCI transfer; the host retains the independent
+  verifier and rechecks the streamed payload in private staging. Neither
+  a registry secret nor a remote filesystem path crosses this boundary.
+  The local staging owner survives cancellation through verification and CAS,
+  including external prebuilt, release admission and publication evidence
+  consumers. A disposable real Distribution 2.8.3 HTTPS registry and actual
+  independently mounted mTLS pull-worker binary passed the multi-chunk
+  digest readback and denied missing peer/repository/digest, expired or
+  wrong-scope/publication-shaped broker replies, bad registry credentials,
+  undersized bounds and worker loss. No staged worker files remained.
+  Production credential issuer, signed artifact verification and end-to-end
+  deployed owner/fleet acceptance remain separate evidence. Scoped owner
+  verification passed 57 installation cases, 16 OCI/strict transport/
+  publication cases, and both ignored owner scenarios on disposable UTF-8
+  PostgreSQL 17.12 (75 total). The external prebuilt and OCI release-admission
+  integration suites added 17 successful cases; the separate anonymous live
+  fixture remained ignored in favor of the authenticated mounted pull fixture.
+  Cancellation during pending verification removes the private staging file.
 - [x] Project configured-registry freshness through the owner catalog port.
   The neutral `rustok-api::MarketplaceRegistryFreshness` contract carries only
   logical registry identity, typed status, last-success Unix milliseconds, and

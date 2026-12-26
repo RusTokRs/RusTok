@@ -6,6 +6,8 @@ on:
     paths:
       - '.github/workflows/installer-cli-preflight.yml'
       - 'crates/utils/rustok-installer-cli/src/lib.rs'
+      - 'crates/utils/rustok-installer-cli/src/backup_target.rs'
+      - 'crates/utils/rustok-installer-persistence/src/backup_target.rs'
       - 'crates/utils/rustok-installer-cli/src/contract_tests.rs'
       - 'crates/utils/rustok-installer/src/execution.rs'
       - 'crates/utils/rustok-installer/tests/base_bundle_install_tests.rs'
@@ -55,7 +57,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          export RUSTOK_BACKUP_TARGET_CI_DIR="$RUNNER_TEMP"
           for test_name in \
+            tests::backup_target_inspection_binds_signed_release_to_real_linked_inventory \
             tests::plan_preflight_and_apply_dry_run_refuse_ambiguous_inputs_before_target_mutation \
             tests::plan_checks_receipt_topology_and_dry_run_validates_execution_options \
             tests::plan_command_redacts_plaintext_secrets_without_runtime_database \
@@ -99,6 +103,27 @@ jobs:
           set -euo pipefail
           cargo build --locked -p rustok-cli --no-default-features --bin rustok-cli
           cli=target/debug/rustok-cli
+          # Explicit-target inspection must dispatch even with an invalid DB
+          # URL, reject missing selector arguments, and redact the URL.
+          if RUSTOK_DATABASE_URL=fixture-raw-secret "$cli" install inspect-backup-target > "$RUNNER_TEMP/backup-target.out" 2> "$RUNNER_TEMP/backup-target.err"; then exit 1; fi
+          grep -Fq 'backup target inspection requires --event-delivery' "$RUNNER_TEMP/backup-target.err" "$RUNNER_TEMP/backup-target.out"
+          if grep -Fq 'fixture-raw-secret' "$RUNNER_TEMP/backup-target.err" "$RUNNER_TEMP/backup-target.out"; then exit 1; fi
+          RUSTOK_DATABASE_URL=fixture-raw-secret "$cli" install inspect-backup-target \
+            --event-delivery outbox --target-inventory-sha256 "$(cat "$RUNNER_TEMP/backup-target-inventory")" \
+            --base-distribution-receipt "$RUNNER_TEMP/backup-target-receipt.json" \
+            --base-distribution-public-key "$(cat "$RUNNER_TEMP/backup-target-public-key")" > "$RUNNER_TEMP/backup-target-valid.out"
+          python3 - <<'PYBACKUP'
+          import json, os
+          from pathlib import Path
+          root = Path(os.environ["RUNNER_TEMP"])
+          raw = (root / "backup-target-valid.out").read_text()
+          assert "fixture-raw-secret" not in raw
+          assert (root / "backup-target-public-key").read_text() not in raw
+          review = json.loads(raw.split("\n", 1)[1])
+          assert review["target_inventory_sha256"] == (root / "backup-target-inventory").read_text()
+          assert review["event_delivery"] == "outbox"
+          assert review["execution_authorized"] is False and review["serving_authorized"] is False
+          PYBACKUP
           "$cli" install status --session-id 00000000-0000-0000-0000-000000000001 > "$RUNNER_TEMP/exact-status.out"
           "$cli" install status > "$RUNNER_TEMP/latest-status.out"
           if "$cli" install status --session-id 00000000-0000-0000-0000-000000000003 > "$RUNNER_TEMP/missing-status.out"; then exit 1; else test "$?" = 1; fi
@@ -126,4 +151,6 @@ jobs:
           if grep -Fq 'fixture-raw-secret' "$RUNNER_TEMP/unavailable-status.err" "$RUNNER_TEMP/unavailable-status.out"; then exit 1; fi
       - name: Check installer CLI formatting
         if: always()
-        run: cargo fmt -p rustok-installer-cli -p rustok-cli -- --check
+        run: |
+          cargo fmt -p rustok-installer-cli -p rustok-cli -- --check
+          rustfmt --check --edition 2024 --config skip_children=true crates/utils/rustok-installer-persistence/src/backup_target.rs

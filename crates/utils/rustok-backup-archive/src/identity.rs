@@ -591,6 +591,7 @@ pub enum ForwardBlocker {
     MissingAppliedHistory,
     NonPrefixHistory,
     NontransactionalPending,
+    InstallationBindingChanged,
     RegistryEvidenceIncomplete,
     MigrationOwnerChanged,
     MigrationSourceChanged,
@@ -613,6 +614,9 @@ pub fn review_forward(
                 blockers.push(ForwardBlocker::MissingAppliedHistory);
             } else if names.ordered_applied_prefix.is_none() {
                 blockers.push(ForwardBlocker::NonPrefixHistory);
+            }
+            if !names.installation_bindings_changed.is_empty() {
+                blockers.push(ForwardBlocker::InstallationBindingChanged);
             }
             if !names.target_nontransactional_pending.is_empty() {
                 blockers.push(ForwardBlocker::NontransactionalPending);

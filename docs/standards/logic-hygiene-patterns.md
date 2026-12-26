@@ -134,8 +134,12 @@ pause the same service after warmup in both profiles and check recovery.
   but PostgreSQL admission and uninstall RLS policies still filtered tenant
   rows. CAS reference checks treated hidden live references as absence;
   reverification also included permanently uninstalled inactive admissions.
+  The same incomplete view could let a platform serving mutation miss an
+  active tenant dependent, UI collision or explicit withdrawal.
 - **Correction:** reject incomplete cross-tenant visibility on the same
-  transaction as reference inventory, collection admission or reverification.
+  transaction as reference inventory, collection admission, reverification,
+  or platform lifecycle dependency selection. The serving boundary additionally
+  verifies tenant intent visibility before interpreting absence.
   Retain relation locks through commit. Exclude terminal uninstall receipts
   from both initial and cursor scans before the scan budget. Do not broaden
   tenant RLS permissions solely to make maintenance appear successful.
@@ -146,6 +150,22 @@ pause the same service after warmup in both profiles and check recovery.
   policies and confirmed the visibility predicate; both SQLite cursor queries
   excluded terminal uninstalls. The focused Rust lifecycle and PostgreSQL
   visibility regressions passed locally on 2026-12-23.
+
+### P-GOVERNED-POOL-COVERAGE — Evaluate the entire applicable topology
+
+- **Category:** readiness, deployment consistency and branch completeness.
+- **Failure:** the governed transition evaluated the first supporting
+  executor and then required receipts on every declared pool. A mixed
+  runtime topology or two applicable pools could never meet that contract.
+- **Correction:** bind each declared pool to exactly one composed service
+  by its full runtime identity, select only registered payload support,
+  enforce placement on every applicable pool, and smoke the exact candidate
+  and retained predecessor on each. Missing/stale/duplicate services
+  deny selection; a runtime-kind/ABI change requires maintenance. A
+  mismatched placement is a failure rather than an unsupported payload.
+- **Detection:** `rg -n 'select_governed_readiness_pools|check_automatic_mode_eligibility' crates/modules/rustok-modules/src`.
+- **Evidence:** [governed owner](../../crates/modules/rustok-modules/src/transition_service.rs)
+  and [platform lifecycle regression](../../crates/modules/rustok-modules/src/installation/tests/resolution.rs).
 
 ### P-LIFECYCLE-RECEIPT-ACTOR — Bind replay to the authenticated actor
 
@@ -1480,6 +1500,10 @@ See the [static lifecycle projection](../../crates/modules/rustok-modules/src/li
   On unexpected invalidation keys use full-cache eviction, not a silent
   selective-invalidation miss. Preserve the canonical `*` global key,
   and reject a nil tenant UUID as an invalid selective-invalidation key.
+  A lifecycle envelope with the canonical platform nil sentinel is a global
+  invalidation, not an invalid tenant key: classify it before rotating the
+  tenant generation, using `platform_wide_policy_event(event, envelope.tenant_id)`.
+  The same classification controls the synchronous local policy eviction.
 - **Verification:** Unit source tests cover gap, changed/unchanged
   reconciliation, unrelated tenant policies and malformed keys; unrun.
 
@@ -7630,6 +7654,17 @@ unnamed worker-owned inode before execution, link the exact synced descriptor
 create-only, and require a stable single-link private file in the retained
 root during recovery. Sync the existing directory name before accepting it.
 Verify with terminal_receipt_rejects_aliases_permissions_and_attempt_root_replacement.
+
+For immutable artifact ingestion, an async cleanup statement after verification
+or CAS cannot run if that future is dropped. Create a private staging file
+create-only, assume cleanup ownership only after successful creation, and
+transfer its RAII owner across every await until the next owner consumes it.
+A failed create must not unlink another file; an interrupted pull must not
+leave a complete-looking local stage. Distributed pull streams require both
+the exact size/digest and a terminal frame plus successful EOF, not just a
+matching prefix. Verify cancellation while trust verification is pending,
+overlong/truncated streams, and wrong reference/media type. The local
+cancellation proof does not establish remote registry or deployment quiescence.
 
 
 

@@ -96,6 +96,28 @@ try {
     fail('dynamic module publication must verify the uploaded manifest by digest, not by tag');
   }
 
+  const admission = fs.readFileSync(path.join(root, 'apps/server/src/services/artifact_initial_admission.rs'), 'utf8');
+  const privateWorker = fs.readFileSync(path.join(root, 'crates/workers/rustok-registry-validation-worker/src/bin/rustok-registry-pull-worker.rs'), 'utf8');
+  const pullTransport = fs.readFileSync(path.join(root, 'crates/workers/rustok-verification-transport/src/artifact_pull.rs'), 'utf8');
+  for (const marker of ['RegistryAccess::Private', 'GrpcArtifactRegistry::connect_with_tls', 'config.registry_for(&command.reference).await?']) {
+    if (!admission.includes(marker)) fail(`private initial admission missing boundary: ${marker}`);
+  }
+  for (const marker of ['CommandRegistryCredentialBroker', 'RegistryCredentialLease', 'RegistryAuth::Basic', 'acquire_pull(']) {
+    if (admission.includes(marker)) fail(`application admission must not own registry credentials: ${marker}`);
+  }
+  for (const marker of ['acquire_pull(&target', 'OciDistributionArtifactRegistry::strict(auth)', 'lease.ensure_valid()', 'ArtifactPullGrpcService::new', 'MutualTlsListenerConfig::from_env_prefix']) {
+    if (!privateWorker.includes(marker)) fail(`pull worker missing boundary: ${marker}`);
+  }
+  for (const marker of ['CosignArtifactSigner', 'publish_signed_oci_artifact', 'RegistryCredentialBroker::acquire', 'strict_anonymous', 'Database::connect']) {
+    if (privateWorker.includes(marker)) fail(`pull worker must not expose publication or owner state: ${marker}`);
+  }
+  for (const marker of ['peer_certificate_fingerprint(&request)?', 'self.authorize(&peer, request.get_ref())?', 'self.admission.acquire().await?', 'timeout_at(deadline', 'Frame::Complete', 'package.verify(limits).await?', 'path.keep()']) {
+    if (!pullTransport.includes(marker)) fail(`artifact pull stream missing boundary: ${marker}`);
+  }
+  if (pullTransport.indexOf('self.authorize(&peer, request.get_ref())?') > pullTransport.indexOf('self.admission.acquire().await?')) {
+    fail('peer and repository authorization must precede registry IO/admission');
+  }
+
   console.log('[verify-oci-registry-transport-policy] strict OCI transport policy verified');
 } catch (error) {
   if (error instanceof Error && error.message.startsWith('[verify-oci-registry-transport-policy]')) {

@@ -7,6 +7,8 @@ mod journal;
 mod pack;
 mod restore_db;
 mod restore_storage;
+mod restored_request;
+mod reviewed_import;
 
 pub use capture::capture_quiesced;
 pub use composition::{
@@ -22,8 +24,19 @@ pub use journal::{
     preview_migration_names,
 };
 pub use pack::pack;
-pub use restore_db::{DatabaseRestore, restore_database};
+pub use restore_db::{
+    DatabaseRestore, ReviewedDatabaseRestore, restore_database, restore_database_full,
+    restore_database_partial,
+};
 pub use restore_storage::restore_local_storage;
+pub use restored_request::{
+    prepare_full_migration_request, prepare_partial_migration_request,
+    prepare_standard_scope_review,
+};
+pub use reviewed_import::{
+    ExcludedOptionalModule, ReviewedRestorePlan, ReviewedRestorePreview, preview_full_restore,
+    preview_partial_restore,
+};
 
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};

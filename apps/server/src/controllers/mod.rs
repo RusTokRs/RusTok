@@ -2,6 +2,7 @@ pub mod admin_events;
 pub mod artifact_http;
 pub mod artifact_initial_admission;
 pub mod artifact_permissions;
+pub mod artifact_platform_lifecycle;
 pub mod artifact_security;
 pub mod auth;
 pub mod channel;

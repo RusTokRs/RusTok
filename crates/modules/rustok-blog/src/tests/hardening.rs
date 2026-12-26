@@ -176,7 +176,7 @@ pub(crate) async fn insert_route(
             [crate::entities::blog_post_route::Model {
                 source_route: source_route.clone(),
                 target_kind: target_kind.to_string(),
-                target_id: target_id,
+                target_id,
                 created_at: now,
                 updated_at: now,
             }],

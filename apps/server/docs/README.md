@@ -3723,9 +3723,45 @@ seven artifact-security and fourteen host-authority tests (one overlap).
 Owner regression passed 53 installation cases and both disposable PostgreSQL
 17.12 installation scenarios; the concurrent platform admission creates one
 receipt/event and no active selection. Registry/verifier ports in the owner
-case are test fixtures. Platform lifecycle activation/rollback/uninstall,
-private registry credential-broker composition and fleet-wide mounted OCI/host
-verification remain open. Authenticated
+case are test fixtures. Separate host-only platform lifecycle REST paths now
+expose bounded platform inventory, governed automatic start, exact checkpoint,
+transition rollback/finalization, deactivation and inactive uninstall.
+The machine operator must carry current Host Manage authority throughout the
+owner transaction. Fresh serving requires exact global approval including
+`allow_platform_serving: true` for the root and frozen platform dependencies;
+an admission-only approval cannot select a platform default. The owner
+preserves explicit tenant withdrawals across version selection and denies
+incomplete cross-tenant RLS visibility. Platform-scoped lifecycle events
+invalidate the local and durable shared policy generation for all tenants.
+Governed smoke evaluates every applicable composed pool and its retained
+predecessor; unrelated runtime pools do not fabricate receipts, and incomplete
+or stale topology fails closed. Cross-runtime/ABI replacement requires
+maintenance. The transport never exposes tenant authority, arbitrary rollback
+targets, or a direct activation path. See the
+[deployment reference](../../../docs/operations/configuration-reference.md#52-initial-artifact-admission).
+Initial admission selects the registry reader from the cached deployment
+policy: strict anonymous HTTPS for public registries, or a separate mTLS
+pull-only worker for private registries. The worker owns the read-only
+credential exchange and permits exact peer/repository pairs only. The server
+receives bounded descriptor/payload frames, verifies the returned identity and
+digest again, and reuses the same authorized installer, independent verifier,
+CAS and idempotent receipt path. Private failure never triggers anonymous
+fallback; exact committed replay still precedes worker access. Production
+credential issuer, signed verifier and fleet-wide mounted OCI/host proof
+remain open. The separate disposable HTTPS Distribution 2.8.3 rehearsal
+verified the actual mTLS pull-worker process, credential helper, denied
+peer/repository/lease and wrong authentication, and multi-frame digest
+readback with cleaned staging. It did not mount the application DB/CAS or
+production Cosign verifier. With the private reader wired, 14
+initial-admission checks and 34 distinct related platform lifecycle, artifact
+security, and host-authority checks passed under the no-default-feature server
+profile (48 total). On the previous platform-lifecycle slice the no-default-feature
+server run passed six dedicated platform lifecycle cases and 54 distinct
+adjacent admission, security, host-authority and cache regressions. The
+mounted application router denies tenant/host-read/missing authority,
+scope injection, and non-application host routes. The global cache test
+verifies both synchronous local and durable generation invalidation.
+Authenticated
 GraphQL plain/governed activation and direct/transition rollback now bind
 the same direct-session operator and exact current deployment approval
 through owner selection. A missing deployment policy rejects new selection,

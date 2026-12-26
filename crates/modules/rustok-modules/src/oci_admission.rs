@@ -399,24 +399,16 @@ impl OciReleaseAdmissionService {
             .fetch(&command.reference, self.limits)
             .await
             .map_err(|e| OciReleaseAdmissionError::Registry(e.to_string()))?;
-        let temporary_payload_path = match &package.payload {
-            ArtifactPayloadSource::TemporaryFile(path) => Some(path.clone()),
-            ArtifactPayloadSource::Bytes(_) => None,
-        };
-        let result = self
-            .admit_fetched_release(
-                command,
-                backend,
-                scope_kind,
-                scope_tenant_key,
-                request_digest,
-                package,
-            )
-            .await;
-        if let Some(path) = temporary_payload_path {
-            crate::remove_staged_file_best_effort(&path).await;
-        }
-        result
+        let _staging = crate::ArtifactStagingFile::for_payload(&package.payload);
+        self.admit_fetched_release(
+            command,
+            backend,
+            scope_kind,
+            scope_tenant_key,
+            request_digest,
+            package,
+        )
+        .await
     }
 
     async fn admit_fetched_release(
@@ -498,7 +490,6 @@ impl OciReleaseAdmissionService {
 
                 let size = staged.size_bytes;
                 let publish_result = self.blobs.publish(&staged).await;
-                crate::remove_staged_file_best_effort(&path).await;
 
                 if let Err(error) = publish_result {
                     self.blobs.discard_best_effort(&staged).await;

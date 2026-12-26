@@ -4,6 +4,7 @@
 Independent durable worker for origin-aware registry artifact validation. Operates outside `apps/server` as an autonomous worker process polling validation queues, verifying artifact payloads,Deriving OCI bundles, enforcing supply-chain policies, and writing terminal audit outcomes.
 
 ## Public surface
+- Binary `rustok-registry-pull-worker`: independent exact-repository mTLS pull listener using a deployment-pinned read-only credential broker; no database, CAS, signing or publication commands. See [configuration and mounted fixture](README.md#isolated-initial-admission-pull-worker).
 - `RegistryValidationWorker`: Worker process runtime handling queue polling, artifact fetching, and result persistence.
 - `RegistryValidationPublicationPolicy`: Strongly typed supply chain policy configuration covering registry ID, trust/capability policy revisions, and build service issuer/revision identities.
 - `RegistryValidationAlloyPublication`: Deployment-owned adapter bundle for turning reviewed Rhai workspaces into signed OCI packages.

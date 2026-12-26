@@ -169,6 +169,11 @@ host with admission disabled.
 | `RUSTOK_MODULE_INITIAL_ADMISSION_VERIFICATION_SERVER_CA_PEM` | Trusted verifier CA file path. |
 | `RUSTOK_MODULE_INITIAL_ADMISSION_VERIFICATION_SERVER_DOMAIN` | Expected verifier TLS server identity. |
 | `RUSTOK_MODULE_INITIAL_ADMISSION_POLICY_JSON` | Bounded strict JSON: trust/capability revisions, approved registry IDs/hosts and exact tenant or explicitly platform-scoped release policies. |
+| `RUSTOK_MODULE_INITIAL_ADMISSION_REGISTRY_ENDPOINT` | HTTPS gRPC endpoint of the isolated pull-only worker; required exactly when at least one registry uses private access. |
+| `RUSTOK_MODULE_INITIAL_ADMISSION_REGISTRY_CLIENT_CERT_PEM` | Pull worker client certificate file (its exact leaf fingerprint is independently allowed by that worker). |
+| `RUSTOK_MODULE_INITIAL_ADMISSION_REGISTRY_CLIENT_KEY_PEM` | Pull worker client private key file path. |
+| `RUSTOK_MODULE_INITIAL_ADMISSION_REGISTRY_SERVER_CA_PEM` | Trusted pull worker CA file path. |
+| `RUSTOK_MODULE_INITIAL_ADMISSION_REGISTRY_SERVER_DOMAIN` | Expected pull worker TLS server identity. |
 
 The policy shape is:
 
@@ -176,7 +181,7 @@ The policy shape is:
 {
   "trust_policy_revision": 1,
   "capability_policy_revision": 1,
-  "registries": [{"registry_id": "official", "host": "<deployed-registry-host>"}],
+  "registries": [{"registry_id": "official", "host": "<deployed-registry-host>", "access": "private"}],
   "releases": [{
     "tenant_id": "<tenant-uuid>",
     "slug": "<published-module-slug>",
@@ -197,11 +202,24 @@ The policy shape is:
 }
 ```
 
-Replace placeholders with the exact owner-published identities. The `tenant_id`
-field is mandatory: a nonnil UUID approves only that tenant and explicit
+Replace placeholders with the exact owner-published identities. Registry
+`access` is either `anonymous` (also the default for existing public registry
+configuration) or `private`. A host cannot be configured with conflicting
+access modes through different logical registry IDs. Private access requires
+the complete separate pull-worker endpoint and mTLS configuration at bootstrap.
+There is no anonymous retry or broker credential in the application process.
+The pull worker validates the same exact registry/repository and authenticated
+deployment peer against its own mounted allowlist before calling a pinned
+read-only credential helper. See the
+[isolated pull worker configuration](../../crates/workers/rustok-registry-validation-worker/README.md#isolated-initial-admission-pull-worker).
+The independent trust verifier still requires its own approved read-only
+registry access for signature and attestation evidence; the pull worker does
+not grant verifier or serving authority.
+
+The `tenant_id` field is mandatory: a nonnil UUID approves only that tenant and explicit
 JSON `null` approves only platform scope. Omission is invalid; the same
 slug/version can have distinct scope approvals. Platform entries cannot set
-`allow_platform_fallback` to true. They are consumed exclusively through
+`allow_platform_fallback` to true. Admission consumes them through
 `POST /api/operator/modules/artifact-admission/preview` and
 `POST /api/operator/modules/artifact-admission` with a separately configured
 `X-RusTok-Host-Token` of `manage` authority (see host authority credentials
@@ -211,6 +229,45 @@ platform actor comes solely from the host credential. The tenant endpoints
 and tenant session privileges cannot admit a platform artifact. Both paths
 share the same two concurrent external-I/O slots per application host.
 Platform admission does not activate the artifact or grant tenant access.
+
+Platform serving is separately opt-in. On an exact **platform** release entry
+(`"tenant_id": null`), set `"allow_platform_serving": true` only when the
+deployment has approved it as the platform default, including the exact
+frozen platform dependency closure. Omitted/false denies new selection;
+tenant entries cannot set it. The global default is inherited according to
+the existing per-installation tenant intent contract. A prior explicit tenant
+withdrawal cannot be lost when replacing/restoring a platform release: the
+target must retain an explicit disabled intent for that tenant before selection.
+This requires review, not synthesizing tenant receipts.
+
+The machine-operator lifecycle uses the same host manage credential on these
+application-host-only paths:
+
+- `GET /api/operator/modules/artifacts`: bounded platform admission inventory
+  and exact selection CAS revisions, not observed node readiness.
+- `POST /api/operator/modules/artifact-transitions/start`: reviewed
+  `installationId`, decimal-string `expectedRevision`, bounded
+  `observationSeconds`, `reason`, and `idempotencyKey`. The host derives
+  placement, matching executor pools and readiness; no direct activation.
+- `GET /api/operator/modules/artifact-transitions/checkpoint?operationId=<uuid>`:
+  exact platform checkpoint; no tenant checkpoint fallback.
+- `POST /api/operator/modules/artifact-transitions/rollback`: exact
+  `operationId`, decimal-string `expectedRevision`, `reason` and
+  `idempotencyKey`; the owner selects only its retained direct predecessor.
+- `POST /api/operator/modules/artifact-transitions/finalize`: exact
+  `operationId`, decimal-string `expectedRevision`, `idempotencyKey`;
+  the owner checks observation/finalization conditions.
+- `POST /api/operator/modules/artifacts/deactivate` and `/uninstall` use
+  `installationId`, decimal-string `expectedRevision`, `reason` and
+  `idempotencyKey`; only inactive eligible installations are removable,
+  and removal never purges retained data.
+
+Fresh global selection/withdrawal fails closed when the database owner cannot
+prove complete admission, uninstall and tenant intent visibility under RLS.
+Do not weaken tenant policies to bypass this guard. A successful owner
+selection is not fleet-mounted readiness. Host credentials must never be
+exposed through either tenant Admin.
+
 
 An empty grant list explicitly denies all host capabilities; nonempty grants must
 name declared capabilities with their concrete constraints. Neither
@@ -226,9 +283,10 @@ admit, activate, roll back or uninstall platform-scope installations. Configurat
 at host initialization; distribute the same reviewed revision across all
 replicas and restart them before treating policy changes as fleet-wide.
 The server compares the exact actual policy/graph confirmation digest on
-every new write. Only approved public/anonymous strict HTTPS registry reads
-are composed in this slice; no private credential or arbitrary remote host
-fallback is available. Durable storage and strict transactional event
+every new write. The chosen registry reader uses either approved anonymous strict HTTPS or
+authenticated, bounded mTLS pull-worker streaming from an approved private
+registry. No private credential or arbitrary remote host fallback is available
+to the application process. Durable storage and strict transactional event
 publishing must be configured. The normal HTTP timeout bounds an admission
 attempt; use the original digest and idempotency UUID to recover an uncertain
 response rather than assuming the operation did not commit.

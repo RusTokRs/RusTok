@@ -38,6 +38,39 @@ The `requested_session_id` is the CLI-issued attempt correlation ID passed
 to the shared executor, not evidence that a durable target session exists.
 The `requires_recovery` and `next_action` fields are machine-readable.
 
+## Inspect a signed backup target
+
+Use the trusted target distribution's CLI and a separately provisioned
+release receipt/public key, not a key or receipt from the backup. Supply
+the target inventory SHA-256 from the reviewed restore request. Explicitly
+select Outbox (Standard) or Iggy; the CLI verifies the actual compiled
+inventory for that schema, not a user-supplied plan or database.
+
+```sh
+rustok-cli install inspect-backup-target \
+  --event-delivery outbox \
+  --target-inventory-sha256 <reviewed-target-inventory-sha256> \
+  --base-distribution-receipt <signed-target-receipt.json> \
+  --base-distribution-public-key <trusted-public-key-base64>
+```
+
+The existing Installer/Modules Ed25519 verifier checks the receipt and
+validity window; the read-only adapter checks the linked host composition
+and the signed `migration_plan_digest` against the canonical linked
+inventory digest (SHA-256 of the export JSON including its final newline,
+with `sha256:` prefix in the signed receipt). Opaque placeholder digests
+cannot satisfy this check. The output is redacted target evidence with
+both execution and serving authorization false. It does not verify current
+revocation, source provenance, data contracts or the destination database;
+does not launch anything; and must not serve as an admission receipt.
+Existing release signer integration and owner authorization are follow-up
+work. [Installer CLI run 51981334643](https://github.com/RusTokRs/RusTok/actions/runs/51981334643)
+on `2616ef3b` passed sixteen exact test invocations, formatting and the
+real stock Core CLI dispatch with an unusable database URL. Correct signed
+canonical inventory succeeded, while wrong digest/layout/composition,
+tampered/expired receipt and unsupported option were refused. No actual
+database or cross-scope execution was admitted.
+
 ## Inspect the exact installer attempt
 
 Select the intended target database through the existing local

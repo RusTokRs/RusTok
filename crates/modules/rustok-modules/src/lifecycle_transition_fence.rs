@@ -116,7 +116,7 @@ pub(crate) async fn claim(
 /// policy is part of this admission protocol, do not trust filtered views.
 /// The visibility query references all four tables, acquiring transaction-held
 /// AccessShareLocks before evaluating RLS so policy DDL cannot race admission.
-async fn ensure_artifact_selection_visibility(
+pub(crate) async fn ensure_artifact_selection_visibility(
     tx: &DatabaseTransaction,
 ) -> Result<(), LifecycleAdmissionError> {
     let backend = SupportedBackend::new(tx.get_database_backend())

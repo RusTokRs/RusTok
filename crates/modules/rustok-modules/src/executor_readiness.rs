@@ -572,6 +572,18 @@ impl ExecutorReadinessService {
         self
     }
 
+    /// Describe the composed pool without invoking a module. The governed
+    /// owner binds each required identity to exactly one such service.
+    pub(crate) fn pool_identity(&self) -> Result<ExecutorPoolIdentity, ExecutorReadinessError> {
+        let identity = self.probe.pool_identity()?;
+        identity.validate()?;
+        Ok(identity)
+    }
+
+    pub(crate) fn supports_payload_kind(&self, kind: ArtifactPayloadKind) -> bool {
+        self.probe.supports_payload_kind(kind)
+    }
+
     pub fn cache(&self) -> &Arc<VerifiedPayloadCache> {
         &self.cache
     }

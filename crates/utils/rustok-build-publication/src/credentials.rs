@@ -25,6 +25,8 @@ use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 
 const CREDENTIAL_REQUEST_CONTRACT: &str = "rustok.registry_credential.request";
 const CREDENTIAL_RESPONSE_CONTRACT: &str = "rustok.registry_credential.response";
+const PULL_CREDENTIAL_REQUEST_CONTRACT: &str = "rustok.registry_credential.pull.request";
+const PULL_CREDENTIAL_RESPONSE_CONTRACT: &str = "rustok.registry_credential.pull.response";
 const MAX_CREDENTIAL_BROKER_OUTPUT_BYTES: usize = 16 * 1024;
 const MAX_CREDENTIAL_LEASE_SECONDS: u64 = 15 * 60;
 
@@ -83,6 +85,28 @@ impl std::fmt::Debug for RegistryCredentialLease {
     }
 }
 
+/// A pull-only lease cannot be supplied to publication or signing APIs that
+/// require a RegistryCredentialLease. The isolated pull process is its consumer.
+#[derive(Debug)]
+pub struct PullRegistryCredentialLease(RegistryCredentialLease);
+
+impl PullRegistryCredentialLease {
+    pub fn registry_auth_for(
+        &self,
+        target: &OciArtifactPublicationTarget,
+    ) -> Result<RegistryAuth, RegistryCredentialError> {
+        self.0.registry_auth_for(target)
+    }
+
+    pub fn ensure_valid_for(&self, required: Duration) -> Result<(), RegistryCredentialError> {
+        self.0.ensure_valid_for(required)
+    }
+
+    pub fn ensure_valid(&self) -> Result<(), RegistryCredentialError> {
+        self.0.ensure_valid()
+    }
+}
+
 #[derive(Debug, Error)]
 pub enum RegistryCredentialError {
     #[error("registry credential request was rejected")]
@@ -134,12 +158,31 @@ impl CommandRegistryCredentialBroker {
     }
 }
 
-#[async_trait]
-impl RegistryCredentialBroker for CommandRegistryCredentialBroker {
-    async fn acquire(
+impl CommandRegistryCredentialBroker {
+    /// A distinct read-only broker exchange. A publication response must
+    /// never be accepted as a pull lease; the deployment helper is responsible
+    /// for issuing a credential confined to repository pull.
+    pub async fn acquire_pull(
         &self,
         target: &OciArtifactPublicationTarget,
         minimum_ttl: Duration,
+    ) -> Result<PullRegistryCredentialLease, RegistryCredentialError> {
+        self.acquire_for(
+            target,
+            minimum_ttl,
+            PULL_CREDENTIAL_REQUEST_CONTRACT,
+            PULL_CREDENTIAL_RESPONSE_CONTRACT,
+        )
+        .await
+        .map(PullRegistryCredentialLease)
+    }
+
+    async fn acquire_for(
+        &self,
+        target: &OciArtifactPublicationTarget,
+        minimum_ttl: Duration,
+        request_contract: &'static str,
+        response_contract: &'static str,
     ) -> Result<RegistryCredentialLease, RegistryCredentialError> {
         let deadline = Instant::now()
             .checked_add(minimum_ttl)
@@ -150,7 +193,7 @@ impl RegistryCredentialBroker for CommandRegistryCredentialBroker {
             .map_err(|_| RegistryCredentialError::Rejected)?;
         let minimum_ttl_seconds = request_ttl_seconds(minimum_ttl)?;
         let request = serde_json::to_vec(&RegistryCredentialRequest {
-            contract: CREDENTIAL_REQUEST_CONTRACT,
+            contract: request_contract,
             registry: &target.registry,
             repository: &target.repository,
             minimum_ttl_seconds,
@@ -165,10 +208,32 @@ impl RegistryCredentialBroker for CommandRegistryCredentialBroker {
         let output = run_broker(&mut command, &request, deadline).await?;
         let response: RegistryCredentialResponse =
             serde_json::from_slice(&output).map_err(|_| RegistryCredentialError::Rejected)?;
-        let lease = RegistryCredentialLease::from_response(response, target, minimum_ttl_seconds)?;
+        let lease = RegistryCredentialLease::from_response_for(
+            response,
+            target,
+            minimum_ttl_seconds,
+            response_contract,
+        )?;
         lease.ensure_valid_for(Duration::from_secs(minimum_ttl_seconds))?;
         ensure_exchange_time(deadline)?;
         Ok(lease)
+    }
+}
+
+#[async_trait]
+impl RegistryCredentialBroker for CommandRegistryCredentialBroker {
+    async fn acquire(
+        &self,
+        target: &OciArtifactPublicationTarget,
+        minimum_ttl: Duration,
+    ) -> Result<RegistryCredentialLease, RegistryCredentialError> {
+        self.acquire_for(
+            target,
+            minimum_ttl,
+            CREDENTIAL_REQUEST_CONTRACT,
+            CREDENTIAL_RESPONSE_CONTRACT,
+        )
+        .await
     }
 
     fn is_ready(&self) -> bool {
@@ -177,10 +242,11 @@ impl RegistryCredentialBroker for CommandRegistryCredentialBroker {
 }
 
 impl RegistryCredentialLease {
-    fn from_response(
+    fn from_response_for(
         response: RegistryCredentialResponse,
         target: &OciArtifactPublicationTarget,
         minimum_ttl_seconds: u64,
+        response_contract: &str,
     ) -> Result<Self, RegistryCredentialError> {
         // Sample monotonic time first: clock sampling and validation consume
         // the lifetime rather than extending it.
@@ -191,7 +257,7 @@ impl RegistryCredentialLease {
         let valid_until = observed_at
             .checked_add(remaining)
             .ok_or(RegistryCredentialError::Rejected)?;
-        if response.contract != CREDENTIAL_RESPONSE_CONTRACT
+        if response.contract != response_contract
             || response.registry != target.registry
             || response.repository != target.repository
             || response.username.trim().is_empty()
@@ -604,7 +670,7 @@ mod tests {
             registry: "registry.example".into(),
             repository: "rustok/modules".into(),
         };
-        let lease = RegistryCredentialLease::from_response(
+        let lease = RegistryCredentialLease::from_response_for(
             super::RegistryCredentialResponse {
                 contract: super::CREDENTIAL_RESPONSE_CONTRACT.into(),
                 registry: target.registry.clone(),
@@ -615,6 +681,7 @@ mod tests {
             },
             &target,
             1,
+            super::CREDENTIAL_RESPONSE_CONTRACT,
         )
         .expect("lease for the configured destination");
 
@@ -851,6 +918,73 @@ mod tests {
         let debug = format!("{lease:?}");
         assert!(!debug.contains("test-user"));
         assert!(!debug.contains("test-only-not-a-secret"));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn dedicated_pull_exchange_rejects_publication_contract_and_wrong_destination() {
+        use super::{
+            CommandRegistryCredentialBroker, CosignWorkDirectory, RegistryCredentialBroker,
+        };
+        use sha2::{Digest, Sha256};
+        use std::os::unix::fs::PermissionsExt;
+        let directory = CosignWorkDirectory::create().unwrap();
+        let expires = current_unix_time().unwrap().as_secs() + 60;
+        let target = rustok_modules::OciArtifactPublicationTarget {
+            registry: "registry.example".into(),
+            repository: "rustok/modules".into(),
+        };
+        for (index, contract, repository, accepted) in [
+            (
+                0,
+                super::PULL_CREDENTIAL_RESPONSE_CONTRACT,
+                "rustok/modules",
+                true,
+            ),
+            (
+                1,
+                super::CREDENTIAL_RESPONSE_CONTRACT,
+                "rustok/modules",
+                false,
+            ),
+            (
+                2,
+                super::PULL_CREDENTIAL_RESPONSE_CONTRACT,
+                "rustok/different",
+                false,
+            ),
+        ] {
+            let response = serde_json::json!({
+                "contract": contract, "registry": target.registry, "repository": repository,
+                "username": "pull-test-user", "password": "fixture-only-password",
+                "expires_at_unix_seconds": expires
+            });
+            let script = format!(
+                "#!/bin/sh\ninput=$(cat)\ncase \"$input\" in *'rustok.registry_credential.pull.request'*) ;; *) exit 4;; esac\nprintf '%s' '{}'\n",
+                response
+            );
+            let program = directory
+                .write_file(&format!("pull-broker-{index}"), script.as_bytes())
+                .unwrap();
+            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+            let broker = CommandRegistryCredentialBroker::new(
+                program,
+                format!("sha256:{}", hex::encode(Sha256::digest(script.as_bytes()))),
+            )
+            .unwrap();
+            let result = broker.acquire_pull(&target, Duration::from_secs(3)).await;
+            assert_eq!(result.is_ok(), accepted);
+            if let Ok(lease) = result {
+                assert!(lease.registry_auth_for(&target).is_ok());
+                assert!(!format!("{lease:?}").contains("fixture-only-password"));
+            }
+            assert!(
+                broker
+                    .acquire(&target, Duration::from_secs(3))
+                    .await
+                    .is_err()
+            );
+        }
     }
 
     #[tokio::test]

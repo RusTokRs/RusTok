@@ -410,8 +410,9 @@ where
     }
 
     fn supports_payload_kind(&self, payload_kind: ArtifactPayloadKind) -> bool {
+        // Registration determines capability; a placement mismatch is an
+        // error at execution/eligibility, never evidence of an irrelevant pool.
         self.runtime.supports_payload_kind(payload_kind)
-            && self.ensure_pool_placement_matches(payload_kind).is_ok()
     }
 
     fn has_capability_route(&self, capability: &str) -> bool {
@@ -1711,7 +1712,9 @@ mod tests {
             Vec::new(),
         )
         .expect("mismatched readiness probe");
-        assert!(!mismatched.supports_payload_kind(ArtifactPayloadKind::Rhai));
+        // Registered payload support is distinct from placement validity.
+        // The governed owner must not skip the misconfigured applicable pool.
+        assert!(mismatched.supports_payload_kind(ArtifactPayloadKind::Rhai));
         assert!(matches!(
             mismatched.ensure_pool_placement_matches(ArtifactPayloadKind::Rhai),
             Err(ExecutorReadinessError::InvalidConfiguration(_))

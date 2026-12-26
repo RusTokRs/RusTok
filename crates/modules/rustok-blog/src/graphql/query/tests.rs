@@ -9,8 +9,7 @@ use rustok_test_utils::setup_test_db;
 use sea_orm::DatabaseConnection;
 use uuid::Uuid;
 
-#[path = "../../../tests/support/schema.rs"]
-mod schema;
+use crate::test_schema as schema;
 
 #[test]
 fn graphql_query_security_preserves_service_principal_identity() {

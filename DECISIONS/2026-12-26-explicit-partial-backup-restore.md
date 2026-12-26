@@ -2,7 +2,7 @@
 
 - Date: 2026-12-26
 - Decision status: Accepted
-- Implementation status: Not started
+- Implementation status: In progress
 - Owners: Backup (target), Modules, Installer, Migration and Storage owners
 - Extends: [Core Backup and offline restore](./2026-12-26-core-backup-and-offline-restore.md)
 - Supersedes: Missing optional owner refusal for all restores in [Core Backup and offline restore](./2026-12-26-core-backup-and-offline-restore.md), only for the explicitly admitted partial mode
@@ -120,5 +120,6 @@ the full restore path and CLI/Admin parity independently.
 
 Operators can recover a useful installation without unavailable optional
 modules while knowing exactly what is absent. Data retention and recovery
-safety remain mandatory. This is accepted target behavior; it is not yet
-implemented.
+safety remain mandatory. The isolated import is implemented; serving admission remains target behavior.
+The [restored journal migration phase](./2026-12-26-restored-journal-migration-phase.md)
+provides the distinct executor boundary without changing ordinary prefix execution.

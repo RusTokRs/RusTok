@@ -133,6 +133,50 @@ history was refused by both preview and actual runner. The CI fixture does
 not establish a production module's schema compatibility or authorize
 serving. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51964442220/artifacts/17918816519).
 
+The forward fixture now also checks the named partial isolated import path
+with retained and empty custom-owner cases, explicit acknowledgement
+binding, staged object preservation and no serving authority. The new
+controls passed in [run 51966820802](https://github.com/RusTokRs/RusTok/actions/runs/51966820802)
+on `26bf1484ccf8dd8ab5fb37332b4db3f7b7499cc5`: twelve exact unit
+invocations, both physical fixtures and scoped formatting. Two extra
+isolated partial database imports excluded Business Plus; one restored
+its retained historical row and the other restored its empty table.
+Both preserved the two applied migration rows and staged objects.
+The exact archive/target/module acknowledgement prevented database
+creation when stale or mismatched; private plan/receipt matched and
+unauthorized CONNECT was refused. All preceding forward and roundtrip
+checks remained green. At that revision excluded-owner migration/activation was not yet
+implemented. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51966820802/artifacts/17918324676).
+
+The restored-journal fixture additionally uses the same canonical
+StepRunner in the explicit restored-only mode. It plans from actual compiled
+fixture owners, preserves the excluded Business Plus row/timestamp,
+executes a newly interleaved owner initialization and active backfill,
+and rejects wrong owner, exclusion, target, order and captured timestamp.
+Ordinary prefix execution continues to refuse the same sparse journal.
+[Run 51969143925](https://github.com/RusTokRs/RusTok/actions/runs/51969143925)
+on `b037b4f84e182c8b52d50e88d912da4f02dafae9` passed twelve exact unit
+invocations, both physical fixtures and scoped formatting. The new isolated
+phase retained the Business Plus migration row with its original timestamp
+and applied two active steps (one interleaved owner initialization, one
+backfill), leaving four journal rows. An injected failure in the second
+step preserved the first committed step, a new session resumed the exact
+pending boundary and completed-phase replay was a no-op. The wrong owner,
+excluded executable owner, unmet prerequisite, database, step ordering and
+changed original timestamp were refused, as was ordinary prefix execution
+of the partial history. The custom data remained intact and the separate
+empty-owner restore remained unchanged. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51969143925/artifacts/17919698733).
+Actual authenticated phase admission and serving are not implemented.
+
+[Run 51970685540](https://github.com/RusTokRs/RusTok/actions/runs/51970685540)
+on `21967c28` passed twelve exact unit invocations, both physical fixtures,
+scoped formatting and a stock `rustok-migrate` composition-base binary
+`cargo check`. The actual backup CLI handoff and shared target adapter
+verified exact inventory binding, modified request/acknowledgement refusal,
+and explicit installation-scope marker mismatch; rollback, resume and
+replay remained exact. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51970685540/artifacts/17920792793).
+The executed target inventory was synthetic, not a stock cross-scope restore.
+
 ## Target recovery contract
 
 The [Core Backup and offline restore ADR](../../../DECISIONS/2026-12-26-core-backup-and-offline-restore.md)
@@ -164,7 +208,12 @@ allows the operator to acknowledge named absent optional owners after
 preview. It preserves any retained owner data and history, reports affected
 capabilities and a partial result, and never bypasses Core, required
 cross-owner dependencies, archive integrity, security or serving gates.
-This exceptional operation remains target work, not a CLI capability today. Initialize extra
+The standalone CLI now supports the acknowledged **isolated database import**
+portion of this exception. The neutral migration library now exposes the
+typed [restored journal phase](../../../DECISIONS/2026-12-26-restored-journal-migration-phase.md)
+to plan/execute exact pending steps on an isolated restored target with
+preserved omitted history. Recovery-owner integration and serving admission
+remain target work. Initialize extra
 owners through their normal migrations. Equal versions do not prove
 compatibility; newer versions should support old published migration history,
 but missing or divergent history, failed migration or unsupported downgrade
@@ -309,7 +358,7 @@ module declarations with the proposed target composition. It reports:
 - `target_default_disabled` and `enablement_candidates`: present modules
   disabled by the target defaults; candidates were enabled by source defaults.
   Full restore requires a composition containing each missing module; the
-  future explicit partial mode permits a named optional-owner exception.
+  explicit partial isolated import permits a named optional-owner exception.
   A present module
   can be reviewed for enablement without rebuilding it.
 - `target_default_unknown`: no explicit target default list.
@@ -352,9 +401,14 @@ authorized exact execution evidence.
 The current runner requires the complete applied set to match a global
 ordered prefix. Extra module migration identities interleaving earlier in
 the target plan, and retained excluded-owner journal histories absent from
-the target plan, need an owner-approved sparse/history-aware migration
-execution contract before serving. Do not edit or discard journal rows to
-manufacture a prefix. The isolated import remains available for inspection.
+the target plan, need the separate restored-history contract before serving.
+The [typed recovered-history phase](../../../DECISIONS/2026-12-26-restored-journal-migration-phase.md)
+rederives the active pending plan from the actual executable inventory and
+preserves the full captured journal. Targeted CI tests it against the
+partial fixture with retained Business Plus history and an interleaved
+new owner. The operator-confirmed isolated handoff invokes it only against the reviewed
+compiled target; independent owner/source/schema/security admission is required. Do not edit or discard
+journal rows to manufacture a prefix.
 
 A target superset may satisfy membership; this is not compatibility or an
 authorization to restore. Compare actual admitted owner package and migration identities, the
@@ -363,6 +417,240 @@ Module defaults are not live tenant grants. The preview never enables,
 installs, grants, runs migrations or replaces data and always reports
 `restore_authorized: false`. The low-level isolated import commands remain
 non-serving inspection primitives.
+
+## Acknowledge and import without named missing optional modules
+
+Use this only when you deliberately cannot add every missing optional
+native module. The default full-restore compatibility rules remain strict.
+Inspect the source/target composition first, then name **every** missing
+optional module explicitly:
+
+```sh
+cargo run -p rustok-backup-archive -- preview-partial-restore ./platform-backup.tar ./target/modules.toml business_plus
+```
+
+The preview verifies and hashes the exact archive bytes, binds the target
+composition digest and the exact sorted exclusion set, reports any observed
+source version and known migration contributor names, and warns that
+owner data status is unknown. Acknowledgment does not assert that the
+excluded module has no data. Missing Core/required/selected deployment
+extension modules, a retained source owner depending on an excluded
+module, unnamed missing modules or unnecessary exclusions are refused.
+A contradictory observed source registry is not silently ignored.
+
+To acknowledge the exact preview and import into a new isolated database:
+
+```sh
+PGHOST=restore-lab PGDATABASE=postgres PGUSER=restore_operator \
+  cargo run -p rustok-backup-archive -- restore-db-partial --isolated-target --trusted-archive \
+  --acknowledge <preview-acknowledgement-sha256> ./platform-backup.tar \
+  ./private-restore-parent ./target/modules.toml business_plus
+```
+
+Use the hash from the preview JSON, not a generic force flag. The command
+stages and checks the entire archive again; a changed archive, target
+manifest or missing-owner set invalidates acknowledgement before PostgreSQL
+is contacted. The exact same isolated database importer preserves all
+database rows, objects staged from the archive and the applied journal,
+including excluded-owner data/history; it does not drop, filter or
+reassign owner records. The JSON receipt and private
+`partial-restore-plan.json` / `partial-import-receipt.json` identify the
+new non-serving database and exclusions. Local Storage can be rebuilt
+independently from the same archive with `restore-local-storage`. The
+database receipt does not claim that Storage was imported.
+
+This is an explicit isolated partial **import**, not a serving deployment
+or an authorization receipt from Auth/RBAC. The plan binds the reviewed
+target declaration, not its installed runtime or host identity. The
+operator still owns isolation/trust acknowledgement; the recorded receipt
+always has `migration_authorized: false` and `serving_authorized: false`.
+Ordinary prefix-only migration execution cannot account for retained
+excluded-owner history. The separate typed restored-history phase and explicit CLI handoff are
+verified in isolated fixtures; stock cross-scope admission remains open. No force option bypasses current owner-aware
+admission or inactive owner access and serving gates.
+
+## Reviewed full database restore (default)
+
+For a complete recovery, use the exact same reviewed import mechanism as
+partial mode, but require **all** source modules in the target declaration.
+A target superset is allowed; no exclusions are inferred or permitted.
+`restore-db` without a target remains the lower-level isolated inspection
+primitive, not a reviewed installation restore.
+
+```sh
+cargo run -p rustok-backup-archive -- preview-full-restore ./platform-backup.tar ./target/modules.toml
+PGHOST=<isolated-postgres-host> PGDATABASE=postgres PGUSER=<restore-owner> \
+  cargo run -p rustok-backup-archive -- restore-db-full --isolated-target --trusted-archive \
+  --acknowledge <preview-acknowledgement-sha256> ./platform-backup.tar \
+  ./private-restore-parent ./target/modules.toml
+```
+
+The receipt outcome is `isolated_full_database_import` with no excluded
+owners. It binds to the exact archive, target declaration and mode and is
+stored with `full-restore-plan.json` and `full-import-receipt.json` in
+the same private staging directory as the verified payload. The receipt's
+database name must match the one derived from that directory; it is not
+a destination-selection input. The reviewed importer also observes the
+PostgreSQL primary's cluster system identifier and newly created database
+OID, from the canonical catalog query before and after import. It requires
+a non-superuser restore operator provisioned with permission to read
+`pg_catalog.pg_control_system()` on the maintenance and fresh target
+database. The tool never grants this permission or creates a privileged
+role; absence fails closed before database creation when detected on the
+maintenance connection. The raw inspection primitive remains unchanged.
+The private receipt now carries `database_identity`; older pre-release
+receipts must be regenerated via a new reviewed isolated import rather than
+guessing identity. [Run 51985886227](https://github.com/RusTokRs/RusTok/actions/runs/51985886227)
+on `d92e15fd` passed fifteen exact unit invocations, both physical fixtures,
+formatting and stock CLI compilation. Missing catalog permission refused
+before creation; a wrong OID and a same-name foreign-cluster database
+with captured journal refused before DDL.
+[Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51985886227/artifacts/17926916364). Both modes import the complete dump,
+check the original journal, and keep migration and serving authorization
+false. Recheck current target and archive before preparing a migration
+request; a partial receipt cannot substitute for a complete receipt.
+[Run 51979751467](https://github.com/RusTokRs/RusTok/actions/runs/51979751467)
+on `6f4d2733` passed fourteen exact unit invocations, both physical
+fixtures, scoped formatting and stock composition-base CLI compilation.
+The real complete import and handoff migrated the synthetic superset with
+two interleaved pending steps, kept both original journal rows and
+timestamps, repeated without writes and refused missing owners, stale
+acknowledgement, wrong mode and a redirected receipt.
+[Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51979751467/artifacts/17924547461).
+The separately signed target release and the actual stock target
+installer's inventory can now be compared using
+[`rustok-cli install inspect-backup-target`](../rustok-installer-cli/README.md#inspect-a-signed-backup-target).
+This is read-only target evidence, not cross-scope execution or serving authority;
+[Installer CLI run 51981334643](https://github.com/RusTokRs/RusTok/actions/runs/51981334643)
+passed signed target inspection and the stock Core binary with unusable
+database settings, along with the existing fifteen focused installer
+checks. [Regression 51981334633](https://github.com/RusTokRs/RusTok/actions/runs/51981334633)
+passed the sixteen archive/migration scenarios and stock migrator check.
+
+## Prepare and run an isolated restored migration phase
+
+After acknowledged full or partial database import, prepare a read-only handoff using
+its private staging directory and the proposed target's exact canonical
+`export-migration-plan` file and registry/source reports:
+
+```sh
+# Use prepare-partial-migrations instead for an explicitly partial receipt.
+cargo run -p rustok-backup-archive -- prepare-full-migrations \
+  ./platform-backup.tar ./private-restore-parent/rustok-restore-EXAMPLE \
+  ./target/modules.toml ./target/migration-plan.json ./target > restored-phase.json
+```
+
+The output request includes `import_acknowledgement_sha256` for either mode;
+reprepare transient pre-release requests using the earlier partial-only field.
+It binds the exact archive, target declaration, isolated
+database name, cluster system identifier, database OID and prior reviewed
+import acknowledgement, captured rows/contributors,
+excluded modules, and exact exported target inventory hash. The archived
+and target registry/source evidence must be present and consistent; active
+applied migration contributors and declared local source digests must match.
+Absent applied rows must be attributable to the named excluded owners.
+An incomplete or changed receipt, unsupported nontransactional step, or
+inventory contributor outside the intended module set refuses preparation.
+The raw target migration order is only a candidate: the target executable
+runner rederives it from its actual linked inventory and checks all
+prerequisites and original journal timestamps.
+
+With the trusted, target-specific `rustok-migrate` executable and an
+explicitly isolated restored database connection, review the JSON and use
+its `acknowledgement_sha256`:
+
+```sh
+DATABASE_URL=<isolated-restored-db-url> rustok-migrate restore-phase \
+  --schema standard --isolated-target --acknowledge <request-sha256> restored-phase.json
+```
+
+The chosen `standard` or `iggy` inventory is re-exported and its exact
+canonical declaration digest must match before connecting. The runner
+checks the named isolated database, its cluster system identifier and OID,
+non-superuser owner, PUBLIC CONNECT denial and exact captured history under
+the shared session lock before and after every step. Catalog identity is
+not proof of a network endpoint or of independently authorized cutover. Repeat
+with the same reviewed request to resume only committed pending steps.
+Completion is isolated migration evidence, never permission to route
+traffic or run workers. The acknowledgement is not an authenticated
+signature, runtime attestation or authorization to execute untrusted code.
+
+**Current installation binding limitation:** Standard stock scoped builds
+record `m20250101_000000_bind_standard_scope_...` (scope-specific) in the
+migration journal, and Iggy uses its own installation marker. Changing the
+owner set can change the Standard marker even when all domain migrations
+remain compatible. Such a mismatch is an explicit blocker, not an omitted
+module or pending data migration. Marker rebinding needs a separate
+owner-approved compatibility, journal-history and active-schema admission
+contract before arbitrary stock composition restore; never delete or
+fabricate a binding row. The scoped CI fixture exercises the shared
+target runner with synthetic executable owners, not this still-open
+stock rebinding path.
+
+`preview-restore` now returns `installation_binding_review` alongside
+the raw changed names, with original and target declarations and
+`same_declaration`, `standard_scope_change` or
+`unsupported_layout_change`. An unmarked declaration is not a verified
+layout. Multiple, conflicting or malformed reserved names fail closed
+even if the source and target names match. The classifier does not
+authorize execution or serving; the separate
+[admission contract](../../../DECISIONS/2026-12-26-restored-journal-migration-phase.md#standard-composition-change-and-layout-admission)
+keeps original binding provenance and the currently admitted scope distinct.
+[Run 51975747318](https://github.com/RusTokRs/RusTok/actions/runs/51975747318)
+on `e8ef75ba` passed thirteen exact unit invocations, both physical
+fixtures, scoped formatting and stock composition-base CLI compilation.
+The canonical planner refused ambiguous and foreign-owner markers;
+[redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51975747318/artifacts/17922234112).
+
+## Review migration steps for a changed Standard scope
+
+When a reviewed full/partial import has a different Standard scope marker,
+use the separate **read-only** handoff. It re-verifies the same archive,
+target declaration and private import plan/receipt, then captures source
+owner evidence and exact target export. It allows retaining the historical
+platform marker as provenance, not as an omitted module. The new target
+fresh-only marker is excluded from the candidate data steps.
+
+```sh
+cargo run -p rustok-backup-archive -- prepare-standard-scope-review --full \
+  ./platform-backup.tar ./private-restore-parent/rustok-restore-EXAMPLE \
+  ./target/modules.toml ./target/migration-plan.json ./target > scope-review.json
+rustok-migrate review-standard-scope --acknowledge <request-sha256> scope-review.json
+```
+
+Use `--partial` only for a previously reviewed partial import. The target
+migration executable verifies the exact request and linked Standard
+inventory, including marker owner and prerequisites, and returns the
+retained source binding, deferred target binding and pending data steps.
+It refuses any layout conversion, unchanged declaration, foreign owner
+or step requiring the deferred marker. No database is connected. The
+ordinary `restore-phase` write command still refuses this candidate.
+The plan is not source layout/code proof, owner authorization or a
+serving receipt. Independent authenticated target admission and execution
+remain open. [Run 51987664635](https://github.com/RusTokRs/RusTok/actions/runs/51987664635)
+on `a1ab15e0` passed fifteen exact unit invocations, both physical
+fixtures, scoped formatting and actual stock Core exporter and
+`review-standard-scope` command with no database. Candidate execution
+through the ordinary write command was refused.
+[Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51987664635/artifacts/17928260467).
+
+The changed-scope candidate can now be submitted through the separate
+`rustok-migrate restore-standard-scope` isolated execution command,
+**only** with independently signed recovery authorization and a separately
+provisioned trusted key. See the
+[migration owner contract](../rustok-migrations/README.md#signed-isolated-standard-scope-execution).
+The archive utility neither issues the authorization nor supplies the key.
+The issuer/admission and serving workflow remains open.
+[Run 51989425801](https://github.com/RusTokRs/RusTok/actions/runs/51989425801)
+on `d6b8901c` passed fifteen exact unit invocations, both physical fixtures,
+stock Core CLI checks and formatting. The real signed isolated fixture
+committed two domain steps, rolled back a deliberately failed step,
+resumed and replayed, preserved original history and never ran the
+new binding marker. Stale/foreign/modified authorizations failed.
+[Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51989425801/artifacts/17927718999).
+The executor now requires a new private completion receipt path and
+observes the actual terminal journal under the same lock before writing
+a no-clobber document. Targeted terminal receipt evidence is pending.
 
 ## Stage an archive for restore without touching the installation
 

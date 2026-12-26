@@ -392,8 +392,9 @@ matching BFFs and revoke pre-cutover sessions; bare cookies are rejected.
 
 - Initial marketplace admission is available to direct tenant operators and
   separately to authenticated host-manage operators for explicitly approved
-  platform releases. It is inactive admission only. Platform activation,
-  private registry credentials and fleet-mounted verification remain pending;
+  platform releases. Admission stays inactive; the separate host-only governed
+  lifecycle requires explicit platform serving approval and complete owner
+  visibility. Private registry reads use a separate mTLS pull worker; deployment credentials, signed verification and fleet-mounted proof remain pending;
   see [initial artifact admission](docs/README.md#tenant-initial-artifact-admission-2026-12-25).
 
 - The built-in catalog lists Digital Keys. Stock excludes it and Digital

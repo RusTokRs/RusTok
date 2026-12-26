@@ -26,6 +26,29 @@ use crate::{MigrationInventory, MigrationInventoryError};
 #[cfg(any(feature = "composition-base", test))]
 use sea_orm_migration::sea_orm::{DatabaseTransaction, TransactionError, TransactionTrait};
 
+mod recovery;
+#[cfg(feature = "scope-execution")]
+mod scope_authorization;
+#[cfg(feature = "scope-execution")]
+mod scope_completion;
+pub use recovery::{
+    CapturedMigration, DeclaredInstallationBinding, InstallationBindingTransition,
+    RESTORED_DATABASE_OBSERVATION_SQL, RestoredDatabaseIdentity, RestoredExecutionPhase,
+    RestoredInstallationBindingReview, RestoredMigrationPlan, RestoredPhasePreview,
+    RestoredPhaseRequest, RestoredStandardScopeReview, assess_restored_installation_binding,
+    installation_binding, plan_restored_migrations, restored_inventory_sha256,
+    review_standard_scope_migrations, review_standard_scope_request,
+};
+#[cfg(feature = "scope-execution")]
+pub use scope_authorization::{
+    STANDARD_SCOPE_EXECUTION_CONTRACT, StandardScopeExecutionAuthorization,
+    StandardScopeExecutionPayload,
+};
+#[cfg(feature = "scope-execution")]
+pub use scope_completion::{
+    RestoredJournalRow, StandardScopeCompletionPayload, StandardScopeCompletionReceipt,
+};
+
 const MIGRATION_LOCK_KEY: &str = "hashtext('rustok-migrate'), 1";
 
 /// The installer uses the same PostgreSQL writer lock as the session-bound
@@ -54,6 +77,12 @@ async fn lock_schema_transaction(
 
 #[derive(Debug, Error)]
 pub enum ExecutionError {
+    #[error("read restored phase request: {0}")]
+    RestoredRequestIo(#[from] std::io::Error),
+    #[error("decode restored phase request: {0}")]
+    RestoredRequestJson(#[from] serde_json::Error),
+    #[error("restored migration history is not admissible: {0}")]
+    InvalidRestoredHistory(&'static str),
     #[error("migration plan must be nonempty with distinct, nonempty identities")]
     InvalidPlan,
     #[error(
@@ -298,6 +327,19 @@ impl MigratorTraitSelf for CheckedMigrationPlan {
     }
 }
 
+enum JournalBoundary {
+    Prefix,
+    Restored {
+        database: String,
+        identity: RestoredDatabaseIdentity,
+        #[cfg(feature = "scope-execution")]
+        scope_authorization: Option<scope_authorization::VerifiedStandardScopeAuthorization>,
+        #[cfg(feature = "scope-execution")]
+        completion_context: Option<scope_completion::CompletionContext>,
+        captured: Vec<CapturedMigration>,
+    },
+}
+
 enum State {
     Ready(usize),
     Interrupted,
@@ -311,6 +353,7 @@ pub struct StepRunner {
     migrations: Vec<Step>,
     end: usize,
     state: State,
+    boundary: JournalBoundary,
 }
 
 impl StepRunner {
@@ -346,6 +389,127 @@ impl StepRunner {
             Some(phase) => phase.range(&migrations)?,
             None => 0..migrations.len(),
         };
+        Self::connect_steps(url, migrations, range, JournalBoundary::Prefix).await
+    }
+
+    /// Separate isolated restored-history mode. Normal connect()/connect_phase()
+    /// remain prefix-only. The exact pending list is derived again from the
+    /// actual target inventory; no caller-supplied SQL or journal edits.
+    pub async fn connect_restored_phase(
+        url: &str,
+        inventory: crate::MigrationInventory,
+        phase: RestoredExecutionPhase,
+    ) -> Result<Self> {
+        if !recovery::valid_isolated_database(&phase.isolated_database) {
+            return Err(ExecutionError::InvalidRestoredHistory(
+                "invalid isolated database name",
+            ));
+        }
+        phase.database_identity.validate()?;
+        let plan = plan_restored_migrations(&inventory, &phase.captured, &phase.excluded_modules)?;
+        if plan.pending != phase.steps {
+            return Err(ExecutionError::InvalidRestoredHistory(
+                "restored steps differ from exact target plan",
+            ));
+        }
+        let selected: HashSet<_> = plan.pending.iter().map(String::as_str).collect();
+        let pending: Vec<_> = inventory
+            .into_migrations()
+            .into_iter()
+            .filter(|migration| selected.contains(migration.name()))
+            .map(Step::from)
+            .collect();
+        let end = pending.len();
+        Self::connect_steps(
+            url,
+            pending,
+            0..end,
+            JournalBoundary::Restored {
+                database: phase.isolated_database,
+                identity: phase.database_identity,
+                #[cfg(feature = "scope-execution")]
+                scope_authorization: None,
+                #[cfg(feature = "scope-execution")]
+                completion_context: None,
+                captured: phase.captured,
+            },
+        )
+        .await
+    }
+
+    /// Operator-reviewed request adapter for the offline CLI. The compiled
+    /// target inventory must match the exact exported declaration bytes.
+    /// This does not establish authenticated release or serving authority.
+    pub async fn connect_acknowledged_restored_phase(
+        url: &str,
+        inventory: crate::MigrationInventory,
+        preview: RestoredPhasePreview,
+        acknowledgement: &str,
+    ) -> Result<Self> {
+        preview.validate_acknowledgement(acknowledgement)?;
+        if restored_inventory_sha256(&inventory)? != preview.request.target_inventory_sha256 {
+            return Err(ExecutionError::InvalidRestoredHistory(
+                "compiled target migration inventory differs from reviewed export",
+            ));
+        }
+        Self::connect_restored_phase(url, inventory, preview.request.phase).await
+    }
+
+    /// Isolated Standard scope DDL requires a separately signed recovery
+    /// authorization, not the archive acknowledgement. No serving admission.
+    #[cfg(feature = "scope-execution")]
+    pub async fn connect_authorized_standard_scope(
+        url: &str,
+        inventory: crate::MigrationInventory,
+        preview: RestoredPhasePreview,
+        acknowledgement: &str,
+        authorization: &StandardScopeExecutionAuthorization,
+        trusted_key_base64: &str,
+    ) -> Result<Self> {
+        let reviewed = review_standard_scope_request(&inventory, &preview, acknowledgement)?;
+        let authority = authorization.verify(&preview, trusted_key_base64)?;
+        let completion_context = scope_completion::CompletionContext {
+            reviewed_request_sha256: preview.acknowledgement_sha256.clone(),
+            archive_sha256: preview.request.archive_sha256.clone(),
+            target_inventory_sha256: preview.request.target_inventory_sha256.clone(),
+            review: reviewed.clone(),
+            excluded_modules: preview.request.phase.excluded_modules.clone(),
+        };
+        let phase = preview.request.phase;
+        let selected: HashSet<_> = reviewed
+            .migration_plan
+            .pending
+            .iter()
+            .map(String::as_str)
+            .collect();
+        let pending: Vec<_> = inventory
+            .into_migrations()
+            .into_iter()
+            .filter(|migration| selected.contains(migration.name()))
+            .map(Step::from)
+            .collect();
+        let end = pending.len();
+        Self::connect_steps(
+            url,
+            pending,
+            0..end,
+            JournalBoundary::Restored {
+                database: phase.isolated_database,
+                identity: phase.database_identity,
+                scope_authorization: Some(authority),
+                completion_context: Some(completion_context),
+                captured: phase.captured,
+            },
+        )
+        .await
+    }
+
+    async fn connect_steps(
+        url: &str,
+        migrations: Vec<Step>,
+        range: Range<usize>,
+        boundary: JournalBoundary,
+    ) -> Result<Self> {
         for step in &migrations[range.clone()] {
             if step.use_transaction() == Some(false) {
                 return Err(ExecutionError::UnsupportedRecovery(step.name().into()));
@@ -385,22 +549,46 @@ impl StepRunner {
             if !row.try_get::<bool>("", "acquired")? {
                 return Err(ExecutionError::ConcurrentWriter);
             }
-            // A missing journal is an explicitly empty initial history. Reject
-            // missing prerequisites before even creating the journal table.
-            let applied = if SchemaManager::new(&database)
-                .has_table("seaql_migrations")
-                .await?
-            {
-                read_journal(&database).await?
-            } else {
-                HashSet::new()
-            };
-            verify_prefix(&migrations, &applied, applied.len())?;
-            if applied.len() < range.start || applied.len() > range.end {
-                return Err(ExecutionError::JournalOutsidePhase);
+            match &boundary {
+                JournalBoundary::Prefix => {
+                    // A missing journal is an explicitly empty initial history. Reject
+                    // missing prerequisites before even creating the journal table.
+                    let applied = if SchemaManager::new(&database)
+                        .has_table("seaql_migrations")
+                        .await?
+                    {
+                        read_journal(&database).await?
+                    } else {
+                        HashSet::new()
+                    };
+                    verify_prefix(&migrations, &applied, applied.len())?;
+                    if applied.len() < range.start || applied.len() > range.end {
+                        return Err(ExecutionError::JournalOutsidePhase);
+                    }
+                    migrations[0].install(&database).await?;
+                    Ok(applied.len())
+                }
+                JournalBoundary::Restored {
+                    database: expected,
+                    identity,
+                    #[cfg(feature = "scope-execution")]
+                    scope_authorization,
+                    captured,
+                    ..
+                } => {
+                    recovery::check_database(&database, expected, identity).await?;
+                    #[cfg(feature = "scope-execution")]
+                    if scope_authorization
+                        .as_ref()
+                        .is_some_and(|grant| chrono::Utc::now() >= grant.expires_at)
+                    {
+                        return Err(ExecutionError::InvalidRestoredHistory(
+                            "scope execution authorization expired before migration start",
+                        ));
+                    }
+                    recovery::observed_progress(&database, captured, &migrations).await
+                }
             }
-            migrations[0].install(&database).await?;
-            Ok(applied.len())
         }
         .await;
         match initial {
@@ -409,6 +597,7 @@ impl StepRunner {
                 migrations,
                 end: range.end,
                 state: State::Ready(next),
+                boundary,
             }),
             Err(error) => match database.close().await {
                 Ok(()) => Err(error),
@@ -433,17 +622,28 @@ impl StepRunner {
             .map(|step| step.name()))
     }
 
-    /// Returns only after commit and exact journal-prefix verification. A failed
+    /// Returns only after commit and exact journal-boundary verification. A failed
     /// or cancelled call poisons this runner. No next step may follow it.
     pub async fn apply_next(&mut self) -> Result<Option<String>> {
         let State::Ready(next) = self.state else {
             return Err(ExecutionError::Interrupted);
         };
         self.state = State::Interrupted;
-        verify_prefix(&self.migrations, &read_journal(&self.database).await?, next)?;
+        self.verify_boundary(next).await?;
         if next == self.end {
             self.state = State::Ready(next);
             return Ok(None);
+        }
+        #[cfg(feature = "scope-execution")]
+        if let JournalBoundary::Restored {
+            scope_authorization: Some(grant),
+            ..
+        } = &self.boundary
+            && chrono::Utc::now() >= grant.expires_at
+        {
+            return Err(ExecutionError::InvalidRestoredHistory(
+                "scope execution authorization expired before migration start",
+            ));
         }
         let step = &self.migrations[next];
         let name = step.name().to_owned();
@@ -453,13 +653,78 @@ impl StepRunner {
                 name: name.clone(),
                 source,
             })?;
-        verify_prefix(
-            &self.migrations,
-            &read_journal(&self.database).await?,
-            next + 1,
-        )?;
+        self.verify_boundary(next + 1).await?;
         self.state = State::Ready(next + 1);
         Ok(Some(name))
+    }
+
+    async fn verify_boundary(&self, completed: usize) -> Result<()> {
+        match &self.boundary {
+            JournalBoundary::Prefix => verify_prefix(
+                &self.migrations,
+                &read_journal(&self.database).await?,
+                completed,
+            ),
+            JournalBoundary::Restored {
+                database,
+                identity,
+                captured,
+                ..
+            } => {
+                recovery::check_database(&self.database, database, identity).await?;
+                let observed =
+                    recovery::observed_progress(&self.database, captured, &self.migrations).await?;
+                if observed != completed {
+                    return Err(ExecutionError::InvalidRestoredHistory(
+                        "restored execution boundary changed",
+                    ));
+                }
+                Ok(())
+            }
+        }
+    }
+
+    /// Observe and seal terminal journal evidence on the exact same locked
+    /// connection. A partial/failed runner or any non-scope runner refuses.
+    #[cfg(feature = "scope-execution")]
+    pub async fn observe_standard_scope_completion(
+        &self,
+    ) -> Result<StandardScopeCompletionReceipt> {
+        if !matches!(self.state, State::Ready(next) if next == self.end) {
+            return Err(ExecutionError::InvalidRestoredHistory(
+                "scope migration phase is not terminal",
+            ));
+        }
+        let JournalBoundary::Restored {
+            database,
+            identity,
+            captured,
+            scope_authorization: Some(authority),
+            completion_context: Some(context),
+        } = &self.boundary
+        else {
+            return Err(ExecutionError::InvalidRestoredHistory(
+                "runner does not hold signed scope execution evidence",
+            ));
+        };
+        recovery::check_database(&self.database, database, identity).await?;
+        let terminal =
+            rustok_core::migrations::observe_postgres_migration_journal(&self.database).await?;
+        if recovery::validate_observed_progress(&terminal, captured, &self.migrations)? != self.end
+        {
+            return Err(ExecutionError::InvalidRestoredHistory(
+                "scope completion journal is not terminal",
+            ));
+        }
+        StandardScopeCompletionReceipt::from_observation(
+            authority,
+            context,
+            database,
+            identity,
+            captured,
+            &self.migrations,
+            terminal,
+        )
     }
 
     /// Releases resources even when execution stopped early or failed. Closing

@@ -794,7 +794,8 @@ impl ServingDependencyFence {
     ) -> Result<(), ModuleInstallationError> {
         let artifact = self.require_current_dependencies(tx, None, policy).await?;
         let backend = SupportedBackend::new(tx.get_database_backend()).map_err(store_error)?;
-        require_active_dependents_preserved(tx, backend, &artifact).await
+        require_active_dependents_preserved(tx, backend, &artifact).await?;
+        require_platform_withdrawals_preserved(tx, backend, &artifact).await
     }
 
     async fn require_current_dependencies(
@@ -1075,6 +1076,39 @@ fn preserves_locked_selection(
 /// the same fence for their outgoing graph. Do not replace or shadow a locked
 /// identity still selected by another active artifact. For platform changes
 /// a tenant's own enabled exact provider is unaffected by the replacement.
+/// Global selection explicitly chooses a new default, not permission to
+/// undo a tenant's prior withdrawal. An exact retained disabled intent on
+/// the candidate is required for each disabled predecessor tenant. Never
+/// fabricate a tenant command or silently transfer enablement receipts.
+async fn require_platform_withdrawals_preserved(
+    tx: &DatabaseTransaction,
+    backend: SupportedBackend,
+    target: &InstalledModuleArtifact,
+) -> Result<(), ModuleInstallationError> {
+    if target.scope != ModuleInstallationScope::Platform {
+        return Ok(());
+    }
+    let Some(previous) =
+        active_predecessor_installation(tx, &target.scope, &target.release.slug, backend).await?
+    else {
+        return Ok(());
+    };
+    if previous == target.installation_id {
+        return Ok(());
+    }
+    let p = |n| backend.placeholder(n);
+    let row = tx.query_one_raw(Statement::from_sql_and_values(backend.db_backend(),
+        format!("SELECT 1 AS withdrawal FROM module_artifact_tenant_lifecycle old_intent WHERE old_intent.installation_id = {} AND old_intent.enabled = FALSE AND NOT EXISTS (SELECT 1 FROM module_artifact_tenant_lifecycle new_intent WHERE new_intent.installation_id = {} AND new_intent.tenant_id = old_intent.tenant_id AND new_intent.enabled = FALSE) LIMIT 1", p(1), p(2)),
+        vec![backend.uuid_value(previous), backend.uuid_value(target.installation_id)]
+    )).await.map_err(store_error)?;
+    if row.is_some() {
+        return Err(dependency_conflict(
+            "platform selection would silently withdraw a tenant's retained disable intent",
+        ));
+    }
+    Ok(())
+}
+
 async fn load_active_dependents(
     tx: &DatabaseTransaction,
     backend: SupportedBackend,
@@ -1082,6 +1116,11 @@ async fn load_active_dependents(
     affected_scope: &ModuleInstallationScope,
     validate_same_scope: bool,
 ) -> Result<Vec<InstalledModuleArtifact>, ModuleInstallationError> {
+    if *affected_scope == ModuleInstallationScope::Platform {
+        crate::lifecycle_transition_fence::ensure_artifact_selection_visibility(tx)
+            .await
+            .map_err(store_error)?;
+    }
     let p = |index| backend.placeholder(index);
     let references = match backend {
         SupportedBackend::Postgres => format!(

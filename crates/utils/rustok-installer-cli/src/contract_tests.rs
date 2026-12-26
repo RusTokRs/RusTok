@@ -23,6 +23,7 @@ mod tests {
 
         let expected_install = [
             "plan",
+            "inspect-backup-target",
             "preflight",
             "apply",
             "status",

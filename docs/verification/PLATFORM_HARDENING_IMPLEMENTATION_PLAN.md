@@ -553,9 +553,90 @@ structurally rather than through a broad text allowlist.
      target with two new bounded steps; preserved history, data and object
      references; rolled back a failed step and repeated a successful phase
      without writes. Interleaved non-prefix history was refused.
-     Non-prefix/retained optional-owner history still needs
-     an owner-approved execution contract. Deliver [explicit partial restore](../../DECISIONS/2026-12-26-explicit-partial-backup-restore.md)
-     with a named operator-authorized missing optional owner set. Verify empty
+     The [restored journal phase ADR](../../DECISIONS/2026-12-26-restored-journal-migration-phase.md)
+     extends the canonical runner with a separate isolated typed recovery
+     boundary for non-prefix and explicitly excluded owner history.
+     [Run 51969143925](https://github.com/RusTokRs/RusTok/actions/runs/51969143925)
+     on `b037b4f8` passed twelve exact unit invocations, both physical
+     fixtures and scoped formatting. The restored phase retained one
+     excluded journal row and applied two active steps; failure/restart,
+     exact replay, preserved original timestamps, wrong-owner/target/order
+     rejection and unmet prerequisite refusal were observed. Authenticated
+     execution admission, source-code/schema evidence and serving remain separate. Deliver [explicit partial restore](../../DECISIONS/2026-12-26-explicit-partial-backup-restore.md)
+     with a named operator-authorized missing optional owner set. The
+     standalone CLI implements preview and digest-acknowledged isolated
+     database import, preserving all rows, journal history and staged
+     objects. [Run 51966820802](https://github.com/RusTokRs/RusTok/actions/runs/51966820802)
+     on `26bf1484` passed twelve exact unit invocations, both physical
+     fixtures and scoped formatting. Two separately imported partial
+     targets excluded Business Plus while retaining one custom-owner row
+     and zero rows respectively, both journals and staged objects. Stale
+     archive/target acknowledgement prevented database creation, and
+     unauthorized CONNECT was denied.
+     The standalone partial import does not admit serving. The read-only
+     request handoff binds the exact imported archive/receipt to the target
+     exported migration inventory, and the explicitly acknowledged target
+     CLI re-exports the linked inventory before isolated execution.
+     [Run 51970685540](https://github.com/RusTokRs/RusTok/actions/runs/51970685540)
+     on `21967c28` passed twelve exact unit invocations, both physical
+     fixtures, scoped formatting and stock composition-base CLI compilation.
+     Actual backup handoff, canonical synthetic target adapter, changed
+     acknowledgement/inventory/scope-marker refusal and rollback/replay
+     passed; no stock cross-scope restore was executed. Standard scope-specific journal
+     binding and Iggy layout markers cannot be treated as ordinary module
+     steps or rewritten; cross-scope restore needs a separate owner-approved
+     rebinding and active-schema validation contract. The
+     [binding admission design](../../DECISIONS/2026-12-26-restored-journal-migration-phase.md#standard-composition-change-and-layout-admission)
+     separates immutable provenance, the declared executable target, and
+     the currently admitted composition outside the replaceable database.
+     Read-only preview distinguishes Standard scope changes from layout
+     changes and refuses ambiguous/malformed bindings; canonical planner
+     refuses non-platform marker ownership. [Run 51975747318](https://github.com/RusTokRs/RusTok/actions/runs/51975747318)
+     on `e8ef75ba` passed thirteen exact unit invocations, both physical
+     fixtures, scoped formatting and the stock composition-base CLI check.
+     Actual isolated cross-scope execution and admission remain open.
+     The default full reviewed path now requires all source modules,
+     binds exact archive/target/mode before database creation, and prepares
+     the same isolated migration request without exclusions; private
+     receipt state cannot substitute a different database or mode.
+     [Run 51979751467](https://github.com/RusTokRs/RusTok/actions/runs/51979751467)
+     on `6f4d2733` passed fourteen exact unit invocations, both physical
+     fixtures, scoped formatting and stock composition-base CLI compilation.
+     Complete reviewed import onto an interleaved synthetic target superset,
+     exact replay, missing/stale refusal before database creation and
+     wrong-mode/redirected receipt refusal passed. A read-only native
+     installer command now matches the reviewed migration digest to the
+     actual linked inventory and signed target release, without touching a
+     database. [Installer CLI run 51981334643](https://github.com/RusTokRs/RusTok/actions/runs/51981334643)
+     passed sixteen exact invocations, the real stock Core CLI with an
+     invalid database connection, and formatting. The
+     [archive regression](https://github.com/RusTokRs/RusTok/actions/runs/51981334633)
+     also passed sixteen targeted invocations.
+     Reviewed import now records PostgreSQL cluster system identifier and
+     database OID, and migration execution rechecks both under its lock.
+     Missing catalog privilege, wrong incarnation and same-name foreign
+     cluster refused in [run 51985886227](https://github.com/RusTokRs/RusTok/actions/runs/51985886227)
+     on `d92e15fd`: fifteen exact unit invocations, both physical fixtures,
+     scoped formatting and stock CLI compilation passed.
+     Changed Standard scope now has a distinct read-only archive handoff
+     and linked inventory planner preserving source marker provenance,
+     deferring the target marker and refusing any dependency on that
+     deferred marker. Ordinary execution remains closed. [Run 51987664635](https://github.com/RusTokRs/RusTok/actions/runs/51987664635)
+     on `a1ab15e0` passed fifteen exact unit invocations, both physical
+     fixtures, formatting and actual stock CLI/exporter review.
+     A distinct signature-gated isolated execution command now requires
+     exact request, signed target/source/schema evidence and current
+     bounded authority, using the same locked runner without ordinary
+     marker changes. [Run 51989425801](https://github.com/RusTokRs/RusTok/actions/runs/51989425801)
+     on `d6b8901c` passed fifteen exact unit invocations, both physical
+     fixtures, stock CLI/exporter checks and formatting, including signed
+     synthetic isolated data DDL, failure/resume/no-op and wrong authority
+     refusal. The executor now emits a private no-clobber completion receipt
+     from the actual locked terminal journal, bound to exact permit,
+     request, physical target and retained/deferred scope. Receipt evidence
+     is pending CI; issuer integration, endpoint/data-owner contracts,
+     durable authenticated operation admission and serving remain separate.
+     Verify empty
      and retained-data cases, preserve owner rows/objects/history and expose
      partial outcome; Core, active dependency, integrity and security failures
      still block serving.

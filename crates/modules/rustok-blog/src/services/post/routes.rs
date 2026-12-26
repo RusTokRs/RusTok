@@ -413,10 +413,12 @@ impl BlogPostRouteOwner {
                     vec![source_route.to_string()],
                 )
                 .await?;
-                let mut active: blog_post_route::ActiveModel = Default::default();
-                active.target_kind = Set(target_kind.to_string());
-                active.target_id = Set(target_id);
-                active.updated_at = Set(now.into());
+                let active = blog_post_route::ActiveModel {
+                    target_kind: Set(target_kind.to_string()),
+                    target_id: Set(target_id),
+                    updated_at: Set(now.into()),
+                    ..Default::default()
+                };
                 let changed = blog_post_route::Entity::update_many()
                     .set(active)
                     .filter(storage.predicate::<blog_post_route::Entity>())

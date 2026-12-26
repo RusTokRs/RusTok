@@ -119,4 +119,8 @@ pub use services::{
 pub use state_machine::BlogPostStatus;
 
 #[cfg(all(test, feature = "server"))]
+#[path = "../tests/support/schema.rs"]
+mod test_schema;
+
+#[cfg(all(test, feature = "server"))]
 mod tests;
