@@ -44,6 +44,18 @@ copy. The existing database/archive and unauthorized CONNECT denial were
 verified. This is a primitive smoke, not a coordinated backup of a running
 installation, deployment RPO/RTO target or full platform disaster recovery.
 
+[Format 2 run 51956272242](https://github.com/RusTokRs/RusTok/actions/runs/51956272242)
+on `b5370048` passed seven exact unit invocations, the actual isolated
+roundtrip and scoped formatting. It proved source inventory persistence,
+missing/default-disabled/additional module diagnostics and no restore
+authority from the preview. The fixture restored two new databases, verified
+three Storage objects totaling 8,388,645 bytes against database references,
+and excluded the post-capture source receipt. The run captured 8,400,896
+archive bytes in 68 ms and restored in 141 ms; see the
+[redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51956272242/artifacts/17915217062).
+Installed release/migration identity and effective tenant-state verification
+remain separate required gates.
+
 ## Main Documents
 
 - [Summary Verification Plan](./PLATFORM_VERIFICATION_PLAN.md)

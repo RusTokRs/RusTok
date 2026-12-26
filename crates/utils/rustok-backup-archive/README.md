@@ -40,6 +40,27 @@ created no database, unauthorized CONNECT was denied, foreign key and RLS
 policy metadata survived, and a post-capture receipt remained exclusively
 in the source. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51952040749/artifacts/17912484720).
 
+Format 2 was verified in [run 51956272242](https://github.com/RusTokRs/RusTok/actions/runs/51956272242)
+on `b537004860646bba92c47638341c0b1ddec1c736`: seven exact unit
+invocations, one physical roundtrip, and scoped formatting passed. The
+reviewed Digital Case to Content comparison reports missing Accounting,
+DigiSeller Connector and Digital Key, and the target-default-disabled Flex
+and Media. A target superset satisfies membership without authorizing
+restore; changed declarations, unknown defaults and unresolved versions are
+reported separately. Missing source composition prevents archive publication.
+
+The real format 2 archive includes the synthetic source module inventory
+without source paths or URLs. Its read-only CLI preview reports missing,
+default-disabled and additional modules without creating a database. The
+physical roundtrip again restored two distinct databases and matched
+database references against three Local Storage objects (8,388,645 bytes),
+with no post-point source row in either restore. All redacted evidence
+assertions passed: archive size 8,400,896 bytes; database dump 5,829 bytes;
+capture 68 ms; isolated restore 141 ms. These measurements are disposable
+fixture observations, not production RPO/RTO or proof of live tenant or
+installed release compatibility.
+[Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51956272242/artifacts/17915217062).
+
 ## Target recovery contract
 
 The [Core Backup and offline restore ADR](../../../DECISIONS/2026-12-26-core-backup-and-offline-restore.md)

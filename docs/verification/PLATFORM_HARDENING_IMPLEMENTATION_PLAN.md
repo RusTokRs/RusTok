@@ -488,7 +488,13 @@ structurally rather than through a broad text allowlist.
   a read-only module membership preview, including missing owners, target
   defaults, declaration drift and unresolved versions. This is a
   declarative projection only, not proof of installed identity or live tenant
-  module state. The focused roundtrip workflow includes the new checks.
+  module state. [Run 51956272242](https://github.com/RusTokRs/RusTok/actions/runs/51956272242)
+  on `b5370048` passed seven exact unit invocations, the real physical
+  format 2 roundtrip and scoped formatting. The archive contained the
+  declared inventory; the CLI preview diagnosed missing, disabled-default
+  and additional modules without creating a database or authorizing
+  restore. Two isolated restores and database/object reference hashes
+  remained correct. See the [owner evidence](../../crates/utils/rustok-backup-archive/README.md#verification-boundary).
   The [accepted Core Backup boundary](../../DECISIONS/2026-12-26-core-backup-and-offline-restore.md)
   keeps the standalone CLI and shared library independent of the application;
   schedule, catalog, retention and authenticated operator management belong
