@@ -25,3 +25,5 @@ settings operation checks the current actor's `modules:manage` permission.
 The generated source includes commented extensions beside the sidebar
 registration, table columns and revisioned settings save. Start from the
 manifest's matching section or key and add labels to both owner catalogs.
+
+__JOURNAL_README__

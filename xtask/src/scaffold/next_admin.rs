@@ -94,12 +94,47 @@ pub(super) fn render(
     .map(|(path, content)| PlannedFile {
         path: package_root.join(path),
         original: None,
-        content: content
-            .replace("__ADMIN_KEY_JSON__", if opts.has_fba_admin() { ", idempotencyKey: crypto.randomUUID()" } else { "" })
-            .replace("__ADMIN_WRITE_REQUEST__", if opts.has_fba_admin() { "write" } else { "request" })
-            .replace("__ADMIN_RETRY__", if opts.has_fba_admin() {
-                "async function write<T>(operation: string, field: string, variables: Record<string, unknown>, opts: GqlOpts): Promise<T> {\n  try {\n    return await request<T>(operation, field, variables, opts);\n  } catch (error) {\n    if (error instanceof GraphqlError && error.code && error.code !== 'INTERNAL_SERVER_ERROR') throw error;\n    return request<T>(operation, field, variables, opts);\n  }\n}"
-            } else { "" })
+        content: render_record_journal(content, opts.has_fba_admin())
+            .replace(
+                "__ADMIN_KEY_JSON__",
+                if opts.has_fba_admin() {
+                    ", idempotencyKey"
+                } else {
+                    ""
+                },
+            )
+            .replace(
+                "__ADMIN_KEY_PARAM__",
+                if opts.has_fba_admin() {
+                    ", idempotencyKey: string = crypto.randomUUID()"
+                } else {
+                    ""
+                },
+            )
+            .replace(
+                "__ADMIN_WRITE_REQUEST__",
+                if opts.has_fba_admin() {
+                    "write"
+                } else {
+                    "request"
+                },
+            )
+            .replace(
+                "__ADMIN_GATEWAY_ERROR_IMPORT__",
+                if opts.has_fba_admin() {
+                    "  AdminGraphqlGatewayError,\n"
+                } else {
+                    ""
+                },
+            )
+            .replace(
+                "__ADMIN_RETRY__",
+                if opts.has_fba_admin() {
+                    include_str!("next_admin/retry.ts.in")
+                } else {
+                    ""
+                },
+            )
             .replace("__SLUG__", &opts.slug)
             .replace("__ROUTE__", &route)
             .replace("__MODULE_FIELD__", &field)
@@ -123,6 +158,13 @@ pub(super) fn render(
     })
     .collect::<Vec<_>>();
 
+    if opts.has_fba_admin() {
+        files.push(PlannedFile {
+            path: package_root.join("src/journal.ts"),
+            original: None,
+            content: include_str!("next_admin/journal.ts.in").replace("__SLUG__", &opts.slug),
+        });
+    }
     files.push(PlannedFile {
         path: package_root.join("src/operations.ts"),
         original: None,
@@ -183,6 +225,132 @@ pub(super) fn render(
         files.extend(render_mount(root, &package_root, opts, &route)?);
     }
     Ok(files)
+}
+
+// Keep native generation free of the FBA journal and explicit replays.
+fn render_record_journal(content: &str, enabled: bool) -> String {
+    let mut result = content.to_owned();
+    for (marker, fba, native) in [
+        ("__JOURNAL_EFFECT__", "useEffect, ", ""),
+        ("__JOURNAL_CREATE_IMPORT__", "", "  createDraft,\n"),
+        (
+            "__JOURNAL_WRITE_IMPORT__",
+            "",
+            "  saveTitle,\n  setPublication\n",
+        ),
+        (
+            "__JOURNAL_IMPORT__",
+            "import { RecordJournalError, RecordWriteJournal } from '../journal';",
+            "",
+        ),
+        (
+            "__JOURNAL_STATE__",
+            r#"  const journalTarget = record?.id ?? 'new';
+  const actorId = requestScope?.actorId;
+  const tenantId = requestScope?.tenantId;
+  const [journal, setJournal] = useState<RecordWriteJournal>();
+  const [retained, setRetained] = useState(false);
+  const [journalFailed, setJournalFailed] = useState(false);
+  const journalReady = journal?.target === journalTarget && !journalFailed;
+  const journalBlocked = !journalReady || retained;
+
+  useEffect(() => {
+    if (!actorId || !tenantId) return;
+    setJournalFailed(false);
+    try {
+      const opened = new RecordWriteJournal(window.sessionStorage, actorId, tenantId, journalTarget);
+      setJournal(opened);
+      const intent = opened.pending;
+      setRetained(Boolean(intent));
+      if (intent) {
+        setIssue('record-uncertain');
+        setReloadRequired(true);
+        if (intent.kind !== 'publication') {
+          setLanguage(intent.input.locale);
+          setTitle(intent.input.title);
+        }
+      }
+    } catch {
+      setJournal(undefined);
+      setJournalFailed(true);
+    }
+  }, [actorId, tenantId, journalTarget]);"#,
+            "",
+        ),
+        ("__JOURNAL_RETRY_KIND__", " | 'retry'", ""),
+        (
+            "__JOURNAL_GUARD__",
+            "    if (!journalReady || !journal || (retained !== (kind === 'retry'))) return;",
+            "",
+        ),
+        ("__JOURNAL_RETRY_WRITE__", " || kind === 'retry'", ""),
+        (
+            "__JOURNAL_RETRY_CASE__",
+            r#"        case 'retry':
+          next = await journal.resume(opts);
+          break;"#,
+            "",
+        ),
+        (
+            "__JOURNAL_PUBLICATION__",
+            r#"          next = await journal.submit({
+            kind: 'publication', id: record.id, revision: record.revision,
+            locale: record.requestedLocale, published: !record.published
+          }, opts);"#,
+            "          next = await setPublication(record, opts);",
+        ),
+        (
+            "__JOURNAL_SAVE__",
+            r#"          next = await journal.submit(record
+            ? { kind: 'save', id: record.id, revision: record.revision, input: copy }
+            : { kind: 'create', input: copy }, opts);"#,
+            r#"          next = record
+            ? await saveTitle(record, copy, opts)
+            : await createDraft(copy, opts);"#,
+        ),
+        (
+            "__JOURNAL_ERROR__",
+            r#"      if (error instanceof RecordJournalError || (write && !journal.pending && !errorCode(error))) {
+        setJournalFailed(true);
+        return;
+      }"#,
+            "",
+        ),
+        (
+            "__JOURNAL_SETTLED__",
+            "      setRetained(Boolean(journal.pending));",
+            "",
+        ),
+        ("__JOURNAL_DISABLED__", " || journalBlocked", ""),
+        (
+            "__JOURNAL_STATUS__",
+            r#"      {journalFailed && (
+        <Alert variant='destructive'><AlertDescription>{t('record-journal-failed')}</AlertDescription></Alert>
+      )}
+      {retained && journalReady && (
+        <div className='space-y-2'>
+          <p role='status'>{t('record-pending-write')}</p>
+          <Button type='button' variant='outline' disabled={busy}
+            onClick={() => void perform('retry')}>{t('record-retry-write')}</Button>
+        </div>
+      )}"#,
+            "",
+        ),
+        (
+            "__JOURNAL_README__",
+            r#"The FBA record editor retains the exact create/title/publication intent and
+UUID in same-tab session storage before dispatch, scoped to module, tenant,
+actor and record. Return to the same record or new-draft route after reload
+or reauthentication to explicitly retry the original operation. Replays use
+current authorization; denial after an uncertain attempt never clears the
+journal. A successful owner response clears it. Missing/unusable storage
+blocks a new write. This is not a cross-tab or permanent offline journal."#,
+            "",
+        ),
+    ] {
+        result = result.replace(marker, if enabled { fba } else { native });
+    }
+    result
 }
 
 fn check_new_message(original: &str, locale: &str, id: &str) -> Result<()> {

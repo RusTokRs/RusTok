@@ -1,0 +1,31 @@
+// The second attempt can confirm the same UUID with a successful response.
+// A refusal or transport error after the first uncertain result cannot prove
+// that the earlier write did not commit, so retain the original uncertainty.
+fn preserve_uncertain_write<T>(
+    first: rustok_ui_transport::UiTransportError,
+    retry: Result<T, RequestFailure>,
+) -> Result<T, RequestFailure> {
+    match retry {
+        Ok(value) => Ok(value),
+        Err(_) => Err(RequestFailure::Transport(first)),
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn same_uuid_retry_preserves_prior_uncertainty() {
+    let first = rustok_ui_transport::UiTransportError::graphql("record/create", "lost reply");
+    assert_eq!(
+        preserve_uncertain_write::<()>(
+            first.clone(),
+            Err(RequestFailure::Rejected(Rejection::Access))
+        ),
+        Err(RequestFailure::Transport(first.clone()))
+    );
+    let second = rustok_ui_transport::UiTransportError::graphql("record/create", "unavailable");
+    assert_eq!(
+        preserve_uncertain_write::<()>(first.clone(), Err(RequestFailure::Transport(second))),
+        Err(RequestFailure::Transport(first.clone()))
+    );
+    assert_eq!(preserve_uncertain_write(first, Ok(42)), Ok(42));
+}

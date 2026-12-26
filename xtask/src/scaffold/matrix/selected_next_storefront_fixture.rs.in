@@ -1,0 +1,158 @@
+#![allow(dead_code, unused_imports)]
+include!("support/projection.rs");
+include!("support/bridge.rs");
+
+#[tokio::test]
+#[ignore = "explicit disposable PostgreSQL and supervised generated owner and Node"]
+async fn postgres_selected_next_storefront_graphql_client() {
+    let url = std::env::var("RUSTOK_SCAFFOLD_TEST_POSTGRES_URL").unwrap();
+    let owner = unique_postgres_database_name("scaffold_next_public_owner");
+    let host = unique_postgres_database_name("scaffold_next_public_host");
+    with_postgres_databases(&url, [&owner, &host], |[owner, host]| async move {
+        contract(owner, host).await;
+        Ok::<_, sea_orm::DbErr>(())
+    })
+    .await
+    .unwrap();
+}
+
+async fn drain_unfailed(
+    delivery: &Delivery,
+    db: &DatabaseConnection,
+    pending: usize,
+    total: usize,
+) {
+    // Serialize delivery for a deterministic 25+ item fixture, without
+    // changing any persisted claims, receipts, projections or retry schedules.
+    for _ in 0..pending {
+        assert_eq!(
+            delivery.relay.process_pending_once(Some(1)).await.unwrap(),
+            1
+        );
+    }
+    assert_eq!(delivery.relay.process_pending_once(None).await.unwrap(), 0);
+    let rows = SysEvents::find().all(db).await.unwrap();
+    assert_eq!(rows.len(), total);
+    assert!(
+        rows.iter()
+            .all(|row| row.status == SysEventStatus::Dispatched
+                && row.retry_count == 0
+                && row.dispatched_at.is_some())
+    );
+}
+
+async fn contract(owner: PostgresDatabase, host_db: PostgresDatabase) {
+    let _ = any_spawner::Executor::init_tokio();
+    let owner_db = owner.connection();
+    let db = host_db.connection();
+    migrate_owner(&owner_db).await;
+    migrate_host(&db).await;
+    let tenant = Uuid::new_v4();
+    let foreign = Uuid::new_v4();
+    for id in [tenant, foreign] {
+        seed_tenant(&owner_db, id).await;
+    }
+    let channel = seed_scope(&db, tenant).await;
+    let alternate = seed_channel(&db, tenant).await;
+    let foreign_channel = seed_scope(&db, foreign).await;
+    let remote = Remote::selected();
+    let child = remote.start(&owner, [tenant, foreign]);
+    let writer = remote.ready(&child, tenant).await;
+    let (host, index, search) = compose(&db).await;
+    let public = schema(host.clone(), None);
+    let bridge = PublicBridge {
+        schema: public,
+        primary: tenant,
+        channel,
+        alternate,
+        foreign,
+        foreign_channel,
+    };
+    let (server, url) = Server::start(routes(bridge.clone())).await;
+
+    let mut records = Vec::new();
+    let mut expected = BTreeMap::new();
+    for i in 0..27 {
+        let title = if i < 26 {
+            format!("Magnolia {i:02}")
+        } else {
+            "Orchid".into()
+        };
+        let draft = remote.create(&writer, tenant, &title).await;
+        let record = remote.publish(&writer, tenant, &draft, true).await;
+        expected.insert(record.id, title);
+        records.push(record);
+    }
+    let a = &records[0];
+    let b = &records[1];
+    let draft = remote.create(&writer, tenant, "Magnolia draft").await;
+    let other = remote.create(&writer, foreign, "Foreign Magnolia").await;
+    let other = remote.publish(&writer, foreign, &other, true).await;
+    let ids = json!({"a":a.id,"b":b.id,"draft":draft.id,"foreign":other.id});
+    assert_eq!(SysEvents::find().count(&owner_db).await.unwrap(), 28);
+    next_phase(&owner, &url, "before", &bridge, &expected, &ids).await;
+    assert_eq!(SysEvents::find().count(&owner_db).await.unwrap(), 28);
+    let delivery = Delivery::new(&owner_db, &index, &search);
+    drain_unfailed(&delivery, &owner_db, 28, 28).await;
+    let pages = next_phase(&owner, &url, "after", &bridge, &expected, &ids).await;
+    // Compare actual Next first pages to separately mounted Leptos calls.
+    // Encrypted continuation bytes are independently minted, so compare the
+    // exact rows, hasMore and continuation presence, not nonce equality.
+    for (name, route) in [
+        ("first", json!({"Browse":{"after":null}})),
+        (
+            "firstSearch",
+            json!({"Search":{"term":"Magnolia","page":1}}),
+        ),
+    ] {
+        let page = &pages[name];
+        let mounted = mounted_page(host.clone(), tenant, Some(channel), route).await;
+        assert_eq!(page["hasMore"].as_bool().unwrap(), mounted.has_more);
+        assert_eq!(
+            page["nextCursor"].is_string(),
+            mounted.next_cursor.is_some()
+        );
+        assert_eq!(next_titles(page), title_map(mounted));
+    }
+    assert_eq!(SysEvents::find().count(&owner_db).await.unwrap(), 28);
+
+    writer
+        .execute(
+            remote.context(tenant),
+            RecordOperation::SaveTitle {
+                id: a.id,
+                revision: a.revision,
+                input: SaveTitle {
+                    locale: "fr".into(),
+                    title: "Magnolia Updated".into(),
+                },
+            },
+        )
+        .await
+        .unwrap();
+    remote.publish(&writer, tenant, b, false).await;
+    expected.remove(&a.id);
+    expected.remove(&b.id);
+    next_phase(&owner, &url, "stale", &bridge, &expected, &ids).await;
+    assert_eq!(SysEvents::find().count(&owner_db).await.unwrap(), 30);
+    drain_unfailed(&delivery, &owner_db, 2, 30).await;
+    expected.insert(a.id, "Magnolia Updated".into());
+    next_phase(&owner, &url, "refreshed", &bridge, &expected, &ids).await;
+
+    db.execute_raw(Statement::from_sql_and_values(
+        db.get_database_backend(),
+        "UPDATE tenant_modules SET allowed=false WHERE tenant_id=$1 AND module_slug=$2",
+        [tenant.into(), MODULE.into()],
+    ))
+    .await
+    .unwrap();
+    next_phase(&owner, &url, "revoked", &bridge, &expected, &ids).await;
+    assert_eq!(
+        SysEvents::find().count(&owner_db).await.unwrap(),
+        30,
+        "client reads never append owner facts"
+    );
+    server.stop().await;
+    delivery.dispatcher.stop().await.unwrap();
+    child.terminate().await.unwrap();
+}

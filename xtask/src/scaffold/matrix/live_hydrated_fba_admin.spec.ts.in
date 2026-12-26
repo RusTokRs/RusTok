@@ -1,0 +1,361 @@
+import { readFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { resolve } from "node:path";
+import { expect, test, type BrowserContext, type Page, type Route } from "@playwright/test";
+
+const backend = process.env.RUSTOK_SCAFFOLD_LIVE_BACKEND_URL!;
+const origin = backend;
+const tenant = process.env.RUSTOK_SCAFFOLD_LIVE_TENANT!;
+const email = process.env.RUSTOK_SCAFFOLD_LIVE_EMAIL!;
+const password = process.env.RUSTOK_SCAFFOLD_LIVE_PASSWORD!;
+const slug = "scaffold_matrix_localized";
+const records = "/admin/modules/scaffold-matrix-localized/records";
+const native = "/api/fn/scaffold_matrix_localized/admin/";
+const storagePrefix = "rustok:scaffold_matrix_localized:record:leptos:";
+const pendingLabel = "Retry pending write";
+const draft = "Hydrated FBA draft";
+const edited = "Hydrated FBA edited";
+const refreshCookie = "rustok-admin-refresh-v1";
+const docs = resolve(process.cwd(), "../../crates/modules/rustok-scaffold-matrix-localized/contracts/graphql");
+const operation = (name: string) => readFileSync(resolve(docs, name + ".graphql"), "utf8");
+const fields = operation("admin_record_fields");
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+type RecordView = { id: string; revision: string; title: string; published: boolean; requestedLocale: string; effectiveLocale: string };
+type Settings = { enabled: boolean; revision: number; settings: string };
+
+let token: string | undefined;
+async function api<T>(path: string, body: unknown, authenticated = true): Promise<T> {
+  const response = await fetch(new URL(path, backend), {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-Tenant-Slug": tenant,
+      "Accept-Language": "en",
+      ...(authenticated && token ? { Authorization: "Bearer " + token } : {}),
+    },
+    redirect: "error",
+    body: JSON.stringify(body),
+  });
+  const result = await response.json();
+  if (!response.ok) throw new Error(path + " refused HTTP " + response.status);
+  return result as T;
+}
+async function graphql<T>(query: string, variables: Record<string, unknown>): Promise<T> {
+  const result = await api<{ data?: T; errors?: { message: string }[] }>("/api/graphql", { query, variables });
+  if (result.errors?.length || !result.data) throw new Error("Owner operation refused: " + JSON.stringify(result.errors));
+  return result.data;
+}
+async function settings(): Promise<Settings> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return (await graphql<{ tenantModuleSettings: Settings }>(
+        "query Settings($slug: String!) { tenantModuleSettings(moduleSlug: $slug) { enabled revision settings } }",
+        { slug },
+      )).tenantModuleSettings;
+    } catch (error) {
+      if (attempt === 19 || !(error instanceof Error) || !error.message.includes("Request authority is temporarily unavailable")) throw error;
+      await new Promise(resolve => setTimeout(resolve, 250));
+    }
+  }
+}
+async function setEnabled(enabled: boolean) {
+  const current = await settings();
+  if (current.enabled === enabled) return;
+  const result = (await graphql<{ toggleModule: Settings }>(
+    "mutation Toggle($slug: String!, $enabled: Boolean!, $revision: Int!, $key: UUID!) { toggleModule(moduleSlug: $slug, enabled: $enabled, expectedRevision: $revision, idempotencyKey: $key) { enabled revision settings } }",
+    { slug, enabled, revision: current.revision, key: randomUUID() },
+  )).toggleModule;
+  expect(result.enabled).toBe(enabled);
+}
+async function record(id: string): Promise<RecordView> {
+  return (await graphql<{ scaffoldMatrixLocalizedAdminRecord: RecordView }>(
+    operation("admin_record") + "\n" + fields, { id, locale: "en" },
+  )).scaffoldMatrixLocalizedAdminRecord;
+}
+async function listTotal(): Promise<number> {
+  // Omit perPage deliberately: this tenant inherits platform enablement
+  // without an explicit settings row. The owner must use its default size.
+  const page = (await graphql<{ scaffoldMatrixLocalizedAdminRecords: { total: number; perPage: number } }>(
+    operation("admin_records") + "\n" + fields, { input: { page: 1, order: "NEWEST_FIRST" }, locale: "en" },
+  )).scaffoldMatrixLocalizedAdminRecords;
+  expect(page.perPage, "inherited module enablement uses the owner default").toBe(25);
+  return page.total;
+}
+type Kind = "create" | "edit" | "publish" | "withdraw";
+type Scope = { actor_id: string; tenant_id: string };
+type Wire = {
+  idempotency_key: string; expected_scope: Scope; id?: string;
+  expected_revision?: string; published?: boolean; locale?: string;
+  input?: { locale: string; title: string };
+};
+type Call = { kind: Kind; path: string; raw: string; wire: Wire; session: string; record: RecordView; dropped: boolean };
+
+function identify(path: string, wire: Wire): Kind | undefined {
+  if (path === native + "create-record") return "create";
+  if (path === native + "save-record-title") return "edit";
+  if (path === native + "set-record-publication") return wire.published ? "publish" : "withdraw";
+}
+
+async function observeWrites(page: Page, calls: Call[]) {
+  await page.route("**/api/fn/" + slug + "/admin/**", async (route: Route) => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (request.method() !== "POST" || !request.postData()) return route.continue();
+    const raw = request.postData()!;
+    // Ignore reads and explicitly disallow the scriptless form fallback.
+    if (![native + "create-record", native + "save-record-title", native + "set-record-publication"].includes(path)) {
+      return route.continue();
+    }
+    const wire = JSON.parse(raw) as Wire;
+    const kind = identify(path, wire)!;
+    expect(wire.idempotency_key).toMatch(uuid);
+    expect(wire.expected_scope.actor_id).toMatch(uuid);
+    expect(wire.expected_scope.tenant_id).toMatch(uuid);
+    // Capture only the non-secret session identity from the real accepted
+    // browser bearer, never the bearer or cookie. The actual server owner
+    // independently verifies the signed credential below.
+    const bearer = (await request.headerValue("authorization")) ?? "";
+    expect(bearer.startsWith("Bearer ")).toBe(true);
+    const claims = JSON.parse(Buffer.from(bearer.split(".")[1], "base64url").toString("utf8")) as
+      { session_id: string; sub: string; tenant_id: string };
+    expect(claims.session_id).toMatch(uuid);
+    expect(claims.sub).toBe(wire.expected_scope.actor_id);
+    expect(claims.tenant_id).toBe(wire.expected_scope.tenant_id);
+    const response = await route.fetch({ maxRedirects: 0 });
+    expect(response.ok()).toBe(true);
+    expect(response.headers()["serverfnerror"]).toBeUndefined();
+    const committed = await response.json() as RecordView;
+    expect(committed.id).toMatch(uuid);
+    expect(committed.revision).toMatch(/^[1-9][0-9]*$/);
+    const dropped = kind !== "withdraw" && calls.filter(c => c.kind === kind && c.dropped).length < 2;
+    calls.push({ kind, path, raw, wire, session: claims.session_id, record: committed, dropped });
+    // Genuine owner reply has already completed. Drop both the original
+    // response and immediate automatic retry, not merely the first reply.
+    if (dropped) await route.abort("failed");
+    else await route.fulfill({ response });
+  });
+}
+
+type Retained = { version: number; scope: Scope; target: string | null; key: string; operation: unknown };
+async function retained(page: Page): Promise<Retained[]> {
+  return page.evaluate(prefix => Object.keys(sessionStorage).filter(key => key.startsWith(prefix))
+    .map(key => JSON.parse(sessionStorage.getItem(key)!)), storagePrefix);
+}
+const matching = (calls: Call[], kind: Kind) => calls.filter(c => c.kind === kind);
+async function pending(page: Page, calls: Call[], kind: Kind, revision?: string) {
+  await expect(page.getByRole("button", { name: pendingLabel, exact: true })).toBeEnabled();
+  const attempts = matching(calls, kind);
+  expect(attempts).toHaveLength(2);
+  expect(attempts.map(call => call.dropped)).toEqual([true, true]);
+  expect(attempts[0].raw).toBe(attempts[1].raw);
+  expect(attempts[0].record).toEqual(attempts[1].record);
+  const original = attempts[0];
+  expect(original.wire.expected_revision).toBe(revision);
+  const operation = kind === "create" ? { Create: original.wire.input }
+    : kind === "edit" ? { Save: { id: original.wire.id, revision, copy: original.wire.input } }
+    : { Publication: { id: original.wire.id, revision, published: true, locale: original.wire.locale } };
+  expect(await retained(page)).toEqual([{
+    version: 1, scope: original.wire.expected_scope, target: original.wire.id ?? null,
+    key: original.wire.idempotency_key, operation,
+  }]);
+  await expect(page.getByLabel("Title", { exact: true })).toBeDisabled();
+  return original;
+}
+
+async function resume(page: Page, calls: Call[], original: Call) {
+  await expect(page.getByRole("button", { name: pendingLabel, exact: true })).toBeEnabled();
+  await page.getByRole("button", { name: pendingLabel, exact: true }).click();
+  await expect.poll(() => matching(calls, original.kind).length).toBe(3);
+  await expect.poll(async () => (await retained(page)).length).toBe(0);
+  await expect(page.getByRole("button", { name: pendingLabel, exact: true })).toHaveCount(0);
+  const replay = matching(calls, original.kind)[2];
+  expect(replay.raw).toBe(original.raw);
+  expect(replay.record).toEqual(original.record);
+  expect(replay.dropped).toBe(false);
+  return replay;
+}
+
+async function signIn(page: Page, context: BrowserContext) {
+  // Hold the actual hydration assets and retain the original server DOM node.
+  let release!: () => void;
+  const blocked = new Promise<void>(resolve => { release = resolve; });
+  await page.route("**/admin/pkg/**", async route => { await blocked; await route.continue(); });
+  try {
+    const response = await page.goto(origin + "/admin/login", { waitUntil: "commit" });
+    expect(response?.status()).toBe(200);
+    await expect(page.locator("body")).toHaveAttribute("data-rustok-admin-hydrate", "login");
+    await expect(page.locator("[data-rustok-admin-bootstrap]")).toHaveAttribute("inert", "");
+    await expect(page.locator("#signin-email")).toHaveCount(1);
+    await page.locator("#signin-email").evaluate(element => {
+      (window as Window & { ssrLogin?: Element }).ssrLogin = element;
+    });
+    release();
+    await expect(page.locator("body")).toHaveAttribute("data-rustok-admin-hydrated", "true");
+    expect(await page.locator("#signin-email").evaluate(element =>
+      element === (window as Window & { ssrLogin?: Element }).ssrLogin)).toBe(true);
+  } finally {
+    release();
+    await page.unroute("**/admin/pkg/**");
+  }
+  await page.locator("#signin-tenant").fill(tenant);
+  await page.locator("#signin-email").fill(email);
+  await page.locator("#signin-password").fill(password);
+  const loginResponse = page.waitForResponse(response =>
+    new URL(response.url()).pathname === "/api/fn/auth/sign-in" && response.request().method() === "POST");
+  await page.locator('form:has(#signin-password) button[type="submit"]').click();
+  const admitted = await loginResponse;
+  expect(admitted.ok(), "real native Auth sign-in HTTP status " + admitted.status()).toBe(true);
+  expect(admitted.headers()["serverfnerror"]).toBeUndefined();
+  await expect(page).toHaveURL(/\/admin\/dashboard/);
+  await expect.poll(async () => (await context.cookies(origin)).some(cookie =>
+    cookie.name === refreshCookie && cookie.httpOnly)).toBe(true);
+}
+
+async function openRecords(page: Page, title?: string) {
+  // The actual protected document must be matched before interacting. When
+  // a record exists additionally prove the same server title node survived.
+  let release!: () => void;
+  const blocked = new Promise<void>(resolve => { release = resolve; });
+  await page.route("**/admin/pkg/**", async route => { await blocked; await route.continue(); });
+  try {
+    const response = await page.goto(origin + records, { waitUntil: "commit" });
+    expect(response?.status()).toBe(200);
+    await expect(page.locator("body")).toHaveAttribute("data-rustok-admin-hydrate", "protected");
+    await expect(page.locator("[data-rustok-admin-bootstrap]")).toHaveAttribute("inert", "");
+    if (title) {
+      const row = page.getByText(title, { exact: true });
+      await expect(row).toHaveCount(1);
+      await row.evaluate(element => { (window as Window & { ssrRecord?: Element }).ssrRecord = element; });
+    }
+    release();
+    await expect(page.locator("body")).toHaveAttribute("data-rustok-admin-hydrated", "true");
+    await expect(page.locator("body")).toHaveAttribute("data-rustok-admin-document-auth", "admitted");
+    await expect(page.locator("body")).toHaveAttribute("data-rustok-admin-document-policy", "matched");
+    await expect(page.locator("body")).toHaveAttribute("data-rustok-admin-document-read", "matched");
+    if (title) {
+      const row = page.getByText(title, { exact: true });
+      await expect(row).toBeVisible();
+      expect(await row.evaluate(element => element === (window as Window & { ssrRecord?: Element }).ssrRecord)).toBe(true);
+    }
+    await expect(page.getByRole("heading", { name: "Records", exact: true })).toBeVisible();
+  } finally {
+    release();
+    await page.unroute("**/admin/pkg/**");
+  }
+}
+
+async function openEditor(page: Page, title?: string) {
+  await page.getByRole("button", { name: title ? "Edit " + title : "New record", exact: true }).click();
+}
+async function nativeReplay(call: Call, body: Wire = call.wire, authenticated = true) {
+  return fetch(new URL(call.path, backend), {
+    method: "POST", redirect: "error",
+    headers: { "Content-Type": "application/json", "X-Tenant-Slug": tenant,
+      "Accept-Language": "en", "Accept": "application/json", "Sec-Fetch-Site": "same-origin",
+      ...(authenticated && token ? { Authorization: "Bearer " + token } : {}) },
+    body: body === call.wire ? call.raw : JSON.stringify(body),
+  });
+}
+
+test("embedded hydrated FBA Admin retains exact native writes across lost replies and real login", async ({ page, context }) => {
+  expect(tenant).toMatch(/^scaffold-live-/);
+  expect(email).toMatch(/@example\.invalid$/);
+  token = (await api<{ access_token: string }>("/api/auth/login", { email, password }, false)).access_token;
+  await setEnabled(true);
+  const calls: Call[] = [];
+  const fallbacks: string[] = [];
+  page.on("request", request => {
+    const path = new URL(request.url()).pathname;
+    if (path === native + "record-form" && request.method() === "POST") fallbacks.push(path);
+    if (path === "/api/graphql" && request.method() === "POST" && request.postData()?.includes("scaffoldMatrixLocalized")) fallbacks.push(path);
+  });
+  await observeWrites(page, calls);
+  await signIn(page, context);
+  await openRecords(page);
+  await openEditor(page);
+  await page.getByLabel("Language of draft", { exact: true }).fill("en");
+  await page.getByLabel("Title", { exact: true }).fill(draft);
+  await page.getByRole("button", { name: "Create draft", exact: true }).click();
+  const create = await pending(page, calls, "create");
+  expect(create.wire.input).toEqual({ locale: "en", title: draft });
+  const id = create.record.id;
+  expect([create.record.title, create.record.revision, create.record.published]).toEqual([draft, "1", false]);
+  expect((await record(id)).revision).toBe("1");
+  expect(await listTotal()).toBe(1);
+
+  // A new full document does not preserve editor selection: explicitly
+  // reopen New record to recover the pending 'new' slot, not the saved row.
+  await openRecords(page, draft);
+  await openEditor(page);
+  await expect(page.getByRole("button", { name: pendingLabel, exact: true })).toBeEnabled();
+  expect((await retained(page))[0].key).toBe(create.wire.idempotency_key);
+  expect(matching(calls, "create")).toHaveLength(2);
+  await context.clearCookies();
+  await signIn(page, context);
+  await openRecords(page, draft);
+  await openEditor(page);
+  expect((await retained(page))[0].key).toBe(create.wire.idempotency_key);
+  const restored = await resume(page, calls, create);
+  expect(restored.session).not.toBe(create.session);
+  expect(await listTotal()).toBe(1);
+
+  await openRecords(page, draft);
+  await openEditor(page, draft);
+  await expect(page.getByLabel("Title", { exact: true })).toHaveValue(draft);
+  await page.getByLabel("Title", { exact: true }).fill(edited);
+  await page.getByRole("button", { name: "Save title", exact: true }).click();
+  const edit = await pending(page, calls, "edit", "1");
+  expect(edit.wire.input).toEqual({ locale: "en", title: edited });
+  expect([ (await record(id)).title, (await record(id)).revision ]).toEqual([edited, "2"]);
+  await openRecords(page, edited);
+  await openEditor(page, edited);
+  await resume(page, calls, edit);
+  await expect(page.getByLabel("Title", { exact: true })).toHaveValue(edited);
+  await page.getByRole("button", { name: "Publish", exact: true }).click();
+  const publish = await pending(page, calls, "publish", "2");
+  expect([ (await record(id)).revision, (await record(id)).published ]).toEqual(["3", true]);
+  await openRecords(page, edited);
+  await openEditor(page, edited);
+  await resume(page, calls, publish);
+  await expect(page.getByRole("button", { name: "Withdraw publication", exact: true })).toBeEnabled();
+  await page.getByRole("button", { name: "Withdraw publication", exact: true }).click();
+  await expect.poll(() => matching(calls, "withdraw").length).toBe(1);
+  await expect.poll(async () => (await retained(page)).length).toBe(0);
+  const withdraw = matching(calls, "withdraw")[0];
+  expect(withdraw.wire.expected_revision).toBe("3");
+  const current = await record(id);
+  expect([current.title, current.revision, current.published]).toEqual([edited, "4", false]);
+  expect(new Set([create, edit, publish, withdraw].map(c => c.wire.idempotency_key)).size).toBe(4);
+
+  // Direct replay uses independently authenticated current authority and
+  // the original captured native bytes, not a reconstructed current write.
+  const wrongScope = await nativeReplay(publish, { ...publish.wire, expected_scope: {
+    ...publish.wire.expected_scope, actor_id: randomUUID(),
+  } });
+  expect(wrongScope.ok).toBe(false);
+  expect(await wrongScope.text()).toContain("PERMISSION_DENIED: Invalid admin request authority");
+  const wrongTenant = await nativeReplay(publish, { ...publish.wire, expected_scope: {
+    ...publish.wire.expected_scope, tenant_id: randomUUID(),
+  } });
+  expect(wrongTenant.ok).toBe(false);
+  expect(await wrongTenant.text()).toContain("PERMISSION_DENIED: Invalid admin request authority");
+  expect((await nativeReplay(publish, publish.wire, false)).ok).toBe(false);
+  await setEnabled(false);
+  expect((await settings()).enabled).toBe(false);
+  const revoked = await nativeReplay(publish);
+  expect(revoked.ok).toBe(false);
+  // Disabling native grants can remove the current tenant-wide permission
+  // before the module availability check runs. Both documented authority
+  // denials are valid, not an arbitrary transport or owner failure.
+  expect(await revoked.text()).toMatch(/MODULE_NOT_ENABLED:|PERMISSION_DENIED: Current tenant-wide permission is required/);
+  await setEnabled(true);
+  expect((await settings()).enabled).toBe(true);
+  const historical = await nativeReplay(publish);
+  expect(historical.ok).toBe(true);
+  expect(await historical.json()).toEqual(publish.record);
+  expect(await record(id)).toEqual(current);
+  expect(await listTotal()).toBe(1);
+  expect(fallbacks).toEqual([]);
+  console.log("PASS: original SSR DOM hydrated, genuine native FBA owner replies lost twice, exact replay, real reauthentication and live authority");
+});

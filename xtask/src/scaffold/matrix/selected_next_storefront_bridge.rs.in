@@ -1,0 +1,120 @@
+use axum::{Json, Router, extract::State, http::HeaderMap, routing::post};
+
+#[derive(Clone)]
+struct PublicBridge {
+    schema: PublicSchema,
+    primary: Uuid,
+    channel: Uuid,
+    alternate: Uuid,
+    foreign: Uuid,
+    foreign_channel: Uuid,
+}
+
+async fn bridge(
+    State(state): State<PublicBridge>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> axum::response::Response {
+    let header = |name: &str| {
+        headers
+            .get(name)
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or("")
+    };
+    let required = header("x-rustok-required-web-host");
+    if required != header("x-forwarded-host") {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
+    let (tenant, channel) = match required {
+        "primary.store.invalid" => (state.primary, state.channel),
+        "alternate.store.invalid" => (state.primary, state.alternate),
+        "foreign.store.invalid" => (state.foreign, state.foreign_channel),
+        _ => return StatusCode::BAD_REQUEST.into_response(),
+    };
+    if header("x-tenant-slug") != tenant.to_string() {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
+    let Some(query) = body["query"].as_str() else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    let request = GraphqlRequest::new(query)
+        .variables(Variables::from_json(body["variables"].clone()))
+        .data(tenant_context(tenant))
+        .data(context(tenant, Some(channel)));
+    Json(state.schema.execute(request).await).into_response()
+}
+
+fn routes(state: PublicBridge) -> Router {
+    Router::new()
+        .route("/api/graphql", post(bridge))
+        .with_state(state)
+}
+
+include!("server.rs");
+
+async fn next_phase(
+    owner: &PostgresDatabase,
+    url: &str,
+    phase: &str,
+    bridge: &PublicBridge,
+    expected: &BTreeMap<Uuid, String>,
+    ids: &Value,
+) -> Value {
+    let origin = url.strip_suffix("/api/graphql").unwrap();
+    let mut command = Command::new("node");
+    command
+        .current_dir(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../ws/apps/next-frontend"
+        ))
+        .args(["--experimental-strip-types", "scaffold-next-api-client.mjs"])
+        .env("RUSTOK_API_URL", origin)
+        .env(
+            "RUSTOK_STOREFRONT_WEB_HOSTS",
+            "primary.store.invalid,alternate.store.invalid,foreign.store.invalid",
+        )
+        .env("RUSTOK_NEXT_PRIMARY", bridge.primary.to_string())
+        .env("RUSTOK_NEXT_FOREIGN", bridge.foreign.to_string())
+        .env("RUSTOK_NEXT_PHASE", phase)
+        .env(
+            "RUSTOK_NEXT_EXPECTED",
+            serde_json::to_string(expected).unwrap(),
+        )
+        .env("RUSTOK_NEXT_IDS", ids.to_string())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    let node = owner.spawn_child(&mut command).unwrap();
+    let output = tokio::time::timeout(
+        Duration::from_secs(60),
+        node.wait_with_output_bounded(64 * 1024),
+    )
+    .await
+    .expect("Node storefront client must finish")
+    .unwrap();
+    assert!(
+        output.status.success(),
+        "actual generated Next storefront phase {phase} failed:\n{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    if output.stdout.is_empty() {
+        Value::Null
+    } else {
+        serde_json::from_slice(&output.stdout).unwrap()
+    }
+}
+
+fn next_titles(page: &Value) -> BTreeMap<Uuid, String> {
+    let rows = page["items"].as_array().unwrap();
+    let titles: BTreeMap<_, _> = rows
+        .iter()
+        .map(|row| {
+            (
+                row["id"].as_str().unwrap().parse::<Uuid>().unwrap(),
+                row["title"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect();
+    assert_eq!(titles.len(), rows.len());
+    titles
+}

@@ -1,6 +1,9 @@
 use leptos::prelude::*;
 use leptos_ui_routing::use_route_query_value;
-use rustok_auth_ui::ui::leptos::hooks::{use_tenant, use_token};
+use rustok_auth_ui::ui::leptos::{
+    ServerAuthSnapshot,
+    hooks::{use_tenant, use_token},
+};
 use rustok_grid::{DEFAULT_PAGE_SIZE_OPTIONS, GridMessages, GridPagination};
 use rustok_ui_leptos::{Alert, Button, Input};
 use rustok_ui_transport::UiTransportPath;
@@ -11,7 +14,7 @@ use crate::i18n::t;
 use crate::model::{Record, RecordFilter, RecordPage};
 use crate::transport::{
     AdminClient,
-    form::{RECORD_ACTION, SETTINGS_ACTION},
+    form::{FormScope, RECORD_ACTION, SETTINGS_ACTION},
 };
 
 pub(super) const RECORDS: &str = "/modules/__ROUTE__/records";
@@ -36,6 +39,9 @@ pub(super) fn RecordPanel(locale: Option<String>) -> impl IntoView {
         use_tenant().get_untracked(),
         UiTransportPath::Graphql,
     );
+    let scope = use_context::<ServerAuthSnapshot>()
+        .as_ref()
+        .and_then(FormScope::from_snapshot);
     let data = Resource::new(
         || (),
         move |_| {
@@ -54,9 +60,10 @@ pub(super) fn RecordPanel(locale: Option<String>) -> impl IntoView {
             {move || {
                 let locale = locale.clone();
                 data.get().map(|result| match result {
-                    Ok(Some(record)) => view! { <RecordForm record=Some(record) locale=locale /> }.into_any(),
-                    Ok(None) if is_new => view! { <RecordForm record=None locale=locale /> }.into_any(),
-                    Ok(None) => ().into_any(),
+                    Ok(Some(record)) if scope.is_some() => view! { <RecordForm record=Some(record) locale=locale scope=scope.unwrap() /> }.into_any(),
+                    Ok(None) if is_new && scope.is_some() => view! { <RecordForm record=None locale=locale scope=scope.unwrap() /> }.into_any(),
+                    Ok(None) if !is_new => ().into_any(),
+                    Ok(_) => view! { <Alert>{t(locale.as_deref(), "record-access", "You do not have access to this record operation.")}</Alert> }.into_any(),
                     Err(error) => view! { <Alert>{editor::failure_copy(&error, false, locale.as_deref())}</Alert> }.into_any(),
                 })
             }}
@@ -65,7 +72,7 @@ pub(super) fn RecordPanel(locale: Option<String>) -> impl IntoView {
 }
 
 #[component]
-fn RecordForm(record: Option<Record>, locale: Option<String>) -> impl IntoView {
+fn RecordForm(record: Option<Record>, locale: Option<String>, scope: FormScope) -> impl IntoView {
     let language = record
         .as_ref()
         .map(|record| record.requested_locale.clone())
@@ -80,9 +87,9 @@ fn RecordForm(record: Option<Record>, locale: Option<String>) -> impl IntoView {
         .to_owned();
     let publication = record.as_ref().map(|record| {
         if record.published {
-            copy("record-withdraw", "Withdraw")
+            ("withdraw", copy("record-withdraw", "Withdraw"))
         } else {
-            copy("record-publish", "Publish")
+            ("publish", copy("record-publish", "Publish"))
         }
     });
     let save = if record.is_some() {
@@ -139,16 +146,19 @@ fn RecordForm(record: Option<Record>, locale: Option<String>) -> impl IntoView {
             {translation}
             <form method="post" action=RECORD_ACTION class="space-y-3">
                 __ADMIN_FORM_KEY__
+                <input type="hidden" name="actor_id" value=scope.actor_id.to_string() />
+                <input type="hidden" name="tenant_id" value=scope.tenant_id.to_string() />
                 {record.as_ref().map(|record| view! {
                     <input type="hidden" name=RECORD_ID value=record.id.to_string() />
                     <input type="hidden" name="revision" value=record.revision.clone() />
+                    <input type="hidden" name="original_title" value=editor::editor_title(record).to_owned() />
                 })}
                 {language_field}
                 <label for="record-form-title">{title_label}</label>
                 <Input id="record-form-title" name=editor::TITLE default_value=title render_value=true />
                 <div class="flex items-center gap-2">
                     <button type="submit" name="command" value="save" class="rounded-md bg-primary px-3 py-2 text-primary-foreground">{save}</button>
-                    {publication.map(|label| view! { <button type="submit" name="command" value="publication" class="rounded-md border px-3 py-2">{label}</button> })}
+                    {publication.map(|(command, label)| view! { <button type="submit" name="command" value=command class="rounded-md border px-3 py-2">{label}</button> })}
                     <a href=RECORDS class="text-primary underline">{close}</a>
                 </div>
             </form>
@@ -193,13 +203,21 @@ mod tests {
                 effective_locale: "ru".into(),
                 available_locales: vec!["ru".into()],
             };
+            let scope = FormScope { actor_id: Uuid::new_v4(), tenant_id: Uuid::new_v4() };
             let html =
-                view! { <RecordForm record=Some(record) locale=Some("ru".into()) /> }.to_html();
+                view! { <RecordForm record=Some(record.clone()) locale=Some("ru".into()) scope=scope /> }.to_html();
             assert!(html.contains(RECORD_ACTION));
             assert!(html.contains("method=\"post\""));
             assert!(html.contains("value=\"Existing title\""));
             assert!(html.contains("name=\"revision\" value=\"17\""));
-            assert!(html.contains("value=\"publication\""));
+            assert!(html.contains("value=\"publish\""));
+            assert!(html.contains(&format!("name=\"actor_id\" value=\"{}\"", scope.actor_id)));
+            assert!(html.contains(&format!("name=\"tenant_id\" value=\"{}\"", scope.tenant_id)));
+            assert!(html.contains("name=\"original_title\" value=\"Existing title\""));
+            let published = Record { published: true, ..record };
+            let html = view! { <RecordForm record=Some(published) locale=Some("ru".into()) scope=scope /> }.to_html();
+            assert!(html.contains("value=\"withdraw\""));
+            assert!(!html.contains("value=\"publish\""));
 
             let settings = settings::Settings::from_view(StaticTenantModuleView {
                 module_slug: "__SLUG__".into(),

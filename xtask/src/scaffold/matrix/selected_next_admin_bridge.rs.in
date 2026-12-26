@@ -1,0 +1,199 @@
+use axum::{Json, Router, extract::State, http::HeaderMap, routing::post};
+use std::sync::{
+    Mutex,
+    atomic::{AtomicBool, AtomicUsize, Ordering},
+};
+
+#[derive(Clone, Debug)]
+struct Call {
+    token_mode: &'static str,
+    variables: Value,
+    reply: Value,
+    discarded: bool,
+}
+
+#[derive(Clone)]
+struct Bridge {
+    schema: AdminSchema,
+    actor: AuthContext,
+    foreign: AuthContext,
+    tokens: [String; 4],
+    uncertain_discarded: Arc<AtomicBool>,
+    revoke_discarded: Arc<AtomicBool>,
+    outage_exercised: Arc<AtomicBool>,
+    edit_replies: Arc<AtomicUsize>,
+    publication_replies: Arc<AtomicUsize>,
+    owner: PostgresDatabase,
+    service: Arc<tokio::sync::Mutex<PostgresChild>>,
+    calls: Arc<Mutex<Vec<Call>>>,
+}
+impl Bridge {
+    fn new(
+        schema: AdminSchema,
+        actor: AuthContext,
+        foreign: AuthContext,
+        owner: PostgresDatabase,
+        service: PostgresChild,
+    ) -> Self {
+        Self {
+            schema,
+            actor,
+            foreign,
+            tokens: std::array::from_fn(|_| Uuid::new_v4().simple().to_string()),
+            uncertain_discarded: Arc::new(AtomicBool::new(false)),
+            revoke_discarded: Arc::new(AtomicBool::new(false)),
+            outage_exercised: Arc::new(AtomicBool::new(false)),
+            edit_replies: Arc::new(AtomicUsize::new(0)),
+            publication_replies: Arc::new(AtomicUsize::new(0)),
+            owner,
+            service: Arc::new(tokio::sync::Mutex::new(service)),
+            calls: Arc::new(Mutex::new(vec![])),
+        }
+    }
+}
+
+// Test-only HTTP trust boundary. Real generated GraphQL schema, composed
+// gateway, gRPC owner and database execute every admitted operation.
+// The bridge maps fixture credentials to explicit contexts, not production login.
+async fn bridge(
+    State(state): State<Bridge>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> axum::response::Response {
+    let header = |name: &str| {
+        headers
+            .get(name)
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or("")
+    };
+    let bearer = header("authorization")
+        .strip_prefix("Bearer ")
+        .unwrap_or("");
+    let Some(index) = state.tokens.iter().position(|token| token == bearer) else {
+        return StatusCode::UNAUTHORIZED.into_response();
+    };
+    let mode = ["actor", "revoked", "foreign", "revoke-after"][index];
+    let mut actor = if index == 2 {
+        state.foreign.clone()
+    } else {
+        state.actor.clone()
+    };
+    if index == 1 || (index == 3 && state.revoke_discarded.load(Ordering::SeqCst)) {
+        actor.permissions.clear();
+    }
+    let Ok(scope) = header("x-tenant-id").parse::<Uuid>() else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    if header("x-tenant-slug") != scope.to_string()
+        || !["en", "fr"].contains(&header("accept-language"))
+    {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
+    let Some(query) = body["query"].as_str() else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    let variables = body["variables"].clone();
+    let outage = mode == "actor"
+        && variables["input"]["title"] == "Next typed unavailable"
+        && !state.outage_exercised.swap(true, Ordering::SeqCst);
+    if outage {
+        // This failure is from the actual provider, not a fabricated GraphQL
+        // error. Restore the owner before returning that exact failed reply.
+        state.service.lock().await.terminate().await.unwrap();
+    }
+    let result = state
+        .schema
+        .execute(
+            request(query, variables.clone(), scope, Some(&actor)).data(RequestContext {
+                tenant_id: scope,
+                user_id: Some(actor.user_id),
+                channel_id: None,
+                channel_slug: None,
+                channel_resolution_source: None,
+                locale: header("accept-language").into(),
+                correlation_id: Uuid::new_v4().to_string(),
+            }),
+        )
+        .await;
+    let succeeded = result.errors.is_empty();
+    let reply = serde_json::to_value(result).unwrap();
+    if outage {
+        let restarted = start(
+            &state.owner,
+            [state.actor.tenant_id, state.foreign.tenant_id],
+        );
+        ready(&restarted, &state.actor).await;
+        *state.service.lock().await = restarted;
+        let known_id = state
+            .calls
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|call| call.variables["input"]["title"] == "Next uncertain commit")
+            .unwrap()
+            .reply["data"][CREATE.trim_start_matches('/')]["id"]
+            .clone();
+        // A fresh credential probe does not prove an existing Tonic channel
+        // recovered. Wait for a real harmless read through that same gateway.
+        tokio::time::timeout(Duration::from_secs(15), async {
+            loop {
+                let response = state
+                    .schema
+                    .execute(request(
+                        document!("admin_record"),
+                        json!({"id":known_id,"locale":"en"}),
+                        state.actor.tenant_id,
+                        Some(&state.actor),
+                    ))
+                    .await;
+                if response.errors.is_empty() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        })
+        .await
+        .expect("existing remote admin gateway recovers");
+    }
+    let title = variables["input"]["title"].as_str();
+    let discard = succeeded
+        && match (mode, title) {
+            ("actor", Some("Next uncertain commit")) => {
+                !state.uncertain_discarded.swap(true, Ordering::SeqCst)
+            }
+            ("revoke-after", Some("Next commit then revoked")) => {
+                !state.revoke_discarded.swap(true, Ordering::SeqCst)
+            }
+            ("actor", Some("Titre modifié")) => {
+                state.edit_replies.fetch_add(1, Ordering::SeqCst) < 2
+            }
+            ("actor", _) if variables["published"] == true => {
+                state.publication_replies.fetch_add(1, Ordering::SeqCst) < 2
+            }
+            _ => false,
+        };
+    state.calls.lock().unwrap().push(Call {
+        token_mode: mode,
+        variables,
+        reply: reply.clone(),
+        discarded: discard,
+    });
+    if discard {
+        // A committed GraphQL operation with an unknown transport outcome
+        // to the consumer, not an artificial successful response.
+        return (
+            StatusCode::BAD_GATEWAY,
+            "fixture dropped committed response",
+        )
+            .into_response();
+    }
+    Json(reply).into_response()
+}
+
+fn routes(state: Bridge) -> Router {
+    Router::new()
+        .route("/api/graphql", post(bridge))
+        .with_state(state)
+}
+
+include!("server.rs");
