@@ -118,8 +118,20 @@ backfill and new owner's initial state, and repeats the phase without
 additional writes. An interleaved historical migration from another module
 does not match the runner's complete prefix; the preview and actual runner
 refuse it. A deliberately failed transactional migration rolls back before
-a retry in a fresh runner. This fixture is pending CI; it does not establish
-a production module's schema compatibility or authorize serving.
+a retry in a fresh runner.
+[Run 51964442220](https://github.com/RusTokRs/RusTok/actions/runs/51964442220)
+on `63de83061089eee28294749f2142c6bcbc7fe4cd` passed eleven exact unit
+invocations, the physical archive roundtrip, the canonical runner forward
+fixture and scoped formatting. The old database had two applied migrations
+from two synthetic owners. Its restored copy on a three-owner target applied
+two additional bounded steps (four recorded migrations), preserving the
+original rows/timestamps, data, custom owner notes and object hash. The
+backfill and extra owner initialization succeeded, an injected failure
+rolled back transactional DDL/data, retry completed, and phase replay was
+a no-op. Both source and recovered data remained distinct; the interleaved
+history was refused by both preview and actual runner. The CI fixture does
+not establish a production module's schema compatibility or authorize
+serving. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51964442220/artifacts/17918816519).
 
 ## Target recovery contract
 

@@ -75,8 +75,13 @@ still matched. See [redacted evidence](https://github.com/RusTokRs/RusTok/action
 A second exact physical fixture uses the neutral migration composer's
 actual bounded StepRunner after restoring an older archive onto a newer
 synthetic module superset. It checks the non-prefix rejection, rollback,
-retry, backfill, extra-owner initialization and unchanged source. CI is
-pending; the preview produces no execution authority.
+retry, backfill, extra-owner initialization and unchanged source.
+[Run 51964442220](https://github.com/RusTokRs/RusTok/actions/runs/51964442220)
+on `63de8306` passed eleven exact unit invocations, both physical fixtures
+and scoped formatting. Two source migrations became four on a three-owner
+target, with rollback and no-op phase replay verified. The actual runner
+refused interleaved history. The preview produces no execution authority;
+see the [redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51964442220/artifacts/17918816519).
 Authenticated installed module/data-owner identity,
 full applied-code identity and verified forward
 migration compatibility on independently admitted target compositions and
