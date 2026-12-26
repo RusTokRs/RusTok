@@ -19,6 +19,14 @@ Catalog registration is an inventory observation, not a coordinated capture,
 provenance or availability receipt, and never grants restoration or serving.
 [Run 52013775613](https://github.com/RusTokRs/RusTok/actions/runs/52013775613) on `c6999da2` passed 21 targeted invocations and formatting, including real archive registration, wrong-digest and truncated-stream refusal, exact replay and the distinct valid padded stream. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52013775613/artifacts/17937003583).
 
+The optional Unix local vault adapter also provides `vault-enroll --confirm`,
+`catalog-store --archive-sha256 <sha256> <archive.tar>` and
+`catalog-verify-copy --archive-sha256 <sha256>` with an explicitly enrolled,
+private dedicated root. It uses the existing archive format verifier and
+same-filesystem create-only publication, independent of application Storage.
+See the [vault owner contract](../../modules/rustok-backup/README.md#managed-local-vault).
+Actual copy roundtrip CI pending.
+
 ## Verification boundary
 
 The focused [Platform Backup Roundtrip workflow](../../../.github/workflows/platform-backup-roundtrip.yml)

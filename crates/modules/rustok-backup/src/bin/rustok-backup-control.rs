@@ -23,6 +23,12 @@ async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             ledger.close().await?;
             println!("independent Backup catalog initialized");
         }
+        [command, confirm] if command == "init-vaults" && confirm == "--confirm" => {
+            let ledger = RecoveryLedger::connect(ControlDatabaseConfig::from_env()?).await?;
+            ledger.initialize_vaults().await?;
+            ledger.close().await?;
+            println!("independent Backup vault schema initialized");
+        }
         [command, flag, digest] if command == "archive" && flag == "--sha256" => {
             let ledger = RecoveryLedger::connect(ControlDatabaseConfig::from_env()?).await?;
             let record = ledger.archive(digest).await;
@@ -47,7 +53,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         }
         _ => {
             return Err(io::Error::other(
-                "usage: rustok-backup-control init --confirm | init-catalog --confirm | status --operation-id <uuid> | archive --sha256 <sha256> | archives [--after <sha256>]",
+                "usage: rustok-backup-control init --confirm | init-catalog --confirm | init-vaults --confirm | status --operation-id <uuid> | archive --sha256 <sha256> | archives [--after <sha256>]",
             )
             .into());
         }

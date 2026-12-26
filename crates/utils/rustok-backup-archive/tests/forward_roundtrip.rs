@@ -1372,6 +1372,147 @@ async fn older_archive_forward_migrates_on_newer_composition() {
             }
             direct.close().await.unwrap();
         }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+            let vault_root = root.path().join("vault");
+            let wrong_root = root.path().join("wrong-vault");
+            for dir in [&vault_root, &wrong_root] {
+                fs::create_dir(dir).unwrap();
+                fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).unwrap();
+            }
+            let vault_id = "00000000-0000-0000-0000-000000000072";
+            let vault_call = |directory: &Path, args: &[&str]| {
+                Command::new(BINARY)
+                    .env("RUSTOK_BACKUP_VAULT_ROOT", directory)
+                    .env("RUSTOK_BACKUP_VAULT_ID", vault_id)
+                    .args(args)
+                    .output()
+                    .unwrap()
+            };
+            let pin: rustok_backup::VaultPin = serde_json::from_str(&success(
+                vault_call(&vault_root, &["vault-enroll", "--confirm"]),
+                "enroll empty independent vault",
+            ))
+            .unwrap();
+            assert!(
+                !vault_call(&wrong_root, &["vault-enroll", "--confirm"])
+                    .status
+                    .success()
+            );
+            let sha = &receipt.facts.archive_sha256;
+            let stored = vault_root.join(format!("{sha}.tar"));
+            let store = ["catalog-store", "--archive-sha256", sha, path(&archive)];
+            assert!(!vault_call(&wrong_root, &store).status.success());
+            let copy: rustok_backup::ArchiveCopy = serde_json::from_str(&success(
+                vault_call(&vault_root, &store),
+                "store actual archive in independent vault",
+            ))
+            .unwrap();
+            assert_eq!(copy.vault, pin);
+            assert_eq!(fs::read(&stored).unwrap(), fs::read(&archive).unwrap());
+            assert_eq!(
+                fs::metadata(&stored).unwrap().permissions().mode() & 0o077,
+                0
+            );
+            assert_eq!(fs::metadata(&stored).unwrap().nlink(), 1);
+            let verify_copy = ["catalog-verify-copy", "--archive-sha256", sha];
+            let read: rustok_backup::ArchiveCopy = serde_json::from_str(&success(
+                vault_call(&vault_root, &verify_copy),
+                "live copy readback",
+            ))
+            .unwrap();
+            assert_eq!(read, copy);
+            let replay: rustok_backup::ArchiveCopy = serde_json::from_str(&success(
+                vault_call(&vault_root, &store),
+                "exact copy replay",
+            ))
+            .unwrap();
+            assert_eq!(replay, copy);
+            assert_eq!(
+                control.archive_copy(sha, &pin).await.unwrap(),
+                Some(copy.clone())
+            );
+            let second_key = &second.facts.archive_sha256;
+            let orphan = vault_root.join(format!("{second_key}.tar"));
+            let second_store = [
+                "catalog-store",
+                "--archive-sha256",
+                second_key,
+                path(&padded),
+            ];
+            assert!(
+                !vault_call(
+                    &vault_root,
+                    &[
+                        "catalog-store",
+                        "--archive-sha256",
+                        second_key,
+                        path(&corrupt)
+                    ]
+                )
+                .status
+                .success()
+            );
+            assert!(!orphan.exists());
+            assert!(
+                control
+                    .archive_copy(second_key, &pin)
+                    .await
+                    .unwrap()
+                    .is_none()
+            );
+            fs::hard_link(&padded, &orphan).unwrap();
+            assert!(!vault_call(&vault_root, &second_store).status.success());
+            fs::remove_file(&orphan).unwrap();
+            symlink(&padded, &orphan).unwrap();
+            assert!(!vault_call(&vault_root, &second_store).status.success());
+            fs::remove_file(&orphan).unwrap();
+            fs::write(&orphan, b"not the archive").unwrap();
+            fs::set_permissions(&orphan, fs::Permissions::from_mode(0o600)).unwrap();
+            assert!(!vault_call(&vault_root, &second_store).status.success());
+            assert_eq!(fs::read(&orphan).unwrap(), b"not the archive");
+            assert!(
+                control
+                    .archive_copy(second_key, &pin)
+                    .await
+                    .unwrap()
+                    .is_none()
+            );
+            fs::remove_file(&orphan).unwrap();
+            // Simulate a crash after durable file publication, before catalog receipt.
+            fs::copy(&padded, &orphan).unwrap();
+            fs::set_permissions(&orphan, fs::Permissions::from_mode(0o600)).unwrap();
+            success(
+                vault_call(&vault_root, &second_store),
+                "reconcile verified orphan copy",
+            );
+            let mut corrupt = fs::read(&stored).unwrap();
+            corrupt[0] ^= 1;
+            fs::write(&stored, &corrupt).unwrap();
+            assert!(!vault_call(&vault_root, &verify_copy).status.success());
+            assert!(!vault_call(&vault_root, &store).status.success());
+            assert_eq!(fs::read(&stored).unwrap(), corrupt);
+            fs::remove_file(&stored).unwrap();
+            assert!(!vault_call(&vault_root, &store).status.success());
+            assert!(!stored.exists());
+            assert_eq!(control.archive_copy(sha, &pin).await.unwrap(), Some(copy));
+            {
+                use sea_orm_migration::sea_orm::{ConnectionTrait, Database};
+                let direct =
+                    Database::connect(std::env::var("RUSTOK_BACKUP_CONTROL_DATABASE_URL").unwrap())
+                        .await
+                        .unwrap();
+                for sql in [
+                    "UPDATE backup_control.vaults SET root_inode='1'",
+                    "DELETE FROM backup_control.archive_copies",
+                    "TRUNCATE backup_control.archive_copies",
+                ] {
+                    assert!(direct.execute_unprepared(sql).await.is_err());
+                }
+                direct.close().await.unwrap();
+            }
+        }
         vec![receipt, second]
     };
     let binding = RecoveryOperationBinding {
@@ -2894,6 +3035,10 @@ async fn older_archive_forward_migrates_on_newer_composition() {
     #[cfg(feature = "catalog-control")]
     {
         evidence["actual_archive_catalog_integrity_retry_and_pagination"] = json!(true);
+        #[cfg(unix)]
+        {
+            evidence["local_vault_copy_readback_and_conflict_refusal"] = json!(true);
+        }
     }
     println!("backup-forward: {evidence}");
 }

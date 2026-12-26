@@ -15,7 +15,7 @@
   dependencies and no event replay.
 - Pending: current platform operator/RBAC, authenticated controller
   placement/revocation and rollback evidence, durable request/attempt
-  claims, complete recovery/capture, archive location/holds/retention and scheduling operations,
+  claims, complete recovery/capture, remote vault/holds/retention and scheduling operations,
   then Core registration and parity of connected CLI, Leptos and Next Admin.
   Do not declare serving or perform cutover solely from the ledger.
 
@@ -24,3 +24,5 @@ and [HARD-304](../../../../docs/verification/PLATFORM_HARDENING_IMPLEMENTATION_P
 [Run 52008424888](https://github.com/RusTokRs/RusTok/actions/runs/52008424888) passed 21 exact targeted invocations and formatting, including actual three-cluster recovery checkpoint replay and conflict refusal. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52008424888/artifacts/17934694816).
 
 Catalog initialization, registration of actual verified bytes, bounded list/replay/refusal and immutable records passed [Run 52013775613](https://github.com/RusTokRs/RusTok/actions/runs/52013775613) on `c6999da2` (21 targeted invocations and scoped formatting). [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52013775613/artifacts/17937003583).
+
+Managed local Unix vault enrollment and create-only archive publication with durable readback and immutable independent copy records are implemented. Targeted actual copy verification, conflict and interruption/reconciliation evidence pending CI.

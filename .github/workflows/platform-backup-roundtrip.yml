@@ -190,6 +190,7 @@ jobs:
           echo "RUSTOK_BACKUP_CONTROL_DATABASE_OID=$RUSTOK_BACKUP_CONTROL_DATABASE_OID" >> "$GITHUB_ENV"
           cargo run --locked -p rustok-backup --bin rustok-backup-control -- init --confirm
           target/debug/rustok-backup-control init-catalog --confirm
+          target/debug/rustok-backup-control init-vaults --confirm
       - name: Forward migration of restored historical data with canonical runner
         shell: bash
         run: |
@@ -238,7 +239,8 @@ jobs:
                       "storage_library_async_restore_and_verify_inside_existing_runtime",
                       "independent_verification_attestation_and_live_recheck", "independent_verification_attestation_refuses_scope_policy_key_and_expiry_drift",
                       "independent_backup_control_ledger_persisted_actual_recovery_checkpoints",
-                      "actual_archive_catalog_integrity_retry_and_pagination"):
+                      "actual_archive_catalog_integrity_retry_and_pagination",
+                      "local_vault_copy_readback_and_conflict_refusal"):
               assert result[key] is True
           result["revision"] = os.environ["GITHUB_SHA"]
           (temp / "backup-forward-evidence.json").write_text(json.dumps(result, indent=2) + "\n")

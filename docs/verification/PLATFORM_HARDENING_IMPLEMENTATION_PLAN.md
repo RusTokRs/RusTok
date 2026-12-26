@@ -706,7 +706,11 @@ structurally rather than through a broad text allowlist.
      targeted invocations and formatting, including actual verified bytes,
      wrong-digest/truncation refusal, exact replay, pagination, reconnect and
      immutable records. Availability, coordinated capture,
-     holds and retention remain open.
+     holds and retention remain open. Local Unix vault enrollment, private
+     content-addressed create-only publication, full readback and independent
+     immutable copy records are implemented; actual vault replay and refusal
+     evidence pending CI. Remote replication and current mount admission
+     remain separate.
      Production issuer and authenticated placement, complete roster,
      revocation, control-store rollback protection, external reconciliation,
      operation claims, full Core registration and serving remain separate.
