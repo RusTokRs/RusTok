@@ -484,3 +484,4 @@ under the canonical transaction writer fence, tenant, root device/inode,
 and verified outcome. SQLite fixtures do not emit recovery evidence.
 The observation is diagnostic and unsigned; it must be joined to the
 reviewed recovery target and current independently admitted authority.
+[Run 52002944410](https://github.com/RusTokRs/RusTok/actions/runs/52002944410) verified the bound owner observation on actual PostgreSQL 16.

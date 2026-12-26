@@ -6,6 +6,9 @@ on:
     paths:
       - '.github/workflows/platform-backup-roundtrip.yml'
       - 'crates/utils/rustok-backup-archive/**'
+      - 'crates/modules/rustok-backup/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
       - 'crates/utils/rustok-storage/src/runtime.rs'
       - 'crates/utils/rustok-storage/src/key.rs'
       - 'crates/modules/rustok-media/src/storage_inventory.rs'
@@ -65,6 +68,20 @@ jobs:
           POSTGRES_INITDB_ARGS: --locale=C.UTF-8 --encoding=UTF8
         ports:
           - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+      backup-control:
+        image: postgres:16-bookworm@sha256:05bb94c3949035f4da16815d91b389443f3dbc5db95d65e2cb9b1abbf8565974
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: backup-fixture-only
+          POSTGRES_DB: postgres
+          POSTGRES_INITDB_ARGS: --locale=C.UTF-8 --encoding=UTF8
+        ports:
+          - 5434:5432
         options: >-
           --health-cmd "pg_isready -U postgres -d postgres"
           --health-interval 5s
@@ -155,6 +172,23 @@ jobs:
           result["revision"] = os.environ["GITHUB_SHA"]
           (temp / "backup-roundtrip-evidence.json").write_text(json.dumps(result, indent=2) + "\n")
           PYTHON
+      - name: Initialize independent Backup control database
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PGPASSWORD=backup-fixture-only
+          psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 5434 -U postgres -d postgres -c "CREATE ROLE backup_control_operator LOGIN NOSUPERUSER PASSWORD 'backup-fixture-only'"
+          psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 5434 -U postgres -d postgres -c 'CREATE DATABASE rustok_backup_control_ci OWNER backup_control_operator TEMPLATE template0'
+          psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 5434 -U postgres -d postgres -c 'REVOKE CONNECT ON DATABASE rustok_backup_control_ci FROM PUBLIC'
+          export RUSTOK_BACKUP_CONTROL_DATABASE_URL=postgresql://backup_control_operator:backup-fixture-only@127.0.0.1:5434/rustok_backup_control_ci
+          export RUSTOK_BACKUP_CONTROL_DATABASE=rustok_backup_control_ci
+          export RUSTOK_BACKUP_CONTROL_SYSTEM_IDENTIFIER="$(psql -XAtq -h 127.0.0.1 -p 5434 -U postgres -d postgres -c 'SELECT system_identifier FROM pg_control_system()')"
+          export RUSTOK_BACKUP_CONTROL_DATABASE_OID="$(psql -XAtq -h 127.0.0.1 -p 5434 -U postgres -d postgres -c "SELECT oid FROM pg_database WHERE datname='rustok_backup_control_ci'")"
+          echo "RUSTOK_BACKUP_CONTROL_DATABASE_URL=$RUSTOK_BACKUP_CONTROL_DATABASE_URL" >> "$GITHUB_ENV"
+          echo "RUSTOK_BACKUP_CONTROL_DATABASE=$RUSTOK_BACKUP_CONTROL_DATABASE" >> "$GITHUB_ENV"
+          echo "RUSTOK_BACKUP_CONTROL_SYSTEM_IDENTIFIER=$RUSTOK_BACKUP_CONTROL_SYSTEM_IDENTIFIER" >> "$GITHUB_ENV"
+          echo "RUSTOK_BACKUP_CONTROL_DATABASE_OID=$RUSTOK_BACKUP_CONTROL_DATABASE_OID" >> "$GITHUB_ENV"
+          cargo run --locked -p rustok-backup --bin rustok-backup-control -- init --confirm
       - name: Forward migration of restored historical data with canonical runner
         shell: bash
         run: |
@@ -200,10 +234,26 @@ jobs:
                       "independent_scope_completion_matches_live_journal", "independent_scope_completion_refuses_lock_forgery_and_live_drift",
                       "independent_scope_schema_reference_matches_actual_definitions", "independent_scope_schema_drift_refused_without_journal_change",
                       "owner_coverage_matches_exact_database_journal_and_root", "owner_coverage_refuses_missing_duplicate_foreign_and_failed",
-                      "storage_library_async_restore_and_verify_inside_existing_runtime"):
+                      "storage_library_async_restore_and_verify_inside_existing_runtime",
+                      "independent_verification_attestation_and_live_recheck", "independent_verification_attestation_refuses_scope_policy_key_and_expiry_drift",
+                      "independent_backup_control_ledger_persisted_actual_recovery_checkpoints"):
               assert result[key] is True
           result["revision"] = os.environ["GITHUB_SHA"]
           (temp / "backup-forward-evidence.json").write_text(json.dumps(result, indent=2) + "\n")
+          PYTHON
+      - name: Verify durable independent Backup operation journal
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked -p rustok-backup --test operation_ledger operation_ledger_refuses_conflicts_and_persists_exact_retries -- --ignored --exact | tee "$RUNNER_TEMP/backup-control-ledger.log"
+          grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/backup-control-ledger.log"
+          target/debug/rustok-backup-control status --operation-id 00000000-0000-0000-0000-000000000001 > "$RUNNER_TEMP/backup-control-status.json"
+          python3 - <<'PYTHON'
+          import json, os
+          from pathlib import Path
+          record = json.loads((Path(os.environ["RUNNER_TEMP"]) / "backup-control-status.json").read_text())
+          assert [event["phase"] for event in record["events"]] == ["reviewed", "migrated", "verified"]
+          assert record["serving_authorized"] is False
           PYTHON
       - name: Verify stock Standard scope review without database access
         shell: bash
@@ -265,8 +315,11 @@ jobs:
           grep -Fq 'independent RUSTOK_RESTORE_AUTHORITY_PUBLIC_KEY is required' "$RUNNER_TEMP/stock-verifier-refusal.log"
           if DATABASE_URL=fixture-unusable target/debug/rustok-migrate verify-standard-scope-schema --isolated-target --writers-drained --acknowledge "$(cat "$RUNNER_TEMP/stock-scope-ack")" --authorization "$RUNNER_TEMP/nonexistent-permit.json" --completion "$RUNNER_TEMP/stock-scope-completion.json" --schema-evidence "$RUNNER_TEMP/nonexistent-schema.json" --pg-dump pg_dump "$RUNNER_TEMP/stock-scope-request.json" > "$RUNNER_TEMP/stock-schema-refusal.log" 2>&1; then exit 1; fi
           grep -Fq 'independent RUSTOK_RESTORE_AUTHORITY_PUBLIC_KEY is required' "$RUNNER_TEMP/stock-schema-refusal.log"
-          if DATABASE_URL=fixture-unusable target/debug/rustok-migrate verify-standard-scope-recovery --isolated-target --writers-drained --acknowledge "$(cat "$RUNNER_TEMP/stock-scope-ack")" --authorization "$RUNNER_TEMP/nonexistent-permit.json" --completion "$RUNNER_TEMP/stock-scope-completion.json" --schema-evidence "$RUNNER_TEMP/nonexistent-schema.json" --pg-dump pg_dump --coverage "$RUNNER_TEMP/nonexistent-coverage.json" "$RUNNER_TEMP/stock-scope-request.json" > "$RUNNER_TEMP/stock-coverage-refusal.log" 2>&1; then exit 1; fi
+          if DATABASE_URL=fixture-unusable target/debug/rustok-migrate verify-standard-scope-recovery --isolated-target --writers-drained --acknowledge "$(cat "$RUNNER_TEMP/stock-scope-ack")" --authorization "$RUNNER_TEMP/nonexistent-permit.json" --completion "$RUNNER_TEMP/stock-scope-completion.json" --schema-evidence "$RUNNER_TEMP/nonexistent-schema.json" --pg-dump pg_dump --coverage "$RUNNER_TEMP/nonexistent-coverage.json" --attestation "$RUNNER_TEMP/nonexistent-attestation.json" "$RUNNER_TEMP/stock-scope-request.json" > "$RUNNER_TEMP/stock-coverage-refusal.log" 2>&1; then exit 1; fi
           grep -Fq 'independent RUSTOK_RESTORE_AUTHORITY_PUBLIC_KEY is required' "$RUNNER_TEMP/stock-coverage-refusal.log"
+          unset RUSTOK_RESTORE_VERIFICATION_PUBLIC_KEY
+          if RUSTOK_RESTORE_AUTHORITY_PUBLIC_KEY=fixture-key DATABASE_URL=fixture-unusable target/debug/rustok-migrate verify-standard-scope-recovery --isolated-target --writers-drained --acknowledge "$(cat "$RUNNER_TEMP/stock-scope-ack")" --authorization "$RUNNER_TEMP/nonexistent-permit.json" --completion "$RUNNER_TEMP/stock-scope-completion.json" --schema-evidence "$RUNNER_TEMP/nonexistent-schema.json" --pg-dump pg_dump --coverage "$RUNNER_TEMP/nonexistent-coverage.json" --attestation "$RUNNER_TEMP/nonexistent-attestation.json" "$RUNNER_TEMP/stock-scope-request.json" > "$RUNNER_TEMP/stock-attestation-refusal.log" 2>&1; then exit 1; fi
+          grep -Fq 'independent RUSTOK_RESTORE_VERIFICATION_PUBLIC_KEY is required' "$RUNNER_TEMP/stock-attestation-refusal.log"
           test "$(cat "$RUNNER_TEMP/stock-scope-completion.json")" = 'do not overwrite'
 
 
@@ -293,7 +346,7 @@ jobs:
       - name: Check affected package formatting
         if: always()
         run: |
-          cargo fmt -p rustok-backup-archive -- --check
+          cargo fmt -p rustok-backup-archive -p rustok-backup -- --check
           rustfmt --check --edition 2024 --config skip_children=true \
             crates/utils/rustok-migrations/src/execution.rs \
             crates/utils/rustok-migrations/src/execution/recovery.rs \
@@ -301,6 +354,7 @@ jobs:
             crates/utils/rustok-migrations/src/execution/scope_completion.rs \
             crates/utils/rustok-migrations/src/execution/scope_schema.rs \
             crates/utils/rustok-migrations/src/execution/scope_coverage.rs \
+            crates/utils/rustok-migrations/src/execution/scope_verification.rs \
             crates/libs/rustok-core/src/migrations.rs \
             crates/utils/rustok-migrations/src/verification.rs \
             crates/utils/rustok-migrations/src/bin/rustok_migrate.rs \

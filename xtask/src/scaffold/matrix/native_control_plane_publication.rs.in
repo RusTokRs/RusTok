@@ -104,6 +104,8 @@ fn package(
 struct Verifier {
     key: VerifyingKey,
     packages: HashMap<String, SignedPackage>,
+    executable: Vec<u8>,
+    withhold_file_proof: Arc<AtomicBool>,
     calls: Arc<AtomicUsize>,
     revoke: Arc<AtomicBool>,
     live: Arc<AtomicBool>,
@@ -133,6 +135,26 @@ impl NativeServerPublicationVerifier for Verifier {
         if self.revoke.swap(false, Ordering::SeqCst) {
             self.live.store(false, Ordering::SeqCst);
         }
+        // The fixture verifier independently reads the local fixture payload,
+        // not a descriptor asserted by the worker. No real registry involved.
+        let inventory = rustok_modules::verify_native_server_inventory(
+            &package.artifact,
+            &package.manifest,
+            &package.config,
+        )
+        .map_err(|_| NativeServerPublicationError::VerificationRejected)?;
+        let verified_files = if self.withhold_file_proof.swap(false, Ordering::SeqCst) {
+            Vec::new()
+        } else {
+            let actual = digest(&self.executable);
+            if inventory.files.len() != 1
+                || inventory.files[0].digest != actual
+                || inventory.files[0].bytes != self.executable.len() as u64
+            {
+                return Err(NativeServerPublicationError::VerificationRejected);
+            }
+            inventory.files
+        };
         Ok(NativeServerPublicationVerification {
             artifact: package.artifact.clone(),
             signature: package.signature_ref.clone(),
@@ -141,6 +163,7 @@ impl NativeServerPublicationVerifier for Verifier {
             signature_verified,
             manifest_bytes: package.manifest.clone(),
             config_bytes: package.config.clone(),
+            verified_files,
         })
     }
 }
@@ -243,7 +266,10 @@ pub(super) async fn check(
     };
     let calls = Arc::new(AtomicUsize::new(0));
     let revoke = Arc::new(AtomicBool::new(false));
+    let withhold_file_proof = Arc::new(AtomicBool::new(false));
     let verifier = Verifier {
+        executable,
+        withhold_file_proof: withhold_file_proof.clone(),
         key: key.verifying_key(),
         packages: [
             good,
@@ -291,6 +317,15 @@ pub(super) async fn check(
         0
     );
     authority.live.store(true, Ordering::SeqCst);
+    withhold_file_proof.store(true, Ordering::SeqCst);
+    assert!(matches!(
+        service.record_verified(good_command.clone()).await,
+        Err(NativeServerPublicationError::VerificationRejected)
+    ));
+    assert_eq!(
+        super::count(db, "module_native_server_publications").await,
+        0
+    );
     let receipt = service.record_verified(good_command.clone()).await.unwrap();
     assert_eq!(receipt.inventory, inventory);
     let before = calls.load(Ordering::SeqCst);

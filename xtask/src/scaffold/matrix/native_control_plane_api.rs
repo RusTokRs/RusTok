@@ -46,9 +46,9 @@ pub(super) fn preview(offline: bool, postgres: bool, publication: bool) -> serde
             "requires_postgres": true,
             "postgres_selected": postgres,
             "external_services": [format!("explicit disposable PostgreSQL via {GENERATED_POSTGRES_URL}"), "private source CAS; local Ed25519 fixture key"],
-            "providers": ["production native admission, lease and verified server publication receipt", "actual digest-pinned OCI manifest/config inventory and local cryptographic signature"],
-            "negative": ["signed wrong code/lease/toolchain, wrong signer, mismatched layer, stale lease, revoked authority, receipt conflict and mutation"],
-            "boundary": "fixture signature over the OCI manifest digest; not production Cosign/KMS, compiled Core, full release or serving activation",
+            "providers": ["production native admission, lease and verified server publication receipt", "actual digest-pinned OCI manifest/config inventory, independently hashed local executable and local cryptographic signature"],
+            "negative": ["signed wrong code/lease/toolchain, wrong signer, mismatched layer, missing independent file proof, stale lease, revoked authority, receipt conflict and mutation"],
+            "boundary": "fixture signature over the exact OCI reference and local executable hash; not production Cosign/KMS, compiled Core, full release or serving activation",
             "graph": preview_cargo(offline, "tree", &port_api::external_graph(manifest)),
             "positive": preview_cargo(offline, "test", &test_args(manifest, true)),
         });

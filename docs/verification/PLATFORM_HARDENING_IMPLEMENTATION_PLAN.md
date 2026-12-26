@@ -681,14 +681,26 @@ structurally rather than through a broad text allowlist.
      A combined read-only verifier now joins nominated owner/tenant
      observations (exact physical DB/journal under the canonical writer
      fence and local root placement) to the archive and migration receipt
-     and rechecks live schema and journal. Targeted coverage evidence is
-     pending; the supplied roster and unsigned observations cannot declare
-     complete owner coverage or grant serving authority. The first aggregate
-     CI run exposed nested Tokio runtime construction in the synchronous
-     Local Storage library path. Both restore and verification now await
-     the caller runtime and isolate blocking archive and tree I/O; the CLI
-     alone owns its executor. The direct async library regression is included
-     in the targeted rerun.
+     and rechecks live schema and journal. [Run 52002944410](https://github.com/RusTokRs/RusTok/actions/runs/52002944410)
+     on `0830b083` passed twenty targeted checks, actual owner PostgreSQL
+     observations, exact coverage refusals, direct async Storage restore
+     and verification after removing nested runtime construction.
+     Independent current verification attestation is now required for the
+     combined verifier: distinct trusted Ed25519 verification key,
+     configured policy revision, bounded validity, exact signed execution,
+     completion, schema and coverage packet digests. Targeted evidence is
+     confirmed by [Run 52004750002](https://github.com/RusTokRs/RusTok/actions/runs/52004750002) on `4e5bb099`: twenty
+     targeted invocations, live recheck and independent signature, policy,
+     expiry and modified roster refusal.
+     Backup owner backend now hosts an append-only Reviewed/Migrated/Verified
+     recovery operation ledger on an explicitly initialized private
+     independent PostgreSQL cluster, with exact physical pin, immutable
+     binding, predecessor checks and exact retry. The signed changed-scope
+     CLI records review before DDL, completion and attested verification
+     before reporting success. Targeted third-cluster evidence is pending.
+     Production issuer and authenticated placement, complete roster,
+     revocation, control-store rollback protection, external reconciliation,
+     operation claims, full Core registration and serving remain separate.
      Modules' owner-specific artifact-data snapshots, references and
      protected copy verification stay with the existing Modules control
      plane; reuse its admitted evidence rather than inspecting its tables

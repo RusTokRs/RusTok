@@ -242,7 +242,11 @@ not a complete release admission or installation receipt. The Modules owner
 now has a separate verified native-server publication receipt boundary.
 It requires a separately authorized worker, independent signature verifier
 and exact policy, rechecks the current candidate and lease at commit, and
-retains the exact signed inventory immutably. It does not manufacture
+requires the independently transferred and hashed exact ordered executable
+layers (including the explicitly selected Iggy broker), and retains the
+verified signed inventory immutably. The strict registry adapter streams each
+layer under the signed size bound, rejecting short, missing or altered bytes.
+It does not manufacture
 SBOM, provenance, release-test evidence, or serving activation.
 
 The rollout controller must still verify this inventory and materialize the
@@ -250,10 +254,23 @@ companion at the configured executable path. A successful native build or
 signature alone does not prove installation or readiness.
 
 
-The promotion launcher does not call this native stage. Orchestration still
-needs to make and renew the lease, produce any required Storefront output,
-run release tests, publish the complete signed role bundle and hand it to
-Modules for admission. Installer rollout needs a separate supported controller.
+The promotion launcher does not call this native stage. In-process host
+composition can now run `NativeServerHandoff` with the actual Modules
+native lease and publication services, a separately configured independent
+verifier, pinned worker config and a dedicated mode-0700 attempt directory.
+The handoff claims the exact native candidate, renews before expensive work
+and signing and every 60 seconds during long stages, and bounds a renewal
+to 30 seconds. Renewal refusal stops progression; a lease renewal cannot
+pause an owner settlement holding the very fence it needs. The worker saves
+the original publication UUID and immutable artifact/signature references to
+a create-new, fsynced journal before submitting them to the owner. Retry the
+same request in the same directory under the same live lease: it re-verifies
+with the owner without rebuilding, republishing or resigning. A torn or
+unsettled attempt before the signed record is durable must be reconciled,
+not silently replaced. This is **server publication only**. The external
+native worker transport/launcher, any required Storefront output, Core
+release tests, SBOM/provenance, signed complete role bundle, release admission
+and installer rollout remain separate tasks.
 
 ## Verification
 

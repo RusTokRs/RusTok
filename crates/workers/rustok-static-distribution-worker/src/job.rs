@@ -18,6 +18,10 @@ use crate::{
 };
 
 mod native_admin;
+mod native_handoff;
+pub use native_handoff::{
+    NativeServerHandoff, NativeServerHandoffError, NativeServerHandoffRequest,
+};
 mod native_plan;
 mod native_server;
 pub use native_admin::NativeAdminToolchain;

@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 use crate::{
     NativeCandidateBuildAdmissionError, NativeCandidateLease, NativeCandidateLeaseError,
-    NativeCandidateLeaseRequest, NativeCandidateSource, NativeServerInventory,
+    NativeCandidateLeaseRequest, NativeCandidateSource, NativeServerFile, NativeServerInventory,
     OciArtifactReference,
     backend::{SupportedBackend, begin_fenced_transaction, set_platform_scope},
     native_candidate_admission::{read_bound_source, verify_source_overlay},
@@ -67,12 +67,16 @@ pub struct NativeServerPublicationVerification {
     pub signature_verified: bool,
     pub manifest_bytes: Vec<u8>,
     pub config_bytes: Vec<u8>,
+    /// Exact ordered descriptors whose full bytes were independently read
+    /// and hashed. An inventory declaration alone is not a verified file.
+    pub verified_files: Vec<NativeServerFile>,
 }
 
 #[async_trait]
 pub trait NativeServerPublicationVerifier: Send + Sync {
     /// Read the exact digest-pinned signature, manifest and config and verify
-    /// the signature against independently selected trust material.
+    /// the signature against independently selected trust material. Read and
+    /// hash the full ordered executable layers, not merely their descriptors.
     async fn verify(
         &self,
         command: &NativeServerPublicationCommand,
@@ -158,6 +162,9 @@ impl<A: NativeServerPublicationAuthorizer, V: NativeServerPublicationVerifier>
             &verified.config_bytes,
         )
         .map_err(|_| NativeServerPublicationError::VerificationRejected)?;
+        if verified.verified_files != inventory.files {
+            return Err(NativeServerPublicationError::VerificationRejected);
+        }
         check_inventory(&authority, &source, &lease, &inventory)?;
 
         let (tx, current_authority, current_source, current_lease) =

@@ -1460,6 +1460,51 @@ missing mode-none registration (previous CI failure) was corrected and
 the targeted backfill-contract validator passed. No general platform tests.
 
 
+### Native server worker handoff and complete executable proof
+
+The native worker now composes the real candidate-lease and publication
+owners through `NativeServerHandoff`. Reserve a private attempt directory,
+claim the exact admitted source, keep the lease live through materialization,
+compilation and publication, and recheck it before signing and settlement.
+Persist the signed OCI artifact and referrer coordinates with the original
+publication UUID before the owner call. Replay reuses that exact signed
+command under the same live lease, not the build or signer; partial journals,
+foreign worker/lease, conflicting requests and authority loss refuse
+progression. A renewal may contend with an owner transaction, so the
+operation must continue to poll during the bounded renewal.
+
+The Modules owner now requires independently verified ordered layer
+descriptors in addition to the raw manifest/config and verified signature.
+The production registry adapter hashes each full layer in a bounded stream,
+with separate strict metadata and binary-transfer budgets. Missing, short,
+oversized, altered or unverified bytes do not establish a publication
+receipt. The generated PostgreSQL fixture also independently hashes its
+actual local executable and refuses a valid signed inventory without file
+proof. This is not evidence of deployed Core or a complete role bundle.
+External worker transport/launcher, required Storefront and Core release-test
+evidence, SBOM/provenance, full role-bundle admission, deployment and serving
+activation remain open. No alternative format or general test suite.
+
+**Executed handoff/byte verification, 2026-12-26.** The exact worker command
+`cargo test --locked -p rustok-static-distribution-worker --lib native_server_handoff -- --nocapture`
+passed 5/5 (34 filtered), log SHA-256
+`a3b9d129bcf06309905522aeeb452fb0cd7eb2b7198ef2e9ed6a9c881130ed9d`.
+Tests covered exact durable replay, torn/foreign journals, monotonic owner
+renewal, refusal and a real Linux fixed-child cancellation on revoked
+authority, and progress during renewal contending for an owner fence. The
+separate `cargo test --locked -p rustok-modules --lib native_server_layer_stream -- --nocapture`
+passed 1/1 (761 filtered; no other cases executed), log SHA-256
+`94609c976271b69866e14dd7452179071e38b2a33764c4b4da9029c9ceb97b3f`.
+Exact chunked bytes accepted; altered, short, long, missing and interrupted
+streams rejected. Source synchronized to main `4e5bb099`; the incoming
+main changes are backup/restore migration execution and docs, not the
+selected native worker/Modules code. Final sync `0c2423b3` adds the
+backup-only package and migration scope-execution dependency; the generated
+PostgreSQL 18.7 profile was started from the earlier `4e5bb099` snapshot
+with the changed native fixture. Its missing-file-proof refusal is a separate
+targeted run, not counted as completed here. No general tests, live KMS or activation.
+
+
 ## Module authoring sequence
 
 1. In parallel with isolation, close applicable [registration and consumer

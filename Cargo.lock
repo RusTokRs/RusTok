@@ -13171,6 +13171,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "rustok-backup"
+version = "0.1.0"
+dependencies = [
+ "rustok-core",
+ "sea-orm",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "rustok-backup-archive"
 version = "0.1.0"
 dependencies = [
@@ -13182,6 +13195,7 @@ dependencies = [
  "futures-util",
  "hex",
  "rustok-api",
+ "rustok-backup",
  "rustok-core",
  "rustok-manifest",
  "rustok-migrations",
@@ -16090,6 +16104,7 @@ dependencies = [
  "rustok-ai",
  "rustok-api",
  "rustok-auth",
+ "rustok-backup",
  "rustok-blog",
  "rustok-cart",
  "rustok-channel",

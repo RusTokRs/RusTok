@@ -361,19 +361,34 @@ pub struct SignedNativeServerArtifact {
 
 /// Build the exact signed file inventory from the checked candidate outputs.
 /// Fixed names and mode avoid turning deployment metadata into a writable path.
-fn prepare_native_server(
+async fn prepare_native_server(
     candidate: &NativeCandidateServerArtifact,
     max_bytes: u64,
 ) -> Result<(OciBuildPublicationBlob, Vec<OciBuildPublicationBlob>), StaticDistributionPublisherError>
 {
-    prepare_native_server_files(
-        (candidate.binary(), candidate.digest()),
-        candidate
-            .iggy_broker()
-            .map(|broker| (broker.binary(), broker.digest())),
-        candidate.inventory_identity(),
-        max_bytes,
-    )
+    let server = (candidate.binary().to_owned(), candidate.digest().to_owned());
+    let broker = candidate
+        .iggy_broker()
+        .map(|broker| (broker.binary().to_owned(), broker.digest().to_owned()));
+    let identity = candidate.inventory_identity();
+    // Reading and hashing potentially large executable files must not
+    // block the lease heartbeat or keep polling the signer after lease loss.
+    tokio::task::spawn_blocking(move || {
+        prepare_native_server_files(
+            (&server.0, &server.1),
+            broker
+                .as_ref()
+                .map(|(path, digest)| (path.as_path(), digest.as_str())),
+            identity,
+            max_bytes,
+        )
+    })
+    .await
+    .map_err(|_| {
+        StaticDistributionPublisherError::Publication(
+            "native executable preparation did not settle".into(),
+        )
+    })?
 }
 
 fn prepare_native_server_files(
@@ -426,14 +441,21 @@ pub async fn publish_signed_native_server(
     candidate: &NativeCandidateServerArtifact,
     publisher_config_path: &Path,
 ) -> Result<SignedNativeServerArtifact, StaticDistributionPublisherError> {
-    let config = StaticDistributionPublisherConfig::load(
-        publisher_config_path,
-        candidate.publisher_config_digest(),
-    )?;
+    let config_path = publisher_config_path.to_owned();
+    let config_digest = candidate.publisher_config_digest().to_owned();
+    let config = tokio::task::spawn_blocking(move || {
+        StaticDistributionPublisherConfig::load(&config_path, &config_digest)
+    })
+    .await
+    .map_err(|_| {
+        StaticDistributionPublisherError::Publication(
+            "native publisher configuration did not settle".into(),
+        )
+    })??;
     let deadline = publication_deadline(config.publication_timeout())?;
     let publish = async {
         let (artifact_config, layers) =
-            prepare_native_server(candidate, config.max_artifact_bytes)?;
+            prepare_native_server(candidate, config.max_artifact_bytes).await?;
         let target = config.publication_target();
         let (publisher, signer, credentials) =
             setup_publisher_and_signer(&config, &target, deadline).await?;

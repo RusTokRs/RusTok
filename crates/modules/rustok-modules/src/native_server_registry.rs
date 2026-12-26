@@ -2,12 +2,13 @@
 //! The isolated signer-policy adapter must independently verify the exact
 //! signature reference. Fetching an OCI manifest is not a signature decision.
 use async_trait::async_trait;
-use futures_util::StreamExt;
+use futures_util::{Stream, StreamExt};
 use oci_distribution::{manifest::OciImageManifest, secrets::RegistryAuth};
+use sha2::{Digest, Sha256};
 use std::time::Duration;
 
 use crate::{
-    NATIVE_SERVER_CONFIG_MEDIA_TYPE, NativeServerPublicationAuthority,
+    NATIVE_SERVER_CONFIG_MEDIA_TYPE, NativeServerFile, NativeServerPublicationAuthority,
     NativeServerPublicationCommand, NativeServerPublicationError,
     NativeServerPublicationVerification, NativeServerPublicationVerifier, OciArtifactReference,
     oci_transport::{OciRegistryTransport, OciRegistryTransportPolicy, RegistryReference},
@@ -40,6 +41,7 @@ pub trait NativeServerSignatureVerifier: Send + Sync {
 
 pub struct OciNativeServerPublicationVerifier<S> {
     client: OciRegistryTransport,
+    layers: OciRegistryTransport,
     auth: RegistryAuth,
     signer: S,
 }
@@ -48,17 +50,27 @@ impl<S: NativeServerSignatureVerifier> OciNativeServerPublicationVerifier<S> {
     pub fn strict(auth: RegistryAuth, signer: S) -> Result<Self, NativeServerPublicationError> {
         let client = OciRegistryTransport::with_policy(OciRegistryTransportPolicy::strict())
             .map_err(|_| NativeServerPublicationError::VerificationUnavailable)?;
+        // Metadata and executable bodies have distinct transfer budgets.
+        // Keep the strict auth/egress policy and stream large artifacts instead
+        // of permitting a large manifest allocation.
+        let layers = OciRegistryTransport::with_policy(OciRegistryTransportPolicy {
+            max_transfer_bytes: rustok_runtime::MAX_DEPLOYMENT_ARTIFACT_BYTES,
+            max_decompressed_bytes: rustok_runtime::MAX_DEPLOYMENT_ARTIFACT_BYTES,
+            ..OciRegistryTransportPolicy::strict()
+        })
+        .map_err(|_| NativeServerPublicationError::VerificationUnavailable)?;
         Ok(Self {
             client,
+            layers,
             auth,
             signer,
         })
     }
 
-    async fn read_metadata(
+    async fn read_verified_artifact(
         &self,
         artifact: &OciArtifactReference,
-    ) -> Result<(Vec<u8>, Vec<u8>), NativeServerPublicationError> {
+    ) -> Result<(Vec<u8>, Vec<u8>, Vec<NativeServerFile>), NativeServerPublicationError> {
         artifact
             .validate()
             .map_err(|_| NativeServerPublicationError::VerificationRejected)?;
@@ -100,11 +112,95 @@ impl<S: NativeServerSignatureVerifier> OciNativeServerPublicationVerifier<S> {
             }
             bytes.extend_from_slice(&chunk);
         }
-        // Validate the raw digest-pinned manifest + config before delivery.
-        // Layers remain unopened; the deployment reader must hash their bytes.
-        verify_native_server_inventory(artifact, &manifest_bytes, &bytes)
+        // A valid signature and descriptors are not evidence that the
+        // registry actually holds the signed server and companion bytes.
+        let inventory = verify_native_server_inventory(artifact, &manifest_bytes, &bytes)
             .map_err(|_| NativeServerPublicationError::VerificationRejected)?;
-        Ok((manifest_bytes, bytes))
+        for file in &inventory.files {
+            let stream = self
+                .layers
+                .pull_blob_stream(&reference, &file.digest, &self.auth)
+                .await
+                .map_err(|_| NativeServerPublicationError::VerificationUnavailable)?;
+            verify_layer_stream(file, stream).await?;
+        }
+        // A later deployment still verifies its own downloaded bytes.
+        Ok((manifest_bytes, bytes, inventory.files))
+    }
+}
+
+/// Hash the bounded transport stream incrementally. No layer may be missing,
+/// short, oversized, or different from the signed inventory.
+async fn verify_layer_stream<B, E>(
+    file: &NativeServerFile,
+    mut stream: impl Stream<Item = Result<B, E>> + Unpin,
+) -> Result<(), NativeServerPublicationError>
+where
+    B: AsRef<[u8]>,
+{
+    if file.bytes == 0
+        || file.bytes > rustok_runtime::MAX_DEPLOYMENT_ARTIFACT_BYTES
+        || !is_sha256_digest(&file.digest)
+    {
+        return Err(NativeServerPublicationError::VerificationRejected);
+    }
+    let mut remaining = file.bytes;
+    let mut hash = Sha256::new();
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(|_| NativeServerPublicationError::VerificationUnavailable)?;
+        let bytes = chunk.as_ref();
+        remaining = remaining
+            .checked_sub(bytes.len() as u64)
+            .ok_or(NativeServerPublicationError::VerificationRejected)?;
+        hash.update(bytes);
+    }
+    if remaining != 0 || format!("sha256:{}", hex::encode(hash.finalize())) != file.digest {
+        return Err(NativeServerPublicationError::VerificationRejected);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod layer_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn native_server_layer_stream_checks_complete_exact_signed_bytes() {
+        let payload = b"native-server-exact";
+        let file = NativeServerFile {
+            name: "rustok-server".into(),
+            media_type: crate::NATIVE_SERVER_LAYER_MEDIA_TYPE.into(),
+            digest: crate::trust::sha256_digest(payload),
+            bytes: payload.len() as u64,
+            mode: 0o755,
+        };
+        let file = &file;
+        let check = |chunks: Vec<Result<&'static [u8], ()>>| async move {
+            verify_layer_stream(file, futures_util::stream::iter(chunks)).await
+        };
+        check(vec![Ok(&payload[..5]), Ok(&payload[5..])])
+            .await
+            .unwrap();
+        assert!(matches!(
+            check(vec![Ok(b"native-server-wrong")]).await,
+            Err(NativeServerPublicationError::VerificationRejected)
+        ));
+        assert!(matches!(
+            check(vec![Ok(&payload[..5])]).await,
+            Err(NativeServerPublicationError::VerificationRejected)
+        ));
+        assert!(matches!(
+            check(vec![Ok(payload), Ok(b"x")]).await,
+            Err(NativeServerPublicationError::VerificationRejected)
+        ));
+        assert!(matches!(
+            check(vec![Ok(&payload[..5]), Err(())]).await,
+            Err(NativeServerPublicationError::VerificationUnavailable)
+        ));
+        assert!(matches!(
+            check(vec![]).await,
+            Err(NativeServerPublicationError::VerificationRejected)
+        ));
     }
 }
 
@@ -127,7 +223,8 @@ impl<S: NativeServerSignatureVerifier> NativeServerPublicationVerifier
             {
                 return Err(NativeServerPublicationError::VerificationRejected);
             }
-            let (manifest_bytes, config_bytes) = self.read_metadata(&command.artifact).await?;
+            let (manifest_bytes, config_bytes, verified_files) =
+                self.read_verified_artifact(&command.artifact).await?;
             Ok(NativeServerPublicationVerification {
                 artifact: signature.artifact,
                 signature: signature.signature,
@@ -136,6 +233,7 @@ impl<S: NativeServerSignatureVerifier> NativeServerPublicationVerifier
                 signature_verified: true,
                 manifest_bytes,
                 config_bytes,
+                verified_files,
             })
         };
         tokio::time::timeout(VERIFICATION_TIMEOUT, operation)
