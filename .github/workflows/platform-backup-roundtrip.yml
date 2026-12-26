@@ -9,6 +9,8 @@ on:
       - 'crates/utils/rustok-storage/src/runtime.rs'
       - 'crates/utils/rustok-storage/src/key.rs'
       - 'crates/libs/rustok-manifest/**'
+      - 'crates/utils/rustok-migrations/Cargo.toml'
+      - 'crates/utils/rustok-migrations/src/bin/export_migration_plan.rs'
       - 'crates/utils/rustok-migrations/src/bin/rustok_migrate.rs'
       - 'crates/utils/rustok-migrations/src/execution.rs'
       - 'crates/utils/rustok-migrations/src/execution/**'

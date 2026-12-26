@@ -519,6 +519,10 @@ on `d92e15fd` passed fifteen exact unit invocations, both physical
 fixtures, formatting and stock CLI compilation; denied catalog permission,
 wrong OID and same-name foreign cluster were refused.
 
+The existing `export-migration-plan` binary is available with
+`composition-base` as well as the full composition. It exports the actual
+selected inventory without enabling unrelated modules merely for export.
+
 For a changed Standard composition, `review-standard-scope` is a
 separate read-only command consuming the reviewed archive's candidate
 request. It reuses the canonical restored planner and exact linked

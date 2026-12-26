@@ -23,7 +23,7 @@ required-features = ["composition-base"]
 [[bin]]
 name = "export-migration-plan"
 path = "src/bin/export_migration_plan.rs"
-required-features = ["composition"]
+required-features = ["composition-base"]
 
 [[bin]]
 name = "verify-migrations"
