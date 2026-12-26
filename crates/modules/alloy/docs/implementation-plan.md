@@ -327,15 +327,23 @@ preserve reproducible lineage.
 ### A4 - AI-Assisted Rust/WASM Evolution
 
 - [x] Generate typed Rust against the approved WIT guest contract through Alloy's deterministic `generate_rust_component` boundary. The generator validates the exact `rustok:module/module-runtime@1.0.0` owner identity, renders the canonical `rustok-module-template`, and wraps the reviewed implementation body in the SDK-owned typed `Guest`/`export!` surface and the target-gated capability-only `no_std` guest runtime. It never compiles Rhai ASTs, executes generated source, or receives filesystem paths; isolated owner build remains the compile/admission gate.
-- [ ] Verify the generated wrapper with the actual pinned native WASI P2
+- [x] Verify the generated wrapper with the actual pinned native WASI P2
   compiler, worker root-interface validator and real Wasmtime sandbox in the
   [Rendered WASI Component Evidence workflow](../../../../.github/workflows/rendered-wasi-component.yml).
   The Alloy matrix job uses a fixed reviewed body with `alloc::format!` and
   `ToString`, keeps the canonical rendered scenario unchanged, requires
   exact repeat/UTF-8 output and both grant/topic refusals, and rejects
-  duplicate guest-runtime declarations at generation. This is explicitly
-  prepublication evidence using the checkout SDK, not worker admission or
-  proof of arbitrary rewritten script equivalence.
+  duplicate guest-runtime declarations at generation.
+  [Run 51899332056](https://github.com/RusTokRs/RusTok/actions/runs/51899332056)
+  on `56bb72c` passed four exact generator regressions, exact rendering,
+  the generated host test, actual worker root comparison and Wasmtime
+  execution. Alloy component: 13,133 bytes, SHA-256
+  `e942487430c338e99bd734c3b2b8dbaf0ae099c1a22d40b65667610444c65043`;
+  one broker import, one `run` export, no ambient WASI. Three successes
+  consumed 2,657 / 2,657 / 8,341 fuel units, 1,179,648 bytes memory
+  and one capability call each; both grant/topic denial codes observed.
+  This is explicitly prepublication evidence using the checkout SDK, not
+  worker admission or proof of arbitrary rewritten script equivalence.
 - [x] Treat conversion as a reviewed rewrite, not an automatic Rhai AST compiler.
 - [x] Submit source only through the owner build control as a host-prepared,
   non-serializable `PreparedModuleSourceArchive`, created exclusively by the

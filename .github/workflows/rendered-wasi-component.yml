@@ -9,6 +9,8 @@ on:
       - 'crates/modules/alloy/src/runner/generation.rs'
       - 'crates/utils/rustok-module-sdk/**'
       - 'crates/workers/rustok-module-build-worker/src/artifact.rs'
+      - 'crates/workers/rustok-module-build-worker/src/offline_cache.rs'
+      - 'crates/workers/rustok-module-build-worker/src/policy.rs'
       - 'crates/workers/rustok-sandbox/tests/rendered_component.rs'
       - 'crates/workers/rustok-sandbox/src/wasm.rs'
       - 'crates/workers/rustok-sandbox/src/harness.rs'
@@ -152,6 +154,36 @@ jobs:
               "component_bytes": component.stat().st_size,
           }
           (temp / "rendered-component-evidence.json").write_text(json.dumps(evidence, indent=2) + "\n")
+          PYTHON
+      - name: Diagnose strict worker dependency policy on actual fixture lock archives
+        shell: bash
+        env:
+          RUSTOK_RENDERED_COMPONENT_CI: "1"
+        run: |
+          set -euo pipefail
+          cargo test --locked -p rustok-module-build-worker --lib offline_cache::tests::rendered_fixture_registry_dependencies_are_checked_before_admission -- --ignored --exact --nocapture | tee "$RUNNER_TEMP/rendered-dependency-policy.log"
+          grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/rendered-dependency-policy.log"
+          python3 - <<'PYTHON'
+          import json, os, re
+          from pathlib import Path
+          temp = Path(os.environ["RUNNER_TEMP"])
+          path = temp / "rendered-component-evidence.json"
+          evidence = json.loads(path.read_text())
+          rows = [line.removeprefix("rendered-dependency-policy: ") for line in
+                  (temp / "rendered-dependency-policy.log").read_text().splitlines()
+                  if line.startswith("rendered-dependency-policy: ")]
+          assert len(rows) == 1
+          result = json.loads(rows[0])
+          assert result["scope"] == "checkout-sdk-registry-archives-only"
+          assert result["lock_digest"] == "sha256:" + evidence["fixture_lock_sha256"]
+          assert 0 < result["registry_archives_checked"] <= 128
+          assert 0 < result["compressed_bytes"] <= 1024 ** 3
+          assert result["stage_error"] == "build_script_denied"
+          assert 2 <= len(result["denials"]) <= result["registry_archives_checked"]
+          assert {"wit-bindgen", "libc"} <= {row["name"] for row in result["denials"] if row["code"] == "build_script_denied"}
+          assert all(re.fullmatch(r"[0-9a-f]{64}", row["checksum"]) for row in result["denials"])
+          evidence["dependency_policy_diagnostic"] = result
+          path.write_text(json.dumps(evidence, indent=2) + "\n")
           PYTHON
       - name: Inspect actual component with the worker root interface validator
         shell: bash

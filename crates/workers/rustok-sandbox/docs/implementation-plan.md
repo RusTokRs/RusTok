@@ -205,6 +205,10 @@ larger scenario digest
 Each of three successes used one capability call; consumed fuel was
 2,023 / 2,023 / 4,545 and peak linear memory was 1,179,648 bytes each.
 Both `CAPABILITY_DENIED` and `CAPABILITY_CONSTRAINT_DENIED` were
-observed. The same test now also targets a separately generated Alloy
-fixture; its evidence is pending. This is not deployment, OCI admission or
+observed. [Run 51899332056](https://github.com/RusTokRs/RusTok/actions/runs/51899332056)
+on `56bb72c` repeated the template and passed the separate Alloy binary
+SHA-256 `e942487430c338e99bd734c3b2b8dbaf0ae099c1a22d40b65667610444c65043`.
+The scenario digests and capability-call counts matched the template;
+Alloy fuel was 2,657 / 2,657 / 8,341 and peak memory 1,179,648 bytes
+each, with both denial codes. This is not deployment, OCI admission or
 an externally published SDK lock.

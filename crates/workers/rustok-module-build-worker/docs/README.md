@@ -474,6 +474,17 @@ registry/src, git databases, Cargo configuration, credentials, executables and
 lock/scratch state never enter the metadata home. Derived index records are bounded, deterministic data, not assertions about
 the live registry publication or yank state.
 
+The opt-in [Rendered WASI Component Evidence workflow](../../../../.github/workflows/rendered-wasi-component.yml)
+diagnoses the exact template and Alloy prepublication locks. The focused
+test copies only their fetched registry archives into a new cold provider,
+matches every compressed checksum against the actual lock, independently
+reports per-package parser denials, and calls the full cache-staging gate
+with the rendered fail-closed policy. The checkout SDK remains a local
+package in that fixture lock; it is excluded from the registry archive
+inventory and cannot certify publication or full worker admission.
+Expected build-script refusal is evidence of the unresolved dependency
+contract, not permission to execute or allow arbitrary build scripts.
+
 The resolved metadata package identities and edges must be a subset of the
 exact verified lock graph; ambiguous short dependency identities, unknown
 packages/edges, malformed source and target/manifest paths outside the package

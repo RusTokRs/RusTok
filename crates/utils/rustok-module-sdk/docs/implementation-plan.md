@@ -41,8 +41,9 @@ canonical SDK WIT contract; the retained evidence binds source-file digests,
 fixture lockfile, source revision and component digest.
 
 This is **prepublication** evidence, not a published SDK lock, actual
-`module init` success through crates.io, full worker WIT decoding, sandbox
-execution, remote build admission or deployment.
+`module init` success through crates.io, full worker WIT decoding,
+remote build admission or deployment. Local Wasmtime execution evidence is
+recorded separately below.
 [Run 51891598797](https://github.com/RusTokRs/RusTok/actions/runs/51891598797)
 on `d1155b6` passed the real ten-file renderer, exact generated host
 contract test, source guards and native WASI P2 build, preserving the
@@ -82,11 +83,22 @@ round trip, and exact `CAPABILITY_DENIED` and
 `CAPABILITY_CONSTRAINT_DENIED` refusals. Each success made one broker
 call, consuming 2,023 / 2,023 / 4,545 fuel units and 1,179,648 bytes of
 linear memory. The Alloy generator now uses the same guest runtime; its
-separate compile and execution matrix evidence is pending. Production
-worker admission remains open. Published lockfile and strict dependency
-policy admission are still separate; pinned `wit-bindgen` itself includes
-a registry dependency build script, and the current fail-closed worker
-policy must be resolved without allowing arbitrary build scripts.
+separate compile and execution matrix [run 51899332056](https://github.com/RusTokRs/RusTok/actions/runs/51899332056)
+on `56bb72c` passed all eight Alloy and four template exact invocations.
+Alloy's 13,133-byte binary, SHA-256
+`e942487430c338e99bd734c3b2b8dbaf0ae099c1a22d40b65667610444c65043`,
+also imports only the broker and exports only `run`. It passed the
+same three successful requests and both denial controls.
+Production worker admission remains open. Published lockfile and strict
+dependency policy admission are still separate; pinned `wit-bindgen`
+includes a registry dependency build script, and `dlmalloc` locks
+the non-Wasm Unix dependency `libc`, which also has a build script.
+The worker checks every lock archive, not just selected target packages.
+A focused CI diagnostic now checks each actual fixture lock's fetched,
+checksum-verified registry archive with the worker's existing parser and
+requires refusal by the complete cache-staging gate with the unchanged
+policy. Its results are pending; a checkout-only SDK is not a published
+registry archive, and no policy exception is introduced.
 
 The SDK and template package manifests declare their own unchanged
 `0.1.0` release identities in accordance with the

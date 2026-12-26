@@ -365,8 +365,14 @@ and grant/topic refusal checks. [Run 51897848496](https://github.com/RusTokRs/Ru
 on `4adee57` passed four focused invocations, including three successful
 Wasmtime executions and both precise capability refusals. The workflow now
 runs separate template and Alloy-reviewed fixture jobs with independent
-source, component and runtime evidence; Alloy compile/runtime results are
-pending. This is not production build admission or deployment.
+source, component and runtime evidence. [Run 51899332056](https://github.com/RusTokRs/RusTok/actions/runs/51899332056)
+on `56bb72c` passed all twelve exact invocations; both binaries had
+one broker import, one `run` export and zero ambient WASI, three
+successful executions and both exact refusals.
+A separate targeted diagnostic binds the actual prepublication lock digest
+to every fetched registry archive checksum and exercises the unchanged
+worker cache policy. Expected build-script denials are not an admission
+success; this is not production build admission or deployment.
 
 Dependency-specific checks on manifest/lockfile changes, release workflows,
 and required repository approval evaluators retain their own triggers.
