@@ -2790,8 +2790,9 @@ The terminal result contains:
   Rust, so the untrusted guest build does not need the generator's
   build-script-bearing dependency closure. Its WASI P2-only dynamic allocator
   uses script-free `talc`; the worker still verifies every lock archive
-  before Cargo. The new cold-cache and component CI evidence is pending in
-  the [SDK owner plan](../../crates/utils/rustok-module-sdk/docs/implementation-plan.md#script-free-guest-dependency-closure).
+  before Cargo. Both checkout-SDK fixtures passed the four-archive strict
+  cache stage, immutable seed and actual component checks in CI; see the
+  [SDK owner plan](../../crates/utils/rustok-module-sdk/docs/implementation-plan.md#script-free-guest-dependency-closure).
 - [x] Add `rustok module` CLI flows for init, validate, test, build, package,
   inspect, and publish through existing CLI provider contracts.
   `rustok-modules-cli` now implements the canonical init/validate/test/build/

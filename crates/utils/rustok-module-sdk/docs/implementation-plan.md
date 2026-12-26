@@ -23,6 +23,8 @@ or host infrastructure.
 - [x] Execute the exact generated guest in the real Wasmtime authoring sandbox.
 - [x] Verify actual extracted WIT against the canonical SDK signatures for both
   rendered authoring fixtures in prepublication CI.
+- [x] Verify the script-free guest registry dependency closure and immutable
+  cold cache seed through the unchanged production worker policy in CI.
 - [x] Publish SDK/template identity into the canonical module init/build CLI
   flow. `rustok module init` invokes the template renderer, returns exact SDK
   and template versions in its owner-local outcome, and produces the pinned
@@ -157,12 +159,35 @@ A dependency-only Cargo 1.100.1 preflight using the checkout SDK generated
 a four-archive registry closure: `talc 5.1.1`, `allocator-api2 0.4.0`,
 `lock_api 0.4.14`, and `scopeguard 1.2.0`. All four exact archives match
 their registry checksums and lack enabled build scripts or native link
-declarations. This is metadata/source inspection, not worker admission.
-Repeat CI must prove those exact archives pass the unchanged worker cache
-stage and immutable seed verification, actual WIT acceptance, larger
-UTF-8 memory growth and both broker refusals for Template and Alloy.
-Until then the changed dependency closure is unverified at runtime; actual
-SDK publication and the complete registry-backed lock/build remain open.
+declarations. This local preflight is metadata/source inspection, not worker admission.
+[Run 51942456814](https://github.com/RusTokRs/RusTok/actions/runs/51942456814)
+on `298648d653d4878d0595f27ac2ec57d699aa0d41` independently regenerated
+identical Rust bytes and passed all 30 exact invocations (13 Template,
+17 Alloy) and scoped formatting. Each realized fixture lock contained the
+four exact registry archives, 184,439 compressed bytes, down from 6,141,646;
+zero denials, actual cache-stage success and immutable cold seed verification.
+The common lock digest is
+`sha256:f08338e93f22e101e9fa0596d17c1caacf814da74f2649327b02c09f4eaef7d3`,
+the verified snapshot/seed digest is
+`sha256:37c380589e20465239455b2bbb1b5685bb1c7e325d67eb0b3980a190da9c54e3`.
+Exact archive checksums and negative policy controls are retained in the
+[worker evidence](../../../workers/rustok-module-build-worker/docs/README.md#verified-cold-cargo-cache-current-worker-contract).
+The new Template component is 4,714 bytes (formerly 10,154), SHA-256
+`51b6e1af09d57187cfd49db5a82bbde9ea3a0f2e31ec943378f2c013b41dbabd`;
+Alloy is 7,611 bytes (formerly 13,133), SHA-256
+`f4736be2308fa7fd170d4696863516fb7401f8832ef9ca5686f0686734f73223`.
+Both retained the identical 290-byte extracted WIT SHA-256
+`354f1cd66902875f2bfcd2af0ce38df9a8d621c2dc236da24ad9990b7e71f3a6`,
+accepted canonical signatures, one broker import, one `run` export and zero
+ambient WASI imports. The two exact successes and larger 4,096-repeat UTF-8
+round trip each made one broker call, with both grant/topic refusal controls.
+The larger scenario digest is
+`sha256:6bdcb512de78851fa3b5c0e248fae10f7371ed12ea540a20b9864e3f9721c0f6`.
+Template consumed 2,154 / 2,154 / 43,283 fuel with peak linear-memory bytes
+1,179,648 / 1,179,648 / 1,245,184. Alloy consumed 2,827 / 2,827 / 86,018
+fuel and 1,179,648 / 1,179,648 / 1,310,720 bytes. These are the exact
+fixture scenarios, not general performance or full worker admission.
+Publication and the complete registry-backed lock/build remain open.
 
 The SDK and template package manifests declare their own unchanged
 `0.1.0` release identities in accordance with the

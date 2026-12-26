@@ -369,8 +369,9 @@ Both decoded `root:component/root`, imported only
 `accepted_by_current_wit_comparator`. The Wasmtime execution, exact denial
 controls and scoped formatting also passed. The same diagnostic again
 recorded 12 build-script denials across 38 registry archives per fixture;
-full cache-stage admission remains refused, so this is not production
-worker admission.
+that historical cache stage was refused. The later script-free closure
+passes the [current cold cache gate](#verified-cold-cargo-cache-current-worker-contract),
+which is still distinct from full production worker admission.
 This rejects undeclared capability imports; the runner cannot supply WIT text
 or choose the inspection executable. The JSON result is therefore evidence
 about a fixed output, not an unverified substitute for the payload. Publication
@@ -559,10 +560,30 @@ macro/runtime dependency and a target-local `talc` allocator instead of
 archives, not 38; it still excludes the unpublished local SDK. The
 unchanged production parser and complete cache staging are required to
 accept every exact archive, reconstruct the immutable seed and verify its
-tree/digest. The focused CI records every package identity/checksum, zero
-denials and the reproducible snapshot digest only on real success.
-CI and publication evidence remain pending; no build-script permission,
-target exemption, archive substitution or alternate source is introduced.
+tree/digest. [Run 51942456814](https://github.com/RusTokRs/RusTok/actions/runs/51942456814)
+on `298648d653d4878d0595f27ac2ec57d699aa0d41` passed both actual
+cache stages and immutable seed reconstruction/verification with zero
+denials. Both separately checked the same four registry archives:
+
+| Package | Version | Archive SHA-256 |
+| --- | --- | --- |
+| `allocator-api2` | `0.4.0` | `c880a97d28a3681c0267bd29cff89621202715b065127cd445fa0f0fe0aa2880` |
+| `lock_api` | `0.4.14` | `224399e74b87b5f3557511d98dff8b14089b3dadafcab6bb93eab67d3aace965` |
+| `scopeguard` | `1.2.0` | `94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49` |
+| `talc` | `5.1.1` | `53f8ad14fa1c1b8635114abf9721076fe1e869572a5f26a52690f407292c80dc` |
+
+Each lock SHA-256 was
+`f08338e93f22e101e9fa0596d17c1caacf814da74f2649327b02c09f4eaef7d3`,
+with 184,439 compressed bytes; snapshot and verified seed digest both
+`sha256:37c380589e20465239455b2bbb1b5685bb1c7e325d67eb0b3980a190da9c54e3`.
+The exact-checksum synthetic build-script and native-link refusals passed
+in each job; no policy permission, target exemption, archive substitution
+or alternate source was introduced. All 30 exact invocations (13 Template,
+17 Alloy) and scoped formatting passed, including regeneration, real WIT
+acceptance and Wasmtime memory growth; the exact new component digests and
+runtime measurements are in the [SDK owner evidence](../../../utils/rustok-module-sdk/docs/implementation-plan.md#script-free-guest-dependency-closure).
+SDK registry publication, the complete registry-backed initial build, remote
+OCI seed-mount and physical deployment evidence remain open.
 
 The resolved metadata package identities and edges must be a subset of the
 exact verified lock graph; ambiguous short dependency identities, unknown

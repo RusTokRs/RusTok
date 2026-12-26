@@ -407,9 +407,18 @@ pinned maintainer-generated Rust, and replaces the allocator with
 unchanged fixtures. It must accept all four registry archives with the
 unchanged worker policy, reconstruct and recheck the cold seed, verify
 actual extracted WIT and prove linear-memory growth on a larger UTF-8
-round trip. Previous refusal remains historical evidence; new runtime
-results are pending. Publication and full isolated worker admission remain
-separate.
+round trip. [Run 51942456814](https://github.com/RusTokRs/RusTok/actions/runs/51942456814)
+on `298648d` passed 30 exact invocations (13 Template, 17 Alloy), scoped
+formatting and byte-for-byte generator reproducibility. Each actual lock
+had four checksummed registry archives (184,439 compressed bytes), zero
+denials and verified immutable seed digest
+`sha256:37c380589e20465239455b2bbb1b5685bb1c7e325d67eb0b3980a190da9c54e3`.
+Both explicit build-script and native-link refusals passed with exact
+archive checksums. Actual component sizes fell to 4,714 and 7,611 bytes;
+identical extracted WIT and larger UTF-8 memory growth passed in real
+Wasmtime. See [SDK evidence](../../crates/utils/rustok-module-sdk/docs/implementation-plan.md#script-free-guest-dependency-closure).
+Previous refusal remains historical evidence. Publication and full isolated
+worker admission remain separate.
 
 Dependency-specific checks on manifest/lockfile changes, release workflows,
 and required repository approval evaluators retain their own triggers.

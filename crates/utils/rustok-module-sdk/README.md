@@ -42,11 +42,11 @@ project separately; the SDK remains the sole WIT/bindings owner.
 
 ## Known Limitations / Pending Implementation
 
-The previous exact rendered fixtures passed WIT and Wasmtime verification but
-the strict cache gate refused 12 build-script dependencies. The SDK now ships
-maintainer-generated bindings and uses a script-free target-local allocator;
-repeat cold-cache and actual component CI is pending. SDK/template publication
-and canonical registry-backed CLI lockfile evidence remain separate.
+Both rendered checkout-SDK fixtures now pass strict four-archive cold cache
+and immutable seed verification, actual WIT signatures and Wasmtime execution.
+The previous lock contained 38 registry archives and 12 denied build scripts.
+SDK/template publication, canonical registry-backed CLI lockfile, full isolated
+worker build and deployment evidence remain open.
 See the [implementation evidence](./docs/implementation-plan.md#script-free-guest-dependency-closure).
 
 See the [local documentation](./docs/README.md).
