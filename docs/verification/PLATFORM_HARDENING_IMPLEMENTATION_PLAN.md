@@ -558,7 +558,13 @@ structurally rather than through a broad text allowlist.
      with a named operator-authorized missing optional owner set. The
      standalone CLI implements preview and digest-acknowledged isolated
      database import, preserving all rows, journal history and staged
-     objects; targeted retained/empty custom-owner fixture CI is pending.
+     objects. [Run 51966820802](https://github.com/RusTokRs/RusTok/actions/runs/51966820802)
+     on `26bf1484` passed twelve exact unit invocations, both physical
+     fixtures and scoped formatting. Two separately imported partial
+     targets excluded Business Plus while retaining one custom-owner row
+     and zero rows respectively, both journals and staged objects. Stale
+     archive/target acknowledgement prevented database creation, and
+     unauthorized CONNECT was denied.
      This does not admit serving or sparse migration execution. Verify empty
      and retained-data cases, preserve owner rows/objects/history and expose
      partial outcome; Core, active dependency, integrity and security failures

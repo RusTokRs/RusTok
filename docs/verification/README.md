@@ -91,7 +91,11 @@ also requires named optional-owner exception, preserved data/history,
 separate partial outcome and refusal of unsafe serving. The isolated
 partial import CLI and fixture cover exact archive/target/exclusion
 acknowledgement, retained and empty custom-owner data, preserved journal
-and no serving authority; targeted evidence is pending. Owner-aware
+and no serving authority. [Run 51966820802](https://github.com/RusTokRs/RusTok/actions/runs/51966820802)
+on `26bf1484` passed twelve exact unit invocations, both physical fixtures
+and formatting; partial imports preserved one and zero custom rows, both
+journals and staged objects, refused stale acknowledgement before database
+creation and denied unauthorized CONNECT. Owner-aware
 migration and partial serving remain unimplemented.
 
 ## Main Documents

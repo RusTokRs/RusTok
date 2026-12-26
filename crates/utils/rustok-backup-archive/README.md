@@ -136,8 +136,17 @@ serving. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/519
 The forward fixture now also checks the named partial isolated import path
 with retained and empty custom-owner cases, explicit acknowledgement
 binding, staged object preservation and no serving authority. The new
-controls are pending CI; excluded-owner migration/activation is not
-implemented.
+controls passed in [run 51966820802](https://github.com/RusTokRs/RusTok/actions/runs/51966820802)
+on `26bf1484ccf8dd8ab5fb37332b4db3f7b7499cc5`: twelve exact unit
+invocations, both physical fixtures and scoped formatting. Two extra
+isolated partial database imports excluded Business Plus; one restored
+its retained historical row and the other restored its empty table.
+Both preserved the two applied migration rows and staged objects.
+The exact archive/target/module acknowledgement prevented database
+creation when stale or mismatched; private plan/receipt matched and
+unauthorized CONNECT was refused. All preceding forward and roundtrip
+checks remained green. Excluded-owner migration/activation is not yet
+implemented. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51966820802/artifacts/17918324676).
 
 ## Target recovery contract
 
