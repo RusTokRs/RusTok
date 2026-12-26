@@ -24,7 +24,7 @@ pub(crate) fn render_backend(
     let fba_dependency = opts.fba_resource.as_ref().map_or_else(String::new, |_| {
         let events = if opts.local_records { "" } else { "rustok-events.workspace = true\n" };
         let transport = if opts.has_fba_service() {
-            "tonic = { workspace = true, optional = true, features = [\"tls-ring\"] }\n"
+            "tonic = { workspace = true, optional = true, features = [\"tls-ring\"] }\nrustls = { workspace = true, optional = true }\n"
         } else {
             ""
         };
@@ -52,7 +52,7 @@ pub(crate) fn render_backend(
     };
     let fba_service = if opts.has_fba_service() {
         format!(
-            "\nservice = [\"dep:tonic\", \"{crate_name}-ports/grpc-server\"]\ngrpc-client = [\"{crate_name}-ports/grpc-client\"]\n\n[[bin]]\nname = \"{crate_name}-service\"\npath = \"src/bin/service.rs\"\nrequired-features = [\"service\"]\n\n[[test]]\nname = \"fba\"\npath = \"tests/fba.rs\"\nrequired-features = [\"service\", \"grpc-client\"]\n\n[[test]]\nname = \"remote_record_port\"\npath = \"tests/remote_record_port.rs\"\nrequired-features = [\"service\", \"grpc-client\"]\n\n[[test]]\nname = \"remote_record_tls\"\npath = \"tests/remote_record_tls.rs\"\nrequired-features = [\"service\", \"grpc-client\"]\n{fba_api_target}{public_api_target}"
+            "\nservice = [\"dep:tonic\", \"dep:rustls\", \"{crate_name}-ports/grpc-server\"]\ngrpc-client = [\"{crate_name}-ports/grpc-client\"]\n\n[[bin]]\nname = \"{crate_name}-service\"\npath = \"src/bin/service.rs\"\nrequired-features = [\"service\"]\n\n[[test]]\nname = \"fba\"\npath = \"tests/fba.rs\"\nrequired-features = [\"service\", \"grpc-client\"]\n\n[[test]]\nname = \"remote_record_port\"\npath = \"tests/remote_record_port.rs\"\nrequired-features = [\"service\", \"grpc-client\"]\n\n[[test]]\nname = \"remote_record_tls\"\npath = \"tests/remote_record_tls.rs\"\nrequired-features = [\"service\", \"grpc-client\"]\n{fba_api_target}{public_api_target}"
         )
     } else {
         String::new()
@@ -1340,6 +1340,20 @@ mod tests {
                 cargo["dev-dependencies"].get("tempfile").is_some(),
                 !embedded
             );
+            assert_eq!(cargo["dependencies"].get("rustls").is_some(), !embedded);
+            if !embedded {
+                assert_eq!(
+                    cargo["dependencies"]["rustls"]["optional"].as_bool(),
+                    Some(true)
+                );
+                assert!(
+                    cargo["features"]["service"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|value| value.as_str() == Some("dep:rustls"))
+                );
+            }
             let target = cargo
                 .get("test")
                 .and_then(toml::Value::as_array)

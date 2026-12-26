@@ -48,7 +48,7 @@ pub struct SeaOrmArtifactInstallationStore {
     pub(super) db: DatabaseConnection,
     pub(super) infrastructure: ControlPlaneInfrastructure,
     pub(super) operator_authorizer:
-        Option<std::sync::Arc<dyn super::traits::ArtifactTenantOperatorAuthorizer>>,
+        Option<std::sync::Arc<dyn super::traits::ArtifactOperatorAuthorizer>>,
     pub(super) serving_policy: Option<std::sync::Arc<dyn super::traits::ArtifactServingPolicy>>,
 }
 
@@ -87,7 +87,7 @@ impl SeaOrmArtifactInstallationStore {
 
     pub(crate) fn with_operator_authorizer(
         mut self,
-        authorizer: std::sync::Arc<dyn super::traits::ArtifactTenantOperatorAuthorizer>,
+        authorizer: std::sync::Arc<dyn super::traits::ArtifactOperatorAuthorizer>,
     ) -> Self {
         self.operator_authorizer = Some(authorizer);
         self

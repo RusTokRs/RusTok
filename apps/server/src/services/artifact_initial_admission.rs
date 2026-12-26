@@ -1,9 +1,9 @@
-//! Tenant-scoped, explicitly deployment-authorized marketplace admission.
+//! Explicitly deployment-authorized marketplace admission, with distinct tenant and host authority.
 //! No caller supplies OCI egress, verifier policy, or sandbox grants.
 use std::{collections::BTreeSet, sync::Arc};
 
 use rustok_api::{
-    AuthContext, AuthPrincipalContext,
+    AuthContext, AuthPrincipalContext, HostAuthority, HostAuthorityContext,
     module_marketplace::{
         ArtifactAdmissionConfirmation, ArtifactAdmissionDependencyView,
         ArtifactAdmissionPreviewView, ArtifactAdmissionReceiptView,
@@ -11,7 +11,7 @@ use rustok_api::{
 };
 use rustok_modules::{
     ArtifactAdmissionCommand, ArtifactAdmissionReceiptRequest, ArtifactAdmissionResult,
-    ArtifactServingAuthorization, ArtifactServingPolicy, ArtifactTenantOperatorAuthorizer,
+    ArtifactOperatorAuthorizer, ArtifactServingAuthorization, ArtifactServingPolicy,
     ArtifactVerificationEvidence, ControlPlaneInfrastructure, InstalledModuleArtifact,
     ModuleCommandContext, ModuleControlPlane, ModuleInstallationError, ModuleInstallationScope,
     OciDistributionArtifactRegistry, PublishedArtifactDependencyReview, TrustPolicyRevision,
@@ -64,12 +64,14 @@ struct AllowedRegistry {
     host: String,
 }
 
-/// One explicit release approval for one tenant. An empty grant list is an
+/// One explicit release approval for one installation scope. An empty grant list is an
 /// explicit deny-all policy, not a silent fallback from descriptor claims.
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ApprovedReleasePolicy {
-    tenant_id: Uuid,
+    // A missing tenant_id is invalid; only an explicit null approves platform scope.
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    tenant_id: Option<Uuid>,
     slug: String,
     version: String,
     manifest_digest: String,
@@ -233,7 +235,8 @@ impl InitialAdmissionPolicy {
             }
         }
         for release in &policy.releases {
-            if release.tenant_id.is_nil()
+            if release.tenant_id.is_some_and(|id| id.is_nil())
+                || (release.tenant_id.is_none() && release.allow_platform_fallback)
                 || !valid_selection(&release.slug, &release.version)
                 || reserved_native_slug(&release.slug)
                 || !canonical_digest(&release.manifest_digest)
@@ -247,7 +250,12 @@ impl InitialAdmissionPolicy {
         Ok(policy)
     }
 
-    fn select(&self, tenant_id: Uuid, slug: &str, version: &str) -> Result<&ApprovedReleasePolicy> {
+    fn select(
+        &self,
+        tenant_id: Option<Uuid>,
+        slug: &str,
+        version: &str,
+    ) -> Result<&ApprovedReleasePolicy> {
         self.releases
             .iter()
             .find(|release| {
@@ -255,7 +263,7 @@ impl InitialAdmissionPolicy {
             })
             .ok_or_else(|| {
                 Error::Forbidden(
-                    "No deployment-approved policy for this tenant and published release".into(),
+                    "No deployment-approved policy for this scope and published release".into(),
                 )
             })
     }
@@ -274,10 +282,12 @@ impl InitialAdmissionPolicy {
         preview: PublishedArtifactDependencyReview,
         context: ModuleCommandContext,
     ) -> Result<ArtifactAdmissionCommand> {
-        if context.tenant_id != Some(release.tenant_id)
+        if context.tenant_id != release.tenant_id
             || preview.descriptor.slug != release.slug
             || preview.descriptor.version != release.version
             || preview.descriptor.module_kind != rustok_modules::ArtifactModuleKind::Optional
+            || preview.descriptor.payload_kind
+                == rustok_modules::ArtifactPayloadKind::StaticPromoted
             || preview.reference.digest != release.manifest_digest
             || preview.descriptor.artifact_digest != release.payload_digest
             || !self.registries.iter().any(|registry| {
@@ -298,9 +308,7 @@ impl InitialAdmissionPolicy {
         }
         let command = ArtifactAdmissionCommand {
             reference: preview.reference,
-            scope: ModuleInstallationScope::Tenant {
-                tenant_id: release.tenant_id,
-            },
+            scope: installation_scope(release.tenant_id),
             dependency_lock: preview.dependency_review.dependency_lock,
             platform_version: env!("CARGO_PKG_VERSION").into(),
             dependency_review_digest: Some(preview.dependency_review.review_digest),
@@ -356,10 +364,17 @@ fn map_authorization_error(error: ArtifactSecurityAuthorizationError) -> Error {
     }
 }
 
-fn context(auth: &AuthContext, tenant_id: Uuid, idempotency_key: Uuid) -> ModuleCommandContext {
+fn installation_scope(tenant_id: Option<Uuid>) -> ModuleInstallationScope {
+    match tenant_id {
+        Some(tenant_id) => ModuleInstallationScope::Tenant { tenant_id },
+        None => ModuleInstallationScope::Platform,
+    }
+}
+
+fn context(actor_id: Uuid, tenant_id: Option<Uuid>, idempotency_key: Uuid) -> ModuleCommandContext {
     ModuleCommandContext {
-        actor_id: auth.user_id,
-        tenant_id: Some(tenant_id),
+        actor_id,
+        tenant_id,
         trace_id: format!("artifact-initial-admission:{idempotency_key}"),
         correlation_id: idempotency_key,
         idempotency_key,
@@ -379,15 +394,107 @@ async fn authorize(
     auth: &AuthContext,
     principal: AuthPrincipalContext,
     tenant_id: Uuid,
-) -> std::result::Result<
-    Arc<dyn ArtifactTenantOperatorAuthorizer>,
-    ArtifactSecurityAuthorizationError,
-> {
+) -> std::result::Result<Arc<dyn ArtifactOperatorAuthorizer>, ArtifactSecurityAuthorizationError> {
     authorize_artifact_security_operator(ctx.db(), auth, principal, tenant_id).await?;
     let provider = artifact_security_authority_provider(ctx)?;
     let authorizer =
         ServerArtifactSecurityAuthorizer::new(provider, auth, principal, tenant_id).await?;
     Ok(Arc::new(authorizer))
+}
+
+/// Host authority is independent from a tenant session and exclusively scoped to
+/// the authenticated request task. Host credentials are deployment-owned, not
+/// mutable database memberships; their authenticated evidence must survive all
+/// three owner authorization boundaries without being converted to tenant RBAC.
+struct PlatformAdmissionAuthorizer {
+    authority: HostAuthorityContext,
+}
+
+impl PlatformAdmissionAuthorizer {
+    fn new(authority: HostAuthorityContext) -> Result<Self> {
+        if !authority.allows(HostAuthority::Manage)
+            || rustok_api::current_host_authority() != Some(authority)
+        {
+            return Err(Error::Forbidden("Host manage authority required".into()));
+        }
+        Ok(Self { authority })
+    }
+
+    fn require(
+        &self,
+        scope: &ModuleInstallationScope,
+        context: &ModuleCommandContext,
+    ) -> std::result::Result<(), ModuleInstallationError> {
+        if *scope != ModuleInstallationScope::Platform
+            || context.tenant_id.is_some()
+            || context.actor_id != self.authority.actor_id()
+            || !self.authority.allows(HostAuthority::Manage)
+            || rustok_api::current_host_authority() != Some(self.authority)
+        {
+            return Err(ModuleInstallationError::OperatorAuthorizationDenied);
+        }
+        Ok(())
+    }
+}
+
+#[async_trait::async_trait]
+impl ArtifactOperatorAuthorizer for PlatformAdmissionAuthorizer {
+    async fn authorize_identity(
+        &self,
+        _tx: &sea_orm::DatabaseTransaction,
+        scope: &ModuleInstallationScope,
+        context: &ModuleCommandContext,
+    ) -> std::result::Result<(), ModuleInstallationError> {
+        self.require(scope, context)
+    }
+
+    async fn authorize_operator(
+        &self,
+        _tx: &sea_orm::DatabaseTransaction,
+        scope: &ModuleInstallationScope,
+        context: &ModuleCommandContext,
+    ) -> std::result::Result<(), ModuleInstallationError> {
+        self.require(scope, context)
+    }
+
+    async fn ensure_authority_at_commit(
+        &self,
+        _tx: &sea_orm::DatabaseTransaction,
+        scope: &ModuleInstallationScope,
+        context: &ModuleCommandContext,
+    ) -> std::result::Result<(), ModuleInstallationError> {
+        self.require(scope, context)
+    }
+}
+
+pub async fn preview_platform(
+    ctx: &ServerRuntimeContext,
+    authority: HostAuthorityContext,
+    slug: &str,
+    version: &str,
+) -> Result<ArtifactAdmissionPreviewView> {
+    PlatformAdmissionAuthorizer::new(authority)?;
+    if !valid_selection(slug, version) {
+        return Err(Error::BadRequest("Invalid module slug or version".into()));
+    }
+    preview_scoped(
+        ctx,
+        context(authority.actor_id(), None, Uuid::new_v4()),
+        slug,
+        version,
+    )
+    .await
+}
+
+pub async fn confirm_platform(
+    ctx: &ServerRuntimeContext,
+    authority: HostAuthorityContext,
+    input: ArtifactAdmissionConfirmation,
+) -> Result<ArtifactAdmissionReceiptView> {
+    let authorizer = Arc::new(PlatformAdmissionAuthorizer::new(authority)?);
+    validate_confirmation(&input)?;
+    let command_context = context(authority.actor_id(), None, input.idempotency_key);
+    confirm_scoped(ctx, command_context, authorizer, input).await
 }
 
 /// Deployment approval is an immutable runtime snapshot. No caller supplies
@@ -407,7 +514,7 @@ impl ArtifactServingPolicy for TenantDeploymentServingPolicy {
         let policy = &self.policy;
         let release = policy
             .select(
-                self.tenant_id,
+                Some(self.tenant_id),
                 &artifact.release.slug,
                 &artifact.release.version,
             )
@@ -467,16 +574,14 @@ async fn prepare(
     slug: &str,
     version: &str,
 ) -> Result<(ArtifactAdmissionCommand, String, TrustPolicyRevision)> {
-    let tenant_id = context
-        .tenant_id
-        .ok_or_else(|| Error::Forbidden("Tenant admission requires a tenant".into()))?;
+    let tenant_id = context.tenant_id;
     let release = policy.select(tenant_id, slug, version)?;
     let trust = policy.trust_policy(release);
     let preview = owner
         .review_published_artifact_dependencies(
             slug,
             version,
-            ModuleInstallationScope::Tenant { tenant_id },
+            installation_scope(tenant_id),
             1,
             trust,
         )
@@ -502,16 +607,25 @@ pub async fn preview(
     authorize_artifact_security_operator(ctx.db(), auth, principal, tenant_id)
         .await
         .map_err(map_authorization_error)?;
-    let config = configured(ctx)?;
-    let owner = control_plane(ctx);
-    let (command, payload_digest, trust) = prepare(
-        &owner,
-        &config.policy,
-        context(auth, tenant_id, Uuid::new_v4()),
+    preview_scoped(
+        ctx,
+        context(auth.user_id, Some(tenant_id), Uuid::new_v4()),
         slug,
         version,
     )
-    .await?;
+    .await
+}
+
+async fn preview_scoped(
+    ctx: &ServerRuntimeContext,
+    command_context: ModuleCommandContext,
+    slug: &str,
+    version: &str,
+) -> Result<ArtifactAdmissionPreviewView> {
+    let config = configured(ctx)?;
+    let owner = control_plane(ctx);
+    let (command, payload_digest, trust) =
+        prepare(&owner, &config.policy, command_context, slug, version).await?;
     Ok(ArtifactAdmissionPreviewView {
         slug: slug.into(),
         version: version.into(),
@@ -556,6 +670,15 @@ pub async fn confirm(
     principal: AuthPrincipalContext,
     input: ArtifactAdmissionConfirmation,
 ) -> Result<ArtifactAdmissionReceiptView> {
+    validate_confirmation(&input)?;
+    let authorizer = authorize(ctx, auth, principal, tenant_id)
+        .await
+        .map_err(map_authorization_error)?;
+    let command_context = context(auth.user_id, Some(tenant_id), input.idempotency_key);
+    confirm_scoped(ctx, command_context, authorizer, input).await
+}
+
+fn validate_confirmation(input: &ArtifactAdmissionConfirmation) -> Result<()> {
     if !valid_selection(&input.slug, &input.version)
         || !canonical_digest(&input.confirmation_digest)
         || input.idempotency_key.is_nil()
@@ -564,18 +687,23 @@ pub async fn confirm(
             "Invalid artifact admission confirmation".into(),
         ));
     }
-    let authorizer = authorize(ctx, auth, principal, tenant_id)
-        .await
-        .map_err(map_authorization_error)?;
+    Ok(())
+}
+
+async fn confirm_scoped(
+    ctx: &ServerRuntimeContext,
+    command_context: ModuleCommandContext,
+    authorizer: Arc<dyn ArtifactOperatorAuthorizer>,
+    input: ArtifactAdmissionConfirmation,
+) -> Result<ArtifactAdmissionReceiptView> {
     let owner = control_plane(ctx);
     let registrar = RbacArtifactPermissionCatalog::new(ctx.db_clone());
-    let command_context = context(auth, tenant_id, input.idempotency_key);
     // Terminal replay does not need current listing, configured OCI endpoint,
     // storage, or an online verifier; it still requires current authority.
     if let Some(receipt) = owner
         .replay_published_artifact_admission(
             ArtifactAdmissionReceiptRequest {
-                scope: ModuleInstallationScope::Tenant { tenant_id },
+                scope: installation_scope(command_context.tenant_id),
                 context: command_context.clone(),
                 slug: input.slug.clone(),
                 version: input.version.clone(),
@@ -821,16 +949,16 @@ mod tests {
         let policy = InitialAdmissionPolicy::parse(&source.to_string()).unwrap();
         assert!(
             policy
-                .select(Uuid::new_v4(), "test_published_module", "1.0.0")
+                .select(Some(Uuid::new_v4()), "test_published_module", "1.0.0")
                 .is_err()
         );
         assert!(
             policy
-                .select(tenant, "test_published_module", "2.0.0")
+                .select(Some(tenant), "test_published_module", "2.0.0")
                 .is_err()
         );
         let release = policy
-            .select(tenant, "test_published_module", "1.0.0")
+            .select(Some(tenant), "test_published_module", "1.0.0")
             .unwrap();
         let context = ModuleCommandContext {
             actor_id: Uuid::new_v4(),
@@ -881,7 +1009,7 @@ mod tests {
             serde_json::json!([{"name":"platform.events","constraints":{}}]);
         let changed = InitialAdmissionPolicy::parse(&changed.to_string()).unwrap();
         let release = changed
-            .select(tenant, "test_published_module", "1.0.0")
+            .select(Some(tenant), "test_published_module", "1.0.0")
             .unwrap();
         let changed = changed
             .command(release, preview_fixture(), context)
@@ -890,6 +1018,119 @@ mod tests {
             approved.request_digest().unwrap(),
             changed.request_digest().unwrap()
         );
+    }
+
+    #[test]
+    fn artifact_initial_admission_platform_approval_is_explicit_and_distinct() {
+        let tenant = Uuid::new_v4();
+        let source = artifact_initial_admission_policy(tenant);
+        let parsed = InitialAdmissionPolicy::parse(&source.to_string()).unwrap();
+        assert!(
+            parsed
+                .select(None, "test_published_module", "1.0.0")
+                .is_err()
+        );
+
+        let mut platform = source.clone();
+        platform["releases"][0]["tenant_id"] = serde_json::Value::Null;
+        let parsed = InitialAdmissionPolicy::parse(&platform.to_string()).unwrap();
+        let release = parsed
+            .select(None, "test_published_module", "1.0.0")
+            .unwrap();
+        assert!(
+            parsed
+                .select(Some(tenant), "test_published_module", "1.0.0")
+                .is_err()
+        );
+        let actor = Uuid::new_v4();
+        let identity = Uuid::new_v4();
+        let scoped = context(actor, None, identity);
+        let admitted = parsed
+            .command(release, preview_fixture(), scoped.clone())
+            .unwrap();
+        assert_eq!(admitted.scope, ModuleInstallationScope::Platform);
+        assert_eq!(admitted.context.tenant_id, None);
+        assert!(
+            parsed
+                .command(
+                    release,
+                    preview_fixture(),
+                    context(actor, Some(tenant), identity)
+                )
+                .is_err()
+        );
+
+        let tenant_policy = InitialAdmissionPolicy::parse(&source.to_string()).unwrap();
+        let tenant_release = tenant_policy
+            .select(Some(tenant), "test_published_module", "1.0.0")
+            .unwrap();
+        let tenant_admitted = tenant_policy
+            .command(
+                tenant_release,
+                preview_fixture(),
+                context(actor, Some(tenant), identity),
+            )
+            .unwrap();
+        assert_ne!(
+            tenant_admitted.request_digest().unwrap(),
+            admitted.request_digest().unwrap()
+        );
+        assert!(
+            tenant_policy
+                .command(tenant_release, preview_fixture(), scoped)
+                .is_err()
+        );
+        let mut missing = platform.clone();
+        missing["releases"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("tenant_id");
+        assert!(InitialAdmissionPolicy::parse(&missing.to_string()).is_err());
+        platform["releases"][0]["allow_platform_fallback"] = serde_json::json!(true);
+        assert!(InitialAdmissionPolicy::parse(&platform.to_string()).is_err());
+    }
+
+    #[tokio::test]
+    async fn artifact_initial_admission_platform_authority_is_actor_and_request_bound() {
+        let actor = Uuid::new_v4();
+        let manage = HostAuthorityContext::manage(actor).unwrap();
+        let read = HostAuthorityContext::read(actor).unwrap();
+        let mut command = context(actor, None, Uuid::new_v4());
+        let scope = ModuleInstallationScope::Platform;
+        assert!(PlatformAdmissionAuthorizer::new(manage).is_err());
+        rustok_api::with_host_authority_scope(Some(read), async {
+            assert!(PlatformAdmissionAuthorizer::new(read).is_err());
+            assert!(PlatformAdmissionAuthorizer::new(manage).is_err());
+        })
+        .await;
+        let authorizer = rustok_api::with_host_authority_scope(Some(manage), async {
+            let authorizer = PlatformAdmissionAuthorizer::new(manage).unwrap();
+            assert!(authorizer.require(&scope, &command).is_ok());
+            assert!(
+                authorizer
+                    .require(
+                        &ModuleInstallationScope::Tenant {
+                            tenant_id: Uuid::new_v4()
+                        },
+                        &command
+                    )
+                    .is_err()
+            );
+            command.tenant_id = Some(Uuid::new_v4());
+            assert!(authorizer.require(&scope, &command).is_err());
+            command.tenant_id = None;
+            command.actor_id = Uuid::new_v4();
+            assert!(authorizer.require(&scope, &command).is_err());
+            command.actor_id = actor;
+            authorizer
+        })
+        .await;
+        assert!(authorizer.require(&scope, &command).is_err());
+        let foreign = HostAuthorityContext::manage(Uuid::new_v4()).unwrap();
+        rustok_api::with_host_authority_scope(Some(foreign), async {
+            assert!(authorizer.require(&scope, &command).is_err());
+        })
+        .await;
     }
 
     #[test]

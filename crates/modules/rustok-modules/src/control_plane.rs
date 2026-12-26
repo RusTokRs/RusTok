@@ -441,7 +441,7 @@ impl ModuleControlPlane {
         verifier: Arc<dyn TrustVerifier>,
         trust_policy: crate::TrustPolicyRevision,
         permission_registrar: P,
-        authorizer: Arc<dyn crate::ArtifactTenantOperatorAuthorizer>,
+        authorizer: Arc<dyn crate::ArtifactOperatorAuthorizer>,
     ) -> crate::ModuleInstaller<R, SeaOrmArtifactInstallationStore, B, P>
     where
         R: ArtifactRegistry,
@@ -467,7 +467,7 @@ impl ModuleControlPlane {
         &self,
         request: crate::ArtifactAdmissionReceiptRequest,
         permission_registrar: P,
-        authorizer: Arc<dyn crate::ArtifactTenantOperatorAuthorizer>,
+        authorizer: Arc<dyn crate::ArtifactOperatorAuthorizer>,
     ) -> Result<Option<crate::ArtifactAdmissionResult>, crate::ModuleInstallationError> {
         let store = self.installation().with_operator_authorizer(authorizer);
         let Some(replay) = store.find_admission_receipt_for_selection(&request).await? else {

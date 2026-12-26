@@ -83,13 +83,19 @@ async fn count(db: &DatabaseConnection, table: &str) -> i64 {
         .await.unwrap().unwrap().try_get("", "count").unwrap()
 }
 
-async fn reject_transport(provider: &dyn RecordPort, actor: Uuid, tenant: Uuid) {
+async fn reject_transport(label: &str, provider: &dyn RecordPort, actor: Uuid, tenant: Uuid) {
     let error = provider.execute(port_fixture::context(actor, tenant, Uuid::new_v4()),
         RecordOperation::Create(port_fixture::title("en", "TLS refused"))).await.unwrap_err();
     // Authentication of the transport is distinct from the owner's token
     // refusal. A refused handshake must never reach the owner write path.
-    assert!(matches!(error.kind, PortErrorKind::Unavailable | PortErrorKind::Timeout),
-        "expected TLS transport refusal, got {:?}", error.kind);
+    // Tonic may report a failed handshake or HTTP/2 mismatch as an
+    // unstructured status. The generated client deliberately treats that
+    // as a non-retryable protocol invariant, not an owner permission error.
+    assert!(matches!((&error.kind, error.code.as_str(), error.retryable),
+        (PortErrorKind::Unavailable, "record.service_unavailable", true)
+        | (PortErrorKind::Timeout, "record.deadline", true)
+        | (PortErrorKind::InvariantViolation, "record.remote_failed", false)),
+        "{label}: expected transport refusal, got {:?} / {}", error.kind, error.code);
 }
 
 #[tokio::test]
@@ -118,13 +124,13 @@ async fn postgres_generated_remote_tls_contract() {
         let insecure = GrpcRecords::connect_lazy(format!("http://{address}"), TOKEN, actor, None, false);
         assert_eq!(insecure.err().expect("plaintext must require explicit opt-in").kind, PortErrorKind::Validation);
         let wrong_root = remote_consumer::connect_tls(&address, actor, TOKEN, &replacement.ca, None).unwrap();
-        reject_transport(wrong_root.as_ref(), actor, tenant).await;
+        reject_transport("wrong CA", wrong_root.as_ref(), actor, tenant).await;
         let wrong_name = remote_consumer::connect_tls(&address, actor, TOKEN, &first.ca, Some("wrong-owner.invalid")).unwrap();
-        reject_transport(wrong_name.as_ref(), actor, tenant).await;
+        reject_transport("wrong hostname", wrong_name.as_ref(), actor, tenant).await;
         let plain = remote_consumer::connect_loopback(&address, actor, TOKEN).unwrap();
-        reject_transport(plain.as_ref(), actor, tenant).await;
+        reject_transport("plaintext to TLS listener", plain.as_ref(), actor, tenant).await;
         let public_roots = GrpcRecords::connect_lazy(format!("https://{address}"), TOKEN, actor, None, false).unwrap();
-        reject_transport(&public_roots, actor, tenant).await;
+        reject_transport("default public roots", &public_roots, actor, tenant).await;
         assert_eq!(count(&db, "__SLUG___records").await, 0);
         assert_eq!(count(&db, "owner_operation_receipts").await, 0);
 
@@ -143,7 +149,7 @@ async fn postgres_generated_remote_tls_contract() {
         let next = remote_consumer::connect_tls(&address, actor, TOKEN, &replacement.ca, None).unwrap();
         ready(next.as_ref(), &restarted, actor, tenant).await;
         let retired = remote_consumer::connect_tls(&address, actor, TOKEN, &first.ca, None).unwrap();
-        reject_transport(retired.as_ref(), actor, tenant).await;
+        reject_transport("retired CA", retired.as_ref(), actor, tenant).await;
         let stored = next.execute(port_fixture::context(actor, tenant, Uuid::new_v4()), port_fixture::read(id)).await.unwrap();
         assert_eq!((stored.id, stored.revision, stored.title.as_str()), (id, 2, "Modifié"));
         let replay = next.execute(create.clone(), RecordOperation::Create(port_fixture::title("en", "Original"))).await.unwrap();

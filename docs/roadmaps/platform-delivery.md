@@ -94,13 +94,18 @@ path independently while contracts converge. Begin with the existing
 [archive utility's physical PostgreSQL + Local Storage checks](../../crates/utils/rustok-backup-archive/README.md#verification-boundary),
 preview missing, present-but-default-disabled and additional module
 declarations before restore using the archive composition passport, then
-bind the data-only recovery point to the exact immutable release and
-module/migration identities and ensure separate artifact retention. Verify
+bind the data-only recovery point to actual module/data-owner identities,
+versions and applied migration history, not the source build. Verify
 coordinated capture and isolated restores of both current and earlier
-recovery points on admitted Core, Content and Digital Case compositions.
+recovery points on admitted compositions, including forward restore onto a
+newer custom module superset with different build identity. Keep release
+rollback and independent artifact retention separate.
 Preserve the incumbent, require explicit cutover and reconcile later external
-effects. Do not wait for broader e-commerce expansion or claim update
-rollback as data restoration.
+effects. Follow the [Core Backup boundary](../../DECISIONS/2026-12-26-core-backup-and-offline-restore.md):
+keep the independently executable archive tool and shared library; add the
+required Core Backup control plane and both operator clients after verifying
+the offline workflow. Do not wait for broader e-commerce expansion or claim
+update rollback as data restoration.
 
 The earlier [prepared CLI installs](../modules/module-presets-plan.md#first-end-to-end-scenario)
 and [API pilot](../modules/module-presets-plan.md#84-digital-keys-and-accounting-in-one-table)

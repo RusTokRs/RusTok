@@ -390,7 +390,7 @@ impl ServerArtifactSecurityAuthorizer {
 }
 
 #[async_trait]
-impl rustok_modules::ArtifactTenantOperatorAuthorizer for ServerArtifactSecurityAuthorizer {
+impl rustok_modules::ArtifactOperatorAuthorizer for ServerArtifactSecurityAuthorizer {
     async fn authorize_identity(
         &self,
         transaction: &DatabaseTransaction,

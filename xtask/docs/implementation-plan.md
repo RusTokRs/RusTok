@@ -1022,6 +1022,49 @@ accessing credentials. This is local real TLS with controlled trust
 replacement, not external deployment, mTLS or ingress qualification.
 Record execution evidence separately.
 
+The first actual TLS owner startup exposed a provider-selection panic:
+Tonic's TLS server expects a process-level rustls CryptoProvider but the
+resolved service graph enables both ring and aws-lc-rs. The generated
+standalone service now explicitly installs the workspace's AWS-LC
+provider before either Database::connect or Tonic TLS setup. The initial
+ring provider correction was deprecated by the current rustls build; the
+workspace provider avoids that downgrade and remains explicit.
+The rustls dependency remains optional and service-only; the consumer
+library does not mutate process-global state. No trust or hostname
+validation is weakened. A Tonic handshake or HTTP/2 mismatch can return
+an unstructured status, mapped by the generated client to non-retryable
+`record.remote_failed`. The TLS case distinguishes that conservative
+transport refusal from owner permission, conflict or other errors and
+still inspects the database for denied-write and receipt invariance.
+
+**Generated remote TLS evidence, 2026-12-26.** The exact
+`cargo xtask module verify-scaffold --generated-remote-tls-api-tests-only --postgres`
+run exited 0 on disposable source snapshot
+`4c1998db9db73811f40fef05a8c5456d19f5c288a0cc4a2eb0ec34d1c6745181`
+from main `dd89cdb2`: matching canonical scaffold previews, architecture
+lint and publish metadata passed, and independent consumer compilation and
+strict client-only feature graph excluded owner/storage/host packages.
+The selected owner test graph excluded the default server, Distribution,
+GraphQL, Leptos, unrelated owners and Index/Search. The one actual
+supervised TLS case `postgres_generated_remote_tls_contract` passed
+**1/1** on disposable PostgreSQL 18.7 with OpenSSL 3.5.10. Real missing and
+partial TLS startup settings were rejected; unknown CA, wrong IP/SAN
+identity, plaintext to the TLS listener, default public trust and wrong
+service credential were refused before creating an owner record/receipt.
+The unchanged portable create/edit/tenant/actor/conflict contract ran over
+trusted TLS. Restarting the real process with a different CA/leaf rejected
+the retired trust root and returned the same durable create UUID, response
+and one stored record at revision 2 via the replacement root; no duplicate
+receipt or publication fact. The generated standalone service explicitly
+selects AWS-LC instead of relying on ambiguous unified rustls defaults.
+The three narrowly filtered generator/preview assertions and changed-file
+Rustfmt checks passed. Final main `686f20bc` adds documentation only relative
+to the verified snapshot's base. No external ingress, production PKI,
+mTLS, selected Distribution TLS or general test suite is claimed. The
+selected remote Index/Admin composition currently uses public-root defaults;
+explicit private-CA configuration and its real selected host acceptance
+remain a distinct follow-up.
+
 ## Module authoring sequence
 
 1. In parallel with isolation, close applicable [registration and consumer
