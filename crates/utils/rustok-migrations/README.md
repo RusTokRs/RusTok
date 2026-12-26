@@ -754,7 +754,7 @@ target, not a claim of completion. The separate diagnostic schema/journal
 commands remain usable without any control store. Signed execution/library
 primitives have no serving authority and do not themselves persist the
 CLI control ledger; authorized callers must compose that boundary.
-Targeted independent journal evidence is pending CI.
+[Run 52008424888](https://github.com/RusTokRs/RusTok/actions/runs/52008424888) passed 21 exact targeted invocations and formatting, including actual signed three-cluster recovery, durable checkpoint replay and conflict refusal. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52008424888/artifacts/17934694816).
 
 ### Verification evidence
 

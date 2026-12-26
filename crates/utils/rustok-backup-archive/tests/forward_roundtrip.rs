@@ -1272,6 +1272,108 @@ async fn older_archive_forward_migrates_on_newer_composition() {
     let control = RecoveryLedger::connect(ControlDatabaseConfig::from_env().unwrap())
         .await
         .unwrap();
+    #[cfg(feature = "catalog-control")]
+    let catalog_records = {
+        let bytes = fs::read(&archive).unwrap();
+        let sha = digest(&bytes);
+        let register = |path: &Path, expected: &str| {
+            Command::new(BINARY)
+                .args(["catalog-register", "--archive-sha256", expected])
+                .arg(path)
+                .output()
+                .unwrap()
+        };
+        assert!(!register(&archive, &"0".repeat(64)).status.success());
+        let corrupt = root.path().join("corrupt-catalog.tar");
+        fs::write(&corrupt, &bytes[..512]).unwrap();
+        let corrupt_sha = digest(&bytes[..512]);
+        assert!(!register(&corrupt, &corrupt_sha).status.success());
+        assert!(control.archive(&corrupt_sha).await.unwrap().is_none());
+        assert!(
+            control
+                .archives(None, 100)
+                .await
+                .unwrap()
+                .records
+                .is_empty()
+        );
+        let receipt: rustok_backup::ArchiveRecord = serde_json::from_str(&success(
+            register(&archive, &sha),
+            "catalog actual verified archive",
+        ))
+        .unwrap();
+        assert_eq!(receipt.facts.archive_sha256, sha);
+        assert_eq!(
+            receipt.facts.archive_bytes,
+            i64::try_from(bytes.len()).unwrap()
+        );
+        assert_eq!(
+            receipt.facts.database_bytes,
+            i64::try_from(captured.database.bytes).unwrap()
+        );
+        assert_eq!(
+            receipt.facts.composition_sha256,
+            captured.composition.declared_manifest_sha256
+        );
+        assert_eq!(receipt.facts.module_count, 2);
+        assert_eq!(receipt.facts.object_count, 1);
+        let repeated: rustok_backup::ArchiveRecord =
+            serde_json::from_str(&success(register(&archive, &sha), "catalog repeat")).unwrap();
+        assert_eq!(receipt, repeated);
+        let mut conflict = receipt.facts.clone();
+        conflict.object_count += 1;
+        assert!(matches!(
+            control.register_archive(&conflict).await,
+            Err(rustok_backup::LedgerError::Conflict)
+        ));
+        // A different valid archive byte stream is a distinct index entry,
+        // even when the archived objects and module composition are unchanged.
+        let padded = root.path().join("padded-catalog.tar");
+        let mut padded_bytes = bytes;
+        padded_bytes.extend([0u8; 512]);
+        fs::write(&padded, &padded_bytes).unwrap();
+        let padded_sha = digest(&padded_bytes);
+        let second: rustok_backup::ArchiveRecord = serde_json::from_str(&success(
+            register(&padded, &padded_sha),
+            "catalog distinct valid archive",
+        ))
+        .unwrap();
+        assert_ne!(receipt.facts.archive_sha256, second.facts.archive_sha256);
+        let first_page = control.archives(None, 1).await.unwrap();
+        assert_eq!(first_page.records.len(), 1);
+        let second_page = control
+            .archives(first_page.next_after.as_deref(), 1)
+            .await
+            .unwrap();
+        assert_eq!(second_page.records.len(), 1);
+        assert!(second_page.next_after.is_none());
+        assert!(
+            first_page.records[0].facts.archive_sha256
+                < second_page.records[0].facts.archive_sha256
+        );
+        assert!(control.archives(None, 0).await.is_err());
+        assert!(control.archives(Some("invalid"), 1).await.is_err());
+        assert!(matches!(
+            control.initialize_catalog().await,
+            Err(rustok_backup::LedgerError::CatalogAlreadyInitialized)
+        ));
+        {
+            use sea_orm_migration::sea_orm::{ConnectionTrait, Database};
+            let direct =
+                Database::connect(std::env::var("RUSTOK_BACKUP_CONTROL_DATABASE_URL").unwrap())
+                    .await
+                    .unwrap();
+            for sql in [
+                "UPDATE backup_control.archives SET object_count=0",
+                "DELETE FROM backup_control.archives",
+                "TRUNCATE backup_control.archives",
+            ] {
+                assert!(direct.execute_unprepared(sql).await.is_err());
+            }
+            direct.close().await.unwrap();
+        }
+        vec![receipt, second]
+    };
     let binding = RecoveryOperationBinding {
         operation_id: permit.payload.operation_id,
         actor_id: permit.payload.actor_id,
@@ -1753,6 +1855,16 @@ async fn older_archive_forward_migrates_on_newer_composition() {
         .unwrap();
     assert_eq!(operation.events, vec![started, migrated, recorded]);
     assert!(!operation.serving_authorized);
+    #[cfg(feature = "catalog-control")]
+    for record in catalog_records {
+        assert_eq!(
+            reopened
+                .archive(&record.facts.archive_sha256)
+                .await
+                .unwrap(),
+            Some(record)
+        );
+    }
     reopened.close().await.unwrap();
 
     assert!(verified.journal_and_schema_match && verified.owner_observations_attested);
@@ -2778,6 +2890,10 @@ async fn older_archive_forward_migrates_on_newer_composition() {
         "owner_coverage_refuses_missing_duplicate_foreign_and_failed",
     ] {
         evidence[key] = json!(true);
+    }
+    #[cfg(feature = "catalog-control")]
+    {
+        evidence["actual_archive_catalog_integrity_retry_and_pagination"] = json!(true);
     }
     println!("backup-forward: {evidence}");
 }

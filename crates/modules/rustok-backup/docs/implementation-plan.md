@@ -4,7 +4,8 @@
 
 - Canonical target owner: required native Backup (backup, rustok-backup).
 - Current scope: independent PostgreSQL recovery operation journal and
-  standalone owner initialize/status CLI. No runtime module registration;
+  standalone owner initialize/status CLI plus immutable archive byte index and
+  bounded lookup/list CLI backed by the optional typed archive adapter. No runtime module registration;
   no application migrations, no module-owned UI yet.
 - Public operator entry through typed owner ledger and independent recovery
   adapter. The execution adapter must authenticate the signed reviewed
@@ -14,10 +15,12 @@
   dependencies and no event replay.
 - Pending: current platform operator/RBAC, authenticated controller
   placement/revocation and rollback evidence, durable request/attempt
-  claims, complete recovery/capture/catalog/retention/scheduling operations,
+  claims, complete recovery/capture, archive location/holds/retention and scheduling operations,
   then Core registration and parity of connected CLI, Leptos and Next Admin.
   Do not declare serving or perform cutover solely from the ledger.
 
 Follow the [Core Backup decision](../../../../DECISIONS/2026-12-26-core-backup-and-offline-restore.md)
 and [HARD-304](../../../../docs/verification/PLATFORM_HARDENING_IMPLEMENTATION_PLAN.md).
-Targeted independent PostgreSQL operation-journal evidence is pending CI.
+[Run 52008424888](https://github.com/RusTokRs/RusTok/actions/runs/52008424888) passed 21 exact targeted invocations and formatting, including actual three-cluster recovery checkpoint replay and conflict refusal. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52008424888/artifacts/17934694816).
+
+Catalog initialization, registration of actual verified bytes and bounded list/replay/refusal are implemented; targeted evidence is pending CI.

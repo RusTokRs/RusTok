@@ -7,6 +7,9 @@ license.workspace = true
 repository.workspace = true
 description = "Offline packing and verification of RusTok platform backup archives"
 
+[features]
+catalog-control = ["dep:rustok-backup"]
+
 [dependencies]
 anyhow.workspace = true
 hex.workspace = true
@@ -14,6 +17,7 @@ futures-util.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 rustok-storage.workspace = true
+rustok-backup = { workspace = true, optional = true }
 rustok-manifest.workspace = true
 rustok-migrations = { workspace = true, default-features = false }
 tokio.workspace = true

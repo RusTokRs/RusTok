@@ -2,6 +2,9 @@
 //! does not register a runtime module, execute archive I/O or grant serving.
 #![doc = include_str!("../CRATE_API.md")]
 
+mod catalog;
+pub use catalog::{ArchiveFacts, ArchivePage, ArchiveRecord};
+
 use rustok_core::migrations::{
     RESTORED_DATABASE_OBSERVATION_SQL, RestoredDatabaseIdentity, valid_isolated_database,
 };
@@ -20,11 +23,13 @@ pub enum LedgerError {
     Placement,
     #[error("Backup control database must be empty before explicit initialization")]
     AlreadyInitialized,
-    #[error("invalid recovery operation identity or evidence")]
+    #[error("Backup catalog is already initialized")]
+    CatalogAlreadyInitialized,
+    #[error("invalid Backup identity or evidence")]
     Invalid,
     #[error("recovery operation does not exist")]
     Missing,
-    #[error("recovery operation evidence conflicts with the immutable ledger")]
+    #[error("Backup evidence conflicts with the immutable record")]
     Conflict,
     #[error("required previous recovery phase is not recorded")]
     Prerequisite,

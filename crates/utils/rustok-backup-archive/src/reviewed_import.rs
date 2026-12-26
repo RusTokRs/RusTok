@@ -15,6 +15,7 @@ use std::{
 pub(crate) struct ArchiveDigestReader<R> {
     inner: R,
     digest: Sha256,
+    bytes_read: u64,
 }
 
 impl<R> ArchiveDigestReader<R> {
@@ -22,7 +23,13 @@ impl<R> ArchiveDigestReader<R> {
         Self {
             inner,
             digest: Sha256::new(),
+            bytes_read: 0,
         }
+    }
+
+    #[cfg(feature = "catalog-control")]
+    pub(crate) fn bytes_read(&self) -> u64 {
+        self.bytes_read
     }
 
     pub(crate) fn finish(self) -> String {
@@ -33,6 +40,10 @@ impl<R> ArchiveDigestReader<R> {
 impl<R: Read> Read for ArchiveDigestReader<R> {
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
         let count = self.inner.read(buffer)?;
+        self.bytes_read = self
+            .bytes_read
+            .checked_add(count as u64)
+            .ok_or_else(|| io::Error::other("archive byte count overflow"))?;
         self.digest.update(&buffer[..count]);
         Ok(count)
     }

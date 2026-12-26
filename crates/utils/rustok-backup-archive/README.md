@@ -7,6 +7,18 @@ connects to PostgreSQL or Storage, changes a manifest, or admits traffic.
 cargo run -p rustok-backup-archive -- verify platform-backup.tar
 ```
 
+## Optional Backup catalog adapter
+
+The default offline tool remains independent of the Backup control store.
+With `--features catalog-control`, the explicit command
+`catalog-register --archive-sha256 <expected-sha256> <archive.tar>`
+verifies the complete stream, compares its expected digest, and registers
+manifest-derived facts through the typed [Backup owner API](../../modules/rustok-backup/README.md).
+The caller supplies trusted independent control database configuration.
+Catalog registration is an inventory observation, not a coordinated capture,
+provenance or availability receipt, and never grants restoration or serving.
+Targeted catalog CI is pending.
+
 ## Verification boundary
 
 The focused [Platform Backup Roundtrip workflow](../../../.github/workflows/platform-backup-roundtrip.yml)
