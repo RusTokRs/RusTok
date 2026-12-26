@@ -224,14 +224,18 @@ jobs:
           printf '%s  %s\n' '694cb37dcda84a5d557334c1db882b986e43061abdb0af976b41b1614ee4530b' "$root/wasm-tools" | sha256sum --check
           chmod 755 "$root/wasm-tools"
           "$root/wasm-tools" --version
-      - name: Diagnose real worker WIT extraction and comparison
+      - name: Verify real worker WIT extraction and canonical signatures
         shell: bash
         env:
           RUSTOK_RENDERED_COMPONENT_CI: "1"
         run: |
           set -euo pipefail
           for test_name in wasm_tools_receives_exact_component_bytes_over_stdin \
-              failed_wasm_tools_exit_is_not_a_proven_wit_mismatch; do
+              failed_wasm_tools_exit_is_not_a_proven_wit_mismatch \
+              wit_contract_accepts_canonical_and_exact_synthetic_root \
+              wit_contract_rejects_substituted_request_and_decoded_identities \
+              wit_contract_rejects_signature_drift_with_unchanged_root_names \
+              wit_contract_rejects_root_drift_even_when_decoded_and_actual_agree; do
             cargo test --locked -p rustok-module-build-worker --lib "artifact::tests::$test_name" -- --exact | tee "$RUNNER_TEMP/$test_name.log"
             grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/$test_name.log"
           done
@@ -259,7 +263,10 @@ jobs:
           assert result["exports"] == ["run"]
           assert result["expected_world"] == "rustok:module/module-runtime"
           assert result["expected_version"] == "1.0.0"
-          assert result["decision"] in ("accepted_by_current_wit_comparator", "wit_contract_mismatch")
+          assert result["decision"] == "accepted_by_current_wit_comparator"
+          assert (result["decoded_package"], result["decoded_world"]) in (
+              ("root:component", "root"), ("rustok:module@1.0.0", "module-runtime")
+          )
           evidence["extracted_wit_diagnostic"] = result
           path.write_text(json.dumps(evidence, indent=2) + "\n")
           PYTHON

@@ -317,10 +317,10 @@ reported imports/exports to equal the root component's inspected interface.
 The opt-in rendered WASI workflow additionally diagnoses the actual
 `wasm-tools 1.263.0` release extraction: its upstream archive and
 executable SHA-256 are independently pinned, and the exact binary is
-passed through the same `PinnedTool`, bounded subprocess and unchanged
-WIT comparator. It records the decoded package/world, root names, source,
-extracted WIT and component digests, and the explicit comparator decision.
-The diagnostic itself is not an admission success.
+passed through the same `PinnedTool` and bounded subprocess. It records
+the decoded package/world, root names, source, extracted WIT and component
+digests, and requires the canonical signature comparator to accept both
+actual binaries. Local fixture evidence is not full worker admission.
 [Run 51903936673](https://github.com/RusTokRs/RusTok/actions/runs/51903936673)
 on `8dbb62c` passed component root validation and verified the pinned
 executable but both helper invocations returned
@@ -335,8 +335,20 @@ with an exact two-argument/stdin regression and unchanged failure
 classification. Actual extraction CI evidence is pending.
 
 The pinned `wasm-tools component wit` executable receives the exact
-digest-verified bytes via stdin, not a mutable payload path. The worker parses the extracted WIT and requires the request's
-package, world, version, and complete import/export surface to match exactly.
+digest-verified bytes via stdin, not a mutable payload path. The immutable
+request must select the exact canonical SDK WIT package, world and version.
+The checksum-verified `wit-parser 0.263.0` concrete-component decoder
+source (SHA-256
+`874d6ce9db4261cb66980ab14f3da066b24292497b6f46f988c0d1b9b27913f3`)
+explicitly synthesizes the unversioned `root:component/root` label because
+the original package/world label is not encoded in the concrete binary.
+The worker recognizes precisely that label (or the exact canonical world),
+then compares the actual Component Model root names and decoded WIT shape
+to the sole SDK WIT source. The versioned host identity, complete function
+set, function kind, ordered parameter names/types and result types must
+match; unsupported shapes, extra resources/types or extra roots are refused.
+The focused CI covers identity, signature and root-drift refusals and
+requires acceptance of both actual extracted guests. Its result is pending.
 This rejects undeclared capability imports; the runner cannot supply WIT text
 or choose the inspection executable. The JSON result is therefore evidence
 about a fixed output, not an unverified substitute for the payload. Publication

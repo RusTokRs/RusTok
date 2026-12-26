@@ -380,8 +380,14 @@ decoded root and records the unchanged comparator decision.
 [Run 51903936673](https://github.com/RusTokRs/RusTok/actions/runs/51903936673)
 failed both actual extractor calls. The released input decoder treats an
 explicit dash as a filename; the worker now omits the positional input,
-retaining exact stdin and nonzero-exit refusal. Repeat CI is pending. Neither an expected dependency refusal nor a diagnostic WIT
-result is production build admission or deployment.
+retaining exact stdin and nonzero-exit refusal. The checksum-verified
+concrete-component decoder source also confirms the synthetic unversioned
+`root:component/root` label; the worker now compares complete function
+signatures and actual root names to the exact canonical owner WIT contract.
+The fixture CI adds four identity/signature/root regression targets and
+requires actual extracted-WIT acceptance. Repeat CI is pending. Neither
+expected dependency refusal nor local WIT acceptance is production build
+admission or deployment.
 
 Dependency-specific checks on manifest/lockfile changes, release workflows,
 and required repository approval evaluators retain their own triggers.

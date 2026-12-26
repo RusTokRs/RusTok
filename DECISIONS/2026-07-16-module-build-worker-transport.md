@@ -1,7 +1,7 @@
 # Module Build Worker Transport
 
 - Date: 2026-07-16
-- Amended: 2026-12-24
+- Amended: 2026-12-26
 - Status: Accepted
 
 ## Context
@@ -112,6 +112,23 @@ builds the SDK-generated guest against `wasm32-wasip2`, and `wasm-tools`
 performs post-build inspection. `cargo-component` is not a parallel or fallback
 build path. This follows the current Bytecode Alliance guidance that native
 Rust tooling emits WASI P2 components directly.
+
+The requested WIT package, version and world identify the single canonical
+SDK contract and remain exact immutable request/provenance facts. A concrete
+Component Model binary does not encode its original source package/world
+label: the checksum-pinned `wit-parser 0.263.0` concrete-component decoder
+assigns the unversioned `root:component/root` label. This derived label is
+not a second supported source world. The worker accepts that one synthetic
+root (or the exact canonical label when encoded), never an arbitrary alternate
+identity. It parses the same canonical SDK WIT and compares the complete
+decoded and binary root surfaces, including the versioned broker interface,
+each function name/kind, ordered parameter names/types and result shape.
+Unsupported types, resource/interface additions and ambient imports fail
+closed; the request remains bound to the canonical identity. A nonzero
+extractor exit remains infrastructure failure, not a semantic mismatch.
+Actual decoded-component and negative-signature CI evidence are required
+before claiming this local verification gate; registry/deployment admission
+remains separate.
 
 The delivery host is a separate broker consumer. It owns broker
 acknowledgement and the database connection required to call the owner delivery

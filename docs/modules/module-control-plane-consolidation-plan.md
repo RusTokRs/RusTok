@@ -2718,11 +2718,17 @@ credentials.
    additionally binds a successful result to a fixed `output/component.wasm`,
    rehashes it, validates Component Model bytes, and compares the root
    imports/exports with runner evidence. A deployment-owned `wasm-tools` stage
-   extracts WIT from that same fixed payload; the worker parses it and requires
-   the requested package, world, version, and complete import/export surface to
-   match exactly.
-10. Require the configured WIT world and reject undeclared imports. This is
-    enforced from Component-derived WIT rather than runner-provided text.
+   extracts WIT from that same fixed payload; the worker binds the requested
+   package, world and version to the canonical SDK WIT and compares the
+   decoded import/export surface and full function signatures with that
+   source and the inspected binary. A concrete binary does not encode its
+   original world label; the pinned decoder synthesizes unversioned
+   `root:component/root`. Only this derived label or the exact canonical
+   identity is accepted, not arbitrary source-world substitutions.
+10. Require the configured canonical WIT world, versioned broker interface,
+    complete function names/kinds, ordered parameters and result types, and
+    reject undeclared imports and unsupported ABI shapes. This is enforced
+    from Component-derived WIT rather than runner-provided text.
     After this inspection, the worker combines the validated source
     declaration with the independently verified component digest and creates
     `module-artifact-descriptor.json` exactly once. Runner-provided descriptor

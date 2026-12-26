@@ -112,7 +112,16 @@ on `8dbb62c` showed that the previous explicit-dash invocation exited
 unsuccessfully on both real components. The checksum-verified release's
 input decoder treats the dash as a filename despite its CLI help; the
 worker now omits the positional input, still sending digest-verified bytes
-over stdin, without changing WIT admission policy. Repeat CI is pending.
+over stdin, without relaxing extraction failure classification. Repeat CI
+is pending. The concrete-component decoder's verified source assigns an
+unversioned `root:component/root` label because the original source world
+label is not encoded in a concrete binary. The worker now binds the request
+to the exact SDK identity and compares the entire decoded shape, including
+the versioned broker, each function and its ordered parameters/result,
+against this canonical WIT. It recognizes only that decoder label or the
+exact canonical identity, rejects arbitrary substitutions, and requires
+the real fixture comparator to pass. Signature and extraction evidence are
+pending; the registry policy blocker and publication remain open.
 
 The SDK and template package manifests declare their own unchanged
 `0.1.0` release identities in accordance with the

@@ -430,6 +430,11 @@ try {
     !artifact.includes('.args(["component", "wit"])') ||
     artifact.includes('.args(["component", "wit", "-"])') ||
     !artifact.includes('run_process(&mut command, Some(component), deadline, output_limit)') ||
+    !artifact.includes('include_str!("../../../utils/rustok-module-sdk/wit/module-runtime.wit")') ||
+    !artifact.includes('imports != expected_imports') ||
+    !artifact.includes('exports != expected_exports') ||
+    !artifact.includes('expected_world != rustok_modules::MODULE_BUILD_WIT_WORLD') ||
+    !artifact.includes('expected_version != rustok_modules::MODULE_BUILD_WIT_VERSION') ||
     !artifact.includes('Sha256::digest(&bytes)')
   ) {
     fail('worker must pin fixed tools and bind artifact/WIT verification to descriptor-relative verified bytes');

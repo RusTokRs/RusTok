@@ -1,5 +1,5 @@
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
     process::Command,
 };
@@ -18,7 +18,7 @@ use rustok_modules::{
 use sha2::{Digest, Sha256};
 use tokio::time::Instant;
 use wasmparser::{Encoding, Parser, Payload, Validator};
-use wit_parser::{Resolve, WorldKey};
+use wit_parser::{Function, FunctionKind, Resolve, Type, TypeDefKind, WorldItem, WorldKey};
 
 const COMPONENT_OUTPUT_FILE: &str = "component.wasm";
 const SBOM_OUTPUT_FILE: &str = "sbom.cdx.json";
@@ -29,6 +29,8 @@ const MAX_EVIDENCE_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_INTERFACE_NAME_BYTES: usize = 256;
 const MAX_SBOM_COMPONENTS: usize = 4_096;
 const MAX_PROVENANCE_SUBJECTS: usize = 128;
+const CANONICAL_MODULE_WIT: &str =
+    include_str!("../../../utils/rustok-module-sdk/wit/module-runtime.wit");
 
 struct BuildEvidenceExpectation {
     component_digest: String,
@@ -578,19 +580,21 @@ fn inspect_wit_contract(
     expected_version: &str,
     wit: &str,
 ) -> Result<(), WitContractError> {
+    if expected_world != rustok_modules::MODULE_BUILD_WIT_WORLD
+        || expected_version != rustok_modules::MODULE_BUILD_WIT_VERSION
+    {
+        return Err(WitContractError::Mismatch);
+    }
     let (expected_namespace, expected_package, expected_world_name) =
         parse_expected_world(expected_world)?;
-    let mut resolve = Resolve::default();
-    let package_id = resolve
-        .push_str("component.wit", wit)
+
+    // The request selects the canonical SDK contract, never a world chosen
+    // by the extracted text. Parse the shared source, not a second ABI.
+    let mut canonical = Resolve::default();
+    let canonical_package = canonical
+        .push_str("module-runtime.wit", CANONICAL_MODULE_WIT)
         .map_err(|_| WitContractError::Mismatch)?;
-    let package = &resolve.packages[package_id];
-    let world_id = package
-        .worlds
-        .get(&expected_world_name)
-        .copied()
-        .ok_or(WitContractError::Mismatch)?;
-    let world = &resolve.worlds[world_id];
+    let package = &canonical.packages[canonical_package];
     if package.name.namespace != expected_namespace
         || package.name.name != expected_package
         || package
@@ -600,17 +604,173 @@ fn inspect_wit_contract(
             .map(ToString::to_string)
             .as_deref()
             != Some(expected_version)
-        || world.name != expected_world_name
+        || package.worlds.len() != 1
     {
         return Err(WitContractError::Mismatch);
     }
-    let declared_imports = world_surface_names(&resolve, world.imports.keys())?;
-    let declared_exports = world_surface_names(&resolve, world.exports.keys())?;
+    let canonical_world = &canonical.worlds[*package
+        .worlds
+        .get(&expected_world_name)
+        .ok_or(WitContractError::Mismatch)?];
+    if canonical_world.name != expected_world_name {
+        return Err(WitContractError::Mismatch);
+    }
+
+    let mut resolve = Resolve::default();
+    let package_id = resolve
+        .push_str("component.wit", wit)
+        .map_err(|_| WitContractError::Mismatch)?;
+    let package = &resolve.packages[package_id];
+    if package.worlds.len() != 1 {
+        return Err(WitContractError::Mismatch);
+    }
+    // wit-parser's concrete-component decoder assigns root:component/root:
+    // the original source package/world label is not encoded in that binary.
+    // This one synthetic identity is not authority to change the requested
+    // contract. The versioned interface and complete signature shape below
+    // must still exactly match the canonical SDK.
+    let root_name = if package.name.namespace == expected_namespace
+        && package.name.name == expected_package
+        && package
+            .name
+            .version
+            .as_ref()
+            .map(ToString::to_string)
+            .as_deref()
+            == Some(expected_version)
+    {
+        expected_world_name.as_str()
+    } else if package.name.namespace == "root"
+        && package.name.name == "component"
+        && package.name.version.is_none()
+    {
+        "root"
+    } else {
+        return Err(WitContractError::Mismatch);
+    };
+    let world = &resolve.worlds[*package
+        .worlds
+        .get(root_name)
+        .ok_or(WitContractError::Mismatch)?];
+    if world.name != root_name {
+        return Err(WitContractError::Mismatch);
+    }
+
+    let imports = wit_surface_shape(&resolve, world.imports.iter())?;
+    let exports = wit_surface_shape(&resolve, world.exports.iter())?;
+    let expected_imports = wit_surface_shape(&canonical, canonical_world.imports.iter())?;
+    let expected_exports = wit_surface_shape(&canonical, canonical_world.exports.iter())?;
     let actual = normalize_interface_for_wit(actual_interface)?;
-    if actual.imports != declared_imports || actual.exports != declared_exports {
+    if imports != expected_imports
+        || exports != expected_exports
+        || actual.imports != imports.keys().cloned().collect::<Vec<_>>()
+        || actual.exports != exports.keys().cloned().collect::<Vec<_>>()
+    {
         return Err(WitContractError::Mismatch);
     }
     Ok(())
+}
+
+// This is a deliberately bounded projection of the current SDK world. New
+// WIT value kinds or resources must be reviewed as an ABI change; unsupported
+// shapes fail closed rather than being compared by their arena IDs or names.
+#[derive(Debug, PartialEq, Eq)]
+enum WitValueShape {
+    String,
+    StringResult,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct WitFunctionShape {
+    params: Vec<(String, WitValueShape)>,
+    result: Option<WitValueShape>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum WitMemberShape {
+    Function(WitFunctionShape),
+    Interface(BTreeMap<String, WitFunctionShape>),
+}
+
+fn wit_value_shape(resolve: &Resolve, ty: Type) -> Result<WitValueShape, WitContractError> {
+    match ty {
+        Type::String => Ok(WitValueShape::String),
+        Type::Id(id) => {
+            let definition = &resolve.types[id];
+            if definition.name.is_none()
+                && definition.external_id.is_none()
+                && matches!(&definition.kind, TypeDefKind::Result(result)
+                    if result.ok == Some(Type::String) && result.err == Some(Type::String))
+            {
+                Ok(WitValueShape::StringResult)
+            } else {
+                Err(WitContractError::Mismatch)
+            }
+        }
+        _ => Err(WitContractError::Mismatch),
+    }
+}
+
+fn wit_function_shape(
+    resolve: &Resolve,
+    name: &str,
+    function: &Function,
+) -> Result<WitFunctionShape, WitContractError> {
+    if function.name != name
+        || function.kind != FunctionKind::Freestanding
+        || function.external_id.is_some()
+    {
+        return Err(WitContractError::Mismatch);
+    }
+    let params = function
+        .params
+        .iter()
+        .map(|param| Ok((param.name.clone(), wit_value_shape(resolve, param.ty)?)))
+        .collect::<Result<Vec<_>, WitContractError>>()?;
+    let result = function
+        .result
+        .map(|ty| wit_value_shape(resolve, ty))
+        .transpose()?;
+    Ok(WitFunctionShape { params, result })
+}
+
+fn wit_surface_shape<'a>(
+    resolve: &Resolve,
+    entries: impl Iterator<Item = (&'a WorldKey, &'a WorldItem)>,
+) -> Result<BTreeMap<String, WitMemberShape>, WitContractError> {
+    let mut surface = BTreeMap::new();
+    for (key, item) in entries {
+        let name = world_surface_name(resolve, key)?;
+        let member = match (key, item) {
+            (WorldKey::Name(_), WorldItem::Function(function)) => {
+                WitMemberShape::Function(wit_function_shape(resolve, &name, function)?)
+            }
+            (
+                WorldKey::Interface(key_id),
+                WorldItem::Interface {
+                    id, external_id, ..
+                },
+            ) if key_id == id && external_id.is_none() => {
+                let interface = &resolve.interfaces[*id];
+                if !interface.types.is_empty() {
+                    return Err(WitContractError::Mismatch);
+                }
+                let functions = interface
+                    .functions
+                    .iter()
+                    .map(|(name, function)| {
+                        Ok((name.clone(), wit_function_shape(resolve, name, function)?))
+                    })
+                    .collect::<Result<BTreeMap<_, _>, WitContractError>>()?;
+                WitMemberShape::Interface(functions)
+            }
+            _ => return Err(WitContractError::Mismatch),
+        };
+        if surface.insert(name, member).is_some() {
+            return Err(WitContractError::Mismatch);
+        }
+    }
+    Ok(surface)
 }
 
 fn parse_expected_world(value: &str) -> Result<(String, String, String), WitContractError> {
@@ -627,24 +787,32 @@ fn parse_expected_world(value: &str) -> Result<(String, String, String), WitCont
     Ok((namespace.to_owned(), package.to_owned(), world.to_owned()))
 }
 
+fn world_surface_name(resolve: &Resolve, key: &WorldKey) -> Result<String, WitContractError> {
+    let name = match key {
+        WorldKey::Name(name) => name.clone(),
+        WorldKey::Interface(interface_id) => {
+            let interface = &resolve.interfaces[*interface_id];
+            let interface_name = interface.name.as_ref().ok_or(WitContractError::Mismatch)?;
+            let package_id = interface.package.ok_or(WitContractError::Mismatch)?;
+            resolve.packages[package_id]
+                .name
+                .interface_id(interface_name)
+        }
+    };
+    if !valid_interface_name(&name) {
+        return Err(WitContractError::Mismatch);
+    }
+    Ok(name)
+}
+
+#[cfg(test)]
 fn world_surface_names<'a>(
     resolve: &Resolve,
     keys: impl Iterator<Item = &'a WorldKey>,
 ) -> Result<Vec<String>, WitContractError> {
     let mut names = BTreeSet::new();
     for key in keys {
-        let name = match key {
-            WorldKey::Name(name) => name.clone(),
-            WorldKey::Interface(interface_id) => {
-                let interface = &resolve.interfaces[*interface_id];
-                let interface_name = interface.name.as_ref().ok_or(WitContractError::Mismatch)?;
-                let package_id = interface.package.ok_or(WitContractError::Mismatch)?;
-                resolve.packages[package_id]
-                    .name
-                    .interface_id(interface_name)
-            }
-        };
-        if !valid_interface_name(&name) || !names.insert(name) {
+        if !names.insert(world_surface_name(resolve, key)?) {
             return Err(WitContractError::Mismatch);
         }
     }
@@ -1062,7 +1230,7 @@ mod tests {
         );
         // Compare actual binary imports/exports with the SDK's existing WIT,
         // using the worker's canonical surface comparison (not a second list).
-        let wit = include_str!("../../../utils/rustok-module-sdk/wit/module-runtime.wit");
+        let wit = CANONICAL_MODULE_WIT;
         inspect_wit_contract(
             &interface,
             rustok_modules::MODULE_BUILD_WIT_WORLD,
@@ -1079,9 +1247,9 @@ mod tests {
         );
     }
 
-    /// Observe the real pinned extractor's package/world identity. This is a
-    /// diagnostic, not a passing worker admission: a semantic mismatch is
-    /// explicitly reported and the production comparison remains unchanged.
+    /// Verify the actual pinned extractor's package/world identity and exact
+    /// signature contract. Record the decision before asserting acceptance;
+    /// this remains local prepublication evidence, not full worker admission.
     #[cfg(target_os = "linux")]
     #[tokio::test]
     #[ignore = "requires the rendered component and verified wasm-tools CI fixture"]
@@ -1127,9 +1295,8 @@ mod tests {
         let actual = normalize_interface_for_wit(&interface).unwrap();
         assert_eq!(imports, actual.imports);
         assert_eq!(exports, actual.exports);
-        // Check the actual extractor output, not the SDK source used by the
-        // earlier root comparison. Preserve both outcomes as precise evidence
-        // while investigating the native component identity.
+        // Check the actual extractor output against the canonical SDK source.
+        // Record any mismatch before failing the real extracted-WIT gate.
         let expected_world = rustok_modules::MODULE_BUILD_WIT_WORLD;
         let expected_version = rustok_modules::MODULE_BUILD_WIT_VERSION;
         let decision =
@@ -1138,7 +1305,7 @@ mod tests {
                 Err(WitContractError::Mismatch) => "wit_contract_mismatch",
                 Err(other) => panic!("unexpected extractor/comparator error: {other}"),
             };
-        let canonical = include_str!("../../../utils/rustok-module-sdk/wit/module-runtime.wit");
+        let canonical = CANONICAL_MODULE_WIT;
         inspect_wit_contract(&interface, expected_world, expected_version, canonical)
             .expect("canonical source/root comparison control");
         assert!(matches!(
@@ -1168,6 +1335,173 @@ mod tests {
                 "decision": decision,
             })
         );
+        assert_eq!(
+            decision, "accepted_by_current_wit_comparator",
+            "actual extracted WIT must satisfy the canonical signature contract"
+        );
+    }
+
+    fn canonical_root_surface() -> ModuleBuildComponentInterface {
+        ModuleBuildComponentInterface {
+            imports: vec!["rustok:module/host@1.0.0".into()],
+            exports: vec!["run".into()],
+        }
+    }
+
+    // Text fixture for the decoder's documented synthetic root packaging. The
+    // real pinned extractor is exercised separately on both actual binaries.
+    fn synthetic_root_wit() -> String {
+        let (interface, world) = CANONICAL_MODULE_WIT
+            .strip_prefix("package rustok:module@1.0.0;")
+            .unwrap()
+            .split_once("world module-runtime {")
+            .unwrap();
+        let world = world.replace("import host;", "import rustok:module/host@1.0.0;");
+        format!(
+            "package root:component;\nworld root {{{world}\npackage rustok:module@1.0.0 {{\n{interface}\n}}"
+        )
+    }
+
+    fn check_canonical_wit(
+        interface: &ModuleBuildComponentInterface,
+        wit: &str,
+    ) -> Result<(), WitContractError> {
+        inspect_wit_contract(
+            interface,
+            rustok_modules::MODULE_BUILD_WIT_WORLD,
+            rustok_modules::MODULE_BUILD_WIT_VERSION,
+            wit,
+        )
+    }
+
+    #[test]
+    fn wit_contract_accepts_canonical_and_exact_synthetic_root() {
+        let interface = canonical_root_surface();
+        check_canonical_wit(&interface, CANONICAL_MODULE_WIT).unwrap();
+        check_canonical_wit(&interface, &synthetic_root_wit()).unwrap();
+    }
+
+    #[test]
+    fn wit_contract_rejects_substituted_request_and_decoded_identities() {
+        let interface = canonical_root_surface();
+        let synthetic = synthetic_root_wit();
+        for (world, version) in [
+            (
+                "rustok:module/other",
+                rustok_modules::MODULE_BUILD_WIT_VERSION,
+            ),
+            (rustok_modules::MODULE_BUILD_WIT_WORLD, "2.0.0"),
+            ("root:component/root", "1.0.0"),
+        ] {
+            assert!(matches!(
+                inspect_wit_contract(&interface, world, version, &synthetic),
+                Err(WitContractError::Mismatch)
+            ));
+        }
+        for (from, to) in [
+            ("package root:component;", "package other:component;"),
+            ("package root:component;", "package root:component@1.0.0;"),
+            ("world root {", "world other {"),
+            ("rustok:module@1.0.0", "rustok:module@2.0.0"),
+        ] {
+            // The versioned interface reference must be changed together
+            // with the package declaration to form a valid alternate WIT.
+            let changed = synthetic.replace(from, to);
+            let changed = if from == "rustok:module@1.0.0" {
+                changed.replace("rustok:module/host@1.0.0", "rustok:module/host@2.0.0")
+            } else {
+                changed
+            };
+            Resolve::default()
+                .push_str("changed.wit", &changed)
+                .unwrap();
+            let mut actual = interface.clone();
+            if from == "rustok:module@1.0.0" {
+                actual.imports = vec!["rustok:module/host@2.0.0".into()];
+            }
+            assert!(
+                matches!(
+                    check_canonical_wit(&actual, &changed),
+                    Err(WitContractError::Mismatch)
+                ),
+                "identity substitution must be rejected: {from} -> {to}"
+            );
+        }
+    }
+
+    #[test]
+    fn wit_contract_rejects_signature_drift_with_unchanged_root_names() {
+        let interface = canonical_root_surface();
+        let synthetic = synthetic_root_wit();
+        for (from, to) in [
+            ("operation: string", "operation: u32"),
+            (
+                "export run: func(input: string)",
+                "export run: func(input: u32)",
+            ),
+            ("result<string, string>", "result<string, u32>"),
+            ("invoke: func(", "unexpected: func("),
+            ("interface host {", "interface host { extra: func();"),
+            ("interface host {", "interface host { type extra = u32;"),
+            (
+                "capability: string,\n        operation: string,",
+                "operation: string,\n        capability: string,",
+            ),
+            (
+                "export run: func(input: string)",
+                "export run: async func(input: string)",
+            ),
+        ] {
+            assert!(
+                synthetic.contains(from),
+                "mutation must change actual source: {from}"
+            );
+            let changed = synthetic.replace(from, to);
+            Resolve::default()
+                .push_str("changed.wit", &changed)
+                .unwrap();
+            assert!(
+                matches!(
+                    check_canonical_wit(&interface, &changed),
+                    Err(WitContractError::Mismatch)
+                ),
+                "signature substitution must be rejected: {from} -> {to}"
+            );
+        }
+    }
+
+    #[test]
+    fn wit_contract_rejects_root_drift_even_when_decoded_and_actual_agree() {
+        let interface = canonical_root_surface();
+        let synthetic = synthetic_root_wit();
+        let mut missing = interface.clone();
+        missing.imports.clear();
+        assert!(matches!(
+            check_canonical_wit(&missing, &synthetic),
+            Err(WitContractError::Mismatch)
+        ));
+
+        let changed = synthetic.replace("world root {", "world root { export extra: func();");
+        Resolve::default()
+            .push_str("changed.wit", &changed)
+            .unwrap();
+        let mut actual = interface.clone();
+        actual.exports.push("extra".into());
+        assert!(matches!(
+            check_canonical_wit(&actual, &changed),
+            Err(WitContractError::Mismatch)
+        ));
+
+        let changed = synthetic.replace("world root {", "world root { import ambient: func();");
+        Resolve::default()
+            .push_str("changed.wit", &changed)
+            .unwrap();
+        let mut actual = interface;
+        actual.imports.push("ambient".into());
+        assert!(matches!(
+            check_canonical_wit(&actual, &changed),
+            Err(WitContractError::Mismatch)
+        ));
     }
 
     #[test]
