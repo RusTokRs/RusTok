@@ -355,8 +355,14 @@ native WASI P2 compile, but failed the worker root-interface comparison
 with `Mismatch`. The next run retains the actual bounded root import and
 export names before admission. [Run 51893633393](https://github.com/RusTokRs/RusTok/actions/runs/51893633393)
 confirmed fourteen extra WASI imports on the actual component. The SDK
-and template now use a capability-only `no_std` WASI P2 guest runtime;
-rerun evidence is pending. This is not an accepted component yet.
+and template now use a capability-only `no_std` WASI P2 guest runtime.
+[Run 51895545777](https://github.com/RusTokRs/RusTok/actions/runs/51895545777)
+on `8ed257d` passed three exact tests and the real component root
+comparison: one broker import, one `run` export, zero ambient WASI imports.
+The added local Wasmtime execution step uses the same component and rendered
+scenario with exact output, repeated requests, a larger UTF-8 round trip
+and grant/topic refusal checks. Execution evidence is pending; this is
+not production build admission or deployment.
 
 Dependency-specific checks on manifest/lockfile changes, release workflows,
 and required repository approval evaluators retain their own triggers.

@@ -180,3 +180,20 @@ evidence contract.
 Update this plan, the neutral sandbox ADR, the central plan, and affected
 consumer plans whenever sandbox ownership, ABI, capability, failure, audit,
 admission, cancellation, or executor semantics change.
+
+
+## Real rendered WASI P2 fixture
+
+The [Rendered WASI Component Evidence workflow](../../../../.github/workflows/rendered-wasi-component.yml)
+now runs one focused, explicitly opted-in Wasmtime integration test over
+the actual compiled template binary and the original owner-rendered JSON
+scenario. It evaluates the scenario twice with fresh request contexts, then
+removes the Events grant and substitutes a different allowed topic in
+separate requests to prove both refusals through the actual broker import.
+A larger synthetic UTF-8 input round-trips through the same component after
+the refusals. Exact scenario comparison digests, component digest, bounded
+capability counts, fuel and linear-memory observations are retained without
+payload/fixture data; the fixture broker is deterministic and no real
+platform service is contacted. This local authoring execution step awaits
+CI evidence; it is not deployment, OCI admission or an externally published
+SDK lock.

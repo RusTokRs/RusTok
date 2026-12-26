@@ -29,7 +29,10 @@ guest.
   `rustok module init` CLI provider.
 - [x] Compile the rendered fixture with the pinned native component target in
   isolated prepublication CI evidence.
-- [ ] Verify the compiled component's exact admitted root WIT surface.
+- [x] Verify the compiled component's exact admitted root WIT surface in
+  prepublication CI.
+- [ ] Execute the exact rendered scenario with the real local Wasmtime
+  harness.
 - [ ] Add executable standalone Index integration only after a host-owned,
   versioned, capability-constrained broker contract is implemented and admitted.
 
@@ -56,8 +59,12 @@ showed fourteen ambient WASI imports (environment, exit, console/terminal,
 clock and IO) alongside the intended broker import. The rendered guest
 now uses target-gated `no_std`, `alloc::string::String` and the SDK's
 `guest_runtime!()` macro, preserving native host-test behavior and the
-same external WIT contract. The new compile and worker root-interface
-run remains pending; no ambient capability allowance is added.
+same external WIT contract. [Run 51895545777](https://github.com/RusTokRs/RusTok/actions/runs/51895545777)
+on `8ed257d` passed all three exact tests, compile and actual worker root
+interface: one broker import, one `run` export, zero ambient WASI imports.
+The same generated fixture now has a CI execution step through Wasmtime
+with exact scenario output, repeated calls and refusal of ungranted or
+wrong-topic capabilities; its result is pending. No ambient allowance is added.
 
 The SDK and template package manifests declare their own unchanged
 `0.1.0` release identities in accordance with the

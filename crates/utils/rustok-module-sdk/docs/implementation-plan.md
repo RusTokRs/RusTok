@@ -18,8 +18,9 @@ or host infrastructure.
   owner.
 - [x] Compile the exact rendered fixture with the pinned native Rust component
   target and toolchain in isolated prepublication CI.
-- [ ] Prove the resulting component satisfies the canonical worker root
-  interface without ambient imports.
+- [x] Prove the resulting component satisfies the canonical worker root
+  interface without ambient imports in prepublication CI.
+- [ ] Execute the exact generated guest in the real Wasmtime authoring sandbox.
 - [x] Publish SDK/template identity into the canonical module init/build CLI
   flow. `rustok module init` invokes the template renderer, returns exact SDK
   and template versions in its owner-local outcome, and produces the pinned
@@ -68,9 +69,16 @@ memory growth, not host allocation services. Rust 1.100.1 provides
 `cabi_realloc` in its WASI standard library, so the SDK provides that
 canonical ABI function over the same guest allocator, checking layouts and
 trapping on invalid layouts or allocation failure. The template opts in;
-native host tests remain unchanged. The exact component compile and
-worker interface rerun is required before claiming the ambient imports are
-gone. Full sandbox execution is also open. The Alloy source generator
+native host tests remain unchanged.
+[Run 51895545777](https://github.com/RusTokRs/RusTok/actions/runs/51895545777)
+on `8ed257d62c38ec6d180f92172653bee1a94e1135` passed all three exact
+tests and root-surface validation: actual component imports only
+`rustok:module/host@1.0.0`, exports only `run`, has 10,154 bytes and
+SHA-256 `9227412e7f8d73be69bebdf4bc35ebcd18656ae6d055e3d501c47cddb7b2d290`.
+The new CI step invokes the same built component through the real local
+Wasmtime harness with the unmodified rendered scenario, a larger synthetic
+UTF-8 round trip and exact capability/topic refusal controls. Its execution
+evidence is pending; production worker admission remains open. The Alloy source generator
 replaces the template guest wrapper and must adopt the same runtime before
 its candidate path is accepted. Published lockfile and strict dependency
 policy admission are still separate; pinned `wit-bindgen` itself includes

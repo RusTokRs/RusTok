@@ -8,6 +8,10 @@ on:
       - 'crates/utils/rustok-module-template/**'
       - 'crates/utils/rustok-module-sdk/**'
       - 'crates/workers/rustok-module-build-worker/src/artifact.rs'
+      - 'crates/workers/rustok-sandbox/tests/rendered_component.rs'
+      - 'crates/workers/rustok-sandbox/src/wasm.rs'
+      - 'crates/workers/rustok-sandbox/src/harness.rs'
+      - 'crates/workers/rustok-sandbox/src/capability/**'
       - 'scripts/verify/verify-module-template.mjs'
       - 'scripts/verify/verify-module-sdk-wit.mjs'
   workflow_dispatch:
@@ -24,7 +28,7 @@ env:
 jobs:
   rendered-component:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -144,9 +148,43 @@ jobs:
           path.write_text(json.dumps(evidence, indent=2) + "\n")
           print(json.dumps({k: evidence[k] for k in ("scope", "component_sha256", "component_bytes", "worker_root_interface")}))
           PYTHON
+      - name: Execute unchanged component with the real Wasmtime sandbox
+        shell: bash
+        env:
+          RUSTOK_RENDERED_COMPONENT_CI: "1"
+        run: |
+          set -euo pipefail
+          cargo test --locked -p rustok-sandbox --features wasm-component --test rendered_component rendered_component_executes_scenario_and_denies_ungranted_capability -- --ignored --exact --nocapture | tee "$RUNNER_TEMP/rendered-component-sandbox.log"
+          grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/rendered-component-sandbox.log"
+          python3 - <<'PYTHON'
+          import json, os, re
+          from pathlib import Path
+          temp = Path(os.environ["RUNNER_TEMP"])
+          path = temp / "rendered-component-evidence.json"
+          evidence = json.loads(path.read_text())
+          rows = [line.removeprefix("rendered-sandbox: ") for line in
+                  (temp / "rendered-component-sandbox.log").read_text().splitlines()
+                  if line.startswith("rendered-sandbox: ")]
+          assert len(rows) == 1
+          result = json.loads(rows[0])
+          assert set(result) == {"component_sha256", "scenario_digest", "larger_scenario_digest",
+                                 "exact_successes", "larger_successes", "denials",
+                                 "capability_calls", "instructions_consumed", "peak_memory_bytes"}
+          assert result["component_sha256"] == evidence["component_sha256"]
+          assert result["exact_successes"] == 2 and result["larger_successes"] == 1
+          assert result["denials"] == ["CAPABILITY_DENIED", "CAPABILITY_CONSTRAINT_DENIED"]
+          assert result["capability_calls"] == [1, 1, 1]
+          assert result["scenario_digest"] != result["larger_scenario_digest"]
+          for key in ("scenario_digest", "larger_scenario_digest"):
+              assert re.fullmatch(r"sha256:[0-9a-f]{64}", result[key])
+          for key in ("instructions_consumed", "peak_memory_bytes"):
+              assert len(result[key]) == 3 and all(type(n) is int and n >= 0 for n in result[key])
+          evidence["local_sandbox"] = result
+          path.write_text(json.dumps(evidence, indent=2) + "\n")
+          PYTHON
       - name: Check affected package formatting
         if: always()
-        run: cargo fmt -p rustok-module-sdk -p rustok-module-template -p rustok-module-build-worker -- --check
+        run: cargo fmt -p rustok-module-sdk -p rustok-module-template -p rustok-module-build-worker -p rustok-sandbox -- --check
       - name: Upload prepublication fixture evidence
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
