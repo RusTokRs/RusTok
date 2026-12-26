@@ -473,4 +473,14 @@ prove the tenant exists. The diagnostic fails nonzero on disagreement or
 unknown state; it neither authenticates the selected target nor authorizes
 serving. Current operation authority, all-owner/tenant coverage, external
 effects and restoration of worker admission remain independent gates.
-Targeted PostgreSQL owner/CLI evidence is pending CI.
+[Run 51999524233](https://github.com/RusTokRs/RusTok/actions/runs/51999524233) on `63b97123`
+passed the exact PostgreSQL 16 owner test and actual offline binary:
+two tenants, missing/corrupt published bytes, unresolved publication and
+confirmed zero marker/missing marker, no repair. The previous nineteen
+targeted tests and stock CLI checks also passed.
+On an isolated PostgreSQL target the owner now also emits
+`recovery_observation` with physical DB identity and exact journal digest
+under the canonical transaction writer fence, tenant, root device/inode,
+and verified outcome. SQLite fixtures do not emit recovery evidence.
+The observation is diagnostic and unsigned; it must be joined to the
+reviewed recovery target and current independently admitted authority.

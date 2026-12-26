@@ -58,7 +58,7 @@ machine-translation orchestration.
 - `TranslationPolicyService`
 - `TranslationProgressService`
 - `TranslationExchangeService`
-- `verify_interchange_storage_references` and offline `rustok-translation-verify-references` (see [owner recovery diagnostic](docs/README.md#restored-interchange-reference-verification))
+- `verify_interchange_storage_references` and offline `rustok-translation-verify-references` (see [owner recovery diagnostic](docs/README.md#restored-interchange-reference-verification)); verified [Run 51999524233](https://github.com/RusTokRs/RusTok/actions/runs/51999524233)
 - `TranslationGlossaryService`
 - `TranslationMemoryService`
 - `MachineTranslationPort` and bounded machine-translation request/result

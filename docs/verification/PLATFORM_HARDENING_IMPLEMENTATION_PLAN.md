@@ -675,7 +675,15 @@ structurally rather than through a broad text allowlist.
      interchange objects require owner-authored job/key/length/hash and
      acknowledged expiry marker verification. The new offline database-first
      diagnostic covers these states and refuses unresolved publication,
-     processing and cleanup without replay. Targeted evidence is pending.
+     processing and cleanup without replay. [Run 51999524233](https://github.com/RusTokRs/RusTok/actions/runs/51999524233)
+     on `63b97123` passed the actual PostgreSQL 16 Translation owner and
+     standalone CLI check, plus nineteen preceding targeted tests.
+     A combined read-only verifier now joins nominated owner/tenant
+     observations (exact physical DB/journal under the canonical writer
+     fence and local root placement) to the archive and migration receipt
+     and rechecks live schema and journal. Targeted coverage evidence is
+     pending; the supplied roster and unsigned observations cannot declare
+     complete owner coverage or grant serving authority.
      Modules' owner-specific artifact-data snapshots, references and
      protected copy verification stay with the existing Modules control
      plane; reuse its admitted evidence rather than inspecting its tables

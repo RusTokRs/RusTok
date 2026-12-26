@@ -678,6 +678,51 @@ schema matched the isolated restored schema; removing NOT NULL without
 changing the journal was refused and left the changed structure untouched.
 [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51995770883/artifacts/17930212719).
 
+### Review an exact restored owner coverage bundle
+
+The owner diagnostics for Media and Translation produce
+`recovery_observation` only for isolated PostgreSQL on a verified Unix Local
+Storage root. Each uses the Core migration observation contract in its own
+read-only snapshot and holds the same migration writer fence. Collect these
+nested objects from their actual reports while all database, Storage and
+mount writers are independently fenced. Prepare a private coverage document:
+
+```json
+{
+  "reviewed_request_sha256": "<reviewed request digest>",
+  "root_device": 1,
+  "root_inode": 2,
+  "required": [{"owner": "media", "tenant_id": "<tenant UUID>"}],
+  "storage": "<insert entire verify-local-storage JSON object>",
+  "observations": ["<insert each actual recovery_observation JSON object>"]
+}
+```
+
+The roster above is illustrative, not a complete installed owner list.
+An independent authority must derive the required owner/tenant scopes and
+actual selected root, including retained data and custom owners. Replace
+the string placeholders with the actual JSON objects. Use the combined
+read-only verification command:
+
+```sh
+RUSTOK_RESTORE_AUTHORITY_PUBLIC_KEY=<trusted-base64-key> \
+  DATABASE_URL=<isolated-target-url> rustok-migrate verify-standard-scope-recovery \
+  --isolated-target --writers-drained --acknowledge <reviewed-sha256> \
+  --authorization permit.json --completion receipt.json --schema-evidence schema.json \
+  --pg-dump /path/to/pg_dump --coverage coverage.json request.json
+```
+
+The verifier refuses a different archive/root, missing/duplicate/unexpected
+owner/tenant observations, failed checks, foreign physical database or
+different exact journal digest. It then independently verifies the live
+journal and signed-reference schema again. The resulting diagnostic
+reports only the supplied roster match and exact schema/journal comparison.
+It never authenticates unsigned owner reports, proves roster completeness,
+re-observes the Storage bodies or owner references, authorizes workers or
+serves traffic. A complete authenticated operation receipt and current
+policy/effect reconciliation remain separate. Targeted coverage evidence is
+pending CI.
+
 ### Verification evidence
 
 The seeded Modules phase test compares one uninterrupted run with a fresh

@@ -55,19 +55,7 @@ pub fn restore_local_storage(reader: impl Read, private_parent: &Path) -> Result
     Ok(destination.keep())
 }
 
-/// A read-only diagnostic of an exact archived object set at one isolated
-/// private Local Storage root. It does not verify database owner references.
-#[derive(Debug, serde::Serialize)]
-pub struct LocalStorageVerification {
-    pub archive_sha256: String,
-    pub root_device: u64,
-    pub root_inode: u64,
-    pub object_count: usize,
-    pub object_bytes: u64,
-    pub archive_objects_match: bool,
-    pub owner_references_verified: bool,
-    pub serving_authorized: bool,
-}
+pub use rustok_migrations::execution::LocalStorageVerification;
 
 /// Verify the archive's exact digest before opening the existing root.
 /// The operator must keep all writers and mount changes fenced for the

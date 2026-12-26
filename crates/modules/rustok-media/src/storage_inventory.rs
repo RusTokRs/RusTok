@@ -5,6 +5,7 @@ use std::{collections::BTreeMap, time::Duration};
 
 use chrono::{DateTime, Utc};
 use object_store::{ObjectMeta, ObjectStoreExt, path::Path};
+use rustok_core::migrations::{RestoredOwnerReferenceObservation, observe_restored_database};
 use rustok_storage::{ObjectZone, StorageRuntime};
 use sea_orm::{
     AccessMode, ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, DbBackend,
@@ -439,6 +440,7 @@ pub struct MediaReadyReferenceVerification {
     pub tenant_id: Uuid,
     pub root_device: Option<u64>,
     pub root_inode: Option<u64>,
+    pub recovery_observation: Option<RestoredOwnerReferenceObservation>,
     pub ready_blobs: u64,
     pub blob_findings: BTreeMap<InventoryFinding, u64>,
     pub active_assets: u64,
@@ -474,10 +476,16 @@ pub(crate) async fn verify_ready_references(
         db.begin().await?
     };
     let result = async {
+        let observed_database = if db.get_database_backend() == DbBackend::Postgres {
+            Some(observe_restored_database(&tx).await?)
+        } else {
+            None
+        };
         let mut report = MediaReadyReferenceVerification {
             tenant_id,
             root_device,
             root_inode,
+            recovery_observation: None,
             ready_blobs: 0,
             blob_findings: BTreeMap::new(),
             active_assets: 0,
@@ -622,6 +630,18 @@ pub(crate) async fn verify_ready_references(
             .unwrap_or_default()
             == report.ready_blobs
             && report.invalid_active_asset_links == 0;
+        if let (Some(database), Some(root_device), Some(root_inode)) =
+            (observed_database, root_device, root_inode)
+        {
+            report.recovery_observation = Some(RestoredOwnerReferenceObservation {
+                owner: "media".to_owned(),
+                tenant_id,
+                database,
+                root_device,
+                root_inode,
+                verified: report.ready_references_match && report.unconfirmed_put_count == 0,
+            });
+        }
         Ok::<_, MediaError>(report)
     }
     .await;

@@ -11,9 +11,10 @@ use std::{
 use rustok_migrations::{
     InstallationSchema,
     execution::{
-        ExecutionPhase, RestoredPhasePreview, StandardScopeCompletionReceipt,
-        StandardScopeExecutionAuthorization, StandardScopeSchemaEvidence, StepRunner,
-        observe_standard_scope_schema_reference, review_standard_scope_request,
+        ExecutionPhase, RestoredOwnerCoverageBundle, RestoredPhasePreview,
+        StandardScopeCompletionReceipt, StandardScopeExecutionAuthorization,
+        StandardScopeSchemaEvidence, StepRunner, observe_standard_scope_schema_reference,
+        review_owner_reference_coverage, review_standard_scope_request,
         verify_standard_scope_completion, verify_standard_scope_schema,
     },
     installation_inventory, pending_installation_migrations,
@@ -22,7 +23,7 @@ use rustok_migrations::{
 use sea_orm_migration::sea_orm::Database;
 
 const PHASE_LIMIT: u64 = 1024 * 1024;
-const USAGE: &str = "usage: rustok-migrate <up [--phase <json-file> | --schema iggy]|status|review-standard-scope --acknowledge <sha256> <request.json>|restore-standard-scope --isolated-target --acknowledge <sha256> --authorization <permit.json> --completion <receipt.json> <request.json>|verify-standard-scope-completion --isolated-target --acknowledge <sha256> --authorization <permit.json> --completion <receipt.json> <request.json>|observe-standard-scope-schema --writers-drained --pg-dump <pg_dump>|verify-standard-scope-schema --isolated-target --writers-drained --acknowledge <sha256> --authorization <permit.json> --completion <receipt.json> --schema-evidence <schema.json> --pg-dump <pg_dump> <request.json>|restore-phase --schema standard|iggy --isolated-target --acknowledge <sha256> <request.json>>";
+const USAGE: &str = "usage: rustok-migrate <up [--phase <json-file> | --schema iggy]|status|review-standard-scope --acknowledge <sha256> <request.json>|restore-standard-scope --isolated-target --acknowledge <sha256> --authorization <permit.json> --completion <receipt.json> <request.json>|verify-standard-scope-completion --isolated-target --acknowledge <sha256> --authorization <permit.json> --completion <receipt.json> <request.json>|observe-standard-scope-schema --writers-drained --pg-dump <pg_dump>|verify-standard-scope-schema --isolated-target --writers-drained --acknowledge <sha256> --authorization <permit.json> --completion <receipt.json> --schema-evidence <schema.json> --pg-dump <pg_dump> <request.json>|verify-standard-scope-recovery --isolated-target --writers-drained --acknowledge <sha256> --authorization <permit.json> --completion <receipt.json> --schema-evidence <schema.json> --pg-dump <pg_dump> --coverage <bundle.json> <request.json>|restore-phase --schema standard|iggy --isolated-target --acknowledge <sha256> <request.json>>";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Command {
@@ -52,6 +53,7 @@ enum Command {
         completion: PathBuf,
         evidence: PathBuf,
         pg_dump: PathBuf,
+        coverage: Option<PathBuf>,
         path: PathBuf,
     },
     ReviewStandardScope {
@@ -196,6 +198,55 @@ fn parse_command(arguments: &[String]) -> Result<Command, Box<dyn Error + Send +
                 completion: completion.into(),
                 evidence: evidence.into(),
                 pg_dump: pg_dump.into(),
+                coverage: None,
+                path: path.into(),
+            })
+        }
+        [
+            command,
+            isolated,
+            drained,
+            ack_flag,
+            acknowledgement,
+            authorization_flag,
+            authorization,
+            completion_flag,
+            completion,
+            evidence_flag,
+            evidence,
+            dump_flag,
+            pg_dump,
+            coverage_flag,
+            coverage,
+            path,
+        ] if command == "verify-standard-scope-recovery"
+            && isolated == "--isolated-target"
+            && drained == "--writers-drained"
+            && ack_flag == "--acknowledge"
+            && authorization_flag == "--authorization"
+            && completion_flag == "--completion"
+            && evidence_flag == "--schema-evidence"
+            && dump_flag == "--pg-dump"
+            && coverage_flag == "--coverage"
+            && [
+                acknowledgement,
+                authorization,
+                completion,
+                evidence,
+                pg_dump,
+                coverage,
+                path,
+            ]
+            .iter()
+            .all(|arg| !arg.trim().is_empty()) =>
+        {
+            Ok(Command::VerifyStandardScopeSchema {
+                acknowledgement: acknowledgement.clone(),
+                authorization: authorization.into(),
+                completion: completion.into(),
+                evidence: evidence.into(),
+                pg_dump: pg_dump.into(),
+                coverage: Some(coverage.into()),
                 path: path.into(),
             })
         }
@@ -213,7 +264,7 @@ fn parse_command(arguments: &[String]) -> Result<Command, Box<dyn Error + Send +
         [command] if command == "status" => Ok(Command::Status),
         [] => Err(invalid_input(format!("missing command; {USAGE}"))),
         [command] => Err(invalid_input(format!(
-            "unsupported command {command:?}; only up, status, review-standard-scope, restore-standard-scope, verify-standard-scope-completion, observe-standard-scope-schema, verify-standard-scope-schema and restore-phase are allowed",
+            "unsupported command {command:?}; only up, status, review-standard-scope, restore-standard-scope, verify-standard-scope-completion, observe-standard-scope-schema, verify-standard-scope-schema, verify-standard-scope-recovery and restore-phase are allowed",
         ))),
         _ => Err(invalid_input(format!("invalid arguments; {USAGE}"))),
     }
@@ -260,6 +311,7 @@ async fn run() -> Result<(), Box<dyn Error + Send + Sync>> {
         completion,
         evidence,
         pg_dump,
+        coverage,
         path,
     } = &command
     {
@@ -270,6 +322,12 @@ async fn run() -> Result<(), Box<dyn Error + Send + Sync>> {
         let permit = StandardScopeExecutionAuthorization::read(File::open(authorization)?)?;
         let receipt = StandardScopeCompletionReceipt::read(File::open(completion)?)?;
         let evidence = StandardScopeSchemaEvidence::read(File::open(evidence)?)?;
+        let covered = if let Some(path) = coverage {
+            let bundle = RestoredOwnerCoverageBundle::read(File::open(path)?)?;
+            Some(review_owner_reference_coverage(&receipt, &bundle)?)
+        } else {
+            None
+        };
         verify_standard_scope_schema(
             &database_url,
             InstallationSchema::Standard.inventory()?,
@@ -282,9 +340,21 @@ async fn run() -> Result<(), Box<dyn Error + Send + Sync>> {
             pg_dump,
         )
         .await?;
-        println!(
-            "isolated Standard scope terminal journal and schema definitions match signed reference; owner-data, storage and serving not authorized"
-        );
+        if let Some(covered) = covered {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "journal_and_schema_match": true,
+                    "reported_coverage": covered,
+                    "owner_observations_authenticated": false,
+                    "serving_authorized": false,
+                }))?
+            );
+        } else {
+            println!(
+                "isolated Standard scope terminal journal and schema definitions match signed reference; owner-data, storage and serving not authorized"
+            );
+        }
         return Ok(());
     }
     if let Command::VerifyStandardScopeCompletion {

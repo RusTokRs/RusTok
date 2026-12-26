@@ -196,9 +196,17 @@ and seventeen preceding archive/migration checks.
 Translation's owner-local offline reference diagnostic now checks published
 interchange documents, acknowledged fenced zero markers or legacy absence,
 and refuses unresolved lifecycle states from the actual database rows.
-Targeted evidence is pending. Reference provenance, all tenant/owner
-coverage, Modules independent protected evidence, other lifecycle and
-external effects, and serving admission remain separate.
+[Run 51999524233](https://github.com/RusTokRs/RusTok/actions/runs/51999524233) on `63b97123`
+passed the exact PostgreSQL 16 Translation owner test and real offline CLI
+including missing/corrupt published document, unresolved publication and
+missing acknowledged zero marker, plus nineteen preceding targeted tests.
+[Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51999524233/artifacts/17932541913).
+The combined `verify-standard-scope-recovery` command checks the supplied
+owner/tenant roster against exact physical target, terminal journal and
+archive/root evidence, then re-observes the live journal and signed-reference
+schema. It refuses missing/duplicate/foreign/failed reports. Targeted CI
+evidence is pending. The reports are unsigned diagnostics, not complete
+authenticated coverage, current policy or serving admission.
 
 ## Main Documents
 

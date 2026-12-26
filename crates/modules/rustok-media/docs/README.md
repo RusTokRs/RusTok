@@ -182,6 +182,13 @@ PostgreSQL 16 database owned by a non-superuser role, plus the exact CLI
 option test and previous seventeen archive/migration checks. Missing object,
 same-length corruption and invalid active link were refused without changing
 rows/bytes; the second tenant remained healthy.
+On the isolated PostgreSQL recovery path, `recovery_observation` now
+binds verified Ready/active references and absence of unresolved PUTs to the
+exact physical database, terminal migration journal digest, tenant and
+Local Storage root under the canonical transaction writer fence. SQLite
+fixtures do not emit recovery evidence. This unsigned observation must be
+joined to independently admitted recovery context; it grants no serving
+authority.
 
 ## Unconfirmed object-write recovery
 

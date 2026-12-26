@@ -1388,6 +1388,24 @@ async fn restored_interchange_references_check_published_and_cleared_bytes() {
             .await
             .unwrap();
         migrate_translation(&db).await;
+        db.execute_unprepared("CREATE TABLE public.seaql_migrations (version varchar NOT NULL PRIMARY KEY, applied_at bigint NOT NULL)").await.unwrap();
+        for name in std::iter::once(
+            sea_orm_migration::prelude::MigrationName::name(&SysEventsMigration).to_owned(),
+        )
+        .chain(
+            migrations::migrations()
+                .into_iter()
+                .map(|migration| migration.name().to_owned()),
+        ) {
+            db.execute_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "INSERT INTO public.seaql_migrations(version,applied_at) VALUES ($1,$2)",
+                [name.into(), 1_i64.into()],
+            ))
+            .await
+            .unwrap();
+        }
+
         let tenant = Uuid::new_v4();
         seed_tenant(&db, tenant).await;
         (db, tenant)
@@ -1447,6 +1465,18 @@ async fn restored_interchange_references_check_published_and_cleared_bytes() {
         .unwrap();
     assert_eq!(healthy.findings.get(&Finding::PublishedVerified), Some(&1));
     assert!(healthy.references_match && !healthy.serving_authorized);
+    if ci {
+        let evidence = healthy.recovery_observation.as_ref().unwrap();
+        assert_eq!(evidence.owner, "translation");
+        assert_eq!(evidence.tenant_id, tenant);
+        assert_eq!(
+            evidence.database.database,
+            "rustok_restore_translation_refs"
+        );
+        assert!(evidence.verified);
+        assert_eq!(Some(evidence.root_inode), healthy.root_inode);
+    }
+
     let cli = |tenant: Uuid| {
         std::process::Command::new(env!("CARGO_BIN_EXE_rustok-translation-verify-references"))
             .env("DATABASE_URL", url)

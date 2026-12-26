@@ -89,11 +89,25 @@ async fn test_runtime_on(
         .await
         .expect("Media command receipts should initialize");
     assert!(!manager.has_table("sys_events").await.unwrap());
+    let postgres = database.get_database_backend() == DbBackend::Postgres;
+    if postgres {
+        database.execute_unprepared("CREATE TABLE public.seaql_migrations (version varchar NOT NULL PRIMARY KEY, applied_at bigint NOT NULL)").await.unwrap();
+    }
     for migration in migrations::migrations() {
         migration
             .up(&manager)
             .await
-            .expect("Media migration should apply to SQLite");
+            .expect("Media fixture migration should apply");
+        if postgres {
+            database
+                .execute_raw(Statement::from_sql_and_values(
+                    DbBackend::Postgres,
+                    "INSERT INTO public.seaql_migrations(version,applied_at) VALUES ($1,$2)",
+                    [migration.name().to_owned().into(), 1_i64.into()],
+                ))
+                .await
+                .unwrap();
+        }
     }
 
     let directory = tempfile::tempdir().expect("temporary object directory should be created");
@@ -879,6 +893,14 @@ async fn restored_ready_references_detect_missing_and_corrupt_objects() {
         Some(&1)
     );
     assert!(healthy.ready_references_match && !healthy.serving_authorized);
+    if database.get_database_backend() == DbBackend::Postgres {
+        let evidence = healthy.recovery_observation.as_ref().unwrap();
+        assert_eq!(evidence.owner, "media");
+        assert_eq!(evidence.tenant_id, tenant);
+        assert_eq!(evidence.database.database, "rustok_restore_media_refs");
+        assert!(evidence.verified);
+        assert_eq!(Some(evidence.root_inode), healthy.root_inode);
+    }
 
     storage.objects.delete(&path).await.unwrap();
     let missing = service

@@ -7,7 +7,10 @@ use std::{
 use bytes::Bytes;
 use chrono::{DateTime, Duration as ChronoDuration, FixedOffset, Utc};
 use rustok_api::{Action, PortCallPolicy, PortContext, Resource, manifest_hash::hash_manifest};
-use rustok_core::{PermissionScope, SecurityContext, generate_id};
+use rustok_core::{
+    PermissionScope, SecurityContext, generate_id,
+    migrations::{RestoredOwnerReferenceObservation, observe_restored_database},
+};
 use rustok_storage::{
     ObjectKey, ObjectScope, ObjectZone, StorageRuntime,
     object_store::{self, ObjectStore, ObjectStoreExt, PutMode, path::Path},
@@ -1229,6 +1232,7 @@ pub struct TranslationInterchangeReferenceVerification {
     pub tenant_id: Uuid,
     pub root_device: Option<u64>,
     pub root_inode: Option<u64>,
+    pub recovery_observation: Option<RestoredOwnerReferenceObservation>,
     pub inspected: u64,
     pub findings: BTreeMap<InterchangeReferenceFinding, u64>,
     pub references_match: bool,
@@ -1363,10 +1367,16 @@ pub async fn verify_interchange_storage_references(
         database.begin().await?
     };
     let result: TranslationResult<TranslationInterchangeReferenceVerification> = async {
+        let observed_database = if database.get_database_backend() == DbBackend::Postgres {
+            Some(observe_restored_database(&tx).await?)
+        } else {
+            None
+        };
         let mut report = TranslationInterchangeReferenceVerification {
             tenant_id,
             root_device,
             root_inode,
+            recovery_observation: None,
             inspected: 0,
             findings: BTreeMap::new(),
             references_match: false,
@@ -1414,6 +1424,18 @@ pub async fn verify_interchange_storage_references(
                     | InterchangeReferenceFinding::ClearedVerified
             )
         });
+        if let (Some(database), Some(root_device), Some(root_inode)) =
+            (observed_database, root_device, root_inode)
+        {
+            report.recovery_observation = Some(RestoredOwnerReferenceObservation {
+                owner: "translation".to_owned(),
+                tenant_id,
+                database,
+                root_device,
+                root_inode,
+                verified: report.references_match,
+            });
+        }
         Ok(report)
     }
     .await;

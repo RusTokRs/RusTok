@@ -772,6 +772,11 @@ Modules' artifact namespaces and retained copies remain under the
 Backup must compose these independently admitted observations for all actual
 data owners, including custom owners and retained exclusions; no generic
 cross-owner SQL or inference from a module slug.
+The [combined recovery coverage verifier](../rustok-migrations/README.md#review-an-exact-restored-owner-coverage-bundle)
+compares the exact terminal DB/journal, verified archive and host-local
+Storage placement from nominated owner/tenant observations and rechecks
+the live journal and schema. It never turns unsigned diagnostic evidence
+or an operator-supplied roster into serving authority.
 
 ## Format 3
 
