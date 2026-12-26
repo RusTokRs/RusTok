@@ -37,6 +37,11 @@ operations. The server does not link the CLI runner.
 
 ### Module-level restore compatibility
 
+The ordinary full-restore rules below remain the default. The later
+[explicit partial restore ADR](./2026-12-26-explicit-partial-backup-restore.md)
+permits an operator-confirmed exception for named missing optional owners,
+without relaxing serving or data integrity gates.
+
 A data recovery point is portable across independently composed builds.
 The compatibility unit is the stable module/data-owner identity and applied
 data/migration contract, not a preset, binary, release-bundle digest or build

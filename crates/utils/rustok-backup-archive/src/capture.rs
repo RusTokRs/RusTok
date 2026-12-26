@@ -48,6 +48,7 @@ pub fn capture_quiesced(storage_staging: &Path, destination: &Path) -> Result<Ma
         capture.postgres_major
     );
 
+    let migration_journal = crate::observe_source_journal()?;
     let dump = temp.path().join("postgres.dump");
     let status = Command::new("pg_dump")
         .args([
@@ -61,5 +62,15 @@ pub fn capture_quiesced(storage_staging: &Path, destination: &Path) -> Result<Ma
         .status()
         .context("run pg_dump")?;
     ensure!(status.success(), "pg_dump failed: {status}");
-    pack_from_dump(storage_staging, &dump, destination, capture)
+    ensure!(
+        crate::observe_source_journal()? == migration_journal,
+        "migration journal changed during drained capture"
+    );
+    pack_from_dump(
+        storage_staging,
+        &dump,
+        destination,
+        capture,
+        migration_journal,
+    )
 }

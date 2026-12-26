@@ -1,6 +1,6 @@
 use super::{
-    CompositionPassport, MAX_MANIFEST_BYTES, MAX_OBJECTS, Manifest, Payload, StorageObject,
-    valid_label, verify,
+    CompositionPassport, MAX_MANIFEST_BYTES, MAX_OBJECTS, Manifest, MigrationJournal, Payload,
+    StorageObject, valid_label, verify,
 };
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
@@ -15,13 +15,13 @@ use std::{
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CaptureInventory {
-    source_release: String,
+    source_release: Option<String>,
     postgres_major: u16,
     objects: Vec<Object>,
 }
 
 pub(crate) struct Capture {
-    source_release: String,
+    source_release: Option<String>,
     pub(crate) postgres_major: u16,
     objects: Vec<Object>,
     composition: CompositionPassport,
@@ -43,6 +43,7 @@ pub fn pack(staging: &Path, destination: &Path) -> Result<Manifest> {
         &staging.join("postgres.dump"),
         destination,
         read_capture(staging)?,
+        MigrationJournal::read(&staging.join("migration-journal.json"))?,
     )
 }
 
@@ -65,7 +66,11 @@ pub(crate) fn read_capture(staging: &Path) -> Result<Capture> {
             .context("read declared source composition")?,
     };
     ensure!(
-        valid_label(&capture.source_release, 128) && capture.postgres_major > 0,
+        capture
+            .source_release
+            .as_deref()
+            .is_none_or(|label| valid_label(label, 128))
+            && capture.postgres_major > 0,
         "invalid source release or PostgreSQL major"
     );
     ensure!(
@@ -101,7 +106,9 @@ pub(crate) fn pack_from_dump(
     dump: &Path,
     destination: &Path,
     capture: Capture,
+    migration_journal: MigrationJournal,
 ) -> Result<Manifest> {
+    let identity_evidence = crate::IdentityEvidence::read(staging, None, &migration_journal)?;
     let parent = destination_parent(destination);
     let mut temp = tempfile::Builder::new()
         .prefix(".rustok-backup-")
@@ -127,6 +134,8 @@ pub(crate) fn pack_from_dump(
             source_release: capture.source_release,
             postgres_major: capture.postgres_major,
             composition: capture.composition,
+            migration_journal,
+            identity_evidence,
             database,
             objects,
         };
@@ -260,7 +269,20 @@ mod tests {
             b"schema=2\n[modules]\nmedia={crate='rustok-media'}",
         )
         .unwrap();
+        assert!(pack(&staging, &destination).is_err());
+        assert!(!destination.exists());
+        let journal = MigrationJournal::new(vec![crate::AppliedMigration {
+            version: "m_fixture".into(),
+            applied_at: 1,
+        }])
+        .unwrap();
+        fs::write(
+            staging.join("migration-journal.json"),
+            serde_json::to_vec(&journal).unwrap(),
+        )
+        .unwrap();
         let result = pack(&staging, &destination).unwrap();
+        assert_eq!(result.migration_journal, journal);
         assert_eq!(result.objects[0].key, "photo.jpg");
         let bytes = fs::read(&destination).unwrap();
         assert!(pack(&staging, &destination).is_err());

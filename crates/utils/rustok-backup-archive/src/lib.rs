@@ -2,6 +2,8 @@
 
 mod capture;
 mod composition;
+mod identity;
+mod journal;
 mod pack;
 mod restore_db;
 mod restore_storage;
@@ -9,6 +11,15 @@ mod restore_storage;
 pub use capture::capture_quiesced;
 pub use composition::{
     CompositionPassport, DeclaredModule, RestoreCompositionPreview, preview as preview_composition,
+};
+pub use identity::{
+    ForwardBlocker, ForwardReview, IdentityEvidence, IdentityPreview, MigrationIdentity,
+    MigrationOwner, MigrationSourceEvidence, ModuleVersionChange, RegistryEvidence, RegistryModule,
+    preview_identity, review_forward,
+};
+pub use journal::{
+    AppliedMigration, MigrationJournal, MigrationNamePreview, observe_source_journal,
+    preview_migration_names,
 };
 pub use pack::pack;
 pub use restore_db::{DatabaseRestore, restore_database};
@@ -24,7 +35,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const FORMAT_VERSION: u32 = 2;
+const FORMAT_VERSION: u32 = 3;
 const MAX_MANIFEST_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_OBJECTS: usize = 100_000;
 const MAX_TRAILER_BYTES: u64 = 64 * 1024;
@@ -34,9 +45,12 @@ const DUMP_MAGIC: &[u8] = b"PGDMP";
 #[serde(deny_unknown_fields)]
 pub struct Manifest {
     pub format_version: u32,
-    pub source_release: String,
+    pub source_release: Option<String>,
     pub postgres_major: u16,
     pub composition: CompositionPassport,
+    pub migration_journal: MigrationJournal,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub identity_evidence: Option<IdentityEvidence>,
     pub database: Payload,
     pub objects: Vec<StorageObject>,
 }
@@ -125,13 +139,26 @@ fn inspect(reader: impl Read, staging: Option<&Path>) -> Result<Manifest> {
             "unsupported backup format"
         );
         ensure!(
-            valid_label(&manifest.source_release, 128) && manifest.postgres_major > 0,
+            manifest
+                .source_release
+                .as_deref()
+                .is_none_or(|label| valid_label(label, 128))
+                && manifest.postgres_major > 0,
             "invalid source release or PostgreSQL major"
         );
         manifest
             .composition
             .validate()
             .context("invalid archived composition")?;
+        manifest
+            .migration_journal
+            .validate()
+            .context("invalid archived migration journal")?;
+        if let Some(evidence) = &manifest.identity_evidence {
+            evidence
+                .validate(&manifest.migration_journal)
+                .context("invalid archived identity evidence")?;
+        }
         ensure!(
             manifest.database == database,
             "PostgreSQL payload digest or size mismatch"
@@ -301,12 +328,18 @@ mod tests {
         }
         let manifest = Manifest {
             format_version: FORMAT_VERSION,
-            source_release: "example".into(),
+            source_release: None,
             postgres_major: 16,
             composition: CompositionPassport::parse(
                 b"schema=2\n[modules]\nmedia={crate='rustok-media'}",
             )
             .unwrap(),
+            migration_journal: MigrationJournal::new(vec![AppliedMigration {
+                version: "m_fixture".into(),
+                applied_at: 1,
+            }])
+            .unwrap(),
+            identity_evidence: None,
             database: hash(&database[..], b"", io::sink()).unwrap(),
             objects: (0..if duplicate { 2 } else { 1 })
                 .map(|_| StorageObject {
