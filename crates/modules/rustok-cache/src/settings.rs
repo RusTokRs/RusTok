@@ -149,10 +149,10 @@ impl CacheDeploymentMode {
         explicit_url: Option<&str>,
         lookup: impl Fn(&str) -> Option<String>,
     ) -> (Option<String>, CacheDeploymentSource) {
-        if self != Self::Memory {
-            if let Some((url, source)) = resolve_redis_target_from(explicit_url, lookup) {
-                return (Some(url), source);
-            }
+        if self != Self::Memory
+            && let Some((url, source)) = resolve_redis_target_from(explicit_url, lookup)
+        {
+            return (Some(url), source);
         }
         let source = match self {
             Self::Auto => CacheDeploymentSource::Default,
