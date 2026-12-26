@@ -390,6 +390,12 @@ matching BFFs and revoke pre-cutover sessions; bare cookies are rejected.
 
 ## Known Limitations / Pending Implementation
 
+- Initial marketplace admission is available to direct tenant operators and
+  separately to authenticated host-manage operators for explicitly approved
+  platform releases. It is inactive admission only. Platform activation,
+  private registry credentials and fleet-mounted verification remain pending;
+  see [initial artifact admission](docs/README.md#tenant-initial-artifact-admission-2026-12-25).
+
 - The built-in catalog lists Digital Keys. Stock excludes it and Digital
   Case selects it. The catalog also adds Customer as a mandatory Commerce
   dependency despite guest checkout support. See [catalog reconciliation](docs/implementation-plan.md#catalog-and-composition).

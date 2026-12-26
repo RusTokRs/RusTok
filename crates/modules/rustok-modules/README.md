@@ -243,9 +243,12 @@ digests and cannot change the active composition or an existing intake record.
   Exact scoped receipt recovery does not require current registry/verifier
   availability. Both host Admin Marketplace tabs now expose this tenant-only
   operator review, with exact confirmation and same-scope retry receipts;
-  neither infers activation from admission. Platform-wide initial admission,
-  private registry access, live authenticated mounted verification, PostgreSQL
-  concurrency proof and observed activation remain open (see consolidation plan §3.2).
+  neither infers activation from admission. The separate host manage REST
+  entry explicitly approves platform-scope releases through the same owner
+  review and transaction-bound scope/actor authorization, never tenant RBAC
+  or a browser-supplied scope. Platform lifecycle activation, private registry
+  access and mounted platform-specific verification remain open (see
+  consolidation plan §3.2).
 - Activation (including governed activation) and both rollback entrypoints
   now revalidate the exact frozen transitive lock under composition and sorted
   slug fences, using recorded owner verification evidence and current

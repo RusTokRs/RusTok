@@ -3037,9 +3037,14 @@ were intentionally not run.
   before composition/slug, role/policy afterward, deadline before commit.
   Exact scoped receipt lookup and permission repair can proceed without a
   live catalog, storage or verifier; no fresh admission can use receipt
-  recovery to bypass review. Platform-wide and private registry credential
-  admission, PostgreSQL lock/race and physically observed activation remain
-  separate production milestones. See the
+  recovery to bypass review. Host-only platform preview/confirm now derives
+  a platform command from deployment-owned host-manage authority, requires
+  explicit platform release approval, and checks exact actor, scope and
+  request authority at each owner transaction boundary. It shares the
+  tenant pipeline, CAS, verifier, registrar and I/O limit; no browser receives
+  a host credential and no activation follows admission. Platform lifecycle,
+  private credential access and mounted platform-specific verification
+  remain separate production milestones. See the
   [server README](../../../../apps/server/docs/README.md#tenant-initial-artifact-admission-2026-12-25)
   and [consolidation plan §3.2](../../../../docs/modules/module-control-plane-consolidation-plan.md#32-dependency-resolution-and-lock-graph).
   Tenant admission follow-up (2026-12-25, owner base `18cf560b`):

@@ -1725,8 +1725,24 @@ rollback without relying on workspace source composition.
 - [x] Remove unguarded Leptos native rollback/finalize entry points and bind
   both Admins to the same authenticated owner transport. Finalization locks
   operator authority and checks the deadline before hold release commits.
-- [ ] Deliver platform-wide and private authenticated registry initial
-  admission. The 2026-12-25 expanded verification on `ccb5204c17` exercised
+- [x] Wire platform-scope initial admission through separate host-only REST
+  preview/confirm using the existing authenticated Host Manage contract, never
+  a tenant role or browser-supplied scope. Require explicit platform-only
+  deployment release approval, recheck the exact request actor/scope at the
+  owner boundary, share tenant-path verification and CAS, and preserve
+  inactive admission and scope-bound replay. Neither Admin gains a host token.
+  Platform serving selection remains a separate governed boundary. Scoped
+  verification: 13 initial-admission server tests, seven artifact-security
+  and fourteen host-authority tests (one overlapping test), all 53 ordinary
+  installation-owner cases and both ignored PostgreSQL installation scenarios
+  on disposable 17.12 passed. The two independent pools raced platform
+  admission, produced one platform receipt and event with no tenant, and
+  verified scoped replay, current-operator denial and inactive admission.
+  The owner published-release test also replays after yank without external
+  I/O. These tests use explicit registry/verifier fixtures and do not establish
+  mounted production verifier or fleet behavior.
+- [ ] Deliver private authenticated registry initial admission and mounted
+  platform-specific verification. The 2026-12-25 expanded verification on `ccb5204c17` exercised
   71 PostgreSQL owner/integration cases (including real migration and lock
   races) and a real disposable HTTPS OCI registry publication/digest-readback
   round-trip with strict certificate verification. These are meaningful

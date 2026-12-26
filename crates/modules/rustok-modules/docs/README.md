@@ -1105,8 +1105,13 @@ and binds current direct-session/RBAC authority into the owner transaction
 and receipt recovery. Both host Admin Marketplace tabs consume the shared
 browser-safe REST contract, freeze the exact reviewed confirmation and retry
 the same UUID for uncertain outcomes or pending permission registration.
-Platform-wide initial admission, private registry credential-broker
-composition, real authenticated mounted OCI/PG/rollout proof remain pending.
+A separate tenant-independent REST preview/confirm is mounted on application
+hosts for authenticated host-manage operators, with explicit platform-only
+deployment release approval and exact actor/scope authorization through the
+owner transaction and receipt recovery. It cannot activate the provider;
+tenant-only Admins do not acquire host credentials. Platform activation,
+private registry credential-broker composition, and mounted platform-specific
+OCI/PG/rollout proof remain pending.
 Every required artifact must match the policy's installation/graph/capability
 facts and active observed assignment on the same node and reconciliation
 revision. The owner checks the observed-head revision before and after the

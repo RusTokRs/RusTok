@@ -24,7 +24,7 @@ This directory contains canonical operational specifications, runbooks, and runt
 
 ## Operational Runbooks & Deployment Guides
 
-- [Platform Backup Archive and Isolated Restore](../../crates/utils/rustok-backup-archive/README.md) — Offline PostgreSQL and Local Storage backup primitives, integrity verification and isolated restore; the [backup and recovery work plan](../verification/PLATFORM_HARDENING_IMPLEMENTATION_PLAN.md#phase-3--production-readiness-and-enterprise-operations) tracks the remaining coordinated capture and platform recovery evidence.
+- [Platform Backup Archive and Isolated Restore](../../crates/utils/rustok-backup-archive/README.md) — Offline PostgreSQL and Local Storage backup primitives, integrity verification and isolated restore; the [backup and recovery work plan (HARD-304)](../verification/PLATFORM_HARDENING_IMPLEMENTATION_PLAN.md) tracks the remaining coordinated capture and platform recovery evidence.
 - [Database Migrations & Safe Squashing Guide](../guides/safe-database-migrations-and-squashing.md) — Stepwise migration execution, transactional rollback, zero-downtime cutover, and schema parity verification.
 - [Security Audit & Ingress Protection Guide](../guides/security-audit.md) — Verification runbook for SSRF/XSS sanitization, rate limiting, and RBAC security boundaries.
 - [Architecture & Platform Overview](../architecture/overview.md) — Production topology, modular architecture, and distribution profiles.
