@@ -5447,8 +5447,8 @@ async fn measure_named_search_load(
     let extended = fixture == SearchCatalogFixture::ExtendedDenseLoad;
     let fillers = fixture.filler_count();
     let candidates = 19 + fillers;
-    let owner_batches = (candidates as usize)
-        .div_ceil(rustok_search_embedded::MAX_PRODUCT_AXIS_READ_PRODUCTS);
+    let owner_batches =
+        (candidates as usize).div_ceil(rustok_search_embedded::MAX_PRODUCT_AXIS_READ_PRODUCTS);
     let expected_total = if dense {
         u64::from(fillers.div_ceil(2) + 1)
     } else {

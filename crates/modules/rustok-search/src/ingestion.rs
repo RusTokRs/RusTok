@@ -863,8 +863,7 @@ mod tests {
             _tenant_id: Uuid,
             _entity_type: &str,
             _entity_id: Uuid,
-        ) -> rustok_core::Result<Vec<rustok_search_embedded::SearchProjectionDocument>>
-        {
+        ) -> rustok_core::Result<Vec<rustok_search_embedded::SearchProjectionDocument>> {
             Ok(Vec::new())
         }
     }

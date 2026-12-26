@@ -1236,8 +1236,7 @@ mod tests {
             _tenant: uuid::Uuid,
             _after: Option<&rustok_search_embedded::SearchConsistencyKey>,
             _limit: usize,
-        ) -> rustok_core::Result<Vec<rustok_search_embedded::SearchConsistencyEntry>>
-        {
+        ) -> rustok_core::Result<Vec<rustok_search_embedded::SearchConsistencyEntry>> {
             unreachable!("bootstrap metrics must not scan individual documents")
         }
 
@@ -1262,9 +1261,7 @@ mod tests {
         content: Option<Vec<uuid::Uuid>>,
         product: Option<Vec<uuid::Uuid>>,
     ) {
-        use rustok_search_embedded::{
-            ContentSearchConsistencyPort, ProductSearchConsistencyPort,
-        };
+        use rustok_search_embedded::{ContentSearchConsistencyPort, ProductSearchConsistencyPort};
         let mut extensions = rustok_core::ModuleRuntimeExtensions::default();
         extensions.insert(rustok_search::SearchNativeProjectionScopes {
             content: content.is_some(),
