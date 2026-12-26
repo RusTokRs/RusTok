@@ -199,6 +199,44 @@ pub(super) async fn run_fixed_cargo(
     execution_dir: &Path,
     native_manifest: Option<&Path>,
 ) -> Result<FixedCommandOutcome, StaticDistributionJobError> {
+    let mut command =
+        fixed_cargo_command(arguments, workspace, config, execution_dir, native_manifest)?;
+    run_fixed_command(&mut command, config.command_timeout())
+        .await
+        .map_err(StaticDistributionJobError::Command)
+}
+
+pub(super) async fn run_fixed_cargo_with_stdout(
+    arguments: &[String],
+    workspace: &Path,
+    config: &StaticDistributionJobConfig,
+    execution_dir: &Path,
+    native_manifest: &Path,
+    max_stdout: u64,
+) -> Result<(FixedCommandOutcome, Vec<u8>), StaticDistributionJobError> {
+    let mut command = fixed_cargo_command(
+        arguments,
+        workspace,
+        config,
+        execution_dir,
+        Some(native_manifest),
+    )?;
+    crate::fixed_process::run_fixed_command_with_stdout(
+        &mut command,
+        config.command_timeout(),
+        max_stdout,
+    )
+    .await
+    .map_err(StaticDistributionJobError::Command)
+}
+
+fn fixed_cargo_command(
+    arguments: &[String],
+    workspace: &Path,
+    config: &StaticDistributionJobConfig,
+    execution_dir: &Path,
+    native_manifest: Option<&Path>,
+) -> Result<Command, StaticDistributionJobError> {
     config.validate_runtime()?;
     validate_cargo_home(&config.cargo_home)?;
     let target_dir = execution_dir.join("target");
@@ -224,11 +262,11 @@ pub(super) async fn run_fixed_cargo(
     #[cfg(unix)]
     command.env("PATH", "/usr/bin:/bin");
     if let Some(path) = native_manifest {
-        command.env("RUSTOK_MODULES_MANIFEST", path);
+        command
+            .env("RUSTOK_MODULES_MANIFEST", path)
+            .env("SQLX_OFFLINE", "true");
     }
-    run_fixed_command(&mut command, config.command_timeout())
-        .await
-        .map_err(StaticDistributionJobError::Command)
+    Ok(command)
 }
 
 pub(super) fn validate_cargo_home(path: &Path) -> Result<(), StaticDistributionJobError> {

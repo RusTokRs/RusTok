@@ -181,6 +181,7 @@ pub(crate) mod m20261224_000352_module_build_execution_fence;
 pub(crate) mod m20261225_000353_module_build_settlement;
 mod m20261225_000354_native_module_grants;
 mod m20261226_000355_registry_request_id_width;
+mod m20261226_000356_native_server_publications;
 
 use sea_orm_migration::prelude::MigrationTrait;
 
@@ -369,6 +370,7 @@ pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         Box::new(m20261225_000353_module_build_settlement::Migration),
         Box::new(m20261225_000354_native_module_grants::Migration),
         Box::new(m20261226_000355_registry_request_id_width::Migration),
+        Box::new(m20261226_000356_native_server_publications::Migration),
     ]
 }
 

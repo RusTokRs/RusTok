@@ -225,23 +225,109 @@ target, writes it alongside this attempt's server output without replacing
 any file, and reports its path and digest as a companion asset. Without this explicit input, a candidate does not emit a broker. No delivery-profile
 setting, broker data directory, or worker startup is changed.
 
-The native publication boundary now puts the server and optional broker in
-ordered OCI layers under one signed digest. Its config binds the reviewed
-candidate manifest, Linux target, fixed executable names, modes, lengths and
-digests. Publication rechecks each output's bytes and uses the publisher
+The native publication boundary puts the server and optional broker in
+ordered OCI layers under one signed digest. Its canonical config binds the exact
+candidate (build, serving base and target manifest hashes, request hash,
+platform source and overlay digests), native worker and lease, reviewed Cargo
+lock, toolchain and publisher policy digests, Linux target, optional embedded
+Admin asset digest, fixed executable names, modes, lengths and digests.
+The verified publication ledger accepts only this canonical contract. Publication rechecks each output's bytes and uses the publisher
 config digest already pinned to the build. Outbox-only publication has no
-broker layer. The native signer returns artifact and signature references,
-not release admission evidence or an installation receipt.
+broker layer. The native signer uses KMS-backed Cosign blob signing over the
+canonical, domain-separated OCI reference (registry, repository and digest).
+It publishes the resulting Sigstore bundle as a single digest-pinned OCI
+referrer of that artifact, not a signature discovered through a mutable tag.
+The native signer returns artifact, exact signature referrer and separately signed build-evidence references,
+not a complete release admission or installation receipt. The Modules owner
+now has a separate verified native-server publication receipt boundary.
+It requires a separately authorized worker, independent signature verifier
+and exact policy, rechecks the current candidate and lease at commit, and
+requires the independently transferred and hashed exact ordered executable
+layers (including the explicitly selected Iggy broker), and retains the
+verified signed inventory immutably. The strict registry adapter streams each
+layer under the signed size bound, rejecting short, missing or altered bytes.
+The server publication receipt does not acknowledge release-test evidence or serving activation. The separate build-evidence verifier below checks signed SBOM/provenance identity without admitting a release.
 
 The rollout controller must still verify this inventory and materialize the
 companion at the configured executable path. A successful native build or
 signature alone does not prove installation or readiness.
 
 
-The promotion launcher does not call this native stage. Orchestration still
-needs to make and renew the lease, produce any required Storefront output,
-run release tests, publish the complete signed role bundle and hand it to
-Modules for admission. Installer rollout needs a separate supported controller.
+The promotion launcher does not call this native stage. In-process host
+composition can now run `NativeServerHandoff` with the actual Modules
+native lease and publication services, a separately configured independent
+verifier, pinned worker config and a dedicated mode-0700 attempt directory.
+The handoff claims the exact native candidate, renews before expensive work
+and signing and every 60 seconds during long stages, and bounds a renewal
+to 30 seconds. Renewal refusal stops progression; a lease renewal cannot
+pause an owner settlement holding the very fence it needs. The worker saves
+the original publication UUID, immutable artifact/signature references and both build-evidence and release-test-evidence coordinate pairs to
+a create-new, fsynced journal before submitting them to the owner. Retry the
+same request in the same directory under the same live lease: it re-verifies
+with the owner without rebuilding, republishing or resigning. A torn or
+unsettled attempt before the signed record is durable must be reconciled,
+not silently replaced. This is **server publication only**. The external
+native worker transport/launcher, any required Storefront output, Core
+dependency-policy qualification, authorized complete role bundle, release admission
+and installer rollout remain separate tasks.
+
+## Native selected build evidence
+
+The actual fixed offline server Cargo invocation emits bounded JSON compiler
+messages. The worker captures them through the owned process group under the
+same deadline, rejects overflow or incomplete/failed completion, and retains
+the private transcript by create-new, fsynced write. The observed executable
+must match the selected output and the requested features must be present
+without default features. Every observed package must resolve to the reviewed
+lock identity (registry checksums required; unsupported git source identities
+fail closed). Uncompiled workspace lock entries are not reported as built.
+The CycloneDX document is a build-input SBOM, including actual build/proc-macro
+inputs; it is not an assertion of exact runtime dynamic linkage. The SLSA
+in-toto document binds the server OCI reference and executable digest, review
+source/overlay/lock, toolchain, worker lease, exact fixed Cargo invocation and
+private transcript digest.
+
+The publisher attaches both documents in one unversioned build-evidence OCI
+referrer of the exact server and signs that distinct manifest with the
+deployment-owned native KMS key. The same exact immutable OCI signature
+protocol is used for both subjects; signatures cannot be transferred between
+server and evidence references. The handoff journals both evidence references
+with the server command and returns the owner-verified server receipt plus
+publisher evidence coordinates, never a release receipt. Replaying a journal
+does not sign new evidence. The Modules adapter checks the precise evidence
+signature, full referrer bytes, subject, reviewed server identity and approved
+Cargo plan against a caller-supplied current policy and owner-read receipt.
+This is build evidence integrity/binding; independent dependency policy,
+complete required role-set admission and
+deployment remain separate and must not be inferred from compilation.
+
+## Native scoped release checks
+
+The worker must run the compiled executable's existing offline
+native-startup-probe with an exact non-nil challenge and no inherited
+credentials, plus the fixed selected Core/UI libtest cases before signing the
+candidate. The reviewed target, release profile, feature roots and Cargo.lock
+are preserved; tests execute with unique exact filters and no workspace-wide
+suite. The host must support executing the selected Linux target; neither
+cross execution nor missing test artifacts receives a pass. Actual library
+test output is bounded and must enumerate every expected passed case and one
+exact successful summary. No zero-case, ignored, extra or duplicate results.
+The actual executable, lock, manifest and embedded Admin assets are rechecked
+around qualification. The evidence distinguishes tested code-contract role
+coverage from authorized deployment topology and process-only startup from
+serving readiness.
+
+The publisher attaches a third native signed referrer with the selected
+cases, command, successful bounded transcript/digest, the challenge response
+and exact role digest set, bound to the published inventory and signed build
+evidence. The worker journals the release-test referrer and its signature
+with the other coordinates; a torn/no-evidence journal cannot silently
+resign. The independent Modules adapter checks both evidence subjects,
+signatures, current authority and exact plan/receipt. The checked evidence derives exact file digests only for an ordered, distinct, independently policy-selected subset of covered roles. Missing roles fail closed. The role bundle is not
+admitted or deployed merely because these code-level checks pass; a separate
+release owner, dependency policy and installer/runtime readiness remain
+mandatory. Embedded UI tests cover exact router boundaries, not all UI
+behavior or browser deployment.
 
 ## Verification
 

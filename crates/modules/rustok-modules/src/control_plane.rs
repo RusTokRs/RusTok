@@ -245,6 +245,26 @@ impl ModuleControlPlane {
         crate::NativeCandidateLeaseService::new(self.db.clone(), authorizer, source_cas)
     }
 
+    /// Records one independently verified native server publication against an
+    /// exact still-live candidate lease; never changes serving composition.
+    pub fn native_server_publication<A, V>(
+        &self,
+        authorizer: A,
+        verifier: V,
+        source_cas: rustok_build_source::CasArchiveStore,
+    ) -> crate::NativeServerPublicationService<A, V>
+    where
+        A: crate::NativeServerPublicationAuthorizer,
+        V: crate::NativeServerPublicationVerifier,
+    {
+        crate::NativeServerPublicationService::new(
+            self.db.clone(),
+            authorizer,
+            verifier,
+            source_cas,
+        )
+    }
+
     /// Returns the separately authorized worker boundary for claiming,
     /// heartbeating, and completing immutable static distribution build intents.
     pub fn static_distribution_worker<A>(

@@ -258,7 +258,7 @@ async fn database_time_ms(
 
 // Both first issuance and observational replays must still be live after
 // any storage work, while the per-build intake and serving fences are held.
-async fn ensure_lease_live(
+pub(crate) async fn ensure_lease_live(
     transaction: &DatabaseTransaction,
     backend: SupportedBackend,
     lease: &NativeCandidateLease,
@@ -348,7 +348,7 @@ async fn issue_lease(
     Ok(lease)
 }
 
-async fn current_lease(
+pub(crate) async fn current_lease(
     transaction: &DatabaseTransaction,
     backend: SupportedBackend,
     build_id: Uuid,

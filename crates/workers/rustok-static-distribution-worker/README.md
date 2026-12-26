@@ -69,7 +69,7 @@ records the same native executable for its declared roles and does not provide
 separately built Leptos browser assets. A separate native stage can build
 embedded Admin and compile the claimed server plan with an asset digest
 without publishing, but the promotion launcher does not
-run that stage. Trusted native lease orchestration, required Storefront output and complete signed role-bundle publication remain open. The existing signed
+run that stage. In-process native lease orchestration journals server and signed build-evidence coordinates. External launcher transport, required Storefront output, actual release tests and complete signed role-bundle admission remain open. The existing signed
 promotion evidence is not proof of Blog installation or removal.
 
 ## Interactions and entry points

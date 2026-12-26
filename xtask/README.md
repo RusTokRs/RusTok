@@ -579,6 +579,16 @@ and prove the serving snapshot has not changed. This is the native candidate
 boundary, not dynamic module installation, a signed native release, or
 production deployment. No full server compilation or general suite is needed.
 
+Use `cargo xtask module verify-scaffold --generated-native-server-publication-tests-only --postgres`
+for the next isolated native publication boundary. It creates a real generated
+source/candidate and lease, constructs the signed OCI inventory from an
+actual local fixture executable, verifies the manifest digest and a local
+Ed25519 signature, and settles/reverifies the real owner receipt against
+disposable PostgreSQL. Wrong code, lease, toolchain, signer, layer, revoked
+authority, receipt conflicts and immutable-row mutations fail closed. This
+does not compile production Core, contact a registry, use KMS/Cosign, authorize
+installation, or change serving state.
+
 Use `cargo xtask module verify-scaffold --generated-selected-fba-public-projection-api-tests-only --postgres`
 for the actual selected **remote FBA** public projection composition. A
 supervised generated service on loopback owns one PostgreSQL database and

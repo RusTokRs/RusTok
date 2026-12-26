@@ -3,6 +3,8 @@
 mod candidate;
 #[path = "support/governance.rs"]
 mod governance;
+#[path = "support/publication.rs"]
+mod publication;
 
 use rustok_modules::{ModuleCommandContext, ModuleControlPlane};
 use rustok_test_utils::{
@@ -95,8 +97,60 @@ async fn postgres_generated_native_control_plane_candidate_contract() {
         rustok_migrations::Migrator::up(&db, None).await.unwrap();
         let plane = ModuleControlPlane::new(db.clone());
         let scratch = tempfile::tempdir().unwrap();
-        candidate::check(&db, &plane, &source, &base, scratch.path(), Uuid::new_v4()).await;
+        candidate::check(
+            &db,
+            &plane,
+            &source,
+            &base,
+            scratch.path(),
+            Uuid::new_v4(),
+            false,
+        )
+        .await;
         assert_eq!(count(&db, "registry_module_releases").await, 0);
+        Ok::<_, sea_orm::DbErr>(())
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires explicitly disposable PostgreSQL; local cryptographic fixture key only"]
+async fn postgres_generated_native_server_publication_contract() {
+    let url =
+        std::env::var("RUSTOK_SCAFFOLD_TEST_POSTGRES_URL").expect("disposable PostgreSQL URL");
+    let source = PathBuf::from(std::env::var_os("RUSTOK_SCAFFOLD_NATIVE_SOURCE").unwrap());
+    let base = PathBuf::from(std::env::var_os("RUSTOK_SCAFFOLD_NATIVE_BASE_MANIFEST").unwrap());
+    let name = unique_postgres_database_name("scaffold_native_publication");
+    with_postgres_database(&url, &name, |fixture| async move {
+        let db = fixture.connection();
+        rustok_migrations::Migrator::up(&db, None).await.unwrap();
+        let widening = rustok_modules::migrations::migrations()
+            .into_iter()
+            .find(|m| m.name() == "m20261226_000356_native_server_publications")
+            .unwrap();
+        let tx = db.begin().await.unwrap();
+        widening.down(&SchemaManager::new(&tx)).await.unwrap();
+        widening.up(&SchemaManager::new(&tx)).await.unwrap();
+        tx.commit().await.unwrap();
+        let plane = ModuleControlPlane::new(db.clone());
+        let scratch = tempfile::tempdir().unwrap();
+        candidate::check(
+            &db,
+            &plane,
+            &source,
+            &base,
+            scratch.path(),
+            Uuid::new_v4(),
+            true,
+        )
+        .await;
+        assert_eq!(count(&db, "module_native_server_publications").await, 1);
+        assert_eq!(count(&db, "registry_module_releases").await, 0);
+        let tx = db.begin().await.unwrap();
+        assert!(widening.down(&SchemaManager::new(&tx)).await.is_err());
+        tx.rollback().await.unwrap();
+        assert_eq!(count(&db, "module_native_server_publications").await, 1);
         Ok::<_, sea_orm::DbErr>(())
     })
     .await

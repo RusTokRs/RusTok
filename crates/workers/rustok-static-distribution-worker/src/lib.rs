@@ -13,12 +13,14 @@ pub use executor::{
 };
 pub use job::{
     NativeAdminToolchain, NativeCandidateServerArtifact, NativeIggyBrokerArtifact,
-    NativeIggyBrokerInput, PreparedNativeCandidateWorkspace, PreparedStaticDistributionWorkspace,
+    NativeIggyBrokerInput, NativeReleaseTestObservation, NativeServerHandoff,
+    NativeServerHandoffError, NativeServerHandoffReceipt, NativeServerHandoffRequest,
+    PreparedNativeCandidateWorkspace, PreparedStaticDistributionWorkspace,
     StaticDistributionJobConfig, StaticDistributionJobError, StaticDistributionJobPaths,
     StaticDistributionPublicationReceipt, StaticDistributionPublisherRequest,
     StaticDistributionTestEvidence, compile_native_candidate_server,
     materialize_native_candidate_workspace, materialize_static_distribution_workspace,
-    run_static_distribution_job,
+    qualify_native_release_tests, run_static_distribution_job,
 };
 pub use publisher::{
     SignedNativeServerArtifact, StaticDistributionPublisherConfig,

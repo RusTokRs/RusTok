@@ -35,7 +35,7 @@ const MAX_SIGNATURE_OUTPUT_BYTES: usize = 1024 * 1024;
 const MAX_ATTESTATION_OUTPUT_BYTES: usize = 16 * 1024 * 1024;
 
 #[derive(Debug, Error)]
-enum VerificationAttemptError {
+pub(crate) enum VerificationAttemptError {
     #[error("configured Cosign candidate did not verify the evidence: {0}")]
     Rejected(String),
     #[error("{0}")]
@@ -46,13 +46,16 @@ enum VerificationAttemptError {
 /// exclusive expiry. A wall-clock rollback cannot extend its sampled
 /// monotonic deadline.
 #[derive(Clone, Copy)]
-struct VerificationWindow {
+pub(crate) struct VerificationWindow {
     deadline: Instant,
     retire_after: Option<u64>,
 }
 
 impl VerificationWindow {
-    fn new(deadline: Instant, retire_after: Option<u64>) -> Result<Self, VerificationAttemptError> {
+    pub(crate) fn new(
+        deadline: Instant,
+        retire_after: Option<u64>,
+    ) -> Result<Self, VerificationAttemptError> {
         let deadline = match retire_after {
             Some(expiry) => {
                 let observed = Instant::now();
@@ -76,7 +79,7 @@ impl VerificationWindow {
         Ok(window)
     }
 
-    fn ensure_live(self) -> Result<(), VerificationAttemptError> {
+    pub(crate) fn ensure_live(self) -> Result<(), VerificationAttemptError> {
         if Instant::now() >= self.deadline {
             return Err(VerificationAttemptError::Unavailable(
                 "cosign verification deadline elapsed".into(),
@@ -414,7 +417,7 @@ impl CosignTrustVerifier {
     }
 }
 
-fn new_trust_home() -> Result<tempfile::TempDir, String> {
+pub(crate) fn new_trust_home() -> Result<tempfile::TempDir, String> {
     // Do not consume ambient TMPDIR or rely on mkdir's default mode.
     // Set the mode on creation, not after exposing a directory to peers.
     let mut builder = tempfile::Builder::new();
@@ -448,7 +451,7 @@ fn trust_home_is_usable(path: &std::path::Path) -> bool {
     }
 }
 
-fn validate_program(program: &std::path::Path, digest: &str) -> Result<(), String> {
+pub(crate) fn validate_program(program: &std::path::Path, digest: &str) -> Result<(), String> {
     rustok_runtime::verify_native_artifact_digest(program, digest)
         .map_err(|error| format!("Cosign deployment identity is invalid: {error}"))?;
     #[cfg(unix)]
@@ -465,7 +468,7 @@ fn validate_program(program: &std::path::Path, digest: &str) -> Result<(), Strin
     Ok(())
 }
 
-async fn run_owned_verifier(
+pub(crate) async fn run_owned_verifier(
     command: &mut Command,
     window: VerificationWindow,
     output_limit: usize,

@@ -21,6 +21,21 @@ Isolated execution boundary for OCI artifact trust verification. Operates as an 
 - One configured monotonic request deadline spans every command and root alternative. Linux cooperative process-group observation is joined with bounded stdout (1 MiB signature, 16 MiB per attestation) before final reap. Cancellation or timeout requests forced stop; escaped descendants, host loss and external effects are not certified.
 - Environment names are selected at startup via `RUSTOK_COSIGN_ENV_NAMES_JSON`; arbitrary flag overrides and ambient secrets are not passed. A private 0700 trust cache is taken out of the shared slot before launch and returned only after successful timely process settlement. Cache admission shares the deadline.
 
+## Native server signature verification
+
+`CosignNativeServerSignatureVerifier` implements the native signature port
+with a distinct deployment-owned `NativeServerSignaturePolicy` (pinned
+public key exported from KMS, pinned trusted root, exact registry/repository,
+signer and policy identity, explicit log/timestamp requirements). Compose it
+with `OciNativeServerSignatureBundleReader` and
+`OciNativeServerPublicationVerifier`. It verifies only the exact
+digest-addressed bundle referrer and domain-separated immutable OCI subject;
+no signature tag or bundle-provided key selection. Re-read pinned material
+and enforce the original deadline; run the digest-pinned Cosign executable
+with bounded output, private files, and no ambient environment. Private
+key-only operation is an explicit deployment choice, never a fallback.
+The signature decision is not a full attestation or serving authorization.
+
 ## Minimum Contract Set
 
 ### Input DTOs/Commands

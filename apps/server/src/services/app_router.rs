@@ -2739,3 +2739,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(all(test, any(feature = "embed-admin", feature = "embed-storefront")))]
+mod native_release_surface_tests;
