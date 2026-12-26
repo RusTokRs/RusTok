@@ -599,8 +599,17 @@ structurally rather than through a broad text allowlist.
      binds exact archive/target/mode before database creation, and prepares
      the same isolated migration request without exclusions; private
      receipt state cannot substitute a different database or mode.
-     Complete reviewed import onto an interleaved synthetic target superset
-     and exact replay are pending CI. Verify empty
+     [Run 51979751467](https://github.com/RusTokRs/RusTok/actions/runs/51979751467)
+     on `6f4d2733` passed fourteen exact unit invocations, both physical
+     fixtures, scoped formatting and stock composition-base CLI compilation.
+     Complete reviewed import onto an interleaved synthetic target superset,
+     exact replay, missing/stale refusal before database creation and
+     wrong-mode/redirected receipt refusal passed. A read-only native
+     installer command now matches the reviewed migration digest to the
+     actual linked inventory and signed target release, without touching a
+     database. Targeted installer evidence pending; live database identity,
+     data-owner contracts, authorization and cross-scope execution remain
+     separate. Verify empty
      and retained-data cases, preserve owner rows/objects/history and expose
      partial outcome; Core, active dependency, integrity and security failures
      still block serving.

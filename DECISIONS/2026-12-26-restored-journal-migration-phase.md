@@ -166,6 +166,20 @@ adapter must resolve and verify those facts before enabling cross-scope
 execution, without linking the host's policy or full runtime into the offline
 archive implementation.
 
+For this read-only target comparison, a newly issued signed bootstrap
+receipt must bind `migration_plan_digest` to the migration owner's
+canonical linked inventory export (SHA-256 of pretty JSON plus the final
+newline, prefixed with `sha256:`). This is the same digest as the reviewed
+request, not a separately supplied source file or a schema-diff digest.
+The native installer adapter derives it from its actual selected inventory
+and matches the independently verified signed host composition, receipt
+validity and reviewed digest. An earlier opaque digest is not silently
+accepted. This comparison produces only a redacted diagnostic with
+execution and serving authorization false. It is not a check of current
+revocation, current operator or data contract, destination DB identity
+or source compatibility; independent owner admission and migration
+execution remain required.
+
 ## Alternatives considered
 
 Deleting excluded journal rows fabricates history. Applying arbitrarily

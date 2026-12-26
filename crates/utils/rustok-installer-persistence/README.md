@@ -80,6 +80,9 @@ the schema created by `rustok-migrations`.
 - `SeaOrmInstallerPorts`
 - `SeaOrmInstallerBootstrapPorts`
 - `SeaOrmInstallerApplyPorts`
+- `backup_target_inventory_sha256` and `inspect_backup_target`: read-only
+  target release/inventory comparison through the existing migration and
+  signed receipt owners, not database or serving admission.
 - `entities::install_session`
 - `entities::install_step_receipt`
 

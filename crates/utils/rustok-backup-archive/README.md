@@ -494,7 +494,19 @@ a destination-selection input. Both modes import the complete dump,
 check the original journal, and keep migration and serving authorization
 false. Recheck current target and archive before preparing a migration
 request; a partial receipt cannot substitute for a complete receipt.
-The new full reviewed path and interleaved superset fixture are pending CI.
+[Run 51979751467](https://github.com/RusTokRs/RusTok/actions/runs/51979751467)
+on `6f4d2733` passed fourteen exact unit invocations, both physical
+fixtures, scoped formatting and stock composition-base CLI compilation.
+The real complete import and handoff migrated the synthetic superset with
+two interleaved pending steps, kept both original journal rows and
+timestamps, repeated without writes and refused missing owners, stale
+acknowledgement, wrong mode and a redirected receipt.
+[Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51979751467/artifacts/17924547461).
+The separately signed target release and the actual stock target
+installer's inventory can now be compared using
+[`rustok-cli install inspect-backup-target`](../rustok-installer-cli/README.md#inspect-a-signed-backup-target).
+This is read-only target evidence, not cross-scope execution or serving authority;
+its targeted installer CI is pending.
 
 ## Prepare and run an isolated restored migration phase
 

@@ -124,7 +124,14 @@ scoped formatting and stock composition-base CLI compilation.
 [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51975747318/artifacts/17922234112).
 The full reviewed import mode also binds exact archive/target/mode and
 requires all source modules. Its same-runner interleaved superset and
-receipt redirection refusals are pending CI. Authenticated owner-aware execution
+receipt redirection refusals passed in
+[run 51979751467](https://github.com/RusTokRs/RusTok/actions/runs/51979751467)
+on `6f4d2733` with fourteen exact unit invocations, both physical fixtures,
+scoped formatting and stock composition-base CLI compilation.
+[Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51979751467/artifacts/17924547461).
+The installer read-only target inspection now joins the signed release,
+linked composition and linked canonical migration digest with the reviewed
+digest. Its targeted CI is pending. Authenticated owner-aware execution
 admission and partial serving are open.
 
 ## Main Documents

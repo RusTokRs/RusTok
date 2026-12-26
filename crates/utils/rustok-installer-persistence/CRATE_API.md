@@ -16,6 +16,17 @@
 ## 2. Public Surface & Data Structures
 
 ### Primary Services & Port Adapters
+
+- `backup_target_inventory_sha256(event_delivery)` derives the exact
+  canonical export hash from the linked inventory selected by the existing
+  installer schema contract.
+- `inspect_backup_target` compares the already owner-verified signed
+  bootstrap receipt, its current validity, actual host composition and
+  the reviewed inventory digest. The signed plan must be
+  `sha256:<canonical export SHA-256>`. `BackupTargetReview` is a diagnostic
+  projection with execution and serving authorization false; its signed
+  data-contract digest is a declaration, not a verified data contract.
+  Neither function connects to a database or creates an admission receipt.
 - `InstallerPersistenceService`: SeaORM-backed persistence manager for installer jobs, sessions, and step receipts.
   - `new(db: DatabaseConnection) -> Self`
   - `create_http_job(job_id: Uuid, session_id: Uuid, submitted_at: DateTime<Utc>) -> Result<install_http_job::Model, DbErr>`

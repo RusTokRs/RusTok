@@ -492,8 +492,14 @@ alone proves no layout. The separate admission design is recorded in the
 on `e8ef75ba` passed thirteen exact unit invocations, both physical
 fixtures, formatting and stock composition-base CLI build; ambiguous
 and foreign-owner markers were refused. No ordinary host, installer or
-update behavior changes. The reviewed full import CLI handoff and interleaved
-superset fixture are pending CI.
+update behavior changes. [Run 51979751467](https://github.com/RusTokRs/RusTok/actions/runs/51979751467)
+on `6f4d2733` passed fourteen exact unit invocations, both physical
+fixtures, scoped formatting and the stock binary compile check.
+The full reviewed handoff applied interleaved pending steps on synthetic
+owners, retained exact history and replayed without writes.
+The installer can now compare its linked inventory's canonical digest
+with the independently signed target release and reviewed target digest;
+entry-point evidence is pending CI. Cross-scope execution remains closed.
 
 ### Verification evidence
 
