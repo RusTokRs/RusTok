@@ -371,8 +371,14 @@ one broker import, one `run` export and zero ambient WASI, three
 successful executions and both exact refusals.
 A separate targeted diagnostic binds the actual prepublication lock digest
 to every fetched registry archive checksum and exercises the unchanged
-worker cache policy. Expected build-script denials are not an admission
-success; this is not production build admission or deployment.
+worker cache policy. [Run 51902013907](https://github.com/RusTokRs/RusTok/actions/runs/51902013907)
+on `58608be` passed both diagnostics: 38 checksummed archives,
+12 independent build-script refusals and full cache-stage refusal in each
+fixture. The WIT extraction diagnostic now runs independently pinned
+actual `wasm-tools 1.263.0` on the same verified component, parses the
+decoded root and records the unchanged comparator decision; results are
+pending. Neither an expected dependency refusal nor a diagnostic WIT
+result is production build admission or deployment.
 
 Dependency-specific checks on manifest/lockfile changes, release workflows,
 and required repository approval evaluators retain their own triggers.

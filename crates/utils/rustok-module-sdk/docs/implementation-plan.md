@@ -97,8 +97,17 @@ The worker checks every lock archive, not just selected target packages.
 A focused CI diagnostic now checks each actual fixture lock's fetched,
 checksum-verified registry archive with the worker's existing parser and
 requires refusal by the complete cache-staging gate with the unchanged
-policy. Its results are pending; a checkout-only SDK is not a published
-registry archive, and no policy exception is introduced.
+policy. [Run 51902013907](https://github.com/RusTokRs/RusTok/actions/runs/51902013907)
+on `58608be` passed both diagnostic jobs: each checked 38 registry
+archives, 6,141,646 compressed bytes, lock digest
+`sha256:835c216471eff76354843afd70c00699c43a0aa3abceb162b970b9daff8c8fc8`.
+Twelve exact build-script denials and the complete cache-stage refusal
+are recorded in the [worker evidence](../../../workers/rustok-module-build-worker/docs/README.md#verified-cold-cargo-cache-current-worker-contract).
+The checkout SDK is not a published registry archive, and no policy
+exception is introduced. A separate diagnostic uses the real pinned
+`wasm-tools component wit -` on the exact compiled guest, records the
+decoded root identity and the unchanged worker WIT comparator outcome;
+its CI result is pending.
 
 The SDK and template package manifests declare their own unchanged
 `0.1.0` release identities in accordance with the
