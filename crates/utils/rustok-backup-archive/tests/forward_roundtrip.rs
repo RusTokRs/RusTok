@@ -1527,21 +1527,52 @@ async fn older_archive_forward_migrates_on_newer_composition() {
         "2"
     );
 
-    println!(
-        "backup-forward: {}",
-        json!({
-            "scope":"disposable-canonical-migrator-forward-restore-fixture",
-            "source_applied":2,"target_applied":4,"new_steps":2,"source_modules":2,"target_modules":3,
-            "target_nonprefix_refused":true,"transactional_failure_rolled_back":true,"repeat_phase_noop":true,
-            "original_journal_rows_preserved":true,"source_unchanged_by_restore":true,
-            "historical_data_backfilled":true,"custom_owner_data_preserved":true,"extra_owner_initialized":true,
-            "object_hash_preserved":true,"preview_did_not_authorize_execution":true,
-        "partial_isolated_restores":2,"partial_retained_custom_rows":1,"partial_empty_custom_rows":0,
-        "partial_journal_preserved":true,"partial_stale_acknowledgement_refused_before_db_creation":true,
-        "partial_receipt_and_objects_preserved":true,"partial_serving_not_authorized":true,"partial_public_connect_refused":true,
-        "restored_phase_active_steps":2,"restored_phase_retained_excluded_history":1,"restored_phase_terminal_journal":4,
-        "restored_phase_ordinary_runner_refused":true,"restored_phase_wrong_owner_target_steps_timestamp_refused":true,
-        "restored_phase_replay_noop":true,"restored_phase_original_data_and_timestamps_preserved":true,"restored_phase_failure_resume_exact":true,"restored_phase_unmet_prerequisite_refused":true,"restored_request_bound_to_import_and_compiled_inventory":true,"restored_request_changed_ack_or_inventory_refused":true,"changed_installation_scope_refused":true,"ambiguous_and_foreign_binding_refused":true,"full_reviewed_import_and_interleaved_migration":true,"full_missing_or_stale_refused_before_database":true,"full_wrong_mode_and_redirected_receipt_refused":true,"full_history_and_replay_preserved":true
-        })
-    );
+    let mut evidence = json!({
+        "scope": "disposable-canonical-migrator-forward-restore-fixture",
+        "source_applied": 2,
+        "target_applied": 4,
+        "new_steps": 2,
+        "source_modules": 2,
+        "target_modules": 3,
+        "partial_isolated_restores": 2,
+        "partial_retained_custom_rows": 1,
+        "partial_empty_custom_rows": 0,
+        "restored_phase_active_steps": 2,
+        "restored_phase_retained_excluded_history": 1,
+        "restored_phase_terminal_journal": 4,
+    });
+    for key in [
+        "target_nonprefix_refused",
+        "transactional_failure_rolled_back",
+        "repeat_phase_noop",
+        "original_journal_rows_preserved",
+        "source_unchanged_by_restore",
+        "historical_data_backfilled",
+        "custom_owner_data_preserved",
+        "extra_owner_initialized",
+        "object_hash_preserved",
+        "preview_did_not_authorize_execution",
+        "partial_journal_preserved",
+        "partial_stale_acknowledgement_refused_before_db_creation",
+        "partial_receipt_and_objects_preserved",
+        "partial_serving_not_authorized",
+        "partial_public_connect_refused",
+        "restored_phase_ordinary_runner_refused",
+        "restored_phase_wrong_owner_target_steps_timestamp_refused",
+        "restored_phase_replay_noop",
+        "restored_phase_original_data_and_timestamps_preserved",
+        "restored_phase_failure_resume_exact",
+        "restored_phase_unmet_prerequisite_refused",
+        "restored_request_bound_to_import_and_compiled_inventory",
+        "restored_request_changed_ack_or_inventory_refused",
+        "changed_installation_scope_refused",
+        "ambiguous_and_foreign_binding_refused",
+        "full_reviewed_import_and_interleaved_migration",
+        "full_missing_or_stale_refused_before_database",
+        "full_wrong_mode_and_redirected_receipt_refused",
+        "full_history_and_replay_preserved",
+    ] {
+        evidence[key] = json!(true);
+    }
+    println!("backup-forward: {evidence}");
 }
