@@ -1045,6 +1045,12 @@ mod tests {
         Validator::new().validate_all(&bytes).unwrap();
         let interface =
             inspect_component_interface(&bytes).expect("valid component root interface");
+        // Emit only the bounded root names of this generated fixture before
+        // admission, so a mismatch can be diagnosed without changing policy.
+        println!(
+            "rendered-component-root: imports={:?} exports={:?}",
+            interface.imports, interface.exports
+        );
         // Compare actual binary imports/exports with the SDK's existing WIT,
         // using the worker's canonical surface comparison (not a second list).
         let wit = include_str!("../../../utils/rustok-module-sdk/wit/module-runtime.wit");

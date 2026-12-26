@@ -16,8 +16,10 @@ or host infrastructure.
 - [x] Keep the independently versioned project renderer in
   `rustok-module-template` while this crate remains the sole guest binding
   owner.
-- [ ] Compile the exact rendered fixture with the pinned native Rust component
-  target and toolchain in isolated CI.
+- [x] Compile the exact rendered fixture with the pinned native Rust component
+  target and toolchain in isolated prepublication CI.
+- [ ] Prove the resulting component satisfies the canonical worker root
+  interface without ambient imports.
 - [x] Publish SDK/template identity into the canonical module init/build CLI
   flow. `rustok module init` invokes the template renderer, returns exact SDK
   and template versions in its owner-local outcome, and produces the pinned
@@ -39,9 +41,16 @@ fixture lockfile, source revision and component digest.
 
 This is **prepublication** evidence, not a published SDK lock, actual
 `module init` success through crates.io, full worker WIT decoding, sandbox
-execution, remote build admission or deployment. The exact source-compile
-and root-interface CI result is pending; public registry publication and
-the canonical CLI lockfile and worker execution remain open.
+execution, remote build admission or deployment.
+[Run 51891598797](https://github.com/RusTokRs/RusTok/actions/runs/51891598797)
+on `d1155b6` passed the real ten-file renderer, exact generated host
+contract test, source guards and native WASI P2 build, preserving the
+rendered files. The actual binary passed parser validation but the worker
+root-interface comparison failed with `Mismatch`. The exact emitted root
+names will be retained before admission in the next run to identify the
+difference; the admitted WIT surface remains unchanged. Public registry
+publication, canonical CLI lockfile, worker validation and execution remain
+open.
 
 The SDK and template package manifests declare their own unchanged
 `0.1.0` release identities in accordance with the
