@@ -504,8 +504,14 @@ structurally rather than through a broad text allowlist.
   and applied timestamps) before/after drained capture and checks it after
   isolated restore. The optional target inventory preview reports missing
   applied names and new declared names without granting DDL authority.
-  Source build label is optional. Targeted CI evidence is pending;
-  actual module versions, owner attribution and executable migration source
+  Source build label is optional. [Run 51961617331](https://github.com/RusTokRs/RusTok/actions/runs/51961617331)
+  on `3395e491` passed nine exact unit invocations, physical roundtrip
+  and scoped formatting. Both independent restored databases matched the
+  two captured applied rows; a later source migration stayed absent from
+  both. Missing journal prevented publication, and mismatched journal
+  evidence prevented a successful restore receipt after isolated import.
+  Newer declared migration names were previewed without DDL authority.
+  Actual module versions, owner attribution and executable migration source
   digests remain separate work.
   Remaining work, in order:
   1. Bind each recovery point to capture time, actual stable module/data-owner

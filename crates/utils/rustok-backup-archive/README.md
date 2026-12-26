@@ -66,8 +66,24 @@ the exact applied rows after isolated import. The focused workflow covers
 missing source journal refusal, journal validation, source build label
 absence, a newer declared inventory preview, two exact restored journals,
 a later source migration excluded from both restores, and a mismatched
-journal claim refused after isolated import. This is pending CI and is not
-a claim of compatible forward migration execution.
+journal claim refused after isolated import.
+[Run 51961617331](https://github.com/RusTokRs/RusTok/actions/runs/51961617331)
+on `3395e491ddf82336c46f2cf2ed419a93f2a08f70` passed nine exact unit
+invocations, the real physical roundtrip and scoped formatting. PostgreSQL
+16.16 client utilities captured an archive without a source build label.
+Both independently restored databases matched the two recorded applied
+migration rows exactly, including timestamps; a third migration added to
+the source after capture was absent from both. The absent source journal
+was refused before publication, and an internally consistent archive with
+a mismatched journal claim was refused after isolated import without a
+successful restore receipt. The declared newer target inventory reported an
+unapplied migration without authorizing DDL or restore. The genuine archive
+contained a 6,770-byte database dump and three Storage objects totaling
+8,388,645 bytes; 8,402,432 archive bytes, 125 ms capture and 258 ms isolated
+restore in this disposable fixture. These are not production RPO/RTO or
+proof of installed owner versions, migration code digests, compatibility
+or forward migration execution.
+[Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51961617331/artifacts/17917029234).
 
 ## Target recovery contract
 
