@@ -2164,8 +2164,17 @@ backend preflight.
   on the same PID/port past temporary expiry, preserving the journal.
   On controller loss ingress withdrew before lease expiry and the local
   fence remained; without the serving handoff the old temporary mode
-  still expires without a release transition. Production deployment and
-  different-inventory recovery remain open.
+  still expires without a release transition. The follow-up local Core
+  fixture on `979ccf1925` linked a third image with exactly one disposable
+  test-only migration, applied only to an isolated restored backup. The
+  retained image refused at the classified schema-readiness stage, and the
+  signed negative Update rehearsal was denied before stopping the original
+  process. Its journal, heads and account read/write remained intact.
+  A separate real compatible Update/Recovery scenario refused both a signed
+  incompatible Recovery decision and a positive signature over a different
+  journal without stop or head changes, then completed authorized Recovery
+  with the exact journal. Production deployment and recovery by restoring
+  data across different inventories remain open.
   The 2026-12-26 compatible Core rehearsal independently linked the
   predecessor at `3ce867fb48` and successor at `5041c7c835` (13 exact
   modules, different executable digests) and exercised real PostgreSQL

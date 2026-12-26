@@ -631,7 +631,7 @@ impl StockActivation {
                         proof,
                         operator,
                         &predecessor,
-                        (handoff.rollout_id, pid),
+                        (handoff.rollout_id, pid, exchange.port),
                     )
                     .await;
                     if with_recovery_execution() {

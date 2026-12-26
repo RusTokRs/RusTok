@@ -1747,7 +1747,8 @@ rollback without relying on workspace source composition.
   independent controller-loss scenarios passed; the latter closed ingress
   before expiry and retained the local launch fence without a restart.
   Authenticated production registry, signed production artifacts, production
-  placement and different-inventory migration remain pending. The owner now
+  placement and production different-inventory migration acceptance remain
+  pending. The owner now
   implements separate Recovery lease/continuity and retained-release atomic
   activation gates. Separate signed Recovery installer commands, execution
   mTLS RPCs and the Recovery-only host/agent renewable handoff are mounted.
@@ -1755,8 +1756,16 @@ rollback without relying on workspace source composition.
   controller loss after activation and the unchanged temporary-only mode.
   Distinct same-source server images and the CLI matched exact 13-owner
   composition; actual PostgreSQL and mTLS proof confirmed retained data,
-  journal and same-PID/port renewal. Production placement/signing and
-  different-inventory migration still require separate acceptance.
+  journal and same-PID/port renewal. Subsequent Core physical negative
+  verification linked a disposable image with one added test migration.
+  The exact retained image refused the expanded restored journal, and the
+  signed maintenance request could not stop the live predecessor, alter
+  its journal or change the active heads; fresh account writes succeeded.
+  Recovery separately refused signed incompatible and wrong-journal
+  approvals against a live incumbent, then completed after exact compatible
+  approval. Production placement/signing, real release-pair acceptance
+  and incompatible-inventory backup restoration/domain reconciliation
+  remain separate work.
   See the [Modules implementation plan](../../crates/modules/rustok-modules/docs/implementation-plan.md)
   for the exact scoped regression evidence and fixture repairs.
 - [x] Revalidate the exact admitted graph before plain/governed activation and
