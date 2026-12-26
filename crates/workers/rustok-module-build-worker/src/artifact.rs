@@ -1320,7 +1320,7 @@ mod tests {
         println!(
             "rendered-extracted-wit: {}",
             json!({
-                "scope": "checkout-sdk-extracted-wit-diagnostic",
+                "scope": "packaged-sdk-extracted-wit-diagnostic",
                 "component_sha256": hex::encode(Sha256::digest(&component)),
                 "tool_sha256": inspector.digest(),
                 "extracted_wit_sha256": hex::encode(Sha256::digest(wit.as_bytes())),

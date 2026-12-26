@@ -877,7 +877,8 @@ It uses an embedded FBA provider, not a separate deployed remote service.
 The current embedded Admin host serves a WASM CSR document at `/admin`.
 It is not the target SSR/hydrate document. For the focused browser fixture
 reuse the fresh generated workspace, add the existing Content capability
-to the selected manifest (required by the server's richtext-assets feature),
+to the selected manifest (required by the server's richtext-assets feature)
+and explicitly enable the corresponding native `mod-content` server feature,
 set `embed_admin = true` and `embed_storefront = false`, and use the exact
 same manifest for both builds. Set `RUSTOK_MODULES_MANIFEST` to this snapshot.
 
@@ -891,7 +892,7 @@ python3 "$root/scripts/verify/prepare-scaffold-embedded-admin.py" \
   --workspace "$PWD" --wasm "$CARGO_TARGET_DIR/wasm32-unknown-unknown/debug/rustok-admin.wasm" \
   --wasm-bindgen "$WASM_BINDGEN"
 cargo build --offline --locked -p rustok-server --bin rustok-server \
-  --no-default-features --features redis-cache,embed-admin,mod-translation,mod-scaffold_matrix_localized
+  --no-default-features --features redis-cache,embed-admin,mod-content,mod-translation,mod-scaffold_matrix_localized
 python3 "$root/scripts/verify/verify-scaffold-live-storefront.py" \
   --profile embedded-admin --workspace "$work/ws" \
   --server "$CARGO_TARGET_DIR/debug/rustok-server" \
@@ -935,7 +936,7 @@ python3 "$root/scripts/verify/prepare-scaffold-embedded-admin.py" \
   --wasm "$CARGO_TARGET_DIR/wasm32-unknown-unknown/debug/rustok_admin.wasm" \
   --wasm-bindgen "$WASM_BINDGEN"
 cargo build --offline --locked -p rustok-server --bin rustok-server \
-  --no-default-features --features redis-cache,embed-admin-hydrate,mod-translation,mod-scaffold_matrix_localized
+  --no-default-features --features redis-cache,embed-admin-hydrate,mod-content,mod-translation,mod-scaffold_matrix_localized
 python3 "$root/scripts/verify/verify-scaffold-live-storefront.py" \
   --profile hydrated-admin --workspace "$work/ws" \
   --server "$CARGO_TARGET_DIR/debug/rustok-server" \

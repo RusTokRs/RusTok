@@ -899,6 +899,19 @@ tests pass. PostgreSQL 18.7 with psql executed the receipt/fact witness
 against a disposable synthetic witness table and rejected a deliberately
 duplicated fact; that does not claim real owner or browser evidence.
 The actual selected server/browser case is still separate runtime evidence.
+The initial selected native host build exposed an inherited
+`E0599`: embedded document admission used the removed
+`HttpUserAdmission::current_user` accessor. Keep canonical
+`validate_native_http_admission` first, then read the same
+`Authenticated` request-local user explicitly. Never re-resolve a new
+identity or skip the bearer, tenant, scope and signing-authority checks.
+The changed server file passes scoped rustfmt and the corrected selected
+server builds. Cold startup on the actual private PostgreSQL cluster then
+exposed a second independent composition defect in the documented recipe:
+the manifest selected Content, but `embed-admin-hydrate` only implied
+richtext/schema features and did not register Content as a native module.
+Both embedded Admin build commands explicitly select `mod-content` rather
+than hiding the missing registry entry or using the default full server.
 
 **Selected remote FBA projection transport increment.** Generate an
 external selected Distribution profile with the actual gRPC owner

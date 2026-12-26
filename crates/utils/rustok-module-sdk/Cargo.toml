@@ -4,10 +4,11 @@ version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
+license-file = "../../../LICENSE"
 readme = "README.md"
 repository.workspace = true
 description = "Generated Rust guest bindings for the RusToK module component ABI"
-include = ["src/**", "wit/**", "README.md", "docs/**", "Cargo.toml"]
+include = ["src/**", "wit/**", "tests/**", "README.md", "CRATE_API.md", "docs/**", "Cargo.toml"]
 
 [package.metadata.docs.rs]
 all-features = true

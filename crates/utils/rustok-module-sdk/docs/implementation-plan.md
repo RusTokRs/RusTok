@@ -189,6 +189,28 @@ fuel and 1,179,648 / 1,179,648 / 1,310,720 bytes. These are the exact
 fixture scenarios, not general performance or full worker admission.
 Publication and the complete registry-backed lock/build remain open.
 
+## Exact release candidate package
+
+The former prepublication fixture applied an explicit checkout SDK patch.
+The package gate now creates a real Cargo `.crate` from a clean exact
+revision, compares every shipped file with its canonical source, checks
+the normalized manifest and exact four-archive package lock and verifies the
+repository LICENSE is packaged byte-for-byte alongside its existing SPDX
+identifier. It compiles the native author API test from the package and
+uses the exact same verified archive extraction for both rendered guest
+fixtures, rather than the workspace. The worker independently checks the
+local archive with its existing bounded parser and compares the complete
+registry archive closure and seed as before. No fake SDK registry entry
+is introduced; the fixture's path override still records a local dependency.
+The prepublication CI retains the candidate `.crate`, digest, clean source
+revision, package inventory and runtime proof. The qualified artifact is
+specific to that revision, not any subsequent documentation commit.
+See the [verification evidence](../../../../docs/verification/README.md)
+for the exact passing run; package and runtime CI are pending.
+The renderer remains independently versioned in the CLI and depends on
+workspace owners; this is SDK package qualification, not publication of
+the renderer or its owner dependencies.
+
 The SDK and template package manifests declare their own unchanged
 `0.1.0` release identities in accordance with the
 [accepted worker decision](../../../../DECISIONS/2026-07-16-module-build-worker-transport.md#consequences).
