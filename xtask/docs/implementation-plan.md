@@ -1090,6 +1090,42 @@ receipt or sealed fact. The client uses real TLS, not an owner mock,
 separate ingress, production deployment or full platform test suite.
 Record scoped runtime evidence separately.
 
+**Selected Distribution private-CA evidence, 2026-12-26.** The exact
+`cargo xtask module verify-scaffold --generated-selected-fba-tls-api-tests-only --postgres`
+run exited 0, disposable snapshot
+`91a8e4c168e70767bf5b1034b708cc42ede5f2beb7ad4b4c79fb08e216cabf0a`
+on main `985df3a4`. Both scaffold aliases, generated native architecture,
+publish metadata and selected dependency/feature guards passed; the graph
+contains the generated owner/Admin/ports, Distribution and Modules with
+explicit gRPC client/server features and excludes the default server, full
+UI hosts and unrelated named owners. The first build exposed an independent
+harness linkage defect inherited from the new service's explicit AWS-LC
+selection: external harnesses compiling the actual generated service source
+must also declare rustls directly. Fixed the shared FBA harness manifest
+rather than replacing the real executable or weakening TLS.
+
+The named `postgres_selected_remote_admin_tls_transport` case
+**PASS 1/1** with two private PostgreSQL 18.7 databases, generated real
+gRPC TLS owner and OpenSSL 3.5.10 ephemeral identities. Missing, empty,
+malformed text/DER and oversized explicit CA files rejected composition;
+explicit CA plus plaintext rejected even with loopback opt-in. Actual
+selected Distribution GraphQL create and mounted native replay retained
+the identical owner receipt; native publication and the registered remote
+Index reader agreed on the exact locale, title and revision. Foreign
+tenant Index lookup did not expose the record. Overwriting the CA file
+retained existing Index/Admin channels' original trust; a new composition
+with the new, then-untrusted root refused both native/GraphQL writes and
+Index reads without an extra owner receipt or event. The actual process
+restarted with the replacement CA/leaf. Retired trust refused access,
+fresh composition recovered the original UUID publication receipt and
+exact Index revision; exactly two owner receipts and one sealed fact
+remained. Focused selected manifest/preview tests 2/2 and changed Rust
+formatting passed. Final main `63de8306` adds only backup-archive
+code/manifest/lock entries, workflow and docs outside this selected
+dependency graph. This is selected owner/Index/Admin transport acceptance
+with explicit fixture delegation: real external ingress, production PKI,
+and the full Index/Search/Outbox relay over TLS are separate gates.
+
 ## Module authoring sequence
 
 1. In parallel with isolation, close applicable [registration and consumer

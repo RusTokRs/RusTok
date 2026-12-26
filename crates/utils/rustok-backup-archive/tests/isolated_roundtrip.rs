@@ -72,6 +72,72 @@ fn digest(data: &[u8]) -> String {
     hex::encode(Sha256::digest(data))
 }
 
+#[derive(serde::Serialize)]
+struct FixtureSourceFile<'a> {
+    path: &'a str,
+    mode: &'a str,
+    sha256: String,
+}
+
+// The producer-shaped fixtures exercise the consumer boundary only. No
+// actual RusTok runtime registry or source report is being authenticated.
+fn identity_fixture(dir: &Path, target: bool) {
+    fs::create_dir_all(dir).unwrap();
+    let registry = if target {
+        serde_json::json!([
+            {"moduleSlug":"fixture_base","version":"0.2.0","kind":"core"},
+            {"moduleSlug":"fixture_extra","version":"0.1.0","kind":"optional"},
+            {"moduleSlug":"fixture_media","version":"0.1.0","kind":"optional"}
+        ])
+    } else {
+        serde_json::json!([
+            {"moduleSlug":"fixture_base","version":"0.1.0","kind":"core"},
+            {"moduleSlug":"fixture_blog","version":"0.1.0","kind":"optional","description":"private-description"},
+            {"moduleSlug":"fixture_media","version":"0.1.0","kind":"optional"}
+        ])
+    };
+    let pages = serde_json::json!([{"rows":registry,"snapshot":format!("sha256:{}", (if target {"b"} else {"a"}).repeat(64)),"totalCount":3}]);
+    fs::write(
+        dir.join("module-registry.json"),
+        serde_json::to_vec(&pages).unwrap(),
+    )
+    .unwrap();
+    let mut declarations = vec![
+        serde_json::json!({"migration":"m_fixture_first","owner":{"kind":"module","slug":"fixture_base"},"after":[],"safety":null,"use_transaction":null}),
+        serde_json::json!({"migration":"m_fixture_second","owner":{"kind":"module","slug":if target {"fixture_extra"} else {"fixture_media"}},"after":[],"safety":null,"use_transaction":null}),
+    ];
+    if target {
+        declarations.push(serde_json::json!({"migration":"m_fixture_new","owner":{"kind":"module","slug":"fixture_base"},"after":[],"safety":null,"use_transaction":null}));
+    }
+    let names = declarations
+        .iter()
+        .map(|item| item["migration"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    let plan = serde_json::to_vec(
+        &serde_json::json!({"schema_version":1,"migrations":names,"entries":declarations}),
+    )
+    .unwrap();
+    fs::write(dir.join("migration-plan.json"), &plan).unwrap();
+    let mut bound = Vec::new();
+    for (index, declaration) in declarations.iter().enumerate() {
+        let files = vec![FixtureSourceFile {
+            path: "private/migration.rs",
+            mode: "100644",
+            sha256: digest(if target && index == 0 {
+                b"revised"
+            } else {
+                b"historical"
+            }),
+        }];
+        let source_digest = digest(&serde_json::to_vec(&files).unwrap());
+        bound.push(serde_json::json!({"declaration":declaration,"source":{"migration":declaration["migration"],
+            "sha256":source_digest,"files":files,"checked_local_sources":["private/migration.rs"]}}));
+    }
+    fs::write(dir.join("migration-source-report.json"), serde_json::to_vec(&serde_json::json!({
+        "schema_version":1,"scope":"local-executable-inventory-source-inputs","inventory_sha256":digest(&plan),"entries":bound
+    })).unwrap()).unwrap();
+}
+
 fn database_count() -> String {
     sql(
         TARGET,
@@ -297,6 +363,8 @@ default_enabled=["fixture_media"]
         [("m_fixture_first", 10), ("m_fixture_second", 20)]
     );
 
+    identity_fixture(&staging, false);
+
     // The fixture performs no writes during the operator-drained capture.
     let archive = root.path().join("backup.tar");
     let capture_started = Instant::now();
@@ -319,6 +387,16 @@ default_enabled=["fixture_media"]
     assert_eq!(manifest.postgres_major, 16);
     assert_eq!(manifest.source_release, None);
     assert_eq!(manifest.migration_journal, observed);
+    let identity = manifest.identity_evidence.as_ref().unwrap();
+    assert_eq!(identity.module_registry.as_ref().unwrap().modules.len(), 3);
+    assert_eq!(
+        identity.applied_migrations.as_ref().unwrap().entries.len(),
+        2
+    );
+    let projected = serde_json::to_string(identity).unwrap();
+    assert!(
+        !projected.contains("private-description") && !projected.contains("private/migration.rs")
+    );
     assert_eq!(
         manifest
             .composition
@@ -424,6 +502,58 @@ default_enabled=[]
         false
     );
     assert_eq!(preview_newer["restore_authorized"], false);
+    let target_evidence = root.path().join("target-evidence");
+    identity_fixture(&target_evidence, true);
+    let identity_plan_path = target_evidence.join("migration-plan.json");
+    let identity_preview = success(
+        archive_args(
+            TARGET,
+            "restore_operator",
+            "postgres",
+            &[
+                "preview-restore",
+                path(&archive),
+                path(&target_manifest),
+                path(&identity_plan_path),
+                path(&target_evidence),
+            ],
+        ),
+        "preview source and target owner/version evidence",
+    );
+    let identity_preview: serde_json::Value = serde_json::from_str(&identity_preview).unwrap();
+    assert_eq!(
+        identity_preview["identity_preview"]["changed_module_versions"],
+        serde_json::json!([{"slug":"fixture_base","source_version":"0.1.0","target_version":"0.2.0"}])
+    );
+    assert_eq!(
+        identity_preview["identity_preview"]["migration_local_source_changes"],
+        serde_json::json!(["m_fixture_first"])
+    );
+    assert_eq!(
+        identity_preview["identity_preview"]["migration_owner_changes"],
+        serde_json::json!(["m_fixture_second"])
+    );
+    assert_eq!(
+        identity_preview["identity_preview"]["restore_authorized"],
+        false
+    );
+    assert_eq!(identity_preview["restore_authorized"], false);
+    assert_eq!(
+        identity_preview["forward_review"]["candidate_available"],
+        false
+    );
+    for blocker in [
+        "missing_source_modules",
+        "migration_owner_changed",
+        "migration_source_changed",
+    ] {
+        assert!(
+            identity_preview["forward_review"]["blockers"]
+                .as_array()
+                .unwrap()
+                .contains(&serde_json::json!(blocker))
+        );
+    }
     assert_eq!(database_count(), "0");
 
     // Changes after the recovery point must not appear in the restored copy
@@ -798,6 +928,8 @@ default_enabled=[]
             "post_capture_migration_excluded": true,
             "mismatched_journal_refused_after_isolated_import": true,
             "newer_migration_names_preview_no_authority": true,
+            "staged_identity_evidence_projected_without_private_fields": true,
+            "module_version_owner_and_local_source_drift_reported": true,
         })
     );
 }

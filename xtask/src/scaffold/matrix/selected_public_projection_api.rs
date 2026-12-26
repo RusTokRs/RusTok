@@ -168,6 +168,9 @@ pub(super) fn harness_manifest(
             "tonic".into(),
             dependency(workspace, "tonic", &["tls-ring", "tls-webpki-roots"])?,
         );
+        // This external harness compiles the generated service source as its
+        // own binary. The service explicitly selects rustls's AWS-LC provider.
+        deps.insert("rustls".into(), dependency(workspace, "rustls", &[])?);
         // Compile the actual generated owner entrypoint as an independent executable.
         manifest.insert(
             "bin".into(),

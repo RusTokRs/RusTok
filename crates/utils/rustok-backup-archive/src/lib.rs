@@ -2,6 +2,7 @@
 
 mod capture;
 mod composition;
+mod identity;
 mod journal;
 mod pack;
 mod restore_db;
@@ -10,6 +11,11 @@ mod restore_storage;
 pub use capture::capture_quiesced;
 pub use composition::{
     CompositionPassport, DeclaredModule, RestoreCompositionPreview, preview as preview_composition,
+};
+pub use identity::{
+    ForwardBlocker, ForwardReview, IdentityEvidence, IdentityPreview, MigrationIdentity,
+    MigrationOwner, MigrationSourceEvidence, ModuleVersionChange, RegistryEvidence, RegistryModule,
+    preview_identity, review_forward,
 };
 pub use journal::{
     AppliedMigration, MigrationJournal, MigrationNamePreview, observe_source_journal,
@@ -43,6 +49,8 @@ pub struct Manifest {
     pub postgres_major: u16,
     pub composition: CompositionPassport,
     pub migration_journal: MigrationJournal,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub identity_evidence: Option<IdentityEvidence>,
     pub database: Payload,
     pub objects: Vec<StorageObject>,
 }
@@ -146,6 +154,11 @@ fn inspect(reader: impl Read, staging: Option<&Path>) -> Result<Manifest> {
             .migration_journal
             .validate()
             .context("invalid archived migration journal")?;
+        if let Some(evidence) = &manifest.identity_evidence {
+            evidence
+                .validate(&manifest.migration_journal)
+                .context("invalid archived identity evidence")?;
+        }
         ensure!(
             manifest.database == database,
             "PostgreSQL payload digest or size mismatch"
@@ -326,6 +339,7 @@ mod tests {
                 applied_at: 1,
             }])
             .unwrap(),
+            identity_evidence: None,
             database: hash(&database[..], b"", io::sink()).unwrap(),
             objects: (0..if duplicate { 2 } else { 1 })
                 .map(|_| StorageObject {

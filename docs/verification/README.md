@@ -54,8 +54,31 @@ and excluded the post-capture source receipt. The run captured 8,400,896
 archive bytes in 68 ms and restored in 141 ms; see the
 [redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51956272242/artifacts/17915217062).
 Format 3 adds a bounded source journal, restored journal equality and
-read-only comparison with the declared target migration inventory. Its CI
-evidence is pending. Actual module/data-owner and migration source identity, verified forward
+read-only comparison with the declared target migration inventory.
+[Run 51961617331](https://github.com/RusTokRs/RusTok/actions/runs/51961617331)
+on `3395e491` passed nine exact unit invocations, the physical roundtrip
+and scoped formatting. Both independently restored journals matched the
+two captured rows; a later source migration was excluded. No archive was
+published without a source journal, and mismatched journal claims failed
+after isolated import without a success receipt. The newer declared
+inventory preview authorized neither DDL nor restore. See the
+[redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51961617331/artifacts/17917029234).
+Optional source/target registry and bound migration source reports add
+read-only drift diagnostics and coverage of report binding.
+[Run 51963087598](https://github.com/RusTokRs/RusTok/actions/runs/51963087598)
+on `985df3a4` passed eleven exact unit invocations, physical roundtrip
+and scoped formatting. Synthetic registry/source reports projected three
+module versions and two applied migration identities without private
+fields, diagnosed changed version/contributor/local source and refused
+inconsistent report metadata. The real restored journals and object hashes
+still matched. See [redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51963087598/artifacts/17917867928).
+A second exact physical fixture uses the neutral migration composer's
+actual bounded StepRunner after restoring an older archive onto a newer
+synthetic module superset. It checks the non-prefix rejection, rollback,
+retry, backfill, extra-owner initialization and unchanged source. CI is
+pending; the preview produces no execution authority.
+Authenticated installed module/data-owner identity,
+full applied-code identity and verified forward
 migration compatibility on independently admitted target compositions and
 effective tenant-state verification remain separate required gates. The
 [explicit partial restore contract](../../DECISIONS/2026-12-26-explicit-partial-backup-restore.md)

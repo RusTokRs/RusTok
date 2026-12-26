@@ -66,8 +66,60 @@ the exact applied rows after isolated import. The focused workflow covers
 missing source journal refusal, journal validation, source build label
 absence, a newer declared inventory preview, two exact restored journals,
 a later source migration excluded from both restores, and a mismatched
-journal claim refused after isolated import. This is pending CI and is not
-a claim of compatible forward migration execution.
+journal claim refused after isolated import.
+[Run 51961617331](https://github.com/RusTokRs/RusTok/actions/runs/51961617331)
+on `3395e491ddf82336c46f2cf2ed419a93f2a08f70` passed nine exact unit
+invocations, the real physical roundtrip and scoped formatting. PostgreSQL
+16.16 client utilities captured an archive without a source build label.
+Both independently restored databases matched the two recorded applied
+migration rows exactly, including timestamps; a third migration added to
+the source after capture was absent from both. The absent source journal
+was refused before publication, and an internally consistent archive with
+a mismatched journal claim was refused after isolated import without a
+successful restore receipt. The declared newer target inventory reported an
+unapplied migration without authorizing DDL or restore. The genuine archive
+contained a 6,770-byte database dump and three Storage objects totaling
+8,388,645 bytes; 8,402,432 archive bytes, 125 ms capture and 258 ms isolated
+restore in this disposable fixture. These are not production RPO/RTO or
+proof of installed owner versions, migration code digests, compatibility
+or forward migration execution.
+[Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51961617331/artifacts/17917029234).
+
+Format 3 additionally accepts optional operator-staged registry and bound
+migration source evidence. The focused workflow checks complete registry
+pagination, report-to-inventory binding, local source metadata digests and
+the physical fixture's module-version, migration-contributor and local-source
+drift preview. The fixture uses producer-shaped synthetic reports, not
+authenticated runtime registry or executable provenance.
+[Run 51963087598](https://github.com/RusTokRs/RusTok/actions/runs/51963087598)
+on `985df3a4d3975d8f7e3a6a209022b5c5d3ae812a` passed eleven exact
+unit invocations, the physical roundtrip and scoped formatting. The
+producer-shaped fixture projected three registry versions and two applied
+migration contributor/source records without archiving private source paths
+or registry descriptions. The read-only target preview reported a changed
+module version, changed migration contributor and changed local migration
+source digest despite unchanged migration names. It rejected inconsistent
+registry pages and mismatched inventory/source metadata. Missing evidence
+remained unknown. Both real isolated PostgreSQL restores retained the exact
+applied journal; the mismatched-journal import still failed, and all three
+Storage objects matched the database references. The disposable archive was
+8,403,456 bytes, capture took 91 ms and isolated restore 150 ms. These
+synthetic observations are not an authenticated production registry, a
+complete applied-code comparison or proof of installed compatibility.
+[Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51963087598/artifacts/17917867928).
+
+The forward-restore fixture extends these primitives with the canonical
+`MigrationInventory` composer and `execution::StepRunner` (neutral migration
+library, test-only dependency). It creates a synthetic older owner schema
+through the real runner, captures data and a permanent Storage object,
+restores into the second PostgreSQL cluster, reviews a newer composition
+with a new owner, executes an exact bounded forward phase, verifies the
+backfill and new owner's initial state, and repeats the phase without
+additional writes. An interleaved historical migration from another module
+does not match the runner's complete prefix; the preview and actual runner
+refuse it. A deliberately failed transactional migration rolls back before
+a retry in a fresh runner. This fixture is pending CI; it does not establish
+a production module's schema compatibility or authorize serving.
 
 ## Target recovery contract
 
@@ -122,6 +174,43 @@ Cutover and eventual deletion of the predecessor remain separate confirmed
 owner operations. The current archive primitives do not yet implement this
 complete contract.
 
+## Optional module version and migration source evidence
+
+To improve the preview without relying on a build identifier, retain these
+data-free source observations before capture. The same inputs can describe
+a proposed target composition.
+
+- `module-registry.json`: an array of complete canonical static registry
+  page objects from the authorized module registry read. For GraphQL
+  `moduleRegistry`, collect the `data.moduleRegistry` objects in order,
+  with `rows { moduleSlug version kind }`, `snapshot` and `totalCount`;
+  pass the same returned snapshot on every continuation. The reader exposes
+  versions from the compiled registry. The archive tool checks same snapshot,
+  count, bounded page size and unique ordered membership; only slug, version
+  and kind are retained, not the tenant, settings, enablement or UI labels.
+- `migration-plan.json`: exact exported migration-owner inventory from
+  `export-migration-plan`.
+- `migration-source-report.json`: the matching canonical report from
+  [`xtask migrations bind-inventory`](../../../xtask/README.md#migration-consolidation-commands),
+  including the exported inventory hash, per-step declaration and local
+  source input digest. Both files are required when the source report is
+  supplied. The archive tool checks exact inventory and declaration binding,
+  local file metadata digest and checked local links. It retains only
+  recorded applied migration names, contributing module/platform identity,
+  local source digest and whether local links were checked; paths, file bytes,
+  build metadata and source locations are not included.
+
+These files can be retained independently of the source executable. Supply
+them only from a trusted operator-controlled source for the actual installed
+composition. They are optional for raw capture when the runtime or source
+evidence is unavailable. A supplied invalid or mismatched report fails
+capture/packing; a missing report or uncovered migration remains unknown,
+never a successful compatibility check. Registry versions are staged
+observations, not runtime attestation; the local migration digest does not
+cover all transitive compiled inputs or verify that the recorded database
+migration executed that code. The archive tool cannot infer stable data-owner
+identity from the contributor slug or manufacture an applied-code digest.
+
 ## Pack an already captured recovery point
 
 Prepare a **private and immutable** staging directory. The operator or capture
@@ -142,6 +231,7 @@ The packer does not connect to PostgreSQL or freeze a running installation.
   URLs, integration defaults or deployment settings.
 - `objects/00000000`, `objects/00000001`, etc.: exactly the files listed in
   inventory order; omit this directory when the inventory is empty.
+- Optionally the registry and migration source evidence files described above.
 
 ```json
 {
@@ -195,6 +285,8 @@ its own, or capture state of an external Events broker.
 cargo run -p rustok-backup-archive -- preview-restore ./platform-backup.tar ./target/modules.toml
 # Optionally supply the canonical target export-migration-plan JSON:
 cargo run -p rustok-backup-archive -- preview-restore ./platform-backup.tar ./target/modules.toml ./target/migration-plan.json
+# Include target identity evidence directory (module-registry.json and/or migration-source-report.json):
+cargo run -p rustok-backup-archive -- preview-restore ./platform-backup.tar ./target/modules.toml ./target/migration-plan.json ./target
 ```
 
 This read-only command verifies the full archive and compares its source
@@ -220,6 +312,37 @@ and declared target names not yet applied in their exported order. It never
 authorizes migrations (`migration_authorized: false`), and does not infer
 owner attribution, code identity, schema compatibility or the next safe
 execution plan from names. Without an inventory this comparison is null.
+
+The migration-name preview returns `ordered_applied_prefix` only when the
+actual archived applied set matches the beginning of the declared target
+plan. `target_nontransactional_pending` lists steps declaring that they do
+not use a transaction. Membership can be complete while the prefix fails.
+
+With source and target evidence, `identity_preview` reports module version
+differences, missing registry observations, extra observed modules, applied
+migration contributor changes, local source digest changes and unresolved
+comparisons. A newer module version is diagnostic, not itself a refusal.
+The staged evidence projection and comparison are read-only. They never
+authorize DDL, partial restore or serving.
+
+`forward_review` combines missing module membership, target history/prefix,
+nontransactional steps, registry coverage and applied migration contributor/
+local-source evidence. Its `candidate_available` means the displayed ordered
+prefix and pending steps can be reviewed as the migration owner's bounded
+`ExecutionPhase { expected_prefix, steps }` request. This is not schema or
+production migration admission (`execution_authorized: false`); never treat
+it as permission to run `rustok-migrate up` on an existing installation.
+The neutral migration runner revalidates the actual compiled plan and
+journal under its PostgreSQL session writer lock. Use the reviewed target
+runner only on a separately isolated restored database with independently
+authorized exact execution evidence.
+
+The current runner requires the complete applied set to match a global
+ordered prefix. Extra module migration identities interleaving earlier in
+the target plan, and retained excluded-owner journal histories absent from
+the target plan, need an owner-approved sparse/history-aware migration
+execution contract before serving. Do not edit or discard journal rows to
+manufacture a prefix. The isolated import remains available for inspection.
 
 A target superset may satisfy membership; this is not compatibility or an
 authorization to restore. Compare actual admitted owner package and migration identities, the
@@ -346,7 +469,10 @@ The module list is ordered by slug and validated against the canonical
 composition graph. The journal contains 1 to 4,096 entries ordered by
 bytewise migration name with no duplicates, and a SHA-256 of its canonical
 ordered JSON entries. This is a row digest, not a migration source digest.
-The previously verified pre-release formats 1 and 2 lack required current
+The optional `identity_evidence` field contains data-free registry and applied
+migration contributor/source projections when supplied (omitted when absent).
+Archives already created as format 3 without this field remain readable;
+missing evidence cannot imply compatibility. The previously verified pre-release formats 1 and 2 lack required current
 identity evidence and are rejected by format 3; inspect them with their
 original utility instead of inventing missing metadata. This does not
 define a published archive compatibility policy.

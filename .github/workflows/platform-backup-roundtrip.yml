@@ -9,6 +9,9 @@ on:
       - 'crates/utils/rustok-storage/src/runtime.rs'
       - 'crates/utils/rustok-storage/src/key.rs'
       - 'crates/libs/rustok-manifest/**'
+      - 'crates/utils/rustok-migrations/src/execution.rs'
+      - 'crates/utils/rustok-migrations/src/inventory.rs'
+      - 'crates/libs/rustok-core/src/module.rs'
       - 'modules.digital-case.toml'
       - 'modules.content.toml'
   workflow_dispatch:
@@ -89,7 +92,9 @@ jobs:
             composition::tests::preview_reports_definition_drift_and_rejects_invalid_projection \
             composition::tests::unknown_default_is_not_inferred_as_disabled_or_granted \
             journal::tests::rejects_empty_duplicate_unsorted_and_changed_journal \
-            journal::tests::historical_journal_previews_newer_declared_inventory_without_ddl_authority; do
+            journal::tests::historical_journal_previews_newer_declared_inventory_without_ddl_authority \
+            identity::tests::rejects_incomplete_or_inconsistent_registry_pages \
+            identity::tests::binds_report_to_exact_inventory_and_source_metadata; do
             cargo test --locked -p rustok-backup-archive --lib "$case" -- --exact | tee "$RUNNER_TEMP/backup-unit.log"
             grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/backup-unit.log"
           done
@@ -124,12 +129,43 @@ jobs:
                       "composition_preview_authorized_no_restore", "source_build_label_optional",
                       "missing_source_journal_refused", "both_restored_journals_match_capture",
                       "post_capture_migration_excluded", "mismatched_journal_refused_after_isolated_import",
-                      "newer_migration_names_preview_no_authority"):
+                      "newer_migration_names_preview_no_authority",
+                      "staged_identity_evidence_projected_without_private_fields",
+                      "module_version_owner_and_local_source_drift_reported"):
               assert result[key] is True
           for key in ("database_payload_bytes", "archive_bytes", "capture_ms", "isolated_restore_ms"):
               assert type(result[key]) is int and result[key] > 0
           result["revision"] = os.environ["GITHUB_SHA"]
           (temp / "backup-roundtrip-evidence.json").write_text(json.dumps(result, indent=2) + "\n")
+          PYTHON
+      - name: Forward migration of restored historical data with canonical runner
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked -p rustok-backup-archive --test forward_roundtrip \
+            older_archive_forward_migrates_on_newer_composition -- --ignored --exact --nocapture \
+            | tee "$RUNNER_TEMP/backup-forward.log"
+          grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/backup-forward.log"
+          python3 - <<'PYTHON'
+          import json, os
+          from pathlib import Path
+          temp = Path(os.environ["RUNNER_TEMP"])
+          rows = [line.removeprefix("backup-forward: ") for line in
+                  (temp / "backup-forward.log").read_text().splitlines()
+                  if line.startswith("backup-forward: ")]
+          assert len(rows) == 1
+          result = json.loads(rows[0])
+          assert result["scope"] == "disposable-canonical-migrator-forward-restore-fixture"
+          assert result["source_applied"] == 2 and result["target_applied"] == 4
+          assert result["new_steps"] == 2 and result["source_modules"] == 2 and result["target_modules"] == 3
+          for key in ("target_nonprefix_refused", "transactional_failure_rolled_back",
+                      "repeat_phase_noop", "original_journal_rows_preserved",
+                      "source_unchanged_by_restore", "historical_data_backfilled",
+                      "custom_owner_data_preserved", "extra_owner_initialized",
+                      "object_hash_preserved", "preview_did_not_authorize_execution"):
+              assert result[key] is True
+          result["revision"] = os.environ["GITHUB_SHA"]
+          (temp / "backup-forward-evidence.json").write_text(json.dumps(result, indent=2) + "\n")
           PYTHON
       - name: Check affected package formatting
         if: always()
@@ -138,6 +174,8 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: platform-backup-roundtrip-${{ github.run_id }}
-          path: ${{ runner.temp }}/backup-roundtrip-evidence.json
+          path: |
+            ${{ runner.temp }}/backup-roundtrip-evidence.json
+            ${{ runner.temp }}/backup-forward-evidence.json
           if-no-files-found: error
           retention-days: 7

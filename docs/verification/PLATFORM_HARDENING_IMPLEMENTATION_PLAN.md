@@ -504,9 +504,26 @@ structurally rather than through a broad text allowlist.
   and applied timestamps) before/after drained capture and checks it after
   isolated restore. The optional target inventory preview reports missing
   applied names and new declared names without granting DDL authority.
-  Source build label is optional. Targeted CI evidence is pending;
-  actual module versions, owner attribution and executable migration source
-  digests remain separate work.
+  Source build label is optional. [Run 51961617331](https://github.com/RusTokRs/RusTok/actions/runs/51961617331)
+  on `3395e491` passed nine exact unit invocations, physical roundtrip
+  and scoped formatting. Both independent restored databases matched the
+  two captured applied rows; a later source migration stayed absent from
+  both. Missing journal prevented publication, and mismatched journal
+  evidence prevented a successful restore receipt after isolated import.
+  Newer declared migration names were previewed without DDL authority.
+  Optional operator-staged static registry pages and the canonical
+  bind-inventory report now project observed module versions and local
+  migration source/contributor identity into the archive and diagnose drift
+  against a target report. Missing reports remain unknown.
+  [Run 51963087598](https://github.com/RusTokRs/RusTok/actions/runs/51963087598)
+  on `985df3a4` passed eleven exact unit invocations, physical roundtrip
+  and scoped formatting. The synthetic producer-shaped fixture projected
+  three module versions and two applied migration contributor/source
+  records, diagnosed version/owner/local source changes without granting
+  restore authority, refused inconsistent evidence and preserved both
+  restored journals and Storage reference hashes. Authenticated runtime capture, stable
+  data-owner attribution and complete executable/applied-code digests remain
+  separate work; the comparison alone cannot admit migration or restore.
   Remaining work, in order:
   1. Bind each recovery point to capture time, actual stable module/data-owner
      identity, version, applied migration identities/digests, shared platform
@@ -523,7 +540,14 @@ structurally rather than through a broad text allowlist.
      plan. Full restore rejects missing owners, changed applied identities,
      unsupported downgrade or failed migration before serving. Test a
      historical source on a newer custom superset with clean initialization
-     of added owners. Deliver [explicit partial restore](../../DECISIONS/2026-12-26-explicit-partial-backup-restore.md)
+     of added owners. The read-only forward review checks the current
+     StepRunner's global prefix prerequisite and local identity diagnostics;
+     a missing or interleaved historical migration must not be hidden by
+     journal edits. A scoped physical fixture uses the canonical composer
+     and StepRunner against a restored older synthetic schema, including
+     transactional failure, exact bounded retry and extra-owner initialization.
+     CI is pending. Non-prefix/retained optional-owner history still needs
+     an owner-approved execution contract. Deliver [explicit partial restore](../../DECISIONS/2026-12-26-explicit-partial-backup-restore.md)
      with a named operator-authorized missing optional owner set. Verify empty
      and retained-data cases, preserve owner rows/objects/history and expose
      partial outcome; Core, active dependency, integrity and security failures

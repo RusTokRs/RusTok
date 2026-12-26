@@ -20,5 +20,11 @@ sha2.workspace = true
 tar = { version = "0.4.46", default-features = false }
 tempfile = "3.27"
 
+[dev-dependencies]
+async-trait.workspace = true
+rustok-core.workspace = true
+rustok-migrations = { workspace = true, default-features = false }
+sea-orm-migration.workspace = true
+
 [lints]
 workspace = true

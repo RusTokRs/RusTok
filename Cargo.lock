@@ -13175,10 +13175,14 @@ name = "rustok-backup-archive"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "async-trait",
  "futures-util",
  "hex",
+ "rustok-core",
  "rustok-manifest",
+ "rustok-migrations",
  "rustok-storage",
+ "sea-orm-migration",
  "serde",
  "serde_json",
  "sha2 0.11.3",

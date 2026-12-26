@@ -338,6 +338,7 @@ mod tests {
         let workspace: Value = toml::from_str(include_str!("../../../../Cargo.toml")).unwrap();
         let manifest: Value = toml::from_str(&tls_manifest(&workspace).unwrap()).unwrap();
         assert!(manifest["dependencies"].get("tempfile").is_some());
+        assert!(manifest["dependencies"].get("rustls").is_some());
         let plan = preview(true, false, true);
         assert_eq!(plan["profile"], "generated-selected-fba-tls-api-tests-only");
         assert_eq!(plan["requires_postgres"], true);
