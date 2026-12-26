@@ -627,7 +627,21 @@ or step requiring the deferred marker. No database is connected. The
 ordinary `restore-phase` write command still refuses this candidate.
 The plan is not source layout/code proof, owner authorization or a
 serving receipt. Independent authenticated target admission and execution
-remain open; targeted synthetic and stock CLI evidence is pending.
+remain open. [Run 51987664635](https://github.com/RusTokRs/RusTok/actions/runs/51987664635)
+on `a1ab15e0` passed fifteen exact unit invocations, both physical
+fixtures, scoped formatting and actual stock Core exporter and
+`review-standard-scope` command with no database. Candidate execution
+through the ordinary write command was refused.
+[Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51987664635/artifacts/17928260467).
+
+The changed-scope candidate can now be submitted through the separate
+`rustok-migrate restore-standard-scope` isolated execution command,
+**only** with independently signed recovery authorization and a separately
+provisioned trusted key. See the
+[migration owner contract](../rustok-migrations/README.md#signed-isolated-standard-scope-execution).
+The archive utility neither issues the authorization nor supplies the key.
+The issuer/admission and serving workflow remains open; targeted genuine
+PostgreSQL signed fixture execution is pending CI.
 
 ## Stage an archive for restore without touching the installation
 

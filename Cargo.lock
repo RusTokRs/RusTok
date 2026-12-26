@@ -13176,8 +13176,12 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "async-trait",
+ "base64 0.23.1",
+ "chrono",
+ "ed25519-dalek",
  "futures-util",
  "hex",
+ "rustok-api",
  "rustok-core",
  "rustok-manifest",
  "rustok-migrations",
@@ -16074,7 +16078,9 @@ version = "0.1.0"
 dependencies = [
  "alloy",
  "async-trait",
+ "base64 0.23.1",
  "chrono",
+ "ed25519-dalek",
  "flex",
  "flex-ports",
  "hex",

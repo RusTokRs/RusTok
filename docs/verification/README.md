@@ -144,8 +144,14 @@ formatting and stock CLI compilation.
 [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51985886227/artifacts/17926916364).
 Changed Standard scope now has a read-only reviewed archive handoff and
 linked inventory planner that retains original binding, defers target
-marker and refuses dependencies on it; no database is connected. Targeted
-synthetic and stock CLI planning evidence is pending. Authenticated owner-aware execution
+marker and refuses dependencies on it; no database is connected. [Run 51987664635](https://github.com/RusTokRs/RusTok/actions/runs/51987664635)
+on `a1ab15e0` passed fifteen exact unit invocations, both physical fixtures,
+formatting and real stock CLI/exporter review without database access.
+[Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51987664635/artifacts/17928260467).
+The dedicated signed Standard scope execution path now verifies the
+independently provisioned authority, exact request/evidence and bounded
+validity. Its real signed isolated execution, ordinary refusal and
+rollback/resume fixture are pending CI. Authenticated owner-aware execution
 admission and partial serving are open.
 
 ## Main Documents

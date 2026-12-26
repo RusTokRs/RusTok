@@ -532,7 +532,42 @@ deferred, and no domain migration may depend on the deferred marker.
 The result exposes pending data steps and explicit false execution/serving
 authorization. Neither marker is applied by the command. The ordinary
 restored-phase runner continues to reject this candidate. Targeted synthetic
-handoff and stock Core CLI planning evidence is pending.
+handoff and stock Core CLI planning passed in
+[run 51987664635](https://github.com/RusTokRs/RusTok/actions/runs/51987664635)
+on `a1ab15e0` (fifteen exact unit invocations, both physical fixtures,
+formatting and actual stock Core exporter plus read-only command).
+The ordinary write path refused the scope candidate.
+
+### Signed isolated Standard scope execution
+
+A separate command is available on the target executable for independently
+authorized isolated DDL. The reviewed archive digest is not permission.
+The authorization contract `rustok.backup.standard_scope_execution.v1`
+uses canonical JSON, Ed25519 and the preconfigured recovery authority key;
+it binds the exact request acknowledgement, actor/operation/policy,
+signed target release receipt, reviewed source compatibility/target schema
+evidence digests and validity (at most one hour). The external authority
+must verify these facts/current policy before signing. The migration tool
+does not issue permits, resolve release revocation or verify opaque evidence
+references independently.
+
+```sh
+RUSTOK_RESTORE_AUTHORITY_PUBLIC_KEY=<trusted-key-base64> \
+  DATABASE_URL=<isolated-target-url> rustok-migrate restore-standard-scope \
+  --isolated-target --acknowledge <request-sha256> \
+  --authorization <signed-permit.json> scope-review.json
+```
+
+The target uses the same linked inventory, non-reconnecting writer lock,
+database identity and exact captured/pending boundary; it executes only
+domain steps, never installs the new binding marker or rewrites the old
+one. Authorization must remain valid when starting each new migration;
+a committed step from the valid window is reconciled before further
+work. Renew a valid permit for the identical request to resume. No
+ordinary installation, worker, traffic or serving path changes.
+The standalone ordinary `restore-phase` command still refuses a
+changed Standard scope. Genuine signed isolated fixture evidence is
+pending CI; production issuance and serving admission are not implemented.
 
 ### Verification evidence
 

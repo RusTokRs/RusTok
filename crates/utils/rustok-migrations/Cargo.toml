@@ -66,7 +66,9 @@ seo-schema = ["content-schema", "dep:rustok-seo"]
 social-graph-schema = ["composition-base", "dep:rustok-social-graph"]
 taxonomy-schema = ["composition-base", "dep:rustok-taxonomy"]
 workflow-schema = ["composition-base", "dep:rustok-workflow"]
+scope-execution = ["dep:rustok-api", "dep:base64", "dep:ed25519-dalek", "dep:chrono"]
 composition-base = [
+    "scope-execution",
     "dep:rustok-api",
     "dep:rustok-modules",
     "dep:rustok-tenant",
@@ -83,6 +85,9 @@ composition-base = [
 ]
 
 [dependencies]
+base64 = { workspace = true, optional = true }
+ed25519-dalek = { workspace = true, optional = true }
+chrono = { workspace = true, optional = true }
 rustok-api = { workspace = true, optional = true }
 sea-orm.workspace = true
 sea-orm-migration.workspace = true

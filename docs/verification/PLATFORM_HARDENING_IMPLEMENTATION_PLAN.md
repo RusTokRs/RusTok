@@ -621,10 +621,15 @@ structurally rather than through a broad text allowlist.
      Changed Standard scope now has a distinct read-only archive handoff
      and linked inventory planner preserving source marker provenance,
      deferring the target marker and refusing any dependency on that
-     deferred marker. Ordinary execution remains closed. Targeted synthetic
-     handoff and actual stock CLI review evidence are pending; actual
-     database endpoint authorization, data-owner contracts, and cross-scope
-     execution remain separate.
+     deferred marker. Ordinary execution remains closed. [Run 51987664635](https://github.com/RusTokRs/RusTok/actions/runs/51987664635)
+     on `a1ab15e0` passed fifteen exact unit invocations, both physical
+     fixtures, formatting and actual stock CLI/exporter review.
+     A distinct signature-gated isolated execution command now requires
+     exact request, signed target/source/schema evidence and current
+     bounded authority, using the same locked runner without ordinary
+     marker changes. Real signed-execution fixture evidence is pending;
+     issuer integration, endpoint/data-owner contracts, durable operation
+     admission and serving remain separate.
      Verify empty
      and retained-data cases, preserve owner rows/objects/history and expose
      partial outcome; Core, active dependency, integrity and security failures
