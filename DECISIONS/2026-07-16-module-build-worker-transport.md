@@ -113,6 +113,15 @@ performs post-build inspection. `cargo-component` is not a parallel or fallback
 build path. This follows the current Bytecode Alliance guidance that native
 Rust tooling emits WASI P2 components directly.
 
+The SDK generator is a maintainer/release tool, not a guest dependency.
+Its checked-in Rust output must be reproducibly generated from the sole WIT
+source by the checksum-pinned Bytecode Alliance CLI and the pinned formatter.
+This satisfies the existing deny-build-scripts policy without granting a
+special case to the SDK or excluding inactive target packages from archive
+verification. The guest allocator likewise uses only WASM linear memory.
+Only actual cold-cache and component verification may establish the new
+dependency closure; SDK release remains a separate provenance input.
+
 The requested WIT package, version and world identify the single canonical
 SDK contract and remain exact immutable request/provenance facts. A concrete
 Component Model binary does not encode its original source package/world

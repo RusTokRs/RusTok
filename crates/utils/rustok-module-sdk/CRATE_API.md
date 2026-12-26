@@ -4,7 +4,10 @@
 
 `rustok-module-sdk` is the standalone, product-neutral Rust author SDK for untrusted RusToK WebAssembly module components:
 - **Single Canonical WIT Source:** Owns the definitive WebAssembly Interface Type (WIT) contract defined in `wit/module-runtime.wit` (`rustok:module@1.0.0/module-runtime`).
-- **Component Model Guest Bindings:** Automatically generates guest bindings and export macros using Bytecode Alliance's `wit-bindgen`.
+- **Component Model Guest Bindings:** Maintainer-side pinned Bytecode Alliance
+  `wit-bindgen` generates the guest imports, trait and export macros once
+  from the canonical WIT. The shipped Rust is byte-for-byte regenerated in CI;
+  guest builds consume it without executing code generation or build scripts.
 - **No Platform Runtime Dependencies:** Intentionally decoupled from databases, HTTP hosts, Axum, SeaORM, and platform composition roots. Guest components depend strictly on this lightweight SDK.
 - **Symmetric Host-Guest Interface:** Host execution engines (e.g. `rustok-sandbox`) compile against the exact same WIT definition, guaranteeing ABI compatibility without manual struct duplication.
 

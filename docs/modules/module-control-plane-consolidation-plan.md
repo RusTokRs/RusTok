@@ -2786,6 +2786,12 @@ The terminal result contains:
   Wasmtime host binding consumes that exact file rather than retaining an
   inline duplicate. The SDK is product-neutral and has no server, database,
   marketplace, AI, Alloy, network-client, or platform-runtime dependency.
+  The SDK's pinned maintainer-side generator now emits reproducible shipped
+  Rust, so the untrusted guest build does not need the generator's
+  build-script-bearing dependency closure. Its WASI P2-only dynamic allocator
+  uses script-free `talc`; the worker still verifies every lock archive
+  before Cargo. The new cold-cache and component CI evidence is pending in
+  the [SDK owner plan](../../crates/utils/rustok-module-sdk/docs/implementation-plan.md#script-free-guest-dependency-closure).
 - [x] Add `rustok module` CLI flows for init, validate, test, build, package,
   inspect, and publish through existing CLI provider contracts.
   `rustok-modules-cli` now implements the canonical init/validate/test/build/

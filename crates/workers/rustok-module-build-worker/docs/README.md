@@ -536,7 +536,7 @@ reports per-package parser denials, and calls the full cache-staging gate
 with the rendered fail-closed policy. The checkout SDK remains a local
 package in that fixture lock; it is excluded from the registry archive
 inventory and cannot certify publication or full worker admission.
-Expected build-script refusal is evidence of the unresolved dependency
+Previous build-script refusal was evidence of the unresolved dependency
 contract, not permission to execute or allow arbitrary build scripts.
 [Run 51902013907](https://github.com/RusTokRs/RusTok/actions/runs/51902013907)
 on `58608be` checked 38 registry archives and 6,141,646 compressed
@@ -552,6 +552,17 @@ evidence artifacts. The other 26 passed the individual archive parser,
 not the full build gate. The complete stage refused with
 `build_script_denied`, before any worker Cargo execution; no script was
 granted and the two prepublication guest executions remained green.
+
+The SDK now ships maintainer-generated bindings instead of a guest build
+macro/runtime dependency and a target-local `talc` allocator instead of
+`dlmalloc`. The new dependency-only lock preflight has four registry
+archives, not 38; it still excludes the unpublished local SDK. The
+unchanged production parser and complete cache staging are required to
+accept every exact archive, reconstruct the immutable seed and verify its
+tree/digest. The focused CI records every package identity/checksum, zero
+denials and the reproducible snapshot digest only on real success.
+CI and publication evidence remain pending; no build-script permission,
+target exemption, archive substitution or alternate source is introduced.
 
 The resolved metadata package identities and edges must be a subset of the
 exact verified lock graph; ambiguous short dependency identities, unknown

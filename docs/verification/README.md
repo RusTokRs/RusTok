@@ -400,6 +400,17 @@ Actual Wasmtime successes/refusals repeated; both complete cache stages again
 refused the 12 build-script violations. Neither expected dependency refusal
 nor local WIT acceptance is production build admission or deployment.
 
+The new SDK source removes the guest codegen dependency closure by shipping
+pinned maintainer-generated Rust, and replaces the allocator with
+`talc 5.1.1`. The rendered CI regenerates those bytes with the exact pinned
+`wit-bindgen-cli 0.63.0` executable and Rustfmt 1.100.1 before compiling the
+unchanged fixtures. It must accept all four registry archives with the
+unchanged worker policy, reconstruct and recheck the cold seed, verify
+actual extracted WIT and prove linear-memory growth on a larger UTF-8
+round trip. Previous refusal remains historical evidence; new runtime
+results are pending. Publication and full isolated worker admission remain
+separate.
+
 Dependency-specific checks on manifest/lockfile changes, release workflows,
 and required repository approval evaluators retain their own triggers.
 

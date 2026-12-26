@@ -107,11 +107,11 @@ async fn rendered_component_executes_scenario_and_denies_ungranted_capability() 
         "expected the guest to propagate the broker topic refusal"
     );
 
-    // A derived synthetic UTF-8 payload exercises a larger canonical ABI
-    // allocation and round-trip after the denied executions. Do not change
-    // the source scenario, payload or its granted fixture.
+    // A derived synthetic UTF-8 payload exercises multiple linear-memory
+    // allocations and growth after the denied executions. Stay under the
+    // original broker byte ceiling; do not change the source or its grant.
     let mut larger = scenario.clone();
-    larger.input = json!({ "message": "guest-\u{1f30d}".repeat(256) });
+    larger.input = json!({ "message": "guest-\u{1f30d}".repeat(4096) });
     larger.expectation = LocalSandboxExpectation::Success {
         output: larger.input.clone(),
     };
@@ -130,6 +130,10 @@ async fn rendered_component_executes_scenario_and_denies_ungranted_capability() 
     fuel.push(outcome.metrics.instructions_consumed.unwrap());
     memory.push(outcome.metrics.peak_memory_bytes.unwrap());
     calls.push(outcome.metrics.capability_calls);
+    assert!(
+        memory[2] > memory[0].max(memory[1]),
+        "the larger round trip must exercise actual linear-memory growth"
+    );
     assert!(
         fuel.iter()
             .all(|&count| count > 0 && count <= scenario.policy.limits.instruction_budget)

@@ -718,12 +718,12 @@ checksum = "{checksum}"
         Instant::now() + std::time::Duration::from_secs(15)
     }
 
-    /// Diagnose the exact prepublication fixture's registry archive policy.
-    /// The checkout-only SDK is deliberately not a published registry package;
-    /// neither this lock nor a successful individual archive check is admission.
+    /// Verify the exact prepublication fixture's entire registry closure and
+    /// cold seed using unchanged production policy. The checkout-only SDK is
+    /// not a registry package, so this is not full build admission.
     #[test]
     #[ignore = "requires the rendered WASI CI fixture lock and fetched archives"]
-    fn rendered_fixture_registry_dependencies_are_checked_before_admission() {
+    fn rendered_fixture_registry_dependencies_pass_strict_cache_gate() {
         assert_eq!(
             std::env::var("RUSTOK_RENDERED_COMPONENT_CI")
                 .ok()
@@ -805,6 +805,7 @@ checksum = "{checksum}"
         let mut checked = 0_usize;
         let mut compressed_bytes = 0_u64;
         let mut denials = Vec::new();
+        let mut archives = Vec::new();
         let until = Instant::now() + std::time::Duration::from_secs(120);
         const TOTAL_BUDGET: u64 = 1024 * 1024 * 1024;
         let code = |error: &CacheError| match error {
@@ -836,6 +837,11 @@ checksum = "{checksum}"
             .expect("copy exact registry archive from CI cache");
             assert_eq!(file.digest, format!("sha256:{checksum}"));
             compressed_bytes += file.bytes;
+            archives.push(serde_json::json!({
+                "name": package.name,
+                "version": package.version,
+                "checksum": checksum,
+            }));
             // Inspect each checksum-verified archive independently with the
             // production parser, so a first refusal cannot hide other blockers.
             if let Err(error) = inspect_crate(
@@ -854,20 +860,29 @@ checksum = "{checksum}"
                 }));
             }
         }
-        assert!(checked > 0);
-        // Finally invoke the actual complete cache-staging boundary with the
-        // same parsed lock and cold archive-only provider. No Cargo or guest
-        // build runs on this path, and no policy permission is changed.
-        let stage_error = stage_metadata_home(
+        assert_eq!(
+            archives
+                .iter()
+                .map(|row| row["name"].as_str().unwrap())
+                .collect::<BTreeSet<_>>(),
+            BTreeSet::from(["allocator-api2", "lock_api", "scopeguard", "talc"]),
+            "unexpected registry closure; review and qualify every new dependency"
+        );
+        assert_eq!(checked, archives.len());
+        // Call the actual complete cache stage, then reconstruct and verify
+        // its immutable seed, without changing the rendered fail-closed policy.
+        let metadata = root.path("metadata");
+        let stage = stage_metadata_home(
             &provider,
-            &root.path("metadata"),
+            &metadata,
             &policy.lock_digest,
             &locked,
             policy,
             TOTAL_BUDGET,
             until,
-        )
-        .expect_err("strict prepublication fixture must not pass the worker cache gate");
+        );
+        let stage_error = stage.as_ref().err().map(code);
+        let snapshot_digest = stage.as_ref().ok().map(CacheSnapshot::digest);
         println!(
             "rendered-dependency-policy: {}",
             serde_json::json!({
@@ -875,19 +890,24 @@ checksum = "{checksum}"
                 "lock_digest": policy.lock_digest,
                 "registry_archives_checked": checked,
                 "compressed_bytes": compressed_bytes,
+                "archives": archives,
                 "denials": denials,
-                "stage_error": code(&stage_error),
+                "stage_error": stage_error,
+                "snapshot_digest": snapshot_digest,
             })
         );
-        assert!(matches!(stage_error, CacheError::BuildScriptDenied));
-        for name in ["wit-bindgen", "libc"] {
-            assert!(
-                denials
-                    .iter()
-                    .any(|row| row["name"] == name && row["code"] == "build_script_denied"),
-                "expected real locked build-script refusal for {name}"
-            );
-        }
+        assert!(
+            denials.is_empty(),
+            "strict archive policy denied a dependency"
+        );
+        let snapshot = stage.expect("complete registry cache staging must succeed");
+        let seed = snapshot
+            .stage_cache_seed(&metadata, &root.path("seed"), TOTAL_BUDGET, until)
+            .expect("reconstruct the immutable cold cache seed");
+        snapshot
+            .verify_seed(&seed, until)
+            .expect("verify the exact cold seed");
+        println!("rendered-dependency-seed: {}", snapshot.digest());
     }
 
     #[test]
@@ -1099,6 +1119,43 @@ checksum = "{checksum}"
                 deadline()
             ),
             Err(CacheError::Unverified)
+        ));
+    }
+
+    #[test]
+    fn exact_archive_checksum_does_not_grant_build_scripts_or_native_links() {
+        let root = Fixture::new();
+        let mut script = MANIFEST.to_vec();
+        script.extend_from_slice(b"build = \"build.rs\"\n");
+        let (locked, digest) = fixture_archive(&root, &crate_archive(&script, false));
+        assert!(matches!(
+            stage_metadata_home(
+                &root.path("provider"),
+                &root.path("metadata"),
+                &digest,
+                &locked,
+                &cache_policy(),
+                1024 * 1024,
+                deadline()
+            ),
+            Err(CacheError::BuildScriptDenied)
+        ));
+
+        let root = Fixture::new();
+        let mut links = MANIFEST.to_vec();
+        links.extend_from_slice(b"links = \"example_native\"\n");
+        let (locked, digest) = fixture_archive(&root, &crate_archive(&links, false));
+        assert!(matches!(
+            stage_metadata_home(
+                &root.path("provider"),
+                &root.path("metadata"),
+                &digest,
+                &locked,
+                &cache_policy(),
+                1024 * 1024,
+                deadline()
+            ),
+            Err(CacheError::NativeLinkDenied)
         ));
     }
 

@@ -49,10 +49,20 @@ jobs:
         with:
           key: rendered-wasi-component-${{ matrix.fixture }}
       - name: Check SDK and template source contracts
+        shell: bash
         run: |
+          set -euo pipefail
           node scripts/verify/verify-module-template.mjs
-          node scripts/verify/verify-module-sdk-wit.mjs
           node scripts/verify/verify-module-build-worker-isolation.mjs
+          tool_dir="$RUNNER_TEMP/rustok-wit-bindgen"
+          mkdir -p "$tool_dir"
+          curl --fail --silent --show-error --location --max-time 60 \
+            https://github.com/bytecodealliance/wit-bindgen/releases/download/v0.63.0/wit-bindgen-0.63.0-x86_64-linux.tar.gz \
+            --output "$tool_dir/release.tar.gz"
+          echo "bf4efe883ab70d34a4740253911dda20caf895d58a003af58369506b04684cbe  $tool_dir/release.tar.gz" | sha256sum --check
+          tar -xzf "$tool_dir/release.tar.gz" -C "$tool_dir" --strip-components=1 \
+            wit-bindgen-0.63.0-x86_64-linux/wit-bindgen
+          node scripts/verify/verify-module-sdk-wit.mjs --check-generated "$tool_dir/wit-bindgen"
       - name: Render exact standalone author fixture
         if: matrix.fixture == 'template'
         shell: bash
@@ -155,16 +165,18 @@ jobs:
           }
           (temp / "rendered-component-evidence.json").write_text(json.dumps(evidence, indent=2) + "\n")
           PYTHON
-      - name: Diagnose strict worker dependency policy on actual fixture lock archives
+      - name: Verify strict worker dependency policy on actual fixture lock archives
         shell: bash
         env:
           RUSTOK_RENDERED_COMPONENT_CI: "1"
         run: |
           set -euo pipefail
-          cargo test --locked -p rustok-module-build-worker --lib offline_cache::tests::rendered_fixture_registry_dependencies_are_checked_before_admission -- --ignored --exact --nocapture | tee "$RUNNER_TEMP/rendered-dependency-policy.log"
+          cargo test --locked -p rustok-module-build-worker --lib offline_cache::tests::rendered_fixture_registry_dependencies_pass_strict_cache_gate -- --ignored --exact --nocapture | tee "$RUNNER_TEMP/rendered-dependency-policy.log"
           grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/rendered-dependency-policy.log"
+          cargo test --locked -p rustok-module-build-worker --lib offline_cache::tests::exact_archive_checksum_does_not_grant_build_scripts_or_native_links -- --exact | tee "$RUNNER_TEMP/rendered-dependency-refusals.log"
+          grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/rendered-dependency-refusals.log"
           python3 - <<'PYTHON'
-          import json, os, re
+          import json, os, re, tomllib
           from pathlib import Path
           temp = Path(os.environ["RUNNER_TEMP"])
           path = temp / "rendered-component-evidence.json"
@@ -176,12 +188,19 @@ jobs:
           result = json.loads(rows[0])
           assert result["scope"] == "checkout-sdk-registry-archives-only"
           assert result["lock_digest"] == "sha256:" + evidence["fixture_lock_sha256"]
-          assert 0 < result["registry_archives_checked"] <= 128
+          assert result["registry_archives_checked"] == len(result["archives"]) == 4
           assert 0 < result["compressed_bytes"] <= 1024 ** 3
-          assert result["stage_error"] == "build_script_denied"
-          assert 2 <= len(result["denials"]) <= result["registry_archives_checked"]
-          assert {"wit-bindgen", "libc"} <= {row["name"] for row in result["denials"] if row["code"] == "build_script_denied"}
-          assert all(re.fullmatch(r"[0-9a-f]{64}", row["checksum"]) for row in result["denials"])
+          assert result["stage_error"] is None and result["denials"] == []
+          assert re.fullmatch(r"sha256:[0-9a-f]{64}", result["snapshot_digest"])
+          assert {row["name"] for row in result["archives"]} == {"allocator-api2", "lock_api", "scopeguard", "talc"}
+          assert all(re.fullmatch(r"[0-9a-f]{64}", row["checksum"]) for row in result["archives"])
+          lock = tomllib.loads((temp / "rendered-module-component/Cargo.lock").read_text())
+          expected = {(p["name"], p["version"], p["checksum"]) for p in lock["package"] if "source" in p}
+          assert {(p["name"], p["version"], p["checksum"]) for p in result["archives"]} == expected
+          seed = [line.removeprefix("rendered-dependency-seed: ") for line in
+                  (temp / "rendered-dependency-policy.log").read_text().splitlines()
+                  if line.startswith("rendered-dependency-seed: ")]
+          assert seed == [result["snapshot_digest"]]
           evidence["dependency_policy_diagnostic"] = result
           path.write_text(json.dumps(evidence, indent=2) + "\n")
           PYTHON
@@ -301,6 +320,8 @@ jobs:
               assert re.fullmatch(r"sha256:[0-9a-f]{64}", result[key])
           for key in ("instructions_consumed", "peak_memory_bytes"):
               assert len(result[key]) == 3 and all(type(n) is int and n >= 0 for n in result[key])
+          peak = result["peak_memory_bytes"]
+          assert peak[2] > max(peak[:2])
           evidence["local_sandbox"] = result
           path.write_text(json.dumps(evidence, indent=2) + "\n")
           PYTHON

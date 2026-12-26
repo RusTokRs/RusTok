@@ -91,14 +91,13 @@ Alloy's 13,133-byte binary, SHA-256
 `e942487430c338e99bd734c3b2b8dbaf0ae099c1a22d40b65667610444c65043`,
 also imports only the broker and exports only `run`. It passed the
 same three successful requests and both denial controls.
-Production worker admission remains open. Published lockfile and strict
-dependency policy admission are still separate; pinned `wit-bindgen`
-includes a registry dependency build script, and `dlmalloc` locks
-the non-Wasm Unix dependency `libc`, which also has a build script.
+Production worker admission remains open. The previous SDK lock included
+the pinned `wit-bindgen` build-script-bearing registry graph, and `dlmalloc`
+locked the non-Wasm Unix dependency `libc`, which also has a build script.
 The worker checks every lock archive, not just selected target packages.
-A focused CI diagnostic now checks each actual fixture lock's fetched,
+A focused CI diagnostic checked each actual fixture lock's fetched,
 checksum-verified registry archive with the worker's existing parser and
-requires refusal by the complete cache-staging gate with the unchanged
+required refusal by the complete cache-staging gate with the unchanged
 policy. [Run 51902013907](https://github.com/RusTokRs/RusTok/actions/runs/51902013907)
 on `58608be` passed both diagnostic jobs: each checked 38 registry
 archives, 6,141,646 compressed bytes, lock digest
@@ -139,7 +138,31 @@ accepted both. All four identity, signature and root-drift tests passed in
 each job, and the pinned stdin and nonzero-exit tests, real Wasmtime successes
 and capability refusals repeated successfully. The 38-archive diagnostics
 again proved 12 build-script denials and complete cache-stage refusal for each
-fixture. The registry policy blocker and publication remain open.
+fixture. That evidence describes the former SDK dependency graph.
+
+## Script-free guest dependency closure
+
+The SDK now generates its guest Rust before release, using the checksum-pinned
+Bytecode Alliance `wit-bindgen-cli 0.63.0` and pinned Rustfmt. The emitted
+`src/module_runtime.rs` is a deterministic projection of the sole WIT source,
+not a second hand-maintained ABI. CI independently regenerates and compares
+the exact bytes. The SDK supplies only the required link/constructor hooks;
+the guest compiler no longer depends on `wit-bindgen` or its macro/build
+graph. The WASI P2-only allocator changes from `dlmalloc` (which locks Unix
+`libc`) to `talc 5.1.1`'s upstream single-threaded dynamic Wasm allocator,
+without a new native dependency or ambient host import. The public SDK
+contract, version and WIT are unchanged.
+
+A dependency-only Cargo 1.100.1 preflight using the checkout SDK generated
+a four-archive registry closure: `talc 5.1.1`, `allocator-api2 0.4.0`,
+`lock_api 0.4.14`, and `scopeguard 1.2.0`. All four exact archives match
+their registry checksums and lack enabled build scripts or native link
+declarations. This is metadata/source inspection, not worker admission.
+Repeat CI must prove those exact archives pass the unchanged worker cache
+stage and immutable seed verification, actual WIT acceptance, larger
+UTF-8 memory growth and both broker refusals for Template and Alloy.
+Until then the changed dependency closure is unverified at runtime; actual
+SDK publication and the complete registry-backed lock/build remain open.
 
 The SDK and template package manifests declare their own unchanged
 `0.1.0` release identities in accordance with the
