@@ -17,6 +17,8 @@ on:
       - 'crates/workers/rustok-sandbox/src/capability/**'
       - 'scripts/verify/verify-module-template.mjs'
       - 'scripts/verify/verify-module-sdk-wit.mjs'
+      - 'scripts/verify/verify-module-sdk-package.py'
+      - 'LICENSE'
   workflow_dispatch:
 
 permissions:
@@ -63,6 +65,25 @@ jobs:
           tar -xzf "$tool_dir/release.tar.gz" -C "$tool_dir" --strip-components=1 \
             wit-bindgen-0.63.0-x86_64-linux/wit-bindgen
           node scripts/verify/verify-module-sdk-wit.mjs --check-generated "$tool_dir/wit-bindgen"
+      - name: Package exact unpublished SDK and verify archive source
+        shell: bash
+        run: |
+          set -euo pipefail
+          package="$RUNNER_TEMP/rustok-sdk-package"
+          mkdir "$package"
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/rustok-sdk-package-target"
+          version="$(python3 -c 'import tomllib; print(tomllib.load(open("crates/utils/rustok-module-sdk/Cargo.toml", "rb"))["package"]["version"])')"
+          cargo package --locked --no-verify -p rustok-module-sdk
+          archive="$package/rustok-module-sdk-$version.crate"
+          cp "$CARGO_TARGET_DIR/package/rustok-module-sdk-$version.crate" "$archive"
+          python3 scripts/verify/verify-module-sdk-package.py \
+            --archive "$archive" --output "$package/unpacked" --revision "$GITHUB_SHA" \
+            | tee "$package/package-evidence.json"
+          sdk="$package/unpacked/rustok-module-sdk-$version"
+          cargo test --locked --manifest-path "$sdk/Cargo.toml" --test author_api \
+            author_api_exposes_the_generated_host_import_signature -- --exact \
+            | tee "$RUNNER_TEMP/packaged-sdk-author-api.log"
+          grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/packaged-sdk-author-api.log"
       - name: Render exact standalone author fixture
         if: matrix.fixture == 'template'
         shell: bash
@@ -109,7 +130,7 @@ jobs:
           assert tomllib.loads((root / "rust-toolchain.toml").read_text())["toolchain"]["channel"] == "1.100.1"
           (temp / "rendered-source-digests.json").write_text(json.dumps(files, sort_keys=True))
           PYTHON
-      - name: Compile exact guest with checkout SDK (prepublication only)
+      - name: Compile exact guest from unpublished SDK archive
         shell: bash
         env:
           RUSTOK_FIXTURE: ${{ matrix.fixture }}
@@ -117,10 +138,11 @@ jobs:
           set -euo pipefail
           cd "$RUNNER_TEMP/rendered-module-component"
           export CARGO_TARGET_DIR="$RUNNER_TEMP/rendered-module-component-target"
-          # The SDK is not published. An explicit external Cargo override
-          # proves this revision of the SDK with unchanged rendered sources.
-          # It is not a crates.io release lock or worker build admission.
-          patch="patch.crates-io.rustok-module-sdk.path=\"$GITHUB_WORKSPACE/crates/utils/rustok-module-sdk\""
+          # Explicit local patch to the verified unpacked release candidate,
+          # never to the checkout. This is not a crates.io release lock.
+          version="$(python3 -c 'import json, os; from pathlib import Path; print(json.loads((Path(os.environ["RUNNER_TEMP"]) / "rustok-sdk-package/package-evidence.json").read_text())["version"])')"
+          sdk="$RUNNER_TEMP/rustok-sdk-package/unpacked/rustok-module-sdk-$version"
+          patch="patch.crates-io.rustok-module-sdk.path=\"$sdk\""
           cargo --config "$patch" generate-lockfile
           cargo --config "$patch" fetch --locked
           cargo --config "$patch" metadata --locked --offline --format-version 1 > "$RUNNER_TEMP/rendered-component-metadata.json"
@@ -134,8 +156,10 @@ jobs:
           local = {p["name"]: p for p in packages if p["source"] is None}
           assert set(local) == {"contract-module", "rustok-module-sdk"}
           assert Path(local["contract-module"]["manifest_path"]).resolve() == (source / "Cargo.toml").resolve()
-          sdk = (Path(os.environ["GITHUB_WORKSPACE"]) / "crates/utils/rustok-module-sdk/Cargo.toml").resolve()
+          release = json.loads((root / "rustok-sdk-package/package-evidence.json").read_text())
+          sdk = (root / "rustok-sdk-package/unpacked" / ("rustok-module-sdk-" + release["version"]) / "Cargo.toml").resolve()
           assert Path(local["rustok-module-sdk"]["manifest_path"]).resolve() == sdk
+          assert local["rustok-module-sdk"]["version"] == release["version"]
           pinned = tomllib.loads((source / "Cargo.toml").read_text())["dependencies"]["rustok-module-sdk"]["version"]
           assert pinned == "=" + local["rustok-module-sdk"]["version"]
           assert all(p["source"] is None or p["source"] == "registry+https://github.com/rust-lang/crates.io-index"
@@ -154,9 +178,17 @@ jobs:
                   for p in source.rglob("*") if p.is_file() and p.name != "Cargo.lock"} == original
           component = temp / "rendered-module-component-target/wasm32-wasip2/release/contract_module.wasm"
           assert component.is_file() and 0 < component.stat().st_size <= 64 * 1024 * 1024
+          package = temp / "rustok-sdk-package"
+          release = json.loads((package / "package-evidence.json").read_text())
+          sdk = package / "unpacked" / ("rustok-module-sdk-" + release["version"])
+          observed = {str(p.relative_to(sdk)): hashlib.sha256(p.read_bytes()).hexdigest()
+                      for p in sdk.rglob("*") if p.is_file()}
+          assert observed == release["file_sha256"], "packaged SDK bytes changed during guest compilation"
+          assert hashlib.sha256((package / release["archive"]).read_bytes()).hexdigest() == release["archive_sha256"]
           evidence = {
               "revision": os.environ["GITHUB_SHA"],
-              "scope": "checkout-sdk-prepublication",
+              "scope": "packaged-sdk-prepublication",
+              "sdk_package": release,
               "fixture": os.environ["RUSTOK_FIXTURE"],
               "rendered_source_sha256": original,
               "fixture_lock_sha256": hashlib.sha256((source / "Cargo.lock").read_bytes()).hexdigest(),
@@ -171,6 +203,8 @@ jobs:
           RUSTOK_RENDERED_COMPONENT_CI: "1"
         run: |
           set -euo pipefail
+          cargo test --locked -p rustok-module-build-worker --lib offline_cache::tests::rendered_sdk_package_archive_passes_strict_policy -- --ignored --exact --nocapture | tee "$RUNNER_TEMP/rendered-packaged-sdk-policy.log"
+          grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/rendered-packaged-sdk-policy.log"
           cargo test --locked -p rustok-module-build-worker --lib offline_cache::tests::rendered_fixture_registry_dependencies_pass_strict_cache_gate -- --ignored --exact --nocapture | tee "$RUNNER_TEMP/rendered-dependency-policy.log"
           grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/rendered-dependency-policy.log"
           cargo test --locked -p rustok-module-build-worker --lib offline_cache::tests::exact_archive_checksum_does_not_grant_build_scripts_or_native_links -- --exact | tee "$RUNNER_TEMP/rendered-dependency-refusals.log"
@@ -186,7 +220,7 @@ jobs:
                   if line.startswith("rendered-dependency-policy: ")]
           assert len(rows) == 1
           result = json.loads(rows[0])
-          assert result["scope"] == "checkout-sdk-registry-archives-only"
+          assert result["scope"] == "packaged-sdk-registry-archives-only"
           assert result["lock_digest"] == "sha256:" + evidence["fixture_lock_sha256"]
           assert result["registry_archives_checked"] == len(result["archives"]) == 4
           assert 0 < result["compressed_bytes"] <= 1024 ** 3
@@ -201,6 +235,20 @@ jobs:
                   (temp / "rendered-dependency-policy.log").read_text().splitlines()
                   if line.startswith("rendered-dependency-seed: ")]
           assert seed == [result["snapshot_digest"]]
+          release = evidence["sdk_package"]
+          assert sorted(result["archives"], key=lambda p: p["name"]) == release["registry_archives"]
+          pkg_rows = [line.removeprefix("rendered-packaged-sdk: ") for line in
+                      (temp / "rendered-packaged-sdk-policy.log").read_text().splitlines()
+                      if line.startswith("rendered-packaged-sdk: ")]
+          assert len(pkg_rows) == 1
+          package_result = json.loads(pkg_rows[0])
+          assert package_result["scope"] == "unpublished-sdk-local-archive-only"
+          assert package_result["decision"] == "accepted_by_archive_parser"
+          assert package_result["version"] == release["version"]
+          assert package_result["archive_digest"] == "sha256:" + release["archive_sha256"]
+          assert package_result["archive_bytes"] == release["archive_bytes"]
+          assert 0 < package_result["expanded_bytes"] <= 8 * 1024 * 1024
+          evidence["sdk_package_policy"] = package_result
           evidence["dependency_policy_diagnostic"] = result
           path.write_text(json.dumps(evidence, indent=2) + "\n")
           PYTHON
@@ -271,7 +319,7 @@ jobs:
                   if line.startswith("rendered-extracted-wit: ")]
           assert len(rows) == 1
           result = json.loads(rows[0])
-          assert result["scope"] == "checkout-sdk-extracted-wit-diagnostic"
+          assert result["scope"] == "packaged-sdk-extracted-wit-diagnostic"
           assert result["component_sha256"] == evidence["component_sha256"]
           assert result["tool_sha256"] == "sha256:694cb37dcda84a5d557334c1db882b986e43061abdb0af976b41b1614ee4530b"
           for key in ("extracted_wit_sha256", "canonical_wit_sha256"):
@@ -335,6 +383,9 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: rendered-wasi-component-evidence-${{ matrix.fixture }}-${{ github.run_id }}
-          path: ${{ runner.temp }}/rendered-component-evidence.json
+          path: |
+            ${{ runner.temp }}/rendered-component-evidence.json
+            ${{ runner.temp }}/rustok-sdk-package/*.crate
+            ${{ runner.temp }}/rustok-sdk-package/package-evidence.json
           if-no-files-found: error
           retention-days: 7

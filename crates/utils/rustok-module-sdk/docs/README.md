@@ -88,6 +88,25 @@ allocator or panic handler, enable guest threads, or introduce ambient WASI.
 The worker checks every locked archive, including inactive targets; no policy
 exception is made for the SDK.
 
+## Prepublication package verification
+
+The [rendered component workflow](../../../../.github/workflows/rendered-wasi-component.yml)
+packages the SDK from a clean exact revision using
+`cargo package --locked --no-verify -p rustok-module-sdk`. The canonical
+repository LICENSE is copied by Cargo through `license-file`, without
+changing its contents or SPDX metadata; the SDK package includes its API
+contract, WIT, generated source and native author test. The checked-in
+[package verifier](../../../../scripts/verify/verify-module-sdk-package.py)
+requires the complete exact source inventory, normalized standalone manifest,
+clean revision identity, package lock and checksums, then extracts only the
+verified regular files into a new directory. CI runs the package's exact
+native author API test and compiles the unchanged standalone and Alloy
+fixtures against that unpacked SDK. The worker inspects the actual local
+compressed archive under strict policy separately from all four locked
+registry dependencies. Evidence and the candidate `.crate` are retained in
+CI artifacts. No registry record or checksum for the unpublished SDK is
+fabricated; the isolated release build remains a later gate.
+
 The build worker compiles guest crates with the pinned component toolchain and
 then derives the WIT surface from the produced component. Admission rejects an
 artifact whose imports, exports, package, world, or package version differs

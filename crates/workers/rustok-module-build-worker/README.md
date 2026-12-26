@@ -80,8 +80,11 @@ actual immutable OCI copy/mount of the verified cold seed, independent registry 
 execution and physical settlement remain separate deployment evidence.
 Both rendered checkout-SDK components pass actual pinned WIT extraction,
 canonical signature checks and the complete four-registry-archive cold cache
-stage and seed verification under unchanged strict policy. Published SDK lock,
-full isolated worker admission and hardened deployment remain unverified.
+stage and seed verification under unchanged strict policy. A new CI check
+also inspects the actual unpublished SDK Cargo archive with the same parser
+and compiles guests from its verified extraction, not the checkout.
+Published SDK lock, full isolated worker admission and hardened deployment
+remain unverified.
 
 See [local documentation](./docs/README.md) and the
 [control-plane plan](../../../docs/modules/module-control-plane-consolidation-plan.md).

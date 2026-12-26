@@ -718,9 +718,78 @@ checksum = "{checksum}"
         Instant::now() + std::time::Duration::from_secs(15)
     }
 
+    /// Inspect the actual local Cargo package with the unchanged archive
+    /// parser. Its digest is local package evidence, not a registry checksum.
+    #[test]
+    #[ignore = "requires the packaged SDK and rendered WASI CI fixture"]
+    fn rendered_sdk_package_archive_passes_strict_policy() {
+        assert_eq!(
+            std::env::var("RUSTOK_RENDERED_COMPONENT_CI")
+                .ok()
+                .as_deref(),
+            Some("1")
+        );
+        let temp = PathBuf::from(std::env::var_os("RUNNER_TEMP").expect("CI temp directory"))
+            .canonicalize()
+            .unwrap();
+        let source = temp.join("rendered-module-component");
+        let mut request = fixture_request();
+        let lock = fs::read(source.join("Cargo.lock")).unwrap();
+        request.dependency_policy.lock_digest =
+            format!("sha256:{}", hex::encode(Sha256::digest(&lock)));
+        let locked = read_verified_lock(&source, &request).expect("actual fixture lock");
+        let sdk = locked
+            .packages
+            .keys()
+            .find(|p| p.name == "rustok-module-sdk")
+            .expect("actual SDK identity");
+        assert!(sdk.source.is_none());
+        assert!(locked.packages[sdk].checksum.is_none());
+        let archive_name = format!("{}-{}.crate", sdk.name, sdk.version);
+        let package_path = temp.join("rustok-sdk-package");
+        let evidence: serde_json::Value =
+            serde_json::from_slice(&fs::read(package_path.join("package-evidence.json")).unwrap())
+                .unwrap();
+        assert_eq!(evidence["scope"], "unpublished-cargo-package");
+        assert_eq!(evidence["archive"], archive_name);
+        assert_eq!(evidence["version"], sdk.version);
+        let package = OutputDirectory::open(&package_path).unwrap();
+        let root = Fixture::new();
+        let copied = root.path("archive");
+        create_home(&copied).unwrap();
+        let until = deadline();
+        let file = copy_file(&package, &copied, &archive_name, 1024 * 1024, until)
+            .expect("copy exact unpublished SDK archive");
+        assert_eq!(
+            file.digest,
+            format!("sha256:{}", evidence["archive_sha256"].as_str().unwrap())
+        );
+        assert_eq!(file.bytes, evidence["archive_bytes"].as_u64().unwrap());
+        let (expanded, _) = inspect_crate(
+            &copied,
+            &archive_name,
+            sdk,
+            &request.dependency_policy,
+            8 * 1024 * 1024,
+            until,
+        )
+        .expect("strict archive parser must accept the locally packaged SDK");
+        println!(
+            "rendered-packaged-sdk: {}",
+            serde_json::json!({
+                "scope": "unpublished-sdk-local-archive-only",
+                "version": sdk.version,
+                "archive_digest": file.digest,
+                "archive_bytes": file.bytes,
+                "expanded_bytes": expanded,
+                "decision": "accepted_by_archive_parser",
+            })
+        );
+    }
+
     /// Verify the exact prepublication fixture's entire registry closure and
-    /// cold seed using unchanged production policy. The checkout-only SDK is
-    /// not a registry package, so this is not full build admission.
+    /// cold seed using unchanged production policy. The locally packaged SDK
+    /// is not a registry package, so this is not full build admission.
     #[test]
     #[ignore = "requires the rendered WASI CI fixture lock and fetched archives"]
     fn rendered_fixture_registry_dependencies_pass_strict_cache_gate() {
@@ -886,7 +955,7 @@ checksum = "{checksum}"
         println!(
             "rendered-dependency-policy: {}",
             serde_json::json!({
-                "scope": "checkout-sdk-registry-archives-only",
+                "scope": "packaged-sdk-registry-archives-only",
                 "lock_digest": policy.lock_digest,
                 "registry_archives_checked": checked,
                 "compressed_bytes": compressed_bytes,

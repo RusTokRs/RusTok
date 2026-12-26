@@ -420,6 +420,18 @@ Wasmtime. See [SDK evidence](../../crates/utils/rustok-module-sdk/docs/implement
 Previous refusal remains historical evidence. Publication and full isolated
 worker admission remain separate.
 
+The prepublication workflow now creates the actual SDK Cargo package and
+checks the exact source inventory, canonical license, normalized standalone
+manifest, clean revision and package lock before unpacking. It runs the exact
+native package author API test, compiles both generated fixtures from the
+same archive extraction using an external local patch, checks all extracted
+files remain identical, and independently inspects the SDK archive through the
+worker's existing strict parser. The four registry archives still undergo
+the actual unchanged cache stage and verified seed. The candidate `.crate`
+and source/lock/component evidence are retained as CI artifacts; they do not
+create a registry release. Actual new package and component results are
+pending; see the [SDK package gate](../../crates/utils/rustok-module-sdk/docs/implementation-plan.md#exact-release-candidate-package).
+
 Dependency-specific checks on manifest/lockfile changes, release workflows,
 and required repository approval evaluators retain their own triggers.
 

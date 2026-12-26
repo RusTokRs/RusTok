@@ -585,6 +585,17 @@ runtime measurements are in the [SDK owner evidence](../../../utils/rustok-modul
 SDK registry publication, the complete registry-backed initial build, remote
 OCI seed-mount and physical deployment evidence remain open.
 
+The next prepublication gate packages the actual SDK with Cargo, validates
+its source inventory, normalized standalone manifest, lock and clean revision
+outside the worker, and uses its verified unpacked source for guest compilation.
+The worker separately hashes the real local compressed archive and passes it
+through the same bounded archive parser and strict manifest admission, using
+the SDK identity from the actual fixture lock. It remains a local package in
+that lock; its locally computed digest is not a registry checksum and it is
+not added to the registry cache. All four registry archives go through the
+same complete stage and seed checks. The package candidate and its evidence
+are retained in CI; exact runtime/packaging evidence is pending.
+
 The resolved metadata package identities and edges must be a subset of the
 exact verified lock graph; ambiguous short dependency identities, unknown
 packages/edges, malformed source and target/manifest paths outside the package
