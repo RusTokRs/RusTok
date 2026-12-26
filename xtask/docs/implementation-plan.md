@@ -798,7 +798,36 @@ before confirming replay. The dependency preparation copies only the
 three lock-matched Playwright runner packages. Distinguish actual
 browser DOM navigation from explicit HTTP resubmission, and embedded
 owner execution from the independent remote provider acceptance.
-Record exact executable evidence separately.
+The first real-browser run signed in, created and replayed a record, then
+exposed a product defect: FBA default-page-size resolution treated a missing
+static settings row or inherited enablement as a denied module, despite
+the real canonical delegated authority admitting record writes and reads.
+Static settings project tri-state intent and are not effective admission.
+The FBA gateway now uses the default page size when no settings row exists
+and leaves the existing live delegated authorization before dispatch as
+the authoritative module decision. Persisted valid page sizes remain exact;
+invalid data/reader failure stays unavailable. The browser's independent
+list request omits perPage and asserts the declared default; the disable
+gate still must deny replay.
+
+**Live standalone FBA browser evidence, 2026-12-26.** The isolated
+`--profile standalone-form` completed one Chromium 159/Playwright 1.65.1
+case (1/1) on private PostgreSQL 18.7 and real selected Core + generated
+FBA backend and standalone Leptos Admin. Both binaries built from the
+reviewed source tree `d8e5d50692803162f00a27370c66bf2691938eff`
+with matching scaffold alias previews; the backend was rebuilt after
+applying the exact generated gateway correction above. The scriptless
+Admin client binary was unchanged (it invokes GraphQL, not its native
+gateway). Verified actual HttpOnly login, generated HTML create/edit/
+publish/withdraw redirects, same-form UUID and scope, title revisions
+1→2→3→4, one record, inherited default list page size 25, stale
+publication replay after withdrawal, wrong actor/cross-origin/no-cookie
+refusals, live disabled-module rejection and authorized replay after
+re-enablement. Captured HTTP form resubmission shares the actual browser
+cookie jar; it is not a second DOM navigation. Launcher lock-closure
+tests 2/2. The first run exposed the inherited settings defect described
+above; the corrected run completed 1/1. No Next or hydrated browser
+session, external deployment or general platform test is claimed.
 
 **Selected remote FBA projection transport increment.** Generate an
 external selected Distribution profile with the actual gRPC owner

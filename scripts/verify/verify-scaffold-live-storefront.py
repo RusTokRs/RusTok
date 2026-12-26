@@ -195,8 +195,11 @@ def verify(workspace, binary, pg, dependencies, manifest, chromium, log_dir, pro
         admin = None
         replica_server = None
         try:
+            # The independent scriptless case uses only authenticated TCP.
+            # It also runs in sandboxes where Unix socket creation is denied.
+            socket_option = "-c unix_socket_directories=''" if profile == "standalone-form" else f"-k {work}"
             run(pg / "pg_ctl", "-D", work / "pgdata", "-l", log_dir / "postgres.log",
-                "-o", f"-h 127.0.0.1 -k {work} -p {pg_port}", "-w", "start", env=pg_env)
+                "-o", f"-h 127.0.0.1 {socket_option} -p {pg_port}", "-w", "start", env=pg_env)
             started = True
             sql_env = {**pg_env, "PGPASSWORD": db_password}
             if profile != "standalone-form":

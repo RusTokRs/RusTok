@@ -70,9 +70,13 @@ async function record(id: string): Promise<RecordView> {
   )).scaffoldMatrixLocalizedAdminRecord;
 }
 async function listTotal(): Promise<number> {
-  return (await graphql<{ scaffoldMatrixLocalizedAdminRecords: { total: number } }>(
+  // Omit perPage deliberately: this tenant inherits platform enablement
+  // without an explicit settings row. The owner must use its default size.
+  const page = (await graphql<{ scaffoldMatrixLocalizedAdminRecords: { total: number; perPage: number } }>(
     operation("admin_records") + "\n" + fields, { input: { page: 1, order: "NEWEST_FIRST" }, locale: "en" },
-  )).scaffoldMatrixLocalizedAdminRecords.total;
+  )).scaffoldMatrixLocalizedAdminRecords;
+  expect(page.perPage, "inherited module enablement uses the owner default").toBe(25);
+  return page.total;
 }
 function redirectTarget(location: string): string {
   const url = new URL(location, origin);

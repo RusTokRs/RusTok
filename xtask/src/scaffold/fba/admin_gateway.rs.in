@@ -101,26 +101,24 @@ impl AdminGateway {
                     .0
                     .shared_get::<SharedStaticModuleSettingsReader>()
                     .ok_or_else(unavailable)?;
-                let Some(settings) = settings.settings(tenant.id, "__SLUG__").await? else {
-                    return Err(PortError::forbidden(
-                        "admin_delegation.module_disabled",
-                        "Module is disabled for this tenant",
-                    ));
-                };
-                if settings.enabled != Some(true) {
-                    return Err(PortError::forbidden(
-                        "admin_delegation.module_disabled",
-                        "Module is disabled for this tenant",
-                    ));
-                }
-                let values = settings.settings.as_object().ok_or_else(unavailable)?;
-                let size = match values.get("__PAGE_SIZE_KEY__") {
+                // Static settings are not the effective module admission
+                // decision. No row (or inherited enablement) uses defaults;
+                // the canonical delegated authority below still rechecks
+                // live authorization before dispatching any owner command.
+                let snapshot = settings.settings(tenant.id, "__SLUG__").await?;
+                let size = match snapshot {
                     None => DEFAULT_PAGE_SIZE,
-                    Some(size) => size
-                        .as_u64()
-                        .and_then(|value| u16::try_from(value).ok())
-                        .filter(|value| (1..=MAX_PAGE_SIZE).contains(value))
-                        .ok_or_else(unavailable)?,
+                    Some(snapshot) => {
+                        let values = snapshot.settings.as_object().ok_or_else(unavailable)?;
+                        match values.get("__PAGE_SIZE_KEY__") {
+                            None => DEFAULT_PAGE_SIZE,
+                            Some(size) => size
+                                .as_u64()
+                                .and_then(|value| u16::try_from(value).ok())
+                                .filter(|value| (1..=MAX_PAGE_SIZE).contains(value))
+                                .ok_or_else(unavailable)?,
+                        }
+                    }
                 };
                 input.per_page = Some(size);
             }
