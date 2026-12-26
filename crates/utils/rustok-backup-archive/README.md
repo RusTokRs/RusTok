@@ -48,8 +48,9 @@ backup archive contains data, not a duplicate of the server or UI executable.
 A recovery point must bind its capture time and source deployment to the
 canonical immutable release/role-bundle and exact selected module/migration
 identities, including the artifact digests needed to redeploy that composition.
-The current format 1 source-release text is descriptive rather than this
-complete authority. Reuse the [release owner contract](../../../docs/modules/module-release-rollback-plan.md#snapshots-and-restore)
+Format 2 includes a data-free projection and digest of the reviewed
+source composition; its source-release label and declared module versions
+are descriptive, not verified installed release or tenant authority. Reuse the [release owner contract](../../../docs/modules/module-release-rollback-plan.md#snapshots-and-restore)
 and its separately retained artifacts; never reconstruct an old release from
 mutable source or infer compatibility from a version string. Artifact bundles
 and verification/trust evidence must have independent protected retention and
@@ -77,6 +78,10 @@ The packer does not connect to PostgreSQL or freeze a running installation.
 
 - `postgres.dump`: the staged custom-format dump.
 - `capture.json`: source identity and the ordered inventory of permanent objects.
+- `modules.toml`: the reviewed source composition, required even for an empty
+  Storage inventory. Only canonical module identity, declarations and default
+  enablement are projected into the archive, not the original manifest, paths,
+  URLs, integration defaults or deployment settings.
 - `objects/00000000`, `objects/00000001`, etc.: exactly the files listed in
   inventory order; omit this directory when the inventory is empty.
 
@@ -120,6 +125,34 @@ archive before publishing. The temporary dump and archive require space in
 the destination directory. A nonzero PostgreSQL tool exit prevents
 publication. The command does not start or stop services, export Storage on
 its own, or capture state of an external Events broker.
+
+## Preview the module composition before restore
+
+```sh
+cargo run -p rustok-backup-archive -- preview-restore ./platform-backup.tar ./target/modules.toml
+```
+
+This read-only command verifies the full archive and compares its source
+module declarations with the proposed target composition. It reports:
+
+- `missing_modules`: selected source modules absent from the target, including
+  source-default-disabled modules that may have retained data.
+- `target_default_disabled` and `enablement_candidates`: present modules
+  disabled by the target defaults; candidates were enabled by source defaults.
+  A missing module requires a composition containing it. A present module
+  can be reviewed for enablement without rebuilding it.
+- `target_default_unknown`: no explicit target default list.
+- `additional_target_modules`, `declaration_changes`, and
+  `unresolved_versions`: additional owners, declaration drift and unknown
+  version declarations, respectively.
+
+A target superset may satisfy membership; this is not compatibility or an
+authorization to restore. Compare the actual admitted release, owner package
+and migration identities, and effective tenant module state separately.
+Module defaults are not live tenant grants. The preview never enables,
+installs, grants, runs migrations or replaces data and always reports
+`restore_authorized: false`. The low-level isolated import commands remain
+non-serving inspection primitives.
 
 ## Stage an archive for restore without touching the installation
 
@@ -188,7 +221,7 @@ S3-compatible and multi-root restore are not implemented by this command.
 Do not route traffic to this directory until the database, module
 compatibility and target deployment settings have been verified together.
 
-## Format 1
+## Format 2
 
 Use an uncompressed tar of regular files, in this order:
 
@@ -199,9 +232,18 @@ Use an uncompressed tar of regular files, in this order:
 
 ```json
 {
-  "format_version": 1,
+  "format_version": 2,
   "source_release": "1.2.3",
   "postgres_major": 16,
+  "composition": {
+    "declared_manifest_sha256": "<lowercase hex SHA-256>",
+    "modules": [{
+      "slug": "media", "crate_name": "rustok-media", "source": "path",
+      "version": null, "source_revision": null, "runtime": "module",
+      "required": false, "dependencies": [], "features": [],
+      "enabled_by_default": true
+    }]
+  },
   "database": {"bytes": 1234, "sha256": "<lowercase hex SHA-256>"},
   "objects": [{
     "store": "media",
@@ -217,6 +259,11 @@ the object; do not interpret either as a filesystem path. The optional source
 version is evidence of the version copied, not a new provider's version ID.
 Metadata is limited to 16 MiB and 100,000 objects. Payloads are hashed as
 streams without extracting or loading an object into memory.
+
+The module list is ordered by slug and validated against the canonical
+composition graph. Format 1 lacks this inventory and is rejected by the
+format 2 verifier; do not invent missing source identity. Inspect historical
+pre-release format 1 archives with their original verified utility.
 
 A valid archive is not evidence of provenance or a consistent capture. A
 future capture command must obtain a single PostgreSQL + Storage recovery

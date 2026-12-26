@@ -24,13 +24,15 @@ Execution plans and remediation backlogs should not live in this section as an e
 ## Platform backup and restore verification
 
 The [Platform Backup Roundtrip workflow](../../.github/workflows/platform-backup-roundtrip.yml)
-runs four exact archive/refusal controls and the real isolated PostgreSQL +
+runs exact archive/refusal and module composition preview controls and the real isolated PostgreSQL +
 Local Storage roundtrip (two disposable PostgreSQL 16 clusters, synthetic
 data and actual file bytes). It requires verified referenced objects,
 non-overwriting capture and restore, corrupted archive refusal, preserved
 post-capture source state, restored foreign key/RLS policy metadata,
 restricted database connection and measured capture/restore duration. It
-retains redacted JSON evidence only. See the
+retains redacted JSON evidence only. Format 2 also checks missing module
+membership, disabled defaults, declaration drift and unknown versions without
+authorizing restore. See the
 [archive owner contract](../../crates/utils/rustok-backup-archive/README.md#verification-boundary).
 [Run 51952040749](https://github.com/RusTokRs/RusTok/actions/runs/51952040749)
 on `b1848448` passed all five exact invocations and scoped formatting. It

@@ -177,6 +177,21 @@ fn isolated_postgres_and_local_storage_roundtrip() {
     let restore_parent = root.path().join("isolated-restore");
     fs::create_dir_all(staging.join("objects")).unwrap();
     fs::create_dir(&restore_parent).unwrap();
+    fs::write(
+        staging.join("modules.toml"),
+        br#"
+schema=2
+[build.admin]
+public_url="https://source.invalid"
+[modules]
+fixture_base={crate="rustok-fixture-base",required=true,version="0.1.0"}
+fixture_media={crate="rustok-fixture-media",version="0.1.0",path="/private/source/path"}
+fixture_blog={crate="rustok-fixture-blog",version="0.1.0",depends_on=["fixture_base"]}
+[settings]
+default_enabled=["fixture_media"]
+"#,
+    )
+    .unwrap();
 
     // Synthetic owner data and permanent object references, including an empty
     // payload and a payload crossing the Local Storage multipart boundary.
@@ -262,6 +277,19 @@ fn isolated_postgres_and_local_storage_roundtrip() {
     let capture_ms = capture_started.elapsed().as_millis();
     let manifest = rustok_backup_archive::verify(fs::File::open(&archive).unwrap()).unwrap();
     assert_eq!(manifest.postgres_major, 16);
+    assert_eq!(
+        manifest
+            .composition
+            .modules
+            .iter()
+            .map(|m| m.slug.as_str())
+            .collect::<Vec<_>>(),
+        ["fixture_base", "fixture_blog", "fixture_media"]
+    );
+    let composition = serde_json::to_string(&manifest.composition).unwrap();
+    assert!(
+        !composition.contains("source.invalid") && !composition.contains("/private/source/path")
+    );
     assert_eq!(manifest.objects.len(), data.len());
     for (i, object) in manifest.objects.iter().enumerate() {
         assert_eq!(object.key, keys[i]);
@@ -277,6 +305,49 @@ fn isolated_postgres_and_local_storage_roundtrip() {
         ),
         "standalone archive verification",
     );
+
+    // Preview the target composition before restoring any bytes. An absent
+    // source owner is required even when disabled by default; a compiled but
+    // default-disabled module is only a candidate for later operator review.
+    let target_manifest = root.path().join("target-modules.toml");
+    fs::write(
+        &target_manifest,
+        br#"
+schema=2
+[modules]
+fixture_base={crate="rustok-fixture-base",required=true,version="0.1.0"}
+fixture_media={crate="rustok-fixture-media",version="0.1.0"}
+fixture_extra={crate="rustok-fixture-extra"}
+[settings]
+default_enabled=[]
+"#,
+    )
+    .unwrap();
+    let preview = success(
+        archive_args(
+            TARGET,
+            "restore_operator",
+            "postgres",
+            &["preview-restore", path(&archive), path(&target_manifest)],
+        ),
+        "read-only composition preview",
+    );
+    let preview: serde_json::Value = serde_json::from_str(&preview).unwrap();
+    assert_eq!(
+        preview["missing_modules"],
+        serde_json::json!(["fixture_blog"])
+    );
+    assert_eq!(
+        preview["enablement_candidates"],
+        serde_json::json!(["fixture_media"])
+    );
+    assert_eq!(
+        preview["additional_target_modules"],
+        serde_json::json!(["fixture_extra"])
+    );
+    assert_eq!(preview["membership_complete"], false);
+    assert_eq!(preview["restore_authorized"], false);
+    assert_eq!(database_count(), "0");
 
     // Changes after the recovery point must not appear in the restored copy
     // or be lost from the original source.
@@ -563,6 +634,9 @@ fn isolated_postgres_and_local_storage_roundtrip() {
             "public_connect_refused": true,
             "foreign_key_and_rls_policy_preserved": true,
             "database_storage_reference_hashes_match": true,
+            "declared_module_inventory_verified": true,
+            "missing_default_disabled_and_extra_module_diagnostics": true,
+            "composition_preview_authorized_no_restore": true,
         })
     );
 }

@@ -484,6 +484,11 @@ structurally rather than through a broad text allowlist.
   clusters, repeated restores, database/object reference hashes, corrupt and
   unconfirmed restore refusal and unchanged source/target state were verified.
   This baseline does not establish an installed platform recovery point.
+  The format 2 archive requires a reviewed source composition and supports
+  a read-only module membership preview, including missing owners, target
+  defaults, declaration drift and unresolved versions. This is a
+  declarative projection only, not proof of installed identity or live tenant
+  module state. The focused roundtrip workflow includes the new checks.
   Remaining work, in order:
   1. Bind each recovery point to the canonical immutable release/role-bundle,
      selected module set, capture time, migration identity and protected artifact

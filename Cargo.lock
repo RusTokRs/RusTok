@@ -13175,6 +13175,7 @@ dependencies = [
  "anyhow",
  "futures-util",
  "hex",
+ "rustok-manifest",
  "rustok-storage",
  "serde",
  "serde_json",

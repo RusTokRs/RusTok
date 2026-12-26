@@ -92,7 +92,9 @@ before the [paid-order rehearsal](#functional-mvp).
 Prepare the [platform backup and disaster recovery](../verification/PLATFORM_HARDENING_IMPLEMENTATION_PLAN.md#phase-3--production-readiness-and-enterprise-operations)
 path independently while contracts converge. Begin with the existing
 [archive utility's physical PostgreSQL + Local Storage checks](../../crates/utils/rustok-backup-archive/README.md#verification-boundary),
-then bind the data-only recovery point to the exact immutable release and
+preview missing, present-but-default-disabled and additional module
+declarations before restore using the archive composition passport, then
+bind the data-only recovery point to the exact immutable release and
 module/migration identities and ensure separate artifact retention. Verify
 coordinated capture and isolated restores of both current and earlier
 recovery points on admitted Core, Content and Digital Case compositions.

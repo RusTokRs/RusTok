@@ -1,11 +1,15 @@
 //! Offline packing, verification, and restore staging of PostgreSQL + Storage backups.
 
 mod capture;
+mod composition;
 mod pack;
 mod restore_db;
 mod restore_storage;
 
 pub use capture::capture_quiesced;
+pub use composition::{
+    CompositionPassport, DeclaredModule, RestoreCompositionPreview, preview as preview_composition,
+};
 pub use pack::pack;
 pub use restore_db::{DatabaseRestore, restore_database};
 pub use restore_storage::restore_local_storage;
@@ -20,7 +24,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const FORMAT_VERSION: u32 = 1;
+const FORMAT_VERSION: u32 = 2;
 const MAX_MANIFEST_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_OBJECTS: usize = 100_000;
 const MAX_TRAILER_BYTES: u64 = 64 * 1024;
@@ -32,6 +36,7 @@ pub struct Manifest {
     pub format_version: u32,
     pub source_release: String,
     pub postgres_major: u16,
+    pub composition: CompositionPassport,
     pub database: Payload,
     pub objects: Vec<StorageObject>,
 }
@@ -123,6 +128,10 @@ fn inspect(reader: impl Read, staging: Option<&Path>) -> Result<Manifest> {
             valid_label(&manifest.source_release, 128) && manifest.postgres_major > 0,
             "invalid source release or PostgreSQL major"
         );
+        manifest
+            .composition
+            .validate()
+            .context("invalid archived composition")?;
         ensure!(
             manifest.database == database,
             "PostgreSQL payload digest or size mismatch"
@@ -291,9 +300,13 @@ mod tests {
             append(&mut builder, "objects/00000001", data);
         }
         let manifest = Manifest {
-            format_version: 1,
+            format_version: FORMAT_VERSION,
             source_release: "example".into(),
             postgres_major: 16,
+            composition: CompositionPassport::parse(
+                b"schema=2\n[modules]\nmedia={crate='rustok-media'}",
+            )
+            .unwrap(),
             database: hash(&database[..], b"", io::sink()).unwrap(),
             objects: (0..if duplicate { 2 } else { 1 })
                 .map(|_| StorageObject {

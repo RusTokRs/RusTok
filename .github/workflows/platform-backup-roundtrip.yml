@@ -8,6 +8,9 @@ on:
       - 'crates/utils/rustok-backup-archive/**'
       - 'crates/utils/rustok-storage/src/runtime.rs'
       - 'crates/utils/rustok-storage/src/key.rs'
+      - 'crates/libs/rustok-manifest/**'
+      - 'modules.digital-case.toml'
+      - 'modules.content.toml'
   workflow_dispatch:
 
 permissions:
@@ -81,7 +84,10 @@ jobs:
           for case in tests::rejects_corruption_duplicate_keys_and_bad_terminators \
             pack::tests::packs_and_verifies_without_overwriting_an_archive \
             restore_db::tests::rejects_connection_strings_and_sql_in_database_names \
-            restore_storage::tests::preserves_keys_but_rejects_local_collisions_and_versioned_objects; do
+            restore_storage::tests::preserves_keys_but_rejects_local_collisions_and_versioned_objects \
+            composition::tests::reviewed_digital_case_to_content_reports_missing_and_disabled \
+            composition::tests::preview_reports_definition_drift_and_rejects_invalid_projection \
+            composition::tests::unknown_default_is_not_inferred_as_disabled_or_granted; do
             cargo test --locked -p rustok-backup-archive --lib "$case" -- --exact | tee "$RUNNER_TEMP/backup-unit.log"
             grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/backup-unit.log"
           done
@@ -110,7 +116,9 @@ jobs:
           assert result["restored_databases"] == 2
           for key in ("distinct_database_clusters", "corrupt_archive_refused_before_db_creation",
                       "arbitrary_existing_target_unused", "existing_archive_not_overwritten", "public_connect_refused",
-                      "foreign_key_and_rls_policy_preserved", "database_storage_reference_hashes_match"):
+                      "foreign_key_and_rls_policy_preserved", "database_storage_reference_hashes_match",
+                      "declared_module_inventory_verified", "missing_default_disabled_and_extra_module_diagnostics",
+                      "composition_preview_authorized_no_restore"):
               assert result[key] is True
           for key in ("database_payload_bytes", "archive_bytes", "capture_ms", "isolated_restore_ms"):
               assert type(result[key]) is int and result[key] > 0
