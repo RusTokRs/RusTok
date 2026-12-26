@@ -17,7 +17,7 @@ manifest-derived facts through the typed [Backup owner API](../../modules/rustok
 The caller supplies trusted independent control database configuration.
 Catalog registration is an inventory observation, not a coordinated capture,
 provenance or availability receipt, and never grants restoration or serving.
-Targeted catalog CI is pending.
+[Run 52013775613](https://github.com/RusTokRs/RusTok/actions/runs/52013775613) on `c6999da2` passed 21 targeted invocations and formatting, including real archive registration, wrong-digest and truncated-stream refusal, exact replay and the distinct valid padded stream. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52013775613/artifacts/17937003583).
 
 ## Verification boundary
 

@@ -23,4 +23,4 @@ Follow the [Core Backup decision](../../../../DECISIONS/2026-12-26-core-backup-a
 and [HARD-304](../../../../docs/verification/PLATFORM_HARDENING_IMPLEMENTATION_PLAN.md).
 [Run 52008424888](https://github.com/RusTokRs/RusTok/actions/runs/52008424888) passed 21 exact targeted invocations and formatting, including actual three-cluster recovery checkpoint replay and conflict refusal. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52008424888/artifacts/17934694816).
 
-Catalog initialization, registration of actual verified bytes and bounded list/replay/refusal are implemented; targeted evidence is pending CI.
+Catalog initialization, registration of actual verified bytes, bounded list/replay/refusal and immutable records passed [Run 52013775613](https://github.com/RusTokRs/RusTok/actions/runs/52013775613) on `c6999da2` (21 targeted invocations and scoped formatting). [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52013775613/artifacts/17937003583).

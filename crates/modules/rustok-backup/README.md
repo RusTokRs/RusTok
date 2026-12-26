@@ -85,7 +85,9 @@ is still available, its provenance, actual capture time, coordinated
 capture or recovery/serving authority. The archived manifest, not the
 catalog, owns the exact module inventory. All actual restores must verify
 archive bytes again. Retention, holds, deletion and location management
-remain unimplemented; no removal is exposed. Targeted catalog CI pending.
+remain unimplemented; no removal is exposed.
+
+[Run 52013775613](https://github.com/RusTokRs/RusTok/actions/runs/52013775613) on `c6999da2` passed all 21 targeted invocations and scoped formatting. The real historical archive and a valid distinct padded archive registered in the independent PostgreSQL 16 catalog. Wrong digest and truncated archive were refused before registration; exact retry, conflicting facts, bounded pagination, direct UPDATE/DELETE/TRUNCATE refusal, reconnect, and stock CLI list/lookup passed. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/52013775613/artifacts/17937003583).
 
 ## Known limitations / pending implementation
 
