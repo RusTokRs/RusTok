@@ -6,6 +6,7 @@ on:
     paths:
       - '.github/workflows/rendered-wasi-component.yml'
       - 'crates/utils/rustok-module-template/**'
+      - 'crates/modules/alloy/src/runner/generation.rs'
       - 'crates/utils/rustok-module-sdk/**'
       - 'crates/workers/rustok-module-build-worker/src/artifact.rs'
       - 'crates/workers/rustok-sandbox/tests/rendered_component.rs'
@@ -29,6 +30,10 @@ jobs:
   rendered-component:
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        fixture: [template, alloy]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -40,13 +45,14 @@ jobs:
           components: rustfmt
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
-          key: rendered-wasi-component
+          key: rendered-wasi-component-${{ matrix.fixture }}
       - name: Check SDK and template source contracts
         run: |
           node scripts/verify/verify-module-template.mjs
           node scripts/verify/verify-module-sdk-wit.mjs
           node scripts/verify/verify-module-build-worker-isolation.mjs
       - name: Render exact standalone author fixture
+        if: matrix.fixture == 'template'
         shell: bash
         env:
           RUSTOK_RENDERED_COMPONENT_CI: "1"
@@ -55,6 +61,27 @@ jobs:
           cargo test --locked -p rustok-module-template --lib contract_tests::render_component_fixture_for_ci -- --ignored --exact --nocapture | tee "$RUNNER_TEMP/rendered-template.log"
           grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/rendered-template.log"
           grep -Fxq 'rendered-component: files=10' "$RUNNER_TEMP/rendered-template.log"
+      - name: Render exact Alloy-reviewed guest fixture
+        if: matrix.fixture == 'alloy'
+        shell: bash
+        env:
+          RUSTOK_RENDERED_COMPONENT_CI: "1"
+        run: |
+          set -euo pipefail
+          for test_name in generation_wraps_reviewed_body_in_the_typed_guest_contract \
+              generation_requires_the_exact_owner_wit_identity \
+              generation_rejects_duplicate_abi_declarations \
+              generation_stays_data_only_and_defers_lockfile_creation_to_owner; do
+            cargo test --locked -p alloy --lib "runner::generation::tests::$test_name" -- --exact | tee "$RUNNER_TEMP/$test_name.log"
+            grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/$test_name.log"
+          done
+          cargo test --locked -p alloy --lib runner::generation::tests::render_generated_component_fixture_for_ci -- --ignored --exact --nocapture | tee "$RUNNER_TEMP/rendered-alloy.log"
+          grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/rendered-alloy.log"
+          grep -Fxq 'rendered-component: files=10' "$RUNNER_TEMP/rendered-alloy.log"
+      - name: Capture the exact rendered source identities
+        shell: bash
+        run: |
+          set -euo pipefail
           python3 - <<'PYTHON'
           import hashlib, json, os, tomllib
           from pathlib import Path
@@ -72,6 +99,8 @@ jobs:
           PYTHON
       - name: Compile exact guest with checkout SDK (prepublication only)
         shell: bash
+        env:
+          RUSTOK_FIXTURE: ${{ matrix.fixture }}
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP/rendered-module-component"
@@ -116,6 +145,7 @@ jobs:
           evidence = {
               "revision": os.environ["GITHUB_SHA"],
               "scope": "checkout-sdk-prepublication",
+              "fixture": os.environ["RUSTOK_FIXTURE"],
               "rendered_source_sha256": original,
               "fixture_lock_sha256": hashlib.sha256((source / "Cargo.lock").read_bytes()).hexdigest(),
               "component_sha256": hashlib.sha256(component.read_bytes()).hexdigest(),
@@ -146,7 +176,7 @@ jobs:
           assert int(byte_count) == evidence["component_bytes"] and digest == evidence["component_sha256"]
           evidence["worker_root_interface"] = {"imports": int(imports), "exports": int(exports)}
           path.write_text(json.dumps(evidence, indent=2) + "\n")
-          print(json.dumps({k: evidence[k] for k in ("scope", "component_sha256", "component_bytes", "worker_root_interface")}))
+          print(json.dumps({k: evidence[k] for k in ("scope", "fixture", "component_sha256", "component_bytes", "worker_root_interface")}))
           PYTHON
       - name: Execute unchanged component with the real Wasmtime sandbox
         shell: bash
@@ -185,10 +215,13 @@ jobs:
       - name: Check affected package formatting
         if: always()
         run: cargo fmt -p rustok-module-sdk -p rustok-module-template -p rustok-module-build-worker -p rustok-sandbox -- --check
+      - name: Check Alloy source formatting
+        if: always() && matrix.fixture == 'alloy'
+        run: rustfmt --edition 2024 --config skip_children=true --check crates/modules/alloy/src/runner/generation.rs
       - name: Upload prepublication fixture evidence
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: rendered-wasi-component-evidence-${{ github.run_id }}
+          name: rendered-wasi-component-evidence-${{ matrix.fixture }}-${{ github.run_id }}
           path: ${{ runner.temp }}/rendered-component-evidence.json
           if-no-files-found: error
           retention-days: 7

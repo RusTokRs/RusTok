@@ -31,7 +31,7 @@ guest.
   isolated prepublication CI evidence.
 - [x] Verify the compiled component's exact admitted root WIT surface in
   prepublication CI.
-- [ ] Execute the exact rendered scenario with the real local Wasmtime
+- [x] Execute the exact rendered scenario with the real local Wasmtime
   harness.
 - [ ] Add executable standalone Index integration only after a host-owned,
   versioned, capability-constrained broker contract is implemented and admitted.
@@ -62,9 +62,10 @@ now uses target-gated `no_std`, `alloc::string::String` and the SDK's
 same external WIT contract. [Run 51895545777](https://github.com/RusTokRs/RusTok/actions/runs/51895545777)
 on `8ed257d` passed all three exact tests, compile and actual worker root
 interface: one broker import, one `run` export, zero ambient WASI imports.
-The same generated fixture now has a CI execution step through Wasmtime
-with exact scenario output, repeated calls and refusal of ungranted or
-wrong-topic capabilities; its result is pending. No ambient allowance is added.
+[Run 51897848496](https://github.com/RusTokRs/RusTok/actions/runs/51897848496)
+on `4adee57` passed the actual Wasmtime execution of the same binary:
+two exact scenario successes, one larger UTF-8 round trip, and both
+ungranted and wrong-topic refusal controls. No ambient allowance is added.
 
 The SDK and template package manifests declare their own unchanged
 `0.1.0` release identities in accordance with the

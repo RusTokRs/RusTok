@@ -361,8 +361,12 @@ on `8ed257d` passed three exact tests and the real component root
 comparison: one broker import, one `run` export, zero ambient WASI imports.
 The added local Wasmtime execution step uses the same component and rendered
 scenario with exact output, repeated requests, a larger UTF-8 round trip
-and grant/topic refusal checks. Execution evidence is pending; this is
-not production build admission or deployment.
+and grant/topic refusal checks. [Run 51897848496](https://github.com/RusTokRs/RusTok/actions/runs/51897848496)
+on `4adee57` passed four focused invocations, including three successful
+Wasmtime executions and both precise capability refusals. The workflow now
+runs separate template and Alloy-reviewed fixture jobs with independent
+source, component and runtime evidence; Alloy compile/runtime results are
+pending. This is not production build admission or deployment.
 
 Dependency-specific checks on manifest/lockfile changes, release workflows,
 and required repository approval evaluators retain their own triggers.

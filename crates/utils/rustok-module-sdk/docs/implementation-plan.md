@@ -20,7 +20,7 @@ or host infrastructure.
   target and toolchain in isolated prepublication CI.
 - [x] Prove the resulting component satisfies the canonical worker root
   interface without ambient imports in prepublication CI.
-- [ ] Execute the exact generated guest in the real Wasmtime authoring sandbox.
+- [x] Execute the exact generated guest in the real Wasmtime authoring sandbox.
 - [x] Publish SDK/template identity into the canonical module init/build CLI
   flow. `rustok module init` invokes the template renderer, returns exact SDK
   and template versions in its owner-local outcome, and produces the pinned
@@ -75,12 +75,15 @@ on `8ed257d62c38ec6d180f92172653bee1a94e1135` passed all three exact
 tests and root-surface validation: actual component imports only
 `rustok:module/host@1.0.0`, exports only `run`, has 10,154 bytes and
 SHA-256 `9227412e7f8d73be69bebdf4bc35ebcd18656ae6d055e3d501c47cddb7b2d290`.
-The new CI step invokes the same built component through the real local
-Wasmtime harness with the unmodified rendered scenario, a larger synthetic
-UTF-8 round trip and exact capability/topic refusal controls. Its execution
-evidence is pending; production worker admission remains open. The Alloy source generator
-replaces the template guest wrapper and must adopt the same runtime before
-its candidate path is accepted. Published lockfile and strict dependency
+[Run 51897848496](https://github.com/RusTokRs/RusTok/actions/runs/51897848496)
+on `4adee57` revalidated that same component and passed real Wasmtime
+execution: two exact scenario successes, one larger synthetic UTF-8
+round trip, and exact `CAPABILITY_DENIED` and
+`CAPABILITY_CONSTRAINT_DENIED` refusals. Each success made one broker
+call, consuming 2,023 / 2,023 / 4,545 fuel units and 1,179,648 bytes of
+linear memory. The Alloy generator now uses the same guest runtime; its
+separate compile and execution matrix evidence is pending. Production
+worker admission remains open. Published lockfile and strict dependency
 policy admission are still separate; pinned `wit-bindgen` itself includes
 a registry dependency build script, and the current fail-closed worker
 policy must be resolved without allowing arbitrary build scripts.

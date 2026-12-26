@@ -194,6 +194,17 @@ A larger synthetic UTF-8 input round-trips through the same component after
 the refusals. Exact scenario comparison digests, component digest, bounded
 capability counts, fuel and linear-memory observations are retained without
 payload/fixture data; the fixture broker is deterministic and no real
-platform service is contacted. This local authoring execution step awaits
-CI evidence; it is not deployment, OCI admission or an externally published
-SDK lock.
+platform service is contacted. [Run 51897848496](https://github.com/RusTokRs/RusTok/actions/runs/51897848496)
+on `4adee57` passed all four focused invocations. The local harness ran
+component SHA-256
+`9227412e7f8d73be69bebdf4bc35ebcd18656ae6d055e3d501c47cddb7b2d290`;
+exact scenario digest
+`sha256:1fb9945a8e88871b91aef0df9f00b43093c3828bb29dfe84014a6c3460b06ebc`,
+larger scenario digest
+`sha256:492ab7272d8a69221e855d024dc4ac6a59207a0e6bf9fd4dc46a6db65a6e5535`.
+Each of three successes used one capability call; consumed fuel was
+2,023 / 2,023 / 4,545 and peak linear memory was 1,179,648 bytes each.
+Both `CAPABILITY_DENIED` and `CAPABILITY_CONSTRAINT_DENIED` were
+observed. The same test now also targets a separately generated Alloy
+fixture; its evidence is pending. This is not deployment, OCI admission or
+an externally published SDK lock.
