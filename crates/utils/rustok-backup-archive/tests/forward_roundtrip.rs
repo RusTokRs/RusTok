@@ -346,26 +346,29 @@ async fn older_archive_forward_migrates_on_newer_composition() {
         "CREATE ROLE forward_reader LOGIN NOSUPERUSER PASSWORD 'backup-fixture-only'",
     );
 
-    // The reviewed importer and migration runner may observe pg_control_system
-    // as a non-superuser. Provision the diagnostic privilege in these
-    // disposable fixtures, not as an implicit grant from the backup tool.
-    sql(
-        SOURCE,
-        "postgres",
-        "postgres",
-        "GRANT pg_monitor TO forward_backup",
-    );
-    sql(
-        TARGET,
-        "postgres",
-        "postgres",
-        "GRANT pg_monitor TO forward_restore",
-    );
+    // Model a least-privilege installation that restricts catalog observation:
+    // PostgreSQL 16 can expose pg_control_system to PUBLIC by default. Only
+    // this disposable maintenance database is configured for explicit access.
     sql(
         TARGET,
         "postgres",
         "postgres",
         "CREATE ROLE forward_unobserved LOGIN NOSUPERUSER CREATEDB PASSWORD 'backup-fixture-only'",
+    );
+    sql(
+        TARGET,
+        "postgres",
+        "postgres",
+        "REVOKE EXECUTE ON FUNCTION pg_catalog.pg_control_system() FROM PUBLIC; GRANT EXECUTE ON FUNCTION pg_catalog.pg_control_system() TO forward_restore",
+    );
+    assert_eq!(
+        sql(
+            TARGET,
+            "forward_unobserved",
+            "postgres",
+            "SELECT has_function_privilege(current_user, 'pg_catalog.pg_control_system()', 'EXECUTE')"
+        ),
+        "f"
     );
     let source_url = url(SOURCE, "forward_backup", "forward_source");
     let mut source_runner = StepRunner::connect(
