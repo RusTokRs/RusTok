@@ -36,7 +36,7 @@ fn menu_storage_is_tenant_composite_and_locale_bound() {
     }
     assert!(migrations.contains("mod m20260722_000001_create_navigation_tables;"));
     assert!(migrations.contains("m20260722_000001_create_navigation_tables::Migration"));
-    assert!(menu_translation.contains("pub tenant_id: Uuid"));
-    assert!(item_translation.contains("pub tenant_id: Uuid"));
+    assert!(!menu_translation.contains("pub tenant_id: Uuid"));
+    assert!(!item_translation.contains("pub tenant_id: Uuid"));
     assert!(item_translation.contains("pub menu_id: Uuid"));
 }

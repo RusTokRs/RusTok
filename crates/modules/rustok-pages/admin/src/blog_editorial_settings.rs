@@ -1,7 +1,8 @@
 //! Draft-only inspector for presentation options in public Blog slots.
 use crate::{core, i18n::t};
 use leptos::prelude::*;
-use rustok_page_builder::blog_editorial_slot::{
+use rustok_page_builder_admin::AdminCanvasController;
+use rustok_page_builder_ports::blog_editorial_slot::{
     BLOG_ARCHIVE_LABEL_ATTRIBUTE, BLOG_ARCHIVE_LABEL_MAX_LENGTH, BLOG_CATEGORY_CONTENT_ATTRIBUTE,
     BLOG_CATEGORY_DEPTH_ATTRIBUTE, BLOG_CATEGORY_LIMIT_ATTRIBUTE, BLOG_EDITORIAL_ATTRIBUTE,
     BLOG_FEATURED_LAYOUT_ATTRIBUTE, BLOG_FEATURED_SLUG_ATTRIBUTE, BLOG_FEATURED_SOURCE_ATTRIBUTE,
@@ -11,7 +12,6 @@ use rustok_page_builder::blog_editorial_slot::{
     BlogCategoryLimit, BlogEditorialSlot, BlogFeaturedLayout, BlogFeaturedSource, BlogLatestLayout,
     BlogLatestLimit, BlogStoryByline, BlogStoryExcerpt, BlogTagLimit,
 };
-use rustok_page_builder_admin::AdminCanvasController;
 use rustok_ui_leptos::{Button, ButtonVariant, Input, Select, SelectOption, Size};
 
 /// Presentation-only reference to an existing published Blog article.

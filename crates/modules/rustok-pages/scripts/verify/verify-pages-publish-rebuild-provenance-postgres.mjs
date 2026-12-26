@@ -12,6 +12,7 @@ const evidence = JSON.parse(read(
   "crates/modules/rustok-pages/contracts/evidence/pages-publish-rebuild-provenance-postgres-source.json",
 ));
 const harness = read("crates/modules/rustok-pages/tests/publish_rebuild_provenance_postgres.rs");
+const sqliteOwnerHarness = read("crates/modules/rustok-pages/tests/reviewed_publish_layout_sqlite.rs");
 const documentOwner = read("crates/modules/rustok-pages/src/services/page/document.rs");
 const reviewedPublish = read("crates/modules/rustok-pages/src/services/page/reviewed_publish.rs");
 const publishManifest = read("crates/modules/rustok-pages/src/services/page/publish_manifest.rs");
@@ -77,8 +78,9 @@ for (const [key, expected] of Object.entries({
   source_artifact_identity_bound: true,
   source_review_hash_bound: true,
   source_sanitized_artifact_materialization_hashes_bound: true,
-  artifact_set_hash_mismatch_exercises_publish_operation_after_save: true,
-  sanitized_set_hash_mismatch_exercises_publish_operation_after_save: true,
+  raw_artifact_set_hash_mismatch_rejected_before_receipt_insert: true,
+  raw_sanitized_set_hash_mismatch_rejected_before_receipt_insert: true,
+  sqlite_owner_aggregate_mismatch_exercises_explicit_transaction: true,
   aggregate_mismatch_rolls_back_publish_operation: true,
   aggregate_mismatch_adds_no_manifest_rows: true,
   aggregate_mismatch_adds_no_rebuild_source_rows: true,
@@ -88,7 +90,7 @@ for (const [key, expected] of Object.entries({
   migration_rebuild_source_fk_targets_publish_operation_only: true,
   migration_has_no_artifact_fk: true,
   migration_has_no_legacy_backfill_statement: true,
-  production_code_changed: false,
+  production_code_changed: true,
   database_schema_changed: false,
   public_transport_changed: false,
   automatic_repair_added: false,
@@ -181,34 +183,49 @@ requireOrder(harness, [
   "let fake_operation_id = Uuid::new_v4();",
   "active.id = Set(fake_operation_id);",
   ".insert(&txn)",
-  'expect_err("mismatched publish aggregate must reject receipt persistence")',
+  'expect_err("raw publish receipt insertion must be rejected by the owner transaction gate")',
   "txn.rollback().await?;",
   "find_by_id(fake_operation_id)",
   "Column::OperationId.eq(fake_operation_id)",
 ], "aggregate mismatch transaction rollback");
 for (const marker of [
-  'message.contains("artifact_set_hash")',
-  'message.contains("sanitized_set_hash")',
+  'message.contains("owner reviewed publish transaction")',
   "operation_count_before",
   "source_count_before",
   "manifest_count_before",
 ]) requireText(harness, marker, "aggregate mismatch zero-side-effect snapshot");
 
 requireOrder(publishOperation, [
-  "async fn after_save<C>(model: Model, db: &C, insert: bool)",
+  "async fn before_save<C>(self, _db: &C, insert: bool)",
   "if insert",
-  "persist_publish_manifest_after_save(",
+  "Use the owner reviewed publish transaction",
   "PUBLISH_MANIFEST_DB_ERROR_PREFIX",
-], "publish operation after-save provenance hook");
+], "raw receipt insertion guard");
+requireText(reviewedPublish, "persist_publish_receipt_in_tx(txn, engine, operation)", "explicit publish owner transaction");
 requireOrder(publishManifest, [
+  "verify_publish_manifest_aggregates(&rows, &operation)?",
+  "page_publish_operation::Entity::insert(",
+  ".exec_without_returning(db)",
+  "for row in rows",
+  "page_publish_operation_artifact::ActiveModel",
+  "page_publish_rebuild_source::ActiveModel",
+], "aggregate verification before receipt and manifest insertion");
+requireOrder(publishManifest, [
+  "fn verify_publish_manifest_aggregates(",
   "let artifact_manifest_hash = stable_hash(",
   "if artifact_manifest_hash != operation.artifact_set_hash",
   "let sanitized_manifest_hash = stable_hash(",
   "if sanitized_manifest_hash != operation.sanitized_set_hash",
-  "for row in rows",
-  "page_publish_operation_artifact::ActiveModel",
-  "page_publish_rebuild_source::ActiveModel",
-], "aggregate validation before manifest/source insertion");
+], "both canonical aggregate invariants");
+for (const marker of [
+  "owner_manifest_rejects_both_aggregate_mismatches_and_rolls_back_every_write",
+  'CREATE TRIGGER manifest_fault AFTER INSERT ON page_published_landing_artifacts',
+  '(artifact_sql, "artifact_set_hash")',
+  '(source_sql, "sanitized_set_hash")',
+  "PagesError::PublishOperationIntegrity",
+  "events_before",
+  "owner reviewed publish transaction",
+]) requireText(sqliteOwnerHarness, marker, "actual owner aggregate fault/rollback fixture");
 for (const marker of [
   "let source_revision = body.updated_at.to_string();",
   "rebuild_source_provenance_hash(",

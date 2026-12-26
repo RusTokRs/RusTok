@@ -22,7 +22,7 @@ const scheduleHostPath =
   'apps/server/src/services/comments_provider_runtime_keyring_schedule.rs';
 const scheduleGuardPath =
   'apps/server/src/services/comments_provider_runtime_keyring_schedule_guard.rs';
-const planPath = 'crates/modules/rustok-blog/docs/implementation-plan-slice-79.md';
+const planPath = 'crates/modules/rustok-blog/contracts/evidence/history/implementation-plan-slice-79.md';
 const evidencePath =
   'crates/modules/rustok-blog/contracts/evidence/blog-comments-tcp-delegation-key-schedule.json';
 

@@ -251,3 +251,60 @@ async fn rejects_explicit_blog_seed_before_touching_other_modules() {
         assert!(matches!(error, StarterError::ModuleNotInstalled("blog")));
     }
 }
+
+#[cfg(feature = "mod-pages")]
+#[tokio::test]
+async fn starter_static_preflight_uses_selected_native_engine_before_any_database_write() {
+    use rustok_core::{SecurityContext, events::TransactionalEventBus};
+    use rustok_page_builder_ports::static_landing::PageBuilderStaticLandingPort;
+    use std::sync::Arc;
+
+    type StaticEngine = Arc<dyn PageBuilderStaticLandingPort>;
+    let db = sea_orm::DatabaseConnection::default();
+    let blueprint =
+        crate::default_starter_for_enabled_modules(&["pages".into(), "page_builder".into()]);
+    assert!(
+        blueprint
+            .content
+            .pages
+            .as_ref()
+            .is_some_and(|pages| pages.iter().any(|page| page.publish))
+    );
+    let actor = SecurityContext::system();
+    let tenant = Uuid::new_v4();
+    let absent = crate::StarterEngine::new(db.clone(), TransactionalEventBus::read_only());
+    let unavailable = absent
+        .import_blueprint(tenant, &actor, &blueprint)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(unavailable, StarterError::Pages(rustok_pages::PagesError::Rich(ref rich))
+        if rich.error_code.as_deref()==Some(rustok_pages::error::PAGE_BUILDER_STATIC_ENGINE_UNAVAILABLE))
+    );
+    let host = rustok_core::ModuleRegistry::new()
+        .register(rustok_page_builder::PageBuilderModule::new())
+        .build_runtime_extensions()
+        .unwrap()
+        .apply_to_host_runtime(rustok_api::HostRuntimeContext::new(db.clone()));
+    let withheld = host.clone().with_shared_value::<Option<StaticEngine>>(None);
+    let unavailable = crate::StarterEngine::new(db.clone(), TransactionalEventBus::read_only())
+        .with_page_builder_host(&withheld)
+        .import_blueprint(tenant, &actor, &blueprint)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(unavailable, StarterError::Pages(rustok_pages::PagesError::Rich(ref rich))
+        if rich.error_code.as_deref()==Some(rustok_pages::error::PAGE_BUILDER_STATIC_ENGINE_UNAVAILABLE))
+    );
+    // The real native selected engine admits the exact embedded documents, so
+    // the import reaches the next owner precondition (author identity) without
+    // attempting to touch our disconnected database.
+    let next = crate::StarterEngine::new(db, TransactionalEventBus::read_only())
+        .with_page_builder_host(&host)
+        .import_blueprint(tenant, &actor, &blueprint)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(next, StarterError::Validation(ref message) if message.contains("existing author identity"))
+    );
+}

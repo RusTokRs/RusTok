@@ -1262,7 +1262,7 @@ impl CommandProvider for InstallerCommandProvider {
                 .await
                 .map_err(failed)?;
             let event_bus = runtime_publisher(host).await.map_err(failed)?;
-            let engine = starter_engine(host, event_bus);
+            let engine = starter_engine(host, event_bus).map_err(failed)?;
             let mut security = rustok_core::SecurityContext::system();
             security.user_id = Some(
                 result
@@ -1463,7 +1463,7 @@ impl InstallerCommandProvider {
                 .await
                 .map_err(failed)?;
         let event_bus = runtime_publisher(host).await.map_err(failed)?;
-        let engine = starter_engine(host, event_bus);
+        let engine = starter_engine(host, event_bus).map_err(failed)?;
         let mut security = rustok_core::SecurityContext::system();
         security.user_id = Some(author_id);
 
@@ -1516,7 +1516,8 @@ impl InstallDemoPort<sea_orm::DatabaseConnection> for CliStarterDemoImporter {
             .await
             .map_err(|error| InstallExecutionError::new(error.to_string()))?;
         let host = rustok_runtime::HostRuntimeContext::new(runtime.clone());
-        let engine = starter_engine(&host, event_bus);
+        let engine = starter_engine(&host, event_bus)
+            .map_err(|error| InstallExecutionError::new(error.to_string()))?;
         let mut security = rustok_core::SecurityContext::system();
         security.user_id = Some(verified.admin_user_id);
         let (eligible_modules, report) = engine
@@ -1534,13 +1535,20 @@ impl InstallDemoPort<sea_orm::DatabaseConnection> for CliStarterDemoImporter {
 fn starter_engine(
     host: &rustok_runtime::HostRuntimeContext,
     event_bus: rustok_core::events::TransactionalEventBus,
-) -> rustok_starter::StarterEngine {
+) -> Result<rustok_starter::StarterEngine, rustok_core::Error> {
     let engine = rustok_starter::StarterEngine::new(db_clone(host), event_bus)
-        .with_runtime_taxonomy_ports(host);
+        .with_runtime_taxonomy_ports(host)
+        .with_page_builder_host(host);
     #[cfg(any(feature = "content", feature = "full-distribution"))]
     {
         let registry = rustok_distribution::build_registry();
-        let mut engine = engine;
+        // CLI bootstrap has the actual distribution registry and may lack a
+        // serving host extension map. Register the native build selection
+        // explicitly; an existing explicit host withdrawal is never replaced.
+        let selected_host = registry
+            .build_runtime_extensions()?
+            .apply_to_host_runtime(host.clone());
+        let mut engine = engine.with_page_builder_host(&selected_host);
         if registry.contains("blog") && registry.contains("taxonomy") {
             let port = host.shared_get().unwrap_or_else(|| {
                 rustok_content_orchestration::in_process_blog_taxonomy_port(db_clone(host))
@@ -1553,10 +1561,10 @@ fn starter_engine(
             });
             engine = engine.with_forum_taxonomy_port(port);
         }
-        engine
+        Ok(engine)
     }
     #[cfg(not(any(feature = "content", feature = "full-distribution")))]
-    engine
+    Ok(engine)
 }
 
 fn option(options: &serde_json::Value, name: &str) -> Option<String> {

@@ -133,7 +133,7 @@ The 2026-11-06 integration passed 65 package tests with `ssr`, including actual
 native HTTP write-only acknowledgements, category nullable patches and widget
 input types through the shared migration-backed fixture. Package WASM hydration
 compilation and scoped Clippy also passed. The
-[owner reference plan](../docs/implementation-plan.md#integrated-client-and-widget-verification-2026-11-06)
+[owner reference plan](https://github.com/RusTokRs/RusTok/blob/9369ab056d95b0c2d10a506ad2b968a4f8cb0645/crates/modules/rustok-blog/docs/implementation-plan.md#integrated-client-and-widget-verification-2026-11-06)
 records the exact combined commands, Next results and remaining acceptance gates.
 These results do not certify mounted browser workflows.
 

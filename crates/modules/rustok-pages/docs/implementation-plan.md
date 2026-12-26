@@ -805,3 +805,241 @@ the locked summary-table check passed. The public/root declaration counts do not
 change because the existing ports package is reused and native deterministic
 rendering still has consumers. No browser deployment or PostgreSQL acceptance
 was executed.
+
+
+### Portable static artifact-envelope integrity
+
+Static build identity, registry/section metadata, page bytes, runtime
+materialization identity and independent hash verification come from
+`rustok-page-builder-ports::landing_artifact` and `::materialization`.
+Pages' artifact service and audit use this contract on already stored bytes;
+the exact-source rebuild and reviewed publication still call the native
+compiler and sanitizer. No new read-time rendering, no changes to the
+legacy all-absent vs partially present evidence rule, and no receipt/schema
+or cache/rollback boundary changes. Backend source references to the root
+are now 41 across 19 files; root declarations remain because the deterministic
+compiler/sanitizer and other native operations have real callers.
+
+
+Local locked/offline verification: 421 distinct backend and SSR tests
+passed, including all six immutable artifact audit SQLite cases, reviewed
+publication, exact loss rebuild, binding replacement, repair failure,
+HTTP cache, rollback correlation, selected immutable artifact and native SSR.
+The empty-audit fixture now creates an unpublished draft rather than deleting
+a foreign-key-protected published artifact. No production FK/lock/receipt code
+changed. Twelve portable tests also passed in the independent no-owner-runtime
+profile, including wire/hash and corrupted envelope cases. Architecture and
+table guards, source evidence, formatting and CodeGraph checks passed.
+PostgreSQL and deployed/browser execution remain separate gates.
+
+
+### Document marker, slot schemas and shared render policy
+
+Pages now uses `rustok-page-builder-ports::document` on working-copy
+admission and stored artifact selection; its starter and editor use the
+same published inert Blog/Shop/Forum node schemas as the Builder storefront
+marker recognizers. Both preview and compilation use the single portable
+HTTPS-only static render policy. No authored marker authorizes a Blog/Product/
+Forum owner read, and no composition UI or GraphQL wire shape changed.
+The 14 remaining literal root references span 10 source files, covering
+actual native execution and sanitized-source identity checks, not contract
+imports. No new provider or declaration-count change is claimed.
+
+
+Local verification of the document/slot cut: 508 distinct scoped backend/SSR
+tests and 523 admin unit tests passed (1031 total); 22 portable cases also
+passed in isolation, and both Pages admin and storefront hydrate profiles
+typechecked on wasm32. 68 Next storefront plus 24 scoped Next admin tests
+passed. The unrelated wider Next admin navigation assertion remains stale
+(two existing children, test expected one); no navigation logic was edited.
+The declared dependency counts remain the same because new direct UI-package
+ports edges reuse the existing owner package. Stored verifier and source
+selection no longer import the native root marker; actual compilation,
+sanitized-source replay, draft rendering, scenario candidate evaluation and
+Forum layout inspection still use native execution.
+
+
+### Portable static sanitization/policy evidence
+
+The existing Page Builder ports package owns policy/resource manifest,
+diagnostic evidence and sanitized-source envelope. Pages layout freshness
+constructs and checks the portable policy-bound identity, then explicitly
+runs native full-source revalidation, as do reviewed publish, retained
+provenance, exact rebuild and layout preview. The envelope hash alone never
+accepts unvalidated source or establishes publication authority. All prior
+source preparation, resource limits, exact lowered-document checks, stable
+IDs, source and materialization identity formats, SHA input tuples, Pages
+locks, receipts and immutable artifact binding remain unchanged. The native
+execution edge therefore remains intentionally present.
+
+
+This cut passed 411 scoped locked/offline backend and SSR tests, plus
+25 repeated standalone ports cases. Real reviewed publication, exact rebuild,
+layout/preview and retained provenance continue to call the full native
+`verify_sanitized_static_landing_project` function; the operator integrity
+audit consumes the separate static artifact envelope. The public helper's
+name explicitly distinguishes digest/shape verification from source
+admission. Backend literal root references total 15 across 10 files now
+because the full revalidation calls are explicit; declared pairs remain
+unchanged. CodeGraph, architecture/table guard and focused source gates
+are green. No changes to stored hashes, revisions, authorization or
+transaction semantics.
+
+
+### Embedded Page Builder execution contract cut
+
+Reviewed publish, exact rebuild, retained provenance and layout freshness
+now invoke the fixed-policy native static engine through
+`PageBuilderStaticLandingPort`. Draft/assignment/starter/layout preview
+uses `PageBuilderDocumentRenderingPort`; baseline candidate review and
+publication use `PageBuilderRuntimeScenarioReleasePort`. The selected build
+still links the concrete native implementations. The source verifier
+remains distinct from the portable envelope verifier. No publication or
+transaction boundary moves. Forum assignment and released layout reads
+still inspect the exact DOM before applying the shared route-placement
+check; portable plan bits do not confer module access. Artifact audit,
+immutable reads and rollback remain independent of a live Builder
+provider. The explicit build-level bindings reduce literal root
+references from 15 to 13 across the same 10 sources, including the native
+starter fixture. The locked declaration totals intentionally remain
+70 owners / 41 ports / 90 public imports / 19 owner-root pairs.
+
+Locked/offline verification: the single combined native/portable/SQLite/SSR/
+admin packet passed 1040 tests, zero failures. The isolated ports package
+passed the same 27 cases again. Both Pages admin and storefront hydrate
+profiles (including opt-in inline editing) compile after correcting the
+pre-existing gated Fly Leptos browser facade export. Reviewed publish,
+retained-source exact rebuild and repair, audit, selected immutable reads,
+GraphQL landing and starter/catalog/baseline fixtures pass. Architecture,
+FBA table, CodeGraph and the source/evidence gates agree. No mounted browser,
+PostgreSQL execution or remote provider proof is claimed.
+The changed PostgreSQL JSONB roundtrip fixture typechecked without connecting
+to a database. The optional separate `rustok-starter` fixture test was
+queued but cancelled before execution to avoid competing with concurrent
+independent builds; Pages starter/catalog tests already passed in the
+combined packet.
+
+### Host-selected scenario release and artifact-local Forum validator
+
+The actual Page Builder module registers the trusted scenario evaluator.
+Pages reviewed publication ingress binds the selected host instance;
+reviewed status evaluation uses the same binding, while baseline reads,
+CAS promotion and history remain owner-local. Withholding that binding
+returns `PAGE_BUILDER_SCENARIO_EVALUATOR_UNAVAILABLE` (HTTP 503) for an
+operation requiring baseline evaluation. No baseline, immutable
+artifact reads, and exact receipt replay do not require this provider.
+Both precompiled and locked paths preserve the exact candidate,
+baseline, reviewed scenario/context and policy. The scheduler treats
+the unavailable error as transient under its existing retry policy.
+
+Strict Forum route layout admission and public layout checks now use
+the pure opt-in Page Builder ports HTML validator; the shared SSR
+Blog/Shop empty-container check uses the same predicate. No runtime
+service or Forum access is added. The current native root references
+are 10 across 8 Pages source files (including the native fixture);
+the remaining root edge is static landing/render execution. Locked
+declarations remain 70/41/90/19.
+
+Verified locally on `9369ab056d`: 493 distinct scoped Rust tests,
+zero final failures (including scheduler feature, actual neutral module
+registry/host transfer, baseline evaluation, selected/withheld reviewed
+publish, no-write denial, and exact receipt replay after withdrawal).
+23 portable cases repeated in isolation, and the storefront hydrate/
+inline-edit WASM check passed. Both dependency profiles are verified:
+pure base contracts without HTML parsers, opt-in pure HTML validation
+without the Builder root. CodeGraph, architecture and table guards,
+formatting, remediation and scoped source/evidence checks passed.
+No deployed runtime, PostgreSQL or mounted browser acceptance claimed.
+
+### Host-selected preview/freshness and exact immutable rebuild
+
+Real Page Builder module registration now supplies independent native
+static and document renderer bindings. Pages selects these at GraphQL
+saved/assigned preview, layout/starter preview, layout usage, GraphQL
+artifact rebuild and HTTP artifact rebuild. Independent withdrawal
+returns a typed unavailable error for an operation requiring either
+computation. Layout freshness reports Unverified without an engine;
+layout membership and previously published artifact reads remain available.
+Exact rebuild verifies retained identity before requesting computation;
+the existing receipt replay precedes that requirement and activation
+does not require the engine. All existing native policy, source/identity,
+scoped access, transaction and reproduction checks remain intact.
+
+Remaining production root references are the two reviewed publication and
+publish manifest files (plus two test-only native composition references).
+The write-side ORM `after_save` hook needs a deliberate owner transaction
+participant because SeaORM's hook has no host binding argument:
+move receipt/manifest/provenance writes together under the same existing
+transaction and preserve aggregate checks and raw receipt rejection.
+Then thread the same selected static engine through reviewed publication,
+rebuild provenance, scheduled worker, HTTP/GraphQL and starter import
+preflight, with exact replay preceding required computation. No bypass of
+provenance validation or cross-database atomicity claim. The root edge
+is not removed yet; locked declaration totals remain 70/41/90/19.
+
+Verification on `9369ab056d`: the combined scoped locked/offline test
+packet passed 506 Rust tests with zero failures. A single targeted
+GraphQL repeat passed with the new selected/withdrawn comparison:
+Unverified freshness and identical public landing bytes. Independent
+static/renderer withdrawal in starter preview and static withdrawal
+before rebuild (no write; exact receipt replay after withdrawal)
+pass. Architecture guards, declaration table, CodeGraph, formatting,
+remediation and focused rebuild/request/transport/evidence source
+gates passed. No new PostgreSQL, WASM, mounted browser, deployed-service
+or remote-provider acceptance run is claimed.
+
+### Pages production root-dependency removal and explicit publish receipt participant
+
+Reviewed publish now uses the selected static computation binding captured
+from the actual host; GraphQL, HTTP and scheduled worker ingress bind it along
+with the existing scenario and Modules participants. The same instance
+executes advisory precompile, locked recalculation if necessary and full
+canonical retained-source sanitization/revalidation. No binding is needed
+to resolve a completed exact receipt. Failure to select a required engine
+is a typed unavailable result before new publication writes.
+
+The owner transaction explicitly prepares the locale-ordered manifest and
+rebuild-source rows, recomputes both existing aggregate hashes, then inserts
+the receipt and both evidence sets in the very same transaction. The raw
+ActiveModel insert guard refuses unaffiliated receipt inserts: a generic
+ORM hook cannot obtain a selected native engine or prove transaction
+participation. The one low-level insert is only reached through the
+validated owner participant after both aggregate checks. No hash format,
+side effect, binding switch, source identity or rollback/replay authority
+changes. Existing exact-source and materialization verification is not
+replaced with an envelope-only check.
+
+Starter import preflight now uses the same selected Pages service as
+actual page publication. Serving GraphQL imports carry the actual host
+binding; CLI and installer bootstrap explicitly compose the registered
+native owners, respect an explicit withheld host value, and do not
+construct the native engine inside Pages or starter business logic.
+The Page Builder root declaration is dev-only in Pages. The normal/build
+tree contains the ports package and no Builder runtime root (UI packages
+retain their own native UI composition where applicable). The locked
+migration table is 70 owners / 41 ports / 90 public imports / 18 owner-root
+pairs: one real declaration removed. This is embedded execution, not
+independent deployed or remote provider acceptance.
+
+Verified on `9369ab056d`: 524 distinct scoped Rust tests passed after
+correcting two old fixture-only unbound publisher compositions (186
+Builder unit, 20 portable, 48 Builder SSR, 159 Pages unit with runtime,
+88 Pages SQLite/GraphQL owner/repair cases, 23 Pages SSR Storefront).
+The augmented actual owner transaction test passed again: withheld
+static computation rejects new publication before writes, both
+artifact-set and sanitized-source-set mismatches roll back artifact,
+binding, page state, receipt, manifest, provenance and outbox, raw ORM
+receipt insertion is rejected, and completed exact replay works
+without the engine. The selected immutable SSR/public fixtures pass
+with write-side provider selection and provider-free read paths.
+Locked Pages normal/build tree contains `rustok-page-builder-ports`
+and no `rustok-page-builder` runtime root. The updated PostgreSQL
+provenance fixture compiled without a database connection. Production
+`rustok-starter --features mod-pages --lib` typechecked; the added
+disconnected-database starter preflight test was stopped during its
+cold, broad dev-dependency build and has not executed. Installer
+HTTP-host and CLI source composition were updated but their full
+selected binary checks were not run here. No actual PostgreSQL,
+browser, deployed host or remote-provider acceptance claimed.
+Architecture declaration guard, table, focused source checks, CodeGraph,
+remediation and formatting passed.

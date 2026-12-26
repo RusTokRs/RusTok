@@ -228,9 +228,19 @@ Recorded by earlier page-subsystem audits.
 These are gaps in what the runtime actually does, not accepted design:
 
 - **Page Builder engine boundary.** Health/rollout and scenario evidence now use the
-  portable Page Builder contracts; candidate capture, deterministic materialization
-  and stored artifact-envelope verification still have a native dependency.
-  Published immutable reads and rollback do not require a live builder provider.
+  portable Page Builder contracts, as does stored artifact-envelope verification;
+  native render, fixed-policy static landing and scenario evaluation now use independent
+  operation contracts. Pages preview, starter preview, exact rebuild, and
+  layout freshness now select independent trusted renderer and static-engine
+  host bindings; the scenario evaluator also selects its registered binding.
+  Withdrawal denies computation that is actually needed (freshness reports
+  Unverified); it does not prevent immutable artifact reads or exact receipt
+  replay. Reviewed publication and the exact transactional retained-source
+  provenance also use the selected static engine. Pages has no production
+  dependency on the native Page Builder root; the remaining references are
+  dev-only test fixtures. Strict released Forum HTML validation uses the independent
+  ports feature. Published immutable reads and rollback do not require a live
+  Builder provider.
   Independent remote authoring execution remains unverified.
 
 - **Full visual layout editing.** The layout catalog arranges references to

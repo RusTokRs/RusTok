@@ -210,6 +210,10 @@ impl PagesQuery {
         let db = ctx.data::<DatabaseConnection>()?;
         let bus = ctx.data::<TransactionalEventBus>()?;
         let preview = PageService::new(db.clone(), bus.clone())
+            .with_builder_computations_host(
+                ctx.data_opt::<rustok_api::graphql::GraphqlRuntimeInputs>()
+                    .map(|inputs| inputs.host()),
+            )
             .saved_page_preview(tenant_id, &request_security_context(ctx), id, &locale)
             .await
             .map_err(map_pages_error)?;
@@ -237,6 +241,10 @@ impl PagesQuery {
         let db = ctx.data::<DatabaseConnection>()?;
         let bus = ctx.data::<TransactionalEventBus>()?;
         let result = PageService::new(db.clone(), bus.clone())
+            .with_builder_computations_host(
+                ctx.data_opt::<rustok_api::graphql::GraphqlRuntimeInputs>()
+                    .map(|inputs| inputs.host()),
+            )
             .preview_assigned_page_layout(
                 tenant_id,
                 &request_security_context(ctx),

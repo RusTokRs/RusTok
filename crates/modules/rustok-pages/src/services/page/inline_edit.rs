@@ -10,7 +10,7 @@ use rustok_core::{
     SecurityActorKind, SecurityContext,
     error::{ErrorKind, RichError},
 };
-use rustok_page_builder::PAGE_BUILDER_DOCUMENT_FORMAT;
+use rustok_page_builder_ports::document::PAGE_BUILDER_DOCUMENT_FORMAT;
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

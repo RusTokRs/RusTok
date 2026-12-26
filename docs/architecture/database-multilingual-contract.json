@@ -284,7 +284,7 @@
           ]
         },
         {
-          "path": "crates/modules/rustok-blog/docs/README.md",
+          "path": "crates/modules/rustok-blog/docs/architecture.md",
           "required_markers": [
             "`blog_posts.slug` is an explicitly locale-neutral canonical route identifier",
             "`blog_post_translations`",

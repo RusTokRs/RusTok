@@ -6,7 +6,7 @@
   "status": "source_verified_no_compile",
   "compile_policy": "not_run_by_request",
   "runtime_status": "not_run",
-  "generated_from": "crates/modules/rustok-blog/docs/implementation-plan-slice-73.md",
+  "generated_from": "crates/modules/rustok-blog/contracts/evidence/history/implementation-plan-slice-73.md",
   "source_contract": {
     "digest_helper": "crates/libs/rustok-api/src/digest.rs",
     "digest_export": "crates/libs/rustok-api/src/lib.rs",

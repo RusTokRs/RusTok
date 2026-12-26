@@ -259,7 +259,12 @@ impl PageService {
             };
             Some(
                 crate::services::PageTemplateService::compose_assigned_preview_document(
-                    &tx, tenant_id, key, &locale, document,
+                    self.builder_computations.static_landing()?,
+                    &tx,
+                    tenant_id,
+                    key,
+                    &locale,
+                    document,
                 )
                 .await?,
             )
@@ -295,10 +300,11 @@ impl PageService {
         let body = page.body.as_ref().filter(|body| {
             page.effective_locale.as_deref() == Some(locale.as_str())
                 && body.locale == locale
-                && body.format == rustok_page_builder::PAGE_BUILDER_DOCUMENT_FORMAT
+                && body.format == rustok_page_builder_ports::document::PAGE_BUILDER_DOCUMENT_FORMAT
         });
         let preview = if let Some(body) = body {
             let document = crate::services::PageTemplateService::compose_preview_document(
+                self.builder_computations.static_landing()?,
                 &tx,
                 tenant_id,
                 &page.template,

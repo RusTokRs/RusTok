@@ -52,7 +52,7 @@ Independent deployment and new features have their own later checks.
 #### API tests during contract migration
 
 For every migrated operation, test the public contract through a real
-consumer and each exposed API. Start with the [Blog edit](../../crates/modules/rustok-blog/docs/implementation-plan.md#api-test-reference)
+consumer and each exposed API. Start with the [Blog edit](../../crates/modules/rustok-blog/docs/testing.md#first-test)
 over REST and GraphQL, then verify [Digital Keys invoice replay](../../crates/modules/rustok-digital-key/docs/implementation-plan.md#invoice-api-tests)
 over HTTP. Use a narrow host and explicit identities. Check the response,
 committed state, emitted events and absence of duplicate effects after

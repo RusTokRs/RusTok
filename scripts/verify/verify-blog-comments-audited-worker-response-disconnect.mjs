@@ -24,7 +24,7 @@ const sourcePath =
 const storePath =
   'apps/server/src/services/comments_provider_runtime_keyring_schedule_persistence_postgres_audit.rs';
 const planPath =
-  'crates/modules/rustok-blog/docs/implementation-plan-slice-86.md';
+  'crates/modules/rustok-blog/contracts/evidence/history/implementation-plan-slice-86.md';
 const evidencePath =
   'crates/modules/rustok-blog/contracts/evidence/blog-comments-audited-worker-response-disconnect.json';
 

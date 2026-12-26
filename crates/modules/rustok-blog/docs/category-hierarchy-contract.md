@@ -42,7 +42,7 @@ Structural create, move, and delete:
 - reject missing/cross-tenant parents, self-parenting, descendant cycles,
   invalid existing trees and out-of-range sibling positions;
 - retain Taxonomy's `ON DELETE RESTRICT` parent/child protection in addition to the Blog leaf check;
-- compacts remaining sibling positions after a leaf delete;
+- compact remaining sibling positions after a leaf delete;
 - keep sibling positions dense and deterministic with category id as a stable
   tie-breaker;
 - keep the tree bounded to a maximum of 512 nodes / Blog memberships;
@@ -63,6 +63,7 @@ appropriate Blog reindex behavior.
 `blog_categories` contains Blog membership/settings/revision only. Direct
 hierarchy fields must not be reintroduced there.
 
+The registered `taxonomy/term` provider handles translation.
 Taxonomy owns canonical localized Category identity, route history and hierarchy
 placement. Blog remains the command/orchestration owner for Blog-specific
 membership semantics and RBAC, but it does not become a second storage owner.

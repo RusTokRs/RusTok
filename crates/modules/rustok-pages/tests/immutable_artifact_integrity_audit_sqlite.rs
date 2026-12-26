@@ -182,20 +182,33 @@ async fn audit_of_a_page_without_artifacts_reports_an_empty_complete_slice() -> 
     let tenant_id = Uuid::new_v4();
     let db = setup_db(tenant_id).await?;
     let service = page_service(&db);
-    let fixture = publish_fixture(&service, &db, tenant_id).await?;
-
-    // The identifier pass decides what the payload pass reads. With no identifier to select the
-    // audit is complete and empty, which is different from truncated, and different again from the
-    // fail-closed error the command raises when a selected payload is no longer readable.
-    page_static_landing_artifact::Entity::delete_by_id(fixture.source.artifact_id)
-        .exec(&db)
+    // An unpublished draft has no immutable artifact. Do not simulate this legitimate empty
+    // selection by deleting a published, FK-protected artifact or bypassing its binding.
+    let draft = service
+        .create(
+            tenant_id,
+            SecurityContext::system(),
+            CreatePageInput {
+                translations: vec![PageTranslationInput {
+                    locale: "en".to_string(),
+                    title: "Empty artifact audit".to_string(),
+                    slug: Some("empty-artifact-audit".to_string()),
+                    meta_title: None,
+                    meta_description: None,
+                }],
+                template: Some("default".to_string()),
+                body: None,
+                channel_slugs: None,
+                publish: false,
+            },
+        )
         .await?;
 
     let result = service
         .audit_immutable_artifact_integrity(
             tenant_id,
             SecurityContext::system(),
-            fixture.page_id,
+            draft.id,
             AuditPageArtifactsInput {
                 max_records: Some(1),
             },

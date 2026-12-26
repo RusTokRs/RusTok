@@ -33,8 +33,8 @@
 
 ## Domain Collaborations
 
-- **`rustok-page-builder-ports`**: Reviewed publication runtime identity and shared capability envelopes; the Pages admin supplies the contextual store and preview renderer.
-- **`rustok-page-builder`**: Native deterministic document parsing, sanitization, rendering and immutable artifact verification; not an independent serving binding.
+- **`rustok-page-builder-ports`**: Reviewed publication runtime identity, shared capability envelopes, scenario policy and immutable artifact/materialization verification; the Pages admin supplies the contextual store and preview renderer.
+- **`rustok-page-builder`**: Native deterministic document parsing, source sanitization/revalidation, actual candidate capture and rendering; not an independent serving binding.
 - **`rustok-content`**: Shares locale resolution and canonical route formatting.
 - **Events** publishes lifecycle changes from the page transaction. Shared SQL operation receipts remain a separate dependency.
 - **`rustok-seo-targets`**: Registers page entity metadata as an SEO target.
@@ -425,9 +425,11 @@ host parity.
 
 ### Direct static landing prevalidation and receipt read
 
-Consumers may use `PageService::validate_static_publish_source` to reject
-invalid standalone authored landing input before external orchestration writes.
-The helper calls the same static sanitizer but is not a reviewed publication,
+Consumers may use the host-bound `PageService::validate_static_publish_source(&self, ...)`
+to reject invalid standalone authored landing input before external orchestration
+writes. The same selected static engine is required for preflight and reviewed
+publication; missing or explicitly withdrawn bindings fail closed. The helper
+calls the same static sanitizer but is not a reviewed publication,
 runtime materialization, or artifact receipt. The publish command repeats every
 authoritative gate. `PageService::current_reviewed_publish_receipt` reads a
 tenant/page-scoped idempotency receipt under publish authorization and checks

@@ -227,12 +227,12 @@ requireText(resourceLimits, "mod tests", files.resourceLimits);
 for (const marker of [
   "sanitization_rejects_excess_global_resources",
   "validate_static_publish_resource_limits(&document)?",
-  "result.verify_integrity()?",
+  "verify_sanitized_static_landing_project(&result)?",
 ]) {
   requireText(existingVerifier, marker, files.existingVerifier);
 }
 
-for (const required of [files.contract, files.recorder, files.workflow]) {
+for (const required of [files.contract, files.recorder, files.workflow, "crates/modules/rustok-page-builder/ports/src/publish_sanitization.rs", "crates/modules/rustok-page-builder/ports/src/static_publish_policy.rs", "crates/modules/rustok-page-builder/ports/src/static_publish_resource_limits.rs"]) {
   requireValue(
     Array.isArray(contract.required_source_files) && contract.required_source_files.includes(required),
     `${files.contract}: required_source_files is missing ${required}`,

@@ -1,101 +1,11 @@
-use crate::landing::LandingProjectError;
 use crate::static_landing::{
-    StaticLandingCompiler,
-    static_publish_resource_limits::{
-        PageBuilderStaticPublishResourceLimitError, validate_static_publish_resource_limits,
-    },
+    StaticLandingCompiler, static_publish_resource_limits::validate_static_publish_resource_limits,
 };
-use crate::static_publish_policy::{
-    PageBuilderStaticPublishPolicyError, PageBuilderStaticPublishPolicyEvidence,
-    validate_static_publish_document,
+use crate::static_publish_policy::validate_static_publish_document;
+use rustok_page_builder_ports::publish_sanitization::{
+    PageBuilderSanitizedStaticLandingProject, PageBuilderStaticLandingSanitizationError,
 };
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use sha2::{Digest, Sha256};
-
-pub const PAGE_BUILDER_STATIC_SANITIZATION_FORMAT: &str =
-    "page_builder_static_publish_sanitization_v2";
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct PageBuilderSanitizedStaticLandingProject {
-    pub format: String,
-    pub policy_format: String,
-    pub policy_hash: String,
-    pub sanitized_project: Value,
-    pub sanitized_hash: String,
-}
-
-impl PageBuilderSanitizedStaticLandingProject {
-    pub fn project_data(&self) -> &Value {
-        &self.sanitized_project
-    }
-
-    pub fn sanitized_hash(&self) -> &str {
-        &self.sanitized_hash
-    }
-
-    pub fn policy_evidence(&self) -> PageBuilderStaticPublishPolicyEvidence {
-        PageBuilderStaticPublishPolicyEvidence {
-            format: self.policy_format.clone(),
-            policy_hash: self.policy_hash.clone(),
-        }
-    }
-
-    pub fn verify_integrity(&self) -> Result<(), PageBuilderStaticLandingSanitizationError> {
-        if self.format != PAGE_BUILDER_STATIC_SANITIZATION_FORMAT {
-            return Err(PageBuilderStaticLandingSanitizationError::Integrity(
-                "unsupported static publish sanitization format".to_string(),
-            ));
-        }
-        if !self.sanitized_project.is_object() {
-            return Err(PageBuilderStaticLandingSanitizationError::Integrity(
-                "sanitized static landing project must be a JSON object".to_string(),
-            ));
-        }
-        let policy_evidence = self.policy_evidence();
-        policy_evidence.verify_integrity()?;
-        if !is_sha256(&self.sanitized_hash) {
-            return Err(PageBuilderStaticLandingSanitizationError::Integrity(
-                "sanitized static landing hash must be SHA-256".to_string(),
-            ));
-        }
-        let expected = sanitization_hash(
-            &self.sanitized_project,
-            &self.policy_format,
-            &self.policy_hash,
-        )?;
-        if expected != self.sanitized_hash {
-            return Err(PageBuilderStaticLandingSanitizationError::Integrity(
-                "sanitized static landing hash mismatch".to_string(),
-            ));
-        }
-
-        let document =
-            StaticLandingCompiler::default().prepare_document(&self.sanitized_project)?;
-        let verified_policy = validate_static_publish_document(&document)?;
-        if verified_policy != policy_evidence {
-            return Err(PageBuilderStaticLandingSanitizationError::Integrity(
-                "sanitized static landing policy evidence mismatch".to_string(),
-            ));
-        }
-        validate_static_publish_resource_limits(&document)?;
-        Ok(())
-    }
-}
-
-#[derive(Debug, thiserror::Error)]
-pub enum PageBuilderStaticLandingSanitizationError {
-    #[error(transparent)]
-    Landing(#[from] LandingProjectError),
-    #[error(transparent)]
-    Policy(#[from] PageBuilderStaticPublishPolicyError),
-    #[error(transparent)]
-    Resource(#[from] PageBuilderStaticPublishResourceLimitError),
-    #[error("static publish sanitization encoding failed: {0}")]
-    Encode(String),
-    #[error("static publish sanitization integrity failed: {0}")]
-    Integrity(String),
-}
 
 /// Applies the authoritative public-artifact policy before runtime materialization.
 ///
@@ -103,80 +13,48 @@ pub enum PageBuilderStaticLandingSanitizationError {
 /// preserves current Fly extension fields and has passed structural validation, the complete
 /// fail-closed static publish policy, secure-resource validation and bounded global resource limits.
 /// The original editor source and runtime context remain untouched.
-pub fn sanitize_static_landing_project(
+pub(crate) fn sanitize_static_landing_project(
     project_data: &Value,
 ) -> Result<PageBuilderSanitizedStaticLandingProject, PageBuilderStaticLandingSanitizationError> {
     let document = StaticLandingCompiler::default().prepare_document(project_data)?;
-    let PageBuilderStaticPublishPolicyEvidence {
-        format: policy_format,
-        policy_hash,
-    } = validate_static_publish_document(&document)?;
+    let policy_evidence = validate_static_publish_document(&document)?;
     validate_static_publish_resource_limits(&document)?;
     let sanitized_project = serde_json::to_value(document.project())
         .map_err(|error| PageBuilderStaticLandingSanitizationError::Encode(error.to_string()))?;
-    let sanitized_project = canonicalize_json(&sanitized_project);
-    let sanitized_hash = sanitization_hash(&sanitized_project, &policy_format, &policy_hash)?;
-    let result = PageBuilderSanitizedStaticLandingProject {
-        format: PAGE_BUILDER_STATIC_SANITIZATION_FORMAT.to_string(),
-        policy_format,
-        policy_hash,
+    let result = PageBuilderSanitizedStaticLandingProject::from_policy_evidence(
         sanitized_project,
-        sanitized_hash,
-    };
-    result.verify_integrity()?;
+        policy_evidence,
+    )?;
+    verify_sanitized_static_landing_project(&result)?;
     Ok(result)
 }
 
-fn sanitization_hash(
-    sanitized_project: &Value,
-    policy_format: &str,
-    policy_hash: &str,
-) -> Result<String, PageBuilderStaticLandingSanitizationError> {
-    let canonical_project = canonicalize_json(sanitized_project);
-    stable_hash(&(
-        PAGE_BUILDER_STATIC_SANITIZATION_FORMAT,
-        policy_format,
-        policy_hash,
-        canonical_project,
-    ))
-}
-
-fn canonicalize_json(value: &Value) -> Value {
-    match value {
-        Value::Object(object) => {
-            let mut keys = object.keys().collect::<Vec<_>>();
-            keys.sort_unstable();
-            let mut canonical = serde_json::Map::new();
-            for key in keys {
-                canonical.insert(key.clone(), canonicalize_json(&object[key]));
-            }
-            Value::Object(canonical)
-        }
-        Value::Array(items) => Value::Array(items.iter().map(canonicalize_json).collect()),
-        _ => value.clone(),
+/// Full native source revalidation. Never substitute envelope integrity for this gate.
+pub(crate) fn verify_sanitized_static_landing_project(
+    sanitized: &PageBuilderSanitizedStaticLandingProject,
+) -> Result<(), PageBuilderStaticLandingSanitizationError> {
+    sanitized.verify_envelope_integrity()?;
+    let policy_evidence = sanitized.policy_evidence();
+    let document = StaticLandingCompiler::default().prepare_document(sanitized.project_data())?;
+    let verified_policy = validate_static_publish_document(&document)?;
+    if verified_policy != policy_evidence {
+        return Err(PageBuilderStaticLandingSanitizationError::Integrity(
+            "sanitized static landing policy evidence mismatch".to_string(),
+        ));
     }
-}
-
-fn stable_hash(
-    value: &impl Serialize,
-) -> Result<String, PageBuilderStaticLandingSanitizationError> {
-    let bytes = serde_json::to_vec(value)
-        .map_err(|error| PageBuilderStaticLandingSanitizationError::Encode(error.to_string()))?;
-    Ok(Sha256::digest(bytes)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect())
-}
-
-fn is_sha256(value: &str) -> bool {
-    value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+    validate_static_publish_resource_limits(&document)?;
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::static_landing::static_publish_resource_limits::PageBuilderStaticPublishResourceLimits;
-    use crate::static_publish_policy::PAGE_BUILDER_STATIC_PUBLISH_POLICY_FORMAT;
+    use rustok_page_builder_ports::landing_artifact::LandingProjectError;
+    use rustok_page_builder_ports::static_publish_policy::{
+        PAGE_BUILDER_STATIC_PUBLISH_POLICY_FORMAT, PageBuilderStaticPublishPolicy,
+        PageBuilderStaticPublishPolicyEvidence,
+    };
+    use rustok_page_builder_ports::static_publish_resource_limits::PageBuilderStaticPublishResourceLimits;
     use serde_json::json;
 
     #[test]
@@ -213,19 +91,19 @@ mod tests {
         assert_eq!(first.policy_hash.len(), 64);
         assert_eq!(
             first.sanitized_hash,
-            sanitization_hash(
-                &first.sanitized_project,
-                &first.policy_format,
-                &first.policy_hash,
+            PageBuilderSanitizedStaticLandingProject::from_policy_evidence(
+                first.sanitized_project.clone(),
+                first.policy_evidence(),
             )
             .expect("policy-bound sanitization hash")
+            .sanitized_hash
         );
         assert!(
             first.sanitized_project["pages"][0]["component"]["components"][0]["id"]
                 .as_str()
                 .is_some_and(|id| id.starts_with("fly-static-"))
         );
-        first.verify_integrity().expect("sanitization integrity");
+        verify_sanitized_static_landing_project(&first).expect("sanitization integrity");
     }
 
     #[test]
@@ -240,10 +118,34 @@ mod tests {
         });
 
         assert_eq!(first, second);
-        assert_eq!(
-            sanitization_hash(&first, "policy-v1", "policy-hash").expect("first canonical hash"),
-            sanitization_hash(&second, "policy-v1", "policy-hash").expect("second canonical hash")
-        );
+        let policy = PageBuilderStaticPublishPolicy::default();
+        let evidence = PageBuilderStaticPublishPolicyEvidence {
+            format: policy.format.clone(),
+            policy_hash: policy.policy_hash().expect("policy"),
+        };
+        let first =
+            PageBuilderSanitizedStaticLandingProject::from_policy_evidence(first, evidence.clone())
+                .expect("first canonical envelope");
+        let second =
+            PageBuilderSanitizedStaticLandingProject::from_policy_evidence(second, evidence)
+                .expect("second canonical envelope");
+        assert_eq!(first.sanitized_hash(), second.sanitized_hash());
+    }
+
+    #[test]
+    fn consistent_envelope_is_not_native_source_admission() {
+        let policy = PageBuilderStaticPublishPolicy::default();
+        let evidence = PageBuilderStaticPublishPolicyEvidence {
+            format: policy.format.clone(),
+            policy_hash: policy.policy_hash().expect("policy"),
+        };
+        let malformed = PageBuilderSanitizedStaticLandingProject::from_policy_evidence(
+            json!({"pages": {}}),
+            evidence,
+        )
+        .expect("hash-consistent envelope only");
+        assert!(malformed.verify_envelope_integrity().is_ok());
+        assert!(verify_sanitized_static_landing_project(&malformed).is_err());
     }
 
     #[test]

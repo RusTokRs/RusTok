@@ -1,14 +1,14 @@
 use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter};
 use uuid::Uuid;
 
-use rustok_api::RequestContext;
+use rustok_api::{RequestContext, StorageScope};
 use rustok_core::SecurityContext;
 use rustok_navigation::dto::{
     CreateMenuInput, MenuItemInput, MenuItemTranslationInput, MenuLocation, MenuTranslationInput,
 };
 use rustok_navigation::services::MenuService;
 
-use crate::error::StarterResult;
+use crate::error::{StarterError, StarterResult};
 use crate::model::NavigationMenuStarter;
 
 /// Imports navigation menus and menu trees.
@@ -19,6 +19,8 @@ pub async fn import_navigation(
     menus: &[NavigationMenuStarter],
     locale: &str,
 ) -> StarterResult<(usize, usize)> {
+    let storage = StorageScope::try_from(tenant_id)
+        .map_err(|error| StarterError::Validation(error.to_string()))?;
     let service = MenuService::new(db.clone());
     let mut created = 0;
     let mut skipped = 0;
@@ -32,14 +34,10 @@ pub async fn import_navigation(
             _ => (MenuLocation::Header, "header"),
         };
 
-        // Idempotency: check if menu for this location already exists for this tenant
-        let existing = rustok_navigation::entities::menu::Entity::find()
-            .filter(rustok_navigation::entities::menu::Column::TenantId.eq(tenant_id))
-            .filter(rustok_navigation::entities::menu::Column::Location.eq(location_str))
-            .one(db)
-            .await?;
-
-        if existing.is_some() {
+        if service
+            .has_menu_for_location(storage, security, location)
+            .await?
+        {
             tracing::info!(location = %location_str, "Navigation menu already exists, skipping");
             skipped += 1;
             continue;
@@ -62,7 +60,7 @@ pub async fn import_navigation(
 
         let created_menu = service
             .create(
-                tenant_id,
+                storage,
                 security.clone(),
                 locale,
                 CreateMenuInput {
@@ -102,7 +100,7 @@ pub async fn import_navigation(
                 ));
             binding_service
                 .bind(
-                    tenant_id,
+                    storage,
                     security.clone(),
                     &request,
                     location,

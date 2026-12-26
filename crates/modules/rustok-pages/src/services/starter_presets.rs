@@ -339,7 +339,7 @@ fn build_ecommerce_showcase_doc(title: &str) -> fly::FlyResult<ProjectDocument> 
     // The Product storefront supplies data only at delivery time. The authored
     // Pages document keeps a movable, inert component with no record snapshot.
     let catalog = json!(
-        rustok_page_builder::shop_catalog_slot::shop_catalog_slot_component(Some(
+        rustok_page_builder_ports::shop_catalog_slot::shop_catalog_slot_component(Some(
             "eco-live-catalog".to_string()
         ),)
     );
@@ -347,7 +347,7 @@ fn build_ecommerce_showcase_doc(title: &str) -> fly::FlyResult<ProjectDocument> 
 }
 
 fn build_editorial_blog_doc(title: &str) -> fly::FlyResult<ProjectDocument> {
-    use rustok_page_builder::blog_editorial_slot::BlogEditorialSlot;
+    use rustok_page_builder_ports::blog_editorial_slot::BlogEditorialSlot;
 
     wrap_page_document(
         title,
@@ -373,7 +373,9 @@ fn build_editorial_blog_doc(title: &str) -> fly::FlyResult<ProjectDocument> {
     )
 }
 
-fn forum_slot_node(slot: rustok_page_builder::forum_workspace_slot::ForumWorkspaceSlot) -> Value {
+fn forum_slot_node(
+    slot: rustok_page_builder_ports::forum_workspace_slot::ForumWorkspaceSlot,
+) -> Value {
     let mut node = json!(slot.component());
     node["id"] = json!(format!("forum-{}", slot.marker()));
     node
@@ -393,7 +395,7 @@ fn forum_fallback_heading(title: &str, kind: &str) -> Value {
 }
 
 fn build_forum_home_doc(title: &str) -> fly::FlyResult<ProjectDocument> {
-    use rustok_page_builder::forum_workspace_slot::ForumWorkspaceSlot as Slot;
+    use rustok_page_builder_ports::forum_workspace_slot::ForumWorkspaceSlot as Slot;
 
     wrap_page_document(
         title,
@@ -425,7 +427,7 @@ fn build_forum_home_doc(title: &str) -> fly::FlyResult<ProjectDocument> {
 }
 
 fn build_forum_category_doc(title: &str) -> fly::FlyResult<ProjectDocument> {
-    use rustok_page_builder::forum_workspace_slot::ForumWorkspaceSlot as Slot;
+    use rustok_page_builder_ports::forum_workspace_slot::ForumWorkspaceSlot as Slot;
 
     // The current category's header, direct children and cursor-backed feed
     // can be placed independently of the preview workspace.
@@ -444,7 +446,7 @@ fn build_forum_category_doc(title: &str) -> fly::FlyResult<ProjectDocument> {
 }
 
 fn build_forum_topic_doc(title: &str) -> fly::FlyResult<ProjectDocument> {
-    use rustok_page_builder::forum_workspace_slot::ForumWorkspaceSlot as Slot;
+    use rustok_page_builder_ports::forum_workspace_slot::ForumWorkspaceSlot as Slot;
 
     wrap_page_document(
         title,
@@ -846,10 +848,11 @@ mod tests {
         PageCommand, PageLocator, PageMetadata, RegistrySet, ValidationLimits, apply_page_command,
         validate_project,
     };
-    use rustok_page_builder::{
-        StaticLandingArtifact, sanitize_static_landing_project,
-        static_landing::StaticLandingCompiler,
+    use rustok_page_builder::static_landing::{
+        PageBuilderStaticLandingEngine, StaticLandingCompiler,
     };
+    use rustok_page_builder_ports::landing_artifact::StaticLandingArtifact;
+    use rustok_page_builder_ports::static_landing::PageBuilderStaticLandingPort;
     use std::collections::HashSet;
 
     fn publish_starter_fixture(project: Value) -> StaticLandingArtifact {
@@ -869,7 +872,9 @@ mod tests {
         )
         .unwrap();
         let project = GrapesJsCodec::encode_value(&document).unwrap();
-        let sanitized = sanitize_static_landing_project(&project).unwrap();
+        let sanitized = PageBuilderStaticLandingEngine
+            .sanitize_static_landing_project(&project)
+            .unwrap();
         StaticLandingCompiler::default()
             .compile_publish(sanitized.project_data())
             .unwrap()
@@ -942,7 +947,7 @@ mod tests {
 
     #[test]
     fn forum_starter_layouts_publish_only_their_route_bound_markers() {
-        use rustok_page_builder::forum_workspace_slot::{
+        use rustok_page_builder_ports::forum_workspace_slot::{
             FORUM_WORKSPACE_ATTRIBUTE, ForumWorkspaceSlot as Slot,
         };
 
@@ -1023,7 +1028,7 @@ mod tests {
 
     #[test]
     fn editorial_starter_publishes_empty_ordered_blog_slots() {
-        use rustok_page_builder::blog_editorial_slot::{
+        use rustok_page_builder_ports::blog_editorial_slot::{
             BLOG_EDITORIAL_ATTRIBUTE, BlogEditorialSlot,
         };
         let project = instantiate_starter_preset("editorial_blog", "Stories").unwrap();
@@ -1064,7 +1069,7 @@ mod tests {
 
     #[test]
     fn ecommerce_starter_preserves_one_inert_catalog_slot_in_static_publish() {
-        use rustok_page_builder::shop_catalog_slot::may_contain_shop_catalog_slot;
+        use rustok_page_builder_ports::shop_catalog_slot::may_contain_shop_catalog_slot;
 
         let project = instantiate_starter_preset("ecommerce_showcase", "Store").unwrap();
         let artifact = publish_starter_fixture(project);
@@ -1076,7 +1081,7 @@ mod tests {
 
     #[test]
     fn reviewed_static_shop_markup_preserves_each_catalog_marker() {
-        use rustok_page_builder::shop_catalog_slot::ShopCatalogSlot;
+        use rustok_page_builder_ports::shop_catalog_slot::ShopCatalogSlot;
 
         let mut nodes =
             vec![json!({"id":"heading","type":"heading","tagName":"h1","content":"Store"})];

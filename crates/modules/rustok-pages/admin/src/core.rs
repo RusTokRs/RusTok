@@ -1,5 +1,5 @@
 use crate::model::{CreatePageDraft, PageDetail};
-use rustok_page_builder::PAGE_BUILDER_DOCUMENT_FORMAT;
+use rustok_page_builder_ports::document::PAGE_BUILDER_DOCUMENT_FORMAT;
 use rustok_ui_core::{AdminQueryKey, normalize_ui_text, parse_ui_csv};
 use serde_json::{Value, json};
 

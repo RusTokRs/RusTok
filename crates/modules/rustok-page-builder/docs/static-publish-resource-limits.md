@@ -24,7 +24,8 @@ Existing per-value policy limits remain separate and continue to cover content, 
 
 ## Authority
 
-The resource policy is implemented in:
+The canonical fixed resource limits and evidence types are published in
+`crates/modules/rustok-page-builder/ports/src/static_publish_resource_limits.rs`. Actual bounded observation and rejection are implemented in:
 
 ```text
 crates/modules/rustok-page-builder/src/static_publish_resource_limits.rs
@@ -44,7 +45,7 @@ The authoritative reviewed publish call remains:
 sanitize_static_landing_project
 ```
 
-Sanitization also requires the same resource policy before sanitized-project hashing. The transient sanitization envelope repeats the check during integrity verification immediately before materialization.
+Sanitization also requires the same resource policy before sanitized-project hashing. The portable sanitization envelope independently checks its format, payload and policy hash. The native full-source verifier (`verify_sanitized_static_landing_project`) repeats the actual resource/policy checks immediately before materialization; an envelope consistency result alone cannot authorize it.
 
 ## Sanitization identity
 

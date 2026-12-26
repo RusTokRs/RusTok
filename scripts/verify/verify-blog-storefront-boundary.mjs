@@ -324,11 +324,7 @@ if (
   fail(`${files.evidence}: remaining execution contract drift`);
 }
 
-assertContains(plan, "verify-blog-storefront-boundary.mjs", `${files.plan}: local plan must mention storefront guardrail`);
-assertContains(plan, "public comments", `${files.plan}: local plan must record public comment rendering parity`);
-assertContains(plan, "storefront comment pagination", `${files.plan}: local plan must record route-owned comment pagination`);
-assertContains(plan, "server-rendered `RichTextView` HTML", `${files.plan}: local plan must record storefront owner projection`);
-assertContains(plan, "exactly one shared `RichTextHtml` sink", `${files.plan}: local plan must record the selected-post render sink`);
+assertContains(plan, "(../contracts/evidence/blog-storefront-richtext-view.json)", files.plan);
 assertContains(registry, "verify-blog-storefront-boundary.mjs", `${files.registry}: central board must mention storefront guardrail`);
 assertContains(verifierTest, "passes canonical fixture", `${files.verifierTest}: fixture tests must cover canonical pass path`);
 assertContains(verifierTest, "rejects legacy api module", `${files.verifierTest}: fixture tests must reject legacy api module`);

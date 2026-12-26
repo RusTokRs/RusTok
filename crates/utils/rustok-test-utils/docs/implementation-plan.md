@@ -169,7 +169,7 @@ execution distinct from HTTP authentication and middleware coverage.
 
 ### Adoption order
 
-- [x] Apply the assertions to the [Blog edit tests](../../../modules/rustok-blog/docs/implementation-plan.md#api-test-reference).
+- [x] Apply the assertions to the [Blog edit tests](../../../modules/rustok-blog/docs/testing.md#first-test).
   Prove that replacing the former `raw_body` fallback catches invalid JSON.
   Keep successful, denied and conflicting requests in the fixture.
 - [x] Reuse the same helpers with the [Digital Keys service client](../../../modules/rustok-digital-key/docs/implementation-plan.md#invoice-api-tests).

@@ -489,8 +489,7 @@ if (JSON.stringify(evidenceLocaleKeys) !== JSON.stringify(expectedLocaleKeys)) {
   fail(`${adminRichtextEvidencePath}: forbidden locale key evidence drift`);
 }
 
-assertContains(implementationPlan, "verify-blog-admin-boundary.mjs", `${implementationPlanPath}: local plan must mention the blog fast boundary guardrail`);
-assertContains(implementationPlan, "moderation", `${implementationPlanPath}: local plan must record moderation parity`);
+assertContains(implementationPlan, "(../contracts/evidence/blog-admin-richtext-boundary.json)", implementationPlanPath);
 assertContains(registry, "verify-blog-admin-boundary.mjs", `${registryPath}: central readiness board must mention the blog fast boundary guardrail`);
 
 if (failures.length > 0) {

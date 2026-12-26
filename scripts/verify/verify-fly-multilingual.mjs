@@ -14,6 +14,8 @@ const paths = {
   browserContract: 'crates/ui/fly/browser/src/lib.rs',
   pageBuilderLocale: 'crates/modules/rustok-page-builder/src/locale.rs',
   uiI18nAcceptLanguage: 'crates/ui/rustok-ui-i18n/src/accept_language.rs',
+  pageBuilderLocaleContract: 'crates/modules/rustok-page-builder/ports/src/locale.rs',
+  pageBuilderRenderContract: 'crates/modules/rustok-page-builder/ports/src/render.rs',
   pageBuilderRender: 'crates/modules/rustok-page-builder/src/render.rs',
   storefrontLocalizedRoute: 'crates/modules/rustok-page-builder/storefront/src/localized_route.rs',
   pagesIntent: 'crates/modules/rustok-pages/admin/src/browser_intent.rs',
@@ -146,9 +148,8 @@ requireMarkers('browserContract', [
   'command_producing_and_draft_intents_are_mutating',
 ], 'locale and translation mutation protection');
 requireMarkers('pageBuilderLocale', [
-  'pub struct PageBuilderLocaleContext',
-  'pub fn from_request',
-  'use rustok_ui_i18n::accept_language_catalog_locales;',
+  'pub fn locale_context_from_request',
+  'use rustok_ui_i18n::{accept_language_catalog_locales, normalize_locale_tag};',
   'request_context_uses_shared_quality_sorted_accept_language_parser',
 ], 'SSR locale negotiation API');
 requireMarkers('uiI18nAcceptLanguage', [
@@ -156,11 +157,18 @@ requireMarkers('uiI18nAcceptLanguage', [
   'pub fn accept_language_catalog_locales',
   'quality_sorting_is_exact_and_source_order_is_stable',
 ], 'shared bounded Accept-Language parser');
-requireMarkers('pageBuilderRender', [
+requireMarkers('pageBuilderLocaleContract', [
+  'pub struct PageBuilderLocaleContext',
+  'use rustok_ui_i18n::normalize_locale_tag;',
+], 'portable locale context');
+requireMarkers('pageBuilderRenderContract', [
   'pub fn with_locale',
   'render_localized_runtime_document_html',
+], 'localized runtime render contract');
+requireMarkers('pageBuilderRender', [
+  'impl PageBuilderDocumentRenderingPort for PageBuilderRenderer',
   'localized_runtime_render_uses_project_translation_catalog',
-], 'localized runtime render API');
+], 'native localized runtime render adapter');
 requireMarkers('storefrontLocalizedRoute', [
   'pub struct StorefrontLocalizedRouteOutput',
   'pub fn render_storefront_localized_slug',

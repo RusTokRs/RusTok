@@ -168,13 +168,14 @@ impl PageService {
                 .as_ref()
                 .map(WorkingBody::from)
         };
-        let Some(body) =
-            body.filter(|body| body.format == rustok_page_builder::PAGE_BUILDER_DOCUMENT_FORMAT)
-        else {
+        let Some(body) = body.filter(|body| {
+            body.format == rustok_page_builder_ports::document::PAGE_BUILDER_DOCUMENT_FORMAT
+        }) else {
             snapshot.commit().await?;
             return Ok(None);
         };
         let project = crate::services::PageTemplateService::compose_assigned_preview_document(
+            self.builder_computations.static_landing()?,
             &snapshot,
             tenant_id,
             key,
@@ -183,11 +184,13 @@ impl PageService {
         )
         .await?;
         snapshot.commit().await?;
-        let html = rustok_page_builder::render::PageBuilderRenderer
+        let html = self
+            .builder_computations
+            .renderer()?
             .render_document_html(
                 project,
                 fly::PageSelection::First,
-                rustok_page_builder::static_landing::static_publish_render_policy(),
+                rustok_page_builder_ports::landing_artifact::static_publish_render_policy(),
             )
             .map_err(|error| {
                 PagesError::validation(format!("Cannot render layout assignment preview: {error}"))

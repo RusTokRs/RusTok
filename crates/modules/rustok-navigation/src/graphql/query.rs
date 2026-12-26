@@ -6,7 +6,7 @@ use crate::services::{
 use crate::{MenuBindingService, MenuService, NavigationError};
 use async_graphql::{Context, ErrorExtensions, Object, Result};
 use rustok_api::{
-    AuthContext, RequestContext, TenantContext,
+    AuthContext, RequestContext, StorageScope,
     graphql::{GraphqlRuntimeInputs, require_module_enabled, resolve_graphql_locale},
 };
 use rustok_channel_ports::ActiveChannelSelectionPort;
@@ -29,13 +29,9 @@ impl NavigationQuery {
         locale: Option<String>,
     ) -> Result<Option<GqlMenu>> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
-        require_public_channel_enabled(ctx).await?;
+        let (storage, _) = StorageScope::graphql(ctx, None)?;
+        require_public_channel_enabled(ctx, storage).await?;
         let db = ctx.data::<DatabaseConnection>()?;
-        let tenant = ctx.data::<TenantContext>()?;
-        if tenant.id.is_nil() {
-            return Err(async_graphql::Error::new("Tenant ID must not be nil")
-                .extend_with(|_, extensions| extensions.set("code", "BAD_REQUEST")));
-        }
         if id.is_nil() {
             return Err(async_graphql::Error::new("Menu ID must not be nil")
                 .extend_with(|_, extensions| extensions.set("code", "BAD_REQUEST")));
@@ -43,7 +39,7 @@ impl NavigationQuery {
         let effective_locale = resolve_graphql_locale(ctx, locale.as_deref());
         match MenuService::new(db.clone())
             .get(
-                tenant.id,
+                storage,
                 request_security_context(ctx),
                 id,
                 &effective_locale,
@@ -68,13 +64,9 @@ impl NavigationQuery {
         locale: Option<String>,
     ) -> Result<Option<GqlMenu>> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
-        require_public_channel_enabled(ctx).await?;
+        let (storage, _) = StorageScope::graphql(ctx, None)?;
+        require_public_channel_enabled(ctx, storage).await?;
         let db = ctx.data::<DatabaseConnection>()?;
-        let tenant = ctx.data::<TenantContext>()?;
-        if tenant.id.is_nil() {
-            return Err(async_graphql::Error::new("Tenant ID must not be nil")
-                .extend_with(|_, extensions| extensions.set("code", "BAD_REQUEST")));
-        }
         let Some(channel_id) = ctx
             .data_opt::<RequestContext>()
             .and_then(|request| request.channel_id)
@@ -87,7 +79,7 @@ impl NavigationQuery {
         let effective_locale = resolve_graphql_locale(ctx, locale.as_deref());
         match MenuBindingService::new(db.clone())
             .get_active(
-                tenant.id,
+                storage,
                 request_security_context(ctx),
                 channel_id,
                 location.into(),
@@ -115,10 +107,9 @@ fn request_security_context(ctx: &Context<'_>) -> SecurityContext {
         .unwrap_or_else(SecurityContext::public_read)
 }
 
-async fn require_public_channel_enabled(ctx: &Context<'_>) -> Result<()> {
-    let tenant = ctx.data::<TenantContext>()?;
+async fn require_public_channel_enabled(ctx: &Context<'_>, storage: StorageScope) -> Result<()> {
     if ctx.data_opt::<AuthContext>().is_some_and(|auth| {
-        auth.tenant_id == tenant.id
+        storage.matches_actor(auth)
             && rustok_api::has_any_effective_permission(
                 &auth.permissions,
                 &[rustok_api::Permission::NAVIGATION_MANAGE],
@@ -134,7 +125,7 @@ async fn require_public_channel_enabled(ctx: &Context<'_>) -> Result<()> {
             .shared_get::<Option<Arc<dyn ActiveChannelSelectionPort>>>()
             .unwrap_or_else(|| inputs.shared_get::<Arc<dyn ActiveChannelSelectionPort>>())
     });
-    let enabled = public_menu_channel_available(channels.as_deref(), tenant.id, request)
+    let enabled = public_menu_channel_available(channels.as_deref(), storage, request)
         .await
         .map_err(|error| {
             tracing::warn!(channel_id = ?request.channel_id, code = %error.code, "navigation channel gate unavailable");

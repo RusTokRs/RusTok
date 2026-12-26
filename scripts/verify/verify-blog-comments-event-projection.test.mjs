@@ -190,7 +190,7 @@ test('rejects removal of the persisted-count reconciliation gate from the plan',
     'Projection readiness with no follow-up.',
   ));
   assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /missing one-time|missing reconciliation/);
+  assert.match(result.stderr, /missing comments\.md#repairing-a-count/);
 });
 
 test('rejects reconciliation that stops advancing the shared generation', () => {

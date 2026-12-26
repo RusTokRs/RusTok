@@ -3,7 +3,11 @@ use sea_orm::DbErr;
 use thiserror::Error;
 use uuid::Uuid;
 
+pub const PAGE_BUILDER_STATIC_ENGINE_UNAVAILABLE: &str = "PAGE_BUILDER_STATIC_ENGINE_UNAVAILABLE";
+pub const PAGE_BUILDER_RENDERER_UNAVAILABLE: &str = "PAGE_BUILDER_RENDERER_UNAVAILABLE";
 pub const PAGE_MODULE_SETTINGS_BUSY: &str = "PAGE_MODULE_SETTINGS_BUSY";
+pub const PAGE_BUILDER_SCENARIO_EVALUATOR_UNAVAILABLE: &str =
+    "PAGE_BUILDER_SCENARIO_EVALUATOR_UNAVAILABLE";
 
 impl PagesError {
     pub(crate) fn module_settings(error: rustok_api::PortError) -> Self {

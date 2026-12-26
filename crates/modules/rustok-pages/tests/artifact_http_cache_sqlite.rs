@@ -11,8 +11,8 @@ use rustok_api::{
     HostRuntimeContext, ResolvedRequestLocale, TenantContext, TenantContextExtension,
 };
 use rustok_core::MigrationSource;
-use rustok_page_builder::PAGE_BUILDER_DOCUMENT_FORMAT;
 use rustok_page_builder::static_landing::StaticLandingCompiler;
+use rustok_page_builder_ports::document::PAGE_BUILDER_DOCUMENT_FORMAT;
 use rustok_pages::entities::{
     page, page_body, page_channel_visibility, page_published_landing_artifact,
     page_static_landing_artifact, page_translation,

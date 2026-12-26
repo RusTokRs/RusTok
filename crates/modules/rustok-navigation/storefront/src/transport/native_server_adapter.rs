@@ -28,26 +28,16 @@ async fn active_menu_native(
             public_menu_available_from_host,
         };
         let runtime = expect_context::<HostRuntimeContext>();
-        let Ok(request) = leptos_axum::extract::<rustok_api::RequestContext>().await else {
-            return Ok(None);
-        };
-        let Some(channel_id) = request.channel_id else {
-            return Ok(None);
-        };
-        if channel_id.is_nil() {
-            return Ok(None);
-        }
-        let tenant = leptos_axum::extract::<rustok_api::TenantContext>()
+        let binding = leptos_axum::extract::<rustok_api::bound_table::RequestStorage>()
             .await
-            .map_err(|_| ServerFnError::new("Navigation tenant context is unavailable"))?;
-        let tenant_id = tenant.id;
-        if !tenant.is_active || tenant_id.is_nil() || tenant_id != request.tenant_id {
-            return Err(ServerFnError::new("Invalid navigation request scope"));
-        }
-        // The channel gate is tenant-scoped: a channel id alone must not decide
-        // module availability, because a channel id can arrive from the request
-        // even when the host does not resolve one.
-        if !public_menu_available_from_host(&runtime, tenant_id, &request)
+            .map_err(|_| ServerFnError::new("Navigation request binding is unavailable"))?;
+        let request = leptos_axum::extract::<rustok_api::RequestContext>()
+            .await
+            .map_err(|_| ServerFnError::new("Navigation request context is unavailable"))?;
+        let Some(channel_id) = request.channel_id.filter(|id| !id.is_nil()) else {
+            return Ok(None);
+        };
+        if !public_menu_available_from_host(&runtime, binding.scope, &request)
             .await
             .map_err(|_| ServerFnError::new("Unable to evaluate channel availability"))?
         {
@@ -67,7 +57,7 @@ async fn active_menu_native(
         };
         match MenuBindingService::new(runtime.db_clone())
             .get_active(
-                tenant_id,
+                binding.scope,
                 SecurityContext::public_read(),
                 channel_id,
                 location,

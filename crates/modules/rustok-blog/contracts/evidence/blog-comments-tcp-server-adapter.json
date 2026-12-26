@@ -6,7 +6,7 @@
   "status": "source_verified_no_compile",
   "compile_policy": "not_run_by_request",
   "runtime_status": "not_run",
-  "generated_from": "crates/modules/rustok-blog/docs/implementation-plan-slice-69.md",
+  "generated_from": "crates/modules/rustok-blog/contracts/evidence/history/implementation-plan-slice-69.md",
   "source_contract": {
     "server_adapter": "crates/modules/rustok-comments/src/tcp_server.rs",
     "shared_protocol": "crates/modules/rustok-comments/src/tcp_protocol.rs",

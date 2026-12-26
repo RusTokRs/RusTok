@@ -1,9 +1,4 @@
-//! # rustok-blog-cli
-//!
-//! External operational command adapters for `rustok-blog`.
-//!
-//! This crate maps platform CLI requests to owner-owned Blog services. It
-//! deliberately contains no domain policy, terminal output, or exit handling.
+#![doc = include_str!("../CRATE_API.md")]
 
 mod commands;
 mod provider;

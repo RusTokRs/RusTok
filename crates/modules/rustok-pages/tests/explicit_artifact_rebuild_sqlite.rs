@@ -169,6 +169,34 @@ async fn explicit_rebuild_appends_exact_artifact_without_switching_public_bindin
         idempotency_key: "explicit-artifact-rebuild-v1".to_string(),
         runtime: reviewed_input(),
     };
+    type StaticEngine =
+        Arc<dyn rustok_page_builder_ports::static_landing::PageBuilderStaticLandingPort>;
+    let host = support::builder_host(db.clone());
+    assert!(host.shared_get::<StaticEngine>().is_some());
+    let withheld_host = host.with_shared_value::<Option<StaticEngine>>(None);
+    let withheld = service
+        .clone()
+        .with_builder_computations_host(Some(&withheld_host));
+    let unavailable = withheld
+        .rebuild_immutable_artifact(
+            tenant_id,
+            SecurityContext::system(),
+            draft.id,
+            rebuild_input.clone(),
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(unavailable, rustok_pages::PagesError::Rich(ref rich)
+        if rich.error_code.as_deref() == Some(rustok_pages::error::PAGE_BUILDER_STATIC_ENGINE_UNAVAILABLE))
+    );
+    assert_eq!(
+        page_artifact_rebuild_operation::Entity::find()
+            .filter(page_artifact_rebuild_operation::Column::PageId.eq(draft.id))
+            .count(&db)
+            .await?,
+        0
+    );
     let rebuilt = service
         .rebuild_immutable_artifact(
             tenant_id,
@@ -229,7 +257,7 @@ async fn explicit_rebuild_appends_exact_artifact_without_switching_public_bindin
         artifact_count_before + 1
     );
 
-    let replay = service
+    let replay = withheld
         .rebuild_immutable_artifact(
             tenant_id,
             SecurityContext::system(),

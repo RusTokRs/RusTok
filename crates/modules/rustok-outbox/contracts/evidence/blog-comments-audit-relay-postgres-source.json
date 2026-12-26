@@ -55,8 +55,8 @@
     "outbox_entity": "crates/modules/rustok-outbox/src/entity.rs",
     "event_contract": "crates/libs/rustok-events/src/blog_comments_schedule_audit.rs",
     "blog_canonical_writer": "apps/server/src/services/comments_provider_runtime_keyring_schedule_audit_canonical_writer.rs",
-    "previous_blog_cursor": "crates/modules/rustok-blog/docs/implementation-plan-slice-96.md",
-    "current_blog_cursor": "crates/modules/rustok-blog/docs/implementation-plan-slice-97.md"
+    "previous_blog_cursor": "crates/modules/rustok-blog/contracts/evidence/history/implementation-plan-slice-96.md",
+    "current_blog_cursor": "crates/modules/rustok-blog/contracts/evidence/history/implementation-plan-slice-97.md"
   },
   "suggested_execution": [
     "node scripts/verify/verify-blog-comments-audit-outbox-relay-postgres-source.mjs",

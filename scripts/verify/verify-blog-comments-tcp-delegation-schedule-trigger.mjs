@@ -20,7 +20,7 @@ const triggerPath =
 const triggerGuardPath =
   'apps/server/src/services/comments_provider_runtime_keyring_schedule_trigger_guard.rs';
 const commentsSchedulePath = 'crates/modules/rustok-comments/src/tcp_delegation_schedule.rs';
-const planPath = 'crates/modules/rustok-blog/docs/implementation-plan-slice-80.md';
+const planPath = 'crates/modules/rustok-blog/contracts/evidence/history/implementation-plan-slice-80.md';
 const evidencePath =
   'crates/modules/rustok-blog/contracts/evidence/blog-comments-tcp-delegation-schedule-trigger.json';
 

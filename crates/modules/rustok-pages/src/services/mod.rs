@@ -1,10 +1,12 @@
 // Service layer for pages operations.
+mod builder_computations;
 pub mod page;
 pub mod page_builder_artifact;
 pub mod page_starter;
 pub mod page_template;
 pub(crate) mod rbac;
 pub mod scenario_baseline;
+mod scenario_release_binding;
 pub mod site_symbol;
 mod starter_presets;
 

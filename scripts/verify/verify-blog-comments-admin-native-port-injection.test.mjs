@@ -223,7 +223,7 @@ PortErrorKind::Timeout => rustok_core::error::ErrorKind::Timeout
     planPath,
     planDrift
       ? ''
-      : 'blog-comments-admin-native-port-injection.json verify-blog-comments-admin-native-port-injection.mjs verify-blog-comments-admin-native-port-injection.test.mjs admin native SSR Comments host selection is source-locked Blog FBA package-chain registration remains pending remote network transport remains pending Slice 65',
+      : '[Evidence](../contracts/evidence/blog-comments-admin-native-port-injection.json)',
   );
 
   return root;

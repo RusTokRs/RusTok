@@ -39,6 +39,37 @@ impl RusToKModule for PageBuilderModule {
         HealthStatus::Healthy
     }
 
+    fn register_runtime_extensions(
+        &self,
+        extensions: &mut rustok_core::ModuleRuntimeExtensions,
+    ) -> rustok_core::Result<()> {
+        use rustok_page_builder_ports::scenario::PageBuilderRuntimeScenarioReleasePort;
+        use rustok_page_builder_ports::{
+            render::PageBuilderDocumentRenderingPort, static_landing::PageBuilderStaticLandingPort,
+        };
+        type Selected = std::sync::Arc<dyn PageBuilderRuntimeScenarioReleasePort>;
+        type StaticEngine = std::sync::Arc<dyn PageBuilderStaticLandingPort>;
+        type Renderer = std::sync::Arc<dyn PageBuilderDocumentRenderingPort>;
+        if extensions.contains::<Selected>()
+            || extensions.contains::<StaticEngine>()
+            || extensions.contains::<Renderer>()
+        {
+            return Err(rustok_core::Error::Internal(
+                "duplicate Page Builder native computation binding".into(),
+            ));
+        }
+        let evaluator: Selected = std::sync::Arc::new(
+            crate::runtime_scenario_release::PageBuilderRuntimeScenarioReleaseInspector,
+        );
+        let static_engine: StaticEngine =
+            std::sync::Arc::new(crate::static_landing::PageBuilderStaticLandingEngine);
+        let renderer: Renderer = std::sync::Arc::new(crate::render::PageBuilderRenderer);
+        extensions.insert(evaluator);
+        extensions.insert(static_engine);
+        extensions.insert(renderer);
+        Ok(())
+    }
+
     fn permissions(&self) -> Vec<Permission> {
         vec![
             Permission::new(Resource::Pages, Action::Create),

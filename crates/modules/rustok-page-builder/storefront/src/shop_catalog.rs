@@ -1,11 +1,12 @@
 //! Parse the browser-facing, published Shop fragment before starting owner reads.
 use html5ever::{QualName, local_name, ns, parse_fragment, tendril::TendrilSink};
 use markup5ever_rcdom::{NodeData, RcDom};
-use rustok_page_builder::shop_catalog_slot::{
+use rustok_page_builder_ports::shop_catalog_slot::{
     SHOP_CATALOG_CATEGORY_ATTRIBUTE, SHOP_CATALOG_SLOT_ATTRIBUTE, parse_shop_catalog_category,
 };
 
-use crate::{ShopCatalogRequest, ShopCatalogSlot, published_slot::empty_slot};
+use crate::{ShopCatalogRequest, ShopCatalogSlot};
+use rustok_page_builder_ports::published_slot::empty_slot;
 
 /// Match the bridge's first eligible actual elements in DOM order. Return at
 /// most one category directory source and one product source, and never use

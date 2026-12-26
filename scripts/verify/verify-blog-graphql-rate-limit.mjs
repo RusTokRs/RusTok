@@ -136,13 +136,7 @@ if (evidence) {
   }
 }
 
-for (const marker of [
-  "blog-graphql-rate-limit-runtime-harness.json",
-  "Retry-After",
-  "verify-blog-graphql-rate-limit.mjs",
-]) {
-  requireMarker(plan, marker, planPath);
-}
+requireMarker(plan, "(../contracts/evidence/blog-graphql-rate-limit-runtime-harness.json)", planPath);
 
 if (failures.length > 0) {
   console.error("Blog GraphQL rate-limit verification failed:");

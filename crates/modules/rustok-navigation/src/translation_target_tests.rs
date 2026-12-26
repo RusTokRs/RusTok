@@ -191,9 +191,10 @@ fn field_patches(
 async fn translation_target_rejects_partial_new_menu_locale_aggregate() {
     let (_database, service) = setup().await;
     let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(tenant_id).unwrap();
     let menu = service
         .create(
-            tenant_id,
+            storage,
             SecurityContext::system(),
             "en",
             source_menu_input(),
@@ -283,9 +284,10 @@ async fn translation_target_rejects_partial_new_menu_locale_aggregate() {
 async fn translation_target_applies_an_atomic_menu_locale_aggregate_and_replays() {
     let (_database, service) = setup().await;
     let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(tenant_id).unwrap();
     let menu = service
         .create(
-            tenant_id,
+            storage,
             SecurityContext::system(),
             "en",
             source_menu_input(),

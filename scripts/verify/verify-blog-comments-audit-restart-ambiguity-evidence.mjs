@@ -20,7 +20,7 @@ const recoveryPath =
   'apps/server/src/services/comments_provider_runtime_keyring_schedule_audit_recovery_postgres.rs';
 const writerPath =
   'apps/server/src/services/comments_provider_runtime_keyring_schedule_audit_canonical_writer.rs';
-const planPath = 'crates/modules/rustok-blog/docs/implementation-plan-slice-96.md';
+const planPath = 'crates/modules/rustok-blog/contracts/evidence/history/implementation-plan-slice-96.md';
 const evidencePath =
   'crates/modules/rustok-blog/contracts/evidence/blog-comments-audit-restart-ambiguity-evidence.json';
 

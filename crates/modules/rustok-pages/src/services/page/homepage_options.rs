@@ -75,7 +75,7 @@ pub(crate) async fn list_homepage_page_options(
         .and_where(Expr::col((page_body::Entity, page_body::Column::Locale)).eq(filter.locale))
         .and_where(
             Expr::col((page_body::Entity, page_body::Column::Format))
-                .eq(rustok_page_builder::PAGE_BUILDER_DOCUMENT_FORMAT),
+                .eq(rustok_page_builder_ports::document::PAGE_BUILDER_DOCUMENT_FORMAT),
         )
         .to_owned();
     let artifact_present = Query::select()

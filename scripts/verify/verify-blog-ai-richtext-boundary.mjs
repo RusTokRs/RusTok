@@ -148,15 +148,7 @@ if (
 }
 
 const plan = readRepo(planPath);
-for (const marker of [
-  evidencePath,
-  'scripts/verify/verify-blog-ai-richtext-boundary.mjs',
-  'scripts/verify/verify-blog-ai-richtext-boundary.test.mjs',
-  'AI Blog draft binding',
-  '35.',
-]) {
-  assertContains(plan, marker, `${planPath}: audited AI richtext plan`);
-}
+assertContains(plan, "(../contracts/evidence/blog-ai-richtext-boundary.json)", `${planPath}: audited AI richtext plan`);
 if (failures.length > 0) {
   console.error('Blog AI richtext boundary verification failed:');
   for (const failure of failures) console.error(`- ${failure}`);

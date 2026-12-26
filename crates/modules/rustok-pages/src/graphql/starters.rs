@@ -23,6 +23,10 @@ fn starter_error(error: PagesError) -> async_graphql::Error {
         PagesError::StarterRevisionConflict => "PAGE_STARTER_REVISION_CONFLICT",
         PagesError::Forbidden(_) => "PAGES_PERMISSION_DENIED",
         PagesError::Validation(_) => "PAGE_STARTER_INVALID",
+        PagesError::Rich(rich) => rich
+            .error_code
+            .as_deref()
+            .unwrap_or("PAGES_OPERATION_FAILED"),
         _ => "PAGES_OPERATION_FAILED",
     };
     async_graphql::Error::new(error.to_string()).extend_with(|_, ext| ext.set("code", code))
@@ -259,6 +263,10 @@ impl PageStarterQuery {
         require_module_enabled(ctx, "pages").await?;
         let (tenant_id, security) = scope(ctx, tenant_id, Permission::PAGES_READ)?;
         let preview = PageStarterService::new(ctx.data::<DatabaseConnection>()?.clone())
+            .with_builder_computations_host(
+                ctx.data_opt::<rustok_api::graphql::GraphqlRuntimeInputs>()
+                    .map(|inputs| inputs.host()),
+            )
             .preview_selected(
                 tenant_id,
                 &security,
@@ -293,6 +301,10 @@ impl PageStarterQuery {
         require_module_enabled(ctx, "pages").await?;
         let (tenant_id, security) = scope(ctx, tenant_id, Permission::PAGES_MANAGE)?;
         let preview = PageStarterService::new(ctx.data::<DatabaseConnection>()?.clone())
+            .with_builder_computations_host(
+                ctx.data_opt::<rustok_api::graphql::GraphqlRuntimeInputs>()
+                    .map(|inputs| inputs.host()),
+            )
             .preview_recovery_draft(
                 tenant_id,
                 &security,

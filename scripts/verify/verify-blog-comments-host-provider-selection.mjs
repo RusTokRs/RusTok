@@ -3,7 +3,7 @@ import { readComposedRustSource } from './lib/rust-facade-source.mjs';
 import { flattenWhitespace } from './lib/verify-text.mjs';
 
 const evidencePath = 'crates/modules/rustok-blog/contracts/evidence/blog-comments-host-provider-selection.json';
-const planPath = 'crates/modules/rustok-blog/docs/implementation-plan-slice-70.md';
+const planPath = 'crates/modules/rustok-blog/contracts/evidence/history/implementation-plan-slice-70.md';
 const selectorPath = 'apps/server/src/services/comments_provider_runtime_base.rs';
 const servicesPath = 'apps/server/src/services/mod.rs';
 const distributionPath = 'crates/modules/rustok-distribution/Cargo.toml';

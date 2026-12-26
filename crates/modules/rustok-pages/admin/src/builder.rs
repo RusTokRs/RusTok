@@ -12,6 +12,8 @@ use rustok_page_builder_ports::dto::{
     PageBuilderCapabilityRequest, PageBuilderCapabilityResponse, PreviewPageBuilderInput,
     PublishPageBuilderInput,
 };
+#[cfg(feature = "ssr")]
+use rustok_page_builder_ports::render::PageBuilderDocumentRenderingPort;
 use rustok_page_builder_ports::rollout::BuilderCapabilityFlags;
 use serde_json::{Value, json};
 #[cfg(feature = "ssr")]
@@ -38,7 +40,7 @@ use rustok_page_builder::service::{
     PageBuilderCapabilityPortPolicies, PageBuilderRequestAuth,
 };
 #[cfg(feature = "ssr")]
-use rustok_page_builder::static_landing::static_publish_render_policy;
+use rustok_page_builder_ports::landing_artifact::static_publish_render_policy;
 #[cfg(feature = "ssr")]
 use rustok_page_builder_ports::preview_port::PageBuilderPreviewRenderingPort;
 #[cfg(feature = "ssr")]

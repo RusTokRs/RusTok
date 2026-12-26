@@ -92,7 +92,7 @@ fn test_every_surface_scopes_project_css_to_the_landing_body() {
     assert_eq!(
         storefront_scoped_css(".card { color: red; }"),
         format!(
-            "{LANDING_CONTAINMENT_CSS}{}\n{LANDING_CAPABILITY_CSS}",
+            "{LANDING_CONTAINMENT_CSS}{}\n{LANDING_CAPABILITY_CSS}\n{FORUM_HEADING_CSS}",
             scope_landing_css(".card { color: red; }", LANDING_SCOPE_SELECTOR)
         )
     );

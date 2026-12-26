@@ -137,15 +137,7 @@ SET search_path TO "{schema_name}"${publicSearchPathFallback ? ', public' : ''}
   write(
     root,
     planPath,
-    `
-blog-comments-dispatcher-duplicate-delivery.json
-comment_projection_dispatcher_duplicate_postgres_test
-event_dispatcher_replays_duplicate_envelope_without_double_commit
-${harnessCommand}
-dispatcher-level duplicate delivery
-source_verified_no_compile
-Slice 56
-`,
+    '[Evidence](../contracts/evidence/blog-comments-dispatcher-duplicate-delivery.json)',
   );
 
   const result = spawnSync(process.execPath, [verifier], {

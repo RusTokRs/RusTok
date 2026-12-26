@@ -280,7 +280,7 @@ Minimum for a backend module:
 - entry in `modules.toml`;
 - `rustok-module.toml` with correct `module.slug`, `module.version`, `module.description`, `module.ui_classification`;
 - root `README.md` in English;
-- local `docs/README.md` and `docs/implementation-plan.md` in English.
+- local `docs/README.md` and `docs/implementation-plan.md` in English. Follow the [module documentation policy](../../AGENTS.md#module-developer-documentation) and [Blog developer guide](../../crates/modules/rustok-blog/docs/README.md) when organizing the public API, task guides and verification.
 - for a new module/support crate, be sure to add a row to the [implementation plans registry](./implementation-plans-registry.md) (`Global board`) according to the registry format: minimum `Plan ID`, `Module/Crate`, `Plan doc` and `Status`.
 
 Canon:

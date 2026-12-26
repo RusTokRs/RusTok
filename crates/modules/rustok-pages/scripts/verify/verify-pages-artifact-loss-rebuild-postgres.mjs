@@ -219,7 +219,8 @@ const rebuildCommand = sliceBetween(
 requireOrder(rebuildCommand, [
   "let source = load_source_in_tx",
   "verify_source(&source)?;",
-  "let compiled = compile_exact_rebuild(&source, &reviewed)?;",
+  "let compiled = compile_exact_rebuild(",
+    "self.builder_computations.static_landing()?",
   "PageBuilderArtifactService::append_rebuilt_in_tx(",
   "page_artifact_rebuild_operation::ActiveModel",
   "source_artifact_id: Set(source.artifact_id)",

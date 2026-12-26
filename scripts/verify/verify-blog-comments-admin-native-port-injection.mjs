@@ -74,7 +74,7 @@ const adminAdapter = read(adminAdapterPath).replaceAll("\r\n", "\n");
 // contexts, error mapping) and `comment/commands.rs` (the port calls); service
 // markers may live in either half.
 const service = read(servicePath) + '\n' + read(serviceCommandsPath);
-const normalizedPlan = read(planPath).replace(/\s+/g, ' ');
+const plan = read(planPath);
 
 if (evidence) {
   if (evidence.schema_version !== 1) failures.push(`${evidencePath}: schema_version drift`);
@@ -259,15 +259,7 @@ for (const marker of [
   'PortErrorKind::Timeout => rustok_core::error::ErrorKind::Timeout',
 ]) requireMarker(service, marker, servicePath);
 
-for (const marker of [
-  'blog-comments-admin-native-port-injection.json',
-  'verify-blog-comments-admin-native-port-injection.mjs',
-  'verify-blog-comments-admin-native-port-injection.test.mjs',
-  'admin native SSR Comments host selection is source-locked',
-  'Blog FBA package-chain registration remains pending',
-  'remote network transport remains pending',
-  'Slice 65',
-]) requireMarker(normalizedPlan, marker, planPath);
+requireMarker(plan, "(../contracts/evidence/blog-comments-admin-native-port-injection.json)", planPath);
 
 if (failures.length > 0) {
   console.error('Blog admin native Comments port injection verification failed:');

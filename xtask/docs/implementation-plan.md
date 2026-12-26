@@ -2103,7 +2103,7 @@ This comparison records static checks and verifier fixtures. The Blog and
 reference-tooling owners track execution of the Rust, database and browser
 suites and the remaining semantic gaps.
 
-The [2026-11-05 Blog acceptance review](../../crates/modules/rustok-blog/docs/implementation-plan.md#reference-readiness-review-2026-11-05)
+The [2026-11-05 Blog acceptance review](https://github.com/RusTokRs/RusTok/blob/9369ab056d95b0c2d10a506ad2b968a4f8cb0645/crates/modules/rustok-blog/docs/implementation-plan.md#reference-readiness-review-2026-11-05)
 is the current prerequisite for full Blog-derived scaffold extraction. It
 confirmed source-layout/reference guards but found executable locale-filter,
 category response-atomicity and long-locale event/rollback defects. The owner
@@ -2167,7 +2167,7 @@ and capability scenarios. Each case still executes through the same `record`
 Cargo target. The optional PostgreSQL case is selected as
 `lifecycle::postgres_localized_publication_reaches_search`.
 
-The [Blog file review](../../crates/modules/rustok-blog/docs/implementation-plan.md#file-by-file-structure-review-2026-12-01)
+The [Blog file review](https://github.com/RusTokRs/RusTok/blob/9369ab056d95b0c2d10a506ad2b968a4f8cb0645/crates/modules/rustok-blog/docs/implementation-plan.md#file-by-file-structure-review-2026-12-01)
 records the reference findings and remaining behavior gates. The scaffold source
 inventory checked all 113 current generator files, including all 86 templates.
 Each template has a renderer reference. The headless profile retains its minimal
@@ -2949,7 +2949,7 @@ The full Next Admin type check still reports unrelated auth migration errors.
   mutation/outbox effects. Run PostgreSQL lock/isolation cases separately;
   missing required database configuration must not produce passing evidence.
 - [ ] Close Blog's reference verification gaps in its
-  [current owner plan](../../crates/modules/rustok-blog/docs/implementation-plan.md#evidence-and-guardrails),
+  [current owner plan](../../crates/modules/rustok-blog/docs/implementation-plan.md#verification-record),
   including functional client/i18n evidence, before transferring those patterns.
 
 - [ ] Provide one Windows/Linux verification entrypoint through `xtask`, using a

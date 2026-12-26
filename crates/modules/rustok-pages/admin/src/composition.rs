@@ -1217,7 +1217,9 @@ fn PageWorkspace(
         page.body
             .as_ref()
             .map(|body| body.format.clone())
-            .unwrap_or_else(|| rustok_page_builder::PAGE_BUILDER_DOCUMENT_FORMAT.to_string())
+            .unwrap_or_else(|| {
+                rustok_page_builder_ports::document::PAGE_BUILDER_DOCUMENT_FORMAT.to_string()
+            })
     } else {
         document_unavailable_value.clone()
     };
@@ -2511,7 +2513,8 @@ mod tests {
             translation: None,
             body: Some(crate::model::PageBody {
                 locale: "fr-CA".to_string(),
-                format: rustok_page_builder::PAGE_BUILDER_DOCUMENT_FORMAT.to_string(),
+                format: rustok_page_builder_ports::document::PAGE_BUILDER_DOCUMENT_FORMAT
+                    .to_string(),
                 content: String::new(),
                 content_json: None,
                 updated_at: "2026-11-13T00:00:00Z".to_string(),

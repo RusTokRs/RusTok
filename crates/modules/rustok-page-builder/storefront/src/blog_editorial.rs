@@ -1,7 +1,7 @@
 //! Find real, empty Blog slots in the reviewed artifact before loading Blog content.
 use html5ever::{QualName, local_name, ns, parse_fragment, tendril::TendrilSink};
 use markup5ever_rcdom::{NodeData, RcDom};
-use rustok_page_builder::blog_editorial_slot::{
+use rustok_page_builder_ports::blog_editorial_slot::{
     BLOG_ARCHIVE_LABEL_ATTRIBUTE, BLOG_CATEGORY_CONTENT_ATTRIBUTE, BLOG_CATEGORY_DEPTH_ATTRIBUTE,
     BLOG_CATEGORY_LIMIT_ATTRIBUTE, BLOG_EDITORIAL_ATTRIBUTE, BLOG_FEATURED_LAYOUT_ATTRIBUTE,
     BLOG_FEATURED_SLUG_ATTRIBUTE, BLOG_FEATURED_SOURCE_ATTRIBUTE, BLOG_LATEST_CATEGORY_ATTRIBUTE,
@@ -11,7 +11,7 @@ use rustok_page_builder::blog_editorial_slot::{
     BlogFeaturedSource, BlogStoryExcerpt, BlogTagLimit, read_blog_archive_label,
 };
 
-pub use rustok_page_builder::blog_editorial_slot::{
+pub use rustok_page_builder_ports::blog_editorial_slot::{
     BlogEditorialSlot, BlogFeaturedLayout, BlogLatestLayout, BlogLatestLimit, BlogStoryByline,
 };
 
@@ -81,7 +81,7 @@ pub fn discover_blog_editorial_slots(markup: &str) -> BlogEditorialPlan {
                 && let Some(slot) =
                     attr(BLOG_EDITORIAL_ATTRIBUTE).and_then(BlogEditorialSlot::from_marker)
                 && !plan.slots.contains(&slot)
-                && super::published_slot::empty_slot(&node)
+                && rustok_page_builder_ports::published_slot::empty_slot(&node)
             {
                 plan.slots.push(slot);
                 match slot {

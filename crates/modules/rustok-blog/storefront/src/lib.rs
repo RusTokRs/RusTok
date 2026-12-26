@@ -1,7 +1,4 @@
-//! # RusToK Blog Storefront
-//!
-//! Leptos storefront UI package for the `rustok-blog` module.
-//! Provides published post viewing, RSS feed generation, and comment thread integrations.
+#![doc = include_str!("../CRATE_API.md")]
 
 #![recursion_limit = "512"]
 

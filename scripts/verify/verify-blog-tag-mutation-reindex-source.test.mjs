@@ -21,7 +21,7 @@ const files = [
   'crates/modules/rustok-blog/src/migrations/m20261029_000001_create_blog_schema/schema/tables/post_tags.rs',
   'crates/modules/rustok-blog/src/migrations/m20261029_000001_create_blog_schema/schema/tables/tag_usage.rs',
   'crates/modules/rustok-blog/tests/taxonomy_tags.rs',
-  'crates/modules/rustok-blog/docs/implementation-plan-slice-104.md',
+  'crates/modules/rustok-blog/contracts/evidence/history/implementation-plan-slice-104.md',
   'crates/modules/rustok-blog/docs/implementation-plan-current.md',
 ];
 function absolute(root, relativePath) { return path.join(root, relativePath); }

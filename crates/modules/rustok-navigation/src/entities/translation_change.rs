@@ -6,7 +6,6 @@ use uuid::Uuid;
 pub struct Model {
     #[sea_orm(primary_key, auto_increment = false)]
     pub id: Uuid,
-    pub tenant_id: Uuid,
     pub resource_kind: String,
     pub resource_id: Uuid,
     pub locale: String,

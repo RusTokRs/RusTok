@@ -3,7 +3,7 @@ import { readComposedRustSource } from './lib/rust-facade-source.mjs';
 
 const evidencePath =
   'crates/modules/rustok-blog/contracts/evidence/blog-comments-tcp-user-delegation.json';
-const planPath = 'crates/modules/rustok-blog/docs/implementation-plan-slice-73.md';
+const planPath = 'crates/modules/rustok-blog/contracts/evidence/history/implementation-plan-slice-73.md';
 const lockPath = 'Cargo.lock';
 const apiManifestPath = 'crates/libs/rustok-api/Cargo.toml';
 const digestPath = 'crates/libs/rustok-api/src/digest.rs';

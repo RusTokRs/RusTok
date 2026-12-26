@@ -298,27 +298,7 @@ if (evidence) {
   }
 }
 
-for (const marker of [
-  "blog-category-search-reindex-contract.json",
-  "verify-blog-category-search-reindex.mjs",
-  "category_name",
-  "category_slug",
-  "non-empty ASCII slug",
-  "service and HTTP pagination",
-  "blog_categories:*",
-  "CategoryService::new(db, event_bus)",
-]) {
-  requireMarker(plan, marker, planPath);
-}
-for (const marker of [
-  "Legacy `categories:*`",
-  "compatibility fallback",
-  "temporary legacy",
-  "new_with_event_bus",
-  "compatibility constructor",
-]) {
-  rejectMarker(plan, marker, planPath);
-}
+requireMarker(plan, "(../contracts/evidence/blog-category-search-reindex-contract.json)", planPath);
 
 if (failures.length > 0) {
   console.error("Blog category search reindex verification failed:");

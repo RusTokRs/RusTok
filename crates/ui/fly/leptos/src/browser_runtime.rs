@@ -4,5 +4,6 @@
 )]
 pub use fly_web::{
     BrowserRuntimeError, EventListenerHandle, IframeJsonSubscription, IframeMessagePort,
-    ResizeObserverHandle, WindowMessageSubscription, release_pointer_capture, set_pointer_capture,
+    RealDomInlineEditSubscription, ResizeObserverHandle, WindowMessageSubscription,
+    attach_real_dom_inline_editing, release_pointer_capture, set_pointer_capture,
 };

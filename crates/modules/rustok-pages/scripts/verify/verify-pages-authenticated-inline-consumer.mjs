@@ -223,7 +223,7 @@ for (const marker of [
   "load_inline_edit_document(",
   "claims.auth_session_id != context.auth.session_id",
   "session_id: uuid::Uuid::new_v4()",
-  "document.project.visit_components",
+  "document.project().visit_components",
   "stable component ids before hashing",
   "authorization_claims = context",
   ".verify(&proof, authorization_time_unix_ms)",
@@ -289,7 +289,7 @@ forbid(
 
 for (const marker of [
   "authenticated inline grants/save transport",
-  "document-only persistence owner",
+  "PageService` remains the only document persistence owner",
   "authenticated route mount remains open",
 ]) need(localPlan, marker, "Pages local plan");
 

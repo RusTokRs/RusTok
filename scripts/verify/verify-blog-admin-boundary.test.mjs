@@ -330,7 +330,7 @@ rustok-blog-admin = { path = "../../crates/modules/rustok-blog/admin", optional 
   if (options.includeLegacyApiFile) {
     writeFixtureFile(root, "crates/modules/rustok-blog/admin/src/api.rs", "pub async fn fetch_posts() {}");
   }
-  writeFixtureFile(root, "crates/modules/rustok-blog/docs/implementation-plan.md", `verify-blog-admin-boundary.mjs ${options.omitModeration ? "" : "moderation"}`);
+  writeFixtureFile(root, "crates/modules/rustok-blog/docs/implementation-plan.md", "[Evidence](../contracts/evidence/blog-admin-richtext-boundary.json)");
   let localeCatalog = "blog-form-body = Body\n";
   if (options.legacyLocaleKeys) {
     localeCatalog += "blog-form-bodyFormat = Body format\nblog-form-rawWarning = Raw payload warning\n";

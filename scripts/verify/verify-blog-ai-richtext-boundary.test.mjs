@@ -45,14 +45,7 @@ function fixture(options = {}) {
   writeFixtureFile(
     root,
     'crates/modules/rustok-blog/docs/implementation-plan.md',
-    [
-      '# plan',
-      'AI Blog draft binding',
-      'crates/modules/rustok-blog/contracts/evidence/blog-ai-richtext-boundary.json',
-      'scripts/verify/verify-blog-ai-richtext-boundary.mjs',
-      'scripts/verify/verify-blog-ai-richtext-boundary.test.mjs',
-      '35. Bound the AI Blog owner shim.',
-    ].join('\n'),
+    '[Evidence](../contracts/evidence/blog-ai-richtext-boundary.json)',
   );
   writeFixtureFile(
     root,

@@ -18,6 +18,7 @@ use crate::model::PageStarter;
 
 /// Imports landing pages declared in the blueprint.
 pub async fn import_pages(
+    service: &PageService,
     db: &DatabaseConnection,
     event_bus: &TransactionalEventBus,
     tenant_id: Uuid,
@@ -25,9 +26,6 @@ pub async fn import_pages(
     pages: &[PageStarter],
     locale: &str,
 ) -> StarterResult<(usize, usize)> {
-    let service = PageService::new(db.clone(), event_bus.clone()).with_module_settings(
-        rustok_modules::DatabaseStaticModuleSettingsReader::new(db.clone()),
-    );
     let mut created = 0;
     let mut skipped = 0;
 
@@ -76,7 +74,7 @@ pub async fn import_pages(
                     assign_homepage(
                         db,
                         &channels,
-                        &service,
+                        service,
                         security,
                         tenant_id,
                         channel,
@@ -205,7 +203,7 @@ pub async fn import_pages(
                 assign_homepage(
                     db,
                     &channels,
-                    &service,
+                    service,
                     security,
                     tenant_id,
                     channel,

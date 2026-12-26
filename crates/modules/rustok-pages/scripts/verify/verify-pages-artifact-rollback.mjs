@@ -135,15 +135,16 @@ requireMarker(
 
 for (const marker of [
   "impl ActiveModelBehavior for ActiveModel",
-  "async fn after_save<C>(model: Model, db: &C, insert: bool)",
-  "crate::services::page::publish_manifest::persist_publish_manifest_after_save(",
-  "db, &model,",
+  "async fn before_save<C>(self, _db: &C, insert: bool)",
+  "Use the owner reviewed publish transaction",
   "crate::error::PUBLISH_MANIFEST_DB_ERROR_PREFIX",
 ]) {
   requireMarker(publishEntity, marker, "publish receipt manifest invariant");
 }
 for (const marker of [
-  "pub(crate) async fn persist_publish_manifest_after_save",
+  "pub(super) async fn persist_publish_receipt_in_tx",
+  "verify_publish_manifest_aggregates(&rows, &operation)?",
+  "page_publish_operation::Entity::insert(",
   "page_published_landing_artifact::Entity::find()",
   "page_static_landing_artifact::Entity::find_by_id",
   "manifest_hash != operation.artifact_set_hash",

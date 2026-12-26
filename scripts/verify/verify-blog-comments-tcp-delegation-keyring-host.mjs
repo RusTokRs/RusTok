@@ -17,7 +17,7 @@ const wrapperPath = 'apps/server/src/services/comments_provider_runtime.rs';
 const basePath = 'apps/server/src/services/comments_provider_runtime_base.rs';
 const keyringPath = 'apps/server/src/services/comments_provider_runtime_keyring.rs';
 const delegationPath = 'crates/modules/rustok-comments/src/tcp_delegation.rs';
-const planPath = 'crates/modules/rustok-blog/docs/implementation-plan-slice-77.md';
+const planPath = 'crates/modules/rustok-blog/contracts/evidence/history/implementation-plan-slice-77.md';
 const evidencePath =
   'crates/modules/rustok-blog/contracts/evidence/blog-comments-tcp-delegation-keyring-host.json';
 

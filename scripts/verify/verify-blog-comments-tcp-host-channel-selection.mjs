@@ -3,7 +3,7 @@ import { readComposedRustSource } from './lib/rust-facade-source.mjs';
 
 const evidencePath =
   'crates/modules/rustok-blog/contracts/evidence/blog-comments-tcp-host-channel-selection.json';
-const planPath = 'crates/modules/rustok-blog/docs/implementation-plan-slice-75.md';
+const planPath = 'crates/modules/rustok-blog/contracts/evidence/history/implementation-plan-slice-75.md';
 const runtimePath = 'apps/server/src/services/comments_provider_runtime.rs';
 const channelPath = 'crates/modules/rustok-comments/src/tcp_channel.rs';
 const transportPath = 'crates/modules/rustok-comments/src/tcp_transport.rs';

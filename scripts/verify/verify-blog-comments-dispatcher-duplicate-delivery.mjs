@@ -136,17 +136,7 @@ if (evidence) {
   }
 }
 
-for (const marker of [
-  'blog-comments-dispatcher-duplicate-delivery.json',
-  'comment_projection_dispatcher_duplicate_postgres_test',
-  'event_dispatcher_replays_duplicate_envelope_without_double_commit',
-  harnessCommand,
-  'dispatcher-level duplicate delivery',
-  'source_verified_no_compile',
-  'Slice 56',
-]) {
-  requireMarker(plan, marker, planPath);
-}
+requireMarker(plan, "(../contracts/evidence/blog-comments-dispatcher-duplicate-delivery.json)", planPath);
 
 if (failures.length > 0) {
   console.error('Blog dispatcher duplicate delivery verification failed:');

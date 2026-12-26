@@ -12,8 +12,8 @@ use rustok_channel_ports::{
 };
 use rustok_core::{MigrationSource, SecurityContext};
 use rustok_outbox::{OutboxTransport, SysEventsMigration, TransactionalEventBus};
-use rustok_page_builder::forum_workspace_slot::ForumWorkspaceSlot;
 use rustok_page_builder_ports::PageBuilderReviewedPublishRuntime;
+use rustok_page_builder_ports::forum_workspace_slot::ForumWorkspaceSlot;
 use rustok_pages::PagesModule;
 use rustok_pages::dto::{
     CreatePageInput, PageBodyInput, PageBodyRevisionInput, PageTranslationInput, PublishPageInput,
@@ -193,7 +193,13 @@ async fn forum_assignment_revalidates_republished_artifact_without_changing_bind
         .with_shared_value(rustok_api::SharedStaticModuleSettingsTransactionReader(
             reader,
         ));
+    let builder_host = support::builder_host(db.clone());
     let service = PageService::new(db, event_bus).with_homepage_channel_host(Some(&host));
+    // Storefront reads keep the Channel-only host; only the explicit republish
+    // fixture receives the selected native static computation.
+    let publisher = service
+        .clone()
+        .with_builder_computations_host(Some(&builder_host));
 
     // Decoration-only layouts are valid on every Forum surface.
     let original = service
@@ -262,7 +268,7 @@ async fn forum_assignment_revalidates_republished_artifact_without_changing_bind
             "selected-immutable-artifact",
             json!({ "surface": "storefront", "channel": "web" }),
         )?;
-        service
+        publisher
             .publish_reviewed(
                 tenant_id,
                 system,

@@ -30,9 +30,8 @@ server = [
     "dep:rustok-channel-ports",
     "dep:rustok-events",
     "dep:rustok-outbox-storage",
-    "dep:rustok-page-builder",
     "dep:rustok-page-builder-ports",
-    "rustok-page-builder/forum-layout-analysis",
+    "rustok-page-builder-ports/forum-layout-analysis",
     "dep:rustok-seo-targets",
     "dep:rustok-translation-targets",
     "rustok-translation-targets/native-runtime",
@@ -75,7 +74,6 @@ rustok-search-ports = { workspace = true, optional = true }
 rustok-search-embedded = { workspace = true, optional = true }
 rustok-events = { workspace = true, optional = true }
 rustok-outbox-storage = { workspace = true, optional = true }
-rustok-page-builder = { path = "../rustok-page-builder", default-features = false, optional = true }
 rustok-runtime = { workspace = true, optional = true }
 rustok-seo-targets = { workspace = true, features = ["server"], optional = true }
 rustok-translation-targets = { workspace = true, optional = true }
@@ -96,6 +94,8 @@ url = { workspace = true, optional = true }
 fly = { path = "../../ui/fly", optional = true }
 
 [dev-dependencies]
+rustok-core = { workspace = true, features = ["server"] }
+rustok-page-builder = { path = "../rustok-page-builder", default-features = false, features = ["server", "forum-layout-analysis"] }
 rustok-modules.workspace = true
 rustok-channel.workspace = true
 rustok-outbox.workspace = true

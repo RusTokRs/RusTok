@@ -143,7 +143,7 @@ for (const marker of [
   'PAGE_PUBLISH_REBUILD_SOURCE_FORMAT: &str = "pages_publish_rebuild_source_v1"',
   "page_publish_rebuild_source::Entity::find()",
   "sanitize_static_landing_project(&project_data)",
-  "sanitized.verify_integrity()",
+  "verify_sanitized_static_landing_project(&sanitized)",
   "artifact.materialization_hash.clone().ok_or_else",
   "artifact.materialization_identity.clone().ok_or_else",
   "artifact.runtime_snapshots.clone().ok_or_else",

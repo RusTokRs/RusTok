@@ -187,6 +187,7 @@ for (const marker of [
   "input.expected_provenance_hash",
   ".runtime_context_hash()",
   "sanitize_static_landing_project(&source.sanitized_project)",
+  "verify_sanitized_static_landing_project(&sanitized)",
   "compile_materialized_static_landing(sanitized.project_data(), runtime)",
   "materialization_identity != source.materialization_identity",
   "runtime_snapshots != source.runtime_snapshots",
@@ -213,7 +214,8 @@ requireOrdered(
   sources.rebuildService,
   [
     "verify_source(&source)?",
-    "compile_exact_rebuild(&source, &reviewed)?",
+    "compile_exact_rebuild(",
+    "self.builder_computations.static_landing()?",
     "append_rebuilt_in_tx(",
     "page_artifact_rebuild_operation::ActiveModel",
     "txn.commit().await?",

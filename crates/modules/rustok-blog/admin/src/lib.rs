@@ -1,7 +1,4 @@
-//! # RusToK Blog Admin
-//!
-//! Leptos admin UI package for the `rustok-blog` module.
-//! Provides post authoring, category management, comment moderation panels, and Fly page-builder integrations.
+#![doc = include_str!("../CRATE_API.md")]
 
 #![recursion_limit = "512"]
 

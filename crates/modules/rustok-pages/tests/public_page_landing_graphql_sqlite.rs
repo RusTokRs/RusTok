@@ -20,7 +20,7 @@ use async_graphql::{EmptySubscription, Request as GraphqlRequest, Schema, Variab
 use async_trait::async_trait;
 use chrono::{Duration as ChronoDuration, Utc};
 use rustok_api::{
-    AuthContext, ChannelResolutionSource, HostRuntimeContext, ModuleEffectivePolicyDecisionView,
+    AuthContext, ChannelResolutionSource, ModuleEffectivePolicyDecisionView,
     ModuleEffectivePolicySelectionSource, ModuleEffectivePolicyView, Permission, PortContext,
     PortError, RequestContext, TenantContext,
     graphql::GraphqlRuntimeInputs,
@@ -114,6 +114,7 @@ async fn starter_catalog_preserves_metadata_with_aliased_document_fragments() ->
         "pages": [{"id": "p", "component": {"id": "root", "type": "wrapper"}}]
     });
     let starter = rustok_pages::PageStarterService::new(db.clone())
+        .with_builder_computations_host(Some(&support::builder_host(db.clone())))
         .save(
             tenant,
             &SecurityContext::system(),
@@ -739,6 +740,7 @@ async fn unsaved_layout_preview_renders_order_without_saving_or_crossing_locale(
     assert!(header < body && body < footer);
     assert!(
         PageTemplateService::new(db.clone())
+            .with_builder_computations_host(Some(&support::builder_host(db.clone())))
             .list(tenant_id, &system, "en")
             .await?
             .is_empty()
@@ -804,7 +806,8 @@ async fn layout_usage_compares_live_composition_and_ignores_drafts_and_unused_sy
             },
         )
         .await?;
-    let layouts = PageTemplateService::new(db.clone());
+    let layouts = PageTemplateService::new(db.clone())
+        .with_builder_computations_host(Some(&support::builder_host(db.clone())));
     let layout = layouts
         .save(
             tenant,
@@ -831,6 +834,37 @@ async fn layout_usage_compares_live_composition_and_ignores_drafts_and_unused_sy
         TestResult::Ok(row["compositionState"].clone())
     };
     assert_eq!(state().await?, "CURRENT");
+    // An explicit withdrawal does not turn a current layout into a false
+    // difference and cannot affect the already published landing bytes.
+    type StaticEngine =
+        Arc<dyn rustok_page_builder_ports::static_landing::PageBuilderStaticLandingPort>;
+    type Renderer = Arc<dyn rustok_page_builder_ports::render::PageBuilderDocumentRenderingPort>;
+    let withheld_host = support::builder_host(db.clone())
+        .with_shared_value::<Option<StaticEngine>>(None)
+        .with_shared_value::<Option<Renderer>>(None);
+    let withheld_manager = schema_with_host(
+        &db,
+        tenant,
+        Some("web"),
+        Some(auth(tenant, vec![Permission::PAGES_MANAGE])),
+        None,
+        withheld_host.clone(),
+    );
+    let withheld_usage = execute(&withheld_manager, USAGE, json!({})).await?;
+    assert_eq!(
+        withheld_usage["pageTemplatePublishedUsage"]["items"][0]["id"],
+        json!(fixture.page_id.to_string())
+    );
+    assert_eq!(
+        withheld_usage["pageTemplatePublishedUsage"]["items"][0]["compositionState"],
+        "UNVERIFIED"
+    );
+    let ordinary_public = schema(&db, tenant, Some("web"), None);
+    let withheld_public = schema_with_host(&db, tenant, Some("web"), None, None, withheld_host);
+    assert_eq!(
+        page_by_slug(&ordinary_public).await?,
+        page_by_slug(&withheld_public).await?
+    );
     symbols.save(tenant, &system, SaveSiteSymbolInput {
         symbol_id: "unused".into(), locale: "en".into(), name: None, expected_revision: None,
         content: json!({"id":"unused", "components":[{"id":"other-copy","type":"text","content":"Unrelated"}]}),
@@ -841,7 +875,7 @@ async fn layout_usage_compares_live_composition_and_ignores_drafts_and_unused_sy
         tenant_id: Set(tenant),
         page_id: Set(fixture.page_id),
         locale: Set("en".into()),
-        format: Set(rustok_page_builder::PAGE_BUILDER_DOCUMENT_FORMAT.into()),
+        format: Set(rustok_page_builder_ports::document::PAGE_BUILDER_DOCUMENT_FORMAT.into()),
         content: Set(
             json!({"pages":[{"component":{"id":"root", "type":"wrapper", "components":[
                 {"id":"draft-only", "type":"text", "content":"Unpublished"}
@@ -910,7 +944,8 @@ async fn layout_assignment_options_are_page_scoped_and_intersect_exact_locales()
     enable_pages_module(&db, tenant).await?;
     let actor = Uuid::new_v4();
     let service = support::page_service(db.clone(), event_bus(&db));
-    let layout = PageTemplateService::new(db.clone());
+    let layout = PageTemplateService::new(db.clone())
+        .with_builder_computations_host(Some(&support::builder_host(db.clone())));
     let system = SecurityContext::system();
     for (key, locale) in [
         ("bilingual", "en"),
@@ -1030,6 +1065,7 @@ async fn proposed_layout_previews_the_exact_saved_draft_without_changing_live_co
         )
         .await?;
     PageTemplateService::new(db.clone())
+        .with_builder_computations_host(Some(&support::builder_host(db.clone())))
         .save(
             tenant,
             &system,
@@ -1046,7 +1082,7 @@ async fn proposed_layout_previews_the_exact_saved_draft_without_changing_live_co
         tenant_id: Set(tenant),
         page_id: Set(fixture.page_id),
         locale: Set("en".into()),
-        format: Set(rustok_page_builder::PAGE_BUILDER_DOCUMENT_FORMAT.into()),
+        format: Set(rustok_page_builder_ports::document::PAGE_BUILDER_DOCUMENT_FORMAT.into()),
         content: Set(
             json!({"pages":[{"component":{"id":"root", "type":"wrapper", "components":[
                 {"id":"working","type":"text","content":"Saved working body"}
@@ -1164,6 +1200,7 @@ async fn layout_usage_is_manage_only_and_lists_exact_published_translations() ->
     let service = support::page_service(db.clone(), event_bus(&db));
     let system = SecurityContext::system();
     PageTemplateService::new(db.clone())
+        .with_builder_computations_host(Some(&support::builder_host(db.clone())))
         .save(tenant_id, &system, "site", "en", vec![], vec![], None)
         .await?;
     let published = service
@@ -1298,7 +1335,8 @@ async fn layout_deletion_report_includes_drafts_and_archives_once_across_locales
         }
     }
 
-    let layouts = PageTemplateService::new(db.clone());
+    let layouts = PageTemplateService::new(db.clone())
+        .with_builder_computations_host(Some(&support::builder_host(db.clone())));
     let system = SecurityContext::system();
     let layout = layouts
         .save(tenant, &system, "Site:Main", "fr-CA", vec![], vec![], None)
@@ -1414,6 +1452,7 @@ async fn saved_preview_is_exact_scoped_and_read_only_without_template_manage() -
         )
         .await?;
     PageTemplateService::new(db.clone())
+        .with_builder_computations_host(Some(&support::builder_host(db.clone())))
         .save(
             tenant_id,
             &system,
@@ -1786,9 +1825,27 @@ fn schema_with_cache(
     auth: Option<AuthContext>,
     cache: Option<PagesCacheReadRuntime>,
 ) -> PagesSchema {
+    schema_with_host(
+        db,
+        tenant_id,
+        channel_slug,
+        auth,
+        cache,
+        support::builder_host(db.clone()),
+    )
+}
+
+fn schema_with_host(
+    db: &DatabaseConnection,
+    tenant_id: Uuid,
+    channel_slug: Option<&str>,
+    auth: Option<AuthContext>,
+    cache: Option<PagesCacheReadRuntime>,
+    host: rustok_api::HostRuntimeContext,
+) -> PagesSchema {
     let selected = Arc::new(LandingFixtureHost(tenant_id));
     let channel_provider: Arc<dyn ActiveChannelSelectionPort> = selected.clone();
-    let host = HostRuntimeContext::new(db.clone())
+    let host = host
         .with_shared_value(channel_provider)
         .with_shared_value(SharedModuleEffectivePolicyReader(selected));
     let builder = Schema::build(

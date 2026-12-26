@@ -49,6 +49,16 @@ pub struct PageBuilderRuntimeScenarioReleaseResponse {
     pub evaluation: RuntimeScenarioReleaseEvaluation,
 }
 
+/// Trusted local scenario evaluator. Must evaluate the exact supplied candidate
+/// and baseline using the canonical release policy. Cannot load/promote a baseline,
+/// authorize publication, or write any state; those operations belong to the owner.
+pub trait PageBuilderRuntimeScenarioReleasePort: Send + Sync {
+    fn evaluate(
+        &self,
+        request: PageBuilderRuntimeScenarioReleaseRequest,
+    ) -> fly::FlyResult<PageBuilderRuntimeScenarioReleaseResponse>;
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct PageBuilderRuntimeScenarioRenderRequest {
     pub project_data: Value,

@@ -3,11 +3,12 @@
 
 use std::collections::BTreeMap;
 
-use rustok_page_builder::{
-    PAGE_BUILDER_DOCUMENT_FORMAT, PAGE_BUILDER_STATIC_SANITIZATION_FORMAT,
-    PageBuilderSanitizedStaticLandingProject, PageBuilderStaticPublishPolicy,
-    sanitize_static_landing_project,
+use rustok_page_builder_ports::document::PAGE_BUILDER_DOCUMENT_FORMAT;
+use rustok_page_builder_ports::publish_sanitization::{
+    PAGE_BUILDER_STATIC_SANITIZATION_FORMAT, PageBuilderSanitizedStaticLandingProject,
 };
+use rustok_page_builder_ports::static_landing::PageBuilderStaticLandingPort;
+use rustok_page_builder_ports::static_publish_policy::PageBuilderStaticPublishPolicy;
 use sea_orm::{
     ColumnTrait, DatabaseTransaction, EntityTrait, QueryFilter, QuerySelect,
     sea_query::{Expr, ExprTrait, Order, Query},
@@ -170,15 +171,25 @@ pub(in crate::services) async fn load_layout_freshness(
 }
 
 impl LayoutFreshnessBatch {
-    pub(in crate::services) fn compare(self) -> BTreeMap<Uuid, PublishedCompositionState> {
+    pub(in crate::services) fn compare(
+        self,
+        engine: Option<&dyn PageBuilderStaticLandingPort>,
+    ) -> BTreeMap<Uuid, PublishedCompositionState> {
         self.bindings
             .iter()
-            .map(|binding| (binding.page_id, self.compare_binding(binding)))
+            .map(|binding| (binding.page_id, self.compare_binding(binding, engine)))
             .collect()
     }
 
-    fn compare_binding(&self, binding: &binding::Model) -> PublishedCompositionState {
+    fn compare_binding(
+        &self,
+        binding: &binding::Model,
+        engine: Option<&dyn PageBuilderStaticLandingPort>,
+    ) -> PublishedCompositionState {
         use PublishedCompositionState::{Blocked, Current, Different, Unverified};
+        let Some(engine) = engine else {
+            return Unverified;
+        };
         let (Some(body), Some(artifact), Some(source)) = (
             self.bodies.get(&binding.page_body_id),
             self.artifacts.get(&binding.artifact_id),
@@ -215,7 +226,10 @@ impl LayoutFreshnessBatch {
             sanitized_project: source.sanitized_project.clone(),
             sanitized_hash: source.sanitized_hash.clone(),
         };
-        if published.verify_integrity().is_err() {
+        if engine
+            .verify_sanitized_static_landing_project(&published)
+            .is_err()
+        {
             return Unverified;
         }
         let Some(layout) = &self.layout else {
@@ -233,9 +247,13 @@ impl LayoutFreshnessBatch {
             })
         })
         .and_then(|document| {
-            sanitize_static_landing_project(&document).map_err(|error| {
-                crate::error::PagesError::validation(format!("Invalid composed layout: {error}"))
-            })
+            engine
+                .sanitize_static_landing_project(&document)
+                .map_err(|error| {
+                    crate::error::PagesError::validation(format!(
+                        "Invalid composed layout: {error}"
+                    ))
+                })
         });
         match candidate {
             Ok(candidate) if candidate.sanitized_hash() == published.sanitized_hash() => Current,

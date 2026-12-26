@@ -229,7 +229,11 @@ impl PageBuilderScenarioBaselineQuery {
         let auth = require_pages_permission(ctx, Permission::PAGES_READ)?;
         let tenant = ctx.data::<TenantContext>()?;
         let tenant_id = current_tenant_id(tenant, &auth, tenant_id)?;
-        let service = PageBuilderScenarioBaselineService::new(db.clone());
+        let host = ctx
+            .data_opt::<rustok_api::graphql::GraphqlRuntimeInputs>()
+            .map(|inputs| inputs.host());
+        let service =
+            PageBuilderScenarioBaselineService::new(db.clone()).with_scenario_release_host(host);
         let record = service
             .get_record(tenant_id, page_security(&auth), page_id)
             .await
@@ -240,7 +244,7 @@ impl PageBuilderScenarioBaselineQuery {
         let evaluation = service
             .evaluate_publish(tenant_id, page_id)
             .await
-            .map_err(|error| async_graphql::Error::new(error.to_string()))?
+            .map_err(super::map_pages_error)?
             .ok_or_else(|| async_graphql::Error::new("Scenario baseline disappeared"))?;
         GqlPageBuilderScenarioReleaseStatus::from_evaluation(page_id, evaluation, record)
     }

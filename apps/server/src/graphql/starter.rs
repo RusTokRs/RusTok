@@ -131,7 +131,8 @@ impl StarterMutation {
             .clone();
 
         let engine = rustok_starter::StarterEngine::new(db, event_bus)
-            .with_runtime_taxonomy_ports(inputs.host());
+            .with_runtime_taxonomy_ports(inputs.host())
+            .with_page_builder_host(inputs.host());
         let mut security = rustok_core::SecurityContext::system();
         security.user_id = Some(auth.user_id);
 

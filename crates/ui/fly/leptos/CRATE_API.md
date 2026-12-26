@@ -15,7 +15,7 @@ SSR-first Leptos 0.8 adapter foundation, editor component shells, and browser ru
 
 ### Re-exported Web Runtime & Geometry
 - Re-exports core types from `fly-web`: `BrowserPoint`, `BrowserRect`, `CoordinateTransform`, `BrowserDropTarget`, `IframeBridgeEnvelope`, `CleanupRegistry`, `PointerSample`, `DropZonePolicy`, `AutoScrollPolicy`, etc.
-- Optional WASM browser runtime hooks (`BrowserResizeSession`, `key_stroke_from_event`, `EventListenerHandle`, `IframeMessagePort`, etc.) available under `feature = "wasm-client"`.
+- Optional WASM browser runtime hooks (`BrowserResizeSession`, `key_stroke_from_event`, `EventListenerHandle`, `IframeMessagePort`, `RealDomInlineEditSubscription`, `attach_real_dom_inline_editing`, etc.) available under `feature = "wasm-client"`.
 
 ## 2. Invariants & Business Rules
 - **Safe Code Boundary**: The crate denies unsafe code (`#![deny(unsafe_code)]`).

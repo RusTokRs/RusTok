@@ -16,7 +16,7 @@ const libPath = 'crates/libs/rustok-events/src/lib.rs';
 const contractPath = 'crates/libs/rustok-events/src/contract.rs';
 const testPath = 'crates/libs/rustok-events/tests/blog_comments_schedule_audit.rs';
 const apiPath = 'crates/libs/rustok-events/CRATE_API.md';
-const planPath = 'crates/modules/rustok-blog/docs/implementation-plan-slice-88.md';
+const planPath = 'crates/modules/rustok-blog/contracts/evidence/history/implementation-plan-slice-88.md';
 const evidencePath =
   'crates/modules/rustok-blog/contracts/evidence/blog-comments-audit-event-contract.json';
 

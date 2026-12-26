@@ -4,7 +4,7 @@ const evidencePath =
   'crates/modules/rustok-blog/contracts/evidence/blog-comments-remote-adapter-core.json';
 const adapterPath = 'crates/modules/rustok-comments/src/remote.rs';
 const providerExportPath = 'crates/modules/rustok-comments/src/lib.rs';
-const planPath = 'crates/modules/rustok-blog/docs/implementation-plan-slice-67.md';
+const planPath = 'crates/modules/rustok-blog/contracts/evidence/history/implementation-plan-slice-67.md';
 
 function read(path) {
   return fs.readFileSync(path, 'utf8');

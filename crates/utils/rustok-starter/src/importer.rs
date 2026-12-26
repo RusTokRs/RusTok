@@ -36,6 +36,8 @@ pub struct StarterEngine {
     forum_taxonomy_port: Option<Arc<dyn rustok_forum::ForumTaxonomyPort>>,
     #[cfg(feature = "mod-forum")]
     forum_flex_runtime: Option<rustok_forum::ForumTopicFlexRuntime>,
+    #[cfg(feature = "mod-pages")]
+    pages_host: Option<rustok_api::HostRuntimeContext>,
     #[cfg(any(feature = "mod-blog", feature = "mod-forum", feature = "mod-pages"))]
     event_bus: TransactionalEventBus,
 }
@@ -65,6 +67,8 @@ impl StarterEngine {
             forum_taxonomy_port: None,
             #[cfg(feature = "mod-forum")]
             forum_flex_runtime: None,
+            #[cfg(feature = "mod-pages")]
+            pages_host: None,
             #[cfg(any(feature = "mod-blog", feature = "mod-forum", feature = "mod-pages"))]
             event_bus,
         }
@@ -95,6 +99,22 @@ impl StarterEngine {
     ) -> Self {
         self.forum_flex_runtime = runtime;
         self
+    }
+
+    /// The importing host selects the same trusted Page Builder computation
+    /// bindings for preflight and actual Pages publication.
+    pub fn with_page_builder_host(self, host: &rustok_api::HostRuntimeContext) -> Self {
+        #[cfg(feature = "mod-pages")]
+        {
+            let mut engine = self;
+            engine.pages_host = Some(host.clone());
+            engine
+        }
+        #[cfg(not(feature = "mod-pages"))]
+        {
+            let _ = host;
+            self
+        }
     }
 
     pub fn with_runtime_taxonomy_ports(self, _host: &rustok_api::HostRuntimeContext) -> Self {
@@ -205,18 +225,22 @@ impl StarterEngine {
             }
         }
 
+        #[cfg(feature = "mod-pages")]
+        let pages_service = rustok_pages::PageService::new(self.db.clone(), self.event_bus.clone())
+            .with_module_settings(rustok_modules::DatabaseStaticModuleSettingsReader::new(
+                self.db.clone(),
+            ))
+            .with_builder_computations_host(self.pages_host.as_ref())
+            .with_scenario_release_host(self.pages_host.as_ref());
+
         // A malformed authored landing must be refused before even taxonomy
         // writes. The owner repeats its complete runtime publication gate later.
         #[cfg(feature = "mod-pages")]
         if let Some(pages) = &blueprint.content.pages {
             for page in pages.iter().filter(|page| page.publish) {
-                rustok_pages::services::PageService::validate_static_publish_source(
-                    &page.body.document,
-                )?;
+                pages_service.validate_static_publish_source(&page.body.document)?;
                 for translation in page.translations.values() {
-                    rustok_pages::services::PageService::validate_static_publish_source(
-                        &translation.body.document,
-                    )?;
+                    pages_service.validate_static_publish_source(&translation.body.document)?;
                 }
             }
         }
@@ -310,6 +334,7 @@ impl StarterEngine {
         #[cfg(feature = "mod-pages")]
         if let Some(pages) = &blueprint.content.pages {
             let (created, skipped) = import_pages(
+                &pages_service,
                 &self.db,
                 &self.event_bus,
                 tenant_id,

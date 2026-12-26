@@ -2,10 +2,12 @@ use std::collections::{HashMap, HashSet};
 
 use chrono::Utc;
 use rustok_api::{PLATFORM_FALLBACK_LOCALE, build_locale_candidates};
-use rustok_page_builder::{
-    ComponentRegistryManifest, LandingSectionSnapshot,
+use rustok_page_builder_ports::landing_artifact::{
+    ComponentRegistryManifest, LandingSectionSnapshot, PageHead, StaticLandingArtifact,
+    StaticLandingBuildIdentity, StaticLandingPage,
+};
+use rustok_page_builder_ports::materialization::{
     PageBuilderMaterializedStaticLandingArtifact, PageBuilderStaticLandingMaterializationIdentity,
-    PageHead, StaticLandingArtifact, StaticLandingBuildIdentity, StaticLandingPage,
 };
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseConnection,
@@ -636,7 +638,10 @@ async fn find_landing_bindings_batch_in_tx(
         .filter(page_body::Column::TenantId.eq(tenant_id))
         .filter(page_body::Column::PageId.eq(page_id))
         .filter(page_body::Column::Locale.is_in(locales.iter().cloned()))
-        .filter(page_body::Column::Format.eq(rustok_page_builder::PAGE_BUILDER_DOCUMENT_FORMAT))
+        .filter(
+            page_body::Column::Format
+                .eq(rustok_page_builder_ports::document::PAGE_BUILDER_DOCUMENT_FORMAT),
+        )
         .select_only()
         .columns([page_body::Column::Id, page_body::Column::Locale])
         .into_tuple::<(Uuid, String)>()

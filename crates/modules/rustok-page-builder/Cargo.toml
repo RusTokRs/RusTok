@@ -18,7 +18,7 @@ workspace = true
 
 [features]
 forms-intake = []
-forum-layout-analysis = ["dep:html5ever", "dep:markup5ever_rcdom"]
+forum-layout-analysis = ["rustok-page-builder-ports/forum-layout-analysis"]
 default = ["server"]
 server = [
   "dep:async-trait",
@@ -31,8 +31,6 @@ server = [
 [dependencies]
 rustok-page-builder-ports.workspace = true
 fly = { path = "../../ui/fly" }
-html5ever = { version = "=0.40.1", optional = true }
-markup5ever_rcdom = { version = "=0.40.1", optional = true }
 rustok-api = { workspace = true, optional = true }
 async-trait = { workspace = true, optional = true }
 rustok-core = { workspace = true, optional = true }

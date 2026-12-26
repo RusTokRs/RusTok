@@ -791,6 +791,34 @@ Extend the existing document instead.
 All repository artifacts are English-only, including code, comments, documentation, commit messages, examples, fixtures intended as documentation, and generated text artifacts.
 README.ru.md is the sole repository-document exception.
 
+### Module developer documentation
+
+Use the [Blog developer guide](crates/modules/rustok-blog/docs/README.md) as the
+worked example. Keep the English sources in the module and link to platform
+decisions and shared operating procedures at their owners.
+
+- Root `README.md` MUST explain purpose, responsibilities, entry points,
+  interactions and known limitations briefly. Link directly to the public API,
+  developer guide and testing instructions.
+- `docs/README.md` MUST give readers a table of contents organized by task.
+  Cover architecture, supported features, integration and verification at the
+  depth the module needs. Keep instructions with the code they describe.
+- Include the public crate contract from `lib.rs` as specified in §5. Document
+  individual Rust calls with `///`, including inputs, errors and a runnable
+  example where it helps. Keep cross-component workflows in the guide.
+- Each change MUST update the page whose answer changed. On completion, move
+  durable knowledge to its owner, retain open acceptance gates and required
+  readiness/evidence in the single live plan, and remove superseded progress
+  notes. Preserve historical evidence with its revision and scope. Verification
+  SHOULD exercise behavior and documentation links. Avoid coupling tests to
+  incidental prose, completion dates or numbered implementation steps.
+- During a monthly module documentation review, follow a first-use, failure or
+  recovery, and verification scenario from the README to the running entry
+  point or owning code. Check links and anchors, render the affected package
+  with Cargo and run its doctests. Repair inaccurate pages, record any unrun
+  profile in the live plan and close verified gaps. This review is scoped to
+  the selected module; §2.1 audit protocols retain their explicit triggers.
+
 Platform-wide documentation lives in docs/.
 Component documentation lives with the component.
 

@@ -223,6 +223,7 @@ mod tests {
     #[test]
     #[cfg(feature = "mod-pages")]
     fn embedded_landing_and_partial_selection_pass_static_publish_policy() {
+        use rustok_page_builder_ports::static_landing::PageBuilderStaticLandingPort;
         // Validate the exact authored documents, including the variant after
         // removing links for disabled owners. This is the same sanitizer
         // invoked by reviewed Pages publication, not a schema-only check.
@@ -240,7 +241,8 @@ mod tests {
                             .map(|(locale, translation)| (locale.as_str(), &translation.body)),
                     )
                 {
-                    rustok_page_builder::sanitize_static_landing_project(&body.document)
+                    rustok_page_builder::static_landing::PageBuilderStaticLandingEngine
+                        .sanitize_static_landing_project(&body.document)
                         .unwrap_or_else(|error| {
                             panic!("starter page {} ({locale}): {error:?}", page.slug)
                         });

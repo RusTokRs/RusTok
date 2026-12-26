@@ -371,9 +371,14 @@ async fn create_reviewed_published_page(
             }
         }]
     });
-    let service = PageService::new(db.clone(), event_bus).with_module_settings(
-        rustok_modules::DatabaseStaticModuleSettingsReader::new(db.clone()),
-    );
+    let engine: Arc<dyn rustok_page_builder_ports::static_landing::PageBuilderStaticLandingPort> =
+        Arc::new(rustok_page_builder::static_landing::PageBuilderStaticLandingEngine);
+    let builder_host = HostRuntimeContext::new(db.clone()).with_shared_value(engine);
+    let service = PageService::new(db.clone(), event_bus)
+        .with_module_settings(rustok_modules::DatabaseStaticModuleSettingsReader::new(
+            db.clone(),
+        ))
+        .with_builder_computations_host(Some(&builder_host));
     let draft = service
         .create(
             tenant_id,

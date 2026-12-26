@@ -1,10 +1,10 @@
 use std::collections::HashMap;
 
-use rustok_page_builder::PAGE_BUILDER_DOCUMENT_FORMAT;
-use rustok_page_builder::sanitize_static_landing_project;
+use rustok_page_builder_ports::document::PAGE_BUILDER_DOCUMENT_FORMAT;
+use rustok_page_builder_ports::static_landing::PageBuilderStaticLandingPort;
 use sea_orm::{
-    ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, PaginatorTrait,
-    QueryFilter, QueryOrder,
+    ActiveModelTrait, ActiveValue::Set, ColumnTrait, DatabaseTransaction, EntityTrait,
+    PaginatorTrait, QueryFilter, QueryOrder,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -55,13 +55,15 @@ pub(super) struct RebuildSourceProvenance<'a> {
     pub(super) runtime_snapshots: &'a Value,
 }
 
-pub(crate) async fn persist_publish_manifest_after_save<C>(
-    db: &C,
-    operation: &page_publish_operation::Model,
-) -> PagesResult<()>
-where
-    C: ConnectionTrait,
-{
+/// The only owner receipt writer. Recompute the manifest from the locked current
+/// binding/bodies/catalog with the same selected engine used for compilation.
+/// Validate all aggregate evidence BEFORE inserting the receipt, then write both
+/// evidence sets under the caller's existing publication transaction.
+pub(super) async fn persist_publish_receipt_in_tx(
+    db: &DatabaseTransaction,
+    engine: &dyn PageBuilderStaticLandingPort,
+    operation: page_publish_operation::Model,
+) -> PagesResult<page_publish_operation::Model> {
     let existing_manifest = page_publish_operation_artifact::Entity::find()
         .filter(page_publish_operation_artifact::Column::OperationId.eq(operation.id))
         .count(db)
@@ -180,18 +182,22 @@ where
                 body.id
             ))
         })?;
-        let sanitized = sanitize_static_landing_project(&project_data).map_err(|error| {
-            PagesError::publish_operation_integrity(format!(
-                "published source body `{}` failed rebuild provenance sanitization: {error}",
-                body.id
-            ))
-        })?;
-        sanitized.verify_integrity().map_err(|error| {
-            PagesError::publish_operation_integrity(format!(
-                "published source body `{}` produced invalid rebuild provenance: {error}",
-                body.id
-            ))
-        })?;
+        let sanitized = engine
+            .sanitize_static_landing_project(&project_data)
+            .map_err(|error| {
+                PagesError::publish_operation_integrity(format!(
+                    "published source body `{}` failed rebuild provenance sanitization: {error}",
+                    body.id
+                ))
+            })?;
+        engine
+            .verify_sanitized_static_landing_project(&sanitized)
+            .map_err(|error| {
+                PagesError::publish_operation_integrity(format!(
+                    "published source body `{}` produced invalid rebuild provenance: {error}",
+                    body.id
+                ))
+            })?;
 
         let materialization_hash = artifact.materialization_hash.clone().ok_or_else(|| {
             PagesError::publish_operation_integrity(format!(
@@ -264,33 +270,18 @@ where
         });
     }
 
-    let artifact_manifest_hash = stable_hash(
-        &rows
-            .iter()
-            .map(|row| {
-                (
-                    row.locale.as_str(),
-                    row.artifact_hash.as_str(),
-                    Some(row.materialization_hash.as_str()),
-                )
-            })
-            .collect::<Vec<_>>(),
-    )?;
-    if artifact_manifest_hash != operation.artifact_set_hash {
-        return Err(PagesError::publish_operation_integrity(
-            "current immutable bindings do not match the publish artifact_set_hash",
-        ));
-    }
+    verify_publish_manifest_aggregates(&rows, &operation)?;
 
-    let sanitized_manifest_hash = stable_hash(
-        &rows
-            .iter()
-            .map(|row| (row.locale.as_str(), row.sanitized_hash.as_str()))
-            .collect::<Vec<_>>(),
-    )?;
-    if sanitized_manifest_hash != operation.sanitized_set_hash {
+    // ActiveModel::insert is deliberately refused for raw callers. This explicit
+    // owner-only Entity insert is reached only after complete aggregate verification.
+    let inserted = page_publish_operation::Entity::insert(
+        page_publish_operation::ActiveModel::from(operation.clone()),
+    )
+    .exec_without_returning(db)
+    .await?;
+    if inserted != 1 {
         return Err(PagesError::publish_operation_integrity(
-            "current immutable source snapshots do not match the publish sanitized_set_hash",
+            "reviewed publish receipt insertion did not write exactly one row",
         ));
     }
 
@@ -333,6 +324,43 @@ where
         .insert(db)
         .await?;
     }
+    Ok(operation)
+}
+
+fn verify_publish_manifest_aggregates(
+    rows: &[PreparedPublishArtifactManifest],
+    operation: &page_publish_operation::Model,
+) -> PagesResult<()> {
+    let artifact_manifest_hash = stable_hash(
+        &rows
+            .iter()
+            .map(|row| {
+                (
+                    row.locale.as_str(),
+                    row.artifact_hash.as_str(),
+                    Some(row.materialization_hash.as_str()),
+                )
+            })
+            .collect::<Vec<_>>(),
+    )?;
+    if artifact_manifest_hash != operation.artifact_set_hash {
+        return Err(PagesError::publish_operation_integrity(
+            "current immutable bindings do not match the publish artifact_set_hash",
+        ));
+    }
+
+    let sanitized_manifest_hash = stable_hash(
+        &rows
+            .iter()
+            .map(|row| (row.locale.as_str(), row.sanitized_hash.as_str()))
+            .collect::<Vec<_>>(),
+    )?;
+    if sanitized_manifest_hash != operation.sanitized_set_hash {
+        return Err(PagesError::publish_operation_integrity(
+            "current immutable source snapshots do not match the publish sanitized_set_hash",
+        ));
+    }
+
     Ok(())
 }
 

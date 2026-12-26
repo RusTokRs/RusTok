@@ -22,7 +22,8 @@ pub struct GqlMenu {
 #[derive(Clone, Debug, SimpleObject)]
 pub struct GqlActiveMenuBinding {
     pub id: Uuid,
-    pub tenant_id: Uuid,
+    #[graphql(name = "tenantId")]
+    pub binding: Uuid,
     pub channel_id: Uuid,
     pub location: GqlMenuLocation,
     pub menu_id: Uuid,
@@ -80,11 +81,14 @@ impl From<crate::MenuResponse> for GqlMenu {
         }
     }
 }
-impl From<crate::ActiveMenuBindingResponse> for GqlActiveMenuBinding {
-    fn from(binding: crate::ActiveMenuBindingResponse) -> Self {
+impl GqlActiveMenuBinding {
+    pub(super) fn new(
+        storage: rustok_api::StorageScope,
+        binding: crate::ActiveMenuBindingResponse,
+    ) -> Self {
         Self {
             id: binding.id,
-            tenant_id: binding.tenant_id,
+            binding: storage.for_adapter(),
             channel_id: binding.channel_id,
             location: binding.location.into(),
             menu_id: binding.menu_id,

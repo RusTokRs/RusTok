@@ -1,12 +1,15 @@
 use crate::{
-    ComponentRegistryManifest, LandingPropertyValidationReport, LandingReadinessPolicy,
-    LandingRenderer, RegistryCompatibilityIssue, RegistryCompatibilityIssueKind,
-    RegistryCompatibilityReport, StaticLandingBuildResult, build_static_landing_artifact,
+    LandingPropertyValidationReport, LandingReadinessPolicy, LandingRenderer,
+    StaticLandingBuildResult, build_static_landing_artifact,
     build_static_landing_artifact_with_renderer,
 };
 use fly::{
-    FlyError, GrapesJsCodec, ProjectDocument, RegistrySet, RenderPolicy, ValidationDiagnostic,
-    ValidationLimits, ValidationReport, validate_project,
+    GrapesJsCodec, ProjectDocument, RegistrySet, RenderPolicy, ValidationLimits, ValidationReport,
+    validate_project,
+};
+use rustok_page_builder_ports::landing_artifact::{
+    ComponentRegistryManifest, LandingProjectError, LandingProjectResult,
+    RegistryCompatibilityIssue, RegistryCompatibilityIssueKind, RegistryCompatibilityReport,
 };
 use serde_json::Value;
 
@@ -157,27 +160,10 @@ fn push_registry_issue(
     }
 }
 
-pub type LandingProjectResult<T> = Result<T, LandingProjectError>;
-
-#[derive(Debug, thiserror::Error)]
-pub enum LandingProjectError {
-    #[error("page-builder project validation failed")]
-    Validation {
-        diagnostics: Vec<ValidationDiagnostic>,
-    },
-    #[error("page-builder landing property contract is invalid ({issue_count} issue(s))")]
-    PropertyContractInvalid { issue_count: usize },
-    #[error("page-builder component registry is incompatible ({issue_count} issue(s))")]
-    RegistryIncompatible { issue_count: usize },
-    #[error("page-builder static publish is not ready: {blocking_codes:?}")]
-    PublishNotReady { blocking_codes: Vec<String> },
-    #[error(transparent)]
-    Fly(#[from] FlyError),
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fly::FlyError;
     use serde_json::json;
 
     fn project_value() -> Value {

@@ -4,7 +4,7 @@ use fly::{
     PageSelection, ProjectDocument, RenderPolicy, RenderedPage, render_page_with_runtime_context,
 };
 use fly_leptos::FLY_IFRAME_PROTOCOL;
-use rustok_page_builder::forum_workspace_slot::{
+use rustok_page_builder_ports::forum_workspace_slot::{
     FORUM_WORKSPACE_ATTRIBUTE, ForumSlotPlacement, ForumWorkspaceSlot,
 };
 use serde_json::Value;

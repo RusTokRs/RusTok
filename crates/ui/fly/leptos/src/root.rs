@@ -73,5 +73,6 @@ mod browser_runtime;
 #[cfg(all(target_arch = "wasm32", feature = "wasm-client"))]
 pub use browser_runtime::{
     BrowserRuntimeError, EventListenerHandle, IframeJsonSubscription, IframeMessagePort,
-    ResizeObserverHandle, WindowMessageSubscription, release_pointer_capture, set_pointer_capture,
+    RealDomInlineEditSubscription, ResizeObserverHandle, WindowMessageSubscription,
+    attach_real_dom_inline_editing, release_pointer_capture, set_pointer_capture,
 };

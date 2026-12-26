@@ -23,7 +23,7 @@ const sourcePath =
 const runtimePath =
   'apps/server/src/services/comments_provider_runtime.rs';
 const planPath =
-  'crates/modules/rustok-blog/docs/implementation-plan-slice-87.md';
+  'crates/modules/rustok-blog/contracts/evidence/history/implementation-plan-slice-87.md';
 const evidencePath =
   'crates/modules/rustok-blog/contracts/evidence/blog-comments-audit-canonical-handoff-contract.json';
 const relayPath = 'crates/modules/rustok-outbox/src/relay.rs';

@@ -1,11 +1,14 @@
 use std::fmt::{Debug, Formatter};
 
-use fly::{GrapesJsCodec, ProjectHash};
+#[cfg(feature = "ssr")]
+use fly::GrapesJsCodec;
+use fly::ProjectHash;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
+#[cfg(feature = "ssr")]
+use rustok_page_builder_storefront::AuthenticatedInlineEditSession;
 use rustok_page_builder_storefront::{
-    AuthenticatedInlineEditSession, InlineEditGrant, InlineEditRequest,
-    PageBuilderAuthenticatedInlineStorefront, PageSelection,
+    InlineEditGrant, InlineEditRequest, PageBuilderAuthenticatedInlineStorefront, PageSelection,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

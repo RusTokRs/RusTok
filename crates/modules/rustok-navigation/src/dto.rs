@@ -66,7 +66,6 @@ pub struct BindActiveMenuInput {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct ActiveMenuBindingResponse {
     pub id: Uuid,
-    pub tenant_id: Uuid,
     pub channel_id: Uuid,
     pub location: MenuLocation,
     pub menu_id: Uuid,

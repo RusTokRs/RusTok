@@ -36,23 +36,19 @@ impl Related<super::page::Entity> for Entity {
 
 #[async_trait::async_trait]
 impl ActiveModelBehavior for ActiveModel {
-    async fn after_save<C>(model: Model, db: &C, insert: bool) -> Result<Model, DbErr>
+    async fn before_save<C>(self, _db: &C, insert: bool) -> Result<Self, DbErr>
     where
         C: ConnectionTrait,
     {
         if insert {
-            crate::services::page::publish_manifest::persist_publish_manifest_after_save(
-                db, &model,
-            )
-            .await
-            .map_err(|error| {
-                DbErr::Custom(format!(
-                    "{}{}",
-                    crate::error::PUBLISH_MANIFEST_DB_ERROR_PREFIX,
-                    error
-                ))
-            })?;
+            // INVARIANT: the owner must prepare exact source/aggregate evidence and write
+            // the receipt, manifest and provenance in the same locked transaction. An
+            // unbound generic ActiveModel insertion has no selected static engine.
+            return Err(DbErr::Custom(format!(
+                "{}Use the owner reviewed publish transaction to insert a receipt and its provenance",
+                crate::error::PUBLISH_MANIFEST_DB_ERROR_PREFIX,
+            )));
         }
-        Ok(model)
+        Ok(self)
     }
 }

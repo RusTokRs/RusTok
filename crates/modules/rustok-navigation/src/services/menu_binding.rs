@@ -1,12 +1,12 @@
 use std::{sync::Arc, time::Duration};
 
 use chrono::Utc;
-use rustok_api::{Action, PortActor, PortContext, RequestContext, Resource};
+use rustok_api::{Action, PortActor, RequestContext, Resource, StorageScope};
 use rustok_channel_ports::{CHANNEL_ACTIVE_IDENTITY_READ_CLAIM, ChannelActiveIdentityReadPort};
 use rustok_core::SecurityContext;
 use sea_orm::{
-    ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseConnection,
-    EntityTrait, IntoActiveModel, QueryFilter, TransactionTrait,
+    ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter, TransactionTrait,
+    sea_query::Expr,
 };
 use uuid::Uuid;
 
@@ -37,18 +37,15 @@ impl MenuBindingService {
 
     pub async fn bind(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         request: &RequestContext,
         location: MenuLocation,
         menu_id: Uuid,
     ) -> NavigationResult<ActiveMenuBindingResponse> {
-        if tenant_id.is_nil() {
-            return Err(NavigationError::validation("Tenant ID must not be nil"));
-        }
-        if request.tenant_id != tenant_id {
+        if !request.matches_binding(storage.for_adapter()) {
             return Err(NavigationError::forbidden(
-                "Channel request tenant mismatch",
+                "Channel request binding mismatch",
             ));
         }
         let channel_id = request.channel_id.ok_or_else(|| {
@@ -61,7 +58,8 @@ impl MenuBindingService {
             return Err(NavigationError::validation("Menu ID must not be nil"));
         }
         enforce_scope(&security, Resource::Navigation, Action::Update)?;
-        self.ensure_channel_scope(request, channel_id).await?;
+        self.ensure_channel_scope(storage, request, channel_id)
+            .await?;
 
         let now = Utc::now();
         let storage_location = menu_location_to_storage(location);
@@ -69,7 +67,7 @@ impl MenuBindingService {
         let txn = self.db.begin().await?;
 
         let menu = menu::Entity::find_by_id(menu_id)
-            .filter(menu::Column::TenantId.eq(tenant_id))
+            .filter(storage.predicate::<menu::Entity>())
             .one(&txn)
             .await?
             .ok_or_else(|| NavigationError::menu_not_found(menu_id))?;
@@ -81,32 +79,50 @@ impl MenuBindingService {
             )));
         }
 
-        let existing = menu_binding::Entity::find()
-            .filter(menu_binding::Column::TenantId.eq(tenant_id))
+        let existing = storage
+            .rows::<menu_binding::Entity>()
             .filter(menu_binding::Column::ChannelId.eq(channel_id))
             .filter(menu_binding::Column::Location.eq(storage_location))
             .one(&txn)
             .await?;
 
-        let model = if let Some(existing) = existing {
-            let mut active = existing.into_active_model();
-            active.menu_id = Set(menu_id);
-            active.updated_at = Set(now.into());
-            active.update(&txn).await?
-        } else {
-            let res = menu_binding::ActiveModel {
-                id: Set(Uuid::new_v4()),
-                tenant_id: Set(tenant_id),
-                channel_id: Set(channel_id),
-                location: Set(storage_location.to_string()),
-                menu_id: Set(menu_id),
-                created_at: Set(now.into()),
-                updated_at: Set(now.into()),
+        let id = if let Some(existing) = existing {
+            let updated = menu_binding::Entity::update_many()
+                .col_expr(menu_binding::Column::MenuId, Expr::value(menu_id))
+                .col_expr(
+                    menu_binding::Column::UpdatedAt,
+                    Expr::value(now.fixed_offset()),
+                )
+                .filter(storage.predicate::<menu_binding::Entity>())
+                .filter(menu_binding::Column::Id.eq(existing.id))
+                .filter(menu_binding::Column::MenuId.eq(existing.menu_id))
+                .filter(menu_binding::Column::UpdatedAt.eq(existing.updated_at))
+                .exec(&txn)
+                .await?;
+            if updated.rows_affected != 1 {
+                txn.rollback().await?;
+                return Err(NavigationError::conflict(
+                    "Active menu binding changed concurrently",
+                ));
             }
-            .insert(&txn)
-            .await;
+            existing.id
+        } else {
+            let id = Uuid::new_v4();
+            let res = storage
+                .insert_on::<menu_binding::Entity>(
+                    &txn,
+                    [menu_binding::Model {
+                        id,
+                        channel_id,
+                        location: storage_location.to_string(),
+                        menu_id,
+                        created_at: now.into(),
+                        updated_at: now.into(),
+                    }],
+                )
+                .await;
             match res {
-                Ok(inserted) => inserted,
+                Ok(()) => id,
                 Err(err) if is_unique_constraint(&err) => {
                     txn.rollback().await?;
                     return Err(NavigationError::conflict(format!(
@@ -121,40 +137,39 @@ impl MenuBindingService {
         };
         txn.commit().await?;
 
-        binding_response(model)
+        Ok(ActiveMenuBindingResponse {
+            id,
+            channel_id,
+            location,
+            menu_id,
+        })
     }
 
     pub async fn get_binding(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         channel_id: Uuid,
         location: MenuLocation,
     ) -> NavigationResult<Option<ActiveMenuBindingResponse>> {
-        validate_binding_read(tenant_id, &security, channel_id)?;
-        find_binding_in(&self.db, tenant_id, channel_id, location).await
+        validate_binding_read(&security, channel_id)?;
+        find_binding_in(&self.db, storage, channel_id, location).await
     }
 
     pub async fn get_active(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         channel_id: Uuid,
         location: MenuLocation,
         effective_locale: &str,
     ) -> NavigationResult<Option<MenuResponse>> {
-        validate_binding_read(tenant_id, &security, channel_id)?;
+        validate_binding_read(&security, channel_id)?;
         let txn = begin_menu_read_snapshot(&self.db).await?;
-        let menu = match find_binding_in(&txn, tenant_id, channel_id, location).await? {
+        let menu = match find_binding_in(&txn, storage, channel_id, location).await? {
             Some(binding) => {
                 let mut menu = MenuService::new(self.db.clone())
-                    .get_in(
-                        &txn,
-                        tenant_id,
-                        &security,
-                        binding.menu_id,
-                        effective_locale,
-                    )
+                    .get_in(&txn, storage, &security, binding.menu_id, effective_locale)
                     .await?;
                 menu.location = binding.location;
                 Some(menu)
@@ -167,6 +182,7 @@ impl MenuBindingService {
 
     async fn ensure_channel_scope(
         &self,
+        storage: StorageScope,
         request: &RequestContext,
         channel_id: Uuid,
     ) -> NavigationResult<()> {
@@ -174,15 +190,21 @@ impl MenuBindingService {
             .channels
             .as_deref()
             .ok_or(NavigationError::ChannelUnavailable)?;
-        let context = PortContext::new(
-            request.tenant_id.to_string(),
-            PortActor::service("navigation"),
-            request.locale.as_str(),
-            request.correlation_id.as_str(),
+        let context = storage
+            .port_context(
+                PortActor::service("navigation"),
+                request.locale.as_str(),
+                request.correlation_id.as_str(),
+            )
+            .with_claim(CHANNEL_ACTIVE_IDENTITY_READ_CLAIM)
+            .with_deadline(Duration::from_secs(2));
+        let active = tokio::time::timeout(
+            Duration::from_secs(2),
+            channels.is_channel_active(context, channel_id),
         )
-        .with_claim(CHANNEL_ACTIVE_IDENTITY_READ_CLAIM)
-        .with_deadline(Duration::from_secs(2));
-        match channels.is_channel_active(context, channel_id).await {
+        .await
+        .map_err(|_| NavigationError::ChannelUnavailable)?;
+        match active {
             Ok(true) => Ok(()),
             Ok(false) => Err(NavigationError::validation(
                 "Active menu binding requires an active channel in the current tenant",
@@ -195,14 +217,7 @@ impl MenuBindingService {
     }
 }
 
-fn validate_binding_read(
-    tenant_id: Uuid,
-    security: &SecurityContext,
-    channel_id: Uuid,
-) -> NavigationResult<()> {
-    if tenant_id.is_nil() {
-        return Err(NavigationError::validation("Tenant ID must not be nil"));
-    }
+fn validate_binding_read(security: &SecurityContext, channel_id: Uuid) -> NavigationResult<()> {
     if channel_id.is_nil() {
         return Err(NavigationError::validation("Channel ID must not be nil"));
     }
@@ -211,12 +226,12 @@ fn validate_binding_read(
 
 async fn find_binding_in(
     connection: &impl ConnectionTrait,
-    tenant_id: Uuid,
+    storage: StorageScope,
     channel_id: Uuid,
     location: MenuLocation,
 ) -> NavigationResult<Option<ActiveMenuBindingResponse>> {
-    let model = menu_binding::Entity::find()
-        .filter(menu_binding::Column::TenantId.eq(tenant_id))
+    let model = storage
+        .rows::<menu_binding::Entity>()
         .filter(menu_binding::Column::ChannelId.eq(channel_id))
         .filter(menu_binding::Column::Location.eq(menu_location_to_storage(location)))
         .one(connection)
@@ -227,7 +242,6 @@ async fn find_binding_in(
 fn binding_response(model: menu_binding::Model) -> NavigationResult<ActiveMenuBindingResponse> {
     Ok(ActiveMenuBindingResponse {
         id: model.id,
-        tenant_id: model.tenant_id,
         channel_id: model.channel_id,
         location: menu_location_from_storage(&model.location)?,
         menu_id: model.menu_id,

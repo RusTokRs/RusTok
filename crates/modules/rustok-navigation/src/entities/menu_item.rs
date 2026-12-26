@@ -8,7 +8,6 @@ pub struct Model {
     #[sea_orm(primary_key, auto_increment = false)]
     pub id: Uuid,
     pub menu_id: Uuid,
-    pub tenant_id: Uuid,
     pub parent_item_id: Option<Uuid>,
     pub position: i32,
     pub url: String,

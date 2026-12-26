@@ -284,6 +284,22 @@ impl InstallDemoPort<DatabaseConnection> for ServerInstallerPorts {
             .await
             .map_err(|error| InstallExecutionError::new(error.to_string()))?;
         let engine = rustok_starter::StarterEngine::new(runtime.clone(), event_bus);
+        #[cfg(feature = "mod-pages")]
+        let engine = if verified
+            .enabled_modules
+            .iter()
+            .any(|slug| slug == "page_builder")
+        {
+            let host = self
+                .registry
+                .build_runtime_extensions()
+                .map_err(|error| InstallExecutionError::new(error.to_string()))?
+                .apply_to_host_runtime(rustok_api::HostRuntimeContext::new(runtime.clone()));
+            engine.with_page_builder_host(&host)
+        } else {
+            engine
+        };
+
         #[cfg(feature = "mod-blog")]
         let engine = engine.with_blog_taxonomy_port(
             rustok_content_orchestration::in_process_blog_taxonomy_port(runtime.clone()),
