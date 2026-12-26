@@ -108,6 +108,19 @@ synthetic observations are not an authenticated production registry, a
 complete applied-code comparison or proof of installed compatibility.
 [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51963087598/artifacts/17917867928).
 
+The forward-restore fixture extends these primitives with the canonical
+`MigrationInventory` composer and `execution::StepRunner` (neutral migration
+library, test-only dependency). It creates a synthetic older owner schema
+through the real runner, captures data and a permanent Storage object,
+restores into the second PostgreSQL cluster, reviews a newer composition
+with a new owner, executes an exact bounded forward phase, verifies the
+backfill and new owner's initial state, and repeats the phase without
+additional writes. An interleaved historical migration from another module
+does not match the runner's complete prefix; the preview and actual runner
+refuse it. A deliberately failed transactional migration rolls back before
+a retry in a fresh runner. This fixture is pending CI; it does not establish
+a production module's schema compatibility or authorize serving.
+
 ## Target recovery contract
 
 The [Core Backup and offline restore ADR](../../../DECISIONS/2026-12-26-core-backup-and-offline-restore.md)
@@ -300,12 +313,36 @@ authorizes migrations (`migration_authorized: false`), and does not infer
 owner attribution, code identity, schema compatibility or the next safe
 execution plan from names. Without an inventory this comparison is null.
 
+The migration-name preview returns `ordered_applied_prefix` only when the
+actual archived applied set matches the beginning of the declared target
+plan. `target_nontransactional_pending` lists steps declaring that they do
+not use a transaction. Membership can be complete while the prefix fails.
+
 With source and target evidence, `identity_preview` reports module version
 differences, missing registry observations, extra observed modules, applied
 migration contributor changes, local source digest changes and unresolved
 comparisons. A newer module version is diagnostic, not itself a refusal.
 The staged evidence projection and comparison are read-only. They never
 authorize DDL, partial restore or serving.
+
+`forward_review` combines missing module membership, target history/prefix,
+nontransactional steps, registry coverage and applied migration contributor/
+local-source evidence. Its `candidate_available` means the displayed ordered
+prefix and pending steps can be reviewed as the migration owner's bounded
+`ExecutionPhase { expected_prefix, steps }` request. This is not schema or
+production migration admission (`execution_authorized: false`); never treat
+it as permission to run `rustok-migrate up` on an existing installation.
+The neutral migration runner revalidates the actual compiled plan and
+journal under its PostgreSQL session writer lock. Use the reviewed target
+runner only on a separately isolated restored database with independently
+authorized exact execution evidence.
+
+The current runner requires the complete applied set to match a global
+ordered prefix. Extra module migration identities interleaving earlier in
+the target plan, and retained excluded-owner journal histories absent from
+the target plan, need an owner-approved sparse/history-aware migration
+execution contract before serving. Do not edit or discard journal rows to
+manufacture a prefix. The isolated import remains available for inspection.
 
 A target superset may satisfy membership; this is not compatibility or an
 authorization to restore. Compare actual admitted owner package and migration identities, the

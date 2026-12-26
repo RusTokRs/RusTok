@@ -12,6 +12,7 @@ struct PreviewReport {
     source_migration_journal: rustok_backup_archive::MigrationJournal,
     migration_name_preview: Option<rustok_backup_archive::MigrationNamePreview>,
     identity_preview: rustok_backup_archive::IdentityPreview,
+    forward_review: rustok_backup_archive::ForwardReview,
     source_identity_evidence: Option<rustok_backup_archive::IdentityEvidence>,
     target_identity_evidence: Option<rustok_backup_archive::IdentityEvidence>,
 }
@@ -72,6 +73,11 @@ fn main() -> Result<()> {
                 manifest.identity_evidence.as_ref(),
                 target_evidence.as_ref(),
             )?;
+            let forward_review = rustok_backup_archive::review_forward(
+                &report,
+                migration_name_preview.as_ref(),
+                &identity_preview,
+            );
             writeln!(
                 io::stdout().lock(),
                 "{}",
@@ -80,6 +86,7 @@ fn main() -> Result<()> {
                     source_migration_journal: manifest.migration_journal,
                     migration_name_preview,
                     identity_preview,
+                    forward_review,
                     source_identity_evidence: manifest.identity_evidence,
                     target_identity_evidence: target_evidence,
                 })?

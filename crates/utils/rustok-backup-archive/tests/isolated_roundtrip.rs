@@ -538,6 +538,22 @@ default_enabled=[]
         false
     );
     assert_eq!(identity_preview["restore_authorized"], false);
+    assert_eq!(
+        identity_preview["forward_review"]["candidate_available"],
+        false
+    );
+    for blocker in [
+        "missing_source_modules",
+        "migration_owner_changed",
+        "migration_source_changed",
+    ] {
+        assert!(
+            identity_preview["forward_review"]["blockers"]
+                .as_array()
+                .unwrap()
+                .contains(&serde_json::json!(blocker))
+        );
+    }
     assert_eq!(database_count(), "0");
 
     // Changes after the recovery point must not appear in the restored copy

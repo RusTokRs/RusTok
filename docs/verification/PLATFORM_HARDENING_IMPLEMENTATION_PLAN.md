@@ -540,7 +540,14 @@ structurally rather than through a broad text allowlist.
      plan. Full restore rejects missing owners, changed applied identities,
      unsupported downgrade or failed migration before serving. Test a
      historical source on a newer custom superset with clean initialization
-     of added owners. Deliver [explicit partial restore](../../DECISIONS/2026-12-26-explicit-partial-backup-restore.md)
+     of added owners. The read-only forward review checks the current
+     StepRunner's global prefix prerequisite and local identity diagnostics;
+     a missing or interleaved historical migration must not be hidden by
+     journal edits. A scoped physical fixture uses the canonical composer
+     and StepRunner against a restored older synthetic schema, including
+     transactional failure, exact bounded retry and extra-owner initialization.
+     CI is pending. Non-prefix/retained optional-owner history still needs
+     an owner-approved execution contract. Deliver [explicit partial restore](../../DECISIONS/2026-12-26-explicit-partial-backup-restore.md)
      with a named operator-authorized missing optional owner set. Verify empty
      and retained-data cases, preserve owner rows/objects/history and expose
      partial outcome; Core, active dependency, integrity and security failures

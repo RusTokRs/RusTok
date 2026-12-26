@@ -72,6 +72,11 @@ module versions and two applied migration identities without private
 fields, diagnosed changed version/contributor/local source and refused
 inconsistent report metadata. The real restored journals and object hashes
 still matched. See [redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51963087598/artifacts/17917867928).
+A second exact physical fixture uses the neutral migration composer's
+actual bounded StepRunner after restoring an older archive onto a newer
+synthetic module superset. It checks the non-prefix rejection, rollback,
+retry, backfill, extra-owner initialization and unchanged source. CI is
+pending; the preview produces no execution authority.
 Authenticated installed module/data-owner identity,
 full applied-code identity and verified forward
 migration compatibility on independently admitted target compositions and

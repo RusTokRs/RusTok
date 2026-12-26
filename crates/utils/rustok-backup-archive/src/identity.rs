@@ -266,7 +266,11 @@ impl MigrationSourceEvidence {
             plan.migrations.iter().zip(&plan.entries).zip(bound.entries)
         {
             ensure!(
-                entry.declaration == *declaration && seen.insert(name.as_str()),
+                entry.declaration == *declaration
+                    && seen.insert(name.as_str())
+                    && ["owner", "after", "safety", "use_transaction"]
+                        .iter()
+                        .all(|field| declaration.get(*field).is_some()),
                 "misaligned or duplicate bound migration declaration"
             );
             let declaration: Declaration = serde_json::from_value(entry.declaration)
@@ -567,6 +571,83 @@ pub fn preview_identity(
         }
     }
     Ok(report)
+}
+
+/// Read-only gates for reviewing an exact forward phase of the existing
+/// StepRunner. No staged evidence is an authority to execute DDL.
+#[derive(Debug, Serialize)]
+pub struct ForwardReview {
+    pub blockers: Vec<ForwardBlocker>,
+    pub candidate_available: bool,
+    pub declared_history_current: bool,
+    pub execution_authorized: bool,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ForwardBlocker {
+    MissingSourceModules,
+    MissingTargetInventory,
+    MissingAppliedHistory,
+    NonPrefixHistory,
+    NontransactionalPending,
+    RegistryEvidenceIncomplete,
+    MigrationOwnerChanged,
+    MigrationSourceChanged,
+    MigrationEvidenceIncomplete,
+}
+
+pub fn review_forward(
+    composition: &crate::RestoreCompositionPreview,
+    names: Option<&crate::MigrationNamePreview>,
+    identity: &IdentityPreview,
+) -> ForwardReview {
+    let mut blockers = Vec::new();
+    if !composition.membership_complete {
+        blockers.push(ForwardBlocker::MissingSourceModules);
+    }
+    match names {
+        None => blockers.push(ForwardBlocker::MissingTargetInventory),
+        Some(names) => {
+            if !names.journal_membership_complete {
+                blockers.push(ForwardBlocker::MissingAppliedHistory);
+            } else if names.ordered_applied_prefix.is_none() {
+                blockers.push(ForwardBlocker::NonPrefixHistory);
+            }
+            if !names.target_nontransactional_pending.is_empty() {
+                blockers.push(ForwardBlocker::NontransactionalPending);
+            }
+        }
+    }
+    if !identity.missing_source_registry_versions.is_empty()
+        || !identity.missing_target_registry_versions.is_empty()
+        || !identity.source_registry_extra_modules.is_empty()
+        || !identity.target_registry_extra_modules.is_empty()
+        || !identity.source_migration_owners_without_registry.is_empty()
+        || !identity.target_migration_owners_without_registry.is_empty()
+    {
+        blockers.push(ForwardBlocker::RegistryEvidenceIncomplete);
+    }
+    if !identity.migration_owner_changes.is_empty() {
+        blockers.push(ForwardBlocker::MigrationOwnerChanged);
+    }
+    if !identity.migration_local_source_changes.is_empty() {
+        blockers.push(ForwardBlocker::MigrationSourceChanged);
+    }
+    if !identity
+        .migrations_without_comparable_source_evidence
+        .is_empty()
+    {
+        blockers.push(ForwardBlocker::MigrationEvidenceIncomplete);
+    }
+    ForwardReview {
+        candidate_available: blockers.is_empty()
+            && names.is_some_and(|n| !n.target_not_applied.is_empty()),
+        declared_history_current: blockers.is_empty()
+            && names.is_some_and(|n| n.target_not_applied.is_empty()),
+        execution_authorized: false,
+        blockers,
+    }
 }
 
 #[cfg(test)]

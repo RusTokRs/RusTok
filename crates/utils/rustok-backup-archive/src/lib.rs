@@ -13,8 +13,9 @@ pub use composition::{
     CompositionPassport, DeclaredModule, RestoreCompositionPreview, preview as preview_composition,
 };
 pub use identity::{
-    IdentityEvidence, IdentityPreview, MigrationIdentity, MigrationOwner, MigrationSourceEvidence,
-    ModuleVersionChange, RegistryEvidence, RegistryModule, preview_identity,
+    ForwardBlocker, ForwardReview, IdentityEvidence, IdentityPreview, MigrationIdentity,
+    MigrationOwner, MigrationSourceEvidence, ModuleVersionChange, RegistryEvidence, RegistryModule,
+    preview_identity, review_forward,
 };
 pub use journal::{
     AppliedMigration, MigrationJournal, MigrationNamePreview, observe_source_journal,

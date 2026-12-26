@@ -108,6 +108,10 @@ pub struct MigrationNamePreview {
     pub applied_missing_from_target: Vec<String>,
     pub target_not_applied: Vec<String>,
     pub journal_membership_complete: bool,
+    /// Ordered prerequisite prefix of the target inventory, when the
+    /// complete applied history actually matches one. Membership alone is insufficient.
+    pub ordered_applied_prefix: Option<Vec<String>>,
+    pub target_nontransactional_pending: Vec<String>,
     pub migration_authorized: bool,
 }
 
@@ -121,6 +125,7 @@ struct ExportedInventory {
 #[derive(Deserialize)]
 struct ExportedEntry {
     migration: String,
+    use_transaction: Option<bool>,
 }
 
 pub fn preview_migration_names(
@@ -178,7 +183,22 @@ fn preview_inventory(journal: &MigrationJournal, bytes: &[u8]) -> Result<Migrati
         .filter(|name| !applied.contains(name.as_str()))
         .cloned()
         .collect();
+    let ordered_applied_prefix = inventory
+        .migrations
+        .get(..applied.len())
+        .filter(|prefix| prefix.iter().all(|name| applied.contains(name.as_str())))
+        .map(|prefix| prefix.to_vec());
+    let target_nontransactional_pending = inventory
+        .entries
+        .iter()
+        .filter(|entry| {
+            entry.use_transaction == Some(false) && !applied.contains(entry.migration.as_str())
+        })
+        .map(|entry| entry.migration.clone())
+        .collect();
     Ok(MigrationNamePreview {
+        ordered_applied_prefix,
+        target_nontransactional_pending,
         target_inventory_sha256: hex::encode(Sha256::digest(bytes)),
         journal_membership_complete: applied_missing_from_target.is_empty(),
         applied_missing_from_target,
@@ -241,6 +261,14 @@ mod tests {
         let newer = preview_inventory(&journal, br#"{"schema_version":1,"migrations":["m_a","m_b","m_c","m_extra"],"entries":[{"migration":"m_a"},{"migration":"m_b"},{"migration":"m_c"},{"migration":"m_extra"}]}"#).unwrap();
         assert_eq!(newer.target_not_applied, ["m_c", "m_extra"]);
         assert!(newer.journal_membership_complete && !newer.migration_authorized);
+        assert_eq!(
+            newer.ordered_applied_prefix.as_deref(),
+            Some(&["m_a".to_owned(), "m_b".to_owned()][..])
+        );
+        let interleaved = preview_inventory(&journal, br#"{"schema_version":1,"migrations":["m_a","m_extra","m_b"],"entries":[{"migration":"m_a"},{"migration":"m_extra","use_transaction":false},{"migration":"m_b"}]}"#).unwrap();
+        assert!(interleaved.journal_membership_complete);
+        assert!(interleaved.ordered_applied_prefix.is_none());
+        assert_eq!(interleaved.target_nontransactional_pending, ["m_extra"]);
         let missing = preview_inventory(&journal, br#"{"schema_version":1,"migrations":["m_b","m_c"],"entries":[{"migration":"m_b"},{"migration":"m_c"}]}"#).unwrap();
         assert_eq!(missing.applied_missing_from_target, ["m_a"]);
         assert!(!missing.journal_membership_complete && !missing.migration_authorized);

@@ -1,0 +1,651 @@
+//! Disposable CI proof of archive -> isolated restore -> canonical bounded
+//! migration execution. Synthetic owner schemas, real PostgreSQL and runner.
+
+use rustok_core::MigrationSource;
+use rustok_migrations::{
+    MigrationInventory, ModuleMigrationSource,
+    execution::{ExecutionError, ExecutionPhase, StepRunner},
+};
+use sea_orm_migration::prelude::*;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::{Command, Output, Stdio},
+};
+
+const SOURCE: u16 = 5432;
+const TARGET: u16 = 5433;
+const PASSWORD: &str = "backup-fixture-only";
+const BINARY: &str = env!("CARGO_BIN_EXE_rustok-backup-archive");
+const BASE: &str = "m_fixture_01_base";
+const BUSINESS: &str = "m_fixture_02_business";
+const BACKFILL: &str = "m_fixture_03_backfill";
+const EXTRA: &str = "m_fixture_04_extra";
+const EARLY_EXTRA: &str = "m_fixture_01_extra";
+
+fn body(name: &str, fail: bool) -> &'static str {
+    match name {
+        BASE => {
+            "CREATE TABLE recovery_records (id integer PRIMARY KEY, label text NOT NULL, object_key text NOT NULL, object_sha256 text NOT NULL, object_bytes bigint NOT NULL)"
+        }
+        BUSINESS => {
+            "CREATE TABLE business_notes (id integer PRIMARY KEY, record_id integer NOT NULL REFERENCES recovery_records(id), note text NOT NULL)"
+        }
+        BACKFILL if fail => {
+            "ALTER TABLE recovery_records ADD COLUMN normalized_label text; UPDATE recovery_records SET normalized_label=lower(label); SELECT 1/0"
+        }
+        BACKFILL => {
+            "ALTER TABLE recovery_records ADD COLUMN normalized_label text; UPDATE recovery_records SET normalized_label=lower(label); ALTER TABLE recovery_records ALTER COLUMN normalized_label SET NOT NULL"
+        }
+        EXTRA | EARLY_EXTRA => {
+            "CREATE TABLE extra_preferences (id integer PRIMARY KEY, value text NOT NULL); INSERT INTO extra_preferences VALUES (1,'default')"
+        }
+        _ => panic!("unknown fixture migration"),
+    }
+}
+
+struct FixtureStep {
+    name: &'static str,
+    fail: bool,
+}
+
+impl MigrationName for FixtureStep {
+    fn name(&self) -> &str {
+        self.name
+    }
+}
+
+#[async_trait::async_trait]
+impl MigrationTrait for FixtureStep {
+    fn use_transaction(&self) -> Option<bool> {
+        Some(true)
+    }
+
+    async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        manager
+            .get_connection()
+            .execute_unprepared(body(self.name, self.fail))
+            .await?;
+        Ok(())
+    }
+}
+
+struct FixtureOwner {
+    names: Vec<&'static str>,
+    fail: bool,
+}
+
+impl MigrationSource for FixtureOwner {
+    fn migrations(&self) -> Vec<Box<dyn MigrationTrait>> {
+        self.names
+            .iter()
+            .map(|name| {
+                Box::new(FixtureStep {
+                    name: *name,
+                    fail: self.fail,
+                }) as Box<dyn MigrationTrait>
+            })
+            .collect()
+    }
+}
+
+fn inventory(newer: bool, fail: bool, interleaved: bool) -> MigrationInventory {
+    let base = FixtureOwner {
+        names: if newer {
+            vec![BASE, BACKFILL]
+        } else {
+            vec![BASE]
+        },
+        fail,
+    };
+    let business = FixtureOwner {
+        names: vec![BUSINESS],
+        fail: false,
+    };
+    let extra = FixtureOwner {
+        names: vec![if interleaved { EARLY_EXTRA } else { EXTRA }],
+        fail: false,
+    };
+    let mut modules = vec![
+        ModuleMigrationSource::from_source("fixture_base", &base),
+        ModuleMigrationSource::from_source("business_plus", &business),
+    ];
+    if newer {
+        modules.push(ModuleMigrationSource::from_source("fixture_extra", &extra));
+    }
+    MigrationInventory::compose(vec![], &modules).unwrap()
+}
+
+fn command(program: &str, port: u16, user: &str, database: &str) -> Command {
+    let mut command = Command::new(program);
+    command
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap())
+        .env("LC_ALL", "C")
+        .env("PGHOST", "127.0.0.1")
+        .env("PGPORT", port.to_string())
+        .env("PGUSER", user)
+        .env("PGPASSWORD", PASSWORD)
+        .env("PGDATABASE", database)
+        .stdin(Stdio::null());
+    command
+}
+
+fn success(output: Output, label: &str) -> String {
+    assert!(
+        output.status.success(),
+        "{label}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout).unwrap()
+}
+
+fn sql(port: u16, user: &str, database: &str, query: &str) -> String {
+    success(
+        command("psql", port, user, database)
+            .args([
+                "-XAtq",
+                "--no-password",
+                "--set=ON_ERROR_STOP=1",
+                "--command",
+                query,
+            ])
+            .output()
+            .unwrap(),
+        "fixture query",
+    )
+    .trim()
+    .to_owned()
+}
+
+fn url(port: u16, user: &str, database: &str) -> String {
+    format!("postgresql://{user}:{PASSWORD}@127.0.0.1:{port}/{database}")
+}
+
+fn invoke(port: u16, user: &str, database: &str, args: &[&str]) -> Output {
+    command(BINARY, port, user, database)
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+fn path(path: &Path) -> &str {
+    path.to_str().unwrap()
+}
+fn digest(bytes: &[u8]) -> String {
+    hex::encode(Sha256::digest(bytes))
+}
+
+#[derive(serde::Serialize)]
+struct FixtureSourceFile {
+    path: String,
+    mode: &'static str,
+    sha256: String,
+}
+
+// Canonical executable inventory from the real migration owner composer;
+// local source fingerprints and registry labels are fixture observations,
+// not trusted runtime or production executable attestation.
+fn stage_identity(dir: &Path, newer: bool, interleaved: bool) -> PathBuf {
+    fs::create_dir_all(dir).unwrap();
+    let mut modules = vec![
+        json!({"moduleSlug":"business_plus","version":"0.1.0","kind":"optional"}),
+        json!({"moduleSlug":"fixture_base","version":if newer {"0.2.0"} else {"0.1.0"},"kind":"core"}),
+    ];
+    if newer {
+        modules.push(json!({"moduleSlug":"fixture_extra","version":"0.1.0","kind":"optional"}));
+    }
+    let pages = json!([{"rows":modules,"snapshot":format!("sha256:{}", if newer {"b".repeat(64)} else {"a".repeat(64)}),"totalCount":modules.len()}]);
+    fs::write(
+        dir.join("module-registry.json"),
+        serde_json::to_vec(&pages).unwrap(),
+    )
+    .unwrap();
+    let executable = inventory(newer, false, interleaved);
+    let plan = serde_json::to_vec(&executable).unwrap();
+    let plan_path = dir.join("migration-plan.json");
+    fs::write(&plan_path, &plan).unwrap();
+    let plan: Value = serde_json::from_slice(&plan).unwrap();
+    let mut bound = Vec::new();
+    for declaration in plan["entries"].as_array().unwrap() {
+        let name = declaration["migration"].as_str().unwrap();
+        let source_path = format!("fixture/{name}.rs");
+        let files = vec![FixtureSourceFile {
+            path: source_path.clone(),
+            mode: "100644",
+            sha256: digest(body(name, false).as_bytes()),
+        }];
+        let source_digest = digest(&serde_json::to_vec(&files).unwrap());
+        bound.push(json!({"declaration":declaration,"source":{"migration":name,"sha256":source_digest,"files":files,"checked_local_sources":[source_path]}}));
+    }
+    fs::write(
+        dir.join("migration-source-report.json"),
+        serde_json::to_vec(&json!({
+            "schema_version":1,"scope":"local-executable-inventory-source-inputs",
+            "inventory_sha256":digest(&fs::read(&plan_path).unwrap()),"entries":bound
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    plan_path
+}
+
+fn create_composition(dir: &Path, newer: bool) -> PathBuf {
+    let mut manifest = String::from(
+        "schema=2\n[modules]\nfixture_base={crate='rustok-fixture-base', required=true}\nbusiness_plus={crate='rustok-business-plus', depends_on=['fixture_base']}\n",
+    );
+    if newer {
+        manifest.push_str("fixture_extra={crate='rustok-fixture-extra'}\n");
+    }
+    manifest.push_str("[settings]\ndefault_enabled=['business_plus']\n");
+    let path = dir.join("modules.toml");
+    fs::write(&path, manifest).unwrap();
+    path
+}
+
+#[tokio::test]
+#[ignore = "requires two independent CI-only PostgreSQL 16 clusters and client tools"]
+async fn older_archive_forward_migrates_on_newer_composition() {
+    assert_eq!(
+        std::env::var("RUSTOK_BACKUP_ROUNDTRIP_CI").ok().as_deref(),
+        Some("1")
+    );
+    assert_eq!(std::env::var("CI").ok().as_deref(), Some("true"));
+    assert_ne!(
+        sql(
+            SOURCE,
+            "postgres",
+            "postgres",
+            "SELECT system_identifier FROM pg_control_system()"
+        ),
+        sql(
+            TARGET,
+            "postgres",
+            "postgres",
+            "SELECT system_identifier FROM pg_control_system()"
+        )
+    );
+    sql(
+        SOURCE,
+        "postgres",
+        "postgres",
+        "CREATE ROLE forward_backup LOGIN NOSUPERUSER PASSWORD 'backup-fixture-only'",
+    );
+    sql(
+        SOURCE,
+        "postgres",
+        "postgres",
+        "CREATE DATABASE forward_source OWNER forward_backup TEMPLATE template0",
+    );
+    sql(
+        TARGET,
+        "postgres",
+        "postgres",
+        "CREATE ROLE forward_restore LOGIN NOSUPERUSER CREATEDB PASSWORD 'backup-fixture-only'",
+    );
+
+    let source_url = url(SOURCE, "forward_backup", "forward_source");
+    let mut source_runner = StepRunner::connect(
+        &source_url,
+        inventory(false, false, false).into_migrations(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        source_runner.apply_next().await.unwrap().as_deref(),
+        Some(BASE)
+    );
+    assert_eq!(
+        source_runner.apply_next().await.unwrap().as_deref(),
+        Some(BUSINESS)
+    );
+    assert!(source_runner.apply_next().await.unwrap().is_none());
+    source_runner.close().await.unwrap();
+
+    let root = tempfile::tempdir().unwrap();
+    let staging = root.path().join("staging");
+    fs::create_dir_all(staging.join("objects")).unwrap();
+    create_composition(&staging, false);
+    stage_identity(&staging, false, false);
+    let object = b"historical object";
+    let hash = digest(object);
+    fs::write(staging.join("objects/00000000"), object).unwrap();
+    fs::write(staging.join("capture.json"),serde_json::to_vec(&json!({"postgres_major":16,"objects":[{"store":"media","key":"restore/file.bin","source_version":null}]})).unwrap()).unwrap();
+    sql(
+        SOURCE,
+        "forward_backup",
+        "forward_source",
+        &format!(
+            "INSERT INTO recovery_records VALUES (1,'Historical','restore/file.bin','{hash}',{}); INSERT INTO business_notes VALUES (1,1,'retain custom owner')",
+            object.len()
+        ),
+    );
+    let archive = root.path().join("old.tar");
+    success(
+        invoke(
+            SOURCE,
+            "forward_backup",
+            "forward_source",
+            &[
+                "capture",
+                "--writers-drained",
+                path(&staging),
+                path(&archive),
+            ],
+        ),
+        "capture old composition",
+    );
+    let captured = rustok_backup_archive::verify(fs::File::open(&archive).unwrap()).unwrap();
+    assert_eq!(captured.migration_journal.entries.len(), 2);
+    sql(
+        SOURCE,
+        "forward_backup",
+        "forward_source",
+        "INSERT INTO business_notes VALUES (2,1,'post-capture')",
+    );
+
+    let parent = root.path().join("isolated");
+    fs::create_dir(&parent).unwrap();
+    let restored = success(
+        invoke(
+            TARGET,
+            "forward_restore",
+            "postgres",
+            &[
+                "restore-db",
+                "--isolated-target",
+                "--trusted-archive",
+                path(&archive),
+                path(&parent),
+            ],
+        ),
+        "restore old composition",
+    );
+    let db = restored
+        .lines()
+        .find_map(|line| line.strip_prefix("Database: "))
+        .unwrap()
+        .to_owned();
+    assert!(
+        db.starts_with("rustok_restore_")
+            && db.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    );
+    let local = success(
+        invoke(
+            TARGET,
+            "forward_restore",
+            "postgres",
+            &["restore-local-storage", path(&archive), path(&parent)],
+        ),
+        "restore old objects",
+    );
+    assert_eq!(
+        fs::read(PathBuf::from(local.trim()).join("restore/file.bin")).unwrap(),
+        object
+    );
+    assert_eq!(
+        sql(
+            TARGET,
+            "forward_restore",
+            &db,
+            "SELECT note FROM business_notes"
+        ),
+        "retain custom owner"
+    );
+    let target_url = url(TARGET, "forward_restore", &db);
+
+    let newer = root.path().join("newer");
+    let target_plan = stage_identity(&newer, true, false);
+    let target_modules = create_composition(&newer, true);
+    let report = success(
+        invoke(
+            TARGET,
+            "forward_restore",
+            "postgres",
+            &[
+                "preview-restore",
+                path(&archive),
+                path(&target_modules),
+                path(&target_plan),
+                path(&newer),
+            ],
+        ),
+        "review newer composition",
+    );
+    let report: Value = serde_json::from_str(&report).unwrap();
+    assert_eq!(report["forward_review"]["candidate_available"], true);
+    assert_eq!(report["forward_review"]["execution_authorized"], false);
+    assert_eq!(report["restore_authorized"], false);
+    assert_eq!(
+        report["additional_target_modules"],
+        json!(["fixture_extra"])
+    );
+    assert_eq!(
+        report["identity_preview"]["changed_module_versions"],
+        json!([{"slug":"fixture_base","source_version":"0.1.0","target_version":"0.2.0"}])
+    );
+    let phase: ExecutionPhase = serde_json::from_value(json!({
+        "expected_prefix":report["migration_name_preview"]["ordered_applied_prefix"],
+        "steps":report["migration_name_preview"]["target_not_applied"]
+    }))
+    .unwrap();
+    assert_eq!(phase.expected_prefix, [BASE, BUSINESS]);
+    assert_eq!(phase.steps, [BACKFILL, EXTRA]);
+
+    // A custom module with interleaving historical migrations is not a prefix.
+    // The same runner must refuse rather than invent journal rows or skip steps.
+    let interleaved = root.path().join("interleaved");
+    let gap_plan = stage_identity(&interleaved, true, true);
+    let gap_modules = create_composition(&interleaved, true);
+    let gap = success(
+        invoke(
+            TARGET,
+            "forward_restore",
+            "postgres",
+            &[
+                "preview-restore",
+                path(&archive),
+                path(&gap_modules),
+                path(&gap_plan),
+                path(&interleaved),
+            ],
+        ),
+        "preview interleaved plan",
+    );
+    let gap: Value = serde_json::from_str(&gap).unwrap();
+    assert_eq!(
+        gap["migration_name_preview"]["journal_membership_complete"],
+        true
+    );
+    assert_eq!(gap["forward_review"]["candidate_available"], false);
+    assert_eq!(
+        gap["forward_review"]["blockers"],
+        json!(["non_prefix_history"])
+    );
+    assert!(matches!(
+        StepRunner::connect(&target_url, inventory(true, false, true).into_migrations()).await,
+        Err(ExecutionError::InvalidJournal)
+    ));
+    assert_eq!(
+        sql(
+            TARGET,
+            "forward_restore",
+            &db,
+            "SELECT count(*) FROM public.seaql_migrations"
+        ),
+        "2"
+    );
+    assert_eq!(
+        sql(
+            TARGET,
+            "forward_restore",
+            &db,
+            "SELECT to_regclass('public.extra_preferences') IS NULL"
+        ),
+        "t"
+    );
+
+    // Deliberate failure after transactional DDL/backfill: no committed step,
+    // no journal advancement, and no subsequent operation in a poisoned runner.
+    let mut failed = StepRunner::connect_phase(
+        &target_url,
+        inventory(true, true, false).into_migrations(),
+        phase.clone(),
+    )
+    .await
+    .unwrap();
+    assert!(matches!(
+        failed.apply_next().await,
+        Err(ExecutionError::Migration { .. })
+    ));
+    assert!(matches!(
+        failed.apply_next().await,
+        Err(ExecutionError::Interrupted)
+    ));
+    failed.close().await.unwrap();
+    assert_eq!(
+        sql(
+            TARGET,
+            "forward_restore",
+            &db,
+            "SELECT count(*) FROM public.seaql_migrations"
+        ),
+        "2"
+    );
+    assert_eq!(
+        sql(
+            TARGET,
+            "forward_restore",
+            &db,
+            "SELECT count(*) FROM information_schema.columns WHERE table_name='recovery_records' AND column_name='normalized_label'"
+        ),
+        "0"
+    );
+
+    // CI explicitly exercises the exact reviewed bounded phase on the
+    // isolated fixture; the archive preview itself has no DDL authority.
+    let mut migrated = StepRunner::connect_phase(
+        &target_url,
+        inventory(true, false, false).into_migrations(),
+        phase.clone(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        migrated.apply_next().await.unwrap().as_deref(),
+        Some(BACKFILL)
+    );
+    assert_eq!(migrated.apply_next().await.unwrap().as_deref(), Some(EXTRA));
+    assert!(migrated.apply_next().await.unwrap().is_none());
+    migrated.close().await.unwrap();
+    let mut repeated = StepRunner::connect_phase(
+        &target_url,
+        inventory(true, false, false).into_migrations(),
+        phase,
+    )
+    .await
+    .unwrap();
+    assert!(repeated.apply_next().await.unwrap().is_none());
+    repeated.close().await.unwrap();
+
+    let journal: rustok_backup_archive::MigrationJournal = serde_json::from_str(&success(
+        invoke(
+            TARGET,
+            "forward_restore",
+            &db,
+            &["observe-migration-journal"],
+        ),
+        "observe upgraded target",
+    ))
+    .unwrap();
+    assert_eq!(journal.entries.len(), 4);
+    assert_eq!(
+        &journal.entries[..2],
+        captured.migration_journal.entries.as_slice()
+    );
+    assert_eq!(
+        sql(
+            TARGET,
+            "forward_restore",
+            &db,
+            "SELECT label || '|' || normalized_label FROM recovery_records"
+        ),
+        "Historical|historical"
+    );
+    assert_eq!(
+        sql(
+            TARGET,
+            "forward_restore",
+            &db,
+            "SELECT note FROM business_notes"
+        ),
+        "retain custom owner"
+    );
+    assert_eq!(
+        sql(
+            TARGET,
+            "forward_restore",
+            &db,
+            "SELECT value FROM extra_preferences"
+        ),
+        "default"
+    );
+    assert_eq!(
+        sql(
+            TARGET,
+            "forward_restore",
+            &db,
+            "SELECT count(*) FROM extra_preferences"
+        ),
+        "1"
+    );
+    assert_eq!(
+        sql(
+            TARGET,
+            "forward_restore",
+            &db,
+            "SELECT object_sha256 FROM recovery_records"
+        ),
+        hash
+    );
+    assert_eq!(
+        sql(
+            SOURCE,
+            "forward_backup",
+            "forward_source",
+            "SELECT count(*) FROM business_notes"
+        ),
+        "2"
+    );
+    assert_eq!(
+        sql(
+            SOURCE,
+            "forward_backup",
+            "forward_source",
+            "SELECT count(*) FROM public.seaql_migrations"
+        ),
+        "2"
+    );
+    assert_eq!(
+        sql(
+            SOURCE,
+            "forward_backup",
+            "forward_source",
+            "SELECT to_regclass('public.extra_preferences') IS NULL"
+        ),
+        "t"
+    );
+    println!(
+        "backup-forward: {}",
+        json!({
+            "scope":"disposable-canonical-migrator-forward-restore-fixture",
+            "source_applied":2,"target_applied":4,"new_steps":2,"source_modules":2,"target_modules":3,
+            "target_nonprefix_refused":true,"transactional_failure_rolled_back":true,"repeat_phase_noop":true,
+            "original_journal_rows_preserved":true,"source_unchanged_by_restore":true,
+            "historical_data_backfilled":true,"custom_owner_data_preserved":true,"extra_owner_initialized":true,
+            "object_hash_preserved":true,"preview_did_not_authorize_execution":true
+        })
+    );
+}
