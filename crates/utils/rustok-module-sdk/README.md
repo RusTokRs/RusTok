@@ -13,6 +13,8 @@ bindings with Bytecode Alliance `wit-bindgen` tooling.
 - Own the single canonical `rustok:module@1.0.0/module-runtime` WIT source.
 - Generate Rust imports, the guest `Guest` trait, and the public component
   export macro from that source.
+- Provide the opt-in capability-only WASI P2 guest runtime for `no_std`
+  authors, without ambient WASI host services.
 - Expose stable package/world identity constants for author tooling.
 
 ## Interactions
@@ -33,7 +35,7 @@ project separately; the SDK remains the sole WIT/bindings owner.
 
 - `Guest`
 - `rustok::module::host::invoke`
-- `export!(ComponentType)`
+- `export!(ComponentType)` and `guest_runtime!()`
 - `SDK_VERSION`, `WIT_PACKAGE`, `WIT_WORLD`, and `WIT_SOURCE`
 
 See the [local documentation](./docs/README.md).

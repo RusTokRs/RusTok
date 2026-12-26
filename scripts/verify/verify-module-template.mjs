@@ -70,7 +70,11 @@ assert.ok(
   'generated Cargo manifest must use Rust 2024, exact SDK identity, and cdylib output',
 );
 assert.ok(
-  guestTemplate.includes('"{\\"topic\\":\\"module.{{slug}}.executed\\",\\"payload\\":"') &&
+  guestTemplate.includes('rustok_module_sdk::guest_runtime!();') &&
+    guestTemplate.includes('target_env = "p2"') &&
+    guestTemplate.includes('no_std') &&
+    guestTemplate.includes('use alloc::string::String;') &&
+    guestTemplate.includes('"{\\"topic\\":\\"module.{{slug}}.executed\\",\\"payload\\":"') &&
     sandboxScenario.includes('"name": "platform.events"') &&
     sandboxScenario.includes('"topics": ["module.{{slug}}.executed"]') &&
     sandboxScenario.includes('"outcome": "success"'),

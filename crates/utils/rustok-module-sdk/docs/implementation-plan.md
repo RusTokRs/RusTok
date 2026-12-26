@@ -52,6 +52,31 @@ difference; the admitted WIT surface remains unchanged. Public registry
 publication, canonical CLI lockfile, worker validation and execution remain
 open.
 
+## Capability-only guest runtime
+
+[Run 51893633393](https://github.com/RusTokRs/RusTok/actions/runs/51893633393)
+on `d06111a` reproduced the worker refusal: the binary exposed the one
+intended broker import and fourteen additional WASI imports for environment,
+exit, console/terminal, monotonic clock and IO (all WASI 0.2.12), plus
+the expected `run` export. The compiler's native WASI P2 target is retained;
+no imports are admitted to accommodate the standard library.
+
+The SDK now selects synchronous `wit-bindgen` without `std` or async and
+offers an explicit `guest_runtime!()` macro for the WASI P2 `no_std` guest.
+The target-only, checksummed `dlmalloc 0.2.14` allocator uses Wasm linear
+memory growth, not host allocation services. Rust 1.100.1 provides
+`cabi_realloc` in its WASI standard library, so the SDK provides that
+canonical ABI function over the same guest allocator, checking layouts and
+trapping on invalid layouts or allocation failure. The template opts in;
+native host tests remain unchanged. The exact component compile and
+worker interface rerun is required before claiming the ambient imports are
+gone. Full sandbox execution is also open. The Alloy source generator
+replaces the template guest wrapper and must adopt the same runtime before
+its candidate path is accepted. Published lockfile and strict dependency
+policy admission are still separate; pinned `wit-bindgen` itself includes
+a registry dependency build script, and the current fail-closed worker
+policy must be resolved without allowing arbitrary build scripts.
+
 The SDK and template package manifests declare their own unchanged
 `0.1.0` release identities in accordance with the
 [accepted worker decision](../../../../DECISIONS/2026-07-16-module-build-worker-transport.md#consequences).

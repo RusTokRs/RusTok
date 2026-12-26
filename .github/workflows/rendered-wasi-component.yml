@@ -146,7 +146,7 @@ jobs:
           PYTHON
       - name: Check affected package formatting
         if: always()
-        run: cargo fmt -p rustok-module-template -p rustok-module-build-worker -- --check
+        run: cargo fmt -p rustok-module-sdk -p rustok-module-template -p rustok-module-build-worker -- --check
       - name: Upload prepublication fixture evidence
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:

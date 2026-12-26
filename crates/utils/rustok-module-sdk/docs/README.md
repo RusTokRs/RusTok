@@ -38,6 +38,13 @@ atomicity with an earlier data call. See the [integration profiles](../../../../
 ## Rust Usage
 
 ```rust
+#![cfg_attr(all(target_arch = "wasm32", target_os = "wasi", target_env = "p2"), no_std)]
+
+extern crate alloc;
+use alloc::string::String;
+
+rustok_module_sdk::guest_runtime!();
+
 struct Module;
 
 impl rustok_module_sdk::Guest for Module {
@@ -53,6 +60,14 @@ impl rustok_module_sdk::Guest for Module {
 
 rustok_module_sdk::export!(Module);
 ```
+
+The synchronous generated bindings disable the `wit-bindgen` standard-library
+and async features. `guest_runtime!()` is opt-in at the `no_std` guest crate
+root: it installs the target-local `dlmalloc` linear-memory allocator, a
+trap-only panic handler and the canonical ABI realloc export. Native host
+tests expand it to nothing. Do not install a second allocator or panic
+handler or use ambient WASI via dependencies. The worker remains the
+authority for admission.
 
 The build worker compiles guest crates with the pinned component toolchain and
 then derives the WIT surface from the produced component. Admission rejects an

@@ -353,7 +353,10 @@ bounded source, lockfile and component digests, not release admission.
 on `d1155b6` passed the renderer, generated host contract and actual
 native WASI P2 compile, but failed the worker root-interface comparison
 with `Mismatch`. The next run retains the actual bounded root import and
-export names before admission. This is not an accepted component yet.
+export names before admission. [Run 51893633393](https://github.com/RusTokRs/RusTok/actions/runs/51893633393)
+confirmed fourteen extra WASI imports on the actual component. The SDK
+and template now use a capability-only `no_std` WASI P2 guest runtime;
+rerun evidence is pending. This is not an accepted component yet.
 
 Dependency-specific checks on manifest/lockfile changes, release workflows,
 and required repository approval evaluators retain their own triggers.
