@@ -32,8 +32,15 @@ post-capture source state, restored foreign key/RLS policy metadata,
 restricted database connection and measured capture/restore duration. It
 retains redacted JSON evidence only. See the
 [archive owner contract](../../crates/utils/rustok-backup-archive/README.md#verification-boundary).
-This is a primitive smoke, not a coordinated backup of a running
-installation or proof of full platform disaster recovery; CI is pending.
+[Run 51952040749](https://github.com/RusTokRs/RusTok/actions/runs/51952040749)
+on `b1848448` passed all five exact invocations and scoped formatting. It
+verified an actual 5,829-byte database dump and 8,388,645 Storage bytes,
+8,400,384 archive bytes, 120 ms capture and 256 ms isolated restore on two
+separate disposable PostgreSQL 16 clusters. Both restores retained the same
+snapshot; the post-capture source receipt remained absent from the restored
+copy. The existing database/archive and unauthorized CONNECT denial were
+verified. This is a primitive smoke, not a coordinated backup of a running
+installation, deployment RPO/RTO target or full platform disaster recovery.
 
 ## Main Documents
 

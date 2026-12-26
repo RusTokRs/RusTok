@@ -92,9 +92,13 @@ before the [paid-order rehearsal](#functional-mvp).
 Prepare the [platform backup and disaster recovery](../verification/PLATFORM_HARDENING_IMPLEMENTATION_PLAN.md#phase-3--production-readiness-and-enterprise-operations)
 path independently while contracts converge. Begin with the existing
 [archive utility's physical PostgreSQL + Local Storage checks](../../crates/utils/rustok-backup-archive/README.md#verification-boundary),
-then verify the coordinated capture and isolated recovery on admitted Core,
-Content and Digital Case compositions, without waiting for broader
-e-commerce expansion or claiming update rollback as data restoration.
+then bind the data-only recovery point to the exact immutable release and
+module/migration identities and ensure separate artifact retention. Verify
+coordinated capture and isolated restores of both current and earlier
+recovery points on admitted Core, Content and Digital Case compositions.
+Preserve the incumbent, require explicit cutover and reconcile later external
+effects. Do not wait for broader e-commerce expansion or claim update
+rollback as data restoration.
 
 The earlier [prepared CLI installs](../modules/module-presets-plan.md#first-end-to-end-scenario)
 and [API pilot](../modules/module-presets-plan.md#84-digital-keys-and-accounting-in-one-table)
