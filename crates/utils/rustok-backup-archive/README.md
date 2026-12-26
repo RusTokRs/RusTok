@@ -650,7 +650,12 @@ new binding marker. Stale/foreign/modified authorizations failed.
 [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51989425801/artifacts/17927718999).
 The executor now requires a new private completion receipt path and
 observes the actual terminal journal under the same lock before writing
-a no-clobber document. Targeted terminal receipt evidence is pending.
+a no-clobber document. [Run 51991354474](https://github.com/RusTokRs/RusTok/actions/runs/51991354474)
+on `ebd93a8a` passed fifteen exact unit invocations, both physical fixtures,
+stock Core CLI checks and formatting. The signed fixture refused partial,
+tampered and recomputed-hash completion evidence, preserved original journal
+timestamps, and produced identical terminal evidence on replay without
+clobbering a prior file. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51991354474/artifacts/17928868771).
 
 ## Stage an archive for restore without touching the installation
 

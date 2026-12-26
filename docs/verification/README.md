@@ -158,9 +158,12 @@ preserved exact history and resumed/no-op replayed.
 [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51989425801/artifacts/17927718999).
 The terminal receipt now observes exact journal rows under the same lock,
 binds them to signed authorization and target, and publishes a new
-private file without overwriting. Terminal no-clobber and integrity
-evidence is pending CI. Authenticated owner-aware execution
-admission and partial serving are open.
+private file without overwriting. [Run 51991354474](https://github.com/RusTokRs/RusTok/actions/runs/51991354474)
+on `ebd93a8a` passed fifteen exact unit invocations, both physical fixtures,
+stock Core CLI checks and formatting. The signed fixture verified terminal
+replay, exact captured timestamps, partial/tampered receipt refusal and
+no-clobber publication. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51991354474/artifacts/17928868771).
+Authenticated owner-aware execution admission and partial serving are open.
 
 ## Main Documents
 

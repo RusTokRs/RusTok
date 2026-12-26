@@ -594,7 +594,13 @@ The receipt is not signed, current or serving admission; the recipient
 must reverify the signed permit and current owner/schema/Storage/effects.
 The receipt's digest detects accidental changes; recomputing a hash is not
 a signature. Active schema, Storage and serving are always false.
-Targeted terminal journal, refusal and no-clobber evidence is pending CI.
+[Run 51991354474](https://github.com/RusTokRs/RusTok/actions/runs/51991354474) on `ebd93a8a`
+passed fifteen exact unit invocations, both physical fixtures, stock Core CLI
+checks and formatting. The signed fixture refused incomplete or tampered
+completion (including recomputed hashes), preserved captured timestamps,
+observed identical terminal evidence on replay and refused overwrites.
+The stock CLI refused missing authority and an existing completion path
+before contacting the database. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51991354474/artifacts/17928868771).
 
 ### Verification evidence
 

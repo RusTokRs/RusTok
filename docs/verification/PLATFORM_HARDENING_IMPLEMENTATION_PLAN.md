@@ -633,9 +633,14 @@ structurally rather than through a broad text allowlist.
      synthetic isolated data DDL, failure/resume/no-op and wrong authority
      refusal. The executor now emits a private no-clobber completion receipt
      from the actual locked terminal journal, bound to exact permit,
-     request, physical target and retained/deferred scope. Receipt evidence
-     is pending CI; issuer integration, endpoint/data-owner contracts,
-     durable authenticated operation admission and serving remain separate.
+     request, physical target and retained/deferred scope.
+     [Run 51991354474](https://github.com/RusTokRs/RusTok/actions/runs/51991354474)
+     on `ebd93a8a` passed fifteen exact unit invocations, both physical
+     fixtures, stock CLI checks and formatting. Exact original timestamps,
+     terminal replay, partial/tampered receipt refusal and no-clobber
+     publication were verified. Issuer integration, endpoint/data-owner
+     contracts, durable authenticated operation admission and serving remain
+     separate.
      Verify empty
      and retained-data cases, preserve owner rows/objects/history and expose
      partial outcome; Core, active dependency, integrity and security failures
