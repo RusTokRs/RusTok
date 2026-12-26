@@ -2771,6 +2771,376 @@ async fn artifact_serving_policy_rechecks_retained_rollback_target() {
     assert_eq!(receipt, replay);
 }
 
+/// Smoke is an injected test port; actual selection, receipts, checkpoint
+/// and recovery remain the real owner, using a migrated SQLite database.
+struct PlatformLifecycleReadinessProbe {
+    pool: crate::ExecutorPoolIdentity,
+    kind: ArtifactPayloadKind,
+    calls: std::sync::atomic::AtomicUsize,
+    fail: std::sync::atomic::AtomicBool,
+}
+#[async_trait]
+impl crate::ExecutorReadinessProbe for PlatformLifecycleReadinessProbe {
+    fn pool_identity(&self) -> Result<crate::ExecutorPoolIdentity, crate::ExecutorReadinessError> {
+        Ok(self.pool.clone())
+    }
+    fn supports_payload_kind(&self, kind: ArtifactPayloadKind) -> bool {
+        self.kind == kind
+    }
+    fn has_capability_route(&self, _capability: &str) -> bool {
+        true
+    }
+    async fn execute_smoke(
+        &self,
+        request: crate::ExecutorSmokeProbeRequest<'_>,
+    ) -> Result<crate::ExecutorSmokeProbeOutcome, crate::ExecutorReadinessError> {
+        self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(request.artifact.scope, ModuleInstallationScope::Platform);
+        if self.fail.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(crate::ExecutorReadinessError::SmokeExecutionFailed(
+                "fixture smoke denied".into(),
+            ));
+        }
+        Ok(crate::ExecutorSmokeProbeOutcome {
+            binding_id: request.binding.id.clone(),
+            output_digest: format!("sha256:{}", "e".repeat(64)),
+        })
+    }
+}
+
+#[tokio::test]
+async fn platform_artifact_lifecycle_governed_checks_all_applicable_pools_and_rolls_back() {
+    let (db, owner, _) = dependency_review_fixture().await;
+    let scope = ModuleInstallationScope::Platform;
+    let blobs = Arc::new(InMemoryArtifactBlobStore::default());
+    let make = |marker, version: &str| {
+        let mut item = dependency_review_package("platform_governed", marker, &[]);
+        item.descriptor.version = version.into();
+        let payload =
+            format!("// fixture {version}\nlet result = input.value; result").into_bytes();
+        item.descriptor.artifact_digest = crate::installation::sha256_digest(&payload);
+        item.payload = ArtifactPayloadSource::Bytes(payload);
+        let schema = serde_json::json!({"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object"});
+        let digest = crate::canonical_schema_digest(&schema);
+        item.descriptor.schema_documents = vec![crate::ArtifactSchemaDocument {
+            digest: digest.clone(),
+            document: schema,
+        }];
+        item.descriptor.permissions = vec![crate::ArtifactPermissionDescriptor {
+            key: "platform_governed.read".into(),
+            localizations: vec![rustok_api::ArtifactPermissionLocalization {
+                locale: "en".into(),
+                label: "Read".into(),
+                description: "Read fixture".into(),
+            }],
+        }];
+        item.descriptor.bindings = vec![crate::ModuleRuntimeBinding {
+            id: "platform_governed.smoke".into(),
+            kind: crate::ModuleRuntimeBindingKind::ActivationSmoke,
+            entrypoint: "main".into(),
+            input_schema_digest: digest.clone(),
+            output_schema_digest: digest,
+            permission: "platform_governed.read".into(),
+            idempotency: crate::ModuleBindingIdempotency::None,
+            limit_profile: "standard".into(),
+            capabilities: vec![],
+            event_topics: vec![],
+            schedule: None,
+            http: None,
+        }];
+        item
+    };
+    let mut ids = Vec::new();
+    for item in [make('a', "1.0.0"), make('b', "2.0.0")] {
+        if let ArtifactPayloadSource::Bytes(bytes) = &item.payload {
+            blobs
+                .put_verified(&item.descriptor.artifact_digest, bytes)
+                .await
+                .unwrap();
+        } else {
+            panic!("fixture requires byte payload");
+        }
+        ids.push(admit_selection_fixture(&owner, item, scope.clone()).await);
+    }
+    activate_reviewed_fixture(&owner, ids[0], scope.clone(), 1).await;
+    let pool = |name: &str| crate::ExecutorPoolIdentity {
+        pool_id: name.into(),
+        pool_generation: 1,
+        fingerprint: crate::RuntimeFingerprint {
+            executor_binary_digest: format!("sha256:{}", "a".repeat(64)),
+            engine_build_digest: format!("sha256:{}", "b".repeat(64)),
+            engine_config_revision: "fixture".into(),
+            isolated_worker_image_digest: None,
+            target_cpu_contract: "x86_64".into(),
+            runtime_abi: rustok_sandbox::RHAI_SANDBOX_RUNTIME_ABI.into(),
+        },
+        placement: rustok_sandbox::SandboxExecutorPlacement::InProcess,
+        placement_attestation: None,
+    };
+    let pools = vec![pool("rhai-one"), pool("rhai-two"), pool("wasm-only")];
+    let probes = pools
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            Arc::new(PlatformLifecycleReadinessProbe {
+                pool: p.clone(),
+                kind: if i == 2 {
+                    ArtifactPayloadKind::WasmComponent
+                } else {
+                    ArtifactPayloadKind::Rhai
+                },
+                calls: std::sync::atomic::AtomicUsize::new(0),
+                fail: std::sync::atomic::AtomicBool::new(false),
+            })
+        })
+        .collect::<Vec<_>>();
+    let services = probes
+        .iter()
+        .map(|probe| owner.executor_readiness(blobs.clone(), probe.clone()))
+        .collect::<Vec<_>>();
+    let command = crate::GovernedArtifactTransitionCommand {
+        candidate_installation_id: ids[1],
+        scope: scope.clone(),
+        expected_candidate_revision: 1,
+        context: lifecycle_context(None),
+        reason: "reviewed scoped upgrade".into(),
+        actor_can_manage_modules: true,
+        placement_policy: crate::OwnerPlacementPolicy {
+            policy_revision: 1,
+            required_placement: rustok_sandbox::SandboxExecutorPlacement::InProcess,
+            allow_in_process_fallback: false,
+        },
+        required_pools: pools,
+        observation_duration: std::time::Duration::from_secs(60),
+    };
+    let transitions = owner.authorized_artifact_transitions(serving_authority(None, false, false));
+    assert!(matches!(
+        transitions
+            .start_governed_automatic_artifact_transition(command.clone(), &services[..2])
+            .await,
+        Err(crate::GovernedArtifactTransitionError::InvalidCommand(_))
+    ));
+    assert_selection_status(&db, ids[0], "active", 2).await;
+    assert_selection_status(&db, ids[1], "admitted", 1).await;
+    probes[1]
+        .fail
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    assert!(matches!(
+        transitions
+            .start_governed_automatic_artifact_transition(command.clone(), &services)
+            .await,
+        Err(crate::GovernedArtifactTransitionError::Readiness(
+            crate::ExecutorReadinessError::SmokeExecutionFailed(_)
+        ))
+    ));
+    assert_selection_status(&db, ids[0], "active", 2).await;
+    assert_selection_status(&db, ids[1], "admitted", 1).await;
+    probes[1]
+        .fail
+        .store(false, std::sync::atomic::Ordering::SeqCst);
+    let receipt = transitions
+        .start_governed_automatic_artifact_transition(command.clone(), &services)
+        .await
+        .unwrap();
+    assert_eq!(receipt.readiness_receipt_ids.len(), 4);
+    assert_eq!(receipt.activation.predecessor_installation_id, Some(ids[0]));
+    assert!(matches!(
+        receipt.checkpoint.state,
+        crate::ModuleTransitionState::Observing { .. }
+    ));
+    for (index, probe) in probes.iter().enumerate() {
+        assert_eq!(
+            probe.calls.load(std::sync::atomic::Ordering::SeqCst),
+            match index {
+                0 => 4,
+                1 => 3,
+                _ => 0,
+            }
+        );
+    }
+    let request = ArtifactActivationRequest {
+        installation_id: ids[1],
+        scope: scope.clone(),
+        expected_revision: 1,
+        context: command.context,
+        reason: command.reason,
+    };
+    let replay = transitions
+        .replay_authorized_governed_activation(&request)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(replay.activation, receipt.activation);
+    assert!(replay.resumed);
+    let rollback = TransitionRollbackRequest {
+        operation_id: receipt.checkpoint.operation_id,
+        expected_checkpoint_revision: Some(receipt.checkpoint.revision),
+        scope,
+        context: lifecycle_context(None),
+        reason: "operator recovery".into(),
+    };
+    let restored = owner
+        .authorized_artifact_serving(serving_authority(None, false, false))
+        .rollback_transition_operation(rollback.clone())
+        .await
+        .unwrap();
+    assert_eq!(restored.target_installation_id, ids[0]);
+    assert_eq!(
+        owner
+            .authorized_artifact_serving(serving_authority(None, false, false))
+            .rollback_transition_operation(rollback)
+            .await
+            .unwrap(),
+        restored
+    );
+}
+
+#[tokio::test]
+async fn platform_artifact_lifecycle_preserves_withdrawal_and_scope_on_activation_rollback() {
+    let (db, owner, tenant_id) = dependency_review_fixture().await;
+    let platform = ModuleInstallationScope::Platform;
+    let tenant = ModuleInstallationScope::Tenant { tenant_id };
+    let old = admit_selection_fixture(
+        &owner,
+        dependency_review_package("platform_lifecycle", 'a', &[]),
+        platform.clone(),
+    )
+    .await;
+    let mut update = dependency_review_package("platform_lifecycle", 'b', &[]);
+    update.descriptor.version = "2.0.0".into();
+    let candidate = admit_selection_fixture(&owner, update, platform.clone()).await;
+    let tenant_only = admit_selection_fixture(
+        &owner,
+        dependency_review_package("tenant_only", 'c', &[]),
+        tenant.clone(),
+    )
+    .await;
+    let store = owner.authorized_artifact_serving(serving_authority(None, false, false));
+    let inventory = store
+        .platform_artifact_inventory(&lifecycle_context(None))
+        .await
+        .unwrap();
+    assert_eq!(inventory.len(), 2);
+    assert!(
+        inventory
+            .iter()
+            .all(|item| item.scope_kind == "platform" && item.tenant_intent.is_none())
+    );
+    assert!(
+        !inventory
+            .iter()
+            .any(|item| item.installation_id == tenant_only)
+    );
+    assert!(
+        owner
+            .installation()
+            .platform_artifact_inventory(&lifecycle_context(None))
+            .await
+            .is_err()
+    );
+    assert!(
+        store
+            .platform_artifact_inventory(&lifecycle_context(Some(tenant_id)))
+            .await
+            .is_err()
+    );
+    let activate = |id| ArtifactActivationRequest {
+        installation_id: id,
+        scope: platform.clone(),
+        expected_revision: 1,
+        context: lifecycle_context(None),
+        reason: "reviewed platform fixture".into(),
+    };
+    let initial = activate(old);
+    assert!(matches!(
+        owner
+            .authorized_artifact_serving(serving_authority(
+                Some("platform_lifecycle"),
+                false,
+                false
+            ))
+            .activate_artifact(initial.clone())
+            .await,
+        Err(ModuleInstallationError::ServingPolicyDenied)
+    ));
+    store.activate_artifact(initial.clone()).await.unwrap();
+    // This tenant opted out of the current platform default. An upgrade must
+    // not silently resurrect it merely because the new release lacks a row.
+    let disable = |id| ArtifactTenantDisableRequest {
+        installation_id: id,
+        tenant_id,
+        expected_revision: 1,
+        context: lifecycle_context(Some(tenant_id)),
+        reason: "tenant withdrawal".into(),
+    };
+    store
+        .disable_artifact_for_tenant(disable(old))
+        .await
+        .unwrap();
+    let promote = activate(candidate);
+    assert!(matches!(store.activate_artifact(promote.clone()).await,
+        Err(ModuleInstallationError::AdmissionRevisionConflict(message)) if message.contains("withdraw")));
+    assert_selection_status(&db, old, "active", 2).await;
+    assert_selection_status(&db, candidate, "admitted", 1).await;
+    store
+        .disable_artifact_for_tenant(disable(candidate))
+        .await
+        .unwrap();
+    let receipt = store.activate_artifact(promote.clone()).await.unwrap();
+    assert_eq!(receipt.predecessor_installation_id, Some(old));
+    assert_eq!(store.activate_artifact(promote).await.unwrap(), receipt);
+    assert!(
+        owner
+            .installation()
+            .list_active_for_tenant(tenant_id)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    let inventory = store
+        .platform_artifact_inventory(&lifecycle_context(None))
+        .await
+        .unwrap();
+    assert_eq!(
+        inventory
+            .iter()
+            .find(|item| item.installation_id == candidate)
+            .unwrap()
+            .previous_installation_id,
+        Some(old)
+    );
+    let rollback = ArtifactRollbackRequest {
+        installation_id: candidate,
+        scope: platform,
+        expected_revision: 2,
+        context: lifecycle_context(None),
+        reason: "retained platform predecessor".into(),
+        target_capability_grant_revision: trust_policy().capability_grant_revision,
+    };
+    assert!(matches!(
+        owner
+            .authorized_artifact_serving(serving_authority(
+                Some("platform_lifecycle"),
+                false,
+                false
+            ))
+            .rollback_artifact(rollback.clone())
+            .await,
+        Err(ModuleInstallationError::ServingPolicyDenied)
+    ));
+    let restored = store.rollback_artifact(rollback.clone()).await.unwrap();
+    assert_eq!(restored.target_installation_id, old);
+    assert_eq!(store.rollback_artifact(rollback).await.unwrap(), restored);
+    assert!(
+        owner
+            .installation()
+            .list_active_for_tenant(tenant_id)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+}
+
 #[tokio::test]
 async fn artifact_tenant_intent_and_removal_require_current_operator_and_fallback_policy() {
     let (db, owner, tenant_id) = dependency_review_fixture().await;
@@ -3266,6 +3636,45 @@ async fn postgres_artifact_replica_review_confirmation_replay_and_rollback() {
         assert_eq!(platform_counts.try_get::<i64>("", "events")?, 1);
         let inventory_after = b.authorized_artifact_serving(serving_authority(None,false,false)).tenant_artifact_inventory(tenant_id, &lifecycle_context(Some(tenant_id))).await.unwrap();
         assert!(!inventory_after.iter().any(|item| item.installation_id == first_platform.installation_id));
+        // The same two independent pools now race global serving selection.
+        // No tenant actor or synthetic tenant identity may select the default.
+        let begin_platform = ArtifactActivationRequest {
+            installation_id: first_platform.installation_id, scope: platform.clone(),
+            expected_revision: 1, context: lifecycle_context(None), reason: "reviewed platform default".into(),
+        };
+        let left = a.authorized_artifact_serving(serving_authority(None,false,false));
+        let right = b.authorized_artifact_serving(serving_authority(None,false,false));
+        let (l,r) = tokio::time::timeout(std::time::Duration::from_secs(20), async {
+            tokio::join!(left.activate_artifact(begin_platform.clone()),right.activate_artifact(begin_platform.clone()))
+        }).await.expect("platform selection replicas complete");
+        assert_eq!(l.unwrap(),r.unwrap());
+        let selected = b.authorized_artifact_serving(serving_authority(None,false,false)).platform_artifact_inventory(&lifecycle_context(None)).await.unwrap();
+        assert_eq!(selected.iter().filter(|item|item.status=="active").count(),1);
+        let mut replacement = dependency_review_package("platform_replica_approval", 'd', &[]);
+        replacement.descriptor.version = "2.0.0".into();
+        let replacement = admit_selection_fixture(&a,replacement,platform.clone()).await;
+        let disable = |installation_id| ArtifactTenantDisableRequest {
+            installation_id, tenant_id, expected_revision:1, context:lifecycle_context(Some(tenant_id)),
+            reason:"retained tenant withdrawal".into()
+        };
+        left.disable_artifact_for_tenant(disable(first_platform.installation_id)).await.unwrap();
+        let select_replacement = ArtifactActivationRequest {
+            installation_id:replacement,scope:platform.clone(),expected_revision:1,
+            context:lifecycle_context(None),reason:"reviewed platform replacement".into()
+        };
+        assert!(matches!(right.activate_artifact(select_replacement.clone()).await,
+            Err(ModuleInstallationError::AdmissionRevisionConflict(message)) if message.contains("withdraw")));
+        right.disable_artifact_for_tenant(disable(replacement)).await.unwrap();
+        let selected = right.activate_artifact(select_replacement).await.unwrap();
+        assert_eq!(selected.predecessor_installation_id,Some(first_platform.installation_id));
+        let rollback = ArtifactRollbackRequest { installation_id:replacement,scope:platform,expected_revision:2,
+            context:lifecycle_context(None),reason:"reviewed platform predecessor recovery".into(),
+            target_capability_grant_revision:trust_policy().capability_grant_revision };
+        let restored = left.rollback_artifact(rollback.clone()).await.unwrap();
+        assert_eq!(restored.target_installation_id,first_platform.installation_id);
+        assert_eq!(right.rollback_artifact(rollback).await.unwrap(),restored);
+        let effective = a.installation().list_active_for_tenant(tenant_id).await.unwrap();
+        assert!(!effective.iter().any(|item|item.release.slug=="platform_replica_approval"));
         Ok::<(), sea_orm::DbErr>(())
     }).await.unwrap();
 }

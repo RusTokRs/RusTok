@@ -53,6 +53,7 @@ pub fn build_application_router(
     let router = router
         .merge(crate::controllers::marketplace_registry::router())
         .merge(crate::controllers::artifact_initial_admission::router())
+        .merge(crate::controllers::artifact_platform_lifecycle::router())
         .merge(crate::controllers::artifact_http::router())
         .merge(crate::controllers::artifact_permissions::router())
         .merge(crate::controllers::artifact_security::router())
@@ -286,6 +287,41 @@ mod tests {
                     .await
                     .unwrap();
                 assert_eq!(response.status(), status, "{path}: {authority:?}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn platform_artifact_lifecycle_is_mounted_only_on_application_hosts() {
+        use crate::controllers::artifact_platform_lifecycle::{INVENTORY_PATH, START_PATH};
+        for (mode, mounted) in [
+            (RuntimeHostMode::Api, true),
+            (RuntimeHostMode::Worker, false),
+            (RuntimeHostMode::RegistryOnly, false),
+        ] {
+            let settings = RustokSettings::default();
+            let db = rustok_test_utils::setup_test_db().await;
+            let router = build_application_router(mode, &settings);
+            let ctx =
+                crate::services::server_runtime_context::ServerRuntimeContext::new(db, settings);
+            let app = router.with_state(ServerAuthRuntime::without_auth(ctx));
+            for (method, path) in [("GET", INVENTORY_PATH), ("POST", START_PATH)] {
+                let request = Request::builder()
+                    .method(method)
+                    .uri(path)
+                    .header("Content-Type", "application/json")
+                    .body(axum::body::Body::from("{}"))
+                    .unwrap();
+                let response = app.clone().oneshot(request).await.unwrap();
+                assert_eq!(
+                    response.status(),
+                    if mounted {
+                        StatusCode::FORBIDDEN
+                    } else {
+                        StatusCode::NOT_FOUND
+                    },
+                    "{mode:?}: {path}"
+                );
             }
         }
     }

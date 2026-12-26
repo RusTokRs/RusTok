@@ -1741,6 +1741,28 @@ rollback without relying on workspace source composition.
   The owner published-release test also replays after yank without external
   I/O. These tests use explicit registry/verifier fixtures and do not establish
   mounted production verifier or fleet behavior.
+- [x] Wire a separate host-only governed automatic platform lifecycle. Bind
+  exact platform serving approval (distinct from admission), complete owner
+  visibility, scope and actor, existing frozen dependency and collision
+  fences, preserved explicit tenant withdrawals, and the candidate plus
+  retained predecessor smoke on every applicable declared pool. Expose
+  platform inventory/checkpoint, governed start, transition rollback,
+  finalization, deactivation and inactive uninstall. Global lifecycle events
+  invalidate every tenant's effective policy generation. The tenant GraphQL
+  contract remains tenant-only; neither browser Admin obtains a host token.
+  The scoped owner run on the refreshed main passed 55 installation tests,
+  13 runtime tests, three transition preflight tests and four real PostgreSQL
+  17.12 scenarios. Two independent pools race platform selection/replay;
+  a retained disabled tenant blocks unsafe upgrade or rollback; hidden
+  tenant intent under RLS and overlapping lifecycle claims fail closed.
+  The governed fixture requires two applicable smoke pools, skips only the
+  unrelated runtime, preserves the incumbent on a failed smoke and recovers
+  through the exact checkpoint. The injected smoke probe is not mounted
+  executor or deployment evidence. Six platform lifecycle HTTP/cache/schema
+  cases and 54 distinct related admission, authorization and cache server
+  regressions passed under the no-default-feature server profile (60 server
+  tests plus 75 owner tests). Real mounted fleet/registry and maintenance-mode
+  verification remain open.
 - [ ] Deliver private authenticated registry initial admission and mounted
   platform-specific verification. The 2026-12-25 expanded verification on `ccb5204c17` exercised
   71 PostgreSQL owner/integration cases (including real migration and lock
@@ -2332,8 +2354,9 @@ or cross-owner authorization semantics.
   installation selector: the owner selects only the retained direct
   predecessor after its capability-grant and migration-policy checks. The
   platform-scope GraphQL surface is deliberately absent because a
-  tenant-derived permission is not a platform-operator authorization contract;
-  it remains fail-closed until that distinct authority exists. The shared
+  tenant-derived permission is not platform-operator authority. The separate
+  host-only REST governed lifecycle derives platform scope from Host Manage
+  and enforces explicit deployment serving approval. The shared
   GraphQL document guard classifies the tenant lifecycle snapshot as read and
   every lifecycle mutation as manage before resolver execution; the owner
   facade repeats the authorization check at the command boundary. The same

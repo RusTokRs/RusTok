@@ -1109,9 +1109,14 @@ A separate tenant-independent REST preview/confirm is mounted on application
 hosts for authenticated host-manage operators, with explicit platform-only
 deployment release approval and exact actor/scope authorization through the
 owner transaction and receipt recovery. It cannot activate the provider;
-tenant-only Admins do not acquire host credentials. Platform activation,
-private registry credential-broker composition, and mounted platform-specific
-OCI/PG/rollout proof remain pending.
+tenant-only Admins do not acquire host credentials. A separate governed
+platform lifecycle uses current request-bound Host Manage and exact serving
+approval, complete scoped owner visibility, preserved tenant disable intent,
+and smoke on every applicable declared executor pool. It exposes no bare
+activation or arbitrary rollback selector. Host platform inventory and exact
+checkpoint reads are not observed runtime evidence. Private registry
+credential-broker composition and mounted platform-specific OCI/PG/rollout
+proof remain pending.
 Every required artifact must match the policy's installation/graph/capability
 facts and active observed assignment on the same node and reconciliation
 revision. The owner checks the observed-head revision before and after the

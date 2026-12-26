@@ -5,7 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, utoipa::ToSchema)]
 pub enum ModuleTransitionStateView {
     #[serde(rename = "PREFLIGHTING")]
     Preflighting,
@@ -27,7 +27,7 @@ pub enum ModuleTransitionStateView {
     InterventionRequired,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, utoipa::ToSchema)]
 pub struct ModuleTransitionCheckpointView {
     #[serde(rename = "operationId")]
     pub operation_id: String,
@@ -67,7 +67,7 @@ pub struct ModuleRetentionHoldView {
 }
 
 /// Browser-safe direct predecessor rollback receipt projection.
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, utoipa::ToSchema)]
 pub struct ArtifactRollbackView {
     #[serde(rename = "operationId")]
     pub operation_id: String,
@@ -79,6 +79,36 @@ pub struct ArtifactRollbackView {
     pub source_revision: i64,
     #[serde(rename = "targetRevision")]
     pub target_revision: i64,
+}
+
+/// Host-machine receipt for a governed selection. Decimal revisions
+/// are lossless when consumed by JavaScript or an operator script.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct GovernedArtifactTransitionView {
+    #[schema(value_type = String, format = "uuid")]
+    pub installation_id: uuid::Uuid,
+    #[schema(value_type = String, format = "uuid")]
+    pub operation_id: uuid::Uuid,
+    pub checkpoint_revision: String,
+    pub installation_revision: String,
+    #[schema(value_type = Option<String>, format = "uuid")]
+    pub predecessor_installation_id: Option<uuid::Uuid>,
+    pub predecessor_revision: Option<String>,
+    #[schema(value_type = Vec<String>)]
+    pub readiness_receipt_ids: Vec<uuid::Uuid>,
+    pub resumed: bool,
+}
+
+/// Receipt for withdrawal or inactive selection removal, not data purge.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ArtifactLifecycleMutationView {
+    #[schema(value_type = String, format = "uuid")]
+    pub installation_id: uuid::Uuid,
+    #[schema(value_type = String, format = "uuid")]
+    pub operation_id: uuid::Uuid,
+    pub revision: String,
 }
 
 #[cfg(test)]
