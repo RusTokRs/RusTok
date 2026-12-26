@@ -230,6 +230,11 @@ jobs:
           RUSTOK_RENDERED_COMPONENT_CI: "1"
         run: |
           set -euo pipefail
+          for test_name in wasm_tools_receives_exact_component_bytes_over_stdin \
+              failed_wasm_tools_exit_is_not_a_proven_wit_mismatch; do
+            cargo test --locked -p rustok-module-build-worker --lib "artifact::tests::$test_name" -- --exact | tee "$RUNNER_TEMP/$test_name.log"
+            grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/$test_name.log"
+          done
           cargo test --locked -p rustok-module-build-worker --lib artifact::tests::rendered_component_reports_extracted_wit_contract_decision -- --ignored --exact --nocapture | tee "$RUNNER_TEMP/rendered-component-wit.log"
           grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/rendered-component-wit.log"
           python3 - <<'PYTHON'

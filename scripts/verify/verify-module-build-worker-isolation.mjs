@@ -427,7 +427,8 @@ try {
     !jobLauncher.includes('.is_none_or(OciScopedDependencyMaterializer::is_ready)') ||
     !jobLauncher.includes('OutputDirectory::open(&output_dir)') ||
     !jobLauncher.includes('.ensure_current_path(&output_dir)') ||
-    !artifact.includes('.args(["component", "wit", "-"])') ||
+    !artifact.includes('.args(["component", "wit"])') ||
+    artifact.includes('.args(["component", "wit", "-"])') ||
     !artifact.includes('run_process(&mut command, Some(component), deadline, output_limit)') ||
     !artifact.includes('Sha256::digest(&bytes)')
   ) {

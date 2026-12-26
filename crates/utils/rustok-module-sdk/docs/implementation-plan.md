@@ -105,9 +105,14 @@ Twelve exact build-script denials and the complete cache-stage refusal
 are recorded in the [worker evidence](../../../workers/rustok-module-build-worker/docs/README.md#verified-cold-cargo-cache-current-worker-contract).
 The checkout SDK is not a published registry archive, and no policy
 exception is introduced. A separate diagnostic uses the real pinned
-`wasm-tools component wit -` on the exact compiled guest, records the
-decoded root identity and the unchanged worker WIT comparator outcome;
-its CI result is pending.
+`wasm-tools component wit` on the exact compiled guest, records the
+decoded root identity and the unchanged worker WIT comparator outcome.
+[Run 51903936673](https://github.com/RusTokRs/RusTok/actions/runs/51903936673)
+on `8dbb62c` showed that the previous explicit-dash invocation exited
+unsuccessfully on both real components. The checksum-verified release's
+input decoder treats the dash as a filename despite its CLI help; the
+worker now omits the positional input, still sending digest-verified bytes
+over stdin, without changing WIT admission policy. Repeat CI is pending.
 
 The SDK and template package manifests declare their own unchanged
 `0.1.0` release identities in accordance with the

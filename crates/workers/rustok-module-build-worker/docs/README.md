@@ -320,9 +320,21 @@ executable SHA-256 are independently pinned, and the exact binary is
 passed through the same `PinnedTool`, bounded subprocess and unchanged
 WIT comparator. It records the decoded package/world, root names, source,
 extracted WIT and component digests, and the explicit comparator decision.
-The diagnostic itself is not an admission success; CI evidence is pending.
+The diagnostic itself is not an admission success.
+[Run 51903936673](https://github.com/RusTokRs/RusTok/actions/runs/51903936673)
+on `8dbb62c` passed component root validation and verified the pinned
+executable but both helper invocations returned
+`Internal("wasm-tools WIT inspection exited unsuccessfully")`.
+Inspection of the checksum-verified upstream `wasm-tools 1.263.0`
+crate (SHA-256
+`14b8ed798ec13f0e0939dcc403836ba5fd7fb29ff9772e6438a9bcc227bfdc96`)
+showed that `WitOpts::decode_input` reads every present positional path
+using `std::fs::read`, including an explicit dash; it reads stdin only
+when the argument is absent. The worker now omits that argument entirely,
+with an exact two-argument/stdin regression and unchanged failure
+classification. Actual extraction CI evidence is pending.
 
-The pinned `wasm-tools component wit -` executable receives the exact
+The pinned `wasm-tools component wit` executable receives the exact
 digest-verified bytes via stdin, not a mutable payload path. The worker parses the extracted WIT and requires the request's
 package, world, version, and complete import/export surface to match exactly.
 This rejects undeclared capability imports; the runner cannot supply WIT text

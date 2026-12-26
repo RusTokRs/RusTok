@@ -376,8 +376,11 @@ on `58608be` passed both diagnostics: 38 checksummed archives,
 12 independent build-script refusals and full cache-stage refusal in each
 fixture. The WIT extraction diagnostic now runs independently pinned
 actual `wasm-tools 1.263.0` on the same verified component, parses the
-decoded root and records the unchanged comparator decision; results are
-pending. Neither an expected dependency refusal nor a diagnostic WIT
+decoded root and records the unchanged comparator decision.
+[Run 51903936673](https://github.com/RusTokRs/RusTok/actions/runs/51903936673)
+failed both actual extractor calls. The released input decoder treats an
+explicit dash as a filename; the worker now omits the positional input,
+retaining exact stdin and nonzero-exit refusal. Repeat CI is pending. Neither an expected dependency refusal nor a diagnostic WIT
 result is production build admission or deployment.
 
 Dependency-specific checks on manifest/lockfile changes, release workflows,

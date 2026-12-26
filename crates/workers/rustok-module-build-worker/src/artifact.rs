@@ -517,7 +517,10 @@ async fn run_wasm_tools_wit(
 ) -> Result<String, WitContractError> {
     wasm_tools.check().map_err(WitContractError::Internal)?;
     let mut command = Command::new(wasm_tools.path());
-    command.env_clear().args(["component", "wit", "-"]);
+    // The released wasm-tools 1.263.0 WIT decoder reads stdin only when the
+    // positional input is omitted; an explicit dash is treated as a file.
+    // Omit the input path entirely and keep the verified bytes on stdin.
+    command.env_clear().args(["component", "wit"]);
     let output = run_process(&mut command, Some(component), deadline, output_limit)
         .await
         .map_err(|error| match error {
@@ -1266,7 +1269,7 @@ mod tests {
         let root = TestDirectory::create();
         let executable = root.0.join("wasm-tools");
         let script = br#"#!/bin/sh
-[ "$1" = component ] && [ "$2" = wit ] && [ "$3" = - ] || exit 7
+[ "$#" = 2 ] && [ "$1" = component ] && [ "$2" = wit ] || exit 7
 /bin/cat
 "#;
         fs::write(&executable, script).unwrap();
