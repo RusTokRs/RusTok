@@ -7,6 +7,26 @@ connects to PostgreSQL or Storage, changes a manifest, or admits traffic.
 cargo run -p rustok-backup-archive -- verify platform-backup.tar
 ```
 
+## Verification boundary
+
+The focused [Platform Backup Roundtrip workflow](../../../.github/workflows/platform-backup-roundtrip.yml)
+runs the real binary against two independently provisioned, disposable
+PostgreSQL 16 clusters and a private Local Storage staging/restore tree.
+It captures a quiesced synthetic source, verifies the actual archive,
+restores only into new databases and a new Local Storage root, and checks
+database object references against the restored byte counts and SHA-256.
+A payload over 8 MiB exercises multipart import and an empty object exercises
+the create-only path. It verifies an existing archive is not overwritten,
+a corrupted archive and missing operator acknowledgement cannot create a
+database, a non-authorized role cannot connect to the restored database,
+foreign key and RLS policy metadata survive, and repeat restore builds a
+distinct target. Post-capture source changes remain on the source, not in
+the restored snapshot. It measures fixture capture/restore duration and
+retains redacted evidence only, never the dump. This is the first physical
+archive primitive verification, not an installed module profile, coordinated
+writer fence, full security/grant restore, PITR, or production disaster
+recovery. CI runtime evidence is pending.
+
 ## Pack an already captured recovery point
 
 Prepare a **private and immutable** staging directory. The operator or capture

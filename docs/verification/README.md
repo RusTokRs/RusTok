@@ -21,6 +21,20 @@ This section collects verification plans for the main platform circuits and capt
 
 Execution plans and remediation backlogs should not live in this section as an endless task list. Only verification rules, target commands, and links to profile plans remain here.
 
+## Platform backup and restore verification
+
+The [Platform Backup Roundtrip workflow](../../.github/workflows/platform-backup-roundtrip.yml)
+runs four exact archive/refusal controls and the real isolated PostgreSQL +
+Local Storage roundtrip (two disposable PostgreSQL 16 clusters, synthetic
+data and actual file bytes). It requires verified referenced objects,
+non-overwriting capture and restore, corrupted archive refusal, preserved
+post-capture source state, restored foreign key/RLS policy metadata,
+restricted database connection and measured capture/restore duration. It
+retains redacted JSON evidence only. See the
+[archive owner contract](../../crates/utils/rustok-backup-archive/README.md#verification-boundary).
+This is a primitive smoke, not a coordinated backup of a running
+installation or proof of full platform disaster recovery; CI is pending.
+
 ## Main Documents
 
 - [Summary Verification Plan](./PLATFORM_VERIFICATION_PLAN.md)

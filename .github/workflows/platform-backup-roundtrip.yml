@@ -1,0 +1,129 @@
+name: Platform Backup Roundtrip
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/platform-backup-roundtrip.yml'
+      - 'crates/utils/rustok-backup-archive/**'
+      - 'crates/utils/rustok-storage/src/runtime.rs'
+      - 'crates/utils/rustok-storage/src/key.rs'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  RUSTOK_BACKUP_ROUNDTRIP_CI: "1"
+
+jobs:
+  isolated-postgres-local-storage:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    services:
+      backup-source:
+        image: postgres:16-bookworm@sha256:05bb94c3949035f4da16815d91b389443f3dbc5db95d65e2cb9b1abbf8565974
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: backup-fixture-only
+          POSTGRES_DB: postgres
+          POSTGRES_INITDB_ARGS: --locale=C.UTF-8 --encoding=UTF8
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+      backup-target:
+        image: postgres:16-bookworm@sha256:05bb94c3949035f4da16815d91b389443f3dbc5db95d65e2cb9b1abbf8565974
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: backup-fixture-only
+          POSTGRES_DB: postgres
+          POSTGRES_INITDB_ARGS: --locale=C.UTF-8 --encoding=UTF8
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: "1.100.1"
+          components: rustfmt
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          key: platform-backup-roundtrip
+      - name: Use PostgreSQL 16 client utilities
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ ! -x /usr/lib/postgresql/16/bin/pg_dump ]]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends postgresql-client-16
+          fi
+          echo /usr/lib/postgresql/16/bin >> "$GITHUB_PATH"
+          /usr/lib/postgresql/16/bin/pg_dump --version
+          /usr/lib/postgresql/16/bin/pg_restore --version
+      - name: Check targeted backup format and refusal controls
+        shell: bash
+        run: |
+          set -euo pipefail
+          for case in tests::rejects_corruption_duplicate_keys_and_bad_terminators \
+            pack::tests::packs_and_verifies_without_overwriting_an_archive \
+            restore_db::tests::rejects_connection_strings_and_sql_in_database_names \
+            restore_storage::tests::preserves_keys_but_rejects_local_collisions_and_versioned_objects; do
+            cargo test --locked -p rustok-backup-archive --lib "$case" -- --exact | tee "$RUNNER_TEMP/backup-unit.log"
+            grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/backup-unit.log"
+          done
+      - name: Real PostgreSQL and Local Storage backup restore
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked -p rustok-backup-archive --test isolated_roundtrip \
+            isolated_postgres_and_local_storage_roundtrip -- --ignored --exact --nocapture \
+            | tee "$RUNNER_TEMP/backup-roundtrip.log"
+          grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/backup-roundtrip.log"
+          python3 - <<'PYTHON'
+          import json, os
+          from pathlib import Path
+          temp = Path(os.environ["RUNNER_TEMP"])
+          rows = [line.removeprefix("backup-roundtrip: ") for line in
+                  (temp / "backup-roundtrip.log").read_text().splitlines()
+                  if line.startswith("backup-roundtrip: ")]
+          assert len(rows) == 1
+          result = json.loads(rows[0])
+          assert result["scope"] == "disposable-two-cluster-postgres-local-storage-primitive"
+          assert result["postgres_major"] == 16
+          assert result["objects"] == 3 and result["object_bytes"] > 8 * 1024 * 1024
+          assert result["post_capture_source_rows_preserved"] == 1
+          assert result["post_capture_rows_in_restored_copy"] == 0
+          assert result["restored_databases"] == 2
+          for key in ("distinct_database_clusters", "corrupt_archive_refused_before_db_creation",
+                      "arbitrary_existing_target_unused", "existing_archive_not_overwritten", "public_connect_refused",
+                      "foreign_key_and_rls_policy_preserved", "database_storage_reference_hashes_match"):
+              assert result[key] is True
+          for key in ("database_payload_bytes", "archive_bytes", "capture_ms", "isolated_restore_ms"):
+              assert type(result[key]) is int and result[key] > 0
+          result["revision"] = os.environ["GITHUB_SHA"]
+          (temp / "backup-roundtrip-evidence.json").write_text(json.dumps(result, indent=2) + "\n")
+          PYTHON
+      - name: Check affected package formatting
+        if: always()
+        run: cargo fmt -p rustok-backup-archive -- --check
+      - name: Retain redacted fixture evidence only
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: platform-backup-roundtrip-${{ github.run_id }}
+          path: ${{ runner.temp }}/backup-roundtrip-evidence.json
+          if-no-files-found: error
+          retention-days: 7

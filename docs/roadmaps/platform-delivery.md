@@ -89,6 +89,13 @@ retry with the original identities. Confirm [diagnostics](#diagnostics)
 match observed behavior. Recover from an interrupted update and backup
 before the [paid-order rehearsal](#functional-mvp).
 
+Prepare the [platform backup and disaster recovery](../verification/PLATFORM_HARDENING_IMPLEMENTATION_PLAN.md#phase-3--production-readiness-and-enterprise-operations)
+path independently while contracts converge. Begin with the existing
+[archive utility's physical PostgreSQL + Local Storage checks](../../crates/utils/rustok-backup-archive/README.md#verification-boundary),
+then verify the coordinated capture and isolated recovery on admitted Core,
+Content and Digital Case compositions, without waiting for broader
+e-commerce expansion or claiming update rollback as data restoration.
+
 The earlier [prepared CLI installs](../modules/module-presets-plan.md#first-end-to-end-scenario)
 and [API pilot](../modules/module-presets-plan.md#84-digital-keys-and-accounting-in-one-table)
 provide regression cases. Repeat them together on the resulting build.

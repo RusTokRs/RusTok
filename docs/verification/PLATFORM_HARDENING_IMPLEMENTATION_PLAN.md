@@ -477,6 +477,10 @@ structurally rather than through a broad text allowlist.
   from an operator-drained source alongside staged Storage. It can also stage
   verified payloads, import PostgreSQL into a new database on an isolated
   instance, and rebuild a new Local Storage root under the original keys.
+  The first scoped [physical archive roundtrip](../../crates/utils/rustok-backup-archive/README.md#verification-boundary)
+  exercises the existing tool with two disposable PostgreSQL clusters and
+  actual Local Storage readback; CI evidence is pending. This baseline does
+  not establish an installed platform recovery point.
   Remaining work, in order:
   1. Finish coordinated PostgreSQL + Local Storage capture: writer fencing and
      export of permanent local objects into the same archive.
