@@ -168,9 +168,15 @@ The separate `verify-standard-scope-completion` command verifies the
 historical signed request and exact live journal under the migration fence
 in a read-only repeatable-read transaction; it never applies migrations.
 Concurrent writer, foreign identity, internally rehashed forged timestamp
-and live journal drift refusals are covered in the targeted fixture;
-CI evidence is pending. Current policy, active schema, Storage and serving
-remain independent gates.
+and live journal drift refusals passed [Run 51993308434](https://github.com/RusTokRs/RusTok/actions/runs/51993308434)
+on `4a9b5b76`, with fifteen exact unit invocations, both physical fixtures,
+stock CLI checks and formatting. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51993308434/artifacts/17929738571).
+The separate `verify-local-storage` command checks the exact archive digest,
+private existing root, complete file/directory set and all object hashes
+without writes. The targeted isolated roundtrip covers same-size corruption,
+extra/missing entries, symlink/hardlink and missing-root refusal; CI evidence
+is pending. Current policy, active schema, database owner references,
+external effects and serving remain independent gates.
 
 ## Main Documents
 

@@ -1,4 +1,7 @@
-use crate::{StorageObject, object_entry_name, private_tempdir, stage_verified};
+use crate::{
+    StorageObject, object_entry_name, private_tempdir, reviewed_import::ArchiveDigestReader,
+    stage_verified, verify,
+};
 use anyhow::{Context, Result, bail, ensure};
 use futures_util::TryStreamExt;
 use rustok_storage::{
@@ -46,30 +49,220 @@ pub fn restore_local_storage(reader: impl Read, private_parent: &Path) -> Result
                 .await
                 .with_context(|| format!("write Storage object {index}"))?;
         }
-        for (index, (key, object)) in paths.iter().zip(&manifest.objects).enumerate() {
-            let mut stream = runtime
-                .objects
-                .get(key)
-                .await
-                .with_context(|| format!("read back Storage object {index}"))?
-                .into_stream();
-            let mut digest = Sha256::new();
-            let mut bytes = 0_u64;
-            while let Some(chunk) = stream.try_next().await? {
-                bytes = bytes
-                    .checked_add(chunk.len() as u64)
-                    .context("Storage object too large")?;
-                digest.update(&chunk);
-            }
-            ensure!(
-                bytes == object.payload.bytes
-                    && hex::encode(digest.finalize()) == object.payload.sha256,
-                "Storage object {index} differs after readback"
-            );
-        }
+        verify_objects(runtime.objects.as_ref(), &paths, &manifest.objects).await?;
         Ok::<(), anyhow::Error>(())
     })?;
     Ok(destination.keep())
+}
+
+/// A read-only diagnostic of an exact archived object set at one isolated
+/// private Local Storage root. It does not verify database owner references.
+#[derive(Debug, serde::Serialize)]
+pub struct LocalStorageVerification {
+    pub archive_sha256: String,
+    pub root_device: u64,
+    pub root_inode: u64,
+    pub object_count: usize,
+    pub object_bytes: u64,
+    pub archive_objects_match: bool,
+    pub owner_references_verified: bool,
+    pub serving_authorized: bool,
+}
+
+/// Verify the archive's exact digest before opening the existing root.
+/// The operator must keep all writers and mount changes fenced for the
+/// entire observation. This is not proof of quiescence or storage authority.
+pub fn verify_local_storage(
+    reader: impl Read,
+    root: &Path,
+    expected_archive_sha256: &str,
+) -> Result<LocalStorageVerification> {
+    let mut reader = ArchiveDigestReader::new(reader);
+    let manifest = verify(&mut reader)?;
+    let archive_sha256 = reader.finish();
+    ensure!(
+        archive_sha256 == expected_archive_sha256,
+        "archive differs from reviewed recovery point"
+    );
+    let paths = local_keys(&manifest.objects)?;
+    #[cfg(unix)]
+    {
+        use std::{
+            fs,
+            os::unix::fs::{MetadataExt, PermissionsExt},
+        };
+        let root = root.components().collect::<PathBuf>();
+        let meta = fs::symlink_metadata(&root)?;
+        ensure!(
+            meta.is_dir() && meta.permissions().mode() & 0o077 == 0,
+            "verification requires an existing private real Local Storage root"
+        );
+        let canonical = fs::canonicalize(&root)?;
+        ensure!(
+            canonical.parent().is_some(),
+            "filesystem root is not a restore target"
+        );
+        let identity = (meta.dev(), meta.ino());
+        inspect_tree(&canonical, identity, &paths)?;
+        // The native LocalFileSystem read adapter opens an existing prefix;
+        // unlike runtime initialization it does not provision a root.
+        let store = object_store::local::LocalFileSystem::new_with_prefix(&canonical)?;
+        let executor = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        let object_bytes = executor.block_on(verify_objects(&store, &paths, &manifest.objects))?;
+        inspect_tree(&canonical, identity, &paths)?;
+        let observed = fs::symlink_metadata(&root)?;
+        ensure!(
+            observed.is_dir() && (observed.dev(), observed.ino()) == identity,
+            "Local Storage root changed during observation"
+        );
+        Ok(LocalStorageVerification {
+            archive_sha256,
+            root_device: identity.0,
+            root_inode: identity.1,
+            object_count: paths.len(),
+            object_bytes,
+            archive_objects_match: true,
+            owner_references_verified: false,
+            serving_authorized: false,
+        })
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (root, paths);
+        bail!("exact Local Storage placement verification requires Unix")
+    }
+}
+
+// Walk only expected directories, including checking for otherwise hidden
+// files or directories that the object-store list API may omit. No symlink,
+// hardlink, special file, cross-device path or unrelated object is admitted.
+#[cfg(unix)]
+fn inspect_tree(root: &Path, identity: (u64, u64), paths: &[ObjectPath]) -> Result<()> {
+    use std::{
+        collections::BTreeMap,
+        fs,
+        os::unix::fs::{MetadataExt, PermissionsExt},
+    };
+    let root_meta = fs::symlink_metadata(root)?;
+    ensure!(
+        root_meta.is_dir()
+            && (root_meta.dev(), root_meta.ino()) == identity
+            && root_meta.permissions().mode() & 0o077 == 0,
+        "Local Storage root changed during observation"
+    );
+    let mut expected: BTreeMap<PathBuf, BTreeSet<PathBuf>> = BTreeMap::new();
+    let mut files: BTreeSet<PathBuf> = BTreeSet::new();
+    expected.entry(PathBuf::new()).or_default();
+    // The archive manifest itself is bounded, but materialized directory
+    // prefixes can otherwise multiply deeply nested key lengths.
+    let mut indexed_bytes = 0_usize;
+    let mut indexed_entries = 0_usize;
+    for object in paths {
+        let raw: &str = object.as_ref();
+        let key = PathBuf::from(raw);
+        files.insert(key.clone());
+        let mut child = key.as_path();
+        while let Some(parent) = child.parent() {
+            let name = child.file_name().context("invalid Local Storage path")?;
+            if !expected
+                .entry(parent.to_path_buf())
+                .or_default()
+                .insert(name.into())
+            {
+                break;
+            }
+            indexed_entries += 1;
+            indexed_bytes = indexed_bytes
+                .checked_add(child.as_os_str().len())
+                .context("Local Storage tree index too large")?;
+            ensure!(
+                indexed_entries <= 200_000 && indexed_bytes <= 64 * 1024 * 1024,
+                "Local Storage tree exceeds exact observation bounds"
+            );
+            child = parent;
+        }
+    }
+    for (dir, names) in expected {
+        let directory = root.join(&dir);
+        let meta = fs::symlink_metadata(&directory)?;
+        ensure!(
+            meta.is_dir() && meta.dev() == identity.0 && meta.permissions().mode() & 0o022 == 0,
+            "Local Storage directory is linked, writable by others, or on a different device"
+        );
+        let mut remaining = names;
+        for entry in fs::read_dir(&directory)? {
+            let entry = entry?;
+            let name = PathBuf::from(entry.file_name());
+            ensure!(
+                remaining.remove(&name),
+                "unexpected entry in isolated Local Storage root"
+            );
+            let relative = dir.join(name);
+            let meta = fs::symlink_metadata(entry.path())?;
+            ensure!(
+                meta.dev() == identity.0 && !meta.file_type().is_symlink(),
+                "Local Storage entry crosses a link or device"
+            );
+            if files.contains(&relative) {
+                ensure!(
+                    meta.is_file() && meta.nlink() == 1 && meta.permissions().mode() & 0o022 == 0,
+                    "Local Storage object is not a single-link regular file protected from other writers"
+                );
+            } else {
+                ensure!(
+                    meta.is_dir(),
+                    "Local Storage directory is not a real directory"
+                );
+            }
+        }
+        ensure!(
+            remaining.is_empty(),
+            "missing entry in isolated Local Storage root"
+        );
+    }
+    Ok(())
+}
+
+async fn verify_objects(
+    store: &dyn ObjectStore,
+    paths: &[ObjectPath],
+    objects: &[StorageObject],
+) -> Result<u64> {
+    ensure!(
+        paths.len() == objects.len(),
+        "Storage object inventory differs from resolved keys"
+    );
+    let mut total = 0_u64;
+    for (index, (key, object)) in paths.iter().zip(objects).enumerate() {
+        let mut stream = store
+            .get(key)
+            .await
+            .with_context(|| format!("read back Storage object {index}"))?
+            .into_stream();
+        let mut digest = Sha256::new();
+        let mut bytes = 0_u64;
+        while let Some(chunk) = stream.try_next().await? {
+            bytes = bytes
+                .checked_add(chunk.len() as u64)
+                .context("Storage object too large")?;
+            ensure!(
+                bytes <= object.payload.bytes,
+                "Storage object {index} exceeds archived length"
+            );
+            digest.update(&chunk);
+        }
+        ensure!(
+            bytes == object.payload.bytes
+                && hex::encode(digest.finalize()) == object.payload.sha256,
+            "Storage object {index} differs after readback"
+        );
+        total = total
+            .checked_add(bytes)
+            .context("Storage object total too large")?;
+    }
+    Ok(total)
 }
 
 fn local_keys(objects: &[StorageObject]) -> Result<Vec<ObjectPath>> {

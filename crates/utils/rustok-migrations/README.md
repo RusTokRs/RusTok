@@ -624,7 +624,12 @@ diagnostics only; it does not prove the time or authorization of execution,
 current operator policy, or release revocation. The digest-bound unsigned
 receipt is not an authenticated operation ledger. An exact live journal
 is not verification of active schema, Storage, external effects or serving.
-Targeted independent observation evidence is pending CI.
+[Run 51993308434](https://github.com/RusTokRs/RusTok/actions/runs/51993308434)
+on `4a9b5b76` passed fifteen exact unit invocations, both physical fixtures,
+stock CLI checks and formatting. The fixture verified the separate live
+journal check, writer conflict, foreign target, rehashed forged receipt and
+live row drift refusal without repair; expired historical signatures could
+be inspected but continued to block DDL. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51993308434/artifacts/17929738571).
 
 ### Verification evidence
 

@@ -644,9 +644,16 @@ structurally rather than through a broad text allowlist.
      A separate read-only terminal verifier reconstructs the reviewed receipt
      against the linked inventory and historical signature, then compares
      exact physical identity and journal under the migration writer fence
-     in a read-only transaction. Targeted evidence is pending; this is not
-     current policy, authenticated execution time, live schema or Storage
-     admission.
+     in a read-only transaction. [Run 51993308434](https://github.com/RusTokRs/RusTok/actions/runs/51993308434)
+     on `4a9b5b76` passed fifteen exact unit invocations, both physical
+     fixtures, stock CLI checks and formatting; live drift, forged receipt
+     and concurrent writer denied. This is not current policy, authenticated
+     execution time, live schema or Storage admission.
+     The separate exact Local Storage verifier checks the reviewed archive
+     digest, actual existing private physical root, complete file/directory
+     set and object hashes and lengths without repair or provisioning.
+     Targeted evidence is pending; owner references and live schema remain
+     separate.
      Verify empty
      and retained-data cases, preserve owner rows/objects/history and expose
      partial outcome; Core, active dependency, integrity and security failures

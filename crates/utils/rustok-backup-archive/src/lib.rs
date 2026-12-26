@@ -28,7 +28,7 @@ pub use restore_db::{
     DatabaseRestore, ReviewedDatabaseRestore, restore_database, restore_database_full,
     restore_database_partial,
 };
-pub use restore_storage::restore_local_storage;
+pub use restore_storage::{LocalStorageVerification, restore_local_storage, verify_local_storage};
 pub use restored_request::{
     prepare_full_migration_request, prepare_partial_migration_request,
     prepare_standard_scope_review,

@@ -662,7 +662,10 @@ now rechecks the signed reviewed request, actual linked inventory and full
 live journal under the canonical migration fence. It refuses wrong targets,
 concurrent migration writers and forged or drifted journal timestamps.
 It does not issue authority, repair journal rows, verify owner schema or
-authorize serving. Independent observation evidence is pending CI.
+authorize serving. [Run 51993308434](https://github.com/RusTokRs/RusTok/actions/runs/51993308434)
+on `4a9b5b76` verified independent journal observation and refusal of
+concurrent writer, tampered receipt, foreign target and live drift.
+[Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51993308434/artifacts/17929738571).
 
 ## Stage an archive for restore without touching the installation
 
@@ -733,6 +736,28 @@ S3-compatible and multi-root restore are not implemented by this command.
 
 Do not route traffic to this directory until the database, module
 compatibility and target deployment settings have been verified together.
+
+### Independently verify restored Local Storage
+
+```sh
+rustok-backup-archive verify-local-storage --writers-drained \
+  --archive-sha256 <reviewed-archive-sha256> ./platform-backup.tar ./existing-private-root
+```
+
+With writers and mount changes fenced by the operator, this Unix-only
+read-only path first verifies all archive bytes and compares the exact
+reviewed archive digest. It then examines the existing private real
+directory, exact expected file and directory set (including hidden
+or extra entries), and reads original object keys through the native
+Local Storage adapter. No extra/missing entry, different payload,
+symlink, hardlink, cross-device descendant, special file or root
+replacement is accepted. The tree index is bounded to 200,000 entries
+and 64 MiB of indexed paths. A missing root is never provisioned.
+The report identifies the archive and host-local root device/inode,
+object count and total bytes, not object keys or contents.
+This observation does not prove writer/mount fencing, source authenticity,
+database owner references, active schema or permission to serve traffic.
+Targeted independent Storage observation evidence is pending CI.
 
 ## Format 3
 

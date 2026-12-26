@@ -133,6 +133,7 @@ jobs:
           for key in ("distinct_database_clusters", "corrupt_archive_refused_before_db_creation",
                       "arbitrary_existing_target_unused", "existing_archive_not_overwritten", "public_connect_refused",
                       "foreign_key_and_rls_policy_preserved", "database_storage_reference_hashes_match",
+                      "independent_storage_exact_bytes_and_tree_verified", "independent_storage_drift_extra_missing_links_refused_without_repair",
                       "declared_module_inventory_verified", "missing_default_disabled_and_extra_module_diagnostics",
                       "composition_preview_authorized_no_restore", "source_build_label_optional",
                       "missing_source_journal_refused", "both_restored_journals_match_capture",
