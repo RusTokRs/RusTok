@@ -90,8 +90,23 @@ migration source evidence. The focused workflow checks complete registry
 pagination, report-to-inventory binding, local source metadata digests and
 the physical fixture's module-version, migration-contributor and local-source
 drift preview. The fixture uses producer-shaped synthetic reports, not
-authenticated runtime registry or executable provenance. Evidence is pending
-CI; a matching projection does not authorize restore.
+authenticated runtime registry or executable provenance.
+[Run 51963087598](https://github.com/RusTokRs/RusTok/actions/runs/51963087598)
+on `985df3a4d3975d8f7e3a6a209022b5c5d3ae812a` passed eleven exact
+unit invocations, the physical roundtrip and scoped formatting. The
+producer-shaped fixture projected three registry versions and two applied
+migration contributor/source records without archiving private source paths
+or registry descriptions. The read-only target preview reported a changed
+module version, changed migration contributor and changed local migration
+source digest despite unchanged migration names. It rejected inconsistent
+registry pages and mismatched inventory/source metadata. Missing evidence
+remained unknown. Both real isolated PostgreSQL restores retained the exact
+applied journal; the mismatched-journal import still failed, and all three
+Storage objects matched the database references. The disposable archive was
+8,403,456 bytes, capture took 91 ms and isolated restore 150 ms. These
+synthetic observations are not an authenticated production registry, a
+complete applied-code comparison or proof of installed compatibility.
+[Redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51963087598/artifacts/17917867928).
 
 ## Target recovery contract
 

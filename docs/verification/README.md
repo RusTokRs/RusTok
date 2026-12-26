@@ -64,8 +64,15 @@ after isolated import without a success receipt. The newer declared
 inventory preview authorized neither DDL nor restore. See the
 [redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51961617331/artifacts/17917029234).
 Optional source/target registry and bound migration source reports add
-read-only drift diagnostics and coverage of report binding; the targeted
-fixture is pending CI. Authenticated installed module/data-owner identity,
+read-only drift diagnostics and coverage of report binding.
+[Run 51963087598](https://github.com/RusTokRs/RusTok/actions/runs/51963087598)
+on `985df3a4` passed eleven exact unit invocations, physical roundtrip
+and scoped formatting. Synthetic registry/source reports projected three
+module versions and two applied migration identities without private
+fields, diagnosed changed version/contributor/local source and refused
+inconsistent report metadata. The real restored journals and object hashes
+still matched. See [redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51963087598/artifacts/17917867928).
+Authenticated installed module/data-owner identity,
 full applied-code identity and verified forward
 migration compatibility on independently admitted target compositions and
 effective tenant-state verification remain separate required gates. The

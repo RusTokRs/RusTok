@@ -514,8 +514,14 @@ structurally rather than through a broad text allowlist.
   Optional operator-staged static registry pages and the canonical
   bind-inventory report now project observed module versions and local
   migration source/contributor identity into the archive and diagnose drift
-  against a target report. Missing reports remain unknown; producer-shaped
-  fixture evidence is pending. Authenticated runtime capture, stable
+  against a target report. Missing reports remain unknown.
+  [Run 51963087598](https://github.com/RusTokRs/RusTok/actions/runs/51963087598)
+  on `985df3a4` passed eleven exact unit invocations, physical roundtrip
+  and scoped formatting. The synthetic producer-shaped fixture projected
+  three module versions and two applied migration contributor/source
+  records, diagnosed version/owner/local source changes without granting
+  restore authority, refused inconsistent evidence and preserved both
+  restored journals and Storage reference hashes. Authenticated runtime capture, stable
   data-owner attribution and complete executable/applied-code digests remain
   separate work; the comparison alone cannot admit migration or restore.
   Remaining work, in order:
