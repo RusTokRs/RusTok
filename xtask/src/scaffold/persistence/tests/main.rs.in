@@ -7,6 +7,7 @@ mod fixtures;
 // __GRAPHQL_TEST_MODULE__
 mod lifecycle;
 mod list;
+mod public_policy;
 mod rollback;
 mod search;
 mod settings;

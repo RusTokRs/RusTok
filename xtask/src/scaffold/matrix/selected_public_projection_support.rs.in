@@ -1,0 +1,145 @@
+// Disposable selected-distribution API harness. Production Index/Search and
+// Channel providers, real persisted owner facts, no default host or broker.
+use std::{
+    collections::{BTreeMap, HashSet},
+    sync::Arc,
+};
+
+use async_graphql::{
+    EmptyMutation, EmptySubscription, FieldError, Request as GraphqlRequest,
+    Response as GraphqlResponse, Schema, Variables,
+};
+use axum::{
+    body::Body,
+    http::{Request, StatusCode},
+    response::IntoResponse,
+};
+use leptos::prelude::provide_context;
+use rustok_api::{
+    ChannelContext, ChannelContextExtension, ChannelResolutionSource, HostRuntimeContext,
+    RequestContext, ResolvedRequestLocale, Resource, SharedStaticModuleSettingsReader,
+    TenantContext, TenantContextExtension,
+    graphql::{GraphqlRuntimeInputs, PublicSearchGuard},
+    module_policy::{
+        ModuleEffectivePolicyDecisionView, ModuleEffectivePolicyReader,
+        ModuleEffectivePolicyReaderError, ModuleEffectivePolicySelectionSource,
+        ModuleEffectivePolicyView, SharedModuleEffectivePolicyReader,
+    },
+};
+use rustok_core::{
+    MigrationSource, ModuleEventListenerContext, ModuleEventListenerRegistry, RusToKModule,
+    SecurityContext,
+    events::{EventHandler, TransactionalEventBus},
+};
+use rustok_events::{
+    ContractEventEnvelope, DomainEvent, EventEnvelope, LOCALIZED_INDEX_REFRESH_EVENT_TYPE,
+};
+use rustok_index::{
+    IndexModule, materialize_postgres_index_query_runtime, materialize_postgres_index_sources,
+    public_localized_browse::SharedPublicLocalizedBrowsePort,
+};
+use rustok_modules::{DatabaseStaticModuleSettingsReader, ModulesModule};
+use rustok_outbox_storage::{OutboxTransport, SysEvents, SysEventsMigration};
+use rustok_scaffold_matrix_projection_api::{
+    ProductService, SaveProductTitle, ScaffoldMatrixProjectionApiModule,
+    graphql::{ScaffoldMatrixProjectionApiQuery, attach_schema_data},
+};
+// The generated SSR crate contributes the registered server function.
+use rustok_scaffold_matrix_projection_api_storefront as _;
+use rustok_search::{
+    SearchAudienceClass, SearchAudienceRegistry, SearchModule,
+    public_ranked_search::in_process_public_ranked_search,
+};
+use rustok_test_utils::{
+    db::unique_postgres_database_name,
+    postgres_fixture::with_postgres_database,
+    response::{GraphqlCheck, axum::collect},
+};
+use sea_orm::{
+    ConnectionTrait, DatabaseConnection, EntityTrait, PaginatorTrait, Statement, TransactionTrait,
+};
+use sea_orm_migration::{MigrationTrait, SchemaManager};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+const MODULE: &str = "scaffold_matrix_projection_api";
+const ENDPOINT: &str = "/api/scaffold_matrix_projection_api/storefront-records";
+const RECORDS: &str = "/storefrontScaffoldMatrixProjectionApiRecords";
+const DETAIL: &str = "/storefrontScaffoldMatrixProjectionApiRecord";
+const LIST_DOCUMENT: &str = include_str!(
+    "../../../ws/crates/modules/rustok-scaffold-matrix-projection-api/contracts/graphql/storefront_records.graphql"
+);
+const DETAIL_DOCUMENT: &str = include_str!(
+    "../../../ws/crates/modules/rustok-scaffold-matrix-projection-api/contracts/graphql/storefront_record.graphql"
+);
+type PublicSchema = Schema<ScaffoldMatrixProjectionApiQuery, EmptyMutation, EmptySubscription>;
+use rustok_scaffold_matrix_projection_api::graphql::ScaffoldMatrixProjectionApiQuery as PublicQuery;
+
+include!("wire.rs");
+
+async fn migrate(db: &DatabaseConnection) {
+    let manager = SchemaManager::new(db);
+    SysEventsMigration.up(&manager).await.unwrap();
+    for migration in rustok_migrations::identity::migrations()
+        .into_iter()
+        .chain(ScaffoldMatrixProjectionApiModule.migrations())
+        .chain(IndexModule.migrations())
+        .chain(SearchModule.migrations())
+    {
+        migration
+            .up(&manager)
+            .await
+            .unwrap_or_else(|error| panic!("{}: {error}", migration.name()));
+    }
+    migrate_control(db).await;
+}
+
+include!("control.rs");
+
+// Deliver only the genuine persisted owner envelopes to the actual registered
+// Index and Search listeners. No mock projection or fabricated row; this is
+// direct replay, not a claim of broker/relay acknowledgement or retry behavior.
+async fn replay(
+    db: &DatabaseConnection,
+    handlers: &[Arc<dyn EventHandler>],
+    seen: &mut HashSet<Uuid>,
+) {
+    for row in SysEvents::find().all(db).await.unwrap() {
+        if !seen.insert(row.id) {
+            continue;
+        }
+        if row.event_type == LOCALIZED_INDEX_REFRESH_EVENT_TYPE {
+            let envelope: ContractEventEnvelope = serde_json::from_value(row.payload).unwrap();
+            let payload = envelope.payload().unwrap();
+            let matched = handlers
+                .iter()
+                .filter(|handler| handler.handles_contract(payload))
+                .collect::<Vec<_>>();
+            assert_eq!(
+                matched.len(),
+                1,
+                "exactly one registered Index owner listener"
+            );
+            matched[0].handle_contract(&envelope).await.unwrap();
+        } else if row.event_type == "index.reindex_requested" {
+            let envelope: EventEnvelope = serde_json::from_value(row.payload).unwrap();
+            assert!(matches!(
+                &envelope.event,
+                DomainEvent::ReindexRequested { .. }
+            ));
+            let matched = handlers
+                .iter()
+                .filter(|handler| handler.handles(&envelope.event))
+                .collect::<Vec<_>>();
+            assert_eq!(
+                matched.len(),
+                1,
+                "exactly one registered Search owner listener"
+            );
+            matched[0].handle(&envelope).await.unwrap();
+        } else {
+            panic!("unexpected owner projection fact kind");
+        }
+    }
+}

@@ -954,7 +954,7 @@ impl CommandProvider for InstallerCommandProvider {
             CommandDescriptor::new(
                 "install",
                 "status",
-                "Read the latest durable installer session",
+                "Read redacted installer session and receipt evidence by ID or latest",
             ),
         ]
     }
@@ -1070,7 +1070,7 @@ impl CommandProvider for InstallerCommandProvider {
             ("install", "update-activate") => {
                 return install_update_activation_command(&request.args, false).await;
             }
-            ("install", "status") => return self.install_status_command().await,
+            ("install", "status") => return self.install_status_command(&request.args).await,
             ("starter", "import") => {
                 return self
                     .starter_import_command(&request.args, request.dry_run)
@@ -1246,34 +1246,19 @@ impl InstallerCommandProvider {
                 "{DISTRIBUTION_DEPLOYMENT_UNAVAILABLE_CODE}: {DISTRIBUTION_DEPLOYMENT_UNAVAILABLE_MESSAGE}"
             )));
         }
-        let plan = parse_install_plan(args)?;
-        let registry = rustok_distribution::build_registry();
-        plan.modules
-            .validate_admitted(
-                |slug| registry.contains(slug),
-                |slug| registry.is_core(slug),
-            )
-            .map_err(input)?;
+        let plan = parse_install_plan(args, Some(dry_run))?;
+        let requested_session_id = Uuid::new_v4();
+        let apply_options = parse_apply_options(args, requested_session_id)?;
         let report = rustok_installer::evaluate_preflight_with_host_capabilities(
             &plan,
             deployment_available,
             SeaOrmInstallerPorts::event_delivery_available(plan.topology.event_delivery),
         );
-        if dry_run {
-            return Ok(
-                CommandOutcome::success("Installer apply dry run completed").with_data(
-                    serde_json::json!({
-                        "passed": report.passed(),
-                        "report": report,
-                        "redacted_plan": redact_install_plan(&plan),
-                    }),
-                ),
-            );
-        }
-        if !report.passed() {
-            return Err(failed("installer preflight failed"));
+        if dry_run || !report.passed() {
+            return Ok(render_install_preflight(&plan, report, dry_run));
         }
 
+        let registry = rustok_distribution::build_registry();
         let importer = CliStarterDemoImporter;
         let composition = rustok_distribution::composition_identity();
         let static_settings = InstallerStaticModuleSettings::new(
@@ -1287,39 +1272,69 @@ impl InstallerCommandProvider {
             .with_deployment(deployment)
             .with_static_settings(&static_settings)
             .with_demo_importer(&importer);
-        let output = execute_install_apply(&ports, plan, parse_apply_options(args)?)
-            .await
-            .map_err(failed)?;
-        Ok(CommandOutcome::success("Installer apply completed")
-            .with_data(serde_json::to_value(output).map_err(failed)?))
+        match execute_install_apply(&ports, plan, apply_options).await {
+            Ok(output) => Ok(CommandOutcome::success("Installer apply completed")
+                .with_data(serde_json::to_value(output).map_err(failed)?)),
+            Err(error) => Ok(render_install_execution_failure(
+                &error,
+                requested_session_id,
+            )),
+        }
     }
 
-    async fn install_status_command(&self) -> CliCoreResult<CommandOutcome> {
-        let db = db_clone(
-            self.runtime
-                .require_host()
-                .map_err(|error| failed(error.to_string()))?,
-        );
-        let session = InstallerPersistenceService::new(db)
-            .latest_session()
-            .await
-            .map_err(failed)?;
-        match session {
-            Some(session) => Ok(
-                CommandOutcome::success("Installer status collected").with_data(
-                    serde_json::json!({
-                        "initialized": true,
-                        "session": session,
-                    }),
-                ),
-            ),
-            None => Ok(
-                CommandOutcome::success("Installer has not started").with_data(serde_json::json!({
-                    "initialized": false,
-                    "session": null,
-                })),
-            ),
+    async fn install_status_command(
+        &self,
+        args: &serde_json::Value,
+    ) -> CliCoreResult<CommandOutcome> {
+        let requested = parse_install_status_session_id(args)?;
+        let Ok(host) = self.runtime.require_host() else {
+            return Ok(install_status_unavailable(requested));
+        };
+        let persistence = InstallerPersistenceService::new(db_clone(host));
+        let session = match requested {
+            Some(id) => persistence.get_session(id).await,
+            None => persistence.latest_session().await,
+        };
+        let session = match session {
+            Ok(Some(session)) => session,
+            Ok(None) => return Ok(install_status_not_found(requested)),
+            Err(_) => return Ok(install_status_unavailable(requested)),
+        };
+        if requested.is_some_and(|id| session.id != id) {
+            return Ok(install_status_invalid_evidence(requested));
         }
+        let receipts = match persistence.list_receipts(session.id).await {
+            Ok(receipts) => receipts,
+            Err(_) => return Ok(install_status_unavailable(requested)),
+        };
+        match persistence.get_session(session.id).await {
+            Ok(Some(observed)) if observed == session => {}
+            Ok(_) => {
+                return Ok(install_status_failure(
+                    requested,
+                    "installer_status_changed",
+                    "Installer session changed while reading evidence. Inspect it again before acting.",
+                ));
+            }
+            Err(_) => return Ok(install_status_unavailable(requested)),
+        }
+        let Some(receipts) =
+            project_install_status_receipts(session.id, session.attempt_generation, receipts)
+        else {
+            return Ok(install_status_invalid_evidence(requested));
+        };
+        let Some(session) = project_install_status_session(&session) else {
+            return Ok(install_status_invalid_evidence(requested));
+        };
+        Ok(
+            CommandOutcome::success("Installer status collected").with_data(serde_json::json!({
+                "initialized": true,
+                "requested_session_id": requested,
+                "session_found": true,
+                "session": session,
+                "receipts": receipts,
+            })),
+        )
     }
 
     async fn starter_import_command(
@@ -1495,7 +1510,8 @@ fn option(options: &serde_json::Value, name: &str) -> Option<String> {
 }
 
 fn install_plan_command(args: &serde_json::Value) -> CliCoreResult<CommandOutcome> {
-    let plan = parse_install_plan(args)?;
+    let plan = parse_install_plan(args, None)?;
+    plan.topology.validate().map_err(input)?;
     Ok(CommandOutcome::success("Installer plan validated")
         .with_data(serde_json::json!({ "redacted_plan": redact_install_plan(&plan) })))
 }
@@ -1504,33 +1520,209 @@ fn install_preflight_command(
     args: &serde_json::Value,
     deployment: &InstallerDeployment,
 ) -> CliCoreResult<CommandOutcome> {
-    let plan = parse_install_plan(args)?;
-    let registry = rustok_distribution::build_registry();
-    plan.modules
-        .validate_admitted(
-            |slug| registry.contains(slug),
-            |slug| registry.is_core(slug),
-        )
-        .map_err(input)?;
+    let plan = parse_install_plan(args, None)?;
     let report = rustok_installer::evaluate_preflight_with_host_capabilities(
         &plan,
         deployment.supports_distribution_deployment(),
         SeaOrmInstallerPorts::event_delivery_available(plan.topology.event_delivery),
     );
+    Ok(render_install_preflight(&plan, report, false))
+}
+
+fn parse_install_status_session_id(args: &serde_json::Value) -> CliCoreResult<Option<Uuid>> {
+    let options = args["options"]
+        .as_object()
+        .ok_or_else(|| input("installer status requires a normalized options object"))?;
+    if args
+        .get("positionals")
+        .is_some_and(|values| !values.as_array().is_some_and(Vec::is_empty))
+        || options.keys().any(|name| name != "session_id")
+    {
+        return Err(input("installer status accepts only --session-id"));
+    }
+    options
+        .get("session_id")
+        .map(|value| {
+            value
+                .as_str()
+                .and_then(|value| Uuid::parse_str(value).ok())
+                .filter(|id| !id.is_nil())
+                .ok_or_else(|| input("--session-id must be a non-nil UUID"))
+        })
+        .transpose()
+}
+
+fn install_status_failure(
+    requested: Option<Uuid>,
+    code: &'static str,
+    message: &'static str,
+) -> CommandOutcome {
+    CommandOutcome::failure(1, message).with_data(serde_json::json!({
+        "code": code,
+        "requested_session_id": requested,
+        "session_found": null,
+        "session": null,
+        "receipts": null,
+    }))
+}
+
+fn install_status_unavailable(requested: Option<Uuid>) -> CommandOutcome {
+    install_status_failure(
+        requested,
+        "installer_status_unavailable",
+        "Installer status unavailable. Verify the configured target database and installer schema; session absence is not established.",
+    )
+}
+
+fn install_status_invalid_evidence(requested: Option<Uuid>) -> CommandOutcome {
+    install_status_failure(
+        requested,
+        "installer_status_invalid_evidence",
+        "Installer evidence is invalid. Reconcile the configured target before acting.",
+    )
+}
+
+fn install_status_not_found(requested: Option<Uuid>) -> CommandOutcome {
+    match requested {
+        Some(id) => CommandOutcome::failure(
+            1,
+            "Requested installer session was not found on the configured database. This does not prove absence of target effects.",
+        )
+        .with_data(serde_json::json!({
+            "code": "installer_session_not_found",
+            "requested_session_id": id,
+            "session_found": false,
+            "session": null,
+            "receipts": [],
+        })),
+        None => CommandOutcome::success("Installer has not started").with_data(
+            serde_json::json!({
+                "initialized": false,
+                "requested_session_id": null,
+                "session_found": false,
+                "session": null,
+                "receipts": [],
+            }),
+        ),
+    }
+}
+
+// Only typed, bounded facts cross the terminal boundary. The persistence model
+// also carries private plan/diagnostic values that must never be printed.
+fn project_install_status_session(
+    session: &rustok_installer_persistence::entities::install_session::Model,
+) -> Option<serde_json::Value> {
+    if session.id.is_nil() || session.attempt_generation < 0 {
+        return None;
+    }
+    let status = session
+        .status
+        .parse::<rustok_installer::InstallState>()
+        .ok()?;
+    Some(serde_json::json!({
+        "id": session.id,
+        "tenant_id": session.tenant_id,
+        "status": status,
+        "attempt_generation": session.attempt_generation,
+        "lock_owner_present": session.lock_owner.is_some(),
+        "lock_expires_at": session.lock_expires_at,
+        "error_recorded": session.error_message.is_some(),
+        "created_at": session.created_at,
+        "updated_at": session.updated_at,
+        "completed_at": session.completed_at,
+    }))
+}
+
+fn project_install_status_receipts(
+    session_id: Uuid,
+    attempt_generation: i64,
+    receipts: Vec<rustok_installer_persistence::InstallStepReceiptItem>,
+) -> Option<Vec<serde_json::Value>> {
+    receipts
+        .into_iter()
+        .map(|receipt| {
+            let step: rustok_installer::InstallStep =
+                serde_json::from_value(serde_json::Value::String(receipt.step)).ok()?;
+            let outcome: rustok_installer::ReceiptOutcome =
+                serde_json::from_value(serde_json::Value::String(receipt.outcome)).ok()?;
+            if receipt.session_id != session_id
+                || receipt.id.is_nil()
+                || receipt.attempt_generation < 0
+                || receipt.attempt_generation > attempt_generation
+                || receipt.input_checksum.len() != 64
+                || !receipt
+                    .input_checksum
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            {
+                return None;
+            }
+            Some(serde_json::json!({
+                "id": receipt.id,
+                "session_id": receipt.session_id,
+                "attempt_generation": receipt.attempt_generation,
+                "step": step,
+                "outcome": outcome,
+                "input_checksum": receipt.input_checksum,
+                "created_at": receipt.created_at,
+            }))
+        })
+        .collect()
+}
+
+fn render_install_preflight(
+    plan: &InstallPlan,
+    report: rustok_installer::PreflightReport,
+    dry_run: bool,
+) -> CommandOutcome {
     let passed = report.passed();
-    let outcome = if passed {
+    let outcome = if dry_run {
+        CommandOutcome::success("Installer apply dry run completed")
+    } else if passed {
         CommandOutcome::success("Installer preflight passed")
     } else {
         CommandOutcome::failure(1, "Installer preflight failed")
     };
-    Ok(outcome.with_data(serde_json::json!({
+    outcome.with_data(serde_json::json!({
         "passed": passed,
         "report": report,
-        "redacted_plan": redact_install_plan(&plan),
-    })))
+        "redacted_plan": redact_install_plan(plan),
+    }))
 }
 
-fn parse_apply_options(args: &serde_json::Value) -> Result<InstallApplyOptions, CliCoreError> {
+// Preserve the executor owner's recovery classification without exposing
+// arbitrary adapter errors, which may contain credentials or database details.
+// The requested ID correlates the attempt; it is not proof a session exists.
+fn render_install_execution_failure(
+    error: &InstallExecutionError,
+    requested_session_id: Uuid,
+) -> CommandOutcome {
+    let requires_recovery = error.requires_recovery();
+    let (code, next_action, message) = if requires_recovery {
+        (
+            "installer_recovery_required",
+            "reconcile_target_before_retry",
+            "Installer apply requires recovery. Reconcile the exact target, instance marker, session receipts and approved recovery evidence before retrying. Do not assume rollback.",
+        )
+    } else {
+        (
+            "installer_execution_refused",
+            "review_preflight_and_host_preparation",
+            "Installer apply was refused before the recovery-required boundary. Review preflight, local secret availability and trusted host preparation before retrying.",
+        )
+    };
+    CommandOutcome::failure(1, message).with_data(serde_json::json!({
+        "code": code,
+        "requires_recovery": requires_recovery,
+        "requested_session_id": requested_session_id,
+        "next_action": next_action,
+    }))
+}
+
+fn parse_apply_options(
+    args: &serde_json::Value,
+    requested_session_id: Uuid,
+) -> Result<InstallApplyOptions, CliCoreError> {
     let options = &args["options"];
     let lock_ttl_secs = option(options, "lock_ttl_secs")
         .map(|value| {
@@ -1546,13 +1738,13 @@ fn parse_apply_options(args: &serde_json::Value) -> Result<InstallApplyOptions, 
         )));
     }
     Ok(InstallApplyOptions {
-        session_id: None,
+        session_id: Some(requested_session_id),
         lock_owner: build_install_lock_owner(
             option(options, "lock_owner")
                 .filter(|label| !label.trim().is_empty())
                 .as_deref()
                 .or(Some("rustok-cli install apply")),
-            None,
+            Some(requested_session_id),
             Uuid::new_v4(),
         ),
         lock_ttl_secs,
@@ -1562,8 +1754,133 @@ fn parse_apply_options(args: &serde_json::Value) -> Result<InstallApplyOptions, 
     })
 }
 
-fn parse_install_plan(args: &serde_json::Value) -> Result<InstallPlan, CliCoreError> {
+/// Validate normalized CLI inputs before resolving a receipt or target. An
+/// explicitly supplied option is never treated as absent just because its
+/// value has the wrong type. Secrets are never included in error messages.
+fn validate_install_options(
+    args: &serde_json::Value,
+    apply_dry_run: Option<bool>,
+) -> Result<(), CliCoreError> {
+    const TEXT_OPTIONS: &[&str] = &[
+        "root",
+        "database_url",
+        "database_secret_ref",
+        "admin_password",
+        "admin_password_ref",
+        "topology",
+        "event_delivery",
+        "base_distribution_receipt",
+        "base_distribution_public_key",
+        "environment",
+        "profile",
+        "database_engine",
+        "tenant_slug",
+        "tenant_name",
+        "admin_email",
+        "enable_modules",
+        "disable_modules",
+        "seed_profile",
+        "secrets_mode",
+    ];
+    const APPLY_TEXT_OPTIONS: &[&str] = &["lock_owner", "lock_ttl_secs", "pg_admin_url"];
+    let options = args["options"]
+        .as_object()
+        .ok_or_else(|| input("installer requires a normalized options object"))?;
+    if args
+        .get("positionals")
+        .is_some_and(|values| !values.as_array().is_some_and(Vec::is_empty))
+    {
+        return Err(input("installer plan does not accept positional arguments"));
+    }
+
+    for (name, value) in options {
+        if TEXT_OPTIONS.contains(&name.as_str())
+            || (apply_dry_run.is_some() && APPLY_TEXT_OPTIONS.contains(&name.as_str()))
+        {
+            if !value.as_str().is_some_and(|text| !text.trim().is_empty()) {
+                return Err(input(format!(
+                    "installer option --{} requires a nonempty value",
+                    name.replace('_', "-")
+                )));
+            }
+        } else if matches!(name.as_str(), "create_database" | "import_demo_data") {
+            parse_install_bool(&args["options"], name).map(|_| ())?;
+        } else if name == "dry_run" && apply_dry_run == Some(true) && value.as_bool() == Some(true)
+        {
+            // The normalized runner request is the execution authority.
+        } else {
+            return Err(input("unsupported or inconsistent installer plan option"));
+        }
+    }
+    Ok(())
+}
+
+fn parse_install_bool(
+    options: &serde_json::Value,
+    name: &str,
+) -> Result<Option<bool>, CliCoreError> {
+    let Some(value) = options.get(name) else {
+        return Ok(None);
+    };
+    value
+        .as_bool()
+        .or_else(|| match value.as_str() {
+            Some("true") => Some(true),
+            Some("false") => Some(false),
+            _ => None,
+        })
+        .map(Some)
+        .ok_or_else(|| {
+            input(format!(
+                "installer option --{} must be true or false",
+                name.replace('_', "-")
+            ))
+        })
+}
+
+fn install_module_csv(
+    options: &serde_json::Value,
+    name: &str,
+) -> Result<Vec<String>, CliCoreError> {
+    let Some(value) = option(options, name) else {
+        return Ok(Vec::new());
+    };
+    value
+        .split(',')
+        .map(|part| {
+            let slug = part.trim();
+            if slug.is_empty() {
+                return Err(input("empty installer module selection item"));
+            }
+            Ok(slug.to_owned())
+        })
+        .collect()
+}
+
+fn validated_install_module_selection(
+    options: &serde_json::Value,
+) -> Result<ModuleSelection, CliCoreError> {
+    let selection = ModuleSelection {
+        enable: install_module_csv(options, "enable_modules")?,
+        disable: install_module_csv(options, "disable_modules")?,
+    };
+    let registry = rustok_distribution::build_registry();
+    selection
+        .validate_admitted(
+            |slug| registry.contains(slug),
+            |slug| registry.is_core(slug),
+        )
+        .map_err(input)?;
+    Ok(selection)
+}
+
+fn parse_install_plan(
+    args: &serde_json::Value,
+    apply_dry_run: Option<bool>,
+) -> Result<InstallPlan, CliCoreError> {
+    validate_install_options(args, apply_dry_run)?;
     let options = &args["options"];
+    let modules = validated_install_module_selection(options)?;
     let database_url = secret_option(options, "database_url", "database_secret_ref")?;
     let admin_password = secret_option(options, "admin_password", "admin_password_ref")?;
     let topology_mode = option(options, "topology")
@@ -1636,7 +1953,7 @@ fn parse_install_plan(args: &serde_json::Value) -> Result<InstallPlan, CliCoreEr
                 .map_err(input)?
                 .unwrap_or(DatabaseEngine::Postgres),
             url: database_url,
-            create_if_missing: options["create_database"].as_bool().unwrap_or(false),
+            create_if_missing: parse_install_bool(options, "create_database")?.unwrap_or(false),
         },
         tenant: TenantBootstrap {
             slug: option(options, "tenant_slug").unwrap_or_else(|| "demo".to_string()),
@@ -1646,10 +1963,7 @@ fn parse_install_plan(args: &serde_json::Value) -> Result<InstallPlan, CliCoreEr
             email: option(options, "admin_email").unwrap_or_else(|| "admin@local".to_string()),
             password: admin_password,
         },
-        modules: ModuleSelection {
-            enable: csv_option(options, "enable_modules"),
-            disable: csv_option(options, "disable_modules"),
-        },
+        modules,
         topology,
         seed_profile,
         import_demo_data,
@@ -1667,6 +1981,13 @@ fn secret_option(
     plaintext_name: &str,
     reference_name: &str,
 ) -> Result<SecretValue, CliCoreError> {
+    if options.get(plaintext_name).is_some() && options.get(reference_name).is_some() {
+        return Err(input(format!(
+            "installer options --{} and --{} are mutually exclusive",
+            plaintext_name.replace('_', "-"),
+            reference_name.replace('_', "-")
+        )));
+    }
     if let Some(value) = option(options, plaintext_name) {
         return Ok(SecretValue::Plaintext { value });
     }
@@ -1686,22 +2007,7 @@ fn parse_install_seed_intent(options: &serde_json::Value) -> CliCoreResult<(Seed
         .map(SeedProfile::parse_cli_value)
         .transpose()
         .map_err(input)?;
-    let requested = options
-        .get("import_demo_data")
-        .filter(|value| !value.is_null())
-        .map(|value| {
-            value
-                .as_bool()
-                .or_else(|| {
-                    value.as_str().and_then(|raw| match raw {
-                        "true" => Some(true),
-                        "false" => Some(false),
-                        _ => None,
-                    })
-                })
-                .ok_or_else(|| input("import_demo_data must be true or false"))
-        })
-        .transpose()?;
+    let requested = parse_install_bool(options, "import_demo_data")?;
     // Only an explicit opt-out conflicts with a legacy Dev profile.
     // Content import can be selected alongside Minimal without Dev.
     if profile == Some(SeedProfile::Dev) && requested == Some(false) {
@@ -1745,8 +2051,13 @@ fn failed(error: impl std::fmt::Display) -> CliCoreError {
 }
 #[cfg(test)]
 mod tests {
-    use super::{RuntimeComposition, SeedProfile, command_provider, parse_install_seed_intent};
-    use rustok_cli_core::CommandRequest;
+    use super::{
+        RuntimeComposition, SeedProfile, command_provider, parse_install_plan,
+        parse_install_seed_intent,
+    };
+    use rustok_cli_core::{CliCoreError, CommandRequest};
+    use std::path::Path;
+    use uuid::Uuid;
 
     fn signed_base_distribution_receipt(
         now: chrono::DateTime<chrono::Utc>,
@@ -2038,6 +2349,458 @@ mod tests {
         let message = error.to_string();
         assert!(message.contains(rustok_installer::DISTRIBUTION_DEPLOYMENT_UNAVAILABLE_CODE));
         assert!(message.contains(rustok_installer::DISTRIBUTION_DEPLOYMENT_UNAVAILABLE_MESSAGE));
+    }
+
+    #[test]
+    fn apply_failure_preserves_recovery_classification_and_redacts_causes() {
+        let requested_session_id = Uuid::new_v4();
+        let raw_cause = "postgres://user:fixture-db-secret@target/tenant; fixture-admin-secret";
+        for (error, code, action, requires_recovery) in [
+            (
+                rustok_installer::InstallExecutionError::new(raw_cause),
+                "installer_execution_refused",
+                "review_preflight_and_host_preparation",
+                false,
+            ),
+            (
+                rustok_installer::InstallExecutionError::new(raw_cause).mark_recovery_required(),
+                "installer_recovery_required",
+                "reconcile_target_before_retry",
+                true,
+            ),
+            (
+                rustok_installer::InstallExecutionError::requiring_recovery(raw_cause),
+                "installer_recovery_required",
+                "reconcile_target_before_retry",
+                true,
+            ),
+        ] {
+            let outcome = super::render_install_execution_failure(&error, requested_session_id);
+            assert_eq!(outcome.exit_code, 1);
+            assert_eq!(
+                outcome.data,
+                serde_json::json!({
+                    "code": code,
+                    "requested_session_id": requested_session_id,
+                    "requires_recovery": requires_recovery,
+                    "next_action": action,
+                })
+            );
+            let output = serde_json::to_string(&outcome).unwrap();
+            assert!(!output.contains("fixture-db-secret"));
+            assert!(!output.contains("fixture-admin-secret"));
+            assert!(!output.contains("postgres://"));
+            if requires_recovery {
+                assert!(outcome.message.contains("before retrying"));
+                assert!(outcome.message.contains("Do not assume rollback"));
+            } else {
+                assert!(outcome.message.contains("Review preflight"));
+            }
+        }
+    }
+
+    #[test]
+    fn apply_options_bind_the_requested_session_and_unique_attempt_owner() {
+        let requested_session_id = Uuid::new_v4();
+        let args = serde_json::json!({"options": {"lock_owner": "operator"}});
+        let first = super::parse_apply_options(&args, requested_session_id).unwrap();
+        let second = super::parse_apply_options(&args, requested_session_id).unwrap();
+        assert_eq!(first.session_id, Some(requested_session_id));
+        assert_eq!(second.session_id, Some(requested_session_id));
+        let prefix = format!("operator:{requested_session_id}:");
+        assert!(first.lock_owner.starts_with(&prefix));
+        assert!(second.lock_owner.starts_with(&prefix));
+        assert_ne!(first.lock_owner, second.lock_owner);
+    }
+
+    #[tokio::test]
+    async fn status_refuses_invalid_target_selection_and_distinguishes_unavailable() {
+        let runtime = RuntimeComposition::without_database(serde_json::Value::Null);
+        let provider = command_provider(&runtime);
+        for args in [
+            serde_json::json!({"options": {"session_id": true}}),
+            serde_json::json!({"options": {"session_id": ""}}),
+            serde_json::json!({"options": {"session_id": "fixture-secret"}}),
+            serde_json::json!({"options": {"session_id": Uuid::nil()}}),
+            serde_json::json!({"options": {"session": Uuid::new_v4()}}),
+            serde_json::json!({"options": {}, "positionals": ["fixture-secret"]}),
+        ] {
+            let error = provider
+                .execute(CommandRequest::new("install", "status", args, false))
+                .await
+                .unwrap_err();
+            assert!(matches!(error, CliCoreError::InvalidInput { .. }));
+            assert!(!error.to_string().contains("fixture-secret"));
+        }
+        let requested = Uuid::new_v4();
+        let unavailable = provider
+            .execute(CommandRequest::new(
+                "install",
+                "status",
+                serde_json::json!({"options": {"session_id": requested}}),
+                false,
+            ))
+            .await
+            .unwrap();
+        assert_eq!(unavailable.exit_code, 1);
+        assert_eq!(unavailable.data["code"], "installer_status_unavailable");
+        assert_eq!(
+            unavailable.data["requested_session_id"],
+            serde_json::json!(requested)
+        );
+        assert!(unavailable.data["session_found"].is_null());
+        assert!(unavailable.data["receipts"].is_null());
+    }
+
+    #[test]
+    fn status_receipt_projection_rejects_invalid_owner_evidence() {
+        let session_id = Uuid::new_v4();
+        let receipt = rustok_installer_persistence::InstallStepReceiptItem {
+            id: Uuid::new_v4(),
+            session_id,
+            attempt_generation: 1,
+            step: "preflight".to_owned(),
+            outcome: "success".to_owned(),
+            input_checksum: "a".repeat(64),
+            diagnostics: serde_json::json!({"private": "fixture-secret"}),
+            installer_version: "fixture-secret".to_owned(),
+            created_at: chrono::Utc::now(),
+        };
+        let valid = super::project_install_status_receipts(session_id, 1, vec![receipt.clone()])
+            .expect("valid receipt must project");
+        assert_eq!(valid.len(), 1);
+        assert!(
+            !serde_json::to_string(&valid)
+                .unwrap()
+                .contains("fixture-secret")
+        );
+        for invalid in [
+            rustok_installer_persistence::InstallStepReceiptItem {
+                session_id: Uuid::new_v4(),
+                ..receipt.clone()
+            },
+            rustok_installer_persistence::InstallStepReceiptItem {
+                attempt_generation: 2,
+                ..receipt.clone()
+            },
+            rustok_installer_persistence::InstallStepReceiptItem {
+                step: "fixture-secret".to_owned(),
+                ..receipt.clone()
+            },
+            rustok_installer_persistence::InstallStepReceiptItem {
+                outcome: "fixture-secret".to_owned(),
+                ..receipt.clone()
+            },
+            rustok_installer_persistence::InstallStepReceiptItem {
+                input_checksum: "fixture-secret".to_owned(),
+                ..receipt.clone()
+            },
+        ] {
+            assert!(super::project_install_status_receipts(session_id, 1, vec![invalid]).is_none());
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "requires the fresh dedicated installer status PostgreSQL CI service"]
+    async fn status_reads_exact_postgres_session_and_receipt_evidence_without_mutation() {
+        use rustok_installer::InstallSchemaPort;
+        use rustok_installer_persistence::entities::{install_session, install_step_receipt};
+        use sea_orm::{ActiveModelTrait, ConnectionTrait, EntityTrait, Set, Statement};
+
+        const FIXTURE_URL: &str = "postgres://installer_fixture:installer_ci_only@127.0.0.1:5432/rustok_installer_status_fixture";
+        let url = std::env::var("RUSTOK_INSTALLER_STATUS_FIXTURE_URL")
+            .expect("explicit disposable installer status fixture is required");
+        assert!(url == FIXTURE_URL, "refusing a non-fixture database URL");
+        let db = sea_orm::Database::connect(&url).await.unwrap();
+        let identity = db
+            .query_one_raw(Statement::from_string(
+                sea_orm::DbBackend::Postgres,
+                "SELECT current_database() = 'rustok_installer_status_fixture' AND current_user = 'installer_fixture' AND NOT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = 'public') AS fresh",
+            ))
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(identity.try_get::<bool>("", "fresh").unwrap());
+
+        let runtime = RuntimeComposition::from_host(
+            rustok_runtime::HostRuntimeContext::new(db.clone()),
+            serde_json::Value::Null,
+        );
+        let provider = command_provider(&runtime);
+        let first = Uuid::from_u128(1);
+        let second = Uuid::from_u128(2);
+        let absent = Uuid::from_u128(3);
+        let status = |id: Option<Uuid>| {
+            let args = match id {
+                Some(id) => serde_json::json!({"options": {"session_id": id}}),
+                None => serde_json::json!({"options": {}}),
+            };
+            provider.execute(CommandRequest::new("install", "status", args, false))
+        };
+        let unavailable = status(Some(first)).await.unwrap();
+        assert_eq!(unavailable.data["code"], "installer_status_unavailable");
+        assert!(unavailable.data["session_found"].is_null());
+
+        super::SeaOrmInstallerPorts
+            .apply_owner_schema(&db)
+            .await
+            .unwrap();
+        let empty = status(None).await.unwrap();
+        assert_eq!(empty.exit_code, 0);
+        assert_eq!(empty.data["initialized"], false);
+
+        let now = chrono::Utc::now();
+        for (id, state, created_at) in [
+            (first, "recovery_required", now),
+            (second, "completed", now + chrono::Duration::seconds(1)),
+        ] {
+            install_session::ActiveModel {
+                id: Set(id),
+                tenant_id: Set(None),
+                status: Set(state.to_owned()),
+                profile: Set("monolith".to_owned()),
+                environment: Set("production".to_owned()),
+                database_engine: Set("postgres".to_owned()),
+                seed_profile: Set("minimal".to_owned()),
+                plan_snapshot: Set(serde_json::json!({"private": "fixture-plan-secret"})),
+                attempt_generation: Set(1),
+                lock_owner: Set(Some("fixture-lock-secret".to_owned())),
+                lock_expires_at: Set(Some(now)),
+                error_message: Set(Some("fixture-error-secret".to_owned())),
+                created_by: Set(None),
+                created_at: Set(created_at),
+                updated_at: Set(created_at),
+                completed_at: Set((state == "completed").then_some(created_at)),
+            }
+            .insert(&db)
+            .await
+            .unwrap();
+
+            install_step_receipt::ActiveModel {
+                id: Set(Uuid::new_v4()),
+                session_id: Set(id),
+                attempt_generation: Set(1),
+                step: Set("preflight".to_owned()),
+                outcome: Set("success".to_owned()),
+                input_checksum: Set("a".repeat(64)),
+                diagnostics: Set(serde_json::json!({"private": "fixture-receipt-secret"})),
+                installer_version: Set("fixture-version-private".to_owned()),
+                created_at: Set(created_at),
+            }
+            .insert(&db)
+            .await
+            .unwrap();
+        }
+
+        let before_sessions = install_session::Entity::find().all(&db).await.unwrap();
+        let before_receipts = install_step_receipt::Entity::find().all(&db).await.unwrap();
+        let exact = status(Some(first)).await.unwrap();
+        assert_eq!(exact.exit_code, 0);
+        assert_eq!(exact.data["requested_session_id"], serde_json::json!(first));
+        assert_eq!(exact.data["session"]["id"], serde_json::json!(first));
+        assert_eq!(exact.data["session"]["status"], "recovery_required");
+        assert_eq!(exact.data["session"]["error_recorded"], true);
+        assert_eq!(exact.data["session"]["lock_owner_present"], true);
+        let receipts = exact.data["receipts"].as_array().unwrap();
+        assert_eq!(receipts.len(), 1);
+        assert_eq!(receipts[0]["session_id"], serde_json::json!(first));
+        assert_eq!(receipts[0]["step"], "preflight");
+        assert_eq!(receipts[0]["outcome"], "success");
+        let latest = status(None).await.unwrap();
+        assert_eq!(latest.exit_code, 0);
+        assert_eq!(latest.data["session"]["id"], serde_json::json!(second));
+        assert_eq!(
+            latest.data["receipts"][0]["session_id"],
+            serde_json::json!(second)
+        );
+        let missing = status(Some(absent)).await.unwrap();
+        assert_eq!(missing.exit_code, 1);
+        assert_eq!(missing.data["code"], "installer_session_not_found");
+        assert_eq!(missing.data["session_found"], false);
+        assert!(missing.data["session"].is_null());
+        assert!(missing.data.get("initialized").is_none());
+
+        for output in [exact, latest, missing, unavailable] {
+            let text = serde_json::to_string(&output).unwrap();
+            for secret in [
+                "fixture-plan-secret",
+                "fixture-lock-secret",
+                "fixture-error-secret",
+                "fixture-receipt-secret",
+                "fixture-version-private",
+            ] {
+                assert!(!text.contains(secret));
+            }
+        }
+        let mut after_sessions = install_session::Entity::find().all(&db).await.unwrap();
+        let mut before_sessions = before_sessions;
+        after_sessions.sort_by_key(|session| session.id);
+        before_sessions.sort_by_key(|session| session.id);
+        assert_eq!(after_sessions, before_sessions);
+        let mut after_receipts = install_step_receipt::Entity::find().all(&db).await.unwrap();
+        let mut before_receipts = before_receipts;
+        after_receipts.sort_by_key(|receipt| receipt.id);
+        before_receipts.sort_by_key(|receipt| receipt.id);
+        assert_eq!(after_receipts, before_receipts);
+    }
+
+    fn valid_install_args(
+        receipt_path: &Path,
+        receipt_public_key: &str,
+        root: &Path,
+    ) -> serde_json::Value {
+        serde_json::json!({
+            "options": {
+                "root": root,
+                "database_url": "postgres://rustok:fixture-db-secret@localhost/rustok",
+                "admin_password": "fixture-admin-secret",
+                "base_distribution_receipt": receipt_path,
+                "base_distribution_public_key": receipt_public_key
+            },
+            "positionals": []
+        })
+    }
+
+    #[tokio::test]
+    async fn plan_preflight_and_apply_dry_run_refuse_ambiguous_inputs_before_target_mutation() {
+        let (receipt_path, public_key) = write_test_receipt();
+        let root = std::env::temp_dir().join(format!("rustok-invalid-plan-{}", Uuid::new_v4()));
+        let runtime = RuntimeComposition::without_database(serde_json::Value::Null);
+        let provider = command_provider(&runtime);
+        for (options, expected) in [
+            (
+                serde_json::json!({"database_secret_ref": "env:DB_SECRET"}),
+                "mutually exclusive",
+            ),
+            (
+                serde_json::json!({"admin_password_ref": "env:ADMIN_SECRET"}),
+                "mutually exclusive",
+            ),
+            (
+                serde_json::json!({"enable_modules": "never-admitted-owner"}),
+                "not in the admitted native build",
+            ),
+            (
+                serde_json::json!({"disable_modules": "auth"}),
+                "cannot be disabled",
+            ),
+            (
+                serde_json::json!({"enable_modules": "auth,auth"}),
+                "contradictory module selection",
+            ),
+            (
+                serde_json::json!({"enable_modules": "auth", "disable_modules": "auth"}),
+                "contradictory module selection",
+            ),
+            (
+                serde_json::json!({"enable_modules": "auth,,cache"}),
+                "empty installer module selection item",
+            ),
+            (serde_json::json!({"enable_module": "auth"}), "unsupported"),
+            (
+                serde_json::json!({"environment": true}),
+                "--environment requires a nonempty value",
+            ),
+            (
+                serde_json::json!({"create_database": "maybe"}),
+                "--create-database must be true or false",
+            ),
+        ] {
+            let mut args = valid_install_args(&receipt_path, &public_key, &root);
+            args["options"]
+                .as_object_mut()
+                .unwrap()
+                .extend(options.as_object().unwrap().clone());
+            for (command, dry_run) in [("plan", false), ("preflight", false), ("apply", true)] {
+                let error = provider
+                    .execute(CommandRequest::new(
+                        "install",
+                        command,
+                        args.clone(),
+                        dry_run,
+                    ))
+                    .await
+                    .expect_err("unsafe or contradictory input must be rejected");
+                assert!(matches!(&error, CliCoreError::InvalidInput { .. }));
+                let message = error.to_string();
+                assert!(message.contains(expected), "{command}: {message}");
+                assert!(!message.contains("fixture-db-secret"));
+                assert!(!message.contains("fixture-admin-secret"));
+                assert!(!root.exists());
+            }
+        }
+        let mut positional = valid_install_args(&receipt_path, &public_key, &root);
+        positional["positionals"] = serde_json::json!(["unexpected positional"]);
+        for (command, dry_run) in [("plan", false), ("preflight", false), ("apply", true)] {
+            let error = provider
+                .execute(CommandRequest::new(
+                    "install",
+                    command,
+                    positional.clone(),
+                    dry_run,
+                ))
+                .await
+                .expect_err("installer must not silently ignore positional input");
+            assert!(
+                error
+                    .to_string()
+                    .contains("does not accept positional arguments")
+            );
+        }
+        assert!(!root.exists());
+        std::fs::remove_file(receipt_path).unwrap();
+    }
+
+    #[tokio::test]
+    async fn plan_checks_receipt_topology_and_dry_run_validates_execution_options() {
+        let (receipt_path, public_key) = write_test_receipt();
+        let root = std::env::temp_dir().join(format!("rustok-topology-plan-{}", Uuid::new_v4()));
+        let runtime = RuntimeComposition::without_database(serde_json::Value::Null);
+        let provider = command_provider(&runtime);
+        let mut args = valid_install_args(&receipt_path, &public_key, &root);
+        args["options"]["topology"] = serde_json::json!("distributed");
+        let error = provider
+            .execute(CommandRequest::new("install", "plan", args.clone(), false))
+            .await
+            .expect_err("monolith receipt cannot validate the distributed plan");
+        assert!(
+            error
+                .to_string()
+                .contains("role absent from the admitted distribution bundle")
+        );
+        let preflight = provider
+            .execute(CommandRequest::new("install", "preflight", args, false))
+            .await
+            .unwrap();
+        assert_eq!(preflight.exit_code, 1);
+        assert!(
+            preflight.data["report"]["issues"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|issue| issue["code"] == "invalid_topology")
+        );
+
+        let mut args = valid_install_args(&receipt_path, &public_key, &root);
+        args["options"]["create_database"] = serde_json::json!("true");
+        let parsed = parse_install_plan(&args, None).unwrap();
+        assert!(parsed.database.create_if_missing);
+        args["options"]["create_database"] = serde_json::json!("false");
+        assert!(
+            !parse_install_plan(&args, None)
+                .unwrap()
+                .database
+                .create_if_missing
+        );
+
+        args["options"]["lock_ttl_secs"] = serde_json::json!("0");
+        let error = provider
+            .execute(CommandRequest::new("install", "apply", args, true))
+            .await
+            .expect_err("invalid apply lock TTL cannot pass dry-run");
+        assert!(error.to_string().contains("--lock-ttl-secs"));
+        assert!(!root.exists());
+        std::fs::remove_file(receipt_path).unwrap();
     }
 
     #[test]

@@ -66,7 +66,7 @@ not execute them. Resolve two failures before relying on these checks.
   mismatches and report unresolved expressions explicitly.
   The reader now parses the actual trait method and resolves direct
   crate-root and child-module string constants; unresolved expressions
-  cannot read another method. [Focused metadata CI](../../../.github/workflows/xtask-runtime-metadata.yml)
+  cannot read another method. [Focused metadata CI](../../.github/workflows/xtask-runtime-metadata.yml)
   covers Accounting, literal escaping and mismatch/refusal controls, then
   exercises the Accounting and Blog dry runs. [Run 51821682845](https://github.com/RusTokRs/RusTok/actions/runs/51821682845)
   on `5c6566af52bad34e1df04baa82c369b7d34b9859` passed all five exact
@@ -78,7 +78,7 @@ not execute them. Resolve two failures before relying on these checks.
   profiles. Test conflicting declarations and genuinely undeclared UI.
   Inventory membership must never activate the package in Core or Digital Case.
   The inventory now includes Content and Marketplace alongside the other
-  tracked profiles. The [focused CI](../../../.github/workflows/xtask-inventory.yml)
+  tracked profiles. The [focused CI](../../.github/workflows/xtask-inventory.yml)
   checks the shipped host UI and central registry, absence from stock and
   Digital Case, conflicts, and the existing undeclared-UI control.
   [Run 51820862626](https://github.com/RusTokRs/RusTok/actions/runs/51820862626)
@@ -149,7 +149,160 @@ or services. The unit plan targets only the selected owner, not the deployable
 owner closure; no UI checks, migration execution or host startup. Default
 Cargo features are still compiled and their resolved graph remains open.
 Unknown, partial, combined integration and stale zero-test selections fail.
-The focused CLI execution evidence is pending.
+[Run 51828269259](https://github.com/RusTokRs/RusTok/actions/runs/51828269259)
+passed four exact xtask tests, the original Accounting/Blog previews,
+unknown/mixed/implicit rejection controls, and both named Accounting unit
+cases through the actual CLI (one passed each, 39 filtered out). Only
+scoped formatting failed; the [format-only rerun 51829310998](https://github.com/RusTokRs/RusTok/actions/runs/51829310998)
+passed all exact tests, previews, CLI cases and scoped formatting.
+
+The first explicit Integration profile accepts a separate reviewed owner
+case with a named transport, fixture database, migration owner, provider
+declarations and external services. Accounting's mounted Axum controller
+case uses in-memory SQLite, owner migrations, one tenant and injected
+principal/policy fixtures. The profile refuses unsupported databases,
+external services and migration owners before execution, and refuses
+a transport case in the Unit profile. It does not mount a platform host
+or prove production authentication. [Run 51829632445](https://github.com/RusTokRs/RusTok/actions/runs/51829632445)
+passed all five exact xtask regressions, both original previews, both Unit
+cases, the mounted Integration case (one passed, 39 filtered out), and the
+explicit profile/fixture refusal controls. Only scoped formatting failed.
+After the format-only correction `6e8d73afc31b74c15e27c5e431d8546bf0edf9b3`,
+[rerun 51830679253](https://github.com/RusTokRs/RusTok/actions/runs/51830679253)
+passed all exact cases, previews and scoped formatting.
+
+The first explicit Database profile selects one reviewed, ignored owner Cargo
+integration case. Blog's existing PostgreSQL Outbox rollback/replay test
+applies the fixture's real identity, Outbox, selected Auth OAuth prerequisites,
+Content, Taxonomy, Channel and Blog migrations in an exclusive database using
+the existing shared supervisor; there is no new fixture lifecycle implementation.
+Dry-run reports the exact target, migration owners and foundation prerequisites.
+Execution requires an explicitly supplied disposable loopback control URL
+(`RUSTOK_XTASK_DISPOSABLE_POSTGRES_URL`), forwards it only to the selected
+owner fixture variable and never substitutes runtime `DATABASE_URL`.
+The CLI refuses unsupported targets and missing migration owners before
+running Cargo. The dedicated CI covers successful cleanup and an intentionally
+failing assertion on the disposable checkout, not production schema or
+deployment evidence. [Database run 51831401315](https://github.com/RusTokRs/RusTok/actions/runs/51831401315)
+on `0e874a6f79ebd0e77ddeb641d727cc82760176e4` passed the explicit
+preview/refusal controls, the one exact Blog PostgreSQL rollback/commit/replay
+case, and the intentional assertion failure control. The disposable server's
+exact database catalog was restored after both successful execution and failed
+assertion; no full owner or workspace suite ran.
+The first Database-profile planner CI [run 51831401345](https://github.com/RusTokRs/RusTok/actions/runs/51831401345)
+passed seven exact xtask cases plus the existing dry-runs and Unit/Integration
+CLI controls; only scoped formatting failed. The dedicated PostgreSQL runtime
+run remains separate.
+
+An explicit `--dry-run --resolve-cargo-graph` now derives a locked Cargo tree
+for each actual owner-target check/test command, with normal/build vs dev
+edges, package identities and feature variants. It explicitly excludes the
+xtask validation command, reports other selected-project owners resolved
+outside the declared fixture and refuses platform composition packages.
+This is resolution evidence, not compiled units, peak build memory, mounted
+UI/WASM, or measured clean/incremental build time.
+[Graph CI run 51832359080](https://github.com/RusTokRs/RusTok/actions/runs/51832359080)
+on `f74059882bdca76ad5240eda25332912cdd0975f` passed two exact parser/command
+cases, the explicit flag refusal and the live locked tree observations:
+
+| Command target | Edges | Package instances | Feature variants | Additional selected-project owners |
+| --- | --- | ---: | ---: | --- |
+| Accounting unit | normal/build/dev | 404 | 412 | Flex |
+| Blog check | normal/build | 416 | 424 | None |
+| Blog Admin check | normal/build | 353 | 364 | None |
+| Blog Storefront check | normal/build | 275 | 280 | None |
+| Blog test | normal/build/dev | 511 | 523 | Auth, Comments, Flex, Modules, Outbox |
+| Blog database test | normal/build/dev | 511 | 523 | Comments, Flex, Modules, Outbox (Auth explicitly selected as migration prerequisite) |
+
+The three host packages and Distribution were absent from every tree; the
+Blog test tree contained test-utils while the Blog check did not. The two
+Blog test profiles resolved the same package/feature variants. The named
+scenarios are isolated execution cases, not proof that their compiled graphs
+contain only their owner. [Module plan run 51832359175](https://github.com/RusTokRs/RusTok/actions/runs/51832359175)
+and [inventory run 51832359100](https://github.com/RusTokRs/RusTok/actions/runs/51832359100)
+passed their exact cases and CLI checks too. All three runs only failed scoped
+formatting in the new graph source; fix `a347355f07c8bc64980ac47dacd4cf67ebc74abe`
+addresses the reported hunks. [Graph rerun 51832973547](https://github.com/RusTokRs/RusTok/actions/runs/51832973547)
+passed both exact cases, all live owner-tree controls and scoped xtask formatting.
+The exact graph source also passed local Rust 1.100.1 `rustfmt --check --edition 2024`.
+The separate workspace-wide formatting run still reports pre-existing Search,
+server metrics and Distribution test formatting; those concurrent owner paths
+are not changed by this increment.
+
+The first Browser profile explicitly selects `auth --profile browser --client
+leptos-admin --case core_admin_login`. It derives one Core embedded Admin
+fixture from the existing required-owner browser manifest, disables embedded
+Storefront and declares the exact Linux server/Admin feature roots. It accepts
+only the reviewed client and case. The [scoped browser workflow](../../.github/workflows/xtask-browser-profile.yml)
+uses the existing Rust-host fixture lifecycle to apply the exact compiled
+migration selection, build the selected Admin and Core host, provision a
+disposable fixture credential and run one Chromium test through the CLI.
+The case denies an invalid credential and protected document, signs in the
+real fixture operator, and rechecks the mounted Profile after reload. No
+other client or browser matrix is selected. The CLI requires an explicitly
+prepared loopback host and fixture credentials; dry-run does not start or
+contact a host. Planner and browser runtime evidence are tracked separately. [Browser plan run 51834828121](https://github.com/RusTokRs/RusTok/actions/runs/51834828121)
+on `34b9dc721dbe7557881b9a6461aea13645a681f6` passed two exact xtask
+regressions, plan/refusal CLI controls and scoped formatting. Its live job
+also passed selection parity for server and Leptos Admin feature roots,
+applied the exact PostgreSQL migrations, built embedded Admin assets and the
+monolith, started the host, and completed the exact Chromium case: 1 passed,
+0 failed, 0 skipped. Disposable credentials, database and role were cleaned
+up. This is a mounted Leptos Admin authentication result for that isolated
+Core fixture, not evidence for Next.js, Storefront or installed-release
+lifecycle acceptance.
+
+The second reviewed Browser profile selects
+`auth --profile browser --client next-admin --case core_admin_session_recovery`.
+It derives the same exact Core required owners and a separate external Next
+Admin topology, with both embedded surfaces disabled and no Leptos Admin
+feature roots. The workflow proves the Rust server and selected migration
+roots, starts the disposable backend on port 5150, and invokes the existing
+Next auth runner on port 3517 (with its loopback proxy on 3516). The single
+reviewed case removes the access cookie, drops a successful owner refresh
+response, checks both real authenticated reads and the unchanged lineage,
+then confirms logout. Its test worker receives disposable credentials; the
+Next child is not given the password aliases. It uploads bounded pass counts
+rather than raw auth reports. Plan/refusal and actual Chromium verification
+are separate. [Run 51843452665](https://github.com/RusTokRs/RusTok/actions/runs/51843452665)
+passed all three planner tests and CLI refusals on
+`77ac965fbf536cf285c274aa5ae4dc6e58fadf0d`; the real Next case reached
+logout after both recovered reads but did not confirm the exit. The
+[Next Admin owner notes](../../apps/next-admin/docs/README.md#two-tab-session-regression)
+and [focused logout workflow](../../.github/workflows/next-admin-logout-cookie.yml)
+track the raw cookie staging correction and exact rerun. [Run 51847889524](https://github.com/RusTokRs/RusTok/actions/runs/51847889524)
+passed two targeted cookie staging cases against locked Next classes and
+scoped lint on `720cc903f4584cc383515c38ded80a48f8b9bf3c`; the actual
+Next rerun reached HTTP 200 on logout, then failed the receipt JSON
+read/assertion. The existing browser fixture now observes the exact real
+fetch response before UI navigation can release the Playwright response
+body and preserves the same status, receipt, expiration and both-tab
+sign-out assertions. [Run 51851591118](https://github.com/RusTokRs/RusTok/actions/runs/51851591118)
+on `16cb7af0a81117c7cce99169553d3c0d9b49d9eb` passed the three
+exact planner/refusal tests and scoped formatting. The separate external
+Next job (160306643522) applied the exact Core migrations, built and
+started the selected monolith, and completed the reviewed Chromium case:
+1 passed, 0 failed, 0 skipped. The job uploaded bounded outcome evidence
+and cleaned up the disposable credentials, database and role. This closes
+the selected mounted two-tab recovery case, not the broader Auth suite.
+The independent Leptos job in
+[run 51843452665](https://github.com/RusTokRs/RusTok/actions/runs/51843452665)
+completed one passing Chromium case with zero failures/skips on
+`77ac965fbf536cf285c274aa5ae4dc6e58fadf0d`. The repeat embedded Leptos job
+(160306643477) in [run 51851591118](https://github.com/RusTokRs/RusTok/actions/runs/51851591118)
+also completed one passing Chromium case with zero failures/skips on
+`16cb7af0a81117c7cce99169553d3c0d9b49d9eb`; both reviewed clients passed
+independently at that revision. [Run 51857757101](https://github.com/RusTokRs/RusTok/actions/runs/51857757101)
+on `e4b60fcca2fde763fd20ba3f20f1ccb2592edbd1` passed the planner and
+both independent browser jobs again (one passing case, zero failures/skips
+per client) after the Platform command handoff change. The external Next
+case is one live development-server fixture, not a release-built Next artifact, generalized
+browser matrix, cross-replica Auth, or proof of omitted frontend packages.
+[Module Plan 51834828152](https://github.com/RusTokRs/RusTok/actions/runs/51834828152),
+[Inventory 51834828097](https://github.com/RusTokRs/RusTok/actions/runs/51834828097),
+[Cargo Graph 51834828069](https://github.com/RusTokRs/RusTok/actions/runs/51834828069)
+and [Database 51834828096](https://github.com/RusTokRs/RusTok/actions/runs/51834828096)
+passed their complete scoped checks on the same revision.
 
 - [ ] Compare clean and incremental elapsed time, peak memory and package
   counts on the same machine and revision. Inspect [server features](../../apps/server/Cargo.toml),
@@ -157,6 +310,116 @@ The focused CLI execution evidence is pending.
   together. Prove actual omissions in built packages, mounted surfaces and
   migrations. Explain migration-only edges separately. Fail a narrow run
   that silently selects the default platform.
+
+  First measured baseline: [Xtask Isolated Build Cost](../../.github/workflows/xtask-isolated-build-cost.yml)
+  derives the reviewed Accounting balanced-posting unit command and observed
+  graph from the live planner. It executes that one exact service-free case
+  on the same Linux CI runner with two Cargo jobs and incremental enabled:
+  a fresh Cargo target, an unchanged repeat, and a disposable comment-only
+  owner edit that must invalidate the test artifact. The source is restored
+  in the runner even on failure. Registry/source caches may be warm, but the
+  measurement target is separate from the planner and compiler wrappers
+  are disabled. The [measurement script](../../scripts/ci/measure-isolated-cargo.py)
+  collects elapsed and CPU time, GNU time maximum RSS (KiB; not simultaneous
+  aggregate process-tree memory), and actual Cargo compiler-artifact
+  records with package IDs, feature sets and freshness. It rejects forbidden
+  platform packages, wrong command/owner scope, missing build/test evidence
+  or an unexpected owner cache hit after the edit. It does not treat fresh
+  records as recompiled artifacts, graph variants as compiled units,
+  incremental-enabled rebuilding as proof of rustc CGU reuse, or one owner
+  sample as a platform-wide speedup. Its independent parser/refusal tests
+  and actual measurement run through the focused workflow. The numeric
+  baseline, actual linked artifacts and wider comparative profiles remain
+  separate evidence.
+
+  [Run 51846012318](https://github.com/RusTokRs/RusTok/actions/runs/51846012318)
+  on `0f2924d5e44464b27c2e2c1d41402f324a0fb8b5` passed all three parser
+  controls and all three exact owner executions (one passed, zero failed,
+  39 filtered out each). The normalized archive records 4 logical CPUs,
+  two Cargo jobs, Rust 1.100.1, one fresh target and the restored source.
+  The planner graph resolved 404 package instances and 412 feature variants;
+  actual compiler-artifact observations covered 402 package IDs and 411
+  package/feature variants on each phase.
+
+  | Phase | Elapsed seconds | GNU time max RSS KiB | Artifact records | Nonfresh records / packages |
+  | --- | ---: | ---: | ---: | ---: |
+  | Cold target | 381.110 | 3,311,736 | 477 | 477 / 402 |
+  | Unchanged repeat | 0.624 | 218,336 | 477 | 0 / 0 |
+  | Incremental-enabled owner comment edit | 1.597 | 678,380 | 477 | 1 / 1 |
+
+  The owner test artifact was fresh on the unchanged repeat and nonfresh
+  after the edit; the exact test still ran and passed each time. No host or
+  Distribution artifact was observed. These are measured scoped values,
+  not full-platform performance ratios, linked-artifact proof or aggregate
+  process-tree peak memory.
+
+  [Xtask Blog Check Evidence](../../.github/workflows/xtask-blog-check-evidence.yml)
+  extends the same normalized Cargo artifact observation to the three
+  existing plan-only Blog check commands. Each isolated Linux job uses
+  the live owner's exact required scope, the existing resolved graph and
+  an independent fresh Cargo target. The current static plan declares
+  `cargo check -p <package>`; execution adds only `--locked` (matching
+  the graph) and `--message-format=json` instrumentation. It never executes
+  the plan's broad library test or other commands. Backend, Leptos Admin
+  and Leptos Storefront checks must observe their own nonfresh package,
+  reject the platform hosts/Distribution and exclude the other UI
+  package(s) as applicable. The shared artifact reader keeps build records,
+  cache freshness and declared graph separate. The two UI checks use the
+  existing declared default feature sets on the host target; this is not
+  CSR/SSR/hydrate or WASM acceptance, a linked release artifact, mounted
+  client evidence, or a comparison of timings across identical machines.
+  [Run 51849644793](https://github.com/RusTokRs/RusTok/actions/runs/51849644793)
+  on `967a875e6f8a32bdd05bc70fcfa3881b302035f5` passed the backend and
+  Admin checks and all independent parser/refusal cases, without tests or
+  forbidden host/sibling UI packages. Their observed compiler-artifact
+  records were all nonfresh: backend 509 records, 414 package IDs and 423
+  feature variants (graph 416/424; root `default,migrations,server`);
+  Admin 465 records, 353 IDs and 364 variants (graph 353/364; root
+  `default`). The separate Storefront check failed with E0433 because its
+  normal selected-post card called an SSR-gated editorial archive link.
+  The pure archive/category/tag link builders and their tests now live in the
+  feature-neutral storefront routing core; owner feed and editorial
+  presentation remain SSR-only.
+  [Run 51851355908](https://github.com/RusTokRs/RusTok/actions/runs/51851355908)
+  on `06e2535b933a16489686ec20a8250036f2d02d42` passed all three
+  independent package checks and parser/refusal controls. Observed
+  compiler-artifact records were all nonfresh: backend 509 records
+  (414 package IDs/423 feature variants, 280.572 s), Admin 465
+  (353/364, 247.540 s), and Storefront 355 (275/283, root `default`,
+  179.953 s). Each of the three exact localized routing cases passed
+  with no default features (one passed, zero failed per invocation).
+  [Run 51851355758](https://github.com/RusTokRs/RusTok/actions/runs/51851355758)
+  passed the separate mounted native Content storefront SQLite fixture
+  with demo off/on at the same revision. This is scoped observed evidence,
+  not a full suite, linked release, WASM or broader client acceptance.
+
+### Explicit Platform handoff
+
+The Platform profile accepts only
+`cargo xtask module test <slug> --profile platform --composition <core|content|digital-case> --dry-run`.
+It selects exactly one existing reviewed manifest (not a closure inferred
+from the owner), checks the canonical package deployment requirements and
+refuses an absent owner. The preview carries the manifest-byte SHA-256,
+complete selected owners and declared target/profile. It releases no local
+commands, does not resolve or compile Cargo roots, and never dispatches CI.
+All narrower profile options and non-dry-run execution are refused before
+planning. A separate maintainer or CI invocation of
+[Selected Composition CI](../../.github/workflows/selected-composition-ci.yml)
+at the reviewed revision must use the same named input and manifest digest.
+Its existing canonical installer planner derives the selected server and CLI
+features. The Core manifest describes a Windows dev build; the CI check
+remains Linux feedback, not a Windows release. The module-plan workflow
+compares the three real CLI previews with the existing installer
+`--plan-only` output and checks explicit refusal controls; no full tests,
+host lifecycle or release admission are run by this step.
+[Run 51857757028](https://github.com/RusTokRs/RusTok/actions/runs/51857757028)
+on `e4b60fcca2fde763fd20ba3f20f1ccb2592edbd1` passed the eight exact
+planner/runner regressions (including required-owner drift), the three real
+Platform previews and canonical installer plan comparisons (Core 13,
+Content 30, Digital Case 18 owners), all Platform refusal controls,
+the existing exact Accounting cases and scoped formatting. The preview
+workflow executed no platform suite or selected release build. Installed
+Platform acceptance remains open.
 
 ### Generated API tests
 
@@ -263,6 +526,166 @@ non-durable event fixture fallback, and proves that an isolated native response
 title mutation fails at its intended assertion. This is owner transport
 evidence, not production host credential/RBAC middleware, browser,
 PostgreSQL or remote service evidence. Record execution evidence separately.
+
+**Generated mounted native HTTP evidence, 2026-12-25.** PR
+[#4948](https://github.com/RusTokRs/RusTok/pull/4948) head
+`bfb07ed9cda9ce854d0848329eeaf969d7b26050` (tree
+`9a35f32def8502ec15a5a8b558fb2d272f9fc39e`) passed
+`cargo xtask module verify-scaffold --generated-mounted-api-tests-only`
+on snapshot
+`9971d984e0b437c8c6d8547b5a2c7e244ad14caa4217cd779d63adf1003e88d0`.
+All three named SQLite cases passed: native mounted HTTP, embedded FBA
+mounted HTTP and FBA receipt replay/reauthorization. The intentional native
+title regression failed at the intended assertion. Both aliases, native
+lint, publish metadata, dependency and strict feature checks passed;
+six filtered xtask unit tests and both selected dry runs passed.
+The PR merged as `d7e5e575c3972c9633a98b05430bf3962fc7d365`.
+No PostgreSQL or real host middleware evidence is claimed.
+
+**Generated port-only API increment.** The existing independent ports-only
+build merely constructed an operation without invoking the port. Extract
+the actual consumer scenario into a generated portable source file that
+uses only the published `RecordPort` and foundational context and identity
+types. Compile that exact source in the independent graph and execute it
+unchanged against the embedded migrated owner in the named integration
+test. Observe the durable owner create receipt, exact stored revision and
+localized copies, and the absence of publication events for a local-only
+owner, after replay and denied writes. The dedicated
+`--generated-port-api-tests-only` preview/matrix excludes HTTP/GraphQL
+registration, external services, default host and unrelated owner crates;
+a disposable title-response regression must fail at the consumer's exact
+assertion. The existing record-ports matrix uses the same consumer instead
+of a separate compile-only DTO constructor. Record actual acceptance
+separately; no remote/network or PostgreSQL evidence follows from this
+SQLite run.
+
+**Mounted and port-only PostgreSQL increment.** Both dedicated profiles
+accept explicit `--postgres` using the same disposable
+`RUSTOK_SCAFFOLD_TEST_POSTGRES_URL` with CREATE DATABASE permission. Native
+mounted HTTP, embedded FBA mounted HTTP, FBA replay/reauthorization and the
+portable RecordPort consumer execute the exact existing contract functions
+with owner migrations on independently acquired PostgreSQL databases. Use
+the canonical Rustok Test Utils supervisor for exclusive acquisition,
+worker completion and cleanup; no credentials enter previews. Each
+ignored test is named individually; default execution and negative controls
+remain SQLite, and no server/remote service is selected. Record executable
+acceptance separately; do not infer PostgreSQL coverage from SQLite.
+
+**Generated native public mounted detail increment.** Generate a storefront
+SSR test for the native embedded-publication profile. It invokes the actual
+registered server function with its form-encoded request, independently
+decodes the public wire response, and uses real owner migrations and
+publication/withdrawal commands. Deliberately provide valid independent
+tenant/Channel authorities, then verify foreign isolation, missing and
+wrong Channel, denied effective policy, missing trusted context, locale
+fallback and no read-side Outbox effects. Reuse the existing explicit
+fixture-local Channel selection and effective policy helpers from native
+GraphQL/Search, now emitted in a shared test-only file. The dedicated
+`--generated-public-mounted-api-tests-only` matrix verifies graph isolation,
+named SQLite and opt-in supervised PostgreSQL cases, the existing exact
+public GraphQL admission case for the shared fixture, and a disposable
+title-response regression. It is detail-only, not FBA storefront,
+remote Index/Search or production host policy/middleware evidence. Record
+actual acceptance separately.
+
+**Generated FBA public mounted and independent remote increments.** The
+generated FBA storefront SSR detail case invokes the real Leptos server
+function and verifies exact localized response, publication/withdrawal,
+missing trusted scope/provider, independent tenant and Channel admission,
+effective policy and read-side Outbox invariance. It resolves the owner’s
+actual registered embedded localized Index reader through a deliberately
+detail-only fixture-local public reader. This does not certify production
+Distribution, Index/Search runtime or public FBA remote binding. A dedicated
+`--generated-fba-public-mounted-api-tests-only` profile selects only the
+named SQLite and explicit PostgreSQL cases plus a disposable title regression.
+
+The remote RecordPort profile
+`--generated-remote-port-api-tests-only --postgres` uses the published
+gRPC client binding and unchanged portable scenario, independently compiles
+both consumer sources with client-only features, provisions an exclusively
+created PostgreSQL database and runs the actual generated service as a
+supervised child on loopback. It checks separate-process authority and
+tenant isolation, revision conflicts, transport errors, restart recovery,
+durable owner receipt and no duplicate record; the deliberately wrong
+decoded gRPC title must fail at the portable consumer. This does not claim
+TLS deployment or remote publication projection evidence. Preview and
+execution explicitly distinguish this profile’s required disposable PostgreSQL
+and service from the default embedded profiles.
+
+**FBA public GraphQL and collection transport increment.** Generate the
+public GraphQL consumer from the emitted detail/list documents and the
+mounted HTTP browse/search consumer using one shared test-only FBA owner
+fixture. The owner executes real publication commands and the registered
+exact Index reader resolves every fixture-selected candidate; fixture cursor
+windows and ranked candidates only witness the public adapter contract.
+Verify first/continuation, term and page forwarding, exact locale and
+transport, tenant and effective policy, GraphQL quota before dispatch,
+missing provider, drafts and no read-side Outbox effects. Use explicit JSON
+for both generated storefront server functions: the Leptos default PostUrl
+codec with serde_qs 0.15 omits the empty `Browse { after: None }` variant
+entirely (reproduced as `locale=fr` with missing route). This corrects the
+first-page transport rather than masking it in the fixture. The dedicated
+`--generated-fba-public-collection-api-tests-only` profile selects only
+the two new SQLite and opt-in PostgreSQL contracts, two affected SQLite
+detail/codec regressions and independent GraphQL/HTTP title mutations.
+Actual production Index and Search relevance, cursor signing, remote
+projection readers and host admission remain distinct acceptance gates.
+
+**Selected native public projection transport increment.** Compose the
+generated native owner through the actual selected Distribution in an
+external PostgreSQL integration crate, without the default host or
+Distribution dev-dependencies. Use real Index and Search projection
+providers and their registered listeners with the genuine persisted owner
+publication facts, actual Channel and database settings. Assert the emitted
+GraphQL documents and mounted JSON consumer agree on visible localized
+rows and continuation, ranked search pagination, tenant and channel
+boundaries, stale projection exclusion, withdrawal and refreshed visibility.
+Native generated Search now records the owner revision in its projection
+payload and uses the same exact localized owner reader as Index to reject
+stale revision/title copies. ID-only candidates cannot grant read authority,
+matching the existing remote localized Search contract.
+The profile `--generated-selected-public-projection-api-tests-only --postgres`
+previews and executes only this contract and its mounted title negative
+control. Fixture effective policy and direct delivery of durable envelopes
+are explicit boundaries: broker acknowledgement/retry, full host middleware,
+remote projection readers and FBA actual-provider composition remain separate.
+
+**Selected remote FBA administration increment.** The dedicated
+`--generated-selected-fba-admin-api-tests-only --postgres` profile compiles
+an external selected Distribution and the actual generated owner service,
+with separate disposable host and owner PostgreSQL databases. GraphQL and
+mounted JSON share the production Remote AdminGateway. Write in one protocol
+and replay the same UUID through the other; the owner must persist one
+delegated receipt per operation and exactly one sealed publication fact with
+the delegated user, not the service identity. Check live tenant allowance
+and permissions before replay, foreign tenant denial, revision conflicts,
+credential separation, exact list settings, and process outage/restart.
+The fixture uses actual database settings and explicit fixture delegation
+and request authority; does not claim production authentication middleware.
+The mounted title mutation is an independent negative control.
+
+**Selected remote FBA projection transport increment.** Generate an
+external selected Distribution profile with the actual gRPC owner
+entrypoint and two separately provisioned PostgreSQL databases. The
+production Remote localized Index binding registers the public reader and
+Search source; the actual owner Outbox relay delivers the same genuine sealed
+publication envelope to both registered consumers using acknowledged in-process
+dispatch. Exercise the emitted GraphQL and mounted JSON
+contracts, encrypted continuation scope and tamper rejection, ranking,
+owner revision freshness, withdrawal, remote outage and recovery, and
+tenant allowance revocation without rewriting publication intent.
+`--generated-selected-fba-public-projection-api-tests-only --postgres`
+is dedicated to this case and a mounted response regression. It deliberately
+uses explicit effective-policy and cursor-key fixtures, not full host middleware
+or a separate broker. The relay must leave a fact pending after the actual
+remote owner is stopped, persist a scheduled retry, settle it only after
+recovery, and drain all original and later edit/withdrawal facts. Redelivery
+of original sealed publication facts after withdrawal must leave stored Index
+revisions/tombstones and Search copies unchanged; GraphQL and mounted HTTP
+still enforce current owner authority. This is an acknowledged relay/API
+contract, not a separate broker deployment. Native selected projection and
+existing database settings fixtures use the current control-plane grants
+and intent-generation migrations instead of an outdated tenant_modules shape.
 
 After [two consumers](../../crates/utils/rustok-test-utils/docs/implementation-plan.md#mounted-consumer-tests)
 verify the shared helpers, extend the current scaffold and integration profile.

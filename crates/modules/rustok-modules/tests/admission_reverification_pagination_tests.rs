@@ -1,6 +1,10 @@
 use chrono::Utc;
-use rustok_modules::{AdmissionReverificationPolicyRevision, SeaOrmArtifactInstallationStore};
+use rustok_core::MigrationSource;
+use rustok_modules::{
+    AdmissionReverificationPolicyRevision, ModulesModule, SeaOrmArtifactInstallationStore,
+};
 use sea_orm::{ConnectionTrait, Database, DatabaseBackend, DatabaseConnection, Statement};
+use sea_orm_migration::SchemaManager;
 use uuid::Uuid;
 
 async fn setup_db() -> DatabaseConnection {
@@ -26,6 +30,16 @@ async fn setup_db() -> DatabaseConnection {
     )
     .await
     .expect("create admission table");
+    ModulesModule
+        .migrations()
+        .into_iter()
+        .find(|migration| {
+            migration.name() == "m20260715_000006_module_artifact_uninstall_operations"
+        })
+        .expect("find canonical uninstall receipt migration")
+        .up(&SchemaManager::new(&db))
+        .await
+        .expect("create uninstall operation table");
     db
 }
 
@@ -86,9 +100,28 @@ async fn reverification_cursor_pages_past_persistent_stale_candidates() {
     const CANDIDATE_PAGE: u32 = 32;
 
     let db = setup_db().await;
-    for value in 1..=70_u128 {
+    for value in 1..=71_u128 {
         insert_admission(&db, Uuid::from_u128(value), "not-json").await;
     }
+    // An uninstalled admission still exists as immutable retention evidence,
+    // but it must not appear in the stale-candidate scan.
+    db.execute_raw(Statement::from_sql_and_values(
+        DatabaseBackend::Sqlite,
+        "INSERT INTO module_artifact_uninstall_operations
+         (operation_id, installation_id, expected_revision, actor_id, trace_id,
+          correlation_id, reason, idempotency_key, committed_at)
+         VALUES (?1, ?2, 1, ?3, 'pagination-fixture', ?4, 'retired', ?5, ?6)",
+        vec![
+            Uuid::new_v4().to_string().into(),
+            Uuid::from_u128(71).to_string().into(),
+            Uuid::new_v4().to_string().into(),
+            Uuid::new_v4().to_string().into(),
+            Uuid::new_v4().to_string().into(),
+            Utc::now().to_rfc3339().into(),
+        ],
+    ))
+    .await
+    .expect("record retired admission");
 
     let store = SeaOrmArtifactInstallationStore::new(db);
     let current_policy = policy(2, 2);

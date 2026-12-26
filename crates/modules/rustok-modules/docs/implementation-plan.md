@@ -1593,8 +1593,39 @@ previous generation expires. Update activation rechecks full command
 context, authority and exact release/rollout/assignment/activation facts
 after transactional outbox writes, with the original live lease and fresh
 observation. Recovery cutover inspection validates the same original ingress
-observation digest. Sustained Recovery serving and physical supervision
-remain separate work.
+observation digest. The subsequent owner implementation adds separately
+authorized Recovery serving and activation to the existing lease/activation
+tables. It binds the exact reviewed healthy cutover plan, rejects cross-mode
+authorization/read/renew/handoff, requires acknowledgement of the live
+temporary traffic before renewal, and atomically reselects the retained
+release after an observed new generation. Post-activation continuity binds
+the Recovery domain, original authority and live migration journal. The
+stock Recovery CLI, execution mTLS and host/agent handoff have not yet been
+composed for this owner path and must fail closed until mounted evidence is
+obtained.
+
+  Recovery owner activation verification (2026-12-26, base `478e5ffd`):
+  all 16 scoped distribution-rollout library cases passed (11 ordinary,
+  five on disposable PostgreSQL 17.12). The new `workers-active-recovery`
+  case runs separately from the existing staged-only Recovery and expired
+  Update cases on SQLite and PostgreSQL. It uses exact phase-specific
+  fixture approvals through actual owner launch, boot, workers, traffic and
+  ingress methods; wrong reviewed plan and Update-channel authority are
+  denied. A single Recovery lease persists with exact replay, requires
+  acknowledgement of the consumed temporary grant, renews through its
+  original expiry only on the acknowledged process, and rejects stale CAS,
+  wrong executor and degraded readiness. Fresh Recovery activation advances
+  the retained release, observed rollout and assignment once, emits three
+  events including Recovery convergence, preserves the journal, and allows
+  the same confirmed Recovery lease to renew afterward. Update activation
+  and serving reads still reject it. An unavailable transactional event
+  writer rolls the retained release, assignment, heads and activation marker
+  back together; a changed replay actor conflicts. Revocation denies current serving;
+  changing a synthetic journal row set in the disposable PostgreSQL owner
+  fixture also invalidates the activated lease. These are owner transaction
+  proofs with fixture signers and process observations, not the previous
+  physical Core rehearsal extended to sustained Recovery. No production
+  listener, CLI or execution transport was enabled by this change.
 Platform composition now uses the same platform-scoped context. Its receipt is
 isolated in the shared ledger's explicit `platform` namespace, keeps the full
 context in the request fingerprint, and rejects a tenant-scoped command before
@@ -3009,7 +3040,7 @@ were intentionally not run.
   owns the original observation window; later retry cannot alter that window.
   Durable original observation-duration request identity and terminal
   checkpoint receipt projection remain a separate refinement.
-  A bounded, tenant-only installation inventory reports exact owner admission
+  A bounded tenant-visible installation inventory reports exact owner admission
   status, permission registration and revision; neither that projection nor
   an activation receipt is node-observed serving readiness. Both Admins
   review the exact candidate and audit reason/window, share the workspace
@@ -3036,9 +3067,15 @@ were intentionally not run.
   effective providers require current exact root and closure approval, using
   the serving tenant's effective sandbox policy (including an override), not
   just the platform base policy. Withdrawal without a newly exposed provider
-  and inactive uninstall need no deployment approval. The server policy still
-  authorizes tenant-owned releases only; platform fallback approval,
-  cross-replica deployment policy agreement, observed recovery, broader
+  and inactive uninstall need no deployment approval. The original server policy default-denies platform fallback; explicit exact
+  tenant/release opt-in now permits it without granting platform-scope
+  installation authority. Active inherited Optional rows are distinct
+  tenant-intent-only projections. Both Admins share reviewed operations,
+  exact intent/installation CAS and same-command retry. Native Leptos
+  rollback/finalize paths that bypassed host admission were removed.
+  Finalization now locks current operator authority through hold release,
+  receipt and deadline checks. Cross-replica deployment policy agreement,
+  mounted recovery, broader
   native/co-requisite policy and wider PostgreSQL races remain open.
   Focused verification (2026-12-25, base `73d5d26e2b`): the new
   SQLite owner regression passed root/closure approval denial, stale
@@ -3057,6 +3094,132 @@ were intentionally not run.
   formatting was unchanged semantically. Manual caller/diff inspection
   was used because no usable CodeGraph/GitNexus index was available.
   No full workspace tests ran.
+  Operator parity and replica verification (2026-12-25, base
+  `75bea0796f`, later independent xtask/test metadata changes at
+  `e93f395b02`): both Admin inventories expose scoped tenant intent,
+  activation, withdrawal, inactive removal and exact predecessor rollback.
+  The clients review current intent/installation CAS and never publish or
+  confirm against an obsolete inventory/transition observation. Inherited
+  platform rows expose tenant intent only. Finalization is an explicit
+  operator decision to close the rollback window, not automatic node
+  observation. The current authority regression and ten focused SQLite
+  admission, selection, governance, native staging/lease and replay
+  regressions passed, together with three targeted transition-service
+  finalization integration cases (atomic hold release, replay, expiry and denial).
+  Twenty-five focused Next.js transport and mounted
+  tests and two framework-neutral Leptos review tests passed; CSR/hydration
+  checks were green. PostgreSQL 17.12 (disposable UTF-8 fixture): the new
+  `postgres_artifact_replica_review_confirmation_replay_and_rollback`
+  scenario passed on separate owner connection pools, with real migrations:
+  exact review on A, concurrent confirm on A/B, one admission/receipt/event
+  without selection, same-key receipt replay, explicit selection/upgrade,
+  rejected stale approval and exact predecessor rollback/replay. Ten
+  additional targeted PostgreSQL owner scenarios passed: concurrent static
+  distribution admission, bootstrap and rollout request replay, rollout
+  heartbeat expiry, native drain maintenance-decision matrix, readiness
+  fencing, post-hook recovery denial, RLS-filtered absence, scoped admission
+  RLS and selection generation revalidation. These prove database/owner
+  behavior with fixture registry/verifier/placement authority, not live
+  production OCI, physical traffic cutover or mounted stock recovery. The Content server/CLI preparation-plan dependency boundaries also passed.
+  Stock acceptance still needs the exact linked server/CLI/controller artifacts,
+  test mTLS identities and disposable PostgreSQL rehearsal; no production
+  host or cross-replica configuration was changed.
+  The mandatory remediation gate passed strict all-target Clippy for Admin,
+  API, Modules and Server on the FBA-updated base `75bea0796f` with reviewed
+  independent upstream additions through `47405e71b3`. The subsequent
+  `6e52a32dd2` runtime/installer layout hardening changes instance placement
+  and interrupted markers, not the reviewed artifact operator/owner
+  transport or tenant policy contract; no edited paths overlapped.
+  Manual source/caller/diff inspection was used (no usable graph index).
+  No full workspace test suite ran.
+
+  Expanded scoped verification (2026-12-25, base `ccb5204c17`):
+  all 755 owner library cases (688 ordinary and 67 PostgreSQL-only) and
+  all 190 cases across the 31 Modules integration targets passed, including
+  the normally ignored four PostgreSQL integration cases and the HTTPS OCI
+  round-trip. The initial broad pass exposed stale test fixtures for the
+  registry artifact relation, uninstall receipt exclusion, published physical
+  object identity, SQLite platform-state dependency and runtime-fingerprint
+  framing; these were corrected without weakening the production fences.
+  The affected tests passed on targeted reruns. The PostgreSQL tests ran on
+  a disposable UTF-8 PostgreSQL 17.12 cluster. The real OCI test used a
+  disposable loopback Distribution 2.8.3 registry, a test CA, strict TLS
+  verification, anonymous fixture-only publication, digest-pinned independent
+  readback and exact executable bytes. This is not proof of an authenticated
+  production registry, KMS/Cosign or initial artifact admission. Next Admin
+  passed 88 module tests and type checking; nine Leptos framework-neutral
+  tests and 38 source-contract guards passed, including refreshed preview
+  revision and native settings projection guards. Fourteen architecture and
+  worker source guards and the exact Content dependency preparation plan
+  passed. The mandatory remediation gate passed strict all-target Clippy for
+  `rustok-admin` and `rustok-modules`; subsequent independent installer
+  status and browser-profile changes through `9a23b4d119` did not overlap
+  the tested files or change their owner contracts. This verification was
+  scoped to Modules and its operator surfaces; the full workspace and stock
+  managed deployment were not run.
+
+  Physical stock activation follow-up (2026-12-25 UTC, runtime source
+  `81ed39c98581f55a7a48223fae49efc4b59b1676`): locally linked, unoptimized
+  Content server and Content CLI passed the canonical independent composition
+  probes against `modules.content.toml`, with all 30 exact modules and
+  composition hash `7db62a5eb25c03432c32c2770c576fb6e6024f85b0539c198ddb2afb1c527b5d`.
+  Both opt-in PostgreSQL 17.12 stock scenarios of
+  `postgres_native_drain_requires_an_exact_maintenance_decision` passed on a
+  disposable UTF-8 cluster, with the real CLI, mTLS controller and live
+  successor. The first exposed a stale fixture comparison: renewal returns
+  the later database-clock settlement sample, while activation inspection
+  returns the durable issue time. The corrected test compares the exact
+  persisted lease, executor and observation digest, requires bounded live
+  windows and permits only the monotonic issue-sample difference. No runtime
+  code or activation fence changed. The successful CLI test verifies stale
+  generation denial, exact activation replay, converged rollout and active
+  release, transactional events and preserved existing data. The second
+  run used the actual agent subprocess supervisor and passed stock
+  `update-launch`, `update-workers`, `update-traffic`, `update-ingress`,
+  `update-serving` and `update-activate`, including denied pre-approval
+  ingress and an observed new serving generation on the same PID/port.
+  The nested `stock_paused_successor_subprocess` passed independently within
+  that run. These are real locally mounted process/transport/owner proofs,
+  not signed release-build, production placement or network evidence. They
+  use fixture predecessor-stop, schema and Recovery evidence. Real predecessor
+  exit, two-artifact version migration, actual backup/restore and Recovery
+  cutover, production registry credentials and release signing remain open.
+
+  Compatible two-artifact Core rehearsal (2026-12-26 UTC): independently
+  built predecessor `3ce867fb48ed471cc633c4b98ac87b164121cdec` and successor
+  `5041c7c8359f02ce1aa083731b3187aa75fecdb0` as local debug executables.
+  The canonical 13-owner Core browser-smoke membership was retained with
+  the fixture's Linux target and release manifest profile, without embedded
+  clients. The real CLI and both server composition probes agreed on
+  `169589906118369553dcd3aa877913d29cf2e943a2a697601ca3e64ca66f5865`;
+  predecessor and successor executable SHA-256 values were
+  `8ba2b2c1567b049f1889c015380a307d61e87352a0fcdb2890bfafe601c378a2`
+  and `53c86aac29451c87215965be67df68b59418d253196d357e3f5152baa6751405`.
+  On disposable PostgreSQL 17.12, distinct mTLS peers, real `pg_dump` and
+  `pg_restore`, the compatible update rehearsed a backup on an isolated
+  database, proved actual predecessor exit, and activated the successor
+  with the same live data. The managed Recovery then rehearsed a fresh
+  post-update backup on another isolated database, stopped the precise
+  active PID, and recorded its authenticated exit. Separate signed
+  Recovery launch, paused retained PID, one-use worker grant, real loopback
+  TLS SMTP readiness, temporary traffic and ingress, and independent
+  signed cutover preflight succeeded with the actual controller and agent
+  executable. Wrong-artifact, cross-channel and stale/degraded decisions
+  were refused. The retained process read real persisted accounts; the
+  normal compatible restart also performed a new write with the original
+  database journal and owner heads unchanged. The second full run severed
+  the controller relay: ingress withdrew before expiry, the retained PID
+  exited, and the local launch fence remained. The initial controller-loss
+  fixture incorrectly expected that fence to disappear before its planned
+  normal restart; corrected expectations now require retention and forbid
+  bypassing it. Both full scenarios passed on the corrected test, including
+  the real drain and paused-successor subprocess checks in each run. No
+  runtime safety fence changed. This supersedes the earlier fixture-only
+  predecessor/backup evidence for compatible Core. Different migration
+  inventories, a permanent owner-authorized Recovery serving/activation
+  transition, real multi-node placement, production signing and registry
+  credentials remain separate open acceptance boundaries.
+
   Tenant lifecycle and removal now share the exact lock graph reverse
   dependency check. Deactivation checks the prospective active selection
   transactionally, and uninstall retains the active rollback-predecessor

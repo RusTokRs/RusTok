@@ -6277,6 +6277,112 @@ workspace Rust Formatting was still running at verification.
 Concurrent owner changes were retained. No full package/workspace tests,
 Clippy, local build or external analyzer was manually initiated.
 
+### D09: reuse working patch preflight path storage — 2026-12-25
+
+Input main `a1bb74a9f570bc0c663e45d054bd7675f45d2f66`.
+Working-tree patch preparation previously allocated a fresh root path
+for every file group. Reuse one transient path buffer, reset to the
+repository root for each file. Every component is still checked with
+fresh filesystem metadata; do not cache or relax admission checks.
+Preserve staged blob semantics, missing file error paths, sorting
+and advisory patch bytes. No measured RSS or throughput improvement
+is claimed.
+
+**Verification:** [Doctor Focused Tests run 51828520432](https://github.com/RusTokRs/RusTok/actions/runs/51828520432)
+(job 160231667764) on `b5e575a48ae762a2aa39cc34191468b3c3638883`
+passed Doctor formatting and exactly three tests with zero failures:
+`report::tests::working_patch_preflight_reuses_path_across_distinct_files`,
+`patch_rejects_working_tree_symlinks_but_preserves_staged_blob_semantics`,
+and `patch_preserves_crlf_and_missing_final_newline`.
+The new real-file control verifies nested and shorter paths, refreshed
+missing-file admission and independent staged data. Existing symlink
+checks and isolated Git apply controls pass. Test commands took about
+16 seconds including compilation. Repository Ruleset Contract passed;
+automatic workspace Rust Formatting was queued at verification.
+No full package/workspace tests, Clippy, local build or external analyzer
+was manually initiated.
+
+### D09: standalone reacceptance after maintenance — 2026-12-25
+
+At the maintainer's request, freeze speculative and isolated polish and
+verify the shipped quality-scope acceptance again. The one-time
+[Doctor Acceptance run 51830690829](https://github.com/RusTokRs/RusTok/actions/runs/51830690829)
+(job 160238594438) on `3d05109ea9b1c1cb8e97bd515fdfa5be434e99c4`
+passed scoped formatting but stopped at strict Clippy:
+`clippy::byte_char_slices` in `report.rs`'s DiffPath separator.
+Full package, corpus, PR-base and catalog steps were skipped, so this
+run is not fresh acceptance evidence.
+
+The correction `586dbeeda56b827940d290f3e86658b28fab5450` uses the
+suggested equivalent byte string without suppressing the lint or
+changing patch output. [Doctor Focused Tests run 51830980051](https://github.com/RusTokRs/RusTok/actions/runs/51830980051)
+(job 160239497751) passed scoped formatting and exactly two tests:
+`report::tests::patch_path_formatter_preserves_plain_and_octal_quoted_bytes`
+and `patch_streams_quoted_unicode_paths_that_git_can_read`, both
+one passed and zero failed. Test commands took about 41 seconds
+including compilation. Repository Ruleset Contract passed; automatic
+workspace Rust Formatting failed while Doctor formatting passed.
+Strict Clippy and the full acceptance packet remain to be rerun with
+maintainer approval. No workspace build or general CI was dispatched.
+
+### D09: refresh moved owner controls after standalone acceptance — 2026-12-25
+
+The approved second [Doctor Acceptance run 51831603059](https://github.com/RusTokRs/RusTok/actions/runs/51831603059)
+(job 160241480788) on `e93f395b02a71d2e485ada4eda89f688f8269c3a`
+passed Doctor formatting and strict Clippy. The library suite returned
+432 passed / 3 failed / 5 ignored (440 tests); remaining package targets,
+corpus, PR-base and catalog stages did not run. The three failures refer
+to changed live owner source shapes: TenantLocaleCache migrated from
+LocalCache::get to SnapshotCache::try_get_with inside get_or_load_with,
+and the build worker materializer removed collect_materializer_output
+in favor of its consolidated process runner. These are stale test-only
+control assumptions, not evidence of defects in those owner modules.
+
+`0cb3e7db1a01b2aa157b35bc3a6d1e2baf01742d` retains the historical
+locale declaration/method and materializer join helper from accepted
+revision `f0ba9d7f3af93b9a6609025779de66a01ddcae6c` as fixed
+source excerpts. It preserves their previous assertions, checks
+the current locale observer's explicit out-of-scope boundary, and
+updates live negative controls to get_or_load_with and materialize,
+retaining settle_for_shutdown. The executable scanner, rule set,
+owner sources, and existing negative-control assertions are not modified.
+An initial focused run stopped at formatting; the formatting-only
+correction is included in the verified revision below.
+
+**Verification:** [Doctor Focused Tests run 51832267961](https://github.com/RusTokRs/RusTok/actions/runs/51832267961)
+(job 160243590934) on `5945ca021d6803c9d0d443835c8a1f9a7fb741b7` passed Doctor
+formatting and exactly three tests with zero failures:
+`hygiene::join_result_preview::join_result_retains_the_live_materializer_and_shutdown_controls`,
+`hygiene::parity_preview::state_effect_owner_controls_do_not_report_documented_operations`,
+and `hygiene::cache_generation_preview::locale_filter_observes_the_historical_immediate_option_filter`.
+The test commands took about 15 seconds including compilation. Repository
+Ruleset Contract passed; automatic workspace formatting was cancelled.
+A fresh full acceptance is still outstanding. No other module, general
+workspace build or external analyzer was initiated.
+
+### D09: align CLI assertion with the existing baseline admission contract — 2026-12-25
+
+The approved third [Doctor Acceptance run 51832987155](https://github.com/RusTokRs/RusTok/actions/runs/51832987155)
+(job 160245917301) on `3909171aca7f7e25378df740676a7b0c0fba6073`
+passed scoped formatting, strict Clippy and the full library suite:
+435 passed / 0 failed / 5 ignored. CLI returned 199 passed / 1 failed /
+1 ignored. The failing test expected the obsolete diagnostic
+"requires hygiene with --diff REF or --changed"; the actual fixed
+diagnostic includes both hygiene and security, consistent with the
+documented selection contract. Exit status remained 2 and stdout empty.
+Remaining integration targets, selected corpus, PR-base and catalog
+checks were not reached.
+
+Correction `af4e59f3b99913d7bf8e98ea60b11203884b5004` changes only the two stale expected diagnostic
+strings and checks empty stdout; no CLI behavior or scanner rule changes.
+[Doctor Focused Tests run 51833381051](https://github.com/RusTokRs/RusTok/actions/runs/51833381051)
+(job 160247136776) passed scoped formatting and exactly
+`only_new_requires_a_git_base_and_rejects_unpaired_compiler_diagnostics`
+(1 passed / 0 failed, about 11 seconds including compilation).
+Automatic workspace formatting failed while Doctor formatting passed;
+Repository Ruleset Contract was cancelled. Full acceptance remains
+outstanding. No general workspace build or other module changes.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.

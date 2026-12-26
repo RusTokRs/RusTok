@@ -45,7 +45,13 @@ adapters away from framework-specific runtime contexts.
 - `InstancePlacement`, `InstanceLayout`, read-only
   `inspect_instance_layout`, `bind_instance_placement`, and
   `prepare_instance_layout`. Runtime inspection never claims an unprepared
-  directory; installer binding is the only ownership transition.
+  directory; installer binding is the only ownership transition. Instance
+  and pending-marker IDs must be non-nil and exact. Marker reads are bounded
+  regular-file reads, and ambiguous or redirected markers/managed directories
+  are refused before promotion. An existing or pending ancestor instance
+  excludes a nested root. This precondition preserves foreign files and does
+  not perform automatic cleanup or claim protection against a concurrent
+  noncooperating administrator replacing directory components.
 - `verify_native_artifact_digest` rehashes a provisioned local artifact without
   writing, launching it, or proving an existing process identity.
 - `RoleMaterializationRequest`, `materialize_role`, and

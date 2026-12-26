@@ -633,7 +633,7 @@ async fn load_native_recovery_drain_context(
     ))
 }
 
-async fn read_recovery_journal(
+pub(super) async fn read_recovery_journal(
     tx: &DatabaseTransaction,
 ) -> Result<Vec<(String, i64)>, ModuleStaticDistributionRolloutError> {
     // The SQLite owner simulation exercises leases and fences without a

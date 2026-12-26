@@ -281,7 +281,7 @@ if (authenticateApply === -1 || admitRollout <= authenticateApply ||
 const cliApply = (installerCli.split('async fn install_apply_command(')[1] ?? '')
   .split('async fn install_status_command(')[0];
 const cliCapability = cliApply.indexOf('if !dry_run && !deployment_available');
-const cliPlan = cliApply.indexOf('parse_install_plan(args)?');
+const cliPlan = cliApply.indexOf('parse_install_plan(args, Some(dry_run))?');
 if (cliCapability === -1 || cliPlan <= cliCapability ||
     !cliApply.includes('DISTRIBUTION_DEPLOYMENT_UNAVAILABLE_CODE')) {
   fail('CLI apply must explain absent deployment capability before parsing the target plan');

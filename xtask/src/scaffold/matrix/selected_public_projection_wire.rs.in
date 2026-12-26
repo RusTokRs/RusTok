@@ -1,0 +1,200 @@
+// The test explicitly supplies effective module policy (not the host policy
+// resolver). Admission still uses the actual database settings and Channel port.
+struct FixturePolicy(SharedStaticModuleSettingsReader);
+
+#[async_trait::async_trait]
+impl ModuleEffectivePolicyReader for FixturePolicy {
+    async fn resolve(
+        &self,
+        tenant: Uuid,
+    ) -> Result<ModuleEffectivePolicyView, ModuleEffectivePolicyReaderError> {
+        let enabled = self
+            .0
+            .settings(tenant, MODULE)
+            .await
+            .map_err(|_| ModuleEffectivePolicyReaderError::Unavailable)?
+            .is_some_and(|snapshot| snapshot.enabled == Some(true));
+        Ok(ModuleEffectivePolicyView {
+            policy_revision: "fixture".into(),
+            decisions: vec![ModuleEffectivePolicyDecisionView {
+                module_slug: MODULE.into(),
+                enabled,
+                selection_source: ModuleEffectivePolicySelectionSource::TenantOverride,
+                policy_revision: "fixture".into(),
+                denial_reasons: vec![],
+            }],
+        })
+    }
+}
+
+#[derive(Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+struct WireRecord {
+    id: Uuid,
+    title: String,
+}
+
+#[derive(Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct WirePage {
+    items: Vec<WireRecord>,
+    has_more: bool,
+    next_cursor: Option<String>,
+}
+
+#[derive(Debug, Deserialize, PartialEq, Eq)]
+enum WireView {
+    List(WirePage),
+    Record(Option<WireRecord>),
+}
+
+fn schema(host: HostRuntimeContext, guard: Option<PublicSearchGuard>) -> PublicSchema {
+    let builder = Schema::build(PublicQuery::default(), EmptyMutation, EmptySubscription)
+        .data(attach_schema_data(&GraphqlRuntimeInputs::new(host)).unwrap());
+    match guard {
+        Some(guard) => builder.data(guard).finish(),
+        None => builder.finish(),
+    }
+}
+
+fn tenant_context(id: Uuid) -> TenantContext {
+    TenantContext {
+        id,
+        name: "Projection fixture".into(),
+        slug: id.to_string(),
+        domain: None,
+        settings: json!({}),
+        default_locale: "en".into(),
+        is_active: true,
+    }
+}
+
+fn context(tenant: Uuid, channel: Option<Uuid>) -> RequestContext {
+    RequestContext {
+        tenant_id: tenant,
+        user_id: None,
+        channel_id: channel,
+        channel_slug: channel.map(|id| id.to_string()),
+        channel_resolution_source: None,
+        locale: "en".into(),
+        correlation_id: "projection-fixture".into(),
+    }
+}
+
+fn list_request(tenant: Uuid, channel: Option<Uuid>, vars: Value) -> GraphqlRequest {
+    GraphqlRequest::new(LIST_DOCUMENT)
+        .variables(Variables::from_json(vars))
+        .data(tenant_context(tenant))
+        .data(context(tenant, channel))
+}
+
+fn detail_request(tenant: Uuid, channel: Uuid, id: Uuid) -> GraphqlRequest {
+    GraphqlRequest::new(DETAIL_DOCUMENT)
+        .variables(Variables::from_json(json!({"id":id,"locale":"fr"})))
+        .data(tenant_context(tenant))
+        .data(context(tenant, Some(channel)))
+}
+
+fn success<T: serde::de::DeserializeOwned>(response: GraphqlResponse, path: &'static str) -> T {
+    let envelope = serde_json::to_value(response).unwrap();
+    GraphqlCheck::new(path, &envelope)
+        .unwrap()
+        .assert_no_errors()
+        .unwrap()
+        .data_at(path)
+        .unwrap()
+}
+
+fn null_detail(response: GraphqlResponse) {
+    let envelope = serde_json::to_value(response).unwrap();
+    GraphqlCheck::new(DETAIL, &envelope)
+        .unwrap()
+        .assert_no_errors()
+        .unwrap()
+        .data_null(DETAIL)
+        .unwrap();
+}
+
+fn title_map(page: WirePage) -> BTreeMap<Uuid, String> {
+    let count = page.items.len();
+    let result: BTreeMap<_, _> = page
+        .items
+        .into_iter()
+        .map(|row| (row.id, row.title))
+        .collect();
+    assert_eq!(
+        result.len(),
+        count,
+        "a public page cannot contain duplicate rows"
+    );
+    result
+}
+
+fn empty(page: WirePage) {
+    assert_eq!(
+        page,
+        WirePage {
+            items: vec![],
+            has_more: false,
+            next_cursor: None
+        }
+    );
+}
+
+async fn http(
+    host: HostRuntimeContext,
+    tenant: Uuid,
+    channel: Option<Uuid>,
+    route: Value,
+    expected: StatusCode,
+) -> rustok_test_utils::response::axum::CollectedResponse {
+    let mut request = Request::post(ENDPOINT)
+        .header("content-type", "application/json")
+        .header("accept", "application/json")
+        .body(Body::from(json!({"route":route,"locale":"fr"}).to_string()))
+        .unwrap();
+    request
+        .extensions_mut()
+        .insert(TenantContextExtension(tenant_context(tenant)));
+    if let Some(id) = channel {
+        request
+            .extensions_mut()
+            .insert(ChannelContextExtension(ChannelContext {
+                id,
+                tenant_id: tenant,
+                slug: id.to_string(),
+                name: "Fixture".into(),
+                is_active: true,
+                status: "active".into(),
+                target_type: None,
+                target_value: None,
+                settings: json!({}),
+                resolution_source: ChannelResolutionSource::Host,
+                resolution_trace: Vec::new(),
+            }));
+    }
+    request.extensions_mut().insert(ResolvedRequestLocale {
+        requested_locale: Some("en".into()),
+        effective_locale: "en".into(),
+    });
+    let response =
+        leptos_axum::handle_server_fns_with_context(move || provide_context(host.clone()), request)
+            .await
+            .into_response();
+    collect(ENDPOINT, expected, response, 64 * 1024)
+        .await
+        .unwrap()
+}
+
+async fn mounted_page(
+    host: HostRuntimeContext,
+    tenant: Uuid,
+    channel: Option<Uuid>,
+    route: Value,
+) -> WirePage {
+    let collected = http(host, tenant, channel, route, StatusCode::OK).await;
+    let WireView::List(page) = collected.check().json().unwrap() else {
+        panic!("expected mounted collection page");
+    };
+    page
+}

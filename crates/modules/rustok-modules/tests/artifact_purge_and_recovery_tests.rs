@@ -25,7 +25,7 @@ use rustok_modules::{
     SeaOrmArtifactSettingsRecoveryService, canonical_schema_digest,
 };
 use rustok_storage::{LocalStorageConfig, ObjectKey, ObjectScope, ObjectZone, StorageRuntime};
-use sea_orm::{ConnectionTrait, Database, DbBackend, Statement};
+use sea_orm::{ConnectionTrait, Database, DbBackend, Statement, TransactionTrait};
 use sea_orm_migration::{MigrationTrait, SchemaManager};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
@@ -558,6 +558,21 @@ async fn test_separate_settings_and_data_purge_lifecycle() {
     )
     .expect("owner-scoped source key")
     .to_string();
+    database
+        .execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "INSERT INTO module_artifact_data_physical_keys
+             (storage_key, tenant_id, data_owner_id, namespace_instance_id, state)
+             VALUES (?1, ?2, ?3, ?4, 'reserved')",
+            vec![
+                object_key.clone().into(),
+                tenant_id.to_string().into(),
+                data_owner_id.to_string().into(),
+                namespace_instance_id.to_string().into(),
+            ],
+        ))
+        .await
+        .expect("reserve source physical identity");
     storage
         .objects
         .put(
@@ -566,13 +581,26 @@ async fn test_separate_settings_and_data_purge_lifecycle() {
         )
         .await
         .expect("source object bytes");
-    database.execute_raw(Statement::from_sql_and_values(DbBackend::Sqlite,
+    let publication = database.begin().await.expect("begin source publication");
+    publication
+        .execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "UPDATE module_artifact_data_physical_keys SET state='published' WHERE storage_key=?1",
+            vec![object_key.clone().into()],
+        ))
+        .await
+        .expect("publish source physical identity");
+    publication.execute_raw(Statement::from_sql_and_values(DbBackend::Sqlite,
         "INSERT INTO module_artifact_data_objects
          (tenant_id,data_owner_id,namespace_instance_id,object_name,storage_key,content_type,size_bytes,digest_sha256,
           revision,created_at,updated_at) VALUES (?1,?2,?3,'recovery-payload',?4,'application/octet-stream',?5,?6,1,?7,?7)",
         vec![tenant_id.to_string().into(),data_owner_id.to_string().into(),namespace_instance_id.to_string().into(),
              object_key.into(),i64::try_from(object_bytes.len()).unwrap().into(),object_digest.into(),Utc::now().into()]))
         .await.expect("source object metadata");
+    publication
+        .commit()
+        .await
+        .expect("commit source publication");
     let snapshot = snapshot_service
         .create(ArtifactDataSnapshotCreateRequest {
             scope: ArtifactDataScope {

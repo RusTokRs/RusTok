@@ -3706,8 +3706,7 @@ This is a tenant-scoped REST operator entry, not a platform-composition
 mutation. Both Admin Marketplace tabs consume its shared
 `rustok_api::module_marketplace` browser DTOs and explicit reviewed
 confirmation. Platform-wide admission, private registry credential-broker
-composition, explicit platform fallback serving approval and fleet
-PostgreSQL/real mounted OCI verification remain open. Authenticated
+composition and fleet-wide mounted OCI/host verification remain open. Authenticated
 GraphQL plain/governed activation and direct/transition rollback now bind
 the same direct-session operator and exact current deployment approval
 through owner selection. A missing deployment policy rejects new selection,
@@ -3717,13 +3716,21 @@ effective selection (or fresh enable of the effective provider) must match
 current deployment approval of its exact root and tenant-effective
 dependency/sandbox closure. A tenant can withdraw a selection without an
 approved replacement, or remove an inactive installation, under current
-operator authority. Legacy platform fallback is deliberately denied by the
-current tenant-only deployment approval. First explicit intent commits
+operator authority. A retained platform fallback is default-deny: an exact approved release entry
+in `RUSTOK_MODULE_INITIAL_ADMISSION_POLICY_JSON` must explicitly set
+`allow_platform_fallback: true` for that tenant, with current exact
+verification, grant and tenant-effective sandbox policy. This is tenant-effect
+approval only and grants no platform admission, activation or uninstall access. First explicit intent commits
 revision two from synthetic expected revision one; exact historical receipts
 retain their original revision and actor. The governed entry recovers exact
 recorded activation receipts before runtime readiness lookup. The
 `tenantArtifactInstallations` GraphQL inventory returns bounded tenant-owned
-admission facts and decimal CAS revisions, not node-observed readiness.
+admission facts and decimal CAS revisions, plus active inherited Optional
+platform rows (tenant intent only), exact intent and rollback predecessor facts.
+These are not node-observed readiness. Finalization revalidates current direct
+session/RBAC and deadline inside the owner transaction before closing the
+rollback window/releasing holds. Exact receipt retries require current operator
+authority. Both Leptos and Next.js use the protected GraphQL transition route.
 Timeout/transport loss does not prove that a commit failed; retry the
 original confirmation/key. No production rollout
 or activation is inferred from successful admission.

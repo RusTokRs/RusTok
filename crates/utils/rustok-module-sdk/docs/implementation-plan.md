@@ -16,12 +16,106 @@ or host infrastructure.
 - [x] Keep the independently versioned project renderer in
   `rustok-module-template` while this crate remains the sole guest binding
   owner.
-- [ ] Compile the exact rendered fixture with the pinned native Rust component
-  target and toolchain in isolated CI.
+- [x] Compile the exact rendered fixture with the pinned native Rust component
+  target and toolchain in isolated prepublication CI.
+- [x] Prove the resulting component satisfies the canonical worker root
+  interface without ambient imports in prepublication CI.
+- [x] Execute the exact generated guest in the real Wasmtime authoring sandbox.
 - [x] Publish SDK/template identity into the canonical module init/build CLI
   flow. `rustok module init` invokes the template renderer, returns exact SDK
   and template versions in its owner-local outcome, and produces the pinned
   source manifest consumed by the isolated build request.
+
+## Exact prepublication component fixture
+
+The [Rendered WASI Component Evidence workflow](../../../../.github/workflows/rendered-wasi-component.yml)
+renders the actual standalone template through its owner, checks the exact
+guest host-contract test and compiles the unchanged rendered sources with
+Rust 1.100.1 and `wasm32-wasip2`. The current SDK release `0.1.0` was not
+present in the crates.io index when preparing this fixture. CI therefore
+uses an explicit command-line Cargo patch for this checkout's SDK only,
+verifies the resolved identity, and generates a fixture lockfile. The
+rendered Cargo.toml is not edited. The worker's existing binary validator
+compares the real component's top-level import/export surface with the
+canonical SDK WIT contract; the retained evidence binds source-file digests,
+fixture lockfile, source revision and component digest.
+
+This is **prepublication** evidence, not a published SDK lock, actual
+`module init` success through crates.io, full worker WIT decoding,
+remote build admission or deployment. Local Wasmtime execution evidence is
+recorded separately below.
+[Run 51891598797](https://github.com/RusTokRs/RusTok/actions/runs/51891598797)
+on `d1155b6` passed the real ten-file renderer, exact generated host
+contract test, source guards and native WASI P2 build, preserving the
+rendered files. The actual binary passed parser validation but the worker
+root-interface comparison failed with `Mismatch`. The exact emitted root
+names will be retained before admission in the next run to identify the
+difference; the admitted WIT surface remains unchanged. Public registry
+publication, canonical CLI lockfile, worker validation and execution remain
+open.
+
+## Capability-only guest runtime
+
+[Run 51893633393](https://github.com/RusTokRs/RusTok/actions/runs/51893633393)
+on `d06111a` reproduced the worker refusal: the binary exposed the one
+intended broker import and fourteen additional WASI imports for environment,
+exit, console/terminal, monotonic clock and IO (all WASI 0.2.12), plus
+the expected `run` export. The compiler's native WASI P2 target is retained;
+no imports are admitted to accommodate the standard library.
+
+The SDK now selects synchronous `wit-bindgen` without `std` or async and
+offers an explicit `guest_runtime!()` macro for the WASI P2 `no_std` guest.
+The target-only, checksummed `dlmalloc 0.2.14` allocator uses Wasm linear
+memory growth, not host allocation services. Rust 1.100.1 provides
+`cabi_realloc` in its WASI standard library, so the SDK provides that
+canonical ABI function over the same guest allocator, checking layouts and
+trapping on invalid layouts or allocation failure. The template opts in;
+native host tests remain unchanged.
+[Run 51895545777](https://github.com/RusTokRs/RusTok/actions/runs/51895545777)
+on `8ed257d62c38ec6d180f92172653bee1a94e1135` passed all three exact
+tests and root-surface validation: actual component imports only
+`rustok:module/host@1.0.0`, exports only `run`, has 10,154 bytes and
+SHA-256 `9227412e7f8d73be69bebdf4bc35ebcd18656ae6d055e3d501c47cddb7b2d290`.
+[Run 51897848496](https://github.com/RusTokRs/RusTok/actions/runs/51897848496)
+on `4adee57` revalidated that same component and passed real Wasmtime
+execution: two exact scenario successes, one larger synthetic UTF-8
+round trip, and exact `CAPABILITY_DENIED` and
+`CAPABILITY_CONSTRAINT_DENIED` refusals. Each success made one broker
+call, consuming 2,023 / 2,023 / 4,545 fuel units and 1,179,648 bytes of
+linear memory. The Alloy generator now uses the same guest runtime; its
+separate compile and execution matrix [run 51899332056](https://github.com/RusTokRs/RusTok/actions/runs/51899332056)
+on `56bb72c` passed all eight Alloy and four template exact invocations.
+Alloy's 13,133-byte binary, SHA-256
+`e942487430c338e99bd734c3b2b8dbaf0ae099c1a22d40b65667610444c65043`,
+also imports only the broker and exports only `run`. It passed the
+same three successful requests and both denial controls.
+Production worker admission remains open. Published lockfile and strict
+dependency policy admission are still separate; pinned `wit-bindgen`
+includes a registry dependency build script, and `dlmalloc` locks
+the non-Wasm Unix dependency `libc`, which also has a build script.
+The worker checks every lock archive, not just selected target packages.
+A focused CI diagnostic now checks each actual fixture lock's fetched,
+checksum-verified registry archive with the worker's existing parser and
+requires refusal by the complete cache-staging gate with the unchanged
+policy. [Run 51902013907](https://github.com/RusTokRs/RusTok/actions/runs/51902013907)
+on `58608be` passed both diagnostic jobs: each checked 38 registry
+archives, 6,141,646 compressed bytes, lock digest
+`sha256:835c216471eff76354843afd70c00699c43a0aa3abceb162b970b9daff8c8fc8`.
+Twelve exact build-script denials and the complete cache-stage refusal
+are recorded in the [worker evidence](../../../workers/rustok-module-build-worker/docs/README.md#verified-cold-cargo-cache-current-worker-contract).
+The checkout SDK is not a published registry archive, and no policy
+exception is introduced. A separate diagnostic uses the real pinned
+`wasm-tools component wit -` on the exact compiled guest, records the
+decoded root identity and the unchanged worker WIT comparator outcome;
+its CI result is pending.
+
+The SDK and template package manifests declare their own unchanged
+`0.1.0` release identities in accordance with the
+[accepted worker decision](../../../../DECISIONS/2026-07-16-module-build-worker-transport.md#consequences).
+Workspace version inheritance had drifted from the independent provenance
+contract; the source guard now rejects that inheritance for either package
+without hardcoding the next release's number. No version bump or publication
+is performed.
 
 ## Completion Condition
 

@@ -112,6 +112,26 @@ pub trait ModuleStaticDistributionAgentPort: Send + Sync {
         ))
     }
 
+    /// Recovery has its own execution channel. No Update read or renewal
+    /// may consume the retained process's lease.
+    async fn read_native_recovery_serving(
+        &self,
+        _command: ModuleStaticNativeServingReadCommand,
+    ) -> Result<ModuleStaticNativeServingLease, ModuleStaticDistributionRolloutError> {
+        Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(
+            "native Recovery serving is not configured".into(),
+        ))
+    }
+
+    async fn renew_native_recovery_serving(
+        &self,
+        _command: ModuleStaticNativeServingRenewCommand,
+    ) -> Result<ModuleStaticNativeServingLease, ModuleStaticDistributionRolloutError> {
+        Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(
+            "native Recovery serving is not configured".into(),
+        ))
+    }
+
     /// Only the drain-supervisor transport may dispatch an authorized stop.
     async fn claim_native_drain(
         &self,
@@ -333,6 +353,24 @@ impl ModuleStaticDistributionAgentPort for SeaOrmModuleStaticDistributionAgentSe
         command: ModuleStaticNativeServingRenewCommand,
     ) -> Result<ModuleStaticNativeServingLease, ModuleStaticDistributionRolloutError> {
         self.inner.renew_authenticated_native_serving(command).await
+    }
+
+    async fn read_native_recovery_serving(
+        &self,
+        command: ModuleStaticNativeServingReadCommand,
+    ) -> Result<ModuleStaticNativeServingLease, ModuleStaticDistributionRolloutError> {
+        self.inner
+            .read_authenticated_native_recovery_serving(command)
+            .await
+    }
+
+    async fn renew_native_recovery_serving(
+        &self,
+        command: ModuleStaticNativeServingRenewCommand,
+    ) -> Result<ModuleStaticNativeServingLease, ModuleStaticDistributionRolloutError> {
+        self.inner
+            .renew_authenticated_native_recovery_serving(command)
+            .await
     }
 
     async fn claim_native_drain(

@@ -36,6 +36,7 @@ const buildContract = fs.readFileSync(
   path.join(root, 'crates/modules/rustok-modules/src/build.rs'),
   'utf8',
 );
+const templateManifest = fs.readFileSync(path.join(templateRoot, 'Cargo.toml'), 'utf8');
 const sdkManifest = fs.readFileSync(
   path.join(root, 'crates/utils/rustok-module-sdk/Cargo.toml'),
   'utf8',
@@ -69,7 +70,11 @@ assert.ok(
   'generated Cargo manifest must use Rust 2024, exact SDK identity, and cdylib output',
 );
 assert.ok(
-  guestTemplate.includes('"{\\"topic\\":\\"module.{{slug}}.executed\\",\\"payload\\":"') &&
+  guestTemplate.includes('rustok_module_sdk::guest_runtime!();') &&
+    guestTemplate.includes('target_env = "p2"') &&
+    guestTemplate.includes('no_std') &&
+    guestTemplate.includes('use alloc::string::String;') &&
+    guestTemplate.includes('"{\\"topic\\":\\"module.{{slug}}.executed\\",\\"payload\\":"') &&
     sandboxScenario.includes('"name": "platform.events"') &&
     sandboxScenario.includes('"topics": ["module.{{slug}}.executed"]') &&
     sandboxScenario.includes('"outcome": "success"'),
@@ -114,7 +119,14 @@ assert.ok(
     nativeIndexGuide.includes('writes directly to `index_entities`'),
   'native module guide must retain schema, replay, ingestion, and ownership requirements',
 );
-assert.match(sdkManifest, /^version = "0\.1\.0"$/m);
+// External release identities are independent provenance inputs. Cargo
+// validates SemVer; the guard rejects accidental workspace version inheritance.
+for (const [owner, manifest] of [['SDK', sdkManifest], ['template', templateManifest]]) {
+  assert.match(manifest, /^version = "\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]+)?"$/m,
+    `${owner} must declare its own release version`);
+  assert.doesNotMatch(manifest, /^version\.workspace\s*=/m,
+    `${owner} release must not inherit the host workspace version`);
+}
 
 console.log(
   '[verify-module-template] canonical standalone template and Index boundary verified',

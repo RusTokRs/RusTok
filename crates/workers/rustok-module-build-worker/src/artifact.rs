@@ -1024,6 +1024,149 @@ mod tests {
         }
     }
 
+    #[cfg(target_os = "linux")]
+    fn read_rendered_component_fixture() -> Vec<u8> {
+        assert_eq!(
+            std::env::var("RUSTOK_RENDERED_COMPONENT_CI")
+                .ok()
+                .as_deref(),
+            Some("1")
+        );
+        let root = PathBuf::from(std::env::var_os("RUNNER_TEMP").expect("CI temp directory"))
+            .canonicalize()
+            .unwrap();
+        let path = root
+            .join("rendered-module-component-target/wasm32-wasip2/release/contract_module.wasm");
+        let metadata = fs::symlink_metadata(&path).unwrap();
+        assert!(metadata.is_file() && metadata.len() <= MAX_COMPONENT_BYTES);
+        let bytes = fs::read(&path).unwrap();
+        Validator::new().validate_all(&bytes).unwrap();
+        bytes
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "requires the exact rendered WASI P2 component from the CI fixture"]
+    fn rendered_template_component_has_admitted_root_interface() {
+        let bytes = read_rendered_component_fixture();
+        let interface =
+            inspect_component_interface(&bytes).expect("valid component root interface");
+        // Emit only the bounded root names of this generated fixture before
+        // admission, so a mismatch can be diagnosed without changing policy.
+        println!(
+            "rendered-component-root: imports={:?} exports={:?}",
+            interface.imports, interface.exports
+        );
+        // Compare actual binary imports/exports with the SDK's existing WIT,
+        // using the worker's canonical surface comparison (not a second list).
+        let wit = include_str!("../../../utils/rustok-module-sdk/wit/module-runtime.wit");
+        inspect_wit_contract(
+            &interface,
+            rustok_modules::MODULE_BUILD_WIT_WORLD,
+            rustok_modules::MODULE_BUILD_WIT_VERSION,
+            wit,
+        )
+        .expect("rendered component must expose exactly the admitted root surface");
+        println!(
+            "rendered-component: imports={} exports={} bytes={} sha256={}",
+            interface.imports.len(),
+            interface.exports.len(),
+            bytes.len(),
+            hex::encode(Sha256::digest(&bytes))
+        );
+    }
+
+    /// Observe the real pinned extractor's package/world identity. This is a
+    /// diagnostic, not a passing worker admission: a semantic mismatch is
+    /// explicitly reported and the production comparison remains unchanged.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    #[ignore = "requires the rendered component and verified wasm-tools CI fixture"]
+    async fn rendered_component_reports_extracted_wit_contract_decision() {
+        let component = read_rendered_component_fixture();
+        let interface = inspect_component_interface(&component).unwrap();
+        let root = PathBuf::from(std::env::var_os("RUNNER_TEMP").expect("CI temp directory"))
+            .canonicalize()
+            .unwrap();
+        let tool_digest = "sha256:694cb37dcda84a5d557334c1db882b986e43061abdb0af976b41b1614ee4530b";
+        let inspector = WitContractInspector::new(
+            root.join("rustok-wasm-tools/wasm-tools"),
+            tool_digest.to_owned(),
+        )
+        .expect("exact verified wasm-tools release binary");
+        assert!(inspector.is_ready());
+        let wit = run_wasm_tools_wit(
+            &inspector.wasm_tools,
+            &component,
+            16 * 1024,
+            Instant::now() + std::time::Duration::from_secs(15),
+        )
+        .await
+        .expect("actual pinned WIT extraction");
+        let mut resolve = Resolve::default();
+        let package_id = resolve
+            .push_str("component.wit", &wit)
+            .unwrap_or_else(|error| {
+                panic!(
+                    "actual extracted WIT could not be resolved: {error}; bounded output: {wit:?}"
+                )
+            });
+        let package = &resolve.packages[package_id];
+        assert_eq!(
+            package.worlds.len(),
+            1,
+            "fixture must decode to one root world"
+        );
+        let world_id = *package.worlds.values().next().unwrap();
+        let world = &resolve.worlds[world_id];
+        let imports = world_surface_names(&resolve, world.imports.keys()).unwrap();
+        let exports = world_surface_names(&resolve, world.exports.keys()).unwrap();
+        let actual = normalize_interface_for_wit(&interface).unwrap();
+        assert_eq!(imports, actual.imports);
+        assert_eq!(exports, actual.exports);
+        // Check the actual extractor output, not the SDK source used by the
+        // earlier root comparison. Preserve both outcomes as precise evidence
+        // while investigating the native component identity.
+        let expected_world = rustok_modules::MODULE_BUILD_WIT_WORLD;
+        let expected_version = rustok_modules::MODULE_BUILD_WIT_VERSION;
+        let decision =
+            match inspect_wit_contract(&interface, expected_world, expected_version, &wit) {
+                Ok(()) => "accepted_by_current_wit_comparator",
+                Err(WitContractError::Mismatch) => "wit_contract_mismatch",
+                Err(other) => panic!("unexpected extractor/comparator error: {other}"),
+            };
+        let canonical = include_str!("../../../utils/rustok-module-sdk/wit/module-runtime.wit");
+        inspect_wit_contract(&interface, expected_world, expected_version, canonical)
+            .expect("canonical source/root comparison control");
+        assert!(matches!(
+            inspect_wit_contract(
+                &interface,
+                "rustok:module/not-the-world",
+                expected_version,
+                canonical
+            ),
+            Err(WitContractError::Mismatch)
+        ));
+        println!(
+            "rendered-extracted-wit: {}",
+            json!({
+                "scope": "checkout-sdk-extracted-wit-diagnostic",
+                "component_sha256": hex::encode(Sha256::digest(&component)),
+                "tool_sha256": inspector.digest(),
+                "extracted_wit_sha256": hex::encode(Sha256::digest(wit.as_bytes())),
+                "extracted_wit_bytes": wit.len(),
+                "canonical_wit_sha256": hex::encode(Sha256::digest(canonical.as_bytes())),
+                "decoded_package": package.name.to_string(),
+                "decoded_world": world.name,
+                "imports": imports,
+                "exports": exports,
+                "expected_world": expected_world,
+                "expected_version": expected_version,
+                "decision": decision,
+            })
+        );
+    }
+
     #[test]
     fn provenance_rejects_a_substituted_immutable_request_fact() {
         let document = provenance();

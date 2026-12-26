@@ -474,6 +474,17 @@ impl StockActivation {
         let exchange = with_agent_cutover()
             .then(|| AgentExchange::provision(self, &mut agent_config["successor"]));
         let recovery_exit = self.target.join("recovery-exit.json");
+        let recovery_controller_loss =
+            std::env::var_os("RUSTOK_NATIVE_STOCK_RECOVERY_BRIDGE_DROP_CONTROLLER").is_some();
+        if recovery_controller_loss {
+            assert!(
+                with_recovery_execution()
+                    && std::env::var_os("RUSTOK_NATIVE_STOCK_RECOVERY_LAUNCH_CLI").is_some()
+                    && std::env::var_os("RUSTOK_NATIVE_STOCK_RECOVERY_BOOT_AGENT").is_some()
+                    && std::env::var_os("RUSTOK_NATIVE_STOCK_RECOVERY_BRIDGE").is_some(),
+                "controller-loss evidence requires the actual managed Recovery bridge"
+            );
+        }
         if with_recovery_execution() {
             assert!(with_recovery_cli() && predecessor_binary().is_some() && exchange.is_some());
             assert!(
@@ -718,7 +729,7 @@ impl StockActivation {
                                 .is_err()
                         );
                         emit_stock_evidence(format_args!(
-                            "PASS: real Recovery closed ingress and cleanly stopped the exact Content PID; owner heads did not cut over"
+                            "PASS: real Recovery closed ingress and cleanly stopped the exact successor PID; owner heads did not cut over"
                         ));
                     } else {
                         assert!(
@@ -758,7 +769,17 @@ impl StockActivation {
                 .unwrap()
                 .success()
         );
-        assert!(!fence.exists(), "clean exit should release the local fence");
+        if recovery_controller_loss {
+            // The Update agent settled its authorized stop, but the later
+            // Recovery agent lost its owner connection. Its ordinary child
+            // exit is not permission to clear the shared local launch fence.
+            assert!(
+                fence.is_file(),
+                "Recovery control loss must retain the local fence"
+            );
+        } else {
+            assert!(!fence.exists(), "clean exit should release the local fence");
+        }
         assert!(TcpStream::connect(endpoint).await.is_err());
         if let Some(exchange) = &exchange {
             assert!(
@@ -768,7 +789,15 @@ impl StockActivation {
             );
         }
         agent.confirm_descendant_completion().await.unwrap();
-        if let Some((probe, predecessor, old_ingress_port)) = rollback_probe {
+        if recovery_controller_loss {
+            assert!(rollback_probe.is_some());
+            // Never start the normal-serving fixture host around a retained
+            // launch fence. The inner Recovery test already proved the exact
+            // child stopped, ingress closed, journal and owner heads unchanged.
+            emit_stock_evidence(format_args!(
+                "PASS: Recovery controller loss retained the local launch fence; no follow-up host launched"
+            ));
+        } else if let Some((probe, predecessor, old_ingress_port)) = rollback_probe {
             probe
                 .verify_after_shutdown(db, fixture, &predecessor, old_ingress_port)
                 .await;
@@ -1352,7 +1381,7 @@ impl StockActivation {
                     journal
                 );
                 emit_stock_evidence(format_args!(
-                    "PASS: retained Content PID consumed Recovery worker admission once and reported {:?} diagnostics; business routes returned 503; journal and rollout unchanged",
+                    "PASS: retained native PID consumed Recovery worker admission once and reported {:?} diagnostics; business routes returned 503; journal and rollout unchanged",
                     observation.status
                 ));
                 if std::env::var_os("RUSTOK_NATIVE_STOCK_RECOVERY_TRAFFIC").is_some() {
@@ -1420,7 +1449,7 @@ impl StockActivation {
             );
             recovery_completion.confirm();
             emit_stock_evidence(format_args!(
-                "PASS: agent booted and acknowledged the exact retained Content PID with no listener, workers or cutover before worker delivery"
+                "PASS: agent booted and acknowledged the exact retained native PID with no listener, workers or cutover before worker delivery"
             ));
         }
     }
@@ -1694,7 +1723,7 @@ impl StockActivation {
                     "controller loss must close the listener before total expiry"
                 );
                 emit_stock_evidence(format_args!(
-                    "PASS: Recovery loopback bridge served persisted Content accounts and withdrew on lost controller connection before expiry"
+                    "PASS: Recovery loopback bridge served persisted accounts and withdrew on lost controller connection before expiry"
                 ));
                 return;
             }
@@ -1732,7 +1761,7 @@ impl StockActivation {
                     .is_err()
             );
             emit_stock_evidence(format_args!(
-                "PASS: Recovery loopback bridge served persisted Content accounts and withdrew by its original deadline"
+                "PASS: Recovery loopback bridge served persisted accounts and withdrew by its original deadline"
             ));
             if std::env::var_os("RUSTOK_NATIVE_STOCK_RECOVERY_CUTOVER").is_some() {
                 let config = self.target.join("recovery-cutover-config.json");
@@ -1794,7 +1823,7 @@ impl StockActivation {
         );
         assert!(PathBuf::from(format!("/proc/{}", grant.observation.boot.process_id)).is_dir());
         emit_stock_evidence(format_args!(
-            "PASS: exact retained Content PID consumed one loopback traffic grant, served existing accounts, and closed business routes by expiry while diagnostics stayed ok"
+            "PASS: exact retained native PID consumed one loopback traffic grant, served existing accounts, and closed business routes by expiry while diagnostics stayed ok"
         ));
     }
 
@@ -2330,7 +2359,33 @@ impl StockActivation {
 
         let result = self.cli("update-activate-plan", &cfg, &key_text).await;
         let plan: Value = cli_json(result);
-        assert_eq!(plan["lease"], serde_json::to_value(renewed).unwrap());
+        // Renewal returns a fresh, shorter transport budget at settlement;
+        // activation inspection returns the original durable issue time.
+        // Match the exact persisted lease and observation, allowing only
+        // that intentional clock-sample difference from the renewal reply.
+        let tx = db.begin().await.unwrap();
+        let stored =
+            super::super::native_serving::load_serving_lease(&tx, rollout, renewed.lease_key)
+                .await
+                .unwrap()
+                .unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(plan["lease"], serde_json::to_value(&stored.lease).unwrap());
+        assert_eq!(plan["executor_id"], json!(stored.executor_id));
+        assert_eq!(
+            plan["observation_digest"],
+            json!(stored.last_observation_digest)
+        );
+        assert!(stored.lease.issued_at <= renewed.issued_at);
+        assert!(stored.lease.remaining_window().is_some());
+        assert!(renewed.remaining_window().is_some());
+        assert_eq!(
+            stored.lease,
+            ModuleStaticNativeServingLease {
+                issued_at: stored.lease.issued_at,
+                ..renewed.clone()
+            }
+        );
         let payload = json!({
             "contract": "rustok.core_update_activation",
             "rollout_id": rollout, "lease_key": renewed.lease_key,

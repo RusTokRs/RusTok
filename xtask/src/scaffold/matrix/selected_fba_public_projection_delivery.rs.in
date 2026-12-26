@@ -1,0 +1,152 @@
+// The owner writes real sealed facts. The normal relay settles them only
+// after acknowledged delivery to both host-side projection handlers.
+struct Delivery {
+    relay: OutboxRelay,
+    target: Arc<AcknowledgedModuleDelivery>,
+    dispatcher: RunningDispatcher,
+}
+
+async fn pending_envelopes(db: &DatabaseConnection, count: usize) -> Vec<ContractEventEnvelope> {
+    let rows = SysEvents::find().all(db).await.unwrap();
+    assert_eq!(rows.len(), count);
+    rows.into_iter()
+        .map(|row| {
+            assert_eq!(row.event_type, LOCALIZED_INDEX_REFRESH_EVENT_TYPE);
+            assert_eq!(row.status, SysEventStatus::Pending);
+            assert_eq!(row.retry_count, 0);
+            assert!(row.dispatched_at.is_none());
+            serde_json::from_value(row.payload).unwrap()
+        })
+        .collect()
+}
+
+impl Delivery {
+    fn new(
+        db: &DatabaseConnection,
+        index: &[Arc<dyn EventHandler>],
+        search: &[Arc<dyn EventHandler>],
+    ) -> Self {
+        let bus = EventBus::new();
+        let mut dispatcher = EventDispatcher::new(bus.clone());
+        for handler in index.iter().chain(search) {
+            dispatcher.register_boxed(handler.clone());
+        }
+        let dispatcher = dispatcher.start_with_contract_delivery().unwrap();
+        let target = Arc::new(AcknowledgedModuleDelivery::new(bus).unwrap());
+        let relay = OutboxRelay::new(db.clone(), target.clone());
+        Self {
+            relay,
+            target,
+            dispatcher,
+        }
+    }
+
+    async fn fail_one(&self, owner: &DatabaseConnection, host: &DatabaseConnection) -> Uuid {
+        assert_eq!(self.relay.process_pending_once(Some(1)).await.unwrap(), 1);
+        let rows = SysEvents::find().all(owner).await.unwrap();
+        assert!(rows.iter().all(|row| row.status == SysEventStatus::Pending
+            && row.dispatched_at.is_none()
+            && row.claimed_at.is_none()));
+        let [retry]: [_; 1] = rows
+            .iter()
+            .filter(|row| row.retry_count != 0)
+            .collect::<Vec<_>>()
+            .try_into()
+            .unwrap();
+        assert_eq!(retry.retry_count, 1);
+        assert!(retry.next_attempt_at.is_some());
+        assert!(retry.last_error.is_some());
+        assert_eq!(
+            projection_rows(host).await,
+            (vec![], vec![]),
+            "an unavailable remote owner cannot produce either projection"
+        );
+        retry.id
+    }
+
+    async fn drain(&self, owner: &DatabaseConnection, count: usize, retry: Uuid) {
+        // Let the production DB-clock retry become due; never edit its
+        // schedule, status or claim directly in the fixture.
+        tokio::time::timeout(Duration::from_secs(30), async {
+            loop {
+                self.relay.process_pending_once(None).await.unwrap();
+                let rows = SysEvents::find().all(owner).await.unwrap();
+                assert_eq!(rows.len(), count);
+                assert!(rows.iter().all(|row| row.status != SysEventStatus::Failed));
+                if rows
+                    .iter()
+                    .all(|row| row.status == SysEventStatus::Dispatched)
+                {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .expect("owner recovery must settle all projection deliveries");
+        self.assert_settled(owner, count, retry).await;
+    }
+
+    async fn assert_settled(&self, owner: &DatabaseConnection, count: usize, retry: Uuid) {
+        assert_eq!(self.relay.process_pending_once(None).await.unwrap(), 0);
+        let rows = SysEvents::find().all(owner).await.unwrap();
+        assert_eq!(rows.len(), count);
+        for row in rows {
+            assert_eq!(row.status, SysEventStatus::Dispatched);
+            assert!(row.dispatched_at.is_some());
+            assert!(row.claimed_at.is_none());
+            assert_eq!(row.retry_count, i32::from(row.id == retry));
+        }
+    }
+}
+
+type ProjectionRows = (
+    Vec<(Uuid, Uuid, String, i64, bool)>,
+    Vec<(Uuid, Uuid, String, String)>,
+);
+
+async fn projection_rows(db: &DatabaseConnection) -> ProjectionRows {
+    let index = db.query_all_raw(Statement::from_string(db.get_database_backend(),
+        "SELECT tenant_id, entity_id, locale_key, CAST(source_version AS BIGINT) AS version, is_deleted FROM index_entities ORDER BY tenant_id, entity_id, locale_key"
+    )).await.unwrap().into_iter().map(|row| (
+        row.try_get("", "tenant_id").unwrap(),
+        row.try_get("", "entity_id").unwrap(),
+        row.try_get("", "locale_key").unwrap(),
+        row.try_get("", "version").unwrap(),
+        row.try_get("", "is_deleted").unwrap()
+    )).collect();
+    let search = db.query_all_raw(Statement::from_string(db.get_database_backend(),
+        "SELECT tenant_id, document_id, locale, title FROM search_documents ORDER BY tenant_id, document_id, locale"
+    )).await.unwrap().into_iter().map(|row| (
+        row.try_get("", "tenant_id").unwrap(),
+        row.try_get("", "document_id").unwrap(),
+        row.try_get("", "locale").unwrap(),
+        row.try_get("", "title").unwrap()
+    )).collect();
+    (index, search)
+}
+
+// The existing host channel, not just a newly connected writer, must
+// recover before the scheduled relay attempt is admitted.
+async fn await_reader(public: &PublicSchema, tenant: Uuid, channel: Uuid, record: Uuid) {
+    tokio::time::timeout(Duration::from_secs(15), async {
+        loop {
+            let response = public
+                .execute(detail_request(tenant, channel, record))
+                .await;
+            if response.errors.is_empty()
+                && response
+                    .data
+                    .into_json()
+                    .unwrap()
+                    .pointer(DETAIL)
+                    .is_some_and(|record| !record.is_null())
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .expect("existing remote reader recovers");
+}

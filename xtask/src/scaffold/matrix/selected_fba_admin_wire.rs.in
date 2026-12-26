@@ -1,0 +1,152 @@
+fn schema(host: HostRuntimeContext) -> AdminSchema {
+    Schema::build(
+        ScaffoldMatrixFbaProjectionApiQuery::default(),
+        ScaffoldMatrixFbaProjectionApiAdminMutation,
+        EmptySubscription,
+    )
+    .data(attach_schema_data(&GraphqlRuntimeInputs::new(host)).unwrap())
+    .finish()
+}
+
+fn request(
+    doc: &str,
+    variables: Value,
+    scope: Uuid,
+    actor: Option<&AuthContext>,
+) -> GraphqlRequest {
+    let request = GraphqlRequest::new(doc)
+        .variables(Variables::from_json(variables))
+        .data(tenant(scope))
+        .data(RequestContext {
+            tenant_id: scope,
+            user_id: actor.map(|auth| auth.user_id),
+            channel_id: None,
+            channel_slug: None,
+            channel_resolution_source: None,
+            locale: "fr".into(),
+            correlation_id: Uuid::new_v4().to_string(),
+        });
+    match actor {
+        Some(auth) => request.data(auth.clone()),
+        None => request,
+    }
+}
+fn success<T: DeserializeOwned>(response: GraphqlResponse, path: &'static str) -> T {
+    let value = serde_json::to_value(response).unwrap();
+    GraphqlCheck::new(path, &value)
+        .unwrap()
+        .assert_no_errors()
+        .unwrap()
+        .data_at(path)
+        .unwrap()
+}
+fn rejected(response: GraphqlResponse, path: &'static str, code: &str) {
+    let value = serde_json::to_value(response).unwrap();
+    let check = GraphqlCheck::new(path, &value).unwrap();
+    check.assert_error_count(1).unwrap();
+    check.error_code(0, code).unwrap();
+    check
+        .error_path(0, &[json!(path.strip_prefix('/').unwrap())])
+        .unwrap();
+    check.data_missing(path).unwrap();
+}
+
+async fn http(
+    host: &HostRuntimeContext,
+    operation: &'static str,
+    scope: Uuid,
+    actor: Option<&AuthContext>,
+    body: Value,
+) -> axum::response::Response {
+    let mut req = Request::post(format!("/api/fn/{MODULE}/admin/{operation}"))
+        .header("content-type", "application/json")
+        .body(Body::from(body.to_string()))
+        .unwrap();
+    req.extensions_mut()
+        .insert(TenantContextExtension(tenant(scope)));
+    req.extensions_mut()
+        .insert(rustok_api::request::NativeReadAuthority::http());
+    req.extensions_mut().insert(ResolvedRequestLocale {
+        requested_locale: Some("fr".into()),
+        effective_locale: "fr".into(),
+    });
+    if let Some(actor) = actor {
+        req.extensions_mut()
+            .insert(AuthContextExtension(actor.clone()));
+        req.extensions_mut()
+            .insert(AuthPrincipalContextExtension(AuthPrincipalContext::new(
+                AuthPrincipalKind::DirectUser,
+            )));
+    }
+    let host = host.clone();
+    leptos_axum::handle_server_fns_with_context(move || provide_context(host.clone()), req)
+        .await
+        .into_response()
+}
+async fn mounted<T: DeserializeOwned>(
+    host: &HostRuntimeContext,
+    operation: &'static str,
+    scope: Uuid,
+    actor: &AuthContext,
+    body: Value,
+) -> T {
+    collect(
+        operation,
+        StatusCode::OK,
+        http(host, operation, scope, Some(actor), body).await,
+        64 * 1024,
+    )
+    .await
+    .unwrap()
+    .check()
+    .json()
+    .unwrap()
+}
+async fn blocked(
+    host: &HostRuntimeContext,
+    operation: &'static str,
+    scope: Uuid,
+    actor: Option<&AuthContext>,
+    body: Value,
+    code: &str,
+) {
+    let response = collect(
+        operation,
+        StatusCode::INTERNAL_SERVER_ERROR,
+        http(host, operation, scope, actor, body).await,
+        64 * 1024,
+    )
+    .await
+    .unwrap();
+    response
+        .header(
+            axum::http::HeaderName::from_static("serverfnerror"),
+            &format!("/api/fn/{MODULE}/admin/{operation}"),
+        )
+        .unwrap();
+    let text = response.check().text("text/plain").unwrap();
+    assert!(
+        text.starts_with(&format!("ServerError|{code}: ")),
+        "expected {code}, got {text}"
+    );
+}
+
+#[derive(Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Record {
+    id: Uuid,
+    revision: String,
+    published: bool,
+    title: String,
+    requested_locale: String,
+    effective_locale: String,
+    available_locales: Vec<String>,
+}
+#[derive(Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Page {
+    items: Vec<Record>,
+    total: u64,
+    page: u32,
+    per_page: u16,
+}

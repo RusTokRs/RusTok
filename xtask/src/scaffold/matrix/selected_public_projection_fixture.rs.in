@@ -1,0 +1,397 @@
+// Selected native public projection contract, with independent wire decoding.
+include!("support/projection.rs");
+
+#[tokio::test]
+#[ignore = "requires explicitly disposable PostgreSQL with CREATE DATABASE and Index/Search extensions"]
+async fn postgres_generated_selected_public_projection_contract() {
+    let url = std::env::var("RUSTOK_SCAFFOLD_TEST_POSTGRES_URL")
+        .expect("set a dedicated disposable PostgreSQL URL");
+    let name = unique_postgres_database_name("scaffold_public_projection");
+    with_postgres_database(&url, &name, |fixture| async move {
+        assert_contract(fixture.connection()).await;
+        Ok::<_, sea_orm::DbErr>(())
+    })
+    .await
+    .unwrap();
+}
+
+async fn assert_contract(db: DatabaseConnection) {
+    let _ = any_spawner::Executor::init_tokio();
+    migrate(&db).await;
+    let tenant = Uuid::new_v4();
+    let foreign = Uuid::new_v4();
+    let channel = seed_scope(&db, tenant).await;
+    let foreign_channel = seed_scope(&db, foreign).await;
+    let registry = rustok_distribution::build_registry();
+    assert!(registry.contains(MODULE));
+    for owner in ["product", "blog", "forum", "accounting"] {
+        assert!(!registry.contains(owner));
+    }
+    let mut extensions = rustok_distribution::build_runtime_extensions(&registry).unwrap();
+    materialize_postgres_index_query_runtime(&mut extensions, db.clone())
+        .unwrap()
+        .unwrap();
+    materialize_postgres_index_sources(&mut extensions, db.clone()).unwrap();
+    let index = extensions
+        .get::<SharedPublicLocalizedBrowsePort>()
+        .expect("real selected Index public port")
+        .clone();
+
+    let settings = DatabaseStaticModuleSettingsReader::shared(db.clone());
+    let policy = SharedModuleEffectivePolicyReader(Arc::new(FixturePolicy(settings.clone())));
+    let channels = rustok_channel::ports::in_process_active_selection_port(db.clone());
+    extensions.insert(settings.clone());
+    extensions.insert(policy.clone());
+    extensions.insert(channels.clone());
+    let mut audience = SearchAudienceRegistry::new();
+    audience
+        .register_publication_sources(&db, &extensions)
+        .unwrap();
+    assert_eq!(
+        audience.audience_class(MODULE),
+        Some(SearchAudienceClass::Gated)
+    );
+    let search =
+        rustok_search::public_ranked_search::in_process_public_ranked_search(db.clone(), audience);
+    let mut listeners = ModuleEventListenerRegistry::new();
+    let listener_context = ModuleEventListenerContext {
+        db: db.clone(),
+        extensions: &extensions,
+    };
+    IndexModule.register_event_listeners(&mut listeners, &listener_context);
+    SearchModule.register_event_listeners(&mut listeners, &listener_context);
+    let handlers = listeners.into_handlers();
+
+    let host = HostRuntimeContext::new(db.clone())
+        .with_shared_value(settings)
+        .with_shared_value(policy)
+        .with_shared_value(channels)
+        .with_shared_value(index)
+        .with_shared_value(search);
+    let public = schema(host.clone(), None);
+    let quota = schema(
+        host.clone(),
+        Some(PublicSearchGuard(|_| {
+            Box::pin(async { Err(FieldError::new("Projection fixture quota refused")) })
+        })),
+    );
+    let owner = ProductService::new(
+        db.clone(),
+        Resource::Posts,
+        TransactionalEventBus::new_strict(Arc::new(OutboxTransport::new(db.clone()))),
+    );
+    let security = SecurityContext::system();
+    let title = |value: &str| SaveProductTitle {
+        locale: "fr".into(),
+        title: value.into(),
+    };
+    let a = owner
+        .create(tenant, &security, title("Magnolia Alpha"))
+        .await
+        .unwrap();
+    let b = owner
+        .create(tenant, &security, title("Magnolia Beta"))
+        .await
+        .unwrap();
+    let c = owner
+        .create(tenant, &security, title("Orchid"))
+        .await
+        .unwrap();
+    let draft = owner
+        .create(tenant, &security, title("Magnolia hidden draft"))
+        .await
+        .unwrap();
+    let other = owner
+        .create(foreign, &security, title("Magnolia other tenant"))
+        .await
+        .unwrap();
+    let a = owner
+        .set_publication(tenant, &security, a.id, a.revision, true, "fr")
+        .await
+        .unwrap();
+    let b = owner
+        .set_publication(tenant, &security, b.id, b.revision, true, "fr")
+        .await
+        .unwrap();
+    owner
+        .set_publication(tenant, &security, c.id, c.revision, true, "fr")
+        .await
+        .unwrap();
+    owner
+        .set_publication(foreign, &security, other.id, other.revision, true, "fr")
+        .await
+        .unwrap();
+
+    let browse = |first: u32, after: Option<&str>| {
+        list_request(
+            tenant,
+            Some(channel),
+            json!({"first":first,"after":after,"locale":"fr"}),
+        )
+    };
+    let ranked = |first: u32, page: u32| {
+        list_request(
+            tenant,
+            Some(channel),
+            json!({"first":first,"search":"Magnolia","page":page,"locale":"fr"}),
+        )
+    };
+    // Publications are durable first; neither actual projection has replayed.
+    empty(success(public.execute(browse(25, None)).await, RECORDS));
+    empty(success(public.execute(ranked(25, 1)).await, RECORDS));
+    let before = SysEvents::find().count(&db).await.unwrap();
+    assert_eq!(
+        before, 8,
+        "four publications, each with Index and Search effects"
+    );
+    let mut seen = HashSet::new();
+    replay(&db, &handlers, &mut seen).await;
+    assert_eq!(seen.len(), 8);
+    let expected: BTreeMap<Uuid, String> = BTreeMap::from([
+        (a.id, "Magnolia Alpha".into()),
+        (b.id, "Magnolia Beta".into()),
+        (c.id, "Orchid".into()),
+    ]);
+    let matched: BTreeMap<Uuid, String> = BTreeMap::from([
+        (a.id, "Magnolia Alpha".into()),
+        (b.id, "Magnolia Beta".into()),
+    ]);
+    let first: WirePage = success(public.execute(browse(1, None)).await, RECORDS);
+    assert_eq!(first.items.len(), 1);
+    assert!(first.has_more);
+    let cursor = first.next_cursor.clone().expect("real Index continuation");
+    let first_id = first.items[0].id;
+    assert_eq!(
+        first.items[0].title, expected[&first_id],
+        "generated actual Index response title"
+    );
+    let remaining = success::<WirePage>(public.execute(browse(25, Some(&cursor))).await, RECORDS);
+    let mut combined = title_map(remaining);
+    assert!(
+        combined
+            .insert(first_id, expected[&first_id].clone())
+            .is_none()
+    );
+    assert_eq!(
+        combined, expected,
+        "real cursor must neither lose nor duplicate visible rows"
+    );
+    assert_eq!(
+        title_map(
+            mounted_page(
+                host.clone(),
+                tenant,
+                Some(channel),
+                json!({"Browse":{"after":null}})
+            )
+            .await
+        ),
+        expected,
+        "generated actual mounted Index title"
+    );
+    let mounted_tail = title_map(
+        mounted_page(
+            host.clone(),
+            tenant,
+            Some(channel),
+            json!({"Browse":{"after":cursor}}),
+        )
+        .await,
+    );
+    let mut expected_tail = expected.clone();
+    expected_tail.remove(&first_id);
+    assert_eq!(
+        mounted_tail, expected_tail,
+        "both transports consume the same real continuation"
+    );
+
+    let first: WirePage = success(public.execute(ranked(1, 1)).await, RECORDS);
+    let second: WirePage = success(public.execute(ranked(1, 2)).await, RECORDS);
+    assert!(first.has_more);
+    assert_eq!(first.next_cursor, None);
+    assert!(!second.has_more);
+    let mut ranked_all = title_map(first);
+    for (id, title) in title_map(second) {
+        assert!(ranked_all.insert(id, title).is_none());
+    }
+    assert_eq!(
+        ranked_all, matched,
+        "generated actual Search response titles"
+    );
+    assert_eq!(
+        title_map(
+            mounted_page(
+                host.clone(),
+                tenant,
+                Some(channel),
+                json!({"Search":{"term":"Magnolia","page":1}})
+            )
+            .await
+        ),
+        matched
+    );
+    empty(
+        mounted_page(
+            host.clone(),
+            tenant,
+            Some(channel),
+            json!({"Search":{"term":"Magnolia","page":2}}),
+        )
+        .await,
+    );
+
+    for id in [draft.id, other.id] {
+        null_detail(public.execute(detail_request(tenant, channel, id)).await);
+    }
+    for denied in [None, Some(Uuid::new_v4()), Some(foreign_channel)] {
+        empty(success(
+            public
+                .execute(list_request(
+                    tenant,
+                    denied,
+                    json!({"first":25,"locale":"fr"}),
+                ))
+                .await,
+            RECORDS,
+        ));
+        empty(
+            mounted_page(
+                host.clone(),
+                tenant,
+                denied,
+                json!({"Search":{"term":"Magnolia","page":1}}),
+            )
+            .await,
+        );
+    }
+    let foreign_page: WirePage = success(
+        public
+            .execute(list_request(
+                foreign,
+                Some(foreign_channel),
+                json!({"first":25,"locale":"fr"}),
+            ))
+            .await,
+        RECORDS,
+    );
+    assert_eq!(
+        title_map(foreign_page),
+        BTreeMap::from([(other.id, "Magnolia other tenant".into())])
+    );
+    let refused = quota.execute(ranked(25, 1)).await;
+    assert_eq!(
+        refused.errors[0].message,
+        "Projection fixture quota refused"
+    );
+    let invalid = public.execute(browse(1, Some("invalid"))).await;
+    assert_eq!(invalid.errors.len(), 1);
+    assert_eq!(invalid.errors[0].message, "Invalid continuation cursor");
+    let http_invalid = http(
+        host.clone(),
+        tenant,
+        Some(channel),
+        json!({"Browse":{"after":"invalid"}}),
+        StatusCode::INTERNAL_SERVER_ERROR,
+    )
+    .await;
+    http_invalid
+        .header(
+            axum::http::HeaderName::from_static("serverfnerror"),
+            ENDPOINT,
+        )
+        .unwrap();
+    assert_eq!(
+        fixture_count(&db).await,
+        before,
+        "public reads do not enqueue owner effects"
+    );
+
+    assert_eq!(a.revision, 2);
+    // A forged projection title at the correct revision is not an owner copy.
+    // Removing revision evidence likewise cannot turn an ID into authority.
+    for (update, restore) in [
+        ("title = 'Magnolia counterfeit'", "title = 'Magnolia Alpha'"),
+        (
+            "payload = payload #- '{module_record,revision}'",
+            "payload = jsonb_set(payload, '{module_record,revision}', to_jsonb(2::bigint))",
+        ),
+    ] {
+        for (set, corrupt) in [(update, true), (restore, false)] {
+            let changed = db.execute_raw(Statement::from_sql_and_values(
+                db.get_database_backend(),
+                format!("UPDATE search_documents SET {set} WHERE tenant_id = $1 AND document_id = $2 AND source_module = $3 AND locale = 'fr'"),
+                [tenant.into(), a.id.into(), MODULE.into()],
+            )).await.unwrap();
+            assert_eq!(changed.rows_affected(), 1);
+            let visible = title_map(success(public.execute(ranked(25, 1)).await, RECORDS));
+            if corrupt {
+                assert_eq!(
+                    visible,
+                    BTreeMap::from([(b.id, "Magnolia Beta".into())]),
+                    "exact Search copy rejects corrupt projection evidence"
+                );
+            } else {
+                assert_eq!(visible, matched, "restored Search copy becomes visible");
+            }
+        }
+    }
+
+    // Freshness must hide stale published data even before the next replay.
+    let edited = owner
+        .save_title(
+            tenant,
+            &security,
+            a.id,
+            a.revision,
+            title("Magnolia Updated"),
+        )
+        .await
+        .unwrap();
+    owner
+        .set_publication(tenant, &security, b.id, b.revision, false, "fr")
+        .await
+        .unwrap();
+    let stale = title_map(success(public.execute(browse(25, None)).await, RECORDS));
+    assert_eq!(stale, BTreeMap::from([(c.id, "Orchid".into())]));
+    empty(success(public.execute(ranked(25, 1)).await, RECORDS));
+    let row: WireRecord = success(
+        public.execute(detail_request(tenant, channel, a.id)).await,
+        DETAIL,
+    );
+    assert_eq!(row.title, "Magnolia Updated");
+    assert_eq!(edited.id, a.id);
+    replay(&db, &handlers, &mut seen).await;
+    let refreshed = BTreeMap::from([(a.id, "Magnolia Updated".into()), (c.id, "Orchid".into())]);
+    assert_eq!(
+        title_map(success(public.execute(browse(25, None)).await, RECORDS)),
+        refreshed
+    );
+    assert_eq!(
+        title_map(
+            mounted_page(
+                host.clone(),
+                tenant,
+                Some(channel),
+                json!({"Search":{"term":"Magnolia","page":1}})
+            )
+            .await
+        ),
+        BTreeMap::from([(a.id, "Magnolia Updated".into())])
+    );
+    // Runtime control-plane admission changes without rebuilding either projection.
+    discovery(&db, tenant, false).await;
+    empty(success(public.execute(browse(25, None)).await, RECORDS));
+    empty(
+        mounted_page(
+            host,
+            tenant,
+            Some(channel),
+            json!({"Search":{"term":"Magnolia","page":1}}),
+        )
+        .await,
+    );
+}
+
+async fn fixture_count(db: &DatabaseConnection) -> u64 {
+    SysEvents::find().count(db).await.unwrap()
+}

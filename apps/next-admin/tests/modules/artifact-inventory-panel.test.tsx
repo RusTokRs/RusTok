@@ -5,11 +5,15 @@ import { JSDOM } from 'jsdom';
 import React, { act } from 'react';
 import type {
   ArtifactInstallationInventoryItem,
-  GqlOpts
+  GqlOpts,
+  ModuleTransitionCheckpoint
 } from '../../src/shared/api/modules';
 import {
   activationEligible,
   freezeActivation,
+  freezeInventoryCommand,
+  inventoryActions,
+  validInventoryReceipt,
   validArtifactInventory,
   validGovernedReceipt
 } from '../../src/features/modules/components/artifact-inventory-model';
@@ -55,13 +59,18 @@ const opts: GqlOpts = {
 };
 const row: ArtifactInstallationInventoryItem = {
   installationId: '33333333-3333-4333-8333-333333333333',
+  scopeKind: 'tenant',
   slug: 'external',
   version: '1.0.0',
   manifestDigest: 'sha256:' + 'a'.repeat(64),
   payloadDigest: 'sha256:' + 'b'.repeat(64),
   status: 'admitted',
   permissionRegistration: 'registered',
-  revision: '1'
+  revision: '1',
+  tenantIntent: { enabled: true, revision: '0', expectedRevision: '1' },
+  capabilityGrantRevision: '1',
+  previousInstallationId: null,
+  rollbackProhibited: false
 };
 const receipt = {
   operationId: '44444444-4444-4444-8444-444444444444',
@@ -224,4 +233,357 @@ test('refresh invalidates unsubmitted review and changed scope discards inventor
     await act(async () => root.unmount());
     mount.remove();
   }
+});
+
+test('inventory distinguishes tenant-intent CAS from installation revision and protects retained rollback predecessor', () => {
+  const predecessor = {
+    ...row,
+    installationId: '66666666-6666-4666-8666-666666666666',
+    status: 'inactive',
+    revision: '4',
+    capabilityGrantRevision: '7'
+  };
+  const active = {
+    ...row,
+    status: 'active',
+    revision: '9',
+    previousInstallationId: predecessor.installationId,
+    tenantIntent: { enabled: true, revision: '2', expectedRevision: '2' }
+  };
+  const rows = [active, predecessor];
+  assert.equal(validArtifactInventory(rows), true);
+  assert.deepEqual(inventoryActions(active, rows), [
+    'disable',
+    'deactivate',
+    'rollback'
+  ]);
+  assert.equal(
+    inventoryActions(predecessor, rows).includes('uninstall'),
+    false
+  );
+  const intent = freezeInventoryCommand(
+    active,
+    rows,
+    'disable',
+    'withdraw intent',
+    '300',
+    crypto.randomUUID()
+  )!;
+  assert.equal(intent.expectedRevision, 2);
+  assert.equal(
+    validInventoryReceipt(intent, {
+      action: 'disable',
+      receipt: {
+        installationId: active.installationId,
+        enabled: false,
+        revision: 3,
+        expectedRevision: 3
+      }
+    }),
+    true
+  );
+  assert.equal(
+    validInventoryReceipt(intent, {
+      action: 'disable',
+      receipt: {
+        installationId: active.installationId,
+        enabled: false,
+        revision: 9,
+        expectedRevision: 9
+      }
+    }),
+    false
+  );
+  const rollback = freezeInventoryCommand(
+    active,
+    rows,
+    'rollback',
+    'restore predecessor',
+    '300',
+    crypto.randomUUID()
+  )!;
+  assert.ok(rollback.action === 'rollback');
+  assert.equal(rollback.targetCapabilityGrantRevision, 7);
+  assert.equal(rollback.targetInstallationId, predecessor.installationId);
+  assert.equal(
+    validInventoryReceipt(rollback, {
+      action: 'rollback',
+      receipt: {
+        operationId: receipt.operationId,
+        sourceInstallationId: active.installationId,
+        targetInstallationId: predecessor.installationId,
+        sourceRevision: 10,
+        targetRevision: 5
+      }
+    }),
+    true
+  );
+  assert.equal(
+    validInventoryReceipt(rollback, {
+      action: 'rollback',
+      receipt: {
+        operationId: receipt.operationId,
+        sourceInstallationId: active.installationId,
+        targetInstallationId: active.installationId,
+        sourceRevision: 10,
+        targetRevision: 5
+      }
+    }),
+    false
+  );
+  assert.equal(
+    inventoryActions({ ...active, rollbackProhibited: true }, rows).includes(
+      'rollback'
+    ),
+    false
+  );
+  assert.equal(
+    validArtifactInventory([
+      {
+        ...row,
+        tenantIntent: { enabled: true, revision: '2', expectedRevision: '1' }
+      }
+    ]),
+    false
+  );
+  const platform: ArtifactInstallationInventoryItem = {
+    ...active,
+    scopeKind: 'platform',
+    previousInstallationId: null,
+    rollbackProhibited: true
+  };
+  assert.equal(validArtifactInventory([platform]), true);
+  assert.deepEqual(inventoryActions(platform, [platform]), ['disable']);
+});
+
+test('mounted inventory sends exact disable intent CAS and retries the same frozen key without claiming runtime availability', async () => {
+  const mount = document.createElement('div');
+  document.body.append(mount);
+  const root = createRoot(mount);
+  const active = {
+    ...row,
+    status: 'active',
+    revision: '8',
+    tenantIntent: { enabled: true, revision: '0', expectedRevision: '1' }
+  };
+  const commands: unknown[] = [];
+  fetchHandler = async (_request, init) => {
+    const body = JSON.parse(String(init?.body));
+    if (body.query.includes('TenantArtifactInstallations'))
+      return response({ tenantArtifactInstallations: [active] });
+    assert.match(body.query, /setArtifactTenantEnabled/);
+    commands.push(body.variables);
+    assert.equal(body.variables.expectedRevision, 1);
+    assert.equal(body.variables.enabled, false);
+    if (commands.length === 1) throw new Error('response lost');
+    return response({
+      setArtifactTenantEnabled: {
+        installationId: active.installationId,
+        enabled: false,
+        revision: 2,
+        expectedRevision: 2
+      }
+    });
+  };
+  await act(async () => {
+    root.render(content());
+  });
+  await act(async () => {
+    button(mount, 'Review disable tenant intent').click();
+  });
+  await enterReason(mount, 'withdraw tenant intent');
+  await act(async () => {
+    button(mount, 'Confirm reviewed operation').click();
+  });
+  await act(async () => {
+    button(mount, 'Retry exact confirmation').click();
+  });
+  assert.equal(commands.length, 2);
+  assert.deepEqual(commands[0], commands[1]);
+  assert.match(mount.textContent ?? '', /Owner operation receipt confirmed/);
+  assert.match(mount.textContent ?? '', /does not prove/);
+  await act(async () => {
+    root.unmount();
+  });
+  mount.remove();
+});
+
+test('mounted inventory dispatches exact enable, deactivate, uninstall and predecessor rollback inputs', async () => {
+  const predecessor: ArtifactInstallationInventoryItem = {
+    ...row,
+    installationId: '77777777-7777-4777-8777-777777777777',
+    version: '0.9.0',
+    status: 'inactive',
+    revision: '4',
+    capabilityGrantRevision: '7'
+  };
+  const active: ArtifactInstallationInventoryItem = {
+    ...row,
+    status: 'active',
+    revision: '8',
+    previousInstallationId: predecessor.installationId
+  };
+  const cases = [
+    {
+      label: 'Review enable tenant intent',
+      rows: [
+        {
+          ...active,
+          tenantIntent: { enabled: false, revision: '3', expectedRevision: '3' }
+        }
+      ],
+      field: 'setArtifactTenantEnabled',
+      expected: 3,
+      receipt: {
+        installationId: active.installationId,
+        enabled: true,
+        revision: 4,
+        expectedRevision: 4
+      }
+    },
+    {
+      label: 'Review deactivation',
+      rows: [active, predecessor],
+      field: 'deactivateTenantArtifact',
+      expected: 8,
+      receipt: {
+        installationId: active.installationId,
+        operationId: receipt.operationId,
+        revision: 9
+      }
+    },
+    {
+      label: 'Review inactive uninstall',
+      rows: [predecessor],
+      field: 'uninstallTenantArtifact',
+      expected: 4,
+      receipt: {
+        installationId: predecessor.installationId,
+        operationId: receipt.operationId,
+        revision: 5
+      }
+    },
+    {
+      label: 'Review direct predecessor rollback',
+      rows: [active, predecessor],
+      field: 'rollbackTenantArtifact',
+      expected: 8,
+      receipt: {
+        sourceInstallationId: active.installationId,
+        targetInstallationId: predecessor.installationId,
+        operationId: receipt.operationId,
+        sourceRevision: 9,
+        targetRevision: 5
+      }
+    }
+  ];
+  for (const scenario of cases) {
+    const mount = document.createElement('div');
+    document.body.append(mount);
+    const root = createRoot(mount);
+    let sent = 0;
+    fetchHandler = async (_request, init) => {
+      const body = JSON.parse(String(init?.body));
+      if (body.query.includes('TenantArtifactInstallations'))
+        return response({ tenantArtifactInstallations: scenario.rows });
+      assert.ok(body.query.includes(scenario.field));
+      assert.equal(body.variables.expectedRevision, scenario.expected);
+      assert.equal(
+        body.variables.installationId,
+        scenario.rows[0].installationId
+      );
+      assert.equal(body.variables.reason, 'review operation');
+      if (scenario.field === 'rollbackTenantArtifact')
+        assert.equal(body.variables.targetCapabilityGrantRevision, 7);
+      if (scenario.field === 'setArtifactTenantEnabled')
+        assert.equal(body.variables.enabled, true);
+      assert.match(body.variables.idempotencyKey, /^[0-9a-f-]{36}$/);
+      sent++;
+      return response({ [scenario.field]: scenario.receipt });
+    };
+    await act(async () => {
+      root.render(content());
+    });
+    await act(async () => {
+      button(mount, scenario.label).click();
+    });
+    if (scenario.field === 'rollbackTenantArtifact')
+      assert.match(
+        mount.textContent ?? '',
+        new RegExp(predecessor.installationId)
+      );
+    await enterReason(mount, 'review operation');
+    await act(async () => {
+      button(mount, 'Confirm reviewed operation').click();
+    });
+    assert.equal(sent, 1);
+    assert.match(mount.textContent ?? '', /Owner operation receipt confirmed/);
+    await act(async () => {
+      root.unmount();
+    });
+    mount.remove();
+  }
+});
+
+test('transition finalization needs deliberate confirmation and rejects stale review after checkpoint revision changes', async () => {
+  const { TransitionControlCard } =
+    await import('../../src/features/modules/components/transition-control-card');
+  const mount = document.createElement('div');
+  document.body.append(mount);
+  const root = createRoot(mount);
+  const commandRevisions: number[] = [];
+  const checkpoint: ModuleTransitionCheckpoint = {
+    operationId: receipt.operationId,
+    revision: 3,
+    moduleSlug: row.slug,
+    predecessorDigest: row.manifestDigest,
+    candidateDigest: row.payloadDigest,
+    state: 'OBSERVING',
+    securityEpoch: 1,
+    recoveryAttemptCount: 0,
+    createdAt: '2026-12-25T10:00:00Z',
+    updatedAt: '2026-12-25T10:00:00Z'
+  };
+  const render = (revision: number) => (
+    <FluentProvider locale='en' messages={messages}>
+      <TransitionControlCard
+        checkpoint={{ ...checkpoint, revision }}
+        busy={false}
+        onAction={(value, action) => {
+          if (action.kind === 'finalize') commandRevisions.push(value.revision);
+        }}
+      />
+    </FluentProvider>
+  );
+  await act(async () => {
+    root.render(render(3));
+  });
+  await act(async () => {
+    button(mount, 'Review finalization').click();
+  });
+  assert.equal(commandRevisions.length, 0);
+  assert.match(
+    mount.textContent ?? '',
+    /independently verifying the actual candidate runtime/
+  );
+  await act(async () => {
+    root.render(render(4));
+  });
+  assert.equal(
+    [...mount.querySelectorAll('button')].some(
+      (value) => value.textContent?.trim() === 'Confirm verified convergence'
+    ),
+    false
+  );
+  await act(async () => {
+    button(mount, 'Review finalization').click();
+  });
+  await act(async () => {
+    button(mount, 'Confirm verified convergence').click();
+  });
+  assert.deepEqual(commandRevisions, [4]);
+  await act(async () => {
+    root.unmount();
+  });
+  mount.remove();
 });

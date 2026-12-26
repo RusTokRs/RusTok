@@ -54,7 +54,18 @@ export function TransitionControlCard({
 }: TransitionControlCardProps) {
   const t = useTranslations('modules');
   const [showHolds, setShowHolds] = useState(false);
-  const [showRollback, setShowRollback] = useState(false);
+  const [finalizeReview, setFinalizeReview] = useState<string | null>(null);
+  const [rollbackReview, setRollbackReview] = useState<string | null>(null);
+  const reviewIdentity = JSON.stringify([
+    checkpoint.operationId,
+    checkpoint.revision,
+    checkpoint.state,
+    checkpoint.candidateDigest,
+    checkpoint.predecessorDigest,
+    checkpoint.securityEpoch
+  ]);
+  const showFinalize = finalizeReview === reviewIdentity;
+  const showRollback = rollbackReview === reviewIdentity;
   const [rollbackReason, setRollbackReason] = useState('');
 
   const isObserving = checkpoint.state === 'OBSERVING';
@@ -85,11 +96,20 @@ export function TransitionControlCard({
     }
   })();
 
-  const handleFinalizeTransition = () =>
-    onAction(checkpoint, { kind: 'finalize' });
+  const handleFinalizeTransition = () => {
+    if (
+      !isBusy &&
+      revisionKnown &&
+      (isObserving || isPastPointOfNoReturn) &&
+      showFinalize
+    ) {
+      setFinalizeReview(null);
+      onAction(checkpoint, { kind: 'finalize' });
+    }
+  };
   const handleRollback = () => {
     const reason = rollbackReason.trim();
-    if (!isBusy && canRollback && reason)
+    if (!isBusy && canRollback && showRollback && reason)
       onAction(checkpoint, { kind: 'rollback', reason });
   };
 
@@ -235,11 +255,14 @@ export function TransitionControlCard({
                 variant='default'
                 size='sm'
                 disabled={isBusy}
-                onClick={handleFinalizeTransition}
+                onClick={() => {
+                  setFinalizeReview(showFinalize ? null : reviewIdentity);
+                  setRollbackReview(null);
+                }}
                 className='bg-emerald-600 text-white hover:bg-emerald-500'
               >
                 <IconCheck className='mr-1.5 h-3.5 w-3.5' />
-                {isBusy ? 'Busy...' : 'Finalize Convergence'}
+                {t('inventory.finalize_review')}
               </Button>
             )}
             {canRollback && (
@@ -247,7 +270,11 @@ export function TransitionControlCard({
                 variant='destructive'
                 size='sm'
                 disabled={isBusy}
-                onClick={() => setShowRollback((value) => !value)}
+                onClick={() => {
+                  setRollbackReview(showRollback ? null : reviewIdentity);
+                  setFinalizeReview(null);
+                  setRollbackReason('');
+                }}
               >
                 {showRollback ? t('rollback.cancel') : t('rollback.action')}
               </Button>
@@ -258,6 +285,33 @@ export function TransitionControlCard({
             {t('rollback.owner.detail')}
           </p>
         </div>
+        {showFinalize &&
+          revisionKnown &&
+          (isObserving || isPastPointOfNoReturn) && (
+            <div className='space-y-2 rounded-md border p-3'>
+              <p className='text-sm'>{t('inventory.finalize_warning')}</p>
+              <p className='font-mono text-xs break-all'>
+                r{checkpoint.revision} · {checkpoint.candidateDigest}
+              </p>
+              <div className='flex gap-2'>
+                <Button
+                  size='sm'
+                  disabled={isBusy}
+                  onClick={handleFinalizeTransition}
+                >
+                  {t('inventory.finalize_confirm')}
+                </Button>
+                <Button
+                  size='sm'
+                  variant='outline'
+                  disabled={isBusy}
+                  onClick={() => setFinalizeReview(null)}
+                >
+                  {t('inventory.close')}
+                </Button>
+              </div>
+            </div>
+          )}
         {showRollback && canRollback && (
           <div className='space-y-2 rounded-md border p-3'>
             <label

@@ -491,7 +491,7 @@ struct DiffPath<'a>(&'a str, &'a str);
 impl fmt::Display for DiffPath<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let (prefix, path) = (self.0, self.1);
-        let bytes = prefix.bytes().chain([b'/']).chain(path.bytes());
+        let bytes = prefix.bytes().chain(*b"/").chain(path.bytes());
         if !bytes
             .clone()
             .any(|byte| byte < 32 || byte == b'"' || byte == b'\\')
@@ -546,6 +546,7 @@ pub(crate) fn prepare_patch<'a>(
         .try_reserve_exact(file_count)
         .map_err(|error| format!("cannot reserve patch files: {error}"))?;
     let mut start = 0;
+    let mut current = PathBuf::new();
     for group in selected.chunk_by(|a, b| a.file == b.file) {
         let file = group[0].file.as_str();
         let path = Path::new(file);
@@ -563,7 +564,9 @@ pub(crate) fn prepare_patch<'a>(
         // Git refuses patches to symlinks and files below symlinked directories.
         // Staged patches instead apply to index blobs, not the working tree.
         if !staged {
-            let mut current = root.to_path_buf();
+            // Reuse only the path storage, never the component metadata.
+            current.clear();
+            current.push(root);
             for part in path.components() {
                 current.push(part.as_os_str());
                 let metadata = fs::symlink_metadata(&current)
@@ -854,6 +857,47 @@ mod tests {
             "+// REMEDIATION (P-TEST, line 1): z\n",
         );
         assert_eq!(output, expected.as_bytes());
+    }
+
+    #[test]
+    fn working_patch_preflight_reuses_path_across_distinct_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let names = ["long/nested/a.rs", "z.rs"];
+        fs::create_dir_all(root.join("long/nested")).unwrap();
+        let findings = names.map(|file| Finding {
+            pattern_id: "P-FIXTURE",
+            rule_name: "Fixture",
+            severity: Severity::Medium,
+            confidence: Confidence::Heuristic,
+            file: file.to_owned(),
+            line: 1,
+            content: String::new(),
+            message: String::new(),
+            suggested_fix: Some("review".to_owned()),
+            evidence: Evidence::Ast,
+        });
+        let sources: BTreeMap<_, _> = names
+            .into_iter()
+            .map(|file| {
+                let content = "fn clean() {}\n";
+                fs::write(root.join(file), content).unwrap();
+                (PathBuf::from(file), content.to_owned())
+            })
+            .collect();
+        let patch = prepare_patch(root, &findings, &sources, false).unwrap();
+        let mut output = Vec::new();
+        patch.write(&mut output).unwrap();
+        let text = String::from_utf8(output).unwrap();
+        assert!(text.contains("--- a/long/nested/a.rs\n+++ b/long/nested/a.rs\n"));
+        assert!(text.contains("--- a/z.rs\n+++ b/z.rs\n"));
+
+        fs::remove_file(root.join("z.rs")).unwrap();
+        let error = prepare_patch(root, &findings, &sources, false)
+            .err()
+            .unwrap();
+        assert!(error.starts_with(&format!("{}:", root.join("z.rs").display())));
+        assert!(prepare_patch(root, &findings, &sources, true).is_ok());
     }
 
     #[test]

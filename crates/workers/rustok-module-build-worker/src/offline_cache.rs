@@ -718,6 +718,178 @@ checksum = "{checksum}"
         Instant::now() + std::time::Duration::from_secs(15)
     }
 
+    /// Diagnose the exact prepublication fixture's registry archive policy.
+    /// The checkout-only SDK is deliberately not a published registry package;
+    /// neither this lock nor a successful individual archive check is admission.
+    #[test]
+    #[ignore = "requires the rendered WASI CI fixture lock and fetched archives"]
+    fn rendered_fixture_registry_dependencies_are_checked_before_admission() {
+        assert_eq!(
+            std::env::var("RUSTOK_RENDERED_COMPONENT_CI")
+                .ok()
+                .as_deref(),
+            Some("1")
+        );
+        let temp = PathBuf::from(std::env::var_os("RUNNER_TEMP").expect("CI temp directory"))
+            .canonicalize()
+            .unwrap();
+        let source = temp.join("rendered-module-component");
+        let mut request = fixture_request();
+        let lock = fs::read(source.join("Cargo.lock")).unwrap();
+        request.dependency_policy.lock_digest =
+            format!("sha256:{}", hex::encode(Sha256::digest(&lock)));
+        let policy = &request.dependency_policy;
+        let rendered_policy: toml::Value =
+            toml::from_str(&fs::read_to_string(source.join("module-build-policy.toml")).unwrap())
+                .unwrap();
+        assert_eq!(rendered_policy["schema_version"].as_integer(), Some(1));
+        assert_eq!(
+            rendered_policy["allowed_registries"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| v.as_str().unwrap())
+                .collect::<Vec<_>>(),
+            policy
+                .allowed_registries
+                .iter()
+                .map(String::as_str)
+                .collect::<Vec<_>>()
+        );
+        for (key, value) in [
+            ("allow_git_dependencies", policy.allow_git_dependencies),
+            ("allow_build_scripts", policy.allow_build_scripts),
+            ("allow_native_links", policy.allow_native_links),
+        ] {
+            assert!(!value);
+            assert_eq!(rendered_policy[key].as_bool(), Some(value));
+        }
+        let locked = read_verified_lock(&source, &request).expect("parse the exact fixture lock");
+        let local = locked
+            .packages
+            .keys()
+            .filter(|p| p.source.is_none())
+            .map(|p| p.name.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(local, ["contract-module", "rustok-module-sdk"]);
+
+        let cargo_home = std::env::var_os("CARGO_HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| {
+                PathBuf::from(std::env::var_os("HOME").expect("runner home")).join(".cargo")
+            })
+            .canonicalize()
+            .unwrap();
+        let cargo = OutputDirectory::open(&cargo_home).unwrap();
+        let cache = cargo.child("registry").unwrap().child("cache").unwrap();
+        let indexes = cache
+            .names(MAX_DIRECTORY_ENTRIES)
+            .unwrap()
+            .into_iter()
+            .filter(|name| {
+                name.strip_prefix(SPARSE_INDEX_PREFIX)
+                    .is_some_and(|suffix| {
+                        suffix.len() == 16
+                            && suffix
+                                .bytes()
+                                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+                    })
+            })
+            .collect::<Vec<_>>();
+        let [index] = indexes.as_slice() else {
+            panic!("fixture must have one crates.io archive cache");
+        };
+        let root = Fixture::new();
+        let provider = root.path("provider");
+        create_home(&provider).unwrap();
+        let mut checked = 0_usize;
+        let mut compressed_bytes = 0_u64;
+        let mut denials = Vec::new();
+        let until = Instant::now() + std::time::Duration::from_secs(120);
+        const TOTAL_BUDGET: u64 = 1024 * 1024 * 1024;
+        let code = |error: &CacheError| match error {
+            CacheError::Unverified => "unverified",
+            CacheError::ResourceLimit => "resource_limit",
+            CacheError::DependencyPolicyDenied => "dependency_policy_denied",
+            CacheError::BuildScriptDenied => "build_script_denied",
+            CacheError::NativeLinkDenied => "native_link_denied",
+        };
+        for (package, evidence) in &locked.packages {
+            let Some(registry) = &package.source else {
+                continue;
+            };
+            assert_eq!(registry, CRATES_IO_LOCK_SOURCE);
+            checked += 1;
+            assert!(checked <= 128, "bounded diagnostic fixture");
+            let checksum = evidence.checksum.as_ref().unwrap();
+            let relative = format!(
+                "registry/cache/{index}/{}-{}.crate",
+                package.name, package.version
+            );
+            let file = copy_file(
+                &cargo,
+                &provider,
+                &relative,
+                TOTAL_BUDGET - compressed_bytes,
+                until,
+            )
+            .expect("copy exact registry archive from CI cache");
+            assert_eq!(file.digest, format!("sha256:{checksum}"));
+            compressed_bytes += file.bytes;
+            // Inspect each checksum-verified archive independently with the
+            // production parser, so a first refusal cannot hide other blockers.
+            if let Err(error) = inspect_crate(
+                &provider,
+                &relative,
+                package,
+                policy,
+                MAX_PACKAGE_EXPANDED_BYTES,
+                until,
+            ) {
+                denials.push(serde_json::json!({
+                    "name": package.name,
+                    "version": package.version,
+                    "checksum": checksum,
+                    "code": code(&error),
+                }));
+            }
+        }
+        assert!(checked > 0);
+        // Finally invoke the actual complete cache-staging boundary with the
+        // same parsed lock and cold archive-only provider. No Cargo or guest
+        // build runs on this path, and no policy permission is changed.
+        let stage_error = stage_metadata_home(
+            &provider,
+            &root.path("metadata"),
+            &policy.lock_digest,
+            &locked,
+            policy,
+            TOTAL_BUDGET,
+            until,
+        )
+        .expect_err("strict prepublication fixture must not pass the worker cache gate");
+        println!(
+            "rendered-dependency-policy: {}",
+            serde_json::json!({
+                "scope": "checkout-sdk-registry-archives-only",
+                "lock_digest": policy.lock_digest,
+                "registry_archives_checked": checked,
+                "compressed_bytes": compressed_bytes,
+                "denials": denials,
+                "stage_error": code(&stage_error),
+            })
+        );
+        assert!(matches!(stage_error, CacheError::BuildScriptDenied));
+        for name in ["wit-bindgen", "libc"] {
+            assert!(
+                denials
+                    .iter()
+                    .any(|row| row["name"] == name && row["code"] == "build_script_denied"),
+                "expected real locked build-script refusal for {name}"
+            );
+        }
+    }
+
     #[test]
     fn registry_import_excludes_preunpacked_sources_and_rechecks_every_staged_byte() {
         let root = Fixture::new();

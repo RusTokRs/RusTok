@@ -289,14 +289,18 @@ not implement a separate environment or URL normalization policy.
   manual retry during the same scope; navigating tabs preserves the review.
   No persistent retry journal or automatic retry is introduced. A receipt
   does not change platform composition, activate a module or grant a role.
-- The Marketplace installation inventory reads the tenant owner admission
-  projection through GraphQL. Platform inheritance and physical readiness
-  are not inferred. An explicit governed-activation review captures exact
-  installation/revision, typed reason and observation seconds; the operator
-  must re-review after a changed inventory observation. It shares the
-  workspace mutation lock and preserves the exact command and UUID on
-  uncertain response. Prior auth-scope receipts cannot publish or dispatch;
-  observed rollout remains a separate owner readiness contract.
+- The Marketplace installation inventory is a bounded owner projection of retained
+  tenant-owned installations and active inherited Optional platform installations.
+  Inherited rows expose only tenant intent operations. Both exact installation and
+  tenant-intent CAS revisions are shown and reviewed separately; tenant-owned
+  controls include governed activation, deactivation, inactive uninstall and direct
+  predecessor rollback with exact reviewed target and grant revision. Held active
+  predecessors are not offered for uninstall. Each confirmation uses the original
+  ready credential scope, read generation and workspace write gate; an uncertain
+  response retains the exact action/UUID and never silently resends a new command.
+  Activation, rollback and finalization use the same host-authorized GraphQL
+  boundary in CSR, hydrate and SSR; the old unguarded native rollback/finalize
+  server functions are removed. An owner receipt is not observed rollout.
 - For `module-system` purposes, `/modules` exposes native install, removal and upgrade candidate preparation with progress feedback. Queueing or successful compilation does not prove deployment; verified release admission and observed rollout are separate owner operations.
 - Host-owned `/modules` governance UI does not hold local policy heuristics: `registryLifecycle` remains a summary/read-model, but actor-agnostic `governanceActions` there are now limited to release-management hints (`owner-transfer`, `yank`), and the authoritative request-level contract for interactive governance is read by a separate bearer-auth fetch to `GET /v2/catalog/publish/{request_id}`; `reason` / `reason_code` and request-level availability are taken only from this status. Reject, request-changes, hold and resume require a matching positive reviewed status revision and send it unchanged with an explicit idempotency key; same-scope, same-command retries retain the key, and rejection confirmation is bound to the exact revision and input. Mismatched/uncertain review receipts trigger an owner refresh, and stale auth/tenant replies are not published. Validation uses the same exact scoped status and receipt checks, submits the reviewed revision and explicit retry intent with its retained UUID, and exposes retry only when the owner permits it. Approval also forwards the exact owner-reviewed revision, displayed effective publisher identity and retained UUID with required override fields only, and checks scoped receipt identity. Only an independent platform reviewer is offered approval. Release yank/unyank and owner transfer likewise submit the reviewed lifecycle revision with their exact retained UUID, bind destructive confirmation to revision and payload, and verify outcome identity under the original credential scope.
 - `/modules` reads the typed registry audit payload only: `stage_key`, nested `owner_transition`, structured principal objects, and the current lifecycle/event read-side fields.

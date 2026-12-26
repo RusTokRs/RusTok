@@ -1,64 +1,26 @@
 #[path = "fixtures.rs"]
 mod fixtures;
 
+#[path = "port_consumer.rs"]
+pub(super) mod consumer;
+
+pub(super) use consumer::{context, read, scenario};
 pub(super) use fixtures::title;
 
-use std::time::Duration;
-
-use __OWNER___ports::{RecordOperation, RecordPort};
-use rustok_api::{PortActor, PortContext, PortErrorKind};
 use rustok_outbox_storage::SysEventsMigration;
 use sea_orm::DatabaseConnection;
 use sea_orm_migration::{MigrationTrait, SchemaManager};
 use uuid::Uuid;
 
-pub(super) fn context(actor: Uuid, tenant: Uuid, key: Uuid) -> PortContext {
-    PortContext::new(tenant.to_string(), PortActor::service(actor.to_string()), "fr", "scaffold-fba")
-        .with_deadline(Duration::from_secs(3))
-        .with_idempotency_key(key.to_string())
-}
-
-pub(super) fn read(id: Uuid) -> RecordOperation {
-    RecordOperation::Get { id, fallback_locale: Some("en".into()) }
-}
-
-pub(super) async fn prepare(db: &DatabaseConnection) -> Uuid {
-    let (tenant, _) = fixtures::seed(db).await;
+pub(super) async fn prepare_tenants(db: &DatabaseConnection) -> (Uuid, Uuid) {
+    let tenants = fixtures::seed(db).await;
     let manager = SchemaManager::new(db);
     if !manager.has_table("sys_events").await.unwrap() {
         SysEventsMigration.up(&manager).await.unwrap();
     }
-    tenant
+    tenants
 }
 
-pub(super) async fn scenario(provider: &dyn RecordPort, actor: Uuid, tenant: Uuid) -> (Uuid, PortContext) {
-    let creation = RecordOperation::Create(title("en", "Original"));
-    let create = context(actor, tenant, Uuid::new_v4());
-    let record = provider.execute(create.clone(), creation.clone()).await.unwrap();
-    assert_eq!(record.revision, 1);
-    assert_eq!(provider.execute(create.clone(), creation.clone()).await.unwrap(), record);
-    assert_eq!(
-        provider.execute(create.clone(), RecordOperation::Create(title("en", "Different")))
-            .await.unwrap_err().kind,
-        PortErrorKind::Conflict,
-    );
-    let query = context(actor, tenant, Uuid::new_v4());
-    let fallback = provider.execute(query.clone(), read(record.id)).await.unwrap();
-    assert_eq!((fallback.requested_locale.as_str(), fallback.effective_locale.as_str()), ("fr", "en"));
-
-    let update = RecordOperation::SaveTitle {
-        id: record.id, revision: 1, input: title("fr", "Modifié"),
-    };
-    let edit = context(actor, tenant, Uuid::new_v4());
-    let revised = provider.execute(edit.clone(), update.clone()).await.unwrap();
-    assert_eq!(revised.available_locales, ["en", "fr"]);
-    assert_eq!(provider.execute(edit, update.clone()).await.unwrap(), revised);
-    assert_eq!(provider.execute(context(actor, tenant, Uuid::new_v4()), update).await.unwrap_err().kind, PortErrorKind::Conflict);
-    assert_eq!(provider.execute(context(actor, Uuid::new_v4(), Uuid::new_v4()), read(record.id))
-        .await.unwrap_err().kind, PortErrorKind::Forbidden);
-    assert_eq!(provider.execute(context(Uuid::new_v4(), tenant, Uuid::new_v4()), read(record.id))
-        .await.unwrap_err().kind, PortErrorKind::Forbidden);
-    assert_eq!(provider.execute(query.with_deadline(Duration::ZERO), read(record.id))
-        .await.unwrap_err().kind, PortErrorKind::Timeout);
-    (record.id, create)
+pub(super) async fn prepare(db: &DatabaseConnection) -> Uuid {
+    prepare_tenants(db).await.0
 }

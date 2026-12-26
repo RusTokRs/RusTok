@@ -1,0 +1,285 @@
+//! Shared generated FBA public transport fixture. Real owner writes and exact
+//! localized reads; browse continuation and ranked candidates are fixture-local.
+#[path = "public_policy.rs"]
+mod public_policy;
+
+use __OWNER__::{__MODULE_STEM__Module, EmbeddedRecords};
+use __OWNER___ports::{RecordOperation, RecordPort, RecordView, SaveTitle};
+use rustok_api::{
+    HostRuntimeContext, PortActor, PortContext, PortError, PortErrorKind, RequestContext,
+    SharedStaticModuleSettingsReader, StaticModuleSettingsReader, StaticModuleSettingsSnapshot,
+    TenantContext,
+    localized_index::{LocalizedIndexBinding, LocalizedIndexKey, LocalizedIndexPublicPage,
+        LocalizedIndexPublicReader, LocalizedIndexPublicReaders, LocalizedIndexPublicRecord,
+        LocalizedIndexPublicScope, LocalizedIndexReader, LocalizedIndexSources, LocalizedPublicSearch,
+        LocalizedSearchTransport},
+    module_policy::SharedModuleEffectivePolicyReader,
+};
+use rustok_channel_ports::{ActiveChannelSelectionPort, CHANNEL_ACTIVE_SELECTION_CLAIM, ChannelSelection, resolve_verified_active_selection};
+use rustok_core::{MigrationSource, ModuleRuntimeExtensions, RusToKModule};
+use rustok_outbox_storage::{SysEvents, SysEventsMigration};
+use sea_orm::{ConnectionTrait, DatabaseConnection, EntityTrait, PaginatorTrait, sea_query::{Alias, Expr, Query}};
+use sea_orm_migration::{MigrationTrait, SchemaManager};
+use serde::Deserialize;
+use serde_json::json;
+use std::{sync::{Arc, Mutex}, time::Duration};
+use uuid::Uuid;
+
+pub(crate) const CURSOR: &str = "fixture/next+page?=1";
+pub(crate) const TERM: &str = "alpha & beta";
+pub(crate) const FIRST_TITLE: &str = "Alpha & Beta A";
+pub(crate) const SECOND_TITLE: &str = "Alpha & Beta B";
+
+#[derive(Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct WireRecord {
+    pub(crate) id: Uuid,
+    pub(crate) title: String,
+}
+
+#[derive(Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct WirePage {
+    pub(crate) items: Vec<WireRecord>,
+    pub(crate) has_more: bool,
+    pub(crate) next_cursor: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ObservedCall {
+    Browse { tenant: Uuid, locale: String, first: u32, after: Option<String> },
+    Search { tenant: Uuid, locale: String, term: String, first: u32, page: Option<u32>, transport: &'static str },
+}
+
+pub(crate) type Calls = Arc<Mutex<Vec<ObservedCall>>>;
+
+struct FixtureSettings(Vec<Uuid>);
+
+#[async_trait::async_trait]
+impl StaticModuleSettingsReader for FixtureSettings {
+    async fn settings(&self, tenant: Uuid, module: &str) -> Result<Option<StaticModuleSettingsSnapshot>, PortError> {
+        assert_eq!(module, "__SLUG__");
+        Ok(self.0.contains(&tenant).then(|| StaticModuleSettingsSnapshot {
+            enabled: Some(true), settings: json!({"__PUBLIC_DISCOVERY_KEY__": true}),
+        }))
+    }
+}
+
+fn settings(tenants: Vec<Uuid>) -> SharedStaticModuleSettingsReader {
+    SharedStaticModuleSettingsReader(Arc::new(FixtureSettings(tenants)))
+}
+
+async fn tenant(db: &DatabaseConnection) -> TenantContext {
+    let id = Uuid::new_v4();
+    let insert = Query::insert().into_table(Alias::new("tenants"))
+        .columns(["id", "name", "slug"].map(Alias::new))
+        .values_panic([Expr::value(id), Expr::value("Fixture"), Expr::value(id.to_string())]).to_owned();
+    db.execute_raw(db.get_database_backend().build(&insert)).await.unwrap();
+    TenantContext { id, name: "Fixture".into(), slug: id.to_string(), domain: None,
+        settings: json!({}), default_locale: "en".into(), is_active: true }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Catalog {
+    pub(crate) first: Uuid,
+    pub(crate) second: Uuid,
+    pub(crate) draft: Uuid,
+    pub(crate) foreign: Uuid,
+}
+
+struct FixtureReader {
+    owner: Arc<dyn LocalizedIndexReader>,
+    catalog: Option<Catalog>,
+    calls: Calls,
+}
+
+impl FixtureReader {
+    async fn allowed(host: &HostRuntimeContext, scope: &LocalizedIndexPublicScope) -> Result<bool, PortError> {
+        let unavailable = || PortError::unavailable("fixture.authority_missing", "Fixture authority missing");
+        let policy = host.shared_get::<SharedModuleEffectivePolicyReader>().ok_or_else(unavailable)?;
+        if !policy.0.resolve(scope.tenant_id).await.map_err(|_| unavailable())?.decisions
+            .iter().any(|decision| decision.module_slug == "__SLUG__" && decision.enabled) {
+            return Ok(false);
+        }
+        let Some(slug) = scope.channel_slug.as_deref() else { return Ok(false); };
+        let channel = host.shared_get::<Arc<dyn ActiveChannelSelectionPort>>().ok_or_else(unavailable)?;
+        let context = PortContext::new(scope.tenant_id.to_string(), PortActor::service("__SLUG__"),
+            scope.locale.clone(), scope.correlation_id.clone())
+            .with_claim(CHANNEL_ACTIVE_SELECTION_CLAIM).with_deadline(Duration::from_secs(2));
+        match resolve_verified_active_selection(channel.as_ref(), context, scope.tenant_id,
+            ChannelSelection::IdAndSlug { id: scope.channel_id, slug: slug.into() }).await {
+            Ok(_) => Ok(true),
+            Err(error) if matches!(error.kind, PortErrorKind::NotFound | PortErrorKind::Validation) => Ok(false),
+            Err(error) => Err(error),
+        }
+    }
+
+    // Never synthesize titles, visibility, or a foreign record. Every candidate
+    // must resolve through the actual registered owner exact localized reader.
+    async fn exact(&self, scope: &LocalizedIndexPublicScope, id: Uuid) -> Result<Option<LocalizedIndexPublicRecord>, PortError> {
+        let key = LocalizedIndexKey { id, locale: scope.locale.clone() };
+        let mut rows = self.owner.load(scope.tenant_id, vec![key.clone()]).await?;
+        let Some(row) = rows.pop() else { return Ok(None); };
+        if !rows.is_empty() || row.tenant_id != scope.tenant_id || row.key != key {
+            return Err(PortError::invariant_violation("fixture.invalid_owner_scope", "Owner returned an invalid exact copy"));
+        }
+        Ok(row.published_title.map(|title| LocalizedIndexPublicRecord { id, title }))
+    }
+
+    async fn candidates(&self, scope: &LocalizedIndexPublicScope, ids: &[Uuid]) -> Result<Vec<LocalizedIndexPublicRecord>, PortError> {
+        let mut items = Vec::new();
+        for id in ids {
+            if let Some(row) = self.exact(scope, *id).await? { items.push(row); }
+        }
+        Ok(items)
+    }
+}
+
+#[async_trait::async_trait]
+impl LocalizedIndexPublicReader for FixtureReader {
+    async fn get(&self, host: &HostRuntimeContext, scope: &LocalizedIndexPublicScope, id: Uuid)
+        -> Result<Option<LocalizedIndexPublicRecord>, PortError> {
+        if !Self::allowed(host, scope).await? { return Ok(None); }
+        self.exact(scope, id).await
+    }
+
+    async fn list(&self, host: &HostRuntimeContext, scope: &LocalizedIndexPublicScope, first: u32, after: Option<&str>)
+        -> Result<LocalizedIndexPublicPage, PortError> {
+        self.calls.lock().unwrap().push(ObservedCall::Browse {
+            tenant: scope.tenant_id, locale: scope.locale.clone(), first, after: after.map(str::to_owned)
+        });
+        if !Self::allowed(host, scope).await? { return Ok(LocalizedIndexPublicPage::default()); }
+        let catalog = self.catalog.ok_or_else(|| PortError::unavailable("fixture.detail_only", "No browse fixture"))?;
+        if first == 0 { return Err(PortError::validation("fixture.first", "Expected a positive page size")); }
+        let (ids, more) = match after {
+            None => (vec![catalog.first, catalog.draft], true),
+            Some(CURSOR) => (vec![catalog.second], false),
+            _ => return Err(PortError::validation("fixture.cursor", "Invalid fixture cursor")),
+        };
+        let items = self.candidates(scope, &ids).await?;
+        let next_cursor = (more && !items.is_empty()).then(|| CURSOR.to_owned());
+        Ok(LocalizedIndexPublicPage { items, next_cursor })
+    }
+
+    async fn search(&self, host: &HostRuntimeContext, scope: &LocalizedIndexPublicScope, query: LocalizedPublicSearch<'_>)
+        -> Result<(LocalizedIndexPublicPage, bool), PortError> {
+        self.calls.lock().unwrap().push(ObservedCall::Search {
+            tenant: scope.tenant_id, locale: scope.locale.clone(), term: query.term.to_owned(),
+            first: query.first, page: query.page,
+            transport: match query.transport { LocalizedSearchTransport::Graphql => "graphql", LocalizedSearchTransport::NativeServer => "native" },
+        });
+        if !Self::allowed(host, scope).await? { return Ok((LocalizedIndexPublicPage::default(), false)); }
+        let catalog = self.catalog.ok_or_else(|| PortError::unavailable("fixture.detail_only", "No search fixture"))?;
+        if query.term != TERM { return Ok((LocalizedIndexPublicPage::default(), false)); }
+        // Selected deterministic candidates, not a ranking engine. The exact
+        // owner read still verifies visibility/tenant for every result.
+        let (ids, more) = match query.page.unwrap_or(1) {
+            1 => (vec![catalog.first, catalog.draft], true),
+            2 => (vec![catalog.second], false),
+            _ => (vec![], false),
+        };
+        let items = self.candidates(scope, &ids).await?;
+        let has_more = more && !items.is_empty();
+        Ok((LocalizedIndexPublicPage { items, next_cursor: None }, has_more))
+    }
+}
+
+pub(crate) struct Hosts {
+    pub(crate) allowed: HostRuntimeContext,
+    pub(crate) denied: HostRuntimeContext,
+    pub(crate) without_reader: HostRuntimeContext,
+    pub(crate) calls: Calls,
+}
+
+pub(crate) struct Fixture {
+    pub(crate) db: DatabaseConnection,
+    pub(crate) own: TenantContext,
+    pub(crate) foreign: TenantContext,
+    pub(crate) own_channel: Uuid,
+    pub(crate) foreign_channel: Uuid,
+    actor: Uuid,
+    owner: EmbeddedRecords,
+    reader: Arc<dyn LocalizedIndexReader>,
+}
+
+impl Fixture {
+    pub(crate) async fn new(db: DatabaseConnection) -> Self {
+        let schema = SchemaManager::new(&db);
+        SysEventsMigration.up(&schema).await.unwrap();
+        for migration in rustok_migrations::identity::migrations().into_iter().chain(__MODULE_STEM__Module.migrations()) {
+            migration.up(&schema).await.unwrap();
+        }
+        let own = tenant(&db).await;
+        let foreign = tenant(&db).await;
+        let actor = Uuid::new_v4();
+        let owner = EmbeddedRecords::new(db.clone(), actor, vec![own.id, foreign.id]).unwrap();
+        let mut extensions = ModuleRuntimeExtensions::default();
+        __MODULE_STEM__Module.register_runtime_extensions(&mut extensions).unwrap();
+        let registry = extensions.get::<LocalizedIndexSources>().expect("actual FBA Index binding");
+        let [source] = registry.sources() else { panic!("expected exactly one owner Index binding"); };
+        assert_eq!(source.module_slug, "__SLUG__");
+        let LocalizedIndexBinding::Embedded { build, .. } = &source.binding else { panic!("fixture requires registered embedded owner Index reader"); };
+        let reader = build(db.clone());
+        Self { db, own, foreign, own_channel: Uuid::new_v4(), foreign_channel: Uuid::new_v4(), actor, owner, reader }
+    }
+
+    pub(crate) fn hosts(&self, catalog: Option<Catalog>) -> Hosts {
+        let settings = settings(vec![self.own.id, self.foreign.id]);
+        let selection: Arc<dyn ActiveChannelSelectionPort> = Arc::new(public_policy::FixtureChannel(
+            vec![(self.own.id, self.own_channel), (self.foreign.id, self.foreign_channel)]));
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let mut readers = LocalizedIndexPublicReaders::default();
+        readers.register("__SLUG__", Arc::new(FixtureReader { owner: self.reader.clone(), catalog, calls: calls.clone() })).unwrap();
+        let host = HostRuntimeContext::new(self.db.clone()).with_shared_value(settings.clone()).with_shared_value(selection);
+        let without_reader = host.clone().with_shared_value(public_policy::fixture_policy(settings.clone()));
+        let with_reader = host.with_shared_value(readers);
+        let allowed = with_reader.clone().with_shared_value(public_policy::fixture_policy(settings));
+        let denied = with_reader.with_shared_value(public_policy::fixture_policy(
+            SharedStaticModuleSettingsReader(Arc::new(FixtureSettings(Vec::new())))));
+        Hosts { allowed, denied, without_reader, calls }
+    }
+
+    pub(crate) fn request(&self, tenant: &TenantContext, channel_id: Option<Uuid>, slug: Option<&str>) -> RequestContext {
+        RequestContext { tenant_id: tenant.id, user_id: None, channel_id,
+            channel_slug: slug.map(str::to_owned), channel_resolution_source: None,
+            locale: "en".into(), correlation_id: "fixture-public-api".into() }
+    }
+
+    fn context(&self, tenant: Uuid) -> PortContext {
+        PortContext::new(tenant.to_string(), PortActor::service(self.actor.to_string()), "fr", "scaffold-fba-public")
+            .with_deadline(Duration::from_secs(3)).with_idempotency_key(Uuid::new_v4().to_string())
+    }
+
+    pub(crate) async fn create(&self, tenant: Uuid, locale: &str, title: &str) -> RecordView {
+        self.owner.execute(self.context(tenant), RecordOperation::Create(SaveTitle {
+            locale: locale.into(), title: title.into(),
+        })).await.unwrap()
+    }
+
+    pub(crate) async fn edit(&self, tenant: Uuid, record: &RecordView, locale: &str, title: &str) -> RecordView {
+        self.owner.execute(self.context(tenant), RecordOperation::SaveTitle {
+            id: record.id, revision: record.revision, input: SaveTitle { locale: locale.into(), title: title.into() },
+        }).await.unwrap()
+    }
+
+    pub(crate) async fn publish(&self, tenant: Uuid, record: &RecordView, published: bool) -> RecordView {
+        self.owner.execute(self.context(tenant), RecordOperation::SetPublication {
+            id: record.id, revision: record.revision, published, locale: "fr".into(),
+        }).await.unwrap()
+    }
+
+    pub(crate) async fn catalog(&self) -> Catalog {
+        let first = self.create(self.own.id, "fr", FIRST_TITLE).await;
+        let second = self.create(self.own.id, "fr", SECOND_TITLE).await;
+        let draft = self.create(self.own.id, "fr", "Hidden draft").await;
+        let foreign = self.create(self.foreign.id, "fr", "Other tenant").await;
+        self.publish(self.own.id, &first, true).await;
+        self.publish(self.own.id, &second, true).await;
+        self.publish(self.foreign.id, &foreign, true).await;
+        Catalog { first: first.id, second: second.id, draft: draft.id, foreign: foreign.id }
+    }
+
+    pub(crate) async fn outbox_count(&self) -> u64 {
+        SysEvents::find().count(&self.db).await.unwrap()
+    }
+}

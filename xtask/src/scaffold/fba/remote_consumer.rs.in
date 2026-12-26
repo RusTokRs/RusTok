@@ -1,0 +1,11 @@
+//! Independent generated client binding: no owner crate or storage types.
+use std::sync::Arc;
+use __OWNER___ports::{RecordPort, grpc::GrpcRecords};
+use rustok_api::PortError;
+use uuid::Uuid;
+
+pub fn connect_loopback(address: &str, actor: Uuid, token: &str) -> Result<Arc<dyn RecordPort>, PortError> {
+    Ok(Arc::new(GrpcRecords::connect_lazy(
+        format!("http://{address}"), token, actor, None, true,
+    )?))
+}

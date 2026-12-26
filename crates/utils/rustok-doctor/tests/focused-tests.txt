@@ -1,3 +1,1 @@
-lib report::tests::patch_line_shape_preserves_physical_counts_and_newline_choice
-lib report::tests::patch_groups_share_index_and_preserve_interleaved_same_line_order
-cli patch_preserves_crlf_and_missing_final_newline
+cli only_new_requires_a_git_base_and_rejects_unpaired_compiler_diagnostics

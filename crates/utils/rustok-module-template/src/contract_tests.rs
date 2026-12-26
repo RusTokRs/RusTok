@@ -98,3 +98,46 @@ fn rendered_cargo_metadata_and_constants_contract() {
     assert!(toolchain.contains(&format!("channel = \"{RUST_TOOLCHAIN}\"")));
     assert!(toolchain.contains("targets = [\"wasm32-wasip2\"]"));
 }
+
+/// Render the real template without changing its Cargo.toml or source.
+#[test]
+#[ignore = "requires the dedicated rendered component CI fixture"]
+fn render_component_fixture_for_ci() {
+    use std::{
+        fs::{self, OpenOptions},
+        io::Write,
+        path::{Component, Path, PathBuf},
+    };
+
+    assert_eq!(
+        std::env::var("RUSTOK_RENDERED_COMPONENT_CI")
+            .ok()
+            .as_deref(),
+        Some("1")
+    );
+    let temp = PathBuf::from(std::env::var_os("RUNNER_TEMP").expect("CI temp directory"))
+        .canonicalize()
+        .unwrap();
+    let root = temp.join("rendered-module-component");
+    fs::create_dir(&root).expect("fixture must be a new directory");
+    let rendered = render(&sample_input()).expect("render exact guest template");
+    for file in rendered.files() {
+        let relative = Path::new(file.path);
+        assert!(
+            !relative.as_os_str().is_empty()
+                && relative
+                    .components()
+                    .all(|part| matches!(part, Component::Normal(_)))
+        );
+        let path = root.join(relative);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let mut target = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(path)
+            .unwrap();
+        target.write_all(&file.contents).unwrap();
+    }
+    assert!(!root.join("Cargo.lock").exists());
+    println!("rendered-component: files={}", rendered.files().len());
+}

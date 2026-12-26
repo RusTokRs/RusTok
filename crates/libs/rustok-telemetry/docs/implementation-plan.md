@@ -146,6 +146,108 @@ duration, one delivered offset, a local cursor counter or Redis state.
   Never publish raw SQL, values, user or tenant identifiers in metrics.
   Test concurrent requests for attribution leaks and disabled telemetry.
 
+### First Digital Case owner-query fixture
+
+Source review: the public inventory request uses the Digital Keys controller
+and `Vault::units`, which performs one bounded joined read of unit, batch and
+invoice rows (100 visible rows plus a cursor sentinel). Both Admin inventories
+deduplicate their page's receipt and issue references before sending a separate
+`accountingDigitalKeyLinks` GraphQL request. The Accounting resolver admits
+the reader and both enabled modules, then invokes the journal service. Its
+nonempty `digital_key_journal_links` request uses one CTE/window query, with a
+maximum of 200 references and per-reference link caps. These are source facts,
+not executed query counts. The existing `record_db_query_duration` and
+`record_db_query_error` are explicit recording helpers (no automatic owner SQL
+hook); the read-path helper records only the steps its caller supplies.
+Neither measures these owner reads on its own.
+
+The [Digital Case Query Budget](../../../../.github/workflows/digital-case-query-budget.yml)
+CI runs one exact real owner case per package on each of SQLite and a
+disposable PostgreSQL 16 service. The stock fixture receives
+100 distinct one-unit batches and approves 100 receipts before observing reads;
+the Accounting fixture posts 100 receive and 100 issue journals before
+observing links. Each case measures one row (two journal references) and a
+100-row page (200 journal references), then repeats the same reads. The
+SeaORM 2.0.4 callback records executed query count, elapsed query time and
+failure only; the test also records owner-call wall time. Each result must
+contain one observed successful query and the exact returned stock or journal
+identities, never a mock or an inferred query count. SQL statements, values,
+key material, tenant identities and correlation IDs are not retained; only
+eight bounded numeric budget observations, two attribution records per
+backend and the revision are uploaded.
+Each PostgreSQL job has its own fresh CI database and fixture identity. The
+ignored PostgreSQL case requires explicit opt-in, connects only to the fixed
+loopback fixture (never an ambient runtime URL), and verifies the expected
+database, role, schema and empty public tables before applying owner migrations.
+It is the same measured read fixture with no host or production data.
+
+[Run 51858474911](https://github.com/RusTokRs/RusTok/actions/runs/51858474911)
+on `74b6ae53c39c0749ff42b33a00ea16b2c8bbae2e` passed both exact cases
+(one passed, zero failed and zero ignored each). All eight observations
+reported one executed query and zero query failures. Both jobs uploaded
+bounded evidence and passed their scoped format checks.
+
+| Owner read | Workload | First SQL / wall (µs) | Repeat SQL / wall (µs) |
+| --- | ---: | ---: | ---: |
+| Digital Keys | 1 row | 280 / 385 | 217 / 327 |
+| Digital Keys | 100 rows | 894 / 1603 | 704 / 1394 |
+| Accounting | 2 references and links | 544 / 665 | 488 / 627 |
+| Accounting | 200 references and links | 4946 / 5867 | 4539 / 5353 |
+
+[Run 51860562494](https://github.com/RusTokRs/RusTok/actions/runs/51860562494)
+on `acd96130e25bf2a84cd2a1b74e9799778277bc1c` passed all four exact
+cases (one passed, zero failed and zero ignored per invocation), both
+bounded evidence uploads and scoped formatting. All sixteen observations
+reported one executed query and zero failures, now including disposable
+PostgreSQL 16 with the same actual owner fixtures.
+
+| Backend / owner read | Workload | First SQL / wall (µs) | Repeat SQL / wall (µs) |
+| --- | ---: | ---: | ---: |
+| SQLite / Digital Keys | 1 row | 159 / 236 | 107 / 197 |
+| SQLite / Digital Keys | 100 rows | 517 / 1067 | 434 / 970 |
+| SQLite / Accounting | 2 references and links | 605 / 759 | 559 / 700 |
+| SQLite / Accounting | 200 references and links | 5269 / 6332 | 4543 / 5434 |
+| PostgreSQL / Digital Keys | 1 row | 689 / 836 | 261 / 433 |
+| PostgreSQL / Digital Keys | 100 rows | 1549 / 2034 | 1530 / 1979 |
+| PostgreSQL / Accounting | 2 references and links | 1478 / 1806 | 771 / 1300 |
+| PostgreSQL / Accounting | 200 references and links | 9726 / 10734 | 8798 / 9758 |
+
+### Concurrent callback attribution
+
+The same CI now also observes three interleaved owner read futures from
+independent clones of one original, unobserved SeaORM connection handle.
+The first callback must observe one successful query; the second must
+observe two, and the previously used sequential callback must observe none.
+A third clone is deliberately left unobserved and executes three successful
+reads for a distinct empty tenant; it must not contaminate either measured
+callback or return the first tenant's data. This tests the actual reader
+wrapper separation rather than merely counting tasks. PostgreSQL permits
+three pool connections; SQLite retains one serialized connection with
+concurrent request futures. Each owner/backend pair emits one bounded
+attribution record after the assertions. This confirms neither global
+telemetry-disabled configuration nor installed host request attribution.
+[Run 51862056496](https://github.com/RusTokRs/RusTok/actions/runs/51862056496)
+on `04ac9801ad8f452fa55ad54e1f516c322726960a` passed all four exact
+owner/backend cases (one passed, zero failed and zero ignored per
+invocation), scoped formatting and both bounded evidence uploads. All
+four attribution records reported first callback 1, second callback 2,
+three unobserved reads and zero errors; the sequential callback stayed
+empty and the second tenant received no foreign results. All sixteen
+repeated budget observations remained one successful query each.
+With the new three-connection PostgreSQL fixture, full repeat reads
+observed 2759 µs SQL / 3521 µs wall for Digital Keys and 8360 / 9130 µs
+for Accounting. These are independent observations, not a comparison of
+identical hardware or a new latency threshold.
+
+These are isolated owner-service baselines, with setup outside the timings
+and first/repeat reads on already initialized fixtures. Neither measures cold
+connections, authorization, external network, mounted UI,
+cross-request attribution, pool pressure or lock waits. The two jobs are
+separate fixtures, not a combined request latency or a p95 estimate.
+No production instrumentation or latency threshold is added from these
+observations; installed/repeated workload measurements and
+global telemetry-disabled configuration and mounted request attribution remain open.
+
 ## Verification
 
 - Contract tests cover every public use case.

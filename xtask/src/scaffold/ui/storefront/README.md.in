@@ -12,3 +12,5 @@ and tenant discovery policy.
 For another display field, extend the owner response and operation documents
 before mapping it in the transport. Keep route state in `core` and rendering in
 `ui/leptos`.
+
+__NATIVE_TEST_README__

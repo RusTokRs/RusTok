@@ -258,9 +258,11 @@ digests and cannot change the active composition or an existing intake record.
   trust/capability/grant revisions. Missing policy denies new selection but
   does not suppress exact authorized receipts. Governed staging also checks
   direct authority under its checkpoint write fence and repeats policy at
-  final activation. A bounded exact tenant installation inventory exposes
-  operation revisions without inferring runtime observation. Both Admins
-  offer explicit governed-transition review and same-command retry.
+  final activation. A bounded tenant-visible inventory exposes exact installation and tenant-intent
+  revisions and retained predecessor identities without inferring observed
+  runtime. Both Admins review governed activation, intent, retirement, inactive
+  removal and direct rollback; active inherited platform rows permit tenant
+  intent only. All transition writes use current host authorization.
   Deactivation and uninstall now inspect frozen transitive dependent locks
   across the affected platform/tenant scope rather than just the same-scope
   descriptor's direct slugs. Tenant enable/disable and tenant deactivation
@@ -279,9 +281,10 @@ digests and cannot change the active composition or an existing intake record.
   Withdrawal without a new provider and inactive uninstall do not require
   deployment approval. Actor-bound exact receipts remain recoverable under
   current operator authority; a new first intent write consumes synthetic
-  expected revision 1 by committing revision 2. The current server tenant
-  deployment policy does not authorize a legacy platform fallback; platform
-  approval remains separate. Cross-replica policy consistency, physical
+  expected revision 1 by committing revision 2. The server's tenant release policy denies inherited platform fallback by
+  default; a deployment operator can explicitly opt in to the exact tenant and
+  release using `allow_platform_fallback`, subject to current effective grants.
+  This cannot authorize platform-scope admission or activation. Cross-replica policy consistency, physical
   rollout/recovery, co-requisite/native policy and wider PostgreSQL races
   remain open.
 
@@ -549,8 +552,13 @@ production readiness. The documented implementation and operational gaps include
   consumption, dispatch and observation settlement deny rewritten receipts
   and expired windows. Native serving authorization, continuity, renewal
   and Update activation now recheck exact durable evidence and original
-  lease deadlines after storage/outbox work. Physical supervision and
-  sustained Recovery serving cutover remain separate runtime evidence.
+  lease deadlines after storage/outbox work. The owner now has separate
+  healthy Recovery serving, exact host continuity, renewable generations
+  and atomic retained-release activation gates over the same durable state,
+  with the Recovery journal bound to post-activation continuity. Sustained
+  Recovery still needs the independently signed installer commands,
+  distinct execution mTLS and Recovery control-frame/supervisor composition;
+  the existing temporary Recovery runtime grants do not perform activation.
 - Release-safety closure still needs the release-admission installer and update
   coordinator, admission/recovery reconcilers and executor prefetch/readiness,
   authenticated outside-candidate deployment/process supervision, singular

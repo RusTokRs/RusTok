@@ -314,6 +314,14 @@ procfs handle and all reads are capped at the limit plus one byte. The worker
 rejects an invalid or digest-mismatched component.
 It validates the Component Model bytes with `wasmparser` and requires the
 reported imports/exports to equal the root component's inspected interface.
+The opt-in rendered WASI workflow additionally diagnoses the actual
+`wasm-tools 1.263.0` release extraction: its upstream archive and
+executable SHA-256 are independently pinned, and the exact binary is
+passed through the same `PinnedTool`, bounded subprocess and unchanged
+WIT comparator. It records the decoded package/world, root names, source,
+extracted WIT and component digests, and the explicit comparator decision.
+The diagnostic itself is not an admission success; CI evidence is pending.
+
 The pinned `wasm-tools component wit -` executable receives the exact
 digest-verified bytes via stdin, not a mutable payload path. The worker parses the extracted WIT and requires the request's
 package, world, version, and complete import/export surface to match exactly.
@@ -473,6 +481,31 @@ Provider index files are not opened or copied; provider
 registry/src, git databases, Cargo configuration, credentials, executables and
 lock/scratch state never enter the metadata home. Derived index records are bounded, deterministic data, not assertions about
 the live registry publication or yank state.
+
+The opt-in [Rendered WASI Component Evidence workflow](../../../../.github/workflows/rendered-wasi-component.yml)
+diagnoses the exact template and Alloy prepublication locks. The focused
+test copies only their fetched registry archives into a new cold provider,
+matches every compressed checksum against the actual lock, independently
+reports per-package parser denials, and calls the full cache-staging gate
+with the rendered fail-closed policy. The checkout SDK remains a local
+package in that fixture lock; it is excluded from the registry archive
+inventory and cannot certify publication or full worker admission.
+Expected build-script refusal is evidence of the unresolved dependency
+contract, not permission to execute or allow arbitrary build scripts.
+[Run 51902013907](https://github.com/RusTokRs/RusTok/actions/runs/51902013907)
+on `58608be` checked 38 registry archives and 6,141,646 compressed
+bytes independently in both jobs, using the exact lock digest
+`sha256:835c216471eff76354843afd70c00699c43a0aa3abceb162b970b9daff8c8fc8`.
+Both observed the same twelve `build_script_denied` package identities:
+`anyhow 1.0.105`, `libc 0.2.192`, `prettyplease 0.3.1`,
+`proc-macro2 1.0.109`, `quote 1.0.47`, `serde 1.0.230`,
+`serde_core 1.0.230`, `serde_json 1.0.157`, `wit-bindgen 0.63.0`,
+`wit-bindgen-rust 0.63.0`, `wit-bindgen-rust-macro 0.63.0` and
+`zmij 1.0.23`. Package checksums are retained in the per-fixture
+evidence artifacts. The other 26 passed the individual archive parser,
+not the full build gate. The complete stage refused with
+`build_script_denied`, before any worker Cargo execution; no script was
+granted and the two prepublication guest executions remained green.
 
 The resolved metadata package identities and edges must be a subset of the
 exact verified lock graph; ambiguous short dependency identities, unknown

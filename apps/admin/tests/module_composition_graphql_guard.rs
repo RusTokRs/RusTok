@@ -1589,7 +1589,10 @@ fn native_membership_controls_preview_before_mutating_and_keep_the_preview_revis
     assert!(!open.contains("commit_uninstall.run("));
     let confirm = &source[source.find("let confirm_dependency_preview =").unwrap()
         ..source.find("let on_upgrade =").unwrap()];
-    assert!(confirm.contains("preview.revision_to_confirm()"));
+    // rustfmt can split the receiver and method across lines. Keep the
+    // guard on the exact reviewed receiver rather than its line layout.
+    let compact: String = confirm.chars().filter(|ch| !ch.is_whitespace()).collect();
+    assert!(compact.contains("preview.revision_to_confirm()"));
     assert!(confirm.contains("commit_install.run((slug, version, revision))"));
     assert!(confirm.contains("commit_uninstall.run((slug, revision))"));
     assert!(!confirm.contains("composition_revision.get"));
@@ -1675,12 +1678,17 @@ fn tenant_settings_projection_uses_serving_membership_for_both_admin_transports(
     assert!(
         policy.contains(".static_tenant_module_views(tenant_id, limit, &installed_module_slugs)")
     );
+    let authorized_read = extract_function_block(&settings, "async fn read(")
+        .expect("authorized static settings read");
+    assert!(authorized_read.contains("self.read_view(tenant.id, module_slug).await"));
+    let read_view = extract_function_block(&settings, "async fn read_view(")
+        .expect("shared static settings projection");
     assert!(
-        settings
+        read_view
             .find("!manifest.modules.contains_key(module_slug)")
-            .unwrap()
-            < settings
-                .find(".static_tenant_module_view(tenant.id, module_slug)")
-                .unwrap()
+            .expect("serving membership gate")
+            < read_view
+                .find(".static_tenant_module_view(tenant_id, module_slug)")
+                .expect("owner read")
     );
 }

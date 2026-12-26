@@ -25,7 +25,9 @@ distribution and module command entrypoints.
 - `run_with_environment` uses the selected provider's command descriptor to distinguish
   explicit-target commands from commands that use the ambient host runtime.
   Installer plan, preflight, and apply never open the ambient database;
-  installer status still reads from the selected runtime database.
+  installer status still reads from the selected runtime database, optionally by
+  exact session ID. Runtime initialization failures preserve exit 2 and report
+  a typed static reason without raw database/configuration/path error text.
 
 ## Interactions
 

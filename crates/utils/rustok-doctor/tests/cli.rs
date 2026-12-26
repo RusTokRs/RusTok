@@ -4007,11 +4007,11 @@ fn only_new_requires_a_git_base_and_rejects_unpaired_compiler_diagnostics() {
     for (args, expected) in [
         (
             vec!["hygiene", "--only-new"],
-            "requires hygiene with --diff REF or --changed",
+            "requires hygiene or security with --diff REF or --changed",
         ),
         (
             vec!["hotspots", "--changed", "--only-new"],
-            "requires hygiene with --diff REF or --changed",
+            "requires hygiene or security with --diff REF or --changed",
         ),
         (
             vec![
@@ -4030,6 +4030,7 @@ fn only_new_requires_a_git_base_and_rejects_unpaired_compiler_diagnostics() {
     ] {
         let output = doctor(root, &args);
         assert_eq!(output.status.code(), Some(2), "{output:?}");
+        assert!(output.stdout.is_empty(), "{output:?}");
         assert!(
             String::from_utf8_lossy(&output.stderr).contains(expected),
             "{output:?}"

@@ -38,7 +38,7 @@ pub fn BlogEditorialContent(
     let article_base = route_context.module_route_base(core::DEFAULT_ROUTE_SEGMENT);
     let hide_unfiltered_archive = archive.is_some();
     let archive_view = archive.map(|slot| {
-        let href = core::editorial::archive_href(&index_href);
+        let href = core::archive_href(&index_href);
         // Authored text inherits the document language, unlike the UI fallback.
         let label_lang = archive_label.is_none().then(|| locale.clone());
         let label = archive_label.unwrap_or_else(|| {
@@ -211,7 +211,7 @@ fn EditorialDirectory(
                     let content = match transport::fetch_category_directory(&locale, root_only, published_only).await {
                         Ok(entries) if !entries.is_empty() => {
                             let items = entries.into_iter().take(limit.unwrap_or(usize::MAX)).map(|entry| {
-                                let href = core::editorial::category_href(&index_href, &entry.id.to_string());
+                                let href = core::category_href(&index_href, &entry.id.to_string());
                                 view! {
                                     <li lang=entry.effective_locale><a class="block rounded-xl border border-border bg-card px-4 py-3 font-medium hover:bg-muted" href=href>{entry.name}</a></li>
                                 }
@@ -258,7 +258,7 @@ fn EditorialTags(
                     let content = match transport::fetch_tag_directory(&locale).await {
                         Ok(tags) if !tags.is_empty() => {
                             let links = tags.into_iter().take(limit).map(|tag| {
-                                let href = core::editorial::tag_href(&index_href, &tag.slug);
+                                let href = core::tag_href(&index_href, &tag.slug);
                                 view! {
                                     <li lang=tag.effective_locale>
                                         <a href=href class="inline-flex rounded-full border border-border bg-card px-3 py-1.5 text-sm hover:bg-muted">
@@ -322,17 +322,12 @@ fn EditorialSearch(
         .as_deref()
         .map(|id| {
             (
-                core::editorial::category_href(&index_href, id),
+                core::category_href(&index_href, id),
                 EditorialArchiveKind::Category,
             )
         })
         .or(filtered_archive)
-        .unwrap_or_else(|| {
-            (
-                core::editorial::archive_href(&index_href),
-                EditorialArchiveKind::All,
-            )
-        });
+        .unwrap_or_else(|| (core::archive_href(&index_href), EditorialArchiveKind::All));
     let value = RwSignal::new(String::new());
     view! {
         <div class="my-4 flex flex-wrap items-center justify-between gap-3">
@@ -402,7 +397,7 @@ fn EditorialCard(
         .category_id
         .as_deref()
         .filter(|id| !id.is_empty())
-        .map(|id| core::editorial::category_href(&index_href, id));
+        .map(|id| core::category_href(&index_href, id));
     let author = post
         .author_profile
         .filter(|_| byline.show_author)

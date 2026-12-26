@@ -757,9 +757,11 @@ correlation and previously derived effective state remain non-semantic.
 ### Tenant artifact inventory and serving approval
 
 The tenant inventory is a bounded, authorization-fenced projection of exact
-retained tenant installations, excluding uninstalled and inherited platform
-records. It exposes installation identity, manifest and payload digest,
-admission state, registration state and a decimal owner revision. A result
+retained tenant installations, excluding uninstalled or inactive platform records. Active inherited Optional
+platform installations appear with tenant intent only, not installation-scope
+write authority. It exposes exact identities, manifest and payload digest,
+admission and registration state, intent and installation CAS revisions,
+predecessor identity and grant revision for review. A result
 over the completeness bound is rejected rather than truncated. Neither
 inventory nor an active selection proves observed runtime readiness.
 
@@ -774,9 +776,11 @@ Authenticated intent, deactivation and inactive uninstall use the same
 current operator fence. A newly effective fallback or explicit enable of an
 effective provider must also pass current exact root and dependency approval
 with the execution owner's tenant-effective sandbox policy. Reducing exposure
-without selecting another provider needs no deployment approval. The current
-host adapter fails closed on platform fallback because its configuration
-approves tenant-owned releases only. Multi-replica PostgreSQL and mounted
+without selecting another provider needs no deployment approval. The host adapter denies platform fallback by default and accepts only explicit
+tenant/release opt-in with current policy and tenant-effective sandbox grants.
+That approval does not admit or mutate platform-scope installations.
+Finalization locks current direct-session/RBAC authority before convergence
+and hold release and checks the credential deadline before commit and replay. Multi-replica PostgreSQL and mounted
 runtime acceptance remain tracked in the [implementation plan](./implementation-plan.md).
 
 ### Transition-scoped rollback identity
@@ -2829,9 +2833,19 @@ renewal observation before commit. Read-side continuity also checks the
 activation's recorded revisions and raw observed release identity. Exact
 activation replays do not duplicate events; a historical semantic-only
 request digest cannot authorize a new replay after this cutover. Existing
-continuity is not rewritten by the request-digest change. Production process
-supervision and sustained Recovery serving cutover remain separate,
-unfinished runtime evidence boundaries.
+continuity is not rewritten by the request-digest change. Recovery uses the
+same durable lease and activation tables but separate plan-bound serving and
+activation authorities, execution methods and host continuity check. Only
+a healthy retained PID can adopt a renewable generation-one offer while
+the original temporary ingress/traffic is live; a newer measured generation
+is mandatory before activation. Direct retained release selection, assignment,
+both heads, and Recovery convergence events commit together. Subsequent
+Recovery reads/renewals revalidate the distinct activation domain, immutable
+authority, release/rollout identities and exact PostgreSQL migration journal.
+Update approvals and methods cannot access this authority. No production
+Recovery serving/activation transport, signed installer command or control
+frame is mounted by the owner implementation; the physical serving handoff
+and sustained Recovery cutover remain open runtime evidence boundaries.
 
 ### Schedule digest upgrade note (R3-41)
 

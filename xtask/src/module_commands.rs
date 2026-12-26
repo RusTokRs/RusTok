@@ -1,7 +1,7 @@
 use super::*;
 use crate::manifest_validation::module_validate_command;
 
-const MODULE_TEST_USAGE: &str = "cargo xtask module test <slug> [--test <target> | --profile unit --case <exact-case>] [--dry-run]";
+const MODULE_TEST_USAGE: &str = "cargo xtask module test <slug> [--test <target> | --profile <unit|integration|database|browser> --case <exact-case> [--client <leptos-admin|next-admin>]] [--dry-run [--resolve-cargo-graph]] | cargo xtask module test <slug> --profile platform --composition <core|content|digital-case> --dry-run";
 
 pub(crate) fn module_command(args: &[String]) -> Result<()> {
     if args.is_empty() {
@@ -119,6 +119,14 @@ pub(crate) fn lint_module_source(root: &Path, slug: &str, selector: &str) -> Res
     Ok(())
 }
 
+#[derive(Clone, Copy)]
+enum ModuleTestProfile {
+    Exact(ExactModuleTestProfile),
+    Database,
+    Browser,
+    Platform,
+}
+
 pub(crate) fn module_test_command(args: &[String]) -> Result<()> {
     let Some((slug, options)) = args.split_first() else {
         anyhow::bail!("module test requires a module slug");
@@ -128,25 +136,52 @@ pub(crate) fn module_test_command(args: &[String]) -> Result<()> {
         "Usage: {MODULE_TEST_USAGE}"
     );
     let mut dry_run = false;
+    let mut resolve_cargo_graph = false;
     let mut integration_test = None;
-    let mut unit_profile = false;
-    let mut unit_case = None;
+    let mut profile = None;
+    let mut exact_case = None;
+    let mut client = None;
+    let mut composition = None;
     let mut options = options.iter().map(String::as_str);
     while let Some(option) = options.next() {
         match option {
             "--dry-run" if !dry_run => dry_run = true,
-            "--profile" if !unit_profile => {
-                anyhow::ensure!(
-                    options.next() == Some("unit"),
-                    "Only the unit profile is available"
-                );
-                unit_profile = true;
+            "--resolve-cargo-graph" if !resolve_cargo_graph => resolve_cargo_graph = true,
+            "--profile" if profile.is_none() => {
+                profile = Some(match options.next() {
+                    Some("unit") => ModuleTestProfile::Exact(ExactModuleTestProfile::Unit),
+                    Some("integration") => {
+                        ModuleTestProfile::Exact(ExactModuleTestProfile::Integration)
+                    }
+                    Some("database") => ModuleTestProfile::Database,
+                    Some("browser") => ModuleTestProfile::Browser,
+                    Some("platform") => ModuleTestProfile::Platform,
+                    _ => {
+                        anyhow::bail!(
+                            "Only unit, integration, database, browser and platform profiles are available"
+                        )
+                    }
+                });
             }
-            "--case" if unit_case.is_none() => {
-                unit_case = Some(
+            "--case" if exact_case.is_none() => {
+                exact_case = Some(
                     options
                         .next()
-                        .context("--case requires an exact library test name")?,
+                        .context("--case requires an exact test name")?,
+                );
+            }
+            "--client" if client.is_none() => {
+                client = Some(
+                    options
+                        .next()
+                        .context("--client requires a browser client")?,
+                );
+            }
+            "--composition" if composition.is_none() => {
+                composition = Some(
+                    options
+                        .next()
+                        .context("--composition requires a reviewed composition")?,
                 );
             }
             "--test" if integration_test.is_none() => {
@@ -160,21 +195,96 @@ pub(crate) fn module_test_command(args: &[String]) -> Result<()> {
             _ => anyhow::bail!("Usage: {MODULE_TEST_USAGE}"),
         }
     }
+    if matches!(profile, Some(ModuleTestProfile::Platform)) {
+        anyhow::ensure!(
+            dry_run
+                && !resolve_cargo_graph
+                && exact_case.is_none()
+                && client.is_none()
+                && integration_test.is_none(),
+            "Platform requires --dry-run and separate CI or maintainer execution; it cannot run local tests or accept narrower profile options"
+        );
+        let composition = composition.context("Platform requires exactly one --composition")?;
+        let manifest_path = manifest_path();
+        let project = load_manifest_from(&manifest_path)?;
+        let plan = crate::module_platform_profile::build_platform_plan(
+            &manifest_path,
+            &project,
+            slug,
+            composition,
+        )?;
+        println!("{}", serde_json::to_string_pretty(&plan)?);
+        return Ok(());
+    }
     anyhow::ensure!(
-        unit_profile == unit_case.is_some() && !(unit_profile && integration_test.is_some()),
-        "Use --profile unit with exactly one --case and without --test"
+        composition.is_none(),
+        "--composition is only available for the Platform profile"
+    );
+    anyhow::ensure!(
+        !resolve_cargo_graph || dry_run,
+        "--resolve-cargo-graph requires --dry-run"
+    );
+    anyhow::ensure!(
+        profile.is_some() == exact_case.is_some()
+            && !(profile.is_some() && integration_test.is_some()),
+        "Use --profile with exactly one --case and without --test"
+    );
+    let browser = matches!(profile, Some(ModuleTestProfile::Browser));
+    anyhow::ensure!(
+        browser == client.is_some(),
+        "The browser profile requires exactly one --client; other profiles do not accept it"
+    );
+    anyhow::ensure!(
+        !browser || !resolve_cargo_graph,
+        "Browser profile uses explicit host composition, not an isolated owner Cargo graph"
     );
     let manifest_path = manifest_path();
     let manifest = load_manifest_from(&manifest_path)?;
+    if browser {
+        let plan = crate::module_browser_profile::build_browser_plan(
+            &manifest_path,
+            &manifest,
+            slug,
+            client.context("Missing browser client")?,
+            exact_case.context("Missing browser case")?,
+        )?;
+        if dry_run {
+            println!("{}", serde_json::to_string_pretty(&plan)?);
+        } else {
+            crate::module_browser_profile::run_browser_case(&plan)?;
+        }
+        return Ok(());
+    }
     let workspace_manifest = load_workspace_manifest()?;
     let spec = manifest
         .modules
         .get(slug.as_str())
         .with_context(|| format!("Unknown module slug '{slug}'"))?;
-    let plan = if let Some(case) = unit_case {
-        build_module_unit_test_plan(&manifest_path, slug, spec, &workspace_manifest, case)?
+    let mut plan = if let (Some(profile), Some(case)) = (profile, exact_case) {
+        match profile {
+            ModuleTestProfile::Exact(profile) => build_module_exact_test_plan(
+                &manifest_path,
+                slug,
+                spec,
+                &workspace_manifest,
+                profile,
+                case,
+            )?,
+            ModuleTestProfile::Database => build_module_database_test_plan(
+                &manifest_path,
+                &manifest,
+                slug,
+                spec,
+                &workspace_manifest,
+                case,
+            )?,
+            ModuleTestProfile::Browser | ModuleTestProfile::Platform => {
+                anyhow::bail!("Host profiles require their explicit reviewed composition")
+            }
+        }
     } else {
-        let preview = build_module_publish_preview(&manifest_path, slug, spec, &workspace_manifest)?;
+        let preview =
+            build_module_publish_preview(&manifest_path, slug, spec, &workspace_manifest)?;
         let mut plan = build_module_test_plan(&preview, integration_test);
         plan.scope = Some(build_module_test_scope(
             &manifest_path,
@@ -185,6 +295,9 @@ pub(crate) fn module_test_command(args: &[String]) -> Result<()> {
     };
 
     if dry_run {
+        if resolve_cargo_graph {
+            crate::module_cargo_graph::resolve_module_test_graphs(&mut plan, &manifest)?;
+        }
         let payload = serde_json::to_string_pretty(&plan)?;
         println!("{payload}");
         return Ok(());
@@ -196,8 +309,14 @@ pub(crate) fn module_test_command(args: &[String]) -> Result<()> {
     );
     for command in &plan.commands {
         println!("  > {}", command.argv.join(" "));
-        if let Some(case) = &plan.unit_case {
-            run_exact_unit_case(command, case)?;
+        if let Some(database) = &plan.database_case {
+            run_exact_database_case(command, database)?;
+        } else if let Some(case) = plan.unit_case.as_deref().or_else(|| {
+            plan.integration_case
+                .as_ref()
+                .map(|case| case.case.as_str())
+        }) {
+            run_exact_library_case(command, case)?;
         } else {
             run_command(command)?;
         }

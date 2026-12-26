@@ -1243,8 +1243,8 @@ fn state_effect_owner_controls_do_not_report_documented_operations() {
         (
             "apps/server/src/middleware/locale.rs",
             "TenantLocaleCache",
-            "get",
-            "post-await generation check rejects a stale cache hit",
+            "get_or_load_with",
+            "post-await generation and listener checks fence loaded snapshots",
         ),
     ] {
         let path = Path::new(relative);

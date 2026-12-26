@@ -1,0 +1,83 @@
+name: Xtask Blog Check Evidence
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/xtask-blog-check-evidence.yml'
+      - 'scripts/ci/verify-blog-package-check.py'
+      - 'scripts/ci/test_verify_blog_package_check.py'
+      - 'scripts/ci/cargo_artifact_evidence.py'
+      - 'crates/modules/rustok-blog/storefront/src/core/routing.rs'
+      - 'crates/modules/rustok-blog/storefront/src/core/editorial.rs'
+      - 'crates/modules/rustok-blog/storefront/src/ui/leptos/selected_post_card.rs'
+      - 'crates/modules/rustok-blog/storefront/src/ui/leptos/editorial.rs'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+
+jobs:
+  blog-check:
+    name: Check only ${{ matrix.package }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        package: [rustok-blog, rustok-blog-admin, rustok-blog-storefront]
+    env:
+      CHECK_PACKAGE: ${{ matrix.package }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: "1.100.1"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          key: xtask-inventory
+      - name: Verify check-only parser and refusal controls
+        run: python3 -m unittest discover -s scripts/ci -p test_verify_blog_package_check.py -v
+      - name: Resolve exact planned Blog command and graph
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo run --quiet --locked -p xtask -- module test blog --dry-run \
+            --resolve-cargo-graph > "$RUNNER_TEMP/blog-check-plan.json"
+      - name: Observe only the selected package check metadata artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/ci/verify-blog-package-check.py \
+            --package "$CHECK_PACKAGE" --plan "$RUNNER_TEMP/blog-check-plan.json" \
+            --output "$RUNNER_TEMP/blog-check-report.json"
+      - name: Verify archive routing with the default storefront feature set
+        if: ${{ matrix.package == 'rustok-blog-storefront' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for test_name in \
+            core::routing::archive_link_tests::archive_link_bypasses_the_editorial_home_on_a_localized_route \
+            core::routing::archive_link_tests::tag_filter_preserves_the_localized_archive_and_encodes_the_slug \
+            core::routing::archive_link_tests::category_link_preserves_the_localized_archive
+          do
+            cargo test --locked -p rustok-blog-storefront --no-default-features --lib "$test_name" -- --exact | tee "$RUNNER_TEMP/blog-routing-test.log"
+            grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/blog-routing-test.log"
+          done
+      - name: Upload graph and observed check evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: blog-check-${{ matrix.package }}-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/blog-check-plan.json
+            ${{ runner.temp }}/blog-check-report.json
+          if-no-files-found: warn
+          retention-days: 14

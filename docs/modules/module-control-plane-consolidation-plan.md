@@ -1696,8 +1696,10 @@ rollback without relying on workspace source composition.
   the reviewed command and UUID across same-scope manual retries, including
   pending permission registration. Clear previous-scope results and distinguish
   admission receipts from native candidate builds and activation.
-- [x] Expose a bounded tenant-owned installation inventory, separately from
-  static composition or observed runtime readiness. Both Admin Marketplace
+- [x] Expose a bounded tenant-visible installation inventory, separately from
+  static composition or observed runtime readiness. Inherited active Optional
+  platform rows offer tenant intent only; retained tenant-owned rows offer
+  reviewed direct rollback, deactivation, inactive removal and tenant intent. Both Admin Marketplace
   workspaces review the owner-issued exact candidate and revision, an audit
   reason and observation window before a governed automatic transition;
   an uncertain confirmation retains its original request and UUID within
@@ -1717,12 +1719,41 @@ rollback without relying on workspace source composition.
   against current exact root/closure approval, including the tenant-effective
   sandbox policy. Withdrawal without a new provider and inactive uninstall
   remain possible without deployment approval.
+- [x] Explicitly authorize platform fallback as a tenant effect only, with a
+  default-deny exact tenant/release deployment opt-in and effective sandbox
+  policy. No tenant request gains platform-scope mutation authority.
+- [x] Remove unguarded Leptos native rollback/finalize entry points and bind
+  both Admins to the same authenticated owner transport. Finalization locks
+  operator authority and checks the deadline before hold release commits.
 - [ ] Deliver platform-wide and private authenticated registry initial
-  admission and explicit platform fallback serving approval. The current
-  tenant-only host policy rejects legacy platform fallback. Live mounted
-  OCI/verifier/RBAC/CAS and wider PostgreSQL lock/race evidence remain open.
-  Prove observed activation before claiming production readiness. Real
-  authenticated browser/worker/storage end-to-end proof remains pending.
+  admission. The 2026-12-25 expanded verification on `ccb5204c17` exercised
+  71 PostgreSQL owner/integration cases (including real migration and lock
+  races) and a real disposable HTTPS OCI registry publication/digest-readback
+  round-trip with strict certificate verification. These are meaningful
+  component and owner proofs, not mounted production OCI/verifier/RBAC/CAS
+  composition. The subsequent scoped stock rehearsal on `81ed39c985` passed
+  on independently linked Content debug server/CLI, real mTLS controller,
+  disposable PostgreSQL 17.12 and actual node-agent successor supervision:
+  the CLI/owner activation scenario and managed launch-through-activation
+  cutover both passed. It observed continuous serving on the same process
+  and port; the predecessor stop, schema and Recovery evidence were fixtures.
+  On 2026-12-26 the separate compatible Core rehearsal used two real
+  source-distinct executables (`3ce867fb48` and `5041c7c835`), actual
+  PostgreSQL backup/restore into isolated databases, real predecessor exit,
+  successor activation and owner-authorized Recovery exit and paused boot.
+  The retained process consumed independent worker and temporary traffic
+  grants, reached healthy SMTP readiness, served persisted accounts through
+  the loopback ingress, and passed the signed cutover preflight. Expiry and
+  independent controller-loss scenarios passed; the latter closed ingress
+  before expiry and retained the local launch fence without a restart.
+  Authenticated production registry, signed production artifacts, production
+  placement and different-inventory migration remain pending. The owner now
+  implements separate Recovery lease/continuity and retained-release atomic
+  activation gates; the signed Recovery installer and mTLS/host/agent
+  renewable handoff must still be mounted and exercised before permanent
+  physical Recovery serving/activation can be accepted.
+  See the [Modules implementation plan](../../crates/modules/rustok-modules/docs/implementation-plan.md)
+  for the exact scoped regression evidence and fixture repairs.
 - [x] Revalidate the exact admitted graph before plain/governed activation and
   both direct and operation-selected rollback. Acquire the active composition
   fence and the root/closure slug fences in canonical order; re-read target

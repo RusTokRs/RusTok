@@ -1387,7 +1387,9 @@ try {
     !transitionBoundarySource.includes("ModuleTransitionCheckpointView") ||
     !transitionBoundarySource.includes("ModuleRetentionHoldView") ||
     !transitionBoundarySource.includes("module_transition_checkpoint_native") ||
-    !transitionBoundarySource.includes("finalize_module_transition_native") ||
+    /(?:finalize_module_transition_native|rollback_tenant_artifact_native|rollback_module_transition_native)/.test(transitionBoundarySource) ||
+    !/async fn finalize_module_transition[\s\S]*?\.authorized_artifact_transitions\(authority\)[\s\S]*?\.finalize\(/.test(read("apps/server/src/graphql/mutations.rs")) ||
+    !/pub async fn finalize_module_transition[\s\S]*?request\([\s\S]*?FINALIZE_TRANSITION_MUTATION/.test(read("apps/admin/src/features/modules/transport/client.rs")) ||
     /pub\s+(?:struct|enum)\s+(?:ModuleTransitionCheckpoint|ModuleTransitionState|RetentionHold)\b/.test(
       read("apps/admin/src/features/modules/transport/types.rs"),
     )

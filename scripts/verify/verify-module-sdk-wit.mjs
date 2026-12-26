@@ -30,6 +30,9 @@ for (const marker of [
   'path: "wit"',
   'world: "module-runtime"',
   'pub_export_macro: true',
+  'macro_rules! guest_runtime',
+  'target_env = "p2"',
+  'core::arch::wasm32::unreachable()',
 ]) {
   assert.ok(sdk.includes(marker), `guest SDK generation is missing ${marker}`);
 }

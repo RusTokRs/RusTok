@@ -8,6 +8,7 @@ on:
       - 'xtask/src/validation_plans.rs'
       - 'xtask/src/module_operation_previews.rs'
       - 'xtask/src/module_commands.rs'
+      - 'xtask/src/module_platform_profile.rs'
       - 'xtask/src/validation_runner.rs'
       - 'crates/modules/rustok-accounting/Cargo.toml'
   workflow_dispatch:
@@ -44,7 +45,11 @@ jobs:
             tests::commands::build_module_test_plan_includes_main_and_ui_crates \
             validation_plans::module_scope_tests::isolated_blog_scope_refuses_missing_selected_owner_before_commands \
             validation_plans::module_scope_tests::reviewed_accounting_unit_plan_runs_only_exact_owner_case \
-            validation_runner::exact_unit_tests::exact_unit_result_refuses_empty_ignored_and_multiple_results
+            validation_plans::module_scope_tests::integration_profile_reports_only_reviewed_fixture_and_refuses_escalation \
+            validation_plans::module_scope_tests::database_profile_selects_blog_fixture_and_rejects_missing_migration_owner \
+            validation_runner::exact_library_tests::disposable_postgres_url_refuses_runtime_and_redirected_targets \
+            validation_runner::exact_library_tests::exact_library_result_refuses_empty_ignored_and_multiple_results \
+            module_platform_profile::tests::platform_handoff_refuses_required_owner_drift
           do
             cargo test --locked -p xtask --bin xtask "$test_name" -- --exact | tee "$RUNNER_TEMP/module-plan.log"
             grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/module-plan.log"
@@ -103,6 +108,89 @@ jobs:
             cargo run --quiet --locked -p xtask -- module test accounting --profile unit --case "$case_name" | tee "$RUNNER_TEMP/unit-case.log"
             grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/unit-case.log"
           done
+      - name: Verify explicit mounted integration profile through the CLI
+        shell: bash
+        run: |
+          set -euo pipefail
+          case_name=controllers::tests::chart_creation_requires_operator_permission_enabled_module_and_replay_key
+          cargo run --quiet --locked -p xtask -- module test accounting --profile integration --case "$case_name" --dry-run > "$RUNNER_TEMP/integration-plan.json"
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+          plan = json.loads((Path(os.environ["RUNNER_TEMP"]) / "integration-plan.json").read_text())
+          case = plan["integration_case"]
+          assert case["case"] == "controllers::tests::chart_creation_requires_operator_permission_enabled_module_and_replay_key"
+          assert case["fixture"] == {"transport": "http", "database": "sqlite-memory", "migration_owners": ["accounting"], "fixture_providers": ["tenant-row", "injected-auth-context", "fixture-effective-module-policy"], "external_services": []}
+          assert "unit_case" not in plan and len(plan["commands"]) == 1
+          assert plan["commands"][0]["argv"] == ["cargo", "test", "--locked", "-p", "rustok-accounting", "--lib", case["case"], "--", "--exact"]
+          assert not plan["scope"]["starts_host"] and not plan["scope"]["starts_services"]
+          PY
+          if cargo run --quiet --locked -p xtask -- module test accounting --profile unit --case "$case_name" --dry-run; then exit 1; fi
+          if cargo run --quiet --locked -p xtask -- module test accounting --profile integration --case domain::posting::tests::test_balanced_transaction --dry-run; then exit 1; fi
+          cargo run --quiet --locked -p xtask -- module test accounting --profile integration --case "$case_name" | tee "$RUNNER_TEMP/integration-case.log"
+          grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/integration-case.log"
+      - name: Verify explicit Platform handoffs without running a platform suite
+        shell: bash
+        run: |
+          set -euo pipefail
+          for entry in "auth core" "blog content" "digital_key digital-case"; do
+            read -r owner composition <<< "$entry"
+            cargo run --quiet --locked -p xtask -- module test "$owner" --profile platform --composition "$composition" --dry-run > "$RUNNER_TEMP/platform-$composition.json"
+          done
+          python3 - <<'PYTHON'
+          import hashlib, json, os, subprocess, tomllib
+          from pathlib import Path
+          root = Path(os.environ["RUNNER_TEMP"])
+          for owner, composition, manifest in (
+              ("auth", "core", "modules.browser-smoke.toml"),
+              ("blog", "content", "modules.content.toml"),
+              ("digital_key", "digital-case", "modules.digital-case.toml"),
+          ):
+              plan = json.loads((root / f"platform-{composition}.json").read_text())
+              raw = Path(manifest).read_bytes()
+              selected = tomllib.loads(raw.decode())
+              digest = hashlib.sha256(raw).hexdigest()
+              assert plan["slug"] == owner and plan["profile"] == "platform"
+              assert plan["composition"] == composition and plan["manifest"] == manifest
+              assert plan["manifest_sha256"] == digest
+              assert plan["selected_owners"] == sorted(selected["modules"])
+              assert plan["declared_target"] == selected["build"]["target"]
+              assert plan["declared_build_profile"] == selected["build"]["profile"]
+              assert plan["requires_separate_execution"] and plan["commands"] == []
+              assert plan["ci_workflow"] == ".github/workflows/selected-composition-ci.yml"
+              output = root / f"platform-canonical-{composition}"
+              subprocess.run(
+                  ["python3", "scripts/build/prepare-installer-build.py",
+                   "--manifest", manifest, "--manifest-sha256", digest,
+                   "--output-dir", str(output), "--plan-only"], check=True
+              )
+              canonical = json.loads((output / "preparation-plan.json").read_text())
+              assert canonical["modules"] == plan["selected_owners"]
+              assert canonical["manifest_sha256"] == plan["manifest_sha256"]
+              assert canonical["target"] == plan["declared_target"]
+              assert canonical["profile"] == plan["declared_build_profile"]
+          PYTHON
+          reject() {
+            if cargo run --quiet --locked -p xtask -- module test "$@" > "$RUNNER_TEMP/platform-refusal.log" 2>&1; then
+              echo "Unexpected successful Platform command" >&2
+              exit 1
+            fi
+          }
+          reject auth --profile platform --composition core
+          grep -Fq 'Platform requires --dry-run and separate CI or maintainer execution' "$RUNNER_TEMP/platform-refusal.log"
+          reject auth --profile platform --dry-run
+          grep -Fq 'Platform requires exactly one --composition' "$RUNNER_TEMP/platform-refusal.log"
+          reject blog --profile platform --composition core --dry-run
+          grep -Fq "Owner 'blog' is absent" "$RUNNER_TEMP/platform-refusal.log"
+          reject auth --profile platform --composition unknown --dry-run
+          grep -Fq "Unknown reviewed Platform composition" "$RUNNER_TEMP/platform-refusal.log"
+          reject auth --profile platform --composition core --case any --dry-run
+          reject auth --profile platform --composition core --client leptos-admin --dry-run
+          reject auth --profile platform --composition core --test integration --dry-run
+          reject auth --profile platform --composition core --resolve-cargo-graph --dry-run
+          reject auth --profile platform --composition core --composition content --dry-run
+          reject accounting --profile unit --case domain::posting::tests::test_balanced_transaction --composition core --dry-run
+          grep -Fq -- '--composition is only available for the Platform profile' "$RUNNER_TEMP/platform-refusal.log"
       - name: Check xtask formatting
         if: always()
         run: cargo fmt -p xtask -- --check

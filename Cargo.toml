@@ -382,7 +382,10 @@ hmac = "0.13"
 siphasher = "=1.0.4"
 wasmparser = "0.263"
 wit-parser = "0.263"
-wit-bindgen = "0.63.0"
+# The synchronous guest ABI must not link the WASI standard library.
+wit-bindgen = { version = "0.63.0", default-features = false, features = ["macros", "realloc", "bitflags", "macro-string"] }
+# Target-local linear-memory allocator for capability-only WASI P2 guests.
+dlmalloc = { version = "=0.2.14", default-features = false, features = ["global"] }
 oci-distribution = "0.11.0"
 once_cell = "1.21"
 hex = "0.4"

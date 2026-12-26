@@ -22,6 +22,19 @@ First operator task for the [platform roadmap](../../../../docs/roadmaps/platfor
 [`xtask`](../../../../xtask/docs/implementation-plan.md#isolated-module-checks)
 and repository analysis stays in Doctor.
 
+Installer apply and status now distinguish typed recovery-required outcomes
+from exact session absence and unavailable observations. The status adapter
+projects only redacted owner evidence, with no fallback from an explicit ID
+to latest. The stock CLI runner redacts ambient runtime initialization
+failures while preserving its nonzero exit. The
+[installer CLI focused workflow](../../../../.github/workflows/installer-cli-preflight.yml)
+tests the exact lookup on disposable PostgreSQL and the stock Core command.
+[Run 51841820729](https://github.com/RusTokRs/RusTok/actions/runs/51841820729)
+passed 15 exact tests, the Core CLI binary build, exact/latest/missing status
+checks, redacted runtime-refusal output and formatting on
+`beeb97e960a49bd7aed3bf24de13155d2415306e`. This is not automatic recovery
+or a mounted installed-release rehearsal.
+
 - [ ] Explain a Digital Keys posting refusal through the
   [Modules policy projection](../../../modules/rustok-modules/docs/implementation-plan.md#operation-diagnostics)
   and authorized owner observations. Require an explicit target and

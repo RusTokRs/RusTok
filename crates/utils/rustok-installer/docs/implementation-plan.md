@@ -190,6 +190,15 @@ performed afterwards.
    replacement and recovery remain separate work.
    Bounded failed-install cleanup also remains open: failed layout
    preparation preserves its exact marker and never deletes the selected root.
+   The canonical runtime layout owner now rejects redirected or ambiguous
+   ownership markers, non-nil ID violations, foreign path components and
+   nested roots (including pending ancestors) before creating or promoting
+   any marker. [Focused layout admission](../../../../.github/workflows/runtime-layout-admission.yml)
+   checks that the pending witness/root and unrelated files survive refusal.
+   [Run 51838413397](https://github.com/RusTokRs/RusTok/actions/runs/51838413397)
+   passed nine exact runtime layout regressions, one feature-neutral installer
+   placement regression and scoped formatting on `6e52a32dd283e148f73d96b598a4ec9717b1b382`.
+   This is not evidence of actual cleanup, durable database rollback or install.
    **Done when:** a trusted local plan can select any supported instance root,
    derive the same logical layout, represent monolith and distributed
    installations, serialize deterministically, and reject unsafe roots plus
@@ -224,6 +233,45 @@ performed afterwards.
    it can create it when requested.
    **Done when:** no `rustok-server install ...` parser or command path exists.
    **Verification:** CLI registry generation check and focused provider tests.
+   The CLI plan/preflight/apply-dry-run share strict normalized option and
+   admitted module-selection validation at the adapter boundary, including
+   ambiguous secret inputs, invalid booleans and missing option values.
+   Plan rejects a signed bundle lacking the requested topology roles; dry-run
+   also validates execution-only lock options. A policy refusal in real apply
+   with a composed deployment provider produces the same redacted preflight
+   report rather than an unstructured error. The pre-existing unconfigured
+   apply remains fail-closed before target resolution. The focused Core CLI
+   [preflight workflow](../../../../.github/workflows/installer-cli-preflight.yml)
+   exercises these refusals without an ambient runtime database or any actual
+   installation. [Run 51836548305](https://github.com/RusTokRs/RusTok/actions/runs/51836548305)
+   on `47405e71b39e79de4ea3d7cd2065dfea8cc7d4a1` passed all seven exact Core
+   CLI regressions and scoped formatting. When the shared executor returns a
+   classified failure, CLI now projects that classification as a redacted
+   nonzero outcome with the requested session ID and a safe next action.
+   The correlation ID is bound by the CLI before execution but does not prove
+   durable session creation. Refusal prompts a review of preflight and host
+   preparation; recovery-required prompts exact target reconciliation before
+   retry. No adapter error text, rollback claim, automatic retry or restore
+   is emitted. The focused workflow covers redaction and lock/session
+   correlation plus the existing owner-side pre/post-mutation cases.
+   [Run 51840236786](https://github.com/RusTokRs/RusTok/actions/runs/51840236786)
+   on `ccb5204c178445a0543b88f92597b903db8c5c40` passed all nine CLI and
+   three owner mock-port cases and scoped formatting.
+   Exact status now accepts the requested session ID on the explicitly
+   configured target runtime database, distinguishes absent/unknown evidence
+   and publishes only redacted session and receipt metadata. It preserves
+   latest status without an ID and does not fall back to latest on an
+   exact miss. Re-reading the session rejects a changed observation; no
+   atomic cross-read or target recovery proof is claimed. The focused CI
+   uses a dedicated fresh PostgreSQL service, canonical owner bootstrap,
+   two fixture sessions and receipts, and the stock Core CLI.
+   [Run 51841820729](https://github.com/RusTokRs/RusTok/actions/runs/51841820729)
+   on `beeb97e960a49bd7aed3bf24de13155d2415306e` passed 11 CLI unit, three
+   owner mock-port and one real PostgreSQL fixture test; the stock Core
+   binary build and exact/latest/missing status, bounded startup refusal,
+   secret redaction and scoped formatting checks also passed. The fixture
+   compared the unchanged session/receipt rows after diagnostic reads.
+   Process-loss and actual backup reconciliation on an installed release remain open.
 
 4. **Implement the shared admitted-bundle installation pipeline.**
    Use this pipeline for monolith and distributed topologies. Resolve and

@@ -39,6 +39,20 @@ requires a public scoped projection from the Comments owner and is not part
 of this change. See the [storefront package](../storefront/README.md) for
 the Leptos/GraphQL transport relationship.
 
+## Scoped disposable database check
+
+`cargo xtask module test blog --profile database --case creation_outbox_failure_rolls_back_and_allows_the_same_command --dry-run`
+previews the existing exact PostgreSQL fixture in [post_creation_postgres.rs](../tests/post_creation_postgres.rs).
+Execute only against a disposable local PostgreSQL server by explicitly
+setting `RUSTOK_XTASK_DISPOSABLE_POSTGRES_URL` to its loopback control database
+`postgres`; the planner passes this to the owner-specific fixture variable
+without using runtime `DATABASE_URL`. The owner test creates an exclusive
+database using the shared supervisor and applies foundation identity and
+Outbox, selected Auth OAuth prerequisites, Content, Taxonomy, Channel and
+Blog migrations. Its injected Outbox refusal leaves no post/event, then
+the same command commits and replays the original identity once. The profile
+does not start a platform host, browser or database service.
+
 ## Purpose
 
 - publish the canonical Blog runtime contract for posts, Blog Category owner

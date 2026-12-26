@@ -11,6 +11,61 @@ composition. Fresh-bootstrap hosts can pass it to
 `InstallerCommandProvider::with_deployment` without opening a database. The
 provider owns preparation and rollout through the shared installer port.
 
+## Installer input and refusal diagnostics
+
+`install plan`, `install preflight` and `install apply --dry-run` share
+strict normalized option validation. Unknown, missing-value and positional
+arguments are rejected rather than silently converted to defaults. Supply
+exactly one plaintext or secret-reference input for each credential.
+Module enable/disable lists must contain distinct admitted owners and may
+not disable Core; even plan refuses contradictory or unavailable selections.
+The plan checks that the requested topology can use its signed receipt.
+Preflight returns the shared redacted policy report with exit 1 on a
+rejection; apply dry-run checks its execution options and preserves its
+nonmutating preview exit code with an explicit `passed` boolean. A live apply
+with a composed adapter retains the same report if its policy gate refuses
+before opening the target. Unconfigured apply still fails closed before
+target resolution. None of these previews attest to actual deployment.
+
+A live executor failure returns exit 1 and a redacted structured report.
+`installer_execution_refused` means the executor did not classify the
+attempt as recovery-required; review preflight, secret availability and
+trusted host preparation before retrying. `installer_recovery_required`
+means effects may have crossed the recovery boundary: reconcile the exact
+target, instance marker, session receipts and approved recovery evidence
+before retrying. Neither result prints adapter error text or claims rollback.
+The `requested_session_id` is the CLI-issued attempt correlation ID passed
+to the shared executor, not evidence that a durable target session exists.
+The `requires_recovery` and `next_action` fields are machine-readable.
+
+## Inspect the exact installer attempt
+
+Select the intended target database through the existing local
+`RUSTOK_DATABASE_URL` (or `DATABASE_URL`) runtime configuration and run
+`rustok-cli install status --session-id <requested_session_id>`. This
+read-only command looks up that exact non-nil UUID and its receipt metadata,
+never another session. Without `--session-id`, status still reads the latest
+session. Both projections omit the private plan snapshot, raw error,
+lock-owner value, receipt diagnostics and installer version. An existing
+record reports its typed state and evidence, not a new recovery decision.
+
+A missing requested session returns exit 1, `installer_session_not_found`,
+and `session_found: false` without inferring global initialization. A missing
+latest session keeps its existing empty-success behavior. A failed provider
+read returns exit 1 and unknown presence (`session_found: null`); the stock
+runner's runtime startup failure exits 2 with a bounded reason. If the
+session changes during evidence collection or stored status/receipt metadata
+is invalid, the provider returns nonzero without publishing partial evidence.
+Never infer cleanup or safe retry from these observations.
+
+## Known Limitations / Pending Implementation
+
+A process loss may prevent the apply report from being returned; automatic
+resume, cleanup and cross-database reconciliation are not implemented by
+these diagnostics. Session and receipt reads are separate observations;
+they are not a transactional backup, proof of the target's physical identity
+or permission to restore. Confirm the exact configured target independently.
+
 ## Core build
 
 Build the normal platform CLI for the minimal Core composition with
@@ -326,6 +381,10 @@ Update launch config), using the independent key in
 `rustok.core_recovery_launch`, not `rustok.core_update_launch`. This records
 the paused-launch decision only. It cannot dispatch, start workers, or open
 traffic; the Update launch transport does not consume it.
+Set `RUSTOK_NATIVE_STOCK_RECOVERY_LAUNCH_CLI=1` with the complete Recovery
+execution fixture to exercise this separate signed launch decision and its
+exact replay. Without this flag, the physical test ends the managed Recovery
+path after the durable exit and only checks the test-only compatible restart.
 
 The separately opted-in node mode `native_recovery_boot` reads a bounded
 absolute JSON file named by `RUSTOK_ARTIFACT_NODE_AGENT_RECOVERY_BOOT_CONFIG`.
@@ -340,6 +399,10 @@ its own image and confirms its PID against the owner before initializing any
 workers or binding a listener. Older executables without that server mode
 cannot take part in managed Recovery. Do not use a normal serving entry point
 to bypass the check.
+For the stock fixture, build the real agent executable with
+`cargo build --locked -p rustok-artifact-node-agent --bin rustok-artifact-node-agent`
+and set `RUSTOK_NATIVE_STOCK_RECOVERY_BOOT_AGENT` to its absolute path. The
+earlier subprocess test executable is not a replacement for this binary.
 
 While that process is paused, `install recovery-worker-plan` uses the same
 read-only config and explicit rollout ID to obtain the confirmed boot
@@ -416,7 +479,9 @@ atomically to the fresh handoff path. The listener is loopback-only and
 cannot renew or change release state. Use `RUSTOK_NATIVE_STOCK_RECOVERY_INGRESS=1` together with the local
 Recovery traffic fixture. Enable `RUSTOK_NATIVE_STOCK_RECOVERY_BRIDGE=1`
 for a real agent bridge; add `RUSTOK_NATIVE_STOCK_RECOVERY_BRIDGE_DROP_CONTROLLER=1`
-to verify withdrawal before expiry on connection loss.
+to verify withdrawal before expiry on connection loss. That branch expects
+the Recovery agent to stop without clearing its local launch fence; it must
+not start the test-only normal-serving restart around that retained fence.
 
 Use `install recovery-cutover-plan` on a fresh observation from that
 bridge. Independently sign a `rustok.core_recovery_cutover` intent over
@@ -428,6 +493,9 @@ with `controller_endpoint`, `placement`, `target`, `tools`, `node_id`,
 `receipt_file` and `cutover_file`. Neither command switches traffic or
 creates a serving lease. The proof can expire before the temporary
 ingress itself.
+Set `RUSTOK_NATIVE_STOCK_RECOVERY_CUTOVER=1` with the live Recovery bridge
+fixture to run the signed preflight and check refusal after expiry. This is
+not a permanent Recovery activation or release transition.
 
 Set `RUSTOK_NATIVE_STOCK_RECOVERY_TRAFFIC=1` alongside the healthy SMTP
 worker fixture to exercise this stage. On the 826-entry Content journal,
@@ -459,8 +527,9 @@ distribution rollout availability gate remains in force.
 - `rustok-cli install apply` runs the typed plan through the same installer
   state machine used by HTTP, including database readiness, schema, seed,
   admin provisioning, verification, and durable receipts.
-- `rustok-cli install status` reads the latest durable session through
-  `rustok-installer-persistence`.
+- `rustok-cli install status [--session-id <uuid>]` reads exact (or latest)
+  durable session and redacted receipt metadata through
+  `rustok-installer-persistence` on the configured runtime database.
 - `rustok-cli seed apply` applies the typed seed workflow through owner-owned
   database writers. Optionally pass `--starter <name>` (e.g. `--starter default`)
   to immediately import a starter content blueprint into the provisioned tenant.

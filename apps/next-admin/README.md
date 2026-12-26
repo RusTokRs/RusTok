@@ -72,8 +72,11 @@ lockfile is removed. Docker image build/runtime still require external verificat
 
 Proof-bound BFF refresh relays the Auth-owned HttpOnly token/seed envelope
 with bounded same-operation retry. Revoke old sessions before the coordinated
-backend/BFF cutover and require a new sign-in. Mounted
-browser/BFF/backend response-loss and replica-race verification, including
+backend/BFF cutover and require a new sign-in. The exact mounted
+two-tab response-loss and confirmed logout case passed against a
+disposable single Core backend in
+[CI 51851591118](https://github.com/RusTokRs/RusTok/actions/runs/51851591118).
+Broader browser/BFF/backend and cross-replica race verification, including
 late cookie delivery and post-revocation cleanup recovery, remain pending.
 See [session lifecycle](docs/README.md#authentication-and-session-lifecycle).
 
@@ -82,4 +85,5 @@ UUID. Old Auth.js identities require fresh sign-in. Expected-lineage conflicts
 refuse refresh/logout and GraphQL dispatch without clearing cookies. Auth.js
 generic signout is replaced by the host-confirmed POST flow: owner revocation
 precedes both cookie cleanups, and shared UI navigates only on explicit
-confirmation. Mounted verification and partial cleanup recovery remain pending.
+confirmation. The exact two-tab mounted case is verified; partial cleanup
+recovery and wider release acceptance remain pending.

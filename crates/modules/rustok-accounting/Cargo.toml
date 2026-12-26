@@ -60,6 +60,14 @@ unit-cases = [
     "domain::posting::tests::test_unbalanced_transaction_rejected",
 ]
 
+# Source-reviewed mounted owner HTTP case; no network listener or external DB.
+[package.metadata.rustok.integration-cases."controllers::tests::chart_creation_requires_operator_permission_enabled_module_and_replay_key"]
+transport = "http"
+database = "sqlite-memory"
+migration-owners = ["accounting"]
+fixture-providers = ["tenant-row", "injected-auth-context", "fixture-effective-module-policy"]
+external-services = []
+
 [package.metadata.docs.rs]
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]

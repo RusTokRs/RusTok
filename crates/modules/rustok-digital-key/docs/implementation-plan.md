@@ -103,6 +103,33 @@ variation, receipt and delivery replay. The fixture injects principal
 context; installed authentication and durable Accounting posting with
 a real configured provider remain separate acceptance requirements.
 
+## Inventory query-budget fixture
+
+The [Digital Case Query Budget workflow](../../../../.github/workflows/digital-case-query-budget.yml)
+executes a named owner-service case on SQLite and disposable PostgreSQL over
+100 distinct received batches
+and approved invoice receipts. It observes the real bounded inventory query
+for one row and a full 100-row page, twice each, with fixture mutations
+excluded. The query callback must report exactly one successful query per
+read and returned batch/receipt identities must match the occupied page.
+See the [measurement boundary](../../../libs/rustok-telemetry/docs/implementation-plan.md#first-digital-case-owner-query-fixture).
+[Run 51858474911](https://github.com/RusTokRs/RusTok/actions/runs/51858474911)
+passed the exact case on `74b6ae5`: one successful query per read, both
+for one and for 100 rows, first and repeat. The same exact PostgreSQL fixture
+requires a fresh, explicitly opted-in CI service.
+[Run 51860562494](https://github.com/RusTokRs/RusTok/actions/runs/51860562494)
+passed both exact backend cases at `acd9613`, including one PostgreSQL
+query and zero failures for every read of one or 100 rows. The repeat
+100-row lookup observed 1530 µs driver SQL time and 1979 µs owner wall
+time. The fixture now additionally checks independent concurrent callback
+counts and three unobserved reads for an empty second tenant; that extension
+passed the exact SQLite and PostgreSQL cases in
+[run 51862056496](https://github.com/RusTokRs/RusTok/actions/runs/51862056496)
+on `04ac980`: distinct query callback counts of one and two, three
+unobserved reads, zero errors and no foreign stock. HTTP admission,
+mounted client requests and installed PostgreSQL performance are not
+inferred.
+
 ## Installed operator scenario
 
 After [public contracts and build verification](../../../../docs/roadmaps/platform-delivery.md#start-here),

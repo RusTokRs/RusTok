@@ -184,6 +184,7 @@ The policy shape is:
     "manifest_digest": "<canonical-sha256-digest>",
     "payload_digest": "<canonical-sha256-digest>",
     "capability_grant_revision": 1,
+    "allow_platform_fallback": false,
     "grants": [],
     "limits": {
       "wall_clock_ms": 100,
@@ -201,6 +202,15 @@ grant list explicitly denies all host capabilities; nonempty grants must
 name declared capabilities with their concrete constraints. Neither
 descriptor capability claims nor registry metadata create permissions.
 Advance policy/grant revisions when the corresponding authority changes.
+For a previously admitted, active Optional platform artifact, set
+`allow_platform_fallback` to true only on the exact tenant/release policy
+entry that is approved to select this inherited provider. Its exact digests,
+trust/capability/grant revisions and tenant-effective sandbox grants and limits
+must still match; every dependency requires its own applicable approval.
+Omitted/false is default deny. This is not permission to admit, activate,
+roll back or uninstall platform-scope installations. Configuration is loaded
+at host initialization; distribute the same reviewed revision across all
+replicas and restart them before treating policy changes as fleet-wide.
 The server compares the exact actual policy/graph confirmation digest on
 every new write. Only approved public/anonymous strict HTTPS registry reads
 are composed in this slice; no private credential or arbitrary remote host

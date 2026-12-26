@@ -5,7 +5,7 @@
 `rustok-module-sdk` is the standalone, product-neutral Rust author SDK for untrusted RusToK WebAssembly module components:
 - **Single Canonical WIT Source:** Owns the definitive WebAssembly Interface Type (WIT) contract defined in `wit/module-runtime.wit` (`rustok:module@1.0.0/module-runtime`).
 - **Component Model Guest Bindings:** Automatically generates guest bindings and export macros using Bytecode Alliance's `wit-bindgen`.
-- **Zero Runtime Dependencies:** Intentionally decoupled from databases, HTTP hosts, Axum, SeaORM, and platform composition roots. Guest components depend strictly on this lightweight SDK.
+- **No Platform Runtime Dependencies:** Intentionally decoupled from databases, HTTP hosts, Axum, SeaORM, and platform composition roots. Guest components depend strictly on this lightweight SDK.
 - **Symmetric Host-Guest Interface:** Host execution engines (e.g. `rustok-sandbox`) compile against the exact same WIT definition, guaranteeing ABI compatibility without manual struct duplication.
 
 ---
@@ -21,7 +21,10 @@
 ### Guest Traits & Macros
 - `Guest`: Core trait required for guest module components.
   - `fn run(input: String) -> Result<String, String>`: Entry point invoked by the host sandbox runner.
-- `export!(ComponentType)`: Procedural export macro registering the component type with the WebAssembly runtime.
+- `export!(ComponentType)`: Export macro registering the component type through the generated WIT world.
+- `guest_runtime!()`: Opt-in, target-gated `no_std` guest runtime; installs a
+  linear-memory allocator, trap-only panic handler and canonical ABI realloc.
+  It is empty in native host tests and must be invoked once at the guest root.
 - `rustok::module::host::invoke(capability: &str, operation: &str, input: &str) -> Result<String, String>`: Host capability invocation import available to admitted guest components.
 
 ---

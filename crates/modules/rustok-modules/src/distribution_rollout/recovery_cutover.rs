@@ -27,6 +27,20 @@ pub async fn inspect_native_recovery_cutover(
     // the consumed traffic/worker decisions, locked heads and journal.
     let (bridge, executor_id, observed_at, now) =
         load_observed_native_ingress(&tx, receipt, node_id, true).await?;
+    let plan = plan_from_observation(receipt, &bridge, executor_id, observed_at, now)?;
+    tx.commit().await.map_err(store_error)?;
+    Ok(plan)
+}
+
+/// The same reviewed identity is recomputed under the serving admission's
+/// owner transaction, rather than trusting an earlier read-only reply.
+pub(super) fn plan_from_observation(
+    receipt: &ModuleStaticNativeIngressObservationReceipt,
+    bridge: &ModuleStaticNativeIngressWorkItem,
+    executor_id: Uuid,
+    observed_at: DateTime<Utc>,
+    now: DateTime<Utc>,
+) -> Result<ModuleStaticNativeRecoveryCutoverPlan, ModuleStaticDistributionRolloutError> {
     let valid_until = bridge
         .expires_at
         .min(super::native_serving::ingress_observation_deadline(
@@ -51,11 +65,10 @@ pub async fn inspect_native_recovery_cutover(
         valid_until,
     ))
     .map_err(promotion_error)?;
-    tx.commit().await.map_err(store_error)?;
     Ok(ModuleStaticNativeRecoveryCutoverPlan {
         plan_digest,
         receipt: receipt.clone(),
-        boot: bridge.boot,
+        boot: bridge.boot.clone(),
         executor_id,
         ingress_port: bridge.ingress_port,
         backend_port: bridge.backend_port,

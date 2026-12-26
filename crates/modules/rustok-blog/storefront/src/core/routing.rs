@@ -148,6 +148,19 @@ pub fn filter_query_href(
     format!("?{}", pairs.join("&"))
 }
 
+/// Opens the archive instead of the editorial home on the same localized route.
+pub fn archive_href(index: &str) -> String {
+    format!("{index}?view=archive")
+}
+
+pub fn category_href(index: &str, id: &str) -> String {
+    format!("{index}?view=archive&category={}", percent_encode(id))
+}
+
+pub fn tag_href(index: &str, slug: &str) -> String {
+    format!("{index}?view=archive&tag={}", percent_encode(slug))
+}
+
 pub fn percent_encode(s: &str) -> String {
     let mut result = String::with_capacity(s.len());
     for b in s.bytes() {
@@ -174,5 +187,33 @@ mod canonical_slug_tests {
         assert!(canonical_selected_post_slug_intent(Some("current"), Some("current")).is_none());
         assert!(canonical_selected_post_slug_intent(None, Some("current")).is_none());
         assert!(canonical_selected_post_slug_intent(Some("retired"), None).is_none());
+    }
+}
+
+#[cfg(test)]
+mod archive_link_tests {
+    use super::{archive_href, category_href, tag_href};
+
+    #[test]
+    fn tag_filter_preserves_the_localized_archive_and_encodes_the_slug() {
+        assert_eq!(
+            tag_href("/ru/stati", "rust-2026"),
+            "/ru/stati?view=archive&tag=rust-2026",
+        );
+        assert_eq!(tag_href("/blog", "a&b"), "/blog?view=archive&tag=a%26b");
+    }
+
+    #[test]
+    fn archive_link_bypasses_the_editorial_home_on_a_localized_route() {
+        assert_eq!(archive_href("/ru/stati"), "/ru/stati?view=archive");
+        assert_eq!(archive_href("/articles"), "/articles?view=archive");
+    }
+
+    #[test]
+    fn category_link_preserves_the_localized_archive() {
+        assert_eq!(
+            category_href("/ru/stati", "00000000-0000-4000-8000-000000000003"),
+            "/ru/stati?view=archive&category=00000000-0000-4000-8000-000000000003",
+        );
     }
 }
