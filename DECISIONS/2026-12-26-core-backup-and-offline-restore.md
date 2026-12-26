@@ -35,13 +35,49 @@ A module-local CLI adapter can expose connected operations through
 `rustok-cli`; both Leptos and Next Admin use the same typed Backup owner
 operations. The server does not link the CLI runner.
 
+### Module-level restore compatibility
+
+A data recovery point is portable across independently composed builds.
+The compatibility unit is the stable module/data-owner identity and applied
+data/migration contract, not a preset, binary, release-bundle digest or build
+version. The source build label may be retained for diagnostics; it is never
+a required match or a prerequisite to restore. Capture all selected data
+owners, including disabled modules with retained data, and the exact applied
+migration identities/digests and cross-owner prerequisites. Capture the
+actual owner package versions and required data-contract identities, not
+merely a reviewed manifest or slug. Any shared platform migration state must
+also be accounted for through its canonical owner.
+
+The ordinary path is forward restore onto a fresh compatible target. Newer
+module versions are expected to support the retained published migration
+history: admit the missing modules, restore the source data to an isolated
+target, validate the source journal against the target's owner-declared
+migration chain and apply the exact reviewed forward plan in dependency
+order. A target may contain extra modules; initialize their new state
+through owner migrations and normal admission, without inventing source
+data or overwriting restored data. Extra membership alone does not block
+restore. A module already present but disabled is an enablement candidate,
+not a new tenant grant. Never infer effective tenant policy from defaults,
+restored grants, or module membership.
+
+A version difference alone is not a refusal, and equal versions are not
+proof of schema compatibility. Reject missing owners, unknown ownership,
+changed or missing applied migration identities, unsupported migration
+paths, conflicting extra-owner schemas and failed migrations before serving.
+An older target is not implicitly compatible; downgrade requires its own
+explicit owner-supported path. Historic compatible artifacts can be useful
+for an exceptional staged upgrade, but ordinary backup retention must not
+pin every source build. The selected **target** must be an authenticated
+admitted composition; release rollback and holds on specific artifacts
+remain a separate owner contract.
+
 ## Sources of truth and ownership
 
 | Fact | Owner |
 | --- | --- |
 | Archive format, contents, payload integrity and offline primitives | Archive library |
 | Recovery point catalog, scheduling, operation receipts and archive retention decision | Backup (target) |
-| Actual selected release, module identities, migrations and artifact retention holds | Existing release, Modules, Installer and respective owners |
+| Actual selected target composition, module identities, migrations and independent release retention holds | Existing release, Modules, Installer and respective owners |
 | Database, Storage, broker and external state | Their respective authorities |
 | Current operator permission and tenant/security authority | Auth, RBAC and Tenant |
 
@@ -73,7 +109,8 @@ It does not define live database merge or automatic destructive recovery.
 Schedule/configuration edits and operation claims need durable owner revisions
 and idempotency. Coordinate capture with all relevant writer and deletion
 fences; publish only a verified complete recovery point. Archive retention
-cannot remove referenced artifacts or a held recovery point. Restore uses
+cannot remove a held recovery point or override an independent release
+artifact hold. Restore uses
 new isolated database and Storage targets, verifies the admitted composition,
 schema, identities, references and externally visible effects, and preserves
 the incumbent. Cutover is a separate authenticated and explicitly confirmed
@@ -99,7 +136,7 @@ state do not start executing until the target is independently admitted.
 
 ## Failure semantics
 
-Missing archive, incompatible release, unverified integrity, missing object,
+Missing archive, incompatible owner/migration contract, unverified integrity, missing object,
 ambiguous authority or incomplete capture/restore fails closed before serving.
 Preserve failed isolated targets for inspection and keep the previous
 installation recoverable. CLI verification and recovery remain available when
@@ -128,8 +165,11 @@ Prove standalone restore with the application unavailable; compare live
 operator CLI and both Admin clients through one owner path. Reject Core
 withdrawal in manifests and tenant lifecycle commands. Verify current
 authorization, two-tenant isolation of ordinary callers, schedule and operation
-replay, exact compatibility and corrupt/partial recovery refusal, hold
-retention, isolated restore of current and earlier points, and independent
+replay, migration compatibility and corrupt/partial recovery refusal, hold
+retention, isolated restore of current and earlier points, including a
+historical module set restored onto a newer differently composed target,
+missing/disabled owners, safe extra-owner initialization, changed applied
+migration refusal and independent
 cutover evidence before admitting traffic. CI must retain redacted receipts,
 not production archives.
 

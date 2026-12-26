@@ -501,21 +501,25 @@ structurally rather than through a broad text allowlist.
   to a future required Core module, not this utility. The offline path remains
   usable if the application is unavailable.
   Remaining work, in order:
-  1. Bind each recovery point to the canonical immutable release/role-bundle,
-     selected module set, capture time, migration identity and protected artifact
-     availability. Store data separately from the binary artifact retention;
-     do not copy executables into every archive or use mutable source to recreate
-     a previous release. Maintain independent disaster-recovery copies of the
-     retained release artifacts and trust evidence.
+  1. Bind each recovery point to capture time, actual stable module/data-owner
+     identity, version, applied migration identities/digests, shared platform
+     migration state and owner dependencies. Source build identity is optional
+     provenance, not a required target match. Store data separately from
+     independently protected release artifacts and trust evidence; do not pin
+     every source build to ordinary backups.
   2. Finish coordinated PostgreSQL + Local Storage capture: writer fencing and
      export of permanent local objects into the same archive.
-  3. Complete and verify isolated Local Storage restores: install the matching
-     release, check release/module compatibility and migrations, retain target
-     deployment settings (including Monolith-to-Headless restores), and verify
-     database references to restored objects. Restore an earlier point with the
-     exact compatible release, preserve the incumbent before a separately
-     authorized selection, verify post-point changes do not silently reappear,
-     and reconcile any external effects before traffic or worker admission.
+  3. Complete and verify isolated Local Storage restores on a compatible
+     admitted target composition, not necessarily the original build. Compare
+     actual owners and applied migrations with target owner migration chains;
+     allow newer versions and added modules with a verified exact forward
+     plan. Reject missing owners, changed applied identities, unsupported
+     downgrade or failed migration before serving. Test a historical source
+     on a newer custom superset with clean initialization of added owners.
+     Retain target deployment settings (including Monolith-to-Headless
+     restores) and verify database/object references. Preserve the incumbent,
+     require separately authorized selection, verify post-point changes do not
+     silently reappear and reconcile effects before traffic or worker admission.
   4. Document PostgreSQL point-in-time recovery and the local backup/restore
      procedure, and run scheduled end-to-end drills on isolated targets.
   5. Deliver the required native Backup module, durable operation and scheduling

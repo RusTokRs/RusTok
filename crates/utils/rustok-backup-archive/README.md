@@ -73,19 +73,29 @@ The module, schedule/retention control plane and mounted UI do not yet exist.
 The intended operator experience is install the required RusTok composition,
 select a recovery point, preview the replacement, and restore its data. The
 backup archive contains data, not a duplicate of the server or UI executable.
-A recovery point must bind its capture time and source deployment to the
-canonical immutable release/role-bundle and exact selected module/migration
-identities, including the artifact digests needed to redeploy that composition.
-Format 2 includes a data-free projection and digest of the reviewed
-source composition; its source-release label and declared module versions
-are descriptive, not verified installed release or tenant authority. Reuse the [release owner contract](../../../docs/modules/module-release-rollback-plan.md#snapshots-and-restore)
-and its separately retained artifacts; never reconstruct an old release from
-mutable source or infer compatibility from a version string. Artifact bundles
-and verification/trust evidence must have independent protected retention and
-backup sufficient for the lifetime of all referenced recovery points.
+The target [module-level compatibility contract](../../../DECISIONS/2026-12-26-core-backup-and-offline-restore.md#module-level-restore-compatibility)
+binds the recovery point to its capture instant, actual stable module/data
+owner identities, versions and applied migrations (including shared platform
+migration state), not the source build or preset. Format 2 includes a
+data-free projection and digest of the reviewed source composition; the
+source-release label and declared module versions are descriptive, not proof
+of the installed owners, migration journal or effective tenant state.
+
+The ordinary restore target is a fresh admitted composition with all needed
+owners, possibly newer versions and extra modules. Verify the applied
+journal against the target's retained owner migration chains and execute
+the exact forward plan on an isolated copy. Missing modules require adding
+them; present disabled modules are enablement candidates. Initialize extra
+owners through their normal migrations. Equal versions do not prove
+compatibility; newer versions should support old published migration history,
+but missing or divergent history, failed migration or unsupported downgrade
+denies activation. The archive does not require retention of the exact
+source build. Existing [release recovery and artifact retention](../../../docs/modules/module-release-rollback-plan.md#snapshots-and-restore)
+remain independent; a retained compatible artifact may assist exceptional
+staged upgrades, but mutable source is not execution identity.
 
 Restore the selected point into new isolated PostgreSQL and Storage targets
-before any cutover, verify the admitted release, journal/schema, references,
+before any cutover, verify the admitted target composition, journal/schema, references,
 owners, tenant/security state and external effects, and keep target deployment
 configuration and external secret authority separate. Capture the incumbent
 state before a destructive selection. Source credentials and serving state
@@ -175,8 +185,8 @@ module declarations with the proposed target composition. It reports:
   version declarations, respectively.
 
 A target superset may satisfy membership; this is not compatibility or an
-authorization to restore. Compare the actual admitted release, owner package
-and migration identities, and effective tenant module state separately.
+authorization to restore. Compare actual admitted owner package and migration identities, the
+supported forward plan and effective tenant module state separately.
 Module defaults are not live tenant grants. The preview never enables,
 installs, grants, runs migrations or replaces data and always reports
 `restore_authorized: false`. The low-level isolated import commands remain

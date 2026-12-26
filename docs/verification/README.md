@@ -53,8 +53,9 @@ three Storage objects totaling 8,388,645 bytes against database references,
 and excluded the post-capture source receipt. The run captured 8,400,896
 archive bytes in 68 ms and restored in 141 ms; see the
 [redacted evidence](https://github.com/RusTokRs/RusTok/actions/runs/51956272242/artifacts/17915217062).
-Installed release/migration identity and effective tenant-state verification
-remain separate required gates.
+Actual module/data-owner and applied migration identity, verified forward
+migration compatibility on independently admitted target compositions and
+effective tenant-state verification remain separate required gates.
 
 ## Main Documents
 
