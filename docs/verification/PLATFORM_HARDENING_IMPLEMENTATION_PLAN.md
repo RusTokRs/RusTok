@@ -489,6 +489,11 @@ structurally rather than through a broad text allowlist.
   defaults, declaration drift and unresolved versions. This is a
   declarative projection only, not proof of installed identity or live tenant
   module state. The focused roundtrip workflow includes the new checks.
+  The [accepted Core Backup boundary](../../DECISIONS/2026-12-26-core-backup-and-offline-restore.md)
+  keeps the standalone CLI and shared library independent of the application;
+  schedule, catalog, retention and authenticated operator management belong
+  to a future required Core module, not this utility. The offline path remains
+  usable if the application is unavailable.
   Remaining work, in order:
   1. Bind each recovery point to the canonical immutable release/role-bundle,
      selected module set, capture time, migration identity and protected artifact
@@ -507,7 +512,13 @@ structurally rather than through a broad text allowlist.
      and reconcile any external effects before traffic or worker admission.
   4. Document PostgreSQL point-in-time recovery and the local backup/restore
      procedure, and run scheduled end-to-end drills on isolated targets.
-  5. Add S3-compatible backup and restore, including provider-versioned objects,
+  5. Deliver the required native Backup module, durable operation and scheduling
+     state, protected catalog and retention management, current operator
+     admission and shared connected CLI/Leptos/Next Admin control surface.
+     Verify Core cannot be removed or disabled, while backup schedules can be
+     paused. Exercise the standalone offline CLI with the server unavailable
+     and verify that restored job state cannot execute before admission.
+  6. Add S3-compatible backup and restore, including provider-versioned objects,
      only after the local workflow is verified. S3 is the final item and does not
      block delivery of Local Storage support.
 - `HARD-305` Add secret rotation, key rotation and emergency credential revocation runbooks.

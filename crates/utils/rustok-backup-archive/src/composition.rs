@@ -338,7 +338,7 @@ mod tests {
         let report = preview(&digital, &content).unwrap();
         assert_eq!(
             report.missing_modules,
-            ["accounting", "digital_key", "digiseller_connector"]
+            ["accounting", "digiseller_connector", "digital_key"]
         );
         assert_eq!(report.enablement_candidates, ["flex", "media"]);
         assert_eq!(report.target_default_disabled, ["flex", "media"]);

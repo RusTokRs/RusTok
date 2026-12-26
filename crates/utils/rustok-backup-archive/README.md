@@ -42,6 +42,13 @@ in the source. [Redacted evidence](https://github.com/RusTokRs/RusTok/actions/ru
 
 ## Target recovery contract
 
+The [Core Backup and offline restore ADR](../../../DECISIONS/2026-12-26-core-backup-and-offline-restore.md)
+keeps this library and standalone CLI runnable independently of the server.
+The target native Backup module is mandatory Core; it will manage schedules,
+recovery inventory, retention, authorization and operation receipts via the same
+typed archive implementation, with connected CLI and both Admin clients.
+The module, schedule/retention control plane and mounted UI do not yet exist.
+
 The intended operator experience is install the required RusTok composition,
 select a recovery point, preview the replacement, and restore its data. The
 backup archive contains data, not a duplicate of the server or UI executable.
