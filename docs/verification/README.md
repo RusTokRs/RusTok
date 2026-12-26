@@ -342,6 +342,15 @@ passed all four exact backend/owner cases and all four attribution controls
 on `04ac980`. Neither claims mounted or installed PostgreSQL performance
 or global telemetry-disabled acceptance.
 
+[Rendered WASI Component Evidence](../../.github/workflows/rendered-wasi-component.yml)
+uses the real standalone owner renderer, one generated host contract test,
+the pinned WASI P2 compilation target and the worker's actual root
+interface validator. Until the SDK is published, the fixture explicitly
+uses the checkout SDK via a Cargo command-line patch; it does not modify
+the rendered manifest or substitute a published lockfile. It retains
+bounded source, lockfile and component digests, not release admission.
+The first exact CI result is pending.
+
 Dependency-specific checks on manifest/lockfile changes, release workflows,
 and required repository approval evaluators retain their own triggers.
 

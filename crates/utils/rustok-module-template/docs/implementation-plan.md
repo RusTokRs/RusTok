@@ -32,6 +32,27 @@ guest.
 - [ ] Add executable standalone Index integration only after a host-owned,
   versioned, capability-constrained broker contract is implemented and admitted.
 
+## Rendered guest verification
+
+The [Rendered WASI Component Evidence](../../../../.github/workflows/rendered-wasi-component.yml)
+workflow renders the exact ten files with the owner renderer into a fresh
+outside-workspace directory, runs one generated host contract test, and
+compiles the pinned native WASI P2 target without changing the rendered
+files. The current SDK has not been published to crates.io at version
+`0.1.0`; a checkout-only Cargo patch and explicit fixture lock are used for
+prepublication evidence. The worker checks the actual binary's admitted
+root interface and records the digest. CI is pending. This fixture does
+not bypass or claim the canonical CLI's strict published lockfile policy,
+full worker WIT decoding, or deployment acceptance.
+
+The SDK and template package manifests declare their own unchanged
+`0.1.0` release identities in accordance with the
+[accepted worker decision](../../../../DECISIONS/2026-07-16-module-build-worker-transport.md#consequences).
+Workspace version inheritance had drifted from the independent provenance
+contract; the source guard now rejects that inheritance for either package
+without hardcoding the next release's number. No version bump or publication
+is performed.
+
 ## Completion Condition
 
 The template is complete when the canonical CLI creates a locked standalone
