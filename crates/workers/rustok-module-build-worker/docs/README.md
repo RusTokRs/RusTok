@@ -607,6 +607,17 @@ and scoped formatting passed. The exact qualified local archive and evidence
 are available through the [SDK owner evidence](../../../utils/rustok-module-sdk/docs/implementation-plan.md#exact-release-candidate-package).
 This is not the published SDK archive or isolated OCI build admission.
 
+The explicit registry verification mode of the same workflow independently
+requires the official crates.io sparse-index entry to match the qualified
+SDK checksum and be non-yanked, then checks the corresponding actual
+registry archive against the release revision. Only this mode requires the
+SDK itself to appear as a registry package in the actual fixture lock.
+The unchanged production cold-cache stage and seed verification then cover
+all five registry archives, not four plus a fabricated SDK entry. Local mode
+keeps the SDK as an explicitly patched local package and inspects the local
+archive separately. Registry-positive execution is pending publication; the
+manual workflow does not publish or execute a remote OCI worker.
+
 The resolved metadata package identities and edges must be a subset of the
 exact verified lock graph; ambiguous short dependency identities, unknown
 packages/edges, malformed source and target/manifest paths outside the package

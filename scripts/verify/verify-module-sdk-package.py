@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify and unpack the locally packaged SDK, without pretending it is published."""
+"""Verify and unpack an exact local or independently published SDK archive."""
 
 import argparse
 import hashlib
@@ -12,7 +12,6 @@ from pathlib import Path, PurePosixPath
 
 ROOT = Path(__file__).resolve().parents[2]
 SDK_RELATIVE = Path("crates/utils/rustok-module-sdk")
-SDK = ROOT / SDK_RELATIVE
 REGISTRY = "registry+https://github.com/rust-lang/crates.io-index"
 MAX_ARCHIVE = 1024 * 1024
 MAX_EXPANDED = 8 * 1024 * 1024
@@ -28,17 +27,18 @@ def sha256(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def source_files():
+def source_files(source_root):
+    sdk = source_root / SDK_RELATIVE
     files = {
-        "Cargo.toml.orig": SDK / "Cargo.toml",
-        "LICENSE": ROOT / "LICENSE",
-        "README.md": SDK / "README.md",
-        "CRATE_API.md": SDK / "CRATE_API.md",
+        "Cargo.toml.orig": sdk / "Cargo.toml",
+        "LICENSE": source_root / "LICENSE",
+        "README.md": sdk / "README.md",
+        "CRATE_API.md": sdk / "CRATE_API.md",
     }
     for directory in ("src", "wit", "docs", "tests"):
-        for path in (SDK / directory).rglob("*"):
+        for path in (sdk / directory).rglob("*"):
             if path.is_file():
-                files[path.relative_to(SDK).as_posix()] = path
+                files[path.relative_to(sdk).as_posix()] = path
     return files
 
 
@@ -62,8 +62,25 @@ def registry_packages(lock):
     return sorted(registry, key=lambda p: p["name"])
 
 
-def verify(archive, output, revision):
-    source_manifest = tomllib.loads((SDK / "Cargo.toml").read_text())
+def verify_registry_index(index_bytes, version, expected_sha256):
+    """Require one current, non-yanked crates.io row for the qualified bytes."""
+    require(re.fullmatch(r"[0-9a-f]{64}", expected_sha256), "expected qualified archive SHA-256")
+    require(0 < len(index_bytes) <= MAX_ARCHIVE, "registry index exceeds evidence budget")
+    records = [json.loads(line) for line in index_bytes.splitlines() if line.strip()]
+    selected = [row for row in records if row.get("vers") == version]
+    require(len(selected) == 1, "exact SDK release missing or ambiguous in registry index")
+    row = selected[0]
+    require(
+        row.get("name") == "rustok-module-sdk"
+        and row.get("yanked") is False
+        and row.get("cksum") == expected_sha256,
+        "registry SDK identity, yanked status or checksum differs from qualified package",
+    )
+
+
+def verify(archive, output, revision, source_root=ROOT, registry_index=None, expected_sha256=None):
+    sdk = source_root / SDK_RELATIVE
+    source_manifest = tomllib.loads((sdk / "Cargo.toml").read_text())
     version = source_manifest["package"]["version"]
     prefix = f"rustok-module-sdk-{version}"
     require(archive.name == f"{prefix}.crate", "unexpected archive identity")
@@ -73,7 +90,13 @@ def verify(archive, output, revision):
     with archive.open("rb") as stream:
         content = stream.read(MAX_ARCHIVE + 1)
     require(0 < len(content) <= MAX_ARCHIVE, "archive exceeds compressed size budget")
-    sources = source_files()
+    require((registry_index is None) == (expected_sha256 is None), "registry evidence requires both index and approved digest")
+    if registry_index is not None:
+        with registry_index.open("rb") as stream:
+            index_bytes = stream.read(MAX_ARCHIVE + 1)
+        verify_registry_index(index_bytes, version, expected_sha256)
+        require(sha256(content) == expected_sha256, "downloaded SDK differs from qualified archive")
+    sources = source_files(source_root)
     expected = set(sources) | {"Cargo.toml", "Cargo.lock", ".cargo_vcs_info.json"}
 
     # Cargo produced this archive locally. Do not extract arbitrary tar paths
@@ -110,7 +133,7 @@ def verify(archive, output, revision):
 
     manifest = tomllib.loads(observed["Cargo.toml"].decode())
     package = manifest["package"]
-    workspace = tomllib.loads((ROOT / "Cargo.toml").read_text())["workspace"]["package"]
+    workspace = tomllib.loads((source_root / "Cargo.toml").read_text())["workspace"]["package"]
     require(
         package["name"] == "rustok-module-sdk" and package["version"] == version
         and package["edition"] == workspace["edition"]
@@ -125,7 +148,7 @@ def verify(archive, output, revision):
         and manifest["target"] == {
             'cfg(all(target_arch = "wasm32", target_os = "wasi", target_env = "p2"))': {
                 "dependencies": {"talc": {
-                    "version": tomllib.loads((ROOT / "Cargo.toml").read_text())["workspace"]["dependencies"]["talc"]["version"],
+                    "version": tomllib.loads((source_root / "Cargo.toml").read_text())["workspace"]["dependencies"]["talc"]["version"],
                     "default-features": False,
                 }}
             }
@@ -154,7 +177,7 @@ def verify(archive, output, revision):
         with destination.open("xb") as stream:
             stream.write(data)
     result = {
-        "scope": "unpublished-cargo-package",
+        "scope": "published-cargo-package" if registry_index is not None else "unpublished-cargo-package",
         "revision": revision,
         "archive": archive.name,
         "version": version,
@@ -173,5 +196,9 @@ if __name__ == "__main__":
     parser.add_argument("--archive", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--revision", required=True)
+    parser.add_argument("--source-root", type=Path, default=ROOT)
+    parser.add_argument("--registry-index", type=Path)
+    parser.add_argument("--expected-sha256")
     args = parser.parse_args()
-    verify(args.archive, args.output, args.revision)
+    verify(args.archive, args.output, args.revision, args.source_root.resolve(),
+           args.registry_index, args.expected_sha256)

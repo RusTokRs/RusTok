@@ -718,8 +718,17 @@ checksum = "{checksum}"
         Instant::now() + std::time::Duration::from_secs(15)
     }
 
-    /// Inspect the actual local Cargo package with the unchanged archive
-    /// parser. Its digest is local package evidence, not a registry checksum.
+    fn rendered_registry_mode() -> bool {
+        match std::env::var("RUSTOK_SDK_REGISTRY_MODE").as_deref() {
+            Ok("0") => false,
+            Ok("1") => true,
+            _ => panic!("explicit rendered SDK registry mode required"),
+        }
+    }
+
+    /// Inspect the actual Cargo archive with the unchanged archive parser.
+    /// Registry mode additionally requires the real lock checksum; local
+    /// package evidence never fabricates a registry identity.
     #[test]
     #[ignore = "requires the packaged SDK and rendered WASI CI fixture"]
     fn rendered_sdk_package_archive_passes_strict_policy() {
@@ -743,14 +752,24 @@ checksum = "{checksum}"
             .keys()
             .find(|p| p.name == "rustok-module-sdk")
             .expect("actual SDK identity");
-        assert!(sdk.source.is_none());
-        assert!(locked.packages[sdk].checksum.is_none());
+        let registry = rendered_registry_mode();
         let archive_name = format!("{}-{}.crate", sdk.name, sdk.version);
         let package_path = temp.join("rustok-sdk-package");
         let evidence: serde_json::Value =
             serde_json::from_slice(&fs::read(package_path.join("package-evidence.json")).unwrap())
                 .unwrap();
-        assert_eq!(evidence["scope"], "unpublished-cargo-package");
+        if registry {
+            assert_eq!(evidence["scope"], "published-cargo-package");
+            assert_eq!(sdk.source.as_deref(), Some(CRATES_IO_LOCK_SOURCE));
+            assert_eq!(
+                locked.packages[sdk].checksum.as_deref(),
+                evidence["archive_sha256"].as_str()
+            );
+        } else {
+            assert_eq!(evidence["scope"], "unpublished-cargo-package");
+            assert!(sdk.source.is_none());
+            assert!(locked.packages[sdk].checksum.is_none());
+        }
         assert_eq!(evidence["archive"], archive_name);
         assert_eq!(evidence["version"], sdk.version);
         let package = OutputDirectory::open(&package_path).unwrap();
@@ -759,7 +778,7 @@ checksum = "{checksum}"
         create_home(&copied).unwrap();
         let until = deadline();
         let file = copy_file(&package, &copied, &archive_name, 1024 * 1024, until)
-            .expect("copy exact unpublished SDK archive");
+            .expect("copy exact SDK archive");
         assert_eq!(
             file.digest,
             format!("sha256:{}", evidence["archive_sha256"].as_str().unwrap())
@@ -773,11 +792,11 @@ checksum = "{checksum}"
             8 * 1024 * 1024,
             until,
         )
-        .expect("strict archive parser must accept the locally packaged SDK");
+        .expect("strict archive parser must accept the selected SDK archive");
         println!(
             "rendered-packaged-sdk: {}",
             serde_json::json!({
-                "scope": "unpublished-sdk-local-archive-only",
+                "scope": if registry { "published-sdk-registry-archive" } else { "unpublished-sdk-local-archive-only" },
                 "version": sdk.version,
                 "archive_digest": file.digest,
                 "archive_bytes": file.bytes,
@@ -787,9 +806,9 @@ checksum = "{checksum}"
         );
     }
 
-    /// Verify the exact prepublication fixture's entire registry closure and
-    /// cold seed using unchanged production policy. The locally packaged SDK
-    /// is not a registry package, so this is not full build admission.
+    /// Verify the actual fixture's complete registry closure and cold seed
+    /// using unchanged production policy. Published mode includes the SDK
+    /// archive in the complete stage; neither mode proves remote admission.
     #[test]
     #[ignore = "requires the rendered WASI CI fixture lock and fetched archives"]
     fn rendered_fixture_registry_dependencies_pass_strict_cache_gate() {
@@ -840,7 +859,19 @@ checksum = "{checksum}"
             .filter(|p| p.source.is_none())
             .map(|p| p.name.as_str())
             .collect::<Vec<_>>();
-        assert_eq!(local, ["contract-module", "rustok-module-sdk"]);
+        let registry = rendered_registry_mode();
+        if registry {
+            assert_eq!(local, ["contract-module"]);
+            let sdk = locked
+                .packages
+                .keys()
+                .find(|p| p.name == "rustok-module-sdk")
+                .unwrap();
+            assert_eq!(sdk.source.as_deref(), Some(CRATES_IO_LOCK_SOURCE));
+            assert!(locked.packages[sdk].checksum.is_some());
+        } else {
+            assert_eq!(local, ["contract-module", "rustok-module-sdk"]);
+        }
 
         let cargo_home = std::env::var_os("CARGO_HOME")
             .map(PathBuf::from)
@@ -929,12 +960,16 @@ checksum = "{checksum}"
                 }));
             }
         }
+        let mut expected = BTreeSet::from(["allocator-api2", "lock_api", "scopeguard", "talc"]);
+        if registry {
+            expected.insert("rustok-module-sdk");
+        }
         assert_eq!(
             archives
                 .iter()
                 .map(|row| row["name"].as_str().unwrap())
                 .collect::<BTreeSet<_>>(),
-            BTreeSet::from(["allocator-api2", "lock_api", "scopeguard", "talc"]),
+            expected,
             "unexpected registry closure; review and qualify every new dependency"
         );
         assert_eq!(checked, archives.len());
@@ -955,7 +990,7 @@ checksum = "{checksum}"
         println!(
             "rendered-dependency-policy: {}",
             serde_json::json!({
-                "scope": "packaged-sdk-registry-archives-only",
+                "scope": if registry { "published-sdk-all-registry-archives" } else { "packaged-sdk-registry-archives-only" },
                 "lock_digest": policy.lock_digest,
                 "registry_archives_checked": checked,
                 "compressed_bytes": compressed_bytes,

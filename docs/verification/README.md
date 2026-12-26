@@ -443,6 +443,17 @@ artifacts (7-day retention). See the [SDK package gate](../../crates/utils/rusto
 Qualification is for the exact tested revision and archive; publication and
 full worker admission remain separate.
 
+The same workflow supports explicit manual registry-only verification:
+select `sdk_registry_mode=true` with the qualified source revision and
+archive SHA-256. It exclusively consumes the official index and registry
+archive, validates the exact standalone source through the real module-init
+owner command without regenerating its lock, and compiles both guests with
+no Cargo patch. The unchanged worker stage must accept all five registry
+archives and verify the seed. Prepublication CI exercises the exact registry
+identity negative controls and owner CLI dry-run compilation; the positive
+registry path requires the SDK release and has not run. No publication command
+is in the workflow. See the [SDK registry mode](../../crates/utils/rustok-module-sdk/docs/README.md#verify-an-already-published-sdk).
+
 Dependency-specific checks on manifest/lockfile changes, release workflows,
 and required repository approval evaluators retain their own triggers.
 

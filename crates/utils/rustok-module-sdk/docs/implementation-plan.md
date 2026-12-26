@@ -234,6 +234,27 @@ The renderer remains independently versioned in the CLI and depends on
 workspace owners; this is SDK package qualification, not publication of
 the renderer or its owner dependencies.
 
+## Registry-backed verification
+
+The actual 0.1.0 candidate has not been published; a read-only request to the
+official crates.io sparse index returned 404 on 2026-12-26. The existing
+rendered component workflow now offers an opt-in registry-only mode with
+the qualified source revision and archive SHA-256 as explicit inputs.
+It refuses missing, yanked, ambiguous or substituted registry identities
+and checks the actual archive against that revision. The publisher is a
+separate authorized operation; the workflow has read-only repository
+permissions and contains no publication command.
+
+The standalone fixture is initialized through the real module command
+provider, with pinned Cargo and its returned lock digest consumed unchanged.
+The Alloy fixture resolves its own lock with Cargo. Both require the SDK
+from crates.io, not a local override; full exact five-archive closure (SDK
+plus its four dependencies), source bytes, strict cache stage/seed and actual
+WIT/Wasmtime must pass. The prepublication matrix retains local evidence
+and now tests registry identity denial controls and command compilation.
+Registry-positive execution remains blocked by the unpublished SDK, not
+claimed from local archives. See the [registry-mode command](./README.md#verify-an-already-published-sdk).
+
 The SDK and template package manifests declare their own unchanged
 `0.1.0` release identities in accordance with the
 [accepted worker decision](../../../../DECISIONS/2026-07-16-module-build-worker-transport.md#consequences).
