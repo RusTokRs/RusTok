@@ -1590,8 +1590,39 @@ previous generation expires. Update activation rechecks full command
 context, authority and exact release/rollout/assignment/activation facts
 after transactional outbox writes, with the original live lease and fresh
 observation. Recovery cutover inspection validates the same original ingress
-observation digest. Sustained Recovery serving and physical supervision
-remain separate work.
+observation digest. The subsequent owner implementation adds separately
+authorized Recovery serving and activation to the existing lease/activation
+tables. It binds the exact reviewed healthy cutover plan, rejects cross-mode
+authorization/read/renew/handoff, requires acknowledgement of the live
+temporary traffic before renewal, and atomically reselects the retained
+release after an observed new generation. Post-activation continuity binds
+the Recovery domain, original authority and live migration journal. The
+stock Recovery CLI, execution mTLS and host/agent handoff have not yet been
+composed for this owner path and must fail closed until mounted evidence is
+obtained.
+
+  Recovery owner activation verification (2026-12-26, base `478e5ffd`):
+  all 16 scoped distribution-rollout library cases passed (11 ordinary,
+  five on disposable PostgreSQL 17.12). The new `workers-active-recovery`
+  case runs separately from the existing staged-only Recovery and expired
+  Update cases on SQLite and PostgreSQL. It uses exact phase-specific
+  fixture approvals through actual owner launch, boot, workers, traffic and
+  ingress methods; wrong reviewed plan and Update-channel authority are
+  denied. A single Recovery lease persists with exact replay, requires
+  acknowledgement of the consumed temporary grant, renews through its
+  original expiry only on the acknowledged process, and rejects stale CAS,
+  wrong executor and degraded readiness. Fresh Recovery activation advances
+  the retained release, observed rollout and assignment once, emits three
+  events including Recovery convergence, preserves the journal, and allows
+  the same confirmed Recovery lease to renew afterward. Update activation
+  and serving reads still reject it. An unavailable transactional event
+  writer rolls the retained release, assignment, heads and activation marker
+  back together; a changed replay actor conflicts. Revocation denies current serving;
+  changing a synthetic journal row set in the disposable PostgreSQL owner
+  fixture also invalidates the activated lease. These are owner transaction
+  proofs with fixture signers and process observations, not the previous
+  physical Core rehearsal extended to sustained Recovery. No production
+  listener, CLI or execution transport was enabled by this change.
 Platform composition now uses the same platform-scoped context. Its receipt is
 isolated in the shared ledger's explicit `platform` namespace, keeps the full
 context in the request fingerprint, and rejects a tenant-scoped command before

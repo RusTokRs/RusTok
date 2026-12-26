@@ -2833,9 +2833,19 @@ renewal observation before commit. Read-side continuity also checks the
 activation's recorded revisions and raw observed release identity. Exact
 activation replays do not duplicate events; a historical semantic-only
 request digest cannot authorize a new replay after this cutover. Existing
-continuity is not rewritten by the request-digest change. Production process
-supervision and sustained Recovery serving cutover remain separate,
-unfinished runtime evidence boundaries.
+continuity is not rewritten by the request-digest change. Recovery uses the
+same durable lease and activation tables but separate plan-bound serving and
+activation authorities, execution methods and host continuity check. Only
+a healthy retained PID can adopt a renewable generation-one offer while
+the original temporary ingress/traffic is live; a newer measured generation
+is mandatory before activation. Direct retained release selection, assignment,
+both heads, and Recovery convergence events commit together. Subsequent
+Recovery reads/renewals revalidate the distinct activation domain, immutable
+authority, release/rollout identities and exact PostgreSQL migration journal.
+Update approvals and methods cannot access this authority. No production
+Recovery serving/activation transport, signed installer command or control
+frame is mounted by the owner implementation; the physical serving handoff
+and sustained Recovery cutover remain open runtime evidence boundaries.
 
 ### Schedule digest upgrade note (R3-41)
 

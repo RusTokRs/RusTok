@@ -432,6 +432,24 @@ and makes injected clock/ID/event-writer infrastructure request-dependent.
   or expiry extension is minted. Installer completion refuses expired or
   invalidated marked observations. The stock activation CLI submits this
   independently signed command; the executor cannot grant it.
+  `authorize_native_recovery_serving` recomputes the exact still-live,
+  healthy Recovery cutover plan and requires separate operator authority
+  for its reviewed digest and bounded renewable horizon. It reuses the
+  serving lease store without changing either head. Only the Recovery
+  host's `confirm_native_recovery_serving_continuity` can acknowledge the
+  exact consumed traffic grant before temporary ingress expires; the
+  Recovery agent port rejects renewal before that acknowledgement. The
+  separate `inspect_native_recovery_activation` and
+  `activate_native_recovery_serving` owner APIs require a fresh renewed
+  generation, a second independent approval and the frozen direct
+  predecessor. The transaction reselects the retained release, advances
+  the observed rollout and assignment, and emits Recovery convergence
+  with the immutable authority and migration journal continuity proof.
+  Recovery and Update read, renew, handoff and activation paths are
+  non-interchangeable. These are trusted owner/host ports only: the
+  stock Recovery CLI, mTLS RPCs, host control frame and agent renewable
+  supervisor are not yet composed for sustained Recovery and must not
+  treat read-only cutover preflight as activation authority.
 - `SeaOrmModuleTransitionService` (via `ModuleControlPlane::transitions()`)
   owns durable transition checkpoints and the governed artifact transition:
   `start_governed_automatic_artifact_transition` accepts a

@@ -7,12 +7,27 @@ use super::native_drain::{
 use super::native_ingress::{
     ingress_observation_digest, load_ingress_dispatch, load_recovery_ingress_dispatch,
 };
-use super::native_launch::load_confirmed_native_boot;
+use super::native_launch::{load_confirmed_native_boot, load_confirmed_native_recovery_boot};
 use super::*;
 
 const LEASE_SECONDS: i64 = 5;
 const MAX_AUTHORIZATION_SECONDS: i64 = 300;
 const MAX_OBSERVATION_SECONDS: i64 = 3;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum ServingPurpose {
+    Update,
+    Recovery,
+}
+
+impl ServingPurpose {
+    pub(super) fn transition_kind(self) -> ModuleStaticDistributionTransitionKind {
+        match self {
+            Self::Update => ModuleStaticDistributionTransitionKind::Update,
+            Self::Recovery => ModuleStaticDistributionTransitionKind::Recovery,
+        }
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -113,8 +128,33 @@ impl<A: ModuleStaticDistributionRolloutAuthorizer, T>
         &self,
         command: ModuleStaticNativeServingAuthorizationCommand,
     ) -> Result<ModuleStaticNativeServingLease, ModuleStaticDistributionRolloutError> {
+        self.authorize_serving_for(command, None).await
+    }
+
+    /// Reserve the same owner-managed lease for an independently reviewed
+    /// Recovery bridge. This is not activation or an agent delivery token.
+    /// The Update path cannot read, renew, or acknowledge this lease.
+    pub async fn authorize_native_recovery_serving(
+        &self,
+        command: ModuleStaticNativeServingAuthorizationCommand,
+        expected_cutover_plan_digest: &str,
+    ) -> Result<ModuleStaticNativeServingLease, ModuleStaticDistributionRolloutError> {
+        self.authorize_serving_for(command, Some(expected_cutover_plan_digest))
+            .await
+    }
+
+    async fn authorize_serving_for(
+        &self,
+        command: ModuleStaticNativeServingAuthorizationCommand,
+        recovery_plan: Option<&str>,
+    ) -> Result<ModuleStaticNativeServingLease, ModuleStaticDistributionRolloutError> {
         let ingress = &command.ingress;
         let key = command.context.idempotency_key;
+        let purpose = if recovery_plan.is_some() {
+            ServingPurpose::Recovery
+        } else {
+            ServingPurpose::Update
+        };
         if command.executor_id.is_nil()
             || !valid_text(&command.node_id, MAX_NODE_ID_BYTES)
             || !valid_digest(&command.evidence_digest)
@@ -123,15 +163,21 @@ impl<A: ModuleStaticDistributionRolloutAuthorizer, T>
             || [ingress.publication_key, ingress.dispatch_key].contains(&key)
             || command.context.tenant_id.is_some()
             || command.context.validate().is_err()
+            || recovery_plan.is_some_and(|digest| !valid_digest(digest))
         {
             return Err(ModuleStaticDistributionRolloutError::InvalidCommand);
         }
         let tx = native_drain_transaction(&self.db).await?;
-        self.authorizer
-            .authorize_native_serving_intent(&tx, &command)
+        self.authorize_serving_intent(&tx, &command, recovery_plan)
             .await?;
-        let (bridge, executor_id, observed, now) =
-            load_serving_ingress(&tx, ingress, &command.node_id).await?;
+        let (bridge, executor_id, observed, now) = load_observed_native_ingress(
+            &tx,
+            ingress,
+            &command.node_id,
+            purpose == ServingPurpose::Recovery,
+        )
+        .await?;
+        check_recovery_plan(recovery_plan, ingress, &bridge, executor_id, observed, now)?;
         if command.executor_id != executor_id
             || [
                 bridge.traffic_decision_key,
@@ -145,9 +191,25 @@ impl<A: ModuleStaticDistributionRolloutAuthorizer, T>
             return Err(serving_denied());
         }
         let backend = SupportedBackend::new(tx.get_database_backend()).map_err(store_error)?;
-        let (launch, _, _) = load_confirmed_native_boot(&tx, &bridge.boot).await?;
-        let digest =
+        let (launch, _, _) = match purpose {
+            ServingPurpose::Update => load_confirmed_native_boot(&tx, &bridge.boot).await?,
+            ServingPurpose::Recovery => {
+                load_confirmed_native_recovery_boot(&tx, &bridge.boot).await?
+            }
+        };
+        let semantic_digest =
             crate::idempotency::semantic_request_digest(&command).map_err(promotion_error)?;
+        // Preserve the previously persisted Update request identity. Recovery
+        // additionally binds the separate cutover plan to its own domain.
+        let digest = match recovery_plan {
+            None => semantic_digest,
+            Some(plan) => digest_json(&(
+                "rustok.static_distribution.native_recovery_serving",
+                plan,
+                semantic_digest,
+            ))
+            .map_err(promotion_error)?,
+        };
         let expiry = next_expiry(now, command.authorized_until)?;
         let values = (1..=15)
             .map(|n| backend.placeholder(n))
@@ -194,11 +256,24 @@ impl<A: ModuleStaticDistributionRolloutAuthorizer, T>
         if state.lease.expires_at != next_expiry(state.lease.issued_at, state.authorized_until)? {
             return Err(serving_denied());
         }
-        self.authorizer
-            .authorize_native_serving_intent(&tx, &command)
+        self.authorize_serving_intent(&tx, &command, recovery_plan)
             .await?;
-        let (current_bridge, current_executor, current_observed, _) =
-            load_serving_ingress(&tx, ingress, &command.node_id).await?;
+        let (current_bridge, current_executor, current_observed, current_now) =
+            load_observed_native_ingress(
+                &tx,
+                ingress,
+                &command.node_id,
+                purpose == ServingPurpose::Recovery,
+            )
+            .await?;
+        check_recovery_plan(
+            recovery_plan,
+            ingress,
+            &current_bridge,
+            current_executor,
+            current_observed,
+            current_now,
+        )?;
         if !same_bridge(&current_bridge, &bridge)
             || current_executor != executor_id
             || current_observed != observed
@@ -206,7 +281,15 @@ impl<A: ModuleStaticDistributionRolloutAuthorizer, T>
             return Err(serving_denied());
         }
         let heads = lock_native_drain_heads(&tx).await?;
-        let checked_at = current_serving_time(&tx, &heads, &state).await?;
+        let checked_at = current_serving_time_for(&tx, &heads, &state, purpose).await?;
+        check_recovery_plan(
+            recovery_plan,
+            ingress,
+            &current_bridge,
+            current_executor,
+            current_observed,
+            checked_at,
+        )?;
         if checked_at >= ingress.valid_until || !fresh_observation(observed, checked_at) {
             return Err(serving_denied());
         }
@@ -215,9 +298,45 @@ impl<A: ModuleStaticDistributionRolloutAuthorizer, T>
         Ok(lease)
     }
 
+    async fn authorize_serving_intent(
+        &self,
+        tx: &DatabaseTransaction,
+        command: &ModuleStaticNativeServingAuthorizationCommand,
+        recovery_plan: Option<&str>,
+    ) -> Result<(), ModuleStaticDistributionRolloutError> {
+        match recovery_plan {
+            Some(plan) => {
+                self.authorizer
+                    .authorize_native_recovery_serving_intent(tx, command, plan)
+                    .await
+            }
+            None => {
+                self.authorizer
+                    .authorize_native_serving_intent(tx, command)
+                    .await
+            }
+        }
+    }
+
     pub(super) async fn read_authenticated_native_serving(
         &self,
         command: ModuleStaticNativeServingReadCommand,
+    ) -> Result<ModuleStaticNativeServingLease, ModuleStaticDistributionRolloutError> {
+        self.read_serving_for(command, ServingPurpose::Update).await
+    }
+
+    pub(super) async fn read_authenticated_native_recovery_serving(
+        &self,
+        command: ModuleStaticNativeServingReadCommand,
+    ) -> Result<ModuleStaticNativeServingLease, ModuleStaticDistributionRolloutError> {
+        self.read_serving_for(command, ServingPurpose::Recovery)
+            .await
+    }
+
+    async fn read_serving_for(
+        &self,
+        command: ModuleStaticNativeServingReadCommand,
+        purpose: ServingPurpose,
     ) -> Result<ModuleStaticNativeServingLease, ModuleStaticDistributionRolloutError> {
         let tx = native_drain_transaction(&self.db).await?;
         let heads = lock_native_drain_heads(&tx).await?;
@@ -229,7 +348,7 @@ impl<A: ModuleStaticDistributionRolloutAuthorizer, T>
         {
             return Err(serving_denied());
         }
-        let now = current_serving_time(&tx, &heads, &state).await?;
+        let now = current_serving_time_for(&tx, &heads, &state, purpose).await?;
         tx.commit().await.map_err(store_error)?;
         Ok(ModuleStaticNativeServingLease {
             issued_at: now,
@@ -243,6 +362,23 @@ impl<A: ModuleStaticDistributionRolloutAuthorizer, T>
         &self,
         command: ModuleStaticNativeServingRenewCommand,
     ) -> Result<ModuleStaticNativeServingLease, ModuleStaticDistributionRolloutError> {
+        self.renew_serving_for(command, ServingPurpose::Update)
+            .await
+    }
+
+    pub(super) async fn renew_authenticated_native_recovery_serving(
+        &self,
+        command: ModuleStaticNativeServingRenewCommand,
+    ) -> Result<ModuleStaticNativeServingLease, ModuleStaticDistributionRolloutError> {
+        self.renew_serving_for(command, ServingPurpose::Recovery)
+            .await
+    }
+
+    async fn renew_serving_for(
+        &self,
+        command: ModuleStaticNativeServingRenewCommand,
+        purpose: ServingPurpose,
+    ) -> Result<ModuleStaticNativeServingLease, ModuleStaticDistributionRolloutError> {
         let observation = &command.observation;
         let tx = native_drain_transaction(&self.db).await?;
         let heads = lock_native_drain_heads(&tx).await?;
@@ -253,6 +389,7 @@ impl<A: ModuleStaticDistributionRolloutAuthorizer, T>
         if state.executor_id != command.executor_id
             || bridge.boot.node_id != command.node_id
             || command.expected_generation != state.lease.generation
+            || (purpose == ServingPurpose::Recovery && !state.activation_continuity)
             || observation.publication_key != bridge.publication_key
             || observation.dispatch_key != bridge.dispatch_key
             || observation.process_id != bridge.boot.process_id
@@ -268,7 +405,7 @@ impl<A: ModuleStaticDistributionRolloutAuthorizer, T>
         {
             return Err(serving_denied());
         }
-        let now = current_serving_time(&tx, &heads, &state).await?;
+        let now = current_serving_time_for(&tx, &heads, &state, purpose).await?;
         if !fresh_observation(observation.checked_at, now) {
             return Err(serving_denied());
         }
@@ -283,7 +420,12 @@ impl<A: ModuleStaticDistributionRolloutAuthorizer, T>
             .ok_or(ModuleStaticDistributionRolloutError::RevisionOverflow)?;
         let backend = SupportedBackend::new(tx.get_database_backend()).map_err(store_error)?;
         let proof = digest_json(&(
-            "rustok.static_distribution.native_serving.renew",
+            match purpose {
+                ServingPurpose::Update => "rustok.static_distribution.native_serving.renew",
+                ServingPurpose::Recovery => {
+                    "rustok.static_distribution.native_recovery_serving.renew"
+                }
+            },
             command.lease_key,
             generation,
             observation,
@@ -320,8 +462,8 @@ impl<A: ModuleStaticDistributionRolloutAuthorizer, T>
         // The old generation must still be live when the write settles.
         // A slow update cannot renew an expired predecessor into a new lease.
         let current_heads = lock_native_drain_heads(&tx).await?;
-        let previous_now = current_serving_time(&tx, &current_heads, &state).await?;
-        let checked_at = current_serving_time(&tx, &current_heads, &persisted)
+        let previous_now = current_serving_time_for(&tx, &current_heads, &state, purpose).await?;
+        let checked_at = current_serving_time_for(&tx, &current_heads, &persisted, purpose)
             .await?
             .max(previous_now);
         if checked_at >= state.lease.expires_at
@@ -345,7 +487,34 @@ pub async fn verify_native_serving_lease(
     backend_port: u16,
     lease_key: Uuid,
 ) -> Result<ModuleStaticNativeServingLease, ModuleStaticDistributionRolloutError> {
-    verify_native_host_serving(db, boot, backend_port, lease_key, None).await
+    verify_native_host_serving(
+        db,
+        boot,
+        backend_port,
+        lease_key,
+        None,
+        ServingPurpose::Update,
+    )
+    .await
+}
+
+/// Recovery has no legacy read-only handoff. The exact retained host must
+/// acknowledge continuity before using its renewable lease.
+pub async fn verify_native_recovery_serving_lease(
+    db: &DatabaseConnection,
+    boot: &ModuleStaticNativeLaunchBootReceipt,
+    backend_port: u16,
+    lease_key: Uuid,
+) -> Result<ModuleStaticNativeServingLease, ModuleStaticDistributionRolloutError> {
+    verify_native_host_serving(
+        db,
+        boot,
+        backend_port,
+        lease_key,
+        None,
+        ServingPurpose::Recovery,
+    )
+    .await
 }
 
 /// A continuity-aware successor acknowledges generation one before it tells
@@ -362,6 +531,25 @@ pub async fn confirm_native_serving_continuity(
         traffic.loopback_port,
         lease_key,
         Some(traffic),
+        ServingPurpose::Update,
+    )
+    .await
+}
+
+/// Trusted Recovery host boundary, distinct from the Update control frame.
+/// This proves the same child adopted its lease, not permanent activation.
+pub async fn confirm_native_recovery_serving_continuity(
+    db: &DatabaseConnection,
+    traffic: &ModuleStaticNativeTrafficCommand,
+    lease_key: Uuid,
+) -> Result<ModuleStaticNativeServingLease, ModuleStaticDistributionRolloutError> {
+    verify_native_host_serving(
+        db,
+        &traffic.boot,
+        traffic.loopback_port,
+        lease_key,
+        Some(traffic),
+        ServingPurpose::Recovery,
     )
     .await
 }
@@ -372,6 +560,7 @@ async fn verify_native_host_serving(
     backend_port: u16,
     lease_key: Uuid,
     continuity: Option<&ModuleStaticNativeTrafficCommand>,
+    purpose: ServingPurpose,
 ) -> Result<ModuleStaticNativeServingLease, ModuleStaticDistributionRolloutError> {
     let tx = native_drain_transaction(db).await?;
     let heads = lock_native_drain_heads(&tx).await?;
@@ -381,7 +570,10 @@ async fn verify_native_host_serving(
     if state.lease.bridge.boot != *boot || state.lease.bridge.backend_port != backend_port {
         return Err(serving_denied());
     }
-    let mut now = current_serving_time(&tx, &heads, &state).await?;
+    if purpose == ServingPurpose::Recovery && continuity.is_none() && !state.activation_continuity {
+        return Err(serving_denied());
+    }
+    let mut now = current_serving_time_for(&tx, &heads, &state, purpose).await?;
     if let Some(traffic) = continuity {
         if state.lease.generation != 1
             || state.lease.bridge.worker_admission_key != traffic.worker_admission_key
@@ -391,7 +583,7 @@ async fn verify_native_host_serving(
         }
         // The host must present the exact consumed traffic authority, not
         // just a guessed decision key and matching PID.
-        super::native_traffic::load_native_traffic_window(&tx, traffic, false).await?;
+        serving_parent_window(&tx, traffic, purpose).await?;
         if !state.activation_continuity {
             let backend = SupportedBackend::new(tx.get_database_backend()).map_err(store_error)?;
             let updated = tx
@@ -422,12 +614,13 @@ async fn verify_native_host_serving(
             }
         }
         let current_heads = lock_native_drain_heads(&tx).await?;
-        now = now.max(current_serving_time(&tx, &current_heads, &state).await?);
+        now = now.max(current_serving_time_for(&tx, &current_heads, &state, purpose).await?);
         // This is a one-time handoff from still-live temporary traffic.
-        let (window, _) =
-            super::native_traffic::load_native_traffic_window(&tx, traffic, false).await?;
+        let window = serving_parent_window(&tx, traffic, purpose).await?;
         now = now.max(window.issued_at);
-        if now >= state.lease.expires_at {
+        if now >= state.lease.expires_at
+            || (purpose == ServingPurpose::Recovery && now >= state.lease.bridge.expires_at)
+        {
             return Err(serving_denied());
         }
     }
@@ -436,6 +629,22 @@ async fn verify_native_host_serving(
         issued_at: now,
         ..state.lease
     })
+}
+
+async fn serving_parent_window(
+    tx: &DatabaseTransaction,
+    traffic: &ModuleStaticNativeTrafficCommand,
+    purpose: ServingPurpose,
+) -> Result<ModuleStaticNativeTrafficWindow, ModuleStaticDistributionRolloutError> {
+    let (window, _) = match purpose {
+        ServingPurpose::Update => {
+            super::native_traffic::load_native_traffic_window(tx, traffic, false).await?
+        }
+        ServingPurpose::Recovery => {
+            super::native_traffic::load_live_recovery_traffic_window(tx, traffic).await?
+        }
+    };
+    Ok(window)
 }
 
 async fn load_serving_ingress(
@@ -452,6 +661,25 @@ async fn load_serving_ingress(
     ModuleStaticDistributionRolloutError,
 > {
     load_observed_native_ingress(tx, receipt, node_id, false).await
+}
+
+fn check_recovery_plan(
+    expected: Option<&str>,
+    receipt: &ModuleStaticNativeIngressObservationReceipt,
+    bridge: &ModuleStaticNativeIngressWorkItem,
+    executor: Uuid,
+    observed: DateTime<Utc>,
+    now: DateTime<Utc>,
+) -> Result<(), ModuleStaticDistributionRolloutError> {
+    if let Some(expected) = expected {
+        let plan = super::recovery_cutover::plan_from_observation(
+            receipt, bridge, executor, observed, now,
+        )?;
+        if plan.plan_digest != expected {
+            return Err(ModuleStaticDistributionRolloutError::StaleRollout);
+        }
+    }
+    Ok(())
 }
 
 pub(super) async fn load_observed_native_ingress(
@@ -573,6 +801,28 @@ pub(super) struct StoredServingLease {
     pub(super) activation_continuity: bool,
 }
 
+impl StoredServingLease {
+    /// Immutable Recovery authority for the post-activation marker. Mutable
+    /// observation/generation samples are deliberately not part of it.
+    pub(super) fn recovery_authority_digest(
+        &self,
+    ) -> Result<String, ModuleStaticDistributionRolloutError> {
+        digest_json(&(
+            "rustok.static_distribution.native_recovery_serving.authority",
+            self.lease.lease_key,
+            self.operator_id,
+            self.executor_id,
+            &self.trace_id,
+            self.correlation_id,
+            &self.evidence_digest,
+            &self.launch_plan_digest,
+            &self.request_digest,
+            self.authorized_until,
+        ))
+        .map_err(promotion_error)
+    }
+}
+
 pub(super) async fn load_serving_lease(
     tx: &DatabaseTransaction,
     rollout: Uuid,
@@ -662,6 +912,52 @@ pub(super) async fn current_serving_time(
             return Err(serving_denied());
         }
     }
+    live_lease_time(tx, state).await
+}
+
+pub(super) async fn current_serving_time_for(
+    tx: &DatabaseTransaction,
+    heads: &NativeDrainHeads,
+    state: &StoredServingLease,
+    purpose: ServingPurpose,
+) -> Result<DateTime<Utc>, ModuleStaticDistributionRolloutError> {
+    if purpose == ServingPurpose::Update {
+        return current_serving_time(tx, heads, state).await;
+    }
+    // The Recovery channel can never serve a degraded or Update lease.
+    if state.lease.bridge.approved_readiness_status != ModuleStaticNativeReadinessStatus::Ok {
+        return Err(serving_denied());
+    }
+    if let Some(activation) = load_native_activation(tx, state.lease.bridge.boot.rollout_id).await?
+    {
+        super::native_activation::validate_recovery_serving_continuity(
+            tx,
+            heads,
+            state,
+            &activation,
+            true,
+        )
+        .await?;
+        return live_lease_time(tx, state).await;
+    }
+    // Until activation, revalidate the historical stopped incumbent and
+    // exact retained boot under the same owner heads and live journal.
+    let (plan, executor, _) =
+        load_confirmed_native_recovery_boot(tx, &state.lease.bridge.boot).await?;
+    if executor != state.executor_id || plan.launch_plan_digest != state.launch_plan_digest {
+        return Err(serving_denied());
+    }
+    let now = live_lease_time(tx, state).await?;
+    if !state.activation_continuity && now >= state.lease.bridge.expires_at {
+        return Err(serving_denied());
+    }
+    Ok(now)
+}
+
+async fn live_lease_time(
+    tx: &DatabaseTransaction,
+    state: &StoredServingLease,
+) -> Result<DateTime<Utc>, ModuleStaticDistributionRolloutError> {
     let now = rollout_lease_database_now(tx)
         .await?
         .max(state.lease.issued_at);

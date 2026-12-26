@@ -1,10 +1,12 @@
 //! Owner-only promotion of one live native serving bridge. The normal
 //! assignment workflow and its preparation-only successor scope are unchanged.
 use super::native_drain::{
-    NativeDrainHeads, load_native_drain_plan, lock_native_drain_heads, native_drain_transaction,
+    NativeDrainHeads, load_native_drain_plan, load_stopped_recovery_drain_plan,
+    lock_native_drain_heads, native_drain_transaction, read_recovery_journal,
 };
 use super::native_serving::{
-    StoredServingLease, current_serving_time, fresh_observation, load_serving_lease,
+    ServingPurpose, StoredServingLease, current_serving_time_for, fresh_observation,
+    load_serving_lease,
 };
 use super::*;
 
@@ -63,12 +65,33 @@ impl<A: ModuleStaticDistributionRolloutAuthorizer, T>
         rollout_id: Uuid,
         lease_key: Uuid,
     ) -> Result<ModuleStaticNativeActivationPlan, ModuleStaticDistributionRolloutError> {
+        self.inspect_activation_for(rollout_id, lease_key, ServingPurpose::Update)
+            .await
+    }
+
+    /// Only a renewed and host-acknowledged Recovery lease may be reviewed
+    /// for permanent selection of the retained distribution.
+    pub async fn inspect_native_recovery_activation(
+        &self,
+        rollout_id: Uuid,
+        lease_key: Uuid,
+    ) -> Result<ModuleStaticNativeActivationPlan, ModuleStaticDistributionRolloutError> {
+        self.inspect_activation_for(rollout_id, lease_key, ServingPurpose::Recovery)
+            .await
+    }
+
+    async fn inspect_activation_for(
+        &self,
+        rollout_id: Uuid,
+        lease_key: Uuid,
+        purpose: ServingPurpose,
+    ) -> Result<ModuleStaticNativeActivationPlan, ModuleStaticDistributionRolloutError> {
         let tx = native_drain_transaction(&self.db).await?;
         let heads = lock_native_drain_heads(&tx).await?;
         let serving = load_serving_lease(&tx, rollout_id, lease_key)
             .await?
             .ok_or_else(denied)?;
-        require_pre_activation(&tx, &heads, &serving).await?;
+        require_pre_activation(&tx, &heads, &serving, purpose).await?;
         tx.commit().await.map_err(store_error)?;
         Ok(ModuleStaticNativeActivationPlan {
             lease: serving.lease,
@@ -84,6 +107,26 @@ impl<A: ModuleStaticDistributionRolloutAuthorizer, T>
         &self,
         command: ModuleStaticNativeActivationCommand,
     ) -> Result<ModuleStaticNativeActivationReceipt, ModuleStaticDistributionRolloutError> {
+        self.activate_serving_for(command, ServingPurpose::Update)
+            .await
+    }
+
+    /// Permanently select the exact eligible retained release, not another
+    /// admitted release. Only the Recovery-specific serving owner and signer
+    /// can cross this boundary; no schema or backup restore takes place here.
+    pub async fn activate_native_recovery_serving(
+        &self,
+        command: ModuleStaticNativeActivationCommand,
+    ) -> Result<ModuleStaticNativeActivationReceipt, ModuleStaticDistributionRolloutError> {
+        self.activate_serving_for(command, ServingPurpose::Recovery)
+            .await
+    }
+
+    async fn activate_serving_for(
+        &self,
+        command: ModuleStaticNativeActivationCommand,
+        purpose: ServingPurpose,
+    ) -> Result<ModuleStaticNativeActivationReceipt, ModuleStaticDistributionRolloutError> {
         if command.rollout_id.is_nil()
             || command.lease_key.is_nil()
             || command.expected_generation < 2
@@ -93,16 +136,23 @@ impl<A: ModuleStaticDistributionRolloutAuthorizer, T>
             || command.context.tenant_id.is_some()
             || command.context.validate().is_err()
             || command.context.idempotency_key == command.lease_key
+            || (purpose == ServingPurpose::Recovery && command.allow_degraded)
         {
             return Err(ModuleStaticDistributionRolloutError::InvalidCommand);
         }
         // Unlike generic lifecycle retry identity this independently signed
         // activation must bind its full original actor/trace/correlation.
-        let request_digest = digest_json(&command).map_err(promotion_error)?;
+        let request_digest = match purpose {
+            ServingPurpose::Update => digest_json(&command),
+            ServingPurpose::Recovery => digest_json(&(
+                "rustok.static_distribution.native_recovery_activation",
+                &command,
+            )),
+        }
+        .map_err(promotion_error)?;
         let tx = native_drain_transaction(&self.db).await?;
         // Operator authorization precedes the canonical owner lock chain.
-        self.authorizer
-            .authorize_native_activation_intent(&tx, &command)
+        self.authorize_activation_intent(&tx, &command, purpose)
             .await?;
         let heads = lock_native_drain_heads(&tx).await?;
         let serving = load_serving_lease(&tx, command.rollout_id, command.lease_key)
@@ -116,17 +166,17 @@ impl<A: ModuleStaticDistributionRolloutAuthorizer, T>
             {
                 return Err(ModuleStaticDistributionRolloutError::IdempotencyConflict);
             }
-            self.authorizer
-                .authorize_native_activation_intent(&tx, &command)
+            self.authorize_activation_intent(&tx, &command, purpose)
                 .await?;
-            if current_serving_time(&tx, &heads, &serving).await? >= command.expires_at {
+            if current_serving_time_for(&tx, &heads, &serving, purpose).await? >= command.expires_at
+            {
                 return Err(denied());
             }
             prior.receipt.created = false;
             tx.commit().await.map_err(store_error)?;
             return Ok(prior.receipt);
         }
-        let now = require_pre_activation(&tx, &heads, &serving).await?;
+        let now = require_pre_activation(&tx, &heads, &serving, purpose).await?;
         if now >= command.expires_at || command.expires_at > serving.lease.expires_at {
             return Err(denied());
         }
@@ -144,9 +194,21 @@ impl<A: ModuleStaticDistributionRolloutAuthorizer, T>
             return Err(ModuleStaticDistributionRolloutError::StaleRollout);
         }
         let bridge = &serving.lease.bridge;
-        let drain_plan =
-            load_native_drain_plan(&tx, &heads, command.rollout_id, &bridge.boot.node_id, false)
-                .await?;
+        let drain_plan = match purpose {
+            ServingPurpose::Update => {
+                load_native_drain_plan(&tx, &heads, command.rollout_id, &bridge.boot.node_id, false)
+                    .await?
+            }
+            ServingPurpose::Recovery => {
+                load_stopped_recovery_drain_plan(
+                    &tx,
+                    &heads,
+                    command.rollout_id,
+                    &bridge.boot.node_id,
+                )
+                .await?
+            }
+        };
         let candidate = &drain_plan.candidate;
         let predecessor = &drain_plan.predecessor;
         let [assignment] = candidate.assignments.as_slice() else {
@@ -168,13 +230,39 @@ impl<A: ModuleStaticDistributionRolloutAuthorizer, T>
             .revision
             .checked_add(1)
             .ok_or(ModuleStaticDistributionRolloutError::RevisionOverflow)?;
-        let release_state_revision = crate::distribution_release::commit_admitted_release(
-            &tx,
-            candidate.release_state_revision_at_request,
-            Some(predecessor.distribution_release_id),
-            candidate.distribution_release_id,
-        )
-        .await
+        // Capture the verified live recovery journal before mutating either
+        // head. The post-write continuity read must match it exactly.
+        let recovery_journal = if purpose == ServingPurpose::Recovery {
+            validate_recovery_lineage(&tx, candidate).await?;
+            let journal = read_recovery_journal(&tx).await?;
+            if current_serving_time_for(&tx, &heads, &serving, purpose).await? >= command.expires_at
+            {
+                return Err(denied());
+            }
+            Some(journal)
+        } else {
+            None
+        };
+        let release_state_revision = match purpose {
+            ServingPurpose::Update => {
+                crate::distribution_release::commit_admitted_release(
+                    &tx,
+                    candidate.release_state_revision_at_request,
+                    Some(predecessor.distribution_release_id),
+                    candidate.distribution_release_id,
+                )
+                .await
+            }
+            ServingPurpose::Recovery => {
+                crate::distribution_release::commit_recovery_release(
+                    &tx,
+                    candidate.release_state_revision_at_request,
+                    predecessor.distribution_release_id,
+                    candidate.distribution_release_id,
+                )
+                .await
+            }
+        }
         .map_err(release_error)?;
         observe_serving_assignment(
             &tx,
@@ -229,8 +317,14 @@ impl<A: ModuleStaticDistributionRolloutAuthorizer, T>
             return Err(denied());
         }
         verify_observed_release(&tx, &activated).await?;
-        let continuity_digest =
-            continuity_digest(&after, after.state.revision, &activated, &serving)?;
+        let continuity_digest = continuity_digest(
+            &after,
+            after.state.revision,
+            &activated,
+            &serving,
+            purpose,
+            recovery_journal.as_deref(),
+        )?;
         let receipt = ModuleStaticNativeActivationReceipt {
             rollout_id: candidate.rollout_id,
             lease_key: serving.lease.lease_key,
@@ -249,13 +343,23 @@ impl<A: ModuleStaticDistributionRolloutAuthorizer, T>
             &continuity_digest,
         )
         .await?;
-        for event in [
-            DomainEvent::ModuleStaticDistributionReleaseActivated {
+        let release_event = match purpose {
+            ServingPurpose::Update => DomainEvent::ModuleStaticDistributionReleaseActivated {
                 distribution_release_id: candidate.distribution_release_id,
                 predecessor_release_id: Some(predecessor.distribution_release_id),
                 rollout_id: candidate.rollout_id,
                 release_state_revision,
             },
+            ServingPurpose::Recovery => DomainEvent::ModuleStaticDistributionRecoveryConverged {
+                rollout_id: candidate.rollout_id,
+                from_release_id: predecessor.distribution_release_id,
+                target_release_id: candidate.distribution_release_id,
+                release_state_revision,
+                rollout_state_revision,
+            },
+        };
+        for event in [
+            release_event,
             DomainEvent::ModuleStaticDistributionAssignmentObserved {
                 rollout_id: candidate.rollout_id,
                 node_id: bridge.boot.node_id.clone(),
@@ -290,8 +394,7 @@ impl<A: ModuleStaticDistributionRolloutAuthorizer, T>
         // The authority, exact activation marker, assignment observation,
         // both release/rollout heads and original live lease must still be
         // current after the final transactional event has been appended.
-        self.authorizer
-            .authorize_native_activation_intent(&tx, &command)
+        self.authorize_activation_intent(&tx, &command, purpose)
             .await?;
         let persisted = load_native_activation(&tx, candidate.rollout_id)
             .await?
@@ -332,12 +435,32 @@ impl<A: ModuleStaticDistributionRolloutAuthorizer, T>
         {
             return Err(denied());
         }
-        let end = current_serving_time(&tx, &final_heads, &current).await?;
+        let end = current_serving_time_for(&tx, &final_heads, &current, purpose).await?;
         if !fresh_observation(serving.observed_at, end) || end >= command.expires_at {
             return Err(denied());
         }
         tx.commit().await.map_err(store_error)?;
         Ok(receipt)
+    }
+
+    async fn authorize_activation_intent(
+        &self,
+        tx: &DatabaseTransaction,
+        command: &ModuleStaticNativeActivationCommand,
+        purpose: ServingPurpose,
+    ) -> Result<(), ModuleStaticDistributionRolloutError> {
+        match purpose {
+            ServingPurpose::Update => {
+                self.authorizer
+                    .authorize_native_activation_intent(tx, command)
+                    .await
+            }
+            ServingPurpose::Recovery => {
+                self.authorizer
+                    .authorize_native_recovery_activation_intent(tx, command)
+                    .await
+            }
+        }
     }
 }
 
@@ -345,6 +468,7 @@ async fn require_pre_activation(
     tx: &DatabaseTransaction,
     heads: &NativeDrainHeads,
     serving: &StoredServingLease,
+    purpose: ServingPurpose,
 ) -> Result<DateTime<Utc>, ModuleStaticDistributionRolloutError> {
     if heads.state.observed_id == Some(serving.lease.bridge.boot.rollout_id)
         || !serving.activation_continuity
@@ -353,7 +477,7 @@ async fn require_pre_activation(
     {
         return Err(denied());
     }
-    let now = current_serving_time(tx, heads, serving).await?;
+    let now = current_serving_time_for(tx, heads, serving, purpose).await?;
     if !fresh_observation(serving.observed_at, now) {
         return Err(denied());
     }
@@ -494,6 +618,8 @@ fn continuity_digest(
     activation_revision: u64,
     rollout: &ModuleStaticDistributionRollout,
     serving: &StoredServingLease,
+    purpose: ServingPurpose,
+    recovery_journal: Option<&[(String, i64)]>,
 ) -> Result<String, ModuleStaticDistributionRolloutError> {
     let [assignment] = rollout.assignments.as_slice() else {
         return Err(denied());
@@ -503,7 +629,7 @@ fn continuity_digest(
         || heads.state.observed_id != Some(rollout.rollout_id)
         || heads.release_state.active_release_id != Some(rollout.distribution_release_id)
         || rollout.status != ModuleStaticDistributionRolloutStatus::Converged
-        || rollout.transition_kind != ModuleStaticDistributionTransitionKind::Update
+        || rollout.transition_kind != purpose.transition_kind()
         || rollout.predecessor_rollout_id.is_none()
         || rollout.failure.is_some()
         || assignment.phase != ModuleReconciliationPhase::Active
@@ -517,7 +643,7 @@ fn continuity_digest(
     {
         return Err(denied());
     }
-    digest_json(&(
+    let identity = (
         "rustok.static_distribution.native_serving.activation",
         heads.security_epoch,
         activation_revision,
@@ -528,7 +654,17 @@ fn continuity_digest(
         bridge,
         serving.lease.lease_key,
         serving.executor_id,
-    ))
+    );
+    match purpose {
+        // The Update marker keeps the original durable digest format.
+        ServingPurpose::Update => digest_json(&identity),
+        ServingPurpose::Recovery => digest_json(&(
+            "rustok.static_distribution.native_recovery_serving.activation",
+            identity,
+            recovery_journal.ok_or_else(denied)?,
+            serving.recovery_authority_digest()?,
+        )),
+    }
     .map_err(promotion_error)
 }
 
@@ -539,7 +675,35 @@ pub(super) async fn validate_serving_continuity(
     activation: &NativeActivation,
     lock_release: bool,
 ) -> Result<(), ModuleStaticDistributionRolloutError> {
-    validate_serving_continuity_inner(tx, heads, serving, activation, lock_release, false).await
+    validate_serving_continuity_inner(
+        tx,
+        heads,
+        serving,
+        activation,
+        lock_release,
+        false,
+        ServingPurpose::Update,
+    )
+    .await
+}
+
+pub(super) async fn validate_recovery_serving_continuity(
+    tx: &DatabaseTransaction,
+    heads: &NativeDrainHeads,
+    serving: &StoredServingLease,
+    activation: &NativeActivation,
+    lock_release: bool,
+) -> Result<(), ModuleStaticDistributionRolloutError> {
+    validate_serving_continuity_inner(
+        tx,
+        heads,
+        serving,
+        activation,
+        lock_release,
+        false,
+        ServingPurpose::Recovery,
+    )
+    .await
 }
 
 /// Historical validation for the exact stopped incumbent. This bypasses
@@ -550,7 +714,16 @@ pub(super) async fn validate_stopped_recovery_continuity(
     serving: &StoredServingLease,
     activation: &NativeActivation,
 ) -> Result<(), ModuleStaticDistributionRolloutError> {
-    validate_serving_continuity_inner(tx, heads, serving, activation, true, true).await
+    validate_serving_continuity_inner(
+        tx,
+        heads,
+        serving,
+        activation,
+        true,
+        true,
+        ServingPurpose::Update,
+    )
+    .await
 }
 
 async fn validate_serving_continuity_inner(
@@ -560,6 +733,7 @@ async fn validate_serving_continuity_inner(
     activation: &NativeActivation,
     lock_release: bool,
     allow_recorded_exit: bool,
+    purpose: ServingPurpose,
 ) -> Result<(), ModuleStaticDistributionRolloutError> {
     if activation.receipt.lease_key != serving.lease.lease_key
         || activation.receipt.activation_generation < 2
@@ -577,6 +751,12 @@ async fn validate_serving_continuity_inner(
     let [assignment] = rollout.assignments.as_slice() else {
         return Err(denied());
     };
+    let recovery_journal = if purpose == ServingPurpose::Recovery {
+        validate_recovery_lineage_for(tx, &rollout, lock_release).await?;
+        Some(read_recovery_journal(tx).await?)
+    } else {
+        None
+    };
     if assignment.observation_revision != activation.receipt.observation_revision
         || !rollout_release_identity_valid(&rollout, &heads.release_state, &release, None)
         || !release.admission.admitted()
@@ -585,6 +765,8 @@ async fn validate_serving_continuity_inner(
             activation.receipt.rollout_state_revision,
             &rollout,
             serving,
+            purpose,
+            recovery_journal.as_deref(),
         )? != activation.continuity_digest
     {
         return Err(denied());
@@ -593,6 +775,11 @@ async fn validate_serving_continuity_inner(
         && heads.state.revision == activation.receipt.rollout_state_revision
     {
         return Ok(());
+    }
+    if purpose == ServingPurpose::Recovery {
+        // Only an observed Update has an automatic direct-predecessor
+        // Recovery preparation path; Recovery is not recursively reversible.
+        return Err(denied());
     }
     validate_recovery_preparation(
         tx,
@@ -713,7 +900,15 @@ pub(super) async fn has_current_activation_or_legacy_observation(
     if serving.lease.expires_at <= now || serving.lease.expires_at > serving.authorized_until {
         return Ok(false);
     }
-    match validate_serving_continuity(tx, &heads, &serving, &activation, false).await {
+    let validation = match rollout.transition_kind {
+        ModuleStaticDistributionTransitionKind::Update => {
+            validate_serving_continuity(tx, &heads, &serving, &activation, false).await
+        }
+        ModuleStaticDistributionTransitionKind::Recovery => {
+            validate_recovery_serving_continuity(tx, &heads, &serving, &activation, false).await
+        }
+    };
+    match validation {
         Ok(()) => Ok(rollout_lease_database_now(tx).await?.max(now) < serving.lease.expires_at),
         Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(_)) => Ok(false),
         Err(error) => Err(error),

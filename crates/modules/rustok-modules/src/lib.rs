@@ -516,12 +516,12 @@ pub use distribution_rollout::{
     ModuleStaticNativeWorkerAuthorizationCommand, ModuleStaticNativeWorkerConsumeCommand,
     ModuleStaticNativeWorkerPlan, ObservedStaticDistributionRollout,
     SeaOrmModuleStaticDistributionAgentService, SeaOrmModuleStaticDistributionRolloutService,
-    confirm_native_serving_continuity, consume_native_recovery_traffic,
-    consume_native_recovery_worker_admission, consume_native_traffic,
-    consume_native_worker_admission, inspect_native_recovery_cutover,
+    confirm_native_recovery_serving_continuity, confirm_native_serving_continuity,
+    consume_native_recovery_traffic, consume_native_recovery_worker_admission,
+    consume_native_traffic, consume_native_worker_admission, inspect_native_recovery_cutover,
     module_static_distribution_topology_digest, record_native_launch_boot,
     record_native_recovery_launch_boot, revalidate_native_recovery_traffic,
-    revalidate_native_traffic, verify_native_serving_lease,
+    revalidate_native_traffic, verify_native_recovery_serving_lease, verify_native_serving_lease,
 };
 pub use event_delivery::{
     ARTIFACT_EVENT_DELIVERY_WORKER, ArtifactEventDeliveryCompletion, ArtifactEventDeliveryConfig,

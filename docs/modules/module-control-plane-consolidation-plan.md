@@ -1747,8 +1747,11 @@ rollback without relying on workspace source composition.
   independent controller-loss scenarios passed; the latter closed ingress
   before expiry and retained the local launch fence without a restart.
   Authenticated production registry, signed production artifacts, production
-  placement, different-inventory migration and permanent owner-authorized
-  Recovery serving/activation remain pending.
+  placement and different-inventory migration remain pending. The owner now
+  implements separate Recovery lease/continuity and retained-release atomic
+  activation gates; the signed Recovery installer and mTLS/host/agent
+  renewable handoff must still be mounted and exercised before permanent
+  physical Recovery serving/activation can be accepted.
   See the [Modules implementation plan](../../crates/modules/rustok-modules/docs/implementation-plan.md)
   for the exact scoped regression evidence and fixture repairs.
 - [x] Revalidate the exact admitted graph before plain/governed activation and

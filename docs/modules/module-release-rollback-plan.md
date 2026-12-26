@@ -2141,7 +2141,18 @@ backend preflight.
   revalidates the retained process, consumed authority, current heads and
   journal. An independent signature binds the exact plan, operator and
   deployment target, and expires with the proof or sooner. Checking it
-  creates no lease or active release. Durable cutover remains open.
+  creates no lease or active release. The owner now supplies separate
+  Recovery serving and activation APIs on the existing durable state: a
+  fresh healthy reviewed plan and independent serving approval issue the
+  generation-one lease, a Recovery-specific host acknowledgement binds the
+  consumed temporary traffic, and the exact executor can renew only after
+  that acknowledgement. Another independently authorized decision plus a fresh renewed
+  generation atomically reselects the retained release, supersedes the
+  incumbent, advances the observed rollout/assignment and writes Recovery
+  convergence events. Post-activation validation binds immutable serving
+  authority and the exact live PostgreSQL journal. This owner implementation
+  is not yet mounted through the Recovery CLI, mTLS, host control frame or
+  renewable agent supervisor, so durable physical cutover remains open.
   The 2026-12-26 compatible Core rehearsal independently linked the
   predecessor at `3ce867fb48` and successor at `5041c7c835` (13 exact
   modules, different executable digests) and exercised real PostgreSQL

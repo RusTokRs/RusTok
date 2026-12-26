@@ -43,7 +43,8 @@ pub use native_serving::{
     ModuleStaticNativeServingAuthorizationCommand, ModuleStaticNativeServingHandoff,
     ModuleStaticNativeServingLease, ModuleStaticNativeServingPlan,
     ModuleStaticNativeServingReadCommand, ModuleStaticNativeServingRenewCommand,
-    confirm_native_serving_continuity, verify_native_serving_lease,
+    confirm_native_recovery_serving_continuity, confirm_native_serving_continuity,
+    verify_native_recovery_serving_lease, verify_native_serving_lease,
 };
 pub use native_traffic::{
     ModuleStaticNativeReadinessObservation, ModuleStaticNativeReadinessStatus,
@@ -504,6 +505,20 @@ pub trait ModuleStaticDistributionRolloutAuthorizer: Send + Sync {
         ))
     }
 
+    /// Independent Recovery serving decision over the exact reviewed cutover
+    /// plan and renewable horizon. Update serving authority and the read-only
+    /// Recovery cutover check do not authorize this write.
+    async fn authorize_native_recovery_serving_intent(
+        &self,
+        _transaction: &DatabaseTransaction,
+        _command: &ModuleStaticNativeServingAuthorizationCommand,
+        _expected_cutover_plan_digest: &str,
+    ) -> Result<(), ModuleStaticDistributionRolloutError> {
+        Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(
+            "native Recovery serving requires a separate operator decision".into(),
+        ))
+    }
+
     /// Neither a serving key nor a fresh health probe implies activation.
     /// Rechecked in the same transaction after the activation and outbox writes.
     async fn authorize_native_activation_intent(
@@ -513,6 +528,18 @@ pub trait ModuleStaticDistributionRolloutAuthorizer: Send + Sync {
     ) -> Result<(), ModuleStaticDistributionRolloutError> {
         Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(
             "native activation requires separate operator approval".into(),
+        ))
+    }
+
+    /// Recovery activation is a separate signed decision over the retained
+    /// process's renewed serving generation, never an Update approval.
+    async fn authorize_native_recovery_activation_intent(
+        &self,
+        _transaction: &DatabaseTransaction,
+        _command: &ModuleStaticNativeActivationCommand,
+    ) -> Result<(), ModuleStaticDistributionRolloutError> {
+        Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(
+            "native Recovery activation requires separate operator approval".into(),
         ))
     }
 
@@ -2325,18 +2352,26 @@ async fn validate_recovery_lineage(
     tx: &DatabaseTransaction,
     recovery: &ModuleStaticDistributionRollout,
 ) -> Result<(), ModuleStaticDistributionRolloutError> {
+    validate_recovery_lineage_for(tx, recovery, true).await
+}
+
+async fn validate_recovery_lineage_for(
+    tx: &DatabaseTransaction,
+    recovery: &ModuleStaticDistributionRollout,
+    lock_rows: bool,
+) -> Result<(), ModuleStaticDistributionRolloutError> {
     let source_id = recovery
         .predecessor_rollout_id
         .ok_or(ModuleStaticDistributionRolloutError::RecoveryUnavailable)?;
-    let source = load_rollout(tx, source_id, true).await?;
+    let source = load_rollout(tx, source_id, lock_rows).await?;
     let predecessor_id = source
         .predecessor_rollout_id
         .ok_or(ModuleStaticDistributionRolloutError::RecoveryUnavailable)?;
-    let predecessor = load_rollout(tx, predecessor_id, true).await?;
-    let source_release = load_release_record(tx, source.distribution_release_id, true)
+    let predecessor = load_rollout(tx, predecessor_id, lock_rows).await?;
+    let source_release = load_release_record(tx, source.distribution_release_id, lock_rows)
         .await
         .map_err(release_error)?;
-    let target_release = load_release_record(tx, predecessor.distribution_release_id, true)
+    let target_release = load_release_record(tx, predecessor.distribution_release_id, lock_rows)
         .await
         .map_err(release_error)?;
     if source.transition_kind != ModuleStaticDistributionTransitionKind::Update
@@ -4131,6 +4166,7 @@ fn store_error(error: impl std::fmt::Display) -> ModuleStaticDistributionRollout
 
 #[cfg(test)]
 mod tests {
+    mod recovery_serving;
     mod stock_activation;
 
     use std::sync::{Arc, Mutex};
@@ -4821,6 +4857,7 @@ mod tests {
             "workers-expired",
             "workers-serving-expired",
             "workers-active",
+            "workers-active-recovery",
             "workers-active-expired",
         ] {
             let db = Database::connect("sqlite::memory:").await.unwrap();
@@ -4852,6 +4889,7 @@ mod tests {
             "workers-expired",
             "workers-serving-expired",
             "workers-active",
+            "workers-active-recovery",
             "workers-active-expired",
         ];
         let stock = std::env::var_os("RUSTOK_NATIVE_STOCK_ACTIVATION_FIXTURE").is_some();
@@ -5067,7 +5105,7 @@ mod tests {
 
         let database_name = unique_postgres_database_name("native_drain_test");
         with_postgres_database(admin_url, &database_name, move |fixture| async move {
-            if scenario == "workers-active" {
+            if matches!(scenario, "workers-active" | "workers-active-recovery") {
                 // The journal is deliberately read in public, never from a
                 // spoofable search_path. Give this owner-only fixture its own
                 // database rather than adding a journal to the admin target.
@@ -5107,9 +5145,13 @@ mod tests {
     async fn verify_postgres_native_drain_database_only() {
         let url = std::env::var("RUSTOK_MODULES_TEST_DATABASE_URL")
             .expect("disposable test database URL");
-        // These two owner cases exercise both the one-session schema path
-        // and the public journal path without any native binaries or broker.
-        for scenario in ["maintenance-window", "workers-active"] {
+        // Exercise the one-session schema path, public journal path and
+        // distinct permanent Recovery owner transition without native hosts.
+        for scenario in [
+            "maintenance-window",
+            "workers-active",
+            "workers-active-recovery",
+        ] {
             verify_owned_native_drain_database_only(&url, scenario).await;
         }
     }
@@ -5912,7 +5954,7 @@ mod tests {
                 )
                 .await;
                 let after = load_rollout_state(db, false).await.unwrap();
-                let expected = if scenario == "workers-active" {
+                let expected = if matches!(scenario, "workers-active" | "workers-active-recovery") {
                     let recovery_id = after.desired_id.expect("expected staged Recovery");
                     assert_ne!(recovery_id, rollout_id);
                     let recovery = load_rollout(db, recovery_id, false).await.unwrap();
@@ -5921,10 +5963,22 @@ mod tests {
                         ModuleStaticDistributionTransitionKind::Recovery
                     );
                     assert_eq!(recovery.predecessor_rollout_id, Some(rollout_id));
-                    ModuleDesiredObservedState {
-                        revision: state.revision + 2,
-                        desired_id: Some(recovery_id),
-                        observed_id: Some(rollout_id),
+                    if scenario == "workers-active-recovery" {
+                        assert_eq!(
+                            recovery.status,
+                            ModuleStaticDistributionRolloutStatus::Converged
+                        );
+                        ModuleDesiredObservedState {
+                            revision: state.revision + 3,
+                            desired_id: Some(recovery_id),
+                            observed_id: Some(recovery_id),
+                        }
+                    } else {
+                        ModuleDesiredObservedState {
+                            revision: state.revision + 2,
+                            desired_id: Some(recovery_id),
+                            observed_id: Some(rollout_id),
+                        }
                     }
                 } else if scenario.starts_with("workers-active")
                     || (scenario == "serving-active-pipe" && boot.is_some())
@@ -6832,6 +6886,7 @@ mod tests {
                     operator,
                     &serving,
                     ingress_observation.observation,
+                    scenario == "workers-active-recovery",
                 )
                 .await;
                 crate::SeaOrmSecurityEpochStore::advance(
@@ -7550,6 +7605,7 @@ mod tests {
         operator: &ModuleCommandContext,
         serving: &super::ModuleStaticNativeServingLease,
         mut observation: super::ModuleStaticNativeIngressObservation,
+        activate_recovery: bool,
     ) {
         use super::*;
 
@@ -8046,7 +8102,7 @@ mod tests {
                 .authorize_native_recovery_launch(ModuleStaticNativeLaunchAuthorizationCommand {
                     rollout_id: recovery.rollout_id,
                     node_id: node.clone(),
-                    expected_launch_plan_digest: plan.launch_plan_digest,
+                    expected_launch_plan_digest: plan.launch_plan_digest.clone(),
                     signed_evidence_digest: digest('b'),
                     expires_at: Utc::now() + chrono::Duration::seconds(20),
                     context: operator.clone(),
@@ -8077,6 +8133,17 @@ mod tests {
                 .await
                 .is_err()
         );
+        if activate_recovery {
+            Box::pin(recovery_serving::verify_recovery_serving_lease(
+                db,
+                operator,
+                &plan,
+                recovery.rollout_id,
+                node,
+                executor_id,
+            ))
+            .await;
+        }
     }
 
     async fn verify_activation_cutover(
