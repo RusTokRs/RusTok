@@ -1600,9 +1600,37 @@ authorization/read/renew/handoff, requires acknowledgement of the live
 temporary traffic before renewal, and atomically reselects the retained
 release after an observed new generation. Post-activation continuity binds
 the Recovery domain, original authority and live migration journal. The
-stock Recovery CLI, execution mTLS and host/agent handoff have not yet been
-composed for this owner path and must fail closed until mounted evidence is
-obtained.
+stock Recovery CLI, execution-only mTLS read/renew RPCs and private
+Recovery host/agent handoff now compose this owner path. The optional
+renewable bridge requires exact delivery, host acknowledgement and ongoing
+owner validation; without the handoff the existing temporary window remains.
+The local linked Core rehearsal on base `4543b095c8` with these
+changes passed all three opt-in PostgreSQL 17.12 scenarios: ordinary
+sustained Recovery, controller loss after activation, and temporary-only
+Recovery. Two independently linked debug Core server images from the
+same changed source used different bin optimization options (distinct
+SHA-256), matched the CLI's exact 13-owner composition and passed
+startup probes. Each scenario ran the exact predecessor drain and
+successor paused subprocess checks, real PostgreSQL backup/restore,
+actual installer CLI, dedicated mTLS controller and node agent, and
+healthy loopback TLS SMTP readiness. The sustained scenarios refused
+a wrong signed cutover plan and degraded activation, replayed the
+exact immutable authorizations, acknowledged and renewed the same
+Recovery process/listener beyond the original temporary expiry,
+reselected the retained release and read/wrote persisted accounts
+without modifying the migration journal. Losing the controller
+withdraws ingress before the renewable deadline, ends the retained
+process and preserves the durable release heads and local launch fence.
+Temporary-only mode still withdraws by its original deadline without
+activating. This is compatible-inventory local fixture evidence, not
+production signing, registry, placement or different-inventory acceptance.
+After rebasing onto `f7d4a160d8` (and the documentation-only
+`d24e08eaef`), scoped checks passed four runtime frame tests, four
+transport tests including actual mTLS principal/dispatch isolation,
+12 installer persistence tests including a disposable PostgreSQL
+migration-journal drift refusal, five installer CLI contract tests
+and eight node-agent serving tests including the three live mTLS
+Update bridge regressions. No workspace-wide test suite was run.
 
   Recovery owner activation verification (2026-12-26, base `478e5ffd`):
   all 16 scoped distribution-rollout library cases passed (11 ordinary,

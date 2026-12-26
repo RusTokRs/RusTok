@@ -19,6 +19,7 @@ use crate::{
 };
 
 pub const CORE_UPDATE_SERVING_CONTRACT: &str = "rustok.core_update_serving";
+pub const CORE_RECOVERY_SERVING_CONTRACT: &str = "rustok.core_recovery_serving";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -42,6 +43,30 @@ pub struct CoreUpdateServing {
     pub signature: String,
 }
 
+/// Recovery serving is not a read-only cutover check or an Update approval.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CoreRecoveryServingPayload {
+    pub contract: String,
+    pub receipt: ModuleStaticNativeIngressObservationReceipt,
+    pub expected_cutover_plan_digest: String,
+    pub node_id: Uuid,
+    pub actor_id: Uuid,
+    pub placement: InstancePlacement,
+    pub target: CoreInstallTarget,
+    pub operations_release_id: Uuid,
+    pub signer_key_digest: String,
+    pub issued_at: DateTime<Utc>,
+    pub authorized_until: DateTime<Utc>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CoreRecoveryServing {
+    pub payload: CoreRecoveryServingPayload,
+    pub signature: String,
+}
+
 pub async fn inspect_core_update_serving(
     host: CoreUpdateTrafficHost<'_>,
     url: &str,
@@ -50,7 +75,7 @@ pub async fn inspect_core_update_serving(
 ) -> Result<ModuleStaticNativeServingPlan, InstallExecutionError> {
     let (db, _) = host.connect_live_update(url).await?;
     ModuleControlPlane::new(db)
-        .static_distribution_rollout(ServingAuthority(None), ())
+        .static_distribution_rollout(ServingAuthority::ReadOnly, ())
         .inspect_native_serving_plan(receipt, &node_id.to_string())
         .await
         .map_err(|cause| error(format!("native serving plan unavailable: {cause}")))
@@ -113,7 +138,7 @@ impl CoreUpdateServing {
         let (db, tools_until) = host.connect_live_update(url).await?;
         let node = p.node_id.to_string();
         let live = ModuleControlPlane::new(db.clone())
-            .static_distribution_rollout(ServingAuthority(None), ())
+            .static_distribution_rollout(ServingAuthority::ReadOnly, ())
             .inspect_native_serving_plan(&p.receipt, &node)
             .await
             .map_err(|cause| error(format!("native serving plan unavailable: {cause}")))?;
@@ -140,7 +165,7 @@ impl CoreUpdateServing {
             },
         };
         let lease = ModuleControlPlane::new(db)
-            .static_distribution_rollout(ServingAuthority(Some(command.clone())), ())
+            .static_distribution_rollout(ServingAuthority::Update(command.clone()), ())
             .authorize_native_serving(command)
             .await
             .map_err(|cause| error(format!("native serving authorization denied: {cause}")))?;
@@ -152,7 +177,118 @@ impl CoreUpdateServing {
     }
 }
 
-struct ServingAuthority(Option<ModuleStaticNativeServingAuthorizationCommand>);
+impl CoreRecoveryServing {
+    fn verified_digest(
+        &self,
+        key: &str,
+        now: DateTime<Utc>,
+    ) -> Result<String, InstallExecutionError> {
+        let p = &self.payload;
+        let (signer, digest) =
+            verify_core_supervisor_evidence(p, key, &self.signature, "Recovery serving")?;
+        if p.contract != CORE_RECOVERY_SERVING_CONTRACT
+            || signer != p.signer_key_digest
+            || [
+                p.node_id,
+                p.actor_id,
+                p.operations_release_id,
+                p.receipt.rollout_id,
+                p.receipt.publication_key,
+                p.receipt.dispatch_key,
+            ]
+            .iter()
+            .any(Uuid::is_nil)
+            || !valid_digest(&p.expected_cutover_plan_digest)
+            || !valid_digest(&p.receipt.evidence_digest)
+            || p.issued_at < p.receipt.recorded_at
+            || p.issued_at > now
+            || p.receipt.valid_until <= now
+            || p.authorized_until <= now
+            || p.authorized_until - p.issued_at
+                > chrono::Duration::seconds(
+                    ModuleStaticNativeServingAuthorizationCommand::MAX_AUTHORIZATION_SECONDS,
+                )
+        {
+            return Err(error(
+                "invalid signed Recovery serving plan, operator or validity",
+            ));
+        }
+        Ok(digest)
+    }
+
+    pub async fn authorize(
+        &self,
+        host: CoreUpdateTrafficHost<'_>,
+        url: &str,
+        key: &str,
+    ) -> Result<ModuleStaticNativeServingHandoff, InstallExecutionError> {
+        let p = &self.payload;
+        let evidence_digest = self.verified_digest(key, Utc::now())?;
+        if &p.target != host.target
+            || &p.placement != host.placement
+            || p.operations_release_id != host.tools.release.payload.release_id
+        {
+            return Err(error(
+                "signed Recovery serving approval differs from the provisioned target",
+            ));
+        }
+        let (db, tools_until) = host.connect_live_update(url).await?;
+        let node = p.node_id.to_string();
+        let live = rustok_modules::inspect_native_recovery_cutover(&db, &p.receipt, &node)
+            .await
+            .map_err(|cause| error(format!("Recovery serving plan unavailable: {cause}")))?;
+        if live.plan_digest != p.expected_cutover_plan_digest {
+            return Err(error("signed Recovery serving plan is no longer current"));
+        }
+        let rollout = p.receipt.rollout_id;
+        let lease_key = Uuid::new_v5(
+            &Uuid::NAMESPACE_OID,
+            format!("rustok.native.recovery.serving:{evidence_digest}").as_bytes(),
+        );
+        let authorized_until =
+            DateTime::from_timestamp_micros(p.authorized_until.min(tools_until).timestamp_micros())
+                .ok_or_else(|| error("invalid Recovery serving authorization deadline"))?;
+        let command = ModuleStaticNativeServingAuthorizationCommand {
+            ingress: p.receipt.clone(),
+            executor_id: live.executor_id,
+            node_id: node,
+            evidence_digest,
+            authorized_until,
+            context: ModuleCommandContext {
+                actor_id: p.actor_id,
+                tenant_id: None,
+                trace_id: format!("native-recovery-serving:{rollout}"),
+                correlation_id: rollout,
+                idempotency_key: lease_key,
+            },
+        };
+        let lease = ModuleControlPlane::new(db)
+            .static_distribution_rollout(
+                ServingAuthority::Recovery {
+                    command: command.clone(),
+                    plan: p.expected_cutover_plan_digest.clone(),
+                },
+                (),
+            )
+            .authorize_native_recovery_serving(command, &p.expected_cutover_plan_digest)
+            .await
+            .map_err(|cause| error(format!("Recovery serving authorization denied: {cause}")))?;
+        Ok(ModuleStaticNativeServingHandoff {
+            receipt: p.receipt.clone(),
+            lease_key: lease.lease_key,
+            initial_expires_at: lease.expires_at,
+        })
+    }
+}
+
+enum ServingAuthority {
+    ReadOnly,
+    Update(ModuleStaticNativeServingAuthorizationCommand),
+    Recovery {
+        command: ModuleStaticNativeServingAuthorizationCommand,
+        plan: String,
+    },
+}
 
 fn denied() -> ModuleStaticDistributionRolloutError {
     ModuleStaticDistributionRolloutError::AuthorizationDenied(
@@ -167,7 +303,23 @@ impl ModuleStaticDistributionRolloutAuthorizer for ServingAuthority {
         _: &DatabaseTransaction,
         command: &ModuleStaticNativeServingAuthorizationCommand,
     ) -> Result<(), ModuleStaticDistributionRolloutError> {
-        if self.0.as_ref() == Some(command) && Utc::now() < command.authorized_until {
+        if matches!(self, Self::Update(reviewed) if reviewed == command)
+            && Utc::now() < command.authorized_until
+        {
+            Ok(())
+        } else {
+            Err(denied())
+        }
+    }
+    async fn authorize_native_recovery_serving_intent(
+        &self,
+        _: &DatabaseTransaction,
+        command: &ModuleStaticNativeServingAuthorizationCommand,
+        expected_cutover_plan_digest: &str,
+    ) -> Result<(), ModuleStaticDistributionRolloutError> {
+        if matches!(self, Self::Recovery { command: reviewed, plan } if reviewed == command && plan == expected_cutover_plan_digest)
+            && Utc::now() < command.authorized_until
+        {
             Ok(())
         } else {
             Err(denied())
@@ -259,6 +411,32 @@ mod tests {
                 signature: STANDARD.encode(signer.sign(&bytes).to_bytes()),
             }
         };
+        let mut recovery = CoreRecoveryServingPayload {
+            contract: CORE_RECOVERY_SERVING_CONTRACT.into(),
+            receipt: payload.receipt.clone(),
+            expected_cutover_plan_digest: format!("sha256:{}", "c".repeat(64)),
+            node_id: payload.node_id,
+            actor_id: payload.actor_id,
+            placement: payload.placement.clone(),
+            target: payload.target.clone(),
+            operations_release_id: payload.operations_release_id,
+            signer_key_digest: payload.signer_key_digest.clone(),
+            issued_at: payload.issued_at,
+            authorized_until: payload.authorized_until,
+        };
+        let sign_recovery = |payload: CoreRecoveryServingPayload| {
+            let bytes = rustok_api::manifest_hash::canonical_json_bytes(&payload).unwrap();
+            CoreRecoveryServing {
+                payload,
+                signature: STANDARD.encode(signer.sign(&bytes).to_bytes()),
+            }
+        };
+        let mut approval = sign_recovery(recovery.clone());
+        assert!(approval.verified_digest(&key, now).is_ok());
+        approval.payload.expected_cutover_plan_digest = format!("sha256:{}", "d".repeat(64));
+        assert!(approval.verified_digest(&key, now).is_err());
+        recovery.contract = CORE_UPDATE_SERVING_CONTRACT.into();
+        assert!(sign_recovery(recovery).verified_digest(&key, now).is_err());
         let mut signed = sign(payload.clone());
         assert!(signed.verified_digest(&key, now).is_ok());
         signed.payload.receipt.dispatch_key = Uuid::new_v4();

@@ -1749,9 +1749,14 @@ rollback without relying on workspace source composition.
   Authenticated production registry, signed production artifacts, production
   placement and different-inventory migration remain pending. The owner now
   implements separate Recovery lease/continuity and retained-release atomic
-  activation gates; the signed Recovery installer and mTLS/host/agent
-  renewable handoff must still be mounted and exercised before permanent
-  physical Recovery serving/activation can be accepted.
+  activation gates. Separate signed Recovery installer commands, execution
+  mTLS RPCs and the Recovery-only host/agent renewable handoff are mounted.
+  The compatible Core local rehearsal passed sustained Recovery activation,
+  controller loss after activation and the unchanged temporary-only mode.
+  Distinct same-source server images and the CLI matched exact 13-owner
+  composition; actual PostgreSQL and mTLS proof confirmed retained data,
+  journal and same-PID/port renewal. Production placement/signing and
+  different-inventory migration still require separate acceptance.
   See the [Modules implementation plan](../../crates/modules/rustok-modules/docs/implementation-plan.md)
   for the exact scoped regression evidence and fixture repairs.
 - [x] Revalidate the exact admitted graph before plain/governed activation and

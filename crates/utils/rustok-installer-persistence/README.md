@@ -183,6 +183,12 @@ commands to Modules; the Modules owner opens and fences the actual
 authorization transaction and passes it to the authorizer callback. The
 operator-facing adapter does not accept an unrelated caller transaction.
 This adapter records a decision only; it never dispatches or restores.
+`CoreRecoveryServing` signs the exact healthy reviewed ingress cutover
+and authorizes a separate Recovery serving lease. `CoreUpdateActivation`'s
+explicit Recovery entry point validates the distinct
+`rustok.core_recovery_activation` signature domain and forbids degraded
+activation. Both delegate the rechecked decision transaction to Modules;
+neither can substitute Update or the read-only Recovery cutover signature.
 
 `CoreUpdateLaunch::verify_for_launch` accepts only the distinct
 `rustok.core_update_launch` contract, signed by the independently configured

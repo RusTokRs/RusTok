@@ -4915,6 +4915,18 @@ mod tests {
                     && !stock_activation::with_version_migration()),
             "Recovery CLI fixture requires the compatible two-artifact managed cutover",
         );
+        assert!(
+            !stock_activation::with_recovery_serving_cutover()
+                || (stock
+                    && agent
+                    && stock_activation::with_agent_cutover()
+                    && stock_activation::with_recovery_cli()
+                    && stock_activation::with_recovery_execution()
+                    && std::env::var_os("RUSTOK_NATIVE_STOCK_RECOVERY_LAUNCH_CLI").is_some()
+                    && std::env::var_os("RUSTOK_NATIVE_STOCK_RECOVERY_BOOT_AGENT").is_some()
+                    && std::env::var_os("RUSTOK_NATIVE_STOCK_RECOVERY_BRIDGE").is_some()),
+            "permanent Recovery requires the actual compatible two-artifact execution and boot bridge"
+        );
         let scenarios: &[&str] = if agent {
             &["stock-agent-paused"]
         } else if stock {
@@ -5586,12 +5598,20 @@ mod tests {
                             ModuleStaticDistributionTransitionKind::Recovery
                         );
                         assert_eq!(recovery.predecessor_rollout_id, Some(rollout_id));
+                        if stock_activation::with_recovery_serving_cutover() {
+                            assert_eq!(
+                                recovery.status,
+                                ModuleStaticDistributionRolloutStatus::Converged
+                            );
+                        }
                     } else {
                         assert_eq!(next.desired_id, Some(rollout_id));
                     }
                     assert_eq!(
                         next.observed_id,
-                        if stock_activation::with_agent_cutover() {
+                        if stock_activation::with_recovery_serving_cutover() {
+                            next.desired_id
+                        } else if stock_activation::with_agent_cutover() {
                             Some(rollout_id)
                         } else {
                             state.observed_id

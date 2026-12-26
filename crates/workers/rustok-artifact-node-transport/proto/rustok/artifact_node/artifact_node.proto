@@ -27,6 +27,9 @@ service NativeDistributionAgentService {
   rpc RecordRecoveryIngress(RecordSuccessorIngressRequest) returns (RecordSuccessorIngressResponse);
   rpc ReadSuccessorServing(ReadSuccessorServingRequest) returns (SuccessorServingResponse);
   rpc RenewSuccessorServing(RenewSuccessorServingRequest) returns (SuccessorServingResponse);
+  // Separate execution channel for the exact retained Recovery process.
+  rpc ReadRecoveryServing(ReadSuccessorServingRequest) returns (SuccessorServingResponse);
+  rpc RenewRecoveryServing(RenewSuccessorServingRequest) returns (SuccessorServingResponse);
   rpc ClaimPredecessorDrain(ClaimPredecessorDrainRequest) returns (ClaimPredecessorDrainResponse);
   // Separate from Update drain. Only the live execution principal is eligible.
   rpc ClaimRecoveryDrain(ClaimPredecessorDrainRequest) returns (ClaimPredecessorDrainResponse);
